@@ -6,6 +6,7 @@ from collections import Counter, defaultdict
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
+from ..report_grade import as_mapping, validation_slot, validation_slot_outcome
 from .identity import stable_analysis_sha256, stable_id
 from .policy import ANALYSIS_TRUSTED_DIFF_BLOCKERS, component_report_grade_assessment
 
@@ -203,7 +204,7 @@ def build_graph_citation_manifest(
     edge_entries: list[dict[str, object]] = []
     source_viewer_locator_count = 0
     for index, edge in enumerate(edges[:edge_limit], start=1):
-        citation = edge.get("source_citation") if isinstance(edge.get("source_citation"), Mapping) else {}
+        citation = as_mapping(edge.get("source_citation"))
         source_id = str(edge.get("source") or "")
         target_id = str(edge.get("target") or "")
         source_node = node_index.get(source_id, {})
@@ -276,9 +277,7 @@ def build_graph_citation_manifest(
         ],
         "ready_for_court_report": False,
     }
-    manifest["manifest_sha256"] = stable_analysis_sha256(
-        {key: value for key, value in manifest.items() if key != "manifest_sha256"}
-    )
+    manifest["manifest_sha256"] = stable_analysis_sha256(manifest)
     return manifest
 
 
@@ -298,104 +297,85 @@ def build_graph_report_grade_validation_plan(
     available_filter_count = len(graph_interaction_profile.get("available_filters") or [])
     edge_page_count = int(graph_interaction_profile.get("edge_page_count") or 0)
 
-    def slot(
-        slot_id: str,
-        *,
-        ready: bool,
-        evidence: str,
-        blocker_id: str | None = None,
-        operator_action: str = "",
-    ) -> dict[str, object]:
-        row: dict[str, object] = {
-            "slot_id": slot_id,
-            "status": "complete" if ready else "external-required",
-            "evidence": evidence,
-        }
-        if blocker_id and not ready:
-            row["blocker_id"] = blocker_id
-        if operator_action:
-            row["operator_action"] = operator_action
-        return row
-
     validation_slots = [
-        slot(
+        validation_slot(
             "search-graph-nodes-and-edges-built",
             ready=bool(nodes) and bool(edges),
             evidence=f"node_count={len(nodes)} edge_count={len(edges)}",
             blocker_id="search-graph-nodes-and-edges-required",
             operator_action="Run search analysis with enough matches/entities to emit relationship graph nodes and edges.",
         ),
-        slot(
+        validation_slot(
             "search-graph-interaction-profile-emitted",
             ready=graph_interaction_profile.get("profile_version") == "relationship-graph-interaction-v1",
             evidence=f"graph_interaction_profile_sha256={interaction_profile_hash}",
             blocker_id="search-graph-interaction-profile-required",
             operator_action="Regenerate analysis so graph filter/page metadata is available to the reviewer.",
         ),
-        slot(
+        validation_slot(
             "search-graph-citation-manifest-emitted",
             ready=bool(citation_manifest_hash),
             evidence=f"graph_citation_manifest_sha256={citation_manifest_hash}",
             blocker_id="search-graph-citation-manifest-required",
             operator_action="Generate the graph citation manifest before using graph output in a report.",
         ),
-        slot(
+        validation_slot(
             "search-graph-edge-source-viewer-locators",
             ready=edge_citation_count > 0 and source_viewer_locator_count > 0,
             evidence=f"edge_citation_count={edge_citation_count} source_viewer_locator_count={source_viewer_locator_count}",
             blocker_id="search-graph-edge-source-viewer-locators-required",
             operator_action="Attach source viewer locators for graph edge citations.",
         ),
-        slot(
+        validation_slot(
             "search-graph-filter-and-page-metadata",
             ready=available_filter_count > 0 and edge_page_count >= 1,
             evidence=f"available_filter_count={available_filter_count} edge_page_count={edge_page_count}",
             blocker_id="search-graph-filter-page-metadata-required",
             operator_action="Emit filter metadata and bounded edge page metadata for graph review.",
         ),
-        slot(
+        validation_slot(
             "search-graph-causal-proof-warning",
             ready=graph_citation_manifest.get("causal_proof_supported") is False,
             evidence=f"causal_proof_supported={graph_citation_manifest.get('causal_proof_supported')}",
             blocker_id="search-graph-causal-proof-warning-required",
             operator_action="Record that graph edges are candidate pivots, not causal proof.",
         ),
-        slot(
+        validation_slot(
             "search-graph-interactive-canvas",
             ready=False,
             evidence="interactive_canvas_supported=false",
             blocker_id="interactive-graph-canvas-required",
             operator_action="Add an interactive graph canvas with keyboard navigation and source-row opening.",
         ),
-        slot(
+        validation_slot(
             "search-graph-server-side-paging",
             ready=False,
             evidence="server_side_paging_supported=false",
             blocker_id="server-side-graph-paging-required",
             operator_action="Add server-side graph paging before opening large case-wide relationship graphs.",
         ),
-        slot(
+        validation_slot(
             "search-graph-saved-layouts",
             ready=False,
             evidence="saved_layout_supported=false",
             blocker_id="saved-graph-layouts-required",
             operator_action="Persist analyst graph layouts, filters, notes, and reviewer identity.",
         ),
-        slot(
+        validation_slot(
             "search-graph-trusted-source-citation-diff",
             ready=trusted_diff.get("status") == "pass",
             evidence=f"trusted_diff_status={trusted_diff.get('status', 'missing')}",
             blocker_id=ANALYSIS_TRUSTED_DIFF_BLOCKERS[48],
             operator_action="Attach a passing graph source-citation review diff.",
         ),
-        slot(
+        validation_slot(
             "search-graph-large-case-performance-validation",
             ready=False,
             evidence="large_case_graph_performance_validation=false",
             blocker_id="large-case-graph-performance-validation-required",
             operator_action="Validate graph latency, memory, and paging behavior on large result sets.",
         ),
-        slot(
+        validation_slot(
             "search-graph-independent-review",
             ready=False,
             evidence="independent_review_signoff_present=false",
@@ -403,13 +383,6 @@ def build_graph_report_grade_validation_plan(
             operator_action="Attach independent reviewer signoff before relationship-graph wording.",
         ),
     ]
-    blockers = sorted(
-        {
-            str(item.get("blocker_id"))
-            for item in validation_slots
-            if item.get("status") != "complete" and item.get("blocker_id")
-        }
-    )
     plan: dict[str, object] = {
         "profile_version": GRAPH_REPORT_GRADE_VALIDATION_PLAN_VERSION,
         "item_number": 48,
@@ -425,13 +398,7 @@ def build_graph_report_grade_validation_plan(
         "graph_interaction_profile_sha256": interaction_profile_hash,
         "graph_citation_manifest_sha256": citation_manifest_hash,
         "trusted_diff_status": str(trusted_diff.get("status") or "missing"),
-        "ready_slot_count": sum(1 for item in validation_slots if item.get("status") == "complete"),
-        "blocking_slot_count": sum(1 for item in validation_slots if item.get("status") != "complete"),
-        "validation_status": "report-validation-blocked" if blockers else "ready-for-report-review",
-        "commercial_grade": False,
-        "commercial_grade_ready": False,
-        "validation_slots": validation_slots,
-        "blockers": blockers,
+        **validation_slot_outcome(validation_slots),
         "commercial_grade_blockers": list(GRAPH_REPORT_GRADE_BLOCKERS),
         "validation_commands": [
             "rapidtriage search <case-db-or-output> --keyword <keyword> --output search-results.json",
@@ -453,7 +420,5 @@ def build_graph_report_grade_validation_plan(
             ),
         },
     }
-    plan["validation_plan_sha256"] = stable_analysis_sha256(
-        {key: value for key, value in plan.items() if key != "validation_plan_sha256"}
-    )
+    plan["validation_plan_sha256"] = stable_analysis_sha256(plan)
     return plan

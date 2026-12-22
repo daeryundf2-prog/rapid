@@ -2,14 +2,215 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
+from itertools import chain
 
+from ..report_grade import as_mapping
 from .identity import stable_analysis_sha256, stable_id
 from .policy import ANALYSIS_GAP_IDS
 
 MAX_REVIEW_ASSIGNMENT_QUEUE = 60
 MAX_COMPARE_CANDIDATE_SETS = 12
 MAX_COMPARE_CANDIDATES_PER_SET = 3
+
+
+_QUEUE_ROWS_PER_LANE = 12
+_DEDUP_QUEUE_ROWS = 8
+_REVIEW_LANES: tuple[tuple[str, str, str, str], ...] = (
+    ("clusters", "Large result clusters", "#46", "/analysis/clusters/cluster_review_profile"),
+    ("entities", "Entity pivots", "#47", "/analysis/entities/entity_review_profile"),
+    ("graph", "Relationship graph edges", "#48", "/analysis/graph/graph_citation_manifest"),
+    ("timeline", "Timeline anchors", "#49", "/analysis/timeline/timeline_citation_manifest"),
+    ("workbook", "Hypothesis workbook", "#50", "/analysis/workbook/workbook_review_profile"),
+    ("dedup", "Duplicate search hits", "#60", "/analysis/deduplication/dedup_review_profile"),
+)
+
+
+def _cluster_queue_rows(clusters: Mapping[str, object]) -> Iterable[dict[str, object]]:
+    manifest = as_mapping(clusters.get("cluster_citation_manifest"))
+    for row in list((clusters.get("cluster_review_profile") or {}).get("review_queue") or [])[:_QUEUE_ROWS_PER_LANE]:
+        if not isinstance(row, Mapping):
+            continue
+        source_id = str(row.get("cluster_id") or "")
+        yield {
+            "lane_id": "clusters",
+            "source_id": source_id,
+            "title": str(row.get("label") or row.get("value") or "Cluster review"),
+            "priority": str(row.get("review_priority") or "normal"),
+            "count": int(row.get("match_count") or 0),
+            "source_viewer_locator": {
+                "viewer": "search-cluster-review",
+                "cluster_id": source_id,
+                "open_representative_first": True,
+            },
+            "citation_refs": [f"cluster_citation_manifest_sha256:{manifest.get('manifest_sha256', '')}"],
+            "recommended_actions": [
+                "Open representative hits.",
+                "Decide whether this cluster is signal, noise, or duplicate context.",
+                "Mark report candidates only after source-row verification.",
+            ],
+        }
+
+
+def _entity_queue_rows(entities: Mapping[str, object]) -> Iterable[dict[str, object]]:
+    manifest = as_mapping(entities.get("entity_citation_manifest"))
+    for row in list((entities.get("entity_review_profile") or {}).get("review_queue") or [])[:_QUEUE_ROWS_PER_LANE]:
+        if not isinstance(row, Mapping):
+            continue
+        source_id = str(row.get("entity_id") or "")
+        yield {
+            "lane_id": "entities",
+            "source_id": source_id,
+            "title": f"{row.get('type') or 'entity'} pivot",
+            "priority": "high" if row.get("merge_split_candidate") else "normal",
+            "count": int(row.get("count") or 0),
+            "source_viewer_locator": {
+                "viewer": "search-entity-review",
+                "entity_id": source_id,
+                "raw_value_required_from_source": True,
+            },
+            "citation_refs": [f"entity_citation_manifest_sha256:{manifest.get('manifest_sha256', '')}"],
+            "recommended_actions": [
+                "Review merge/split candidates.",
+                "Open linked source rows.",
+                "Record alias or account ownership only after analyst verification.",
+            ],
+        }
+
+
+def _graph_queue_rows(graph: Mapping[str, object]) -> Iterable[dict[str, object]]:
+    manifest = as_mapping(graph.get("graph_citation_manifest"))
+    for entry in list(manifest.get("edge_entries") or [])[:_QUEUE_ROWS_PER_LANE]:
+        if not isinstance(entry, Mapping):
+            continue
+        yield {
+            "lane_id": "graph",
+            "source_id": str(entry.get("edge_id") or entry.get("entry_hash") or ""),
+            "title": f"{entry.get('edge_type') or 'graph'} relationship",
+            "priority": "normal",
+            "count": int(entry.get("citation_count") or 0),
+            "source_viewer_locator": as_mapping(entry.get("source_viewer_locator")),
+            "citation_refs": [f"graph_citation_manifest_sha256:{manifest.get('manifest_sha256', '')}"],
+            "recommended_actions": [
+                "Open the source citation for this edge.",
+                "Validate that the edge is a pivot, not causal proof.",
+                "Save reviewed relationships only with source citation.",
+            ],
+        }
+
+
+def _timeline_queue_rows(timeline: Mapping[str, object]) -> Iterable[dict[str, object]]:
+    manifest = as_mapping(timeline.get("timeline_citation_manifest"))
+    for entry in list(manifest.get("event_entries") or [])[:_QUEUE_ROWS_PER_LANE]:
+        if not isinstance(entry, Mapping):
+            continue
+        yield {
+            "lane_id": "timeline",
+            "source_id": str(entry.get("event_id") or entry.get("entry_hash") or ""),
+            "title": f"{entry.get('timestamp') or 'timeline'} event",
+            "priority": "high" if entry.get("timezone_label") == "missing" else "normal",
+            "count": 1,
+            "source_viewer_locator": as_mapping(entry.get("source_viewer_locator")),
+            "citation_refs": [f"timeline_citation_manifest_sha256:{manifest.get('manifest_sha256', '')}"],
+            "recommended_actions": [
+                "Verify source timestamp semantics.",
+                "Check timezone and clock-skew assumptions.",
+                "Annotate only verified chronology anchors.",
+            ],
+        }
+
+
+def _workbook_queue_rows(workbook: Mapping[str, object]) -> Iterable[dict[str, object]]:
+    manifest = as_mapping(workbook.get("workbook_citation_manifest"))
+    for row in list((workbook.get("workbook_review_profile") or {}).get("review_queue") or [])[:_QUEUE_ROWS_PER_LANE]:
+        if not isinstance(row, Mapping):
+            continue
+        source_id = str(row.get("hypothesis_id") or "")
+        evidence_count = int(row.get("evidence_count") or 0)
+        yield {
+            "lane_id": "workbook",
+            "source_id": source_id,
+            "title": str(row.get("title") or "Hypothesis review"),
+            "priority": "high" if evidence_count else "normal",
+            "count": evidence_count,
+            "source_viewer_locator": {
+                "viewer": "search-workbook-hypothesis-review",
+                "hypothesis_id": source_id,
+                "open_requires_source_verification": True,
+            },
+            "citation_refs": [f"workbook_citation_manifest_sha256:{manifest.get('manifest_sha256', '')}"],
+            "recommended_actions": [
+                "Attach source-row evidence before promoting the hypothesis.",
+                "Assign owner and review state.",
+                "Keep draft wording out of reports until verified.",
+            ],
+        }
+
+
+def _dedup_queue_rows(deduplication: Mapping[str, object]) -> Iterable[dict[str, object]]:
+    manifest = as_mapping(deduplication.get("search_dedup_manifest"))
+    profile = as_mapping(deduplication.get("dedup_review_profile"))
+    for row in list(profile.get("review_queue") or profile.get("review_groups") or [])[:_DEDUP_QUEUE_ROWS]:
+        if not isinstance(row, Mapping):
+            continue
+        source_id = str(row.get("group_id") or "")
+        yield {
+            "lane_id": "dedup",
+            "source_id": source_id,
+            "title": "Duplicate hit review",
+            "priority": "normal",
+            "count": int(row.get("match_count") or 0),
+            "source_viewer_locator": {
+                "viewer": "search-dedup-review",
+                "group_id": source_id,
+                "open_representative_first": True,
+            },
+            "citation_refs": [f"dedup_manifest_sha256:{manifest.get('manifest_sha256', '')}"],
+            "recommended_actions": [
+                "Open the representative hit.",
+                "Confirm duplicates before suppression.",
+                "Never suppress without persistent review state.",
+            ],
+        }
+
+
+def _assign_queue_rows(
+    rows: Iterable[Mapping[str, object]], lanes: Mapping[str, dict[str, object]]
+) -> list[dict[str, object]]:
+    """The capped assignment queue; counts each queued row on its lane."""
+    queue: list[dict[str, object]] = []
+    for row in rows:
+        if len(queue) >= MAX_REVIEW_ASSIGNMENT_QUEUE:
+            continue
+        lane_id = str(row["lane_id"])
+        lane = lanes[lane_id]
+        priority = row["priority"] if row["priority"] in {"critical", "high", "normal", "low"} else "normal"
+        row_core = {
+            "lane_id": lane_id,
+            "gap_id": lane["gap_id"],
+            "source_id": row["source_id"],
+            "title": row["title"][:180],
+            "priority": priority,
+            "count": row["count"],
+        }
+        queue.append(
+            {
+                "queue_id": stable_id("analysis-assignment", lane_id, lane["gap_id"], row["source_id"], len(queue)),
+                **row_core,
+                "queue_position": len(queue) + 1,
+                "review_state": "needs-review",
+                "assignment_status": "unassigned",
+                "recommended_assignee_role": "forensic-analyst",
+                "source_viewer_locator": dict(row["source_viewer_locator"]),
+                "citation_refs": row["citation_refs"],
+                "recommended_actions": row["recommended_actions"],
+                "report_candidate": False,
+                "row_hash": stable_analysis_sha256(row_core),
+            }
+        )
+        lane["queue_count"] += 1
+        lane["priority_counts"][priority] = lane["priority_counts"].get(priority, 0) + 1
+    return queue
 
 
 def build_analysis_review_workflow_manifest(
@@ -23,228 +224,35 @@ def build_analysis_review_workflow_manifest(
     deduplication: Mapping[str, object],
 ) -> dict[str, object]:
     """Create a bounded handoff manifest for analyst assignment and compare review."""
-    assignment_queue: list[dict[str, object]] = []
-    lanes: dict[str, dict[str, object]] = {}
-
-    def add_lane(lane_id: str, label: str, *, gap_id: str, json_pointer: str) -> None:
-        lanes.setdefault(
-            lane_id,
-            {
-                "lane_id": lane_id,
-                "label": label,
-                "gap_id": gap_id,
-                "json_pointer": json_pointer,
-                "queue_count": 0,
-                "priority_counts": {},
-            },
-        )
-
-    def add_queue_row(
-        *,
-        lane_id: str,
-        gap_id: str,
-        source_id: str,
-        title: str,
-        priority: str,
-        source_viewer_locator: Mapping[str, object],
-        citation_refs: Sequence[str],
-        recommended_actions: Sequence[str],
-        count: int = 0,
-    ) -> None:
-        if len(assignment_queue) >= MAX_REVIEW_ASSIGNMENT_QUEUE:
-            return
-        priority = priority if priority in {"critical", "high", "normal", "low"} else "normal"
-        row_core = {
+    lanes: dict[str, dict[str, object]] = {
+        lane_id: {
             "lane_id": lane_id,
+            "label": label,
             "gap_id": gap_id,
-            "source_id": source_id,
-            "title": title[:180],
-            "priority": priority,
-            "count": count,
+            "json_pointer": json_pointer,
+            "queue_count": 0,
+            "priority_counts": {},
         }
-        row = {
-            "queue_id": stable_id("analysis-assignment", lane_id, gap_id, source_id, len(assignment_queue)),
-            **row_core,
-            "queue_position": len(assignment_queue) + 1,
-            "review_state": "needs-review",
-            "assignment_status": "unassigned",
-            "recommended_assignee_role": "forensic-analyst",
-            "source_viewer_locator": dict(source_viewer_locator),
-            "citation_refs": list(citation_refs)[:8],
-            "recommended_actions": list(recommended_actions)[:6],
-            "report_candidate": False,
-            "row_hash": stable_analysis_sha256(row_core),
-        }
-        assignment_queue.append(row)
-        lane = lanes.setdefault(
-            lane_id,
-            {
-                "lane_id": lane_id,
-                "label": lane_id,
-                "gap_id": gap_id,
-                "json_pointer": "",
-                "queue_count": 0,
-                "priority_counts": {},
-            },
-        )
-        lane["queue_count"] = int(lane.get("queue_count") or 0) + 1
-        priority_counts = lane.setdefault("priority_counts", {})
-        if isinstance(priority_counts, dict):
-            priority_counts[priority] = int(priority_counts.get(priority) or 0) + 1
-
-    add_lane("clusters", "Large result clusters", gap_id="#46", json_pointer="/analysis/clusters/cluster_review_profile")
-    add_lane("entities", "Entity pivots", gap_id="#47", json_pointer="/analysis/entities/entity_review_profile")
-    add_lane("graph", "Relationship graph edges", gap_id="#48", json_pointer="/analysis/graph/graph_citation_manifest")
-    add_lane("timeline", "Timeline anchors", gap_id="#49", json_pointer="/analysis/timeline/timeline_citation_manifest")
-    add_lane("workbook", "Hypothesis workbook", gap_id="#50", json_pointer="/analysis/workbook/workbook_review_profile")
-    add_lane("dedup", "Duplicate search hits", gap_id="#60", json_pointer="/analysis/deduplication/dedup_review_profile")
-
-    cluster_manifest = clusters.get("cluster_citation_manifest") if isinstance(clusters.get("cluster_citation_manifest"), Mapping) else {}
-    for row in list((clusters.get("cluster_review_profile") or {}).get("review_queue") or [])[:12]:
-        if not isinstance(row, Mapping):
-            continue
-        source_id = str(row.get("cluster_id") or "")
-        add_queue_row(
-            lane_id="clusters",
-            gap_id="#46",
-            source_id=source_id,
-            title=str(row.get("label") or row.get("value") or "Cluster review"),
-            priority=str(row.get("review_priority") or "normal"),
-            count=int(row.get("match_count") or 0),
-            source_viewer_locator={
-                "viewer": "search-cluster-review",
-                "cluster_id": source_id,
-                "open_representative_first": True,
-            },
-            citation_refs=[f"cluster_citation_manifest_sha256:{cluster_manifest.get('manifest_sha256', '')}"],
-            recommended_actions=[
-                "Open representative hits.",
-                "Decide whether this cluster is signal, noise, or duplicate context.",
-                "Mark report candidates only after source-row verification.",
-            ],
-        )
-
-    entity_manifest = entities.get("entity_citation_manifest") if isinstance(entities.get("entity_citation_manifest"), Mapping) else {}
-    for row in list((entities.get("entity_review_profile") or {}).get("review_queue") or [])[:12]:
-        if not isinstance(row, Mapping):
-            continue
-        source_id = str(row.get("entity_id") or "")
-        add_queue_row(
-            lane_id="entities",
-            gap_id="#47",
-            source_id=source_id,
-            title=f"{row.get('type') or 'entity'} pivot",
-            priority="high" if row.get("merge_split_candidate") else "normal",
-            count=int(row.get("count") or 0),
-            source_viewer_locator={
-                "viewer": "search-entity-review",
-                "entity_id": source_id,
-                "raw_value_required_from_source": True,
-            },
-            citation_refs=[f"entity_citation_manifest_sha256:{entity_manifest.get('manifest_sha256', '')}"],
-            recommended_actions=[
-                "Review merge/split candidates.",
-                "Open linked source rows.",
-                "Record alias or account ownership only after analyst verification.",
-            ],
-        )
-
-    graph_manifest = graph.get("graph_citation_manifest") if isinstance(graph.get("graph_citation_manifest"), Mapping) else {}
-    for entry in list(graph_manifest.get("edge_entries") or [])[:12]:
-        if not isinstance(entry, Mapping):
-            continue
-        add_queue_row(
-            lane_id="graph",
-            gap_id="#48",
-            source_id=str(entry.get("edge_id") or entry.get("entry_hash") or ""),
-            title=f"{entry.get('edge_type') or 'graph'} relationship",
-            priority="normal",
-            count=int(entry.get("citation_count") or 0),
-            source_viewer_locator=entry.get("source_viewer_locator") if isinstance(entry.get("source_viewer_locator"), Mapping) else {},
-            citation_refs=[f"graph_citation_manifest_sha256:{graph_manifest.get('manifest_sha256', '')}"],
-            recommended_actions=[
-                "Open the source citation for this edge.",
-                "Validate that the edge is a pivot, not causal proof.",
-                "Save reviewed relationships only with source citation.",
-            ],
-        )
-
-    timeline_manifest = timeline.get("timeline_citation_manifest") if isinstance(timeline.get("timeline_citation_manifest"), Mapping) else {}
-    for entry in list(timeline_manifest.get("event_entries") or [])[:12]:
-        if not isinstance(entry, Mapping):
-            continue
-        priority = "high" if entry.get("timezone_label") == "missing" else "normal"
-        add_queue_row(
-            lane_id="timeline",
-            gap_id="#49",
-            source_id=str(entry.get("event_id") or entry.get("entry_hash") or ""),
-            title=f"{entry.get('timestamp') or 'timeline'} event",
-            priority=priority,
-            count=1,
-            source_viewer_locator=entry.get("source_viewer_locator") if isinstance(entry.get("source_viewer_locator"), Mapping) else {},
-            citation_refs=[f"timeline_citation_manifest_sha256:{timeline_manifest.get('manifest_sha256', '')}"],
-            recommended_actions=[
-                "Verify source timestamp semantics.",
-                "Check timezone and clock-skew assumptions.",
-                "Annotate only verified chronology anchors.",
-            ],
-        )
-
-    workbook_manifest = workbook.get("workbook_citation_manifest") if isinstance(workbook.get("workbook_citation_manifest"), Mapping) else {}
-    for row in list((workbook.get("workbook_review_profile") or {}).get("review_queue") or [])[:12]:
-        if not isinstance(row, Mapping):
-            continue
-        add_queue_row(
-            lane_id="workbook",
-            gap_id="#50",
-            source_id=str(row.get("hypothesis_id") or ""),
-            title=str(row.get("title") or "Hypothesis review"),
-            priority="high" if int(row.get("evidence_count") or 0) else "normal",
-            count=int(row.get("evidence_count") or 0),
-            source_viewer_locator={
-                "viewer": "search-workbook-hypothesis-review",
-                "hypothesis_id": str(row.get("hypothesis_id") or ""),
-                "open_requires_source_verification": True,
-            },
-            citation_refs=[f"workbook_citation_manifest_sha256:{workbook_manifest.get('manifest_sha256', '')}"],
-            recommended_actions=[
-                "Attach source-row evidence before promoting the hypothesis.",
-                "Assign owner and review state.",
-                "Keep draft wording out of reports until verified.",
-            ],
-        )
-
-    dedup_manifest = deduplication.get("search_dedup_manifest") if isinstance(deduplication.get("search_dedup_manifest"), Mapping) else {}
-    dedup_profile = deduplication.get("dedup_review_profile") if isinstance(deduplication.get("dedup_review_profile"), Mapping) else {}
-    for row in list(dedup_profile.get("review_queue") or dedup_profile.get("review_groups") or [])[:8]:
-        if not isinstance(row, Mapping):
-            continue
-        add_queue_row(
-            lane_id="dedup",
-            gap_id="#60",
-            source_id=str(row.get("group_id") or ""),
-            title="Duplicate hit review",
-            priority="normal",
-            count=int(row.get("match_count") or 0),
-            source_viewer_locator={
-                "viewer": "search-dedup-review",
-                "group_id": str(row.get("group_id") or ""),
-                "open_representative_first": True,
-            },
-            citation_refs=[f"dedup_manifest_sha256:{dedup_manifest.get('manifest_sha256', '')}"],
-            recommended_actions=[
-                "Open the representative hit.",
-                "Confirm duplicates before suppression.",
-                "Never suppress without persistent review state.",
-            ],
-        )
+        for lane_id, label, gap_id, json_pointer in _REVIEW_LANES
+    }
+    assignment_queue = _assign_queue_rows(
+        chain(
+            _cluster_queue_rows(clusters),
+            _entity_queue_rows(entities),
+            _graph_queue_rows(graph),
+            _timeline_queue_rows(timeline),
+            _workbook_queue_rows(workbook),
+            _dedup_queue_rows(deduplication),
+        ),
+        lanes,
+    )
 
     compare_sets = build_analysis_compare_candidate_sets(
         matches=matches,
         clusters=clusters,
         deduplication=deduplication,
     )
-    lane_rows = sorted(lanes.values(), key=lambda item: str(item.get("lane_id") or ""))
+    lane_rows = [lanes[lane_id] for lane_id in sorted(lanes)]
     manifest: dict[str, object] = {
         "manifest_version": "search-analysis-review-workflow-manifest-v1",
         "batch_id": "commercial-uplift-046-052-060",
@@ -296,9 +304,7 @@ def build_analysis_review_workflow_manifest(
         "reporting_status": "triage-review-routing-only",
         "ready_for_court_report": False,
     }
-    manifest["manifest_sha256"] = stable_analysis_sha256(
-        {key: value for key, value in manifest.items() if key != "manifest_sha256"}
-    )
+    manifest["manifest_sha256"] = stable_analysis_sha256(manifest)
     return manifest
 
 
@@ -350,7 +356,7 @@ def build_analysis_compare_candidate_sets(
             }
         )
 
-    dedup_manifest = deduplication.get("search_dedup_manifest") if isinstance(deduplication.get("search_dedup_manifest"), Mapping) else {}
+    dedup_manifest = as_mapping(deduplication.get("search_dedup_manifest"))
     for group in list(deduplication.get("groups") or [])[:MAX_COMPARE_CANDIDATE_SETS]:
         if not isinstance(group, Mapping):
             continue
@@ -361,7 +367,7 @@ def build_analysis_compare_candidate_sets(
             citation_refs=[f"dedup_manifest_sha256:{dedup_manifest.get('manifest_sha256', '')}"],
         )
 
-    cluster_manifest = clusters.get("cluster_citation_manifest") if isinstance(clusters.get("cluster_citation_manifest"), Mapping) else {}
+    cluster_manifest = as_mapping(clusters.get("cluster_citation_manifest"))
     for cluster in list(clusters.get("clusters") or [])[:MAX_COMPARE_CANDIDATE_SETS]:
         if not isinstance(cluster, Mapping):
             continue

@@ -8,6 +8,7 @@ from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
 from urllib.parse import urlparse
 
+from ..report_grade import as_mapping, validation_slot, validation_slot_outcome
 from .identity import stable_analysis_sha256, stable_id
 from .policy import ANALYSIS_TRUSTED_DIFF_BLOCKERS, component_report_grade_assessment
 
@@ -294,9 +295,7 @@ def build_entity_citation_manifest(
         ],
         "ready_for_court_report": False,
     }
-    manifest["manifest_sha256"] = stable_analysis_sha256(
-        {key: value for key, value in manifest.items() if key != "manifest_sha256"}
-    )
+    manifest["manifest_sha256"] = stable_analysis_sha256(manifest)
     return manifest
 
 
@@ -315,104 +314,85 @@ def build_entity_report_grade_validation_plan(
     entity_entry_count = int(entity_citation_manifest.get("entity_entry_count") or 0)
     merge_split_candidate_count = int(entity_review_profile.get("merge_split_candidate_count") or 0)
 
-    def slot(
-        slot_id: str,
-        *,
-        ready: bool,
-        evidence: str,
-        blocker_id: str | None = None,
-        operator_action: str = "",
-    ) -> dict[str, object]:
-        row: dict[str, object] = {
-            "slot_id": slot_id,
-            "status": "complete" if ready else "external-required",
-            "evidence": evidence,
-        }
-        if blocker_id and not ready:
-            row["blocker_id"] = blocker_id
-        if operator_action:
-            row["operator_action"] = operator_action
-        return row
-
     validation_slots = [
-        slot(
+        validation_slot(
             "search-entity-pattern-and-structured-extraction",
             ready=bool(entities),
             evidence=f"entity_count={len(entities)} match_count={len(matches)}",
             blocker_id="search-entity-extraction-required",
             operator_action="Run search analysis so pattern and structured entity candidates are emitted.",
         ),
-        slot(
+        validation_slot(
             "search-entity-review-profile-emitted",
             ready=entity_review_profile.get("profile_version") == "entity-review-profile-v1",
             evidence=f"entity_review_profile_sha256={review_profile_hash}",
             blocker_id="search-entity-review-profile-required",
             operator_action="Regenerate analysis so the entity review profile is available to the reviewer.",
         ),
-        slot(
+        validation_slot(
             "search-entity-citation-manifest-emitted",
             ready=bool(citation_manifest_hash),
             evidence=f"entity_citation_manifest_sha256={citation_manifest_hash}",
             blocker_id="search-entity-citation-manifest-required",
             operator_action="Generate the entity citation manifest before using entity output in a report.",
         ),
-        slot(
+        validation_slot(
             "search-entity-source-viewer-locators",
             ready=match_citation_count > 0,
             evidence=f"match_citation_count={match_citation_count}",
             blocker_id="search-entity-source-viewer-locators-required",
             operator_action="Attach source viewer locators for entity match citations.",
         ),
-        slot(
+        validation_slot(
             "search-entity-hash-only-citations",
             ready=entity_citation_manifest.get("raw_entity_values_serialized") is False,
             evidence=f"raw_entity_values_serialized={entity_citation_manifest.get('raw_entity_values_serialized')}",
             blocker_id="search-entity-hash-only-citations-required",
             operator_action="Keep entity citation manifests hash-only unless a lawful report export explicitly reveals values.",
         ),
-        slot(
+        validation_slot(
             "search-entity-merge-split-review-queue",
             ready=merge_split_candidate_count > 0,
             evidence=f"merge_split_candidate_count={merge_split_candidate_count}",
             blocker_id="search-entity-merge-split-review-queue-required",
             operator_action="Create a merge/split review queue for people, accounts, phones, and emails.",
         ),
-        slot(
+        validation_slot(
             "search-entity-persistent-review-state",
             ready=False,
             evidence="persistent_entity_review_state=false",
             blocker_id="persistent-entity-review-state-required",
             operator_action="Persist analyst merge/split decisions, notes, timestamps, and reviewer identity.",
         ),
-        slot(
+        validation_slot(
             "search-entity-analyst-verified-resolution",
             ready=False,
             evidence="analyst_verified_entity_resolution=false",
             blocker_id="analyst-verified-entity-resolution-required",
             operator_action="Require analyst verification before reporting person/account/entity resolution claims.",
         ),
-        slot(
+        validation_slot(
             "search-entity-merge-split-workflow",
             ready=False,
             evidence="entity_merge_split_workflow=false",
             blocker_id="entity-merge-split-workflow-required",
             operator_action="Add GUI/workflow support for merge, split, undo, and audit of entity decisions.",
         ),
-        slot(
+        validation_slot(
             "search-entity-trusted-review-diff",
             ready=trusted_diff.get("status") == "pass",
             evidence=f"trusted_diff_status={trusted_diff.get('status', 'missing')}",
             blocker_id=ANALYSIS_TRUSTED_DIFF_BLOCKERS[47],
             operator_action="Attach a passing analyst entity review diff.",
         ),
-        slot(
+        validation_slot(
             "search-entity-false-positive-corpus",
             ready=False,
             evidence="entity_false_positive_corpus_attached=false",
             blocker_id="entity-false-positive-corpus-required",
             operator_action="Measure false positives, missed aliases, and normalization drift with known-answer fixtures.",
         ),
-        slot(
+        validation_slot(
             "search-entity-independent-review",
             ready=False,
             evidence="independent_review_signoff_present=false",
@@ -420,13 +400,6 @@ def build_entity_report_grade_validation_plan(
             operator_action="Attach independent reviewer signoff before entity resolution wording.",
         ),
     ]
-    blockers = sorted(
-        {
-            str(item.get("blocker_id"))
-            for item in validation_slots
-            if item.get("status") != "complete" and item.get("blocker_id")
-        }
-    )
     plan: dict[str, object] = {
         "profile_version": ENTITY_REPORT_GRADE_VALIDATION_PLAN_VERSION,
         "item_number": 47,
@@ -441,13 +414,7 @@ def build_entity_report_grade_validation_plan(
         "entity_review_profile_sha256": review_profile_hash,
         "entity_citation_manifest_sha256": citation_manifest_hash,
         "trusted_diff_status": str(trusted_diff.get("status") or "missing"),
-        "ready_slot_count": sum(1 for item in validation_slots if item.get("status") == "complete"),
-        "blocking_slot_count": sum(1 for item in validation_slots if item.get("status") != "complete"),
-        "validation_status": "report-validation-blocked" if blockers else "ready-for-report-review",
-        "commercial_grade": False,
-        "commercial_grade_ready": False,
-        "validation_slots": validation_slots,
-        "blockers": blockers,
+        **validation_slot_outcome(validation_slots),
         "commercial_grade_blockers": list(ENTITY_REPORT_GRADE_BLOCKERS),
         "validation_commands": [
             "rapidtriage search <case-db-or-output> --keyword <keyword> --output search-results.json",
@@ -469,9 +436,7 @@ def build_entity_report_grade_validation_plan(
             ),
         },
     }
-    plan["validation_plan_sha256"] = stable_analysis_sha256(
-        {key: value for key, value in plan.items() if key != "validation_plan_sha256"}
-    )
+    plan["validation_plan_sha256"] = stable_analysis_sha256(plan)
     return plan
 
 
@@ -530,7 +495,7 @@ def iter_entities(text: str) -> Iterable[tuple[str, str]]:
 
 
 def iter_structured_entities(match: Mapping[str, object]) -> Iterable[tuple[str, str]]:
-    payload = match.get("metadata") if isinstance(match.get("metadata"), Mapping) else {}
+    payload = as_mapping(match.get("metadata"))
     candidates = collect_structured_entity_candidates(payload)
     candidates.extend(collect_structured_entity_candidates(match))
     seen: set[tuple[str, str]] = set()

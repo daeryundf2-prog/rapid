@@ -6,6 +6,7 @@ import datetime as dt
 from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
 
+from ..report_grade import as_mapping, validation_slot, validation_slot_outcome
 from .identity import stable_analysis_sha256, stable_id
 from .policy import ANALYSIS_TRUSTED_DIFF_BLOCKERS, component_report_grade_assessment
 
@@ -221,9 +222,7 @@ def build_timeline_citation_manifest(
         ],
         "ready_for_court_report": False,
     }
-    manifest["manifest_sha256"] = stable_analysis_sha256(
-        {key: value for key, value in manifest.items() if key != "manifest_sha256"}
-    )
+    manifest["manifest_sha256"] = stable_analysis_sha256(manifest)
     return manifest
 
 
@@ -241,30 +240,7 @@ def build_timeline_report_grade_validation_plan(
     source_viewer_locator_count = int(timeline_citation_manifest.get("source_viewer_locator_count") or 0)
     event_page_count = int(timeline_correlation_profile.get("event_page_count") or 0)
     missing_timezone_count = int(timeline_correlation_profile.get("missing_timezone_count") or 0)
-    timezone_counts = (
-        timeline_correlation_profile.get("timezone_counts")
-        if isinstance(timeline_correlation_profile.get("timezone_counts"), Mapping)
-        else {}
-    )
-
-    def slot(
-        slot_id: str,
-        *,
-        ready: bool,
-        evidence: str,
-        blocker_id: str | None = None,
-        operator_action: str = "",
-    ) -> dict[str, object]:
-        row: dict[str, object] = {
-            "slot_id": slot_id,
-            "status": "complete" if ready else "external-required",
-            "evidence": evidence,
-        }
-        if blocker_id and not ready:
-            row["blocker_id"] = blocker_id
-        if operator_action:
-            row["operator_action"] = operator_action
-        return row
+    timezone_counts = as_mapping(timeline_correlation_profile.get("timezone_counts"))
 
     utc_normalized = bool(events) and all(
         "+" in str(event.get("timestamp", "")) or str(event.get("timestamp", "")).endswith("Z")
@@ -272,84 +248,84 @@ def build_timeline_report_grade_validation_plan(
         if isinstance(event, Mapping)
     )
     validation_slots = [
-        slot(
+        validation_slot(
             "search-timeline-timestamp-extraction",
             ready=bool(events),
             evidence=f"event_count={len(events)}",
             blocker_id="search-timeline-events-required",
             operator_action="Run search analysis on timestamp-bearing results so timeline events are emitted.",
         ),
-        slot(
+        validation_slot(
             "search-timeline-utc-normalization",
             ready=utc_normalized,
             evidence=f"utc_normalized={utc_normalized} missing_timezone_count={missing_timezone_count}",
             blocker_id="search-timeline-utc-normalization-required",
             operator_action="Normalize source timestamps while preserving the original source timezone assumption.",
         ),
-        slot(
+        validation_slot(
             "search-timeline-correlation-profile-emitted",
             ready=timeline_correlation_profile.get("profile_version") == "timeline-correlation-review-v1",
             evidence=f"timeline_correlation_profile_sha256={correlation_profile_hash}",
             blocker_id="search-timeline-correlation-profile-required",
             operator_action="Regenerate analysis so timeline page/timezone metadata is available to reviewers.",
         ),
-        slot(
+        validation_slot(
             "search-timeline-citation-manifest-emitted",
             ready=bool(citation_manifest_hash),
             evidence=f"timeline_citation_manifest_sha256={citation_manifest_hash}",
             blocker_id="search-timeline-citation-manifest-required",
             operator_action="Generate the timeline citation manifest before using timeline output in a report.",
         ),
-        slot(
+        validation_slot(
             "search-timeline-event-source-viewer-locators",
             ready=event_citation_count > 0 and source_viewer_locator_count > 0,
             evidence=f"event_citation_count={event_citation_count} source_viewer_locator_count={source_viewer_locator_count}",
             blocker_id="search-timeline-event-source-viewer-locators-required",
             operator_action="Attach source viewer locators for every report candidate timeline event.",
         ),
-        slot(
+        validation_slot(
             "search-timeline-timezone-and-cursor-metadata",
             ready=event_page_count >= 1 and bool(timezone_counts),
             evidence=f"event_page_count={event_page_count} timezone_count_keys={len(timezone_counts)}",
             blocker_id="search-timeline-timezone-cursor-metadata-required",
             operator_action="Emit bounded cursor/page metadata and timezone distribution for timeline review.",
         ),
-        slot(
+        validation_slot(
             "search-timeline-full-case-join",
             ready=False,
             evidence="full_case_join_supported=false",
             blocker_id="full-case-timeline-join-required",
             operator_action="Join all Case DB artifact families before calling this case chronology.",
         ),
-        slot(
+        validation_slot(
             "search-timeline-timezone-skew-validation",
             ready=False,
             evidence="clock_skew_overlay_supported=false",
             blocker_id="timezone-skew-validation-required",
             operator_action="Validate timezone assumptions and device clock skew against known-answer evidence.",
         ),
-        slot(
+        validation_slot(
             "search-timeline-cursor-paged-api",
             ready=False,
             evidence="cursor_api_supported=false",
             blocker_id="cursor-paged-timeline-required",
             operator_action="Expose cursor-paged timeline APIs before opening large case-wide timelines.",
         ),
-        slot(
+        validation_slot(
             "search-timeline-review-annotation-overlay",
             ready=False,
             evidence="review_annotation_overlay_supported=false",
             blocker_id="timeline-review-annotation-overlay-required",
             operator_action="Persist analyst annotations, reviewed state, and source-row decisions on timeline events.",
         ),
-        slot(
+        validation_slot(
             "search-timeline-known-answer-trusted-diff",
             ready=trusted_diff.get("status") == "pass",
             evidence=f"trusted_diff_status={trusted_diff.get('status', 'missing')}",
             blocker_id=ANALYSIS_TRUSTED_DIFF_BLOCKERS[49],
             operator_action="Attach a passing trusted timeline-order/source-citation diff before report use.",
         ),
-        slot(
+        validation_slot(
             "search-timeline-large-case-validation",
             ready=False,
             evidence="large_case_timeline_validation=false",
@@ -357,12 +333,6 @@ def build_timeline_report_grade_validation_plan(
             operator_action="Run large-case timeline validation and capture p95 latency, memory, and failure thresholds.",
         ),
     ]
-    blockers = sorted(
-        str(slot_row.get("blocker_id"))
-        for slot_row in validation_slots
-        if slot_row.get("status") != "complete" and slot_row.get("blocker_id")
-    )
-    ready_slot_count = sum(1 for slot_row in validation_slots if slot_row.get("status") == "complete")
     plan: dict[str, object] = {
         "profile_version": TIMELINE_REPORT_GRADE_VALIDATION_PLAN_VERSION,
         "item_number": 49,
@@ -377,13 +347,7 @@ def build_timeline_report_grade_validation_plan(
         "timeline_correlation_profile_sha256": correlation_profile_hash,
         "timeline_citation_manifest_sha256": citation_manifest_hash,
         "trusted_diff_status": str(trusted_diff.get("status") or "missing"),
-        "ready_slot_count": ready_slot_count,
-        "blocking_slot_count": len(blockers),
-        "validation_status": "report-validation-blocked",
-        "commercial_grade": False,
-        "commercial_grade_ready": False,
-        "validation_slots": validation_slots,
-        "blockers": blockers,
+        **validation_slot_outcome(validation_slots),
         "commercial_grade_blockers": list(TIMELINE_REPORT_GRADE_BLOCKERS),
         "validation_commands": [
             "rapidtriage search <case> --query <keyword> --json",
@@ -400,9 +364,7 @@ def build_timeline_report_grade_validation_plan(
             ),
         },
     }
-    plan["validation_plan_sha256"] = stable_analysis_sha256(
-        {key: value for key, value in plan.items() if key != "validation_plan_sha256"}
-    )
+    plan["validation_plan_sha256"] = stable_analysis_sha256(plan)
     return plan
 
 

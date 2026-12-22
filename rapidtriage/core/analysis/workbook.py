@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections import Counter
 from collections.abc import Mapping, Sequence
 
+from ..report_grade import validation_slot, validation_slot_outcome
 from .identity import stable_analysis_sha256, stable_id
 from .policy import ANALYSIS_TRUSTED_DIFF_BLOCKERS, component_report_grade_assessment
 
@@ -252,9 +253,7 @@ def build_workbook_citation_manifest(
         ],
         "ready_for_court_report": False,
     }
-    manifest["manifest_sha256"] = stable_analysis_sha256(
-        {key: value for key, value in manifest.items() if key != "manifest_sha256"}
-    )
+    manifest["manifest_sha256"] = stable_analysis_sha256(manifest)
     return manifest
 
 
@@ -274,62 +273,43 @@ def build_workbook_report_grade_validation_plan(
     review_question_count = int(workbook_review_profile.get("review_question_count") or 0)
     evidence_attachment_count = int(workbook_review_profile.get("evidence_attachment_count") or 0)
 
-    def slot(
-        slot_id: str,
-        *,
-        ready: bool,
-        evidence: str,
-        blocker_id: str | None = None,
-        operator_action: str = "",
-    ) -> dict[str, object]:
-        row: dict[str, object] = {
-            "slot_id": slot_id,
-            "status": "complete" if ready else "external-required",
-            "evidence": evidence,
-        }
-        if blocker_id and not ready:
-            row["blocker_id"] = blocker_id
-        if operator_action:
-            row["operator_action"] = operator_action
-        return row
-
     validation_slots = [
-        slot(
+        validation_slot(
             "search-workbook-draft-hypotheses-generated",
             ready=bool(hypotheses),
             evidence=f"hypothesis_count={len(hypotheses)}",
             blocker_id="search-workbook-draft-hypotheses-required",
             operator_action="Run search analysis so draft hypotheses are generated from search pivots.",
         ),
-        slot(
+        validation_slot(
             "search-workbook-review-profile-emitted",
             ready=workbook_review_profile.get("profile_version") == "hypothesis-workbook-review-v1",
             evidence=f"workbook_review_profile_sha256={review_profile_hash}",
             blocker_id="search-workbook-review-profile-required",
             operator_action="Regenerate analysis so review queue and required actions are available.",
         ),
-        slot(
+        validation_slot(
             "search-workbook-citation-manifest-emitted",
             ready=bool(citation_manifest_hash),
             evidence=f"workbook_citation_manifest_sha256={citation_manifest_hash}",
             blocker_id="search-workbook-citation-manifest-required",
             operator_action="Generate the workbook citation manifest before using workbook output in a report.",
         ),
-        slot(
+        validation_slot(
             "search-workbook-hypothesis-source-viewer-locators",
             ready=hypothesis_citation_count > 0,
             evidence=f"hypothesis_citation_count={hypothesis_citation_count}",
             blocker_id="search-workbook-hypothesis-source-viewer-locators-required",
             operator_action="Attach source viewer locators for workbook hypothesis review.",
         ),
-        slot(
+        validation_slot(
             "search-workbook-evidence-cluster-refs",
             ready=evidence_cluster_ref_count > 0,
             evidence=f"evidence_cluster_ref_count={evidence_cluster_ref_count}",
             blocker_id="search-workbook-evidence-cluster-refs-required",
             operator_action="Attach evidence cluster references to draft hypotheses.",
         ),
-        slot(
+        validation_slot(
             "search-workbook-review-queue-and-questions",
             ready=review_queue_count > 0 and review_question_count > 0,
             evidence=(
@@ -339,42 +319,42 @@ def build_workbook_report_grade_validation_plan(
             blocker_id="search-workbook-review-queue-required",
             operator_action="Emit review queue, analyst questions, and evidence counts for each hypothesis.",
         ),
-        slot(
+        validation_slot(
             "search-workbook-editable-persistent-workbook",
             ready=False,
             evidence="editable_workbook_supported=false persistent_workbook_supported=false",
             blocker_id="editable-persistent-workbook-required",
             operator_action="Persist analyst edits, status, notes, and workbook state in the Case DB.",
         ),
-        slot(
+        validation_slot(
             "search-workbook-source-row-evidence-attachment",
             ready=False,
             evidence="source_row_evidence_attachment_workflow=false",
             blocker_id="source-row-evidence-attachment-workflow-required",
             operator_action="Attach verified source-row citations instead of cluster references before report export.",
         ),
-        slot(
+        validation_slot(
             "search-workbook-reviewer-assignment-workflow",
             ready=False,
             evidence="reviewer_assignment_workflow=false",
             blocker_id="reviewer-assignment-workflow-required",
             operator_action="Persist reviewer assignments, decision state, and conflict-aware handoffs.",
         ),
-        slot(
+        validation_slot(
             "search-workbook-report-section-export",
             ready=False,
             evidence="report_section_export_supported=false",
             blocker_id="report-section-export-required",
             operator_action="Export reviewed workbook sections with source citations and limitation wording.",
         ),
-        slot(
+        validation_slot(
             "search-workbook-version-history",
             ready=False,
             evidence="version_history_supported=false",
             blocker_id="workbook-version-history-required",
             operator_action="Record version history and immutable reviewer decision changes.",
         ),
-        slot(
+        validation_slot(
             "search-workbook-trusted-rubric-diff",
             ready=trusted_diff.get("status") == "pass",
             evidence=f"trusted_diff_status={trusted_diff.get('status', 'missing')}",
@@ -382,12 +362,6 @@ def build_workbook_report_grade_validation_plan(
             operator_action="Attach a passing trusted workbook rubric diff before report use.",
         ),
     ]
-    blockers = sorted(
-        str(slot_row.get("blocker_id"))
-        for slot_row in validation_slots
-        if slot_row.get("status") != "complete" and slot_row.get("blocker_id")
-    )
-    ready_slot_count = sum(1 for slot_row in validation_slots if slot_row.get("status") == "complete")
     plan: dict[str, object] = {
         "profile_version": WORKBOOK_REPORT_GRADE_VALIDATION_PLAN_VERSION,
         "item_number": 50,
@@ -403,13 +377,7 @@ def build_workbook_report_grade_validation_plan(
         "workbook_review_profile_sha256": review_profile_hash,
         "workbook_citation_manifest_sha256": citation_manifest_hash,
         "trusted_diff_status": str(trusted_diff.get("status") or "missing"),
-        "ready_slot_count": ready_slot_count,
-        "blocking_slot_count": len(blockers),
-        "validation_status": "report-validation-blocked",
-        "commercial_grade": False,
-        "commercial_grade_ready": False,
-        "validation_slots": validation_slots,
-        "blockers": blockers,
+        **validation_slot_outcome(validation_slots),
         "commercial_grade_blockers": list(WORKBOOK_REPORT_GRADE_BLOCKERS),
         "validation_commands": [
             "rapidtriage search <case> --query <keyword> --json",
@@ -426,9 +394,7 @@ def build_workbook_report_grade_validation_plan(
             ),
         },
     }
-    plan["validation_plan_sha256"] = stable_analysis_sha256(
-        {key: value for key, value in plan.items() if key != "validation_plan_sha256"}
-    )
+    plan["validation_plan_sha256"] = stable_analysis_sha256(plan)
     return plan
 
 

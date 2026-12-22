@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 
+from .accuracy_gates import analysis_core_accuracy_gates
 from .clusters import build_result_clusters
 from .correlated_timeline import build_correlated_timeline
 from .deduplication import build_search_hit_deduplication
@@ -13,7 +14,6 @@ from .policy import ANALYSIS_GAP_IDS, ANALYSIS_NATIVE_CAPABILITIES
 from .readiness import (
     analysis_analyst_review_profile,
     analysis_commercial_uplift_evidence,
-    analysis_core_accuracy_gates,
     analysis_report_grade_assessment,
 )
 from .review_workflow import build_analysis_review_workflow_manifest

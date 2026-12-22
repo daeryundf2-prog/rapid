@@ -6,6 +6,12 @@ from collections import defaultdict
 from collections.abc import Mapping, Sequence
 
 from ..forensic_accuracy import build_accuracy_gate
+from ..report_grade import (
+    as_mapping,
+    validation_plan_fields,
+    validation_slot,
+    validation_slot_outcome,
+)
 from .identity import stable_analysis_sha256, stable_id
 from .policy import (
     ANALYSIS_TRUSTED_DIFF_BLOCKERS,
@@ -213,9 +219,7 @@ def build_search_dedup_manifest(
         ],
         "ready_for_court_report": False,
     }
-    manifest["manifest_sha256"] = stable_analysis_sha256(
-        {key: value for key, value in manifest.items() if key != "manifest_sha256"}
-    )
+    manifest["manifest_sha256"] = stable_analysis_sha256(manifest)
     return manifest
 
 
@@ -227,26 +231,7 @@ def build_search_dedup_report_grade_validation_plan(
     dedup_review_profile: Mapping[str, object],
     trusted_diff: Mapping[str, object] | None = None,
 ) -> dict[str, object]:
-    trusted_diff = trusted_diff if isinstance(trusted_diff, Mapping) else {}
-
-    def slot(
-        slot_id: str,
-        *,
-        ready: bool,
-        evidence: str,
-        blocker_id: str | None = None,
-        operator_action: str = "",
-    ) -> dict[str, object]:
-        row: dict[str, object] = {
-            "slot_id": slot_id,
-            "status": "complete" if ready else "external-required",
-            "evidence": evidence,
-        }
-        if blocker_id and not ready:
-            row["blocker_id"] = blocker_id
-        if operator_action:
-            row["operator_action"] = operator_action
-        return row
+    trusted_diff = as_mapping(trusted_diff)
 
     group_count = int(summary.get("duplicate_group_count") or 0)
     duplicate_match_count = int(summary.get("duplicate_match_count") or 0)
@@ -255,35 +240,35 @@ def build_search_dedup_report_grade_validation_plan(
     manifest_hash = str(dedup_manifest.get("manifest_sha256") or "")
     review_group_count = int(dedup_review_profile.get("duplicate_group_count") or 0)
     validation_slots = [
-        slot(
+        validation_slot(
             "search-dedup-fingerprint-generation",
             ready=unique_fingerprint_count >= 0,
             evidence=f"unique_fingerprint_count={unique_fingerprint_count}",
             blocker_id="search-dedup-fingerprint-generation-required",
             operator_action="Generate stable fingerprints for every returned search hit.",
         ),
-        slot(
+        validation_slot(
             "search-dedup-group-counts",
             ready=group_count >= 0 and duplicate_match_count >= 0,
             evidence=f"duplicate_group_count={group_count} duplicate_match_count={duplicate_match_count}",
             blocker_id="search-dedup-group-counts-required",
             operator_action="Emit duplicate group and duplicate match counts.",
         ),
-        slot(
+        validation_slot(
             "search-dedup-representative-hit-links",
             ready=group_count == 0 or any(isinstance(group, Mapping) and group.get("match_indices") for group in groups),
             evidence=f"group_count={group_count} representative_links={sum(1 for group in groups if isinstance(group, Mapping) and group.get('match_indices'))}",
             blocker_id="search-dedup-representative-hit-links-required",
             operator_action="Preserve representative match indices for duplicate review.",
         ),
-        slot(
+        validation_slot(
             "search-dedup-citation-manifest-emitted",
             ready=bool(manifest_hash),
             evidence=f"search_dedup_manifest_sha256={manifest_hash}",
             blocker_id="search-dedup-citation-manifest-required",
             operator_action="Attach a bounded citation manifest before using duplicate groups in report review.",
         ),
-        slot(
+        validation_slot(
             "search-dedup-member-row-hashes-and-locators",
             ready=member_row_hash_count >= max(0, min(duplicate_match_count, 1))
             and isinstance(dedup_manifest.get("source_viewer_locator"), Mapping),
@@ -291,49 +276,49 @@ def build_search_dedup_report_grade_validation_plan(
             blocker_id="search-dedup-member-row-hashes-required",
             operator_action="Emit member row hashes and source-viewer locators for representative and duplicate members.",
         ),
-        slot(
+        validation_slot(
             "search-dedup-collapse-review-profile",
             ready=bool(dedup_review_profile.get("collapse_preview_supported")),
             evidence=f"review_group_count={review_group_count} collapse_preview_supported={dedup_review_profile.get('collapse_preview_supported', False)}",
             blocker_id="search-dedup-collapse-review-profile-required",
             operator_action="Expose collapse preview as analyst review aid, not automatic suppression.",
         ),
-        slot(
+        validation_slot(
             "search-dedup-case-db-suppression-state",
             ready=False,
             evidence=f"case_db_suppression_state={dedup_review_profile.get('case_db_suppression_state', False)}",
             blocker_id="case-db-duplicate-suppression-state-required",
             operator_action="Persist analyst duplicate suppression decisions in the Case DB with immutable audit history.",
         ),
-        slot(
+        validation_slot(
             "search-dedup-fuzzy-near-duplicate-text-corpus",
             ready=False,
             evidence="fuzzy_near_duplicate_text_corpus=false",
             blocker_id="fuzzy-near-duplicate-text-corpus-required",
             operator_action="Validate normalized/fuzzy text duplicate groups against a known-answer corpus.",
         ),
-        slot(
+        validation_slot(
             "search-dedup-perceptual-media-duplicate-corpus",
             ready=False,
             evidence="perceptual_media_duplicate_corpus=false",
             blocker_id="perceptual-media-duplicate-corpus-required",
             operator_action="Validate image/video duplicate grouping against a perceptual media corpus.",
         ),
-        slot(
+        validation_slot(
             "search-dedup-ocr-duplicate-corpus",
             ready=False,
             evidence="ocr_duplicate_corpus=false",
             blocker_id="ocr-duplicate-corpus-required",
             operator_action="Validate OCR-derived duplicate groups against engine/version-specific OCR corpora.",
         ),
-        slot(
+        validation_slot(
             "search-dedup-trusted-duplicate-manifest-diff",
             ready=trusted_diff.get("status") == "pass",
             evidence=f"trusted_diff_status={trusted_diff.get('status', 'missing')}",
             blocker_id=ANALYSIS_TRUSTED_DIFF_BLOCKERS[60],
             operator_action="Attach a passing trusted duplicate-manifest diff before making suppression-ready claims.",
         ),
-        slot(
+        validation_slot(
             "search-dedup-large-case-performance-validation",
             ready=False,
             evidence="large_case_dedup_performance_validation=false",
@@ -341,13 +326,6 @@ def build_search_dedup_report_grade_validation_plan(
             operator_action="Run large search-result dedup benchmarks and preserve p95 latency/memory evidence.",
         ),
     ]
-    blockers = sorted(
-        {
-            str(slot_row["blocker_id"])
-            for slot_row in validation_slots
-            if slot_row.get("status") != "complete" and slot_row.get("blocker_id")
-        }
-    )
     plan: dict[str, object] = {
         "profile_version": SEARCH_DEDUP_REPORT_GRADE_VALIDATION_PLAN_VERSION,
         "item_number": 60,
@@ -360,13 +338,7 @@ def build_search_dedup_report_grade_validation_plan(
         "search_dedup_manifest_sha256": manifest_hash,
         "dedup_review_profile_version": str(dedup_review_profile.get("profile_version") or ""),
         "trusted_diff_status": str(trusted_diff.get("status") or "missing"),
-        "ready_slot_count": sum(1 for slot_row in validation_slots if slot_row.get("status") == "complete"),
-        "blocking_slot_count": sum(1 for slot_row in validation_slots if slot_row.get("status") != "complete"),
-        "validation_status": "report-validation-blocked" if blockers else "ready-for-report-review",
-        "commercial_grade": False,
-        "commercial_grade_ready": False,
-        "validation_slots": validation_slots,
-        "blockers": blockers,
+        **validation_slot_outcome(validation_slots),
         "commercial_grade_blockers": list(SEARCH_DEDUP_REPORT_GRADE_BLOCKERS),
         "validation_commands": [
             "rapidtriage search <case-db-or-output> --keyword <keyword> --output search-results.json",
@@ -388,9 +360,7 @@ def build_search_dedup_report_grade_validation_plan(
             ),
         },
     }
-    plan["validation_plan_sha256"] = stable_analysis_sha256(
-        {key: value for key, value in plan.items() if key != "validation_plan_sha256"}
-    )
+    plan["validation_plan_sha256"] = stable_analysis_sha256(plan)
     return plan
 
 
@@ -413,20 +383,20 @@ def search_deduplication_core_accuracy_gates(
         satisfied.append("source/path references")
     if any(group.get("collapse_hint") for group in groups):
         satisfied.append("collapse preview profile")
-    dedup_manifest = dedup_manifest if isinstance(dedup_manifest, Mapping) else {}
+    dedup_manifest = as_mapping(dedup_manifest)
     if dedup_manifest.get("manifest_sha256"):
         satisfied.append("dedup citation manifest")
     if dedup_manifest.get("member_row_hash_count"):
         satisfied.append("duplicate member row hashes")
     if isinstance(dedup_manifest.get("source_viewer_locator"), Mapping):
         satisfied.append("dedup source viewer locators")
-    validation_plan = validation_plan if isinstance(validation_plan, Mapping) else {}
+    validation_plan = as_mapping(validation_plan)
     if validation_plan.get("validation_plan_sha256"):
         satisfied.append("dedup report-grade validation plan")
     if int(validation_plan.get("ready_slot_count") or 0) >= 6:
         satisfied.append("dedup report-grade ready slots")
     satisfied.append("near-duplicate limitation warning")
-    trusted_diff = trusted_diff if isinstance(trusted_diff, Mapping) else {}
+    trusted_diff = as_mapping(trusted_diff)
     if trusted_diff.get("status") == "pass":
         satisfied.append(ANALYSIS_TRUSTED_DIFF_CHECKS[60])
     return [
@@ -458,9 +428,17 @@ def search_deduplication_commercial_uplift_evidence(
     for gate in core_accuracy_gates:
         if gate.get("gap_id") == SEARCH_DEDUP_GAP_ID:
             passed.extend(str(item) for item in gate.get("satisfied_checks") or [])
+    failed = [
+        "persistent-dedup-suppression-workflow",
+        "fuzzy-near-duplicate-text-grouping",
+        "perceptual-media-duplicate-grouping",
+        "case-db-duplicate-suppression-state",
+    ]
+    if as_mapping(trusted_diff).get("status") != "pass":
+        failed.append(ANALYSIS_TRUSTED_DIFF_BLOCKERS[60])
     assessment = search_deduplication_assessment()
-    dedup_manifest = dedup_manifest if isinstance(dedup_manifest, Mapping) else {}
-    validation_plan = validation_plan if isinstance(validation_plan, Mapping) else {}
+    dedup_manifest = as_mapping(dedup_manifest)
+    validation_plan = as_mapping(validation_plan)
     return {
         "batch_id": "commercial-uplift-056-060",
         "item_numbers": [60],
@@ -473,25 +451,13 @@ def search_deduplication_commercial_uplift_evidence(
             f"search_dedup_report_grade_validation_plan_sha256:{validation_plan.get('validation_plan_sha256', '')}",
         ],
         "reportability_decision": search_deduplication_reportability_decision(
-            failed_validation_check_ids=[
-                "persistent-dedup-suppression-workflow",
-                "fuzzy-near-duplicate-text-grouping",
-                "perceptual-media-duplicate-grouping",
-                "case-db-duplicate-suppression-state",
-                *([] if isinstance(trusted_diff, Mapping) and trusted_diff.get("status") == "pass" else [ANALYSIS_TRUSTED_DIFF_BLOCKERS[60]]),
-            ],
+            failed_validation_check_ids=failed,
             assessment_blockers=list(assessment["blockers"]),
             summary=summary,
             validation_plan=validation_plan,
         ),
         "passed_validation_check_ids": sorted(set(passed)),
-        "failed_validation_check_ids": [
-            "persistent-dedup-suppression-workflow",
-            "fuzzy-near-duplicate-text-grouping",
-            "perceptual-media-duplicate-grouping",
-            "case-db-duplicate-suppression-state",
-            *([] if isinstance(trusted_diff, Mapping) and trusted_diff.get("status") == "pass" else [ANALYSIS_TRUSTED_DIFF_BLOCKERS[60]]),
-        ],
+        "failed_validation_check_ids": failed,
         "trusted_diff": dict(trusted_diff) if isinstance(trusted_diff, Mapping) else {
             "status": "missing",
             "blocker_id": ANALYSIS_TRUSTED_DIFF_BLOCKERS[60],
@@ -508,10 +474,7 @@ def search_deduplication_commercial_uplift_evidence(
             "dedup_manifest_hash": str(dedup_manifest.get("manifest_sha256") or ""),
             "dedup_member_row_hash_count": int(dedup_manifest.get("member_row_hash_count") or 0),
             "dedup_source_viewer_locator": bool(dedup_manifest.get("source_viewer_locator")),
-            "dedup_report_grade_validation_plan_present": bool(validation_plan),
-            "dedup_report_grade_validation_plan_hash": str(validation_plan.get("validation_plan_sha256") or ""),
-            "dedup_report_grade_ready_slot_count": int(validation_plan.get("ready_slot_count") or 0),
-            "dedup_report_grade_blocking_slot_count": int(validation_plan.get("blocking_slot_count") or 0),
+            **validation_plan_fields("dedup", validation_plan),
             "media_perceptual_duplicate_grouping": False,
             "case_db_suppression_state": False,
         },
@@ -528,7 +491,7 @@ def search_deduplication_reportability_decision(
 ) -> dict[str, object]:
     blockers = {str(item) for item in assessment_blockers if str(item)}
     blockers.update(f"check:{item}" for item in failed_validation_check_ids)
-    validation_plan = validation_plan if isinstance(validation_plan, Mapping) else {}
+    validation_plan = as_mapping(validation_plan)
     blockers.update(str(item) for item in validation_plan.get("blockers", []) if str(item))
     return {
         "profile_version": "search-deduplication-reportability-decision-v1",
@@ -538,10 +501,7 @@ def search_deduplication_reportability_decision(
         "blockers": sorted(blockers),
         "duplicate_group_count": int(summary.get("duplicate_group_count") or 0),
         "duplicate_match_count": int(summary.get("duplicate_match_count") or 0),
-        "dedup_report_grade_validation_plan_present": bool(validation_plan),
-        "dedup_report_grade_validation_plan_hash": str(validation_plan.get("validation_plan_sha256") or ""),
-        "dedup_report_grade_ready_slot_count": int(validation_plan.get("ready_slot_count") or 0),
-        "dedup_report_grade_blocking_slot_count": int(validation_plan.get("blocking_slot_count") or 0),
+        **validation_plan_fields("dedup", validation_plan),
         "ready_for_court_report": False,
         "required_before_report": [
             "validate exact, fuzzy text, perceptual image/video, and OCR duplicate groups against a large known-answer corpus",
@@ -588,7 +548,7 @@ def build_dedup_review_profile(*, groups: Sequence[Mapping[str, object]], summar
 
 
 def dedupe_fingerprint(match: Mapping[str, object]) -> str:
-    metadata = match.get("metadata") if isinstance(match.get("metadata"), Mapping) else {}
+    metadata = as_mapping(match.get("metadata"))
     hashes = []
     for key in ("sha256", "sha1", "md5", "hash"):
         value = metadata.get(key) or match.get(key)

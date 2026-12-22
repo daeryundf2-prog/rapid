@@ -6,6 +6,7 @@ from collections import Counter, defaultdict
 from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 
+from ..report_grade import validation_slot, validation_slot_outcome
 from .identity import stable_analysis_sha256, stable_id
 from .policy import ANALYSIS_TRUSTED_DIFF_BLOCKERS, component_report_grade_assessment
 
@@ -257,9 +258,7 @@ def build_cluster_citation_manifest(
         ],
         "ready_for_court_report": False,
     }
-    manifest["manifest_sha256"] = stable_analysis_sha256(
-        {key: value for key, value in manifest.items() if key != "manifest_sha256"}
-    )
+    manifest["manifest_sha256"] = stable_analysis_sha256(manifest)
     return manifest
 
 
@@ -277,55 +276,36 @@ def build_cluster_report_grade_validation_plan(
     representative_citation_count = int(cluster_citation_manifest.get("representative_citation_count") or 0)
     cluster_entry_count = int(cluster_citation_manifest.get("cluster_entry_count") or 0)
 
-    def slot(
-        slot_id: str,
-        *,
-        ready: bool,
-        evidence: str,
-        blocker_id: str | None = None,
-        operator_action: str = "",
-    ) -> dict[str, object]:
-        row: dict[str, object] = {
-            "slot_id": slot_id,
-            "status": "complete" if ready else "external-required",
-            "evidence": evidence,
-        }
-        if blocker_id and not ready:
-            row["blocker_id"] = blocker_id
-        if operator_action:
-            row["operator_action"] = operator_action
-        return row
-
     validation_slots = [
-        slot(
+        validation_slot(
             "search-cluster-bounded-generation",
             ready=bool(clusters),
             evidence=f"cluster_count={len(clusters)} match_count={len(matches)}",
             blocker_id="search-cluster-generation-required",
             operator_action="Run search analysis on the result set so bounded clusters are emitted.",
         ),
-        slot(
+        validation_slot(
             "search-cluster-review-profile-emitted",
             ready=cluster_review_profile.get("profile_version") == "large-result-cluster-review-v1",
             evidence=f"cluster_review_profile_sha256={review_profile_hash}",
             blocker_id="search-cluster-review-profile-required",
             operator_action="Regenerate analysis so the cluster review profile is available to the reviewer.",
         ),
-        slot(
+        validation_slot(
             "search-cluster-citation-manifest-emitted",
             ready=bool(citation_manifest_hash),
             evidence=f"cluster_citation_manifest_sha256={citation_manifest_hash}",
             blocker_id="search-cluster-citation-manifest-required",
             operator_action="Generate the citation manifest before using cluster output in a report.",
         ),
-        slot(
+        validation_slot(
             "search-cluster-representative-source-viewer-locators",
             ready=representative_citation_count > 0,
             evidence=f"representative_citation_count={representative_citation_count}",
             blocker_id="search-cluster-source-viewer-locators-required",
             operator_action="Attach representative source viewer locators for every report candidate cluster.",
         ),
-        slot(
+        validation_slot(
             "search-cluster-truncation-controls",
             ready="max_clusters" in cluster_review_profile and "review_queue_count" in cluster_review_profile,
             evidence=(
@@ -335,49 +315,49 @@ def build_cluster_report_grade_validation_plan(
             blocker_id="search-cluster-truncation-controls-required",
             operator_action="Record max-cluster and review-queue caps before large-case use.",
         ),
-        slot(
+        validation_slot(
             "search-cluster-representative-first-review",
             ready=bool(cluster_review_profile.get("representative_first_review")),
             evidence=f"representative_first_review={bool(cluster_review_profile.get('representative_first_review'))}",
             blocker_id="search-cluster-representative-first-review-required",
             operator_action="Enable representative-first review before using clusters as a triage queue.",
         ),
-        slot(
+        validation_slot(
             "search-cluster-persistent-review-state",
             ready=False,
             evidence="persistent_review_state=false",
             blocker_id="persistent-cluster-review-state-required",
             operator_action="Persist analyst cluster review decisions, promoted/noise state, notes, and timestamps.",
         ),
-        slot(
+        validation_slot(
             "search-cluster-near-duplicate-text-media",
             ready=False,
             evidence="near_duplicate_text_media_clustering=false",
             blocker_id="near-duplicate-text-media-clustering-required",
             operator_action="Validate near-duplicate text/media clustering before semantic clustering claims.",
         ),
-        slot(
+        validation_slot(
             "search-cluster-trusted-review-diff",
             ready=trusted_diff.get("status") == "pass",
             evidence=f"trusted_diff_status={trusted_diff.get('status', 'missing')}",
             blocker_id=ANALYSIS_TRUSTED_DIFF_BLOCKERS[46],
             operator_action="Attach a passing hand-labeled cluster review diff.",
         ),
-        slot(
+        validation_slot(
             "search-cluster-false-positive-corpus",
             ready=False,
             evidence="false_positive_noise_corpus_attached=false",
             blocker_id="cluster-false-positive-corpus-required",
             operator_action="Measure high-volume/noise cluster false-positive rates with a known-answer corpus.",
         ),
-        slot(
+        validation_slot(
             "search-cluster-large-case-performance-validation",
             ready=False,
             evidence="large_case_cluster_performance_validation=false",
             blocker_id="large-case-cluster-performance-validation-required",
             operator_action="Validate cluster generation latency and memory on large result sets.",
         ),
-        slot(
+        validation_slot(
             "search-cluster-independent-review",
             ready=False,
             evidence="independent_review_signoff_present=false",
@@ -385,13 +365,6 @@ def build_cluster_report_grade_validation_plan(
             operator_action="Attach independent reviewer signoff before reviewed-cluster wording.",
         ),
     ]
-    blockers = sorted(
-        {
-            str(item.get("blocker_id"))
-            for item in validation_slots
-            if item.get("status") != "complete" and item.get("blocker_id")
-        }
-    )
     plan: dict[str, object] = {
         "profile_version": CLUSTER_REPORT_GRADE_VALIDATION_PLAN_VERSION,
         "item_number": 46,
@@ -405,13 +378,7 @@ def build_cluster_report_grade_validation_plan(
         "cluster_review_profile_sha256": review_profile_hash,
         "cluster_citation_manifest_sha256": citation_manifest_hash,
         "trusted_diff_status": str(trusted_diff.get("status") or "missing"),
-        "ready_slot_count": sum(1 for item in validation_slots if item.get("status") == "complete"),
-        "blocking_slot_count": sum(1 for item in validation_slots if item.get("status") != "complete"),
-        "validation_status": "report-validation-blocked" if blockers else "ready-for-report-review",
-        "commercial_grade": False,
-        "commercial_grade_ready": False,
-        "validation_slots": validation_slots,
-        "blockers": blockers,
+        **validation_slot_outcome(validation_slots),
         "commercial_grade_blockers": list(CLUSTER_REPORT_GRADE_BLOCKERS),
         "validation_commands": [
             "rapidtriage search <case-db-or-output> --keyword <keyword> --output search-results.json",
@@ -433,9 +400,7 @@ def build_cluster_report_grade_validation_plan(
             ),
         },
     }
-    plan["validation_plan_sha256"] = stable_analysis_sha256(
-        {key: value for key, value in plan.items() if key != "validation_plan_sha256"}
-    )
+    plan["validation_plan_sha256"] = stable_analysis_sha256(plan)
     return plan
 
 
