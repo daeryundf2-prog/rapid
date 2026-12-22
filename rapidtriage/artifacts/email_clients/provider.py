@@ -149,6 +149,14 @@ class EmailClientsProvider:
             "reportability": "triage",
         }
 
+    def _store_base(self, run: _ClientRun, path: Path, source_format: str, recovery_method: str) -> dict[str, object]:
+        """Fields shared by the rows of one client database, which has no per-row account or file digest."""
+        return {
+            **base_details(source_path=path, source_sha256="", source_format=source_format,
+                           recovery_method=recovery_method, parser_version=PARSER_VERSION),
+            **self._attribution(run, account="", store=path, recovery_method=recovery_method),
+        }
+
     def _guarded(self, run: _ClientRun, path: Path, source_format: str, action: Callable[[], None]) -> None:
         try:
             action()
@@ -320,9 +328,7 @@ class EmailClientsProvider:
                     date = prtime_iso(row.get("date"))
                     attachment_names = [name for name in str(text.get("c2attachmentnames") or "").split("\n") if name][:50]
                     details = {
-                        **base_details(source_path=path, source_sha256="", source_format="thunderbird-gloda",
-                                       recovery_method="sqlite-index", parser_version=PARSER_VERSION),
-                        **self._attribution(run, account="", store=path, recovery_method="sqlite-index"),
+                        **self._store_base(run, path, "thunderbird-gloda", "sqlite-index"),
                         "source_table": tables["messages"],
                         "source_row": index,
                         "from": str(text.get("c3author") or ""),
@@ -351,9 +357,7 @@ class EmailClientsProvider:
                     if str(row.get("kind") or "") != "email" or not row.get("value"):
                         continue
                     card = {"display_name": names.get(str(row.get("contactid")), ""), "emails": [str(row.get("value"))]}
-                    base = base_details(source_path=path, source_sha256="", source_format="thunderbird-gloda",
-                                        recovery_method="sqlite-index", parser_version=PARSER_VERSION)
-                    base.update(self._attribution(run, account="", store=path, recovery_method="sqlite-index"))
+                    base = self._store_base(run, path, "thunderbird-gloda", "sqlite-index")
                     self._add(run, contact_record(card, base=base, folder="메일에 등장한 사람(Gloda)"))
                     people += 1
         run.extra.update({"gloda_indexed_messages": indexed, "gloda_matched_mbox": matched, "gloda_index_only_rows": emitted})
@@ -373,9 +377,7 @@ class EmailClientsProvider:
                     name = str(row.get("name") or "")
                     if name and len(card) < 64:
                         card[name] = str(row.get("value") or "")
-        base = base_details(source_path=path, source_sha256="", source_format="thunderbird-addressbook",
-                            recovery_method="sqlite-table", parser_version=PARSER_VERSION)
-        base.update(self._attribution(run, account="", store=path, recovery_method="sqlite-table"))
+        base = self._store_base(run, path, "thunderbird-addressbook", "sqlite-table")
         for card_id, values in cards.items():
             display = values.get("DisplayName") or " ".join(part for part in (values.get("FirstName"), values.get("LastName")) if part)
             emails = [values[key] for key in ("PrimaryEmail", "SecondEmail") if values.get(key)]
@@ -418,9 +420,7 @@ class EmailClientsProvider:
                     text = str(row.get("icalstring") or row.get("attendee_id") or "")
                     match = re.search(r"mailto:([^\s;:\r\n]+)", text, re.IGNORECASE)
                     attendees.setdefault(key, []).append(match.group(1) if match else text[:200])
-            base = base_details(source_path=path, source_sha256="", source_format="thunderbird-calendar",
-                                recovery_method="sqlite-table", parser_version=PARSER_VERSION)
-            base.update(self._attribution(run, account="", store=path, recovery_method="sqlite-table"))
+            base = self._store_base(run, path, "thunderbird-calendar", "sqlite-table")
             if "cal_events" in tables:
                 for row in _rows(connection, tables["cal_events"]):
                     key = event_key(row, "id")

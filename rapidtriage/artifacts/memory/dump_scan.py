@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from pathlib import Path
 
 from .constants import (
@@ -104,59 +105,50 @@ def collect_memory_process_candidates(
     pivots: list[dict[str, object]],
     seen: set[tuple[str, str, int]],
 ) -> None:
-    text = data.decode("latin-1", errors="ignore")
-    emitted = 0
-    for match in PROCESS_NAME_TEXT_RE.finditer(text):
-        if emitted >= MEMORY_DUMP_PROCESS_CANDIDATE_LIMIT or len(pivots) >= MEMORY_DUMP_PIVOT_LIMIT:
-            return
-        process_name = match.group(0)
-        if is_environment_block_value(text, match.start()):
-            continue
-        start = max(0, match.start() - 96)
-        end = min(len(text), match.end() + 220)
-        context = printable_preview(decode_ansi_memory_text(data[start:end]))
-        indicators = command_line_indicators(context)
-        if process_name.lower() not in SUSPICIOUS_PROCESS_NAMES and not indicators:
-            continue
-        add_memory_pivot(
-            pivots,
-            seen,
-            pivot_type="process-candidate",
-            value=json.dumps(
-                {
-                    "process_name": process_name,
-                    "command_line_preview": context,
-                    "command_line_indicators": indicators,
-                    "reconstruction_status": "bounded-string-context",
-                },
-                ensure_ascii=False,
-                sort_keys=True,
-            ),
-            offset=data_offset + match.start(),
-            evidence_strength="triage",
-            sensitive=False,
-        )
-        emitted += 1
-    collect_utf16_process_candidates(data, data_offset, pivots, seen)
+    finished = _add_process_candidates(
+        data.decode("latin-1", errors="ignore"),
+        pivots,
+        seen,
+        base=data_offset,
+        char_bytes=1,
+        context_text=lambda start, end: decode_ansi_memory_text(data[start:end]),
+        reconstruction_status="bounded-string-context",
+    )
+    if not finished:
+        return
+    text, base = utf16_aligned_text(data, data_offset)
+    _add_process_candidates(
+        text,
+        pivots,
+        seen,
+        base=base,
+        char_bytes=2,
+        context_text=lambda start, end: text[start:end],
+        reconstruction_status="bounded-utf16-string-context",
+    )
 
 
-def collect_utf16_process_candidates(
-    data: bytes,
-    data_offset: int,
+def _add_process_candidates(
+    text: str,
     pivots: list[dict[str, object]],
     seen: set[tuple[str, str, int]],
-) -> None:
-    text, base = utf16_aligned_text(data, data_offset)
+    *,
+    base: int,
+    char_bytes: int,
+    context_text: Callable[[int, int], str],
+    reconstruction_status: str,
+) -> bool:
+    """Pivot each process name in ``text``; False when a candidate or pivot limit stopped the scan."""
     emitted = 0
     for match in PROCESS_NAME_TEXT_RE.finditer(text):
         if emitted >= MEMORY_DUMP_PROCESS_CANDIDATE_LIMIT or len(pivots) >= MEMORY_DUMP_PIVOT_LIMIT:
-            return
+            return False
         process_name = match.group(0)
         if is_environment_block_value(text, match.start()):
             continue
         start = max(0, match.start() - 96)
         end = min(len(text), match.end() + 220)
-        context = printable_preview(text[start:end])
+        context = printable_preview(context_text(start, end))
         indicators = command_line_indicators(context)
         if process_name.lower() not in SUSPICIOUS_PROCESS_NAMES and not indicators:
             continue
@@ -169,16 +161,17 @@ def collect_utf16_process_candidates(
                     "process_name": process_name,
                     "command_line_preview": context,
                     "command_line_indicators": indicators,
-                    "reconstruction_status": "bounded-utf16-string-context",
+                    "reconstruction_status": reconstruction_status,
                 },
                 ensure_ascii=False,
                 sort_keys=True,
             ),
-            offset=base + (match.start() * 2),
+            offset=base + match.start() * char_bytes,
             evidence_strength="triage",
             sensitive=False,
         )
         emitted += 1
+    return True
 
 
 def utf16_aligned_text(data: bytes, data_offset: int) -> tuple[str, int]:
