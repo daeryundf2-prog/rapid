@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Iterator, Mapping
+from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -43,6 +45,8 @@ from .text_filter import (
     row_matches_text,
 )
 from .triage_flags import (
+    FlagQuery,
+    FlagsJoin,
     flag_rows_source,
     flags_join,
     is_flags_sort,
@@ -226,9 +230,199 @@ def parse_sort_request(sort: str | None, order: str | None) -> tuple[str | None,
     return sort_key, sort_order
 
 
-def build_analyses_router(store: RunJobStore, *, owner: object | None = None) -> APIRouter:
-    """``owner`` tags submitted analyses so only that app's shutdown cancels them."""
-    router = APIRouter()
+@dataclass(frozen=True)
+class AnalysisRowsQuery:
+    """The parsed parameters of one ``GET .../rows`` request."""
+
+    offset: int
+    limit: int
+    path_contains: str | None
+    sort_key: str | None
+    sort_order: str
+    locate: int | None
+    flag_query: FlagQuery
+    detail_filters: dict[str, frozenset[str]]
+    in_use: bool | None
+    artifact_types: frozenset[str] | None
+    text_tokens: tuple[str, ...] | None
+
+    @property
+    def filters_details(self) -> bool:
+        return bool(self.detail_filters) or self.in_use is not None
+
+    def row_filter(self, analysis_kind: str) -> Callable[[Mapping[str, object]], bool] | None:
+        """The details, type and text filters as one predicate; a row without a type is ``<kind>-row``."""
+        types, tokens = self.artifact_types, self.text_tokens
+        default_type = nfc_fold(f"{analysis_kind}-row") if analysis_kind else ""
+        return combine_predicates(
+            detail_row_filter(self.detail_filters, self.in_use) if self.filters_details else None,
+            (lambda row: (nfc_fold(row.get("artifact_type")) or default_type) in types) if types else None,
+            (lambda row: row_matches_text(row, tokens, collection="analysis")) if tokens else None,
+        )
+
+
+def _rows_page(
+    run_id: str,
+    kind: str,
+    payload: dict[str, object],
+    payload_path: Path,
+    query: AnalysisRowsQuery,
+    sort_key: str | None,
+    row_filter: Callable[[Mapping[str, object]], bool] | None,
+    join: FlagsJoin,
+    ranged: Callable[[], Iterator[tuple[int, dict[str, object]]]] | None,
+    truncation: dict[str, bool],
+) -> dict[str, object]:
+    """The page of flagged, sorted, filtered or plain rows (``sort_key`` ``None``: record order)."""
+    offset, limit, needle, flag_query = query.offset, query.limit, query.path_contains, query.flag_query
+    record_count = int(payload["record_count"])
+    if flag_query.active and not sort_key:
+        page = filter_artifact_page(
+            payload,
+            payload_path=payload_path,
+            path_contains=needle,
+            offset=offset,
+            limit=limit,
+            record_limit=record_count,
+            rows_source=flag_rows_source(
+                payload, payload_path, kind=kind, join=join, query=flag_query, record_limit=record_count
+            ),
+            row_filter=row_filter,
+        )
+        mark_flag_page(page, flag_query, record_count=record_count, other_filters=bool(needle or row_filter))
+        return page
+    if sort_key:
+        page = paginate_sorted_artifact_output(
+            payload,
+            run_id=run_id,
+            kind=kind,
+            payload_path=payload_path,
+            sort=sort_key,
+            order=query.sort_order,
+            offset=offset,
+            limit=limit,
+            cursor=None,
+            path_contains=needle,
+            locate=query.locate,
+            record_limit=record_count,
+            allowed_records=_allowed_records(
+                join.require_index().matching(kind, flag_query.rule_ids, flag_query.grade) if flag_query.filtered else None,
+                payload,
+                payload_path,
+                row_filter,
+                record_count,
+                ranged=ranged,
+                cache_key=(
+                    payload["records_path"],
+                    record_count,
+                    repr(sorted(query.detail_filters.items())),
+                    query.in_use,
+                    tuple(sorted(query.artifact_types)) if query.artifact_types else None,
+                    query.text_tokens,
+                ),
+                truncation=truncation,
+            ),
+        )
+        if flag_query.filtered:
+            mark_flag_page(page, flag_query)
+        return page
+    if needle or row_filter is not None:
+        # source= pages read only the row ranges of those sources (recorded when the
+        # analysis wrote them): the $LogFile rows after 2 M MFT rows are reachable.
+        return filter_artifact_page(
+            payload,
+            payload_path=payload_path,
+            path_contains=needle,
+            offset=offset,
+            limit=limit,
+            record_limit=record_count,
+            rows_source=ranged() if ranged is not None else None,
+            row_filter=row_filter,
+        )
+    return paginate_artifact_output(payload, payload_path=payload_path, offset=offset, limit=limit)
+
+
+def analysis_rows(
+    run_id: str,
+    output_dir: Path,
+    directory: Path,
+    state: Mapping[str, object],
+    query: AnalysisRowsQuery,
+    applied_filters: dict[str, list[str]],
+) -> dict[str, object]:
+    """The ``GET .../rows`` response of the analysis ``state`` stored in ``directory``."""
+    rows_path = directory / ROWS_FILE_NAME
+    record_count = int(state.get("row_count") or 0)
+    payload: dict[str, object] = {"records_path": str(rows_path), "record_count": record_count, "artifacts": []}
+    payload_path = directory / STATE_FILE_NAME
+    flag_kind = f"analysis:{directory.name}"
+    join = flags_join(output_dir)
+    row_filter = query.row_filter(str(state.get("kind") or ""))
+    flag_query = query.flag_query
+    running_sort = bool(query.sort_key) and state.get("status") in ACTIVE_STATUSES
+    truncation: dict[str, bool] = {}
+    if rows_path.is_file():
+        ranged = source_range_rows(state, payload, payload_path, query.detail_filters, record_count)
+        try:
+            page = _rows_page(
+                run_id,
+                flag_kind,
+                payload,
+                payload_path,
+                query,
+                None if running_sort else query.sort_key,
+                row_filter,
+                join,
+                ranged,
+                truncation,
+            )
+        except StaleSortIndex as exc:
+            raise HTTPException(status_code=409, detail=STALE_INDEX_MESSAGE) from exc
+    else:
+        page = {"artifacts": [], "pagination": {"offset": query.offset, "limit": query.limit, "returned": 0, "total": 0}}
+    filtered = bool(query.path_contains) or flag_query.filtered or row_filter is not None
+    if running_sort:
+        unsupported = SortState("unsupported", 0.0, reason=RUNNING_SORT_REASON)
+        page["sort"] = sort_descriptor(str(query.sort_key), query.sort_order, unsupported, query.locate, filtered=filtered)
+    annotate_page_counts(page, payload, filtered=filtered)
+    pagination = page.get("pagination") if isinstance(page.get("pagination"), dict) else {}
+    rows = page.get("artifacts") or []
+    if state.get("kind") == "ocr-batch":
+        # Rows stored before row errors were Korean: Korean ``error``, original text in ``error_detail``.
+        rows = [
+            {**row, "details": korean_ocr_row_details(row["details"])}
+            if isinstance(row, dict) and isinstance(row.get("details"), dict)
+            else row
+            for row in rows
+        ]
+    response: dict[str, object] = {
+        "run_id": run_id,
+        "analysis_id": state.get("analysis_id"),
+        "kind": state.get("kind"),
+        "status": state.get("status"),
+        "rows": join.attach(rows, flag_kind),
+        "flags_join": dict(join.info),
+        "record_count": page.get("record_count"),
+        "matched": page.get("matched"),
+        "pagination": {key: pagination[key] for key in PAGINATION_KEYS if key in pagination},
+        "applied_filters": applied_filters,
+    }
+    if query.sort_key or flag_query.sort:
+        response["sort"] = page.get("sort")
+    if flag_query.filtered:
+        response["pagination"]["flags"] = flag_query.descriptor()
+    if query.filters_details:
+        response["pagination"]["details_filter"] = {
+            **{key: sorted(values) for key, values in query.detail_filters.items()},
+            **({"in_use": query.in_use} if query.in_use is not None else {}),
+            # A sorted page whose matching-record scan stopped at DETAIL_FILTER_SCAN_CAP.
+            **({"truncated": True, "scan_cap": DETAIL_FILTER_SCAN_CAP} if truncation.get("truncated") else {}),
+        }
+    return response
+
+
+def register_analysis_routes(router: APIRouter, store: RunJobStore, owner: object | None) -> None:
+    """Submit, list, read and cancel analyses."""
 
     @router.post("/api/runs/{run_id}/analyses", status_code=202)
     def create_analysis(run_id: str, request: AnalysisCreateRequest) -> dict[str, object]:
@@ -264,6 +458,10 @@ def build_analyses_router(store: RunJobStore, *, owner: object | None = None) ->
         if state is None:
             raise HTTPException(status_code=404, detail="분석을 찾을 수 없습니다")
         return public_state(state)
+
+
+def register_analysis_row_routes(router: APIRouter, store: RunJobStore) -> None:
+    """Result rows of an analysis."""
 
     @router.get("/api/runs/{run_id}/analyses/{analysis_id}/rows")
     def get_analysis_rows(
@@ -316,147 +514,31 @@ def build_analyses_router(store: RunJobStore, *, owner: object | None = None) ->
         """
         scope = run_scope(store, run_id, require_ready=False)
         state = analysis_payload(scope.output_dir, analysis_id)
-        directory = analysis_directory(scope.output_dir, analysis_id)
-        rows_path = directory / ROWS_FILE_NAME
-        record_count = int(state.get("row_count") or 0)
-        payload: dict[str, object] = {"records_path": str(rows_path), "record_count": record_count, "artifacts": []}
-        payload_path = directory / STATE_FILE_NAME
-        needle = path_contains.strip() if path_contains and path_contains.strip() else None
         flag_sort = is_flags_sort(sort)
         flag_query = parse_flag_query(flag, flag_grade, sort_flags=flag_sort)
         sort_key, sort_order = parse_sort_request(None if flag_sort else sort, order)
-        running_sort = bool(sort_key) and state.get("status") in ACTIVE_STATUSES
-        flag_kind = f"analysis:{directory.name}"
-        join = flags_join(scope.output_dir)
-        detail_filters = parse_detail_filters(source, signature_kind, recovery_method)
-        filter_truncation: dict[str, bool] = {}
-        in_use_filter = parse_in_use_filter(in_use)
-        wanted_types = parse_type_values_or_422(artifact_type, param="artifact_type")
-        text_tokens = parse_text_query_or_422(q)
-        state_kind = str(state.get("kind") or "")
-        default_type = nfc_fold(f"{state_kind}-row") if state_kind else ""
-        row_filter = combine_predicates(
-            detail_row_filter(detail_filters, in_use_filter) if detail_filters or in_use_filter is not None else None,
-            (lambda row: (nfc_fold(row.get("artifact_type")) or default_type) in wanted_types) if wanted_types else None,
-            (lambda row: row_matches_text(row, text_tokens, collection="analysis")) if text_tokens else None,
+        query = AnalysisRowsQuery(
+            offset=offset,
+            limit=limit,
+            path_contains=path_contains.strip() if path_contains and path_contains.strip() else None,
+            sort_key=sort_key,
+            sort_order=sort_order or "asc",
+            locate=locate,
+            flag_query=flag_query,
+            detail_filters=parse_detail_filters(source, signature_kind, recovery_method),
+            in_use=parse_in_use_filter(in_use),
+            artifact_types=parse_type_values_or_422(artifact_type, param="artifact_type"),
+            text_tokens=parse_text_query_or_422(q),
         )
-        ranged = source_range_rows(state, payload, payload_path, detail_filters, record_count)
-        if not rows_path.is_file():
-            page: dict[str, object] = {"artifacts": [], "pagination": {"offset": offset, "limit": limit, "returned": 0, "total": 0}}
-        else:
-            try:
-                if flag_query.active and not (sort_key and not running_sort):
-                    page = filter_artifact_page(
-                        payload,
-                        payload_path=payload_path,
-                        path_contains=needle,
-                        offset=offset,
-                        limit=limit,
-                        record_limit=record_count,
-                        rows_source=flag_rows_source(
-                            payload, payload_path, kind=flag_kind, join=join, query=flag_query, record_limit=record_count
-                        ),
-                        row_filter=row_filter,
-                    )
-                    mark_flag_page(page, flag_query, record_count=record_count, other_filters=bool(needle or row_filter))
-                elif sort_key and not running_sort:
-                    page = paginate_sorted_artifact_output(
-                        payload,
-                        run_id=run_id,
-                        kind=f"analysis:{directory.name}",
-                        payload_path=payload_path,
-                        sort=sort_key,
-                        order=sort_order or "asc",
-                        offset=offset,
-                        limit=limit,
-                        cursor=None,
-                        path_contains=needle,
-                        locate=locate,
-                        record_limit=record_count,
-                        allowed_records=_allowed_records(
-                            join.require_index().matching(flag_kind, flag_query.rule_ids, flag_query.grade)
-                            if flag_query.filtered
-                            else None,
-                            payload,
-                            payload_path,
-                            row_filter,
-                            record_count,
-                            ranged=ranged,
-                            cache_key=(
-                                str(rows_path),
-                                record_count,
-                                repr(sorted(detail_filters.items())),
-                                in_use_filter,
-                                tuple(sorted(wanted_types)) if wanted_types else None,
-                                text_tokens,
-                            ),
-                            truncation=filter_truncation,
-                        ),
-                    )
-                    if flag_query.filtered:
-                        mark_flag_page(page, flag_query)
-                elif needle or row_filter is not None:
-                    # source= pages read only the row ranges of those sources (recorded when the
-                    # analysis wrote them): the $LogFile rows after 2 M MFT rows are reachable.
-                    page = filter_artifact_page(
-                        payload,
-                        payload_path=payload_path,
-                        path_contains=needle,
-                        offset=offset,
-                        limit=limit,
-                        record_limit=record_count,
-                        rows_source=ranged() if ranged is not None else None,
-                        row_filter=row_filter,
-                    )
-                else:
-                    page = paginate_artifact_output(payload, payload_path=payload_path, offset=offset, limit=limit)
-            except StaleSortIndex as exc:
-                raise HTTPException(status_code=409, detail=STALE_INDEX_MESSAGE) from exc
-        if running_sort:
-            unsupported = SortState("unsupported", 0.0, reason=RUNNING_SORT_REASON)
-            page["sort"] = sort_descriptor(
-                str(sort_key),
-                sort_order or "asc",
-                unsupported,
-                locate,
-                filtered=bool(needle) or row_filter is not None or flag_query.filtered,
-            )
-        annotate_page_counts(page, payload, filtered=bool(needle) or flag_query.filtered or row_filter is not None)
-        pagination = page.get("pagination") if isinstance(page.get("pagination"), dict) else {}
-        rows = page.get("artifacts") or []
-        if state.get("kind") == "ocr-batch":
-            # Rows stored before row errors were Korean: Korean ``error``, original text in ``error_detail``.
-            rows = [
-                {**row, "details": korean_ocr_row_details(row["details"])}
-                if isinstance(row, dict) and isinstance(row.get("details"), dict)
-                else row
-                for row in rows
-            ]
-        response: dict[str, object] = {
-            "run_id": run_id,
-            "analysis_id": state.get("analysis_id"),
-            "kind": state.get("kind"),
-            "status": state.get("status"),
-            "rows": join.attach(rows, flag_kind),
-            "flags_join": dict(join.info),
-            "record_count": page.get("record_count"),
-            "matched": page.get("matched"),
-            "pagination": {key: pagination[key] for key in PAGINATION_KEYS if key in pagination},
-            "applied_filters": applied_filters,
-        }
-        if sort_key or flag_sort:
-            response["sort"] = page.get("sort")
-        if flag_query.filtered:
-            response["pagination"]["flags"] = flag_query.descriptor()
-        if detail_filters or in_use_filter is not None:
-            response["pagination"]["details_filter"] = {
-                **{key: sorted(values) for key, values in detail_filters.items()},
-                **({"in_use": in_use_filter} if in_use_filter is not None else {}),
-                # A sorted page whose matching-record scan stopped at DETAIL_FILTER_SCAN_CAP.
-                **({"truncated": True, "scan_cap": DETAIL_FILTER_SCAN_CAP} if filter_truncation.get("truncated") else {}),
-            }
-        return response
+        directory = analysis_directory(scope.output_dir, analysis_id)
+        return analysis_rows(run_id, scope.output_dir, directory, state, query, applied_filters)
 
+
+def build_analyses_router(store: RunJobStore, *, owner: object | None = None) -> APIRouter:
+    """``owner`` tags submitted analyses so only that app's shutdown cancels them."""
+    router = APIRouter()
+    register_analysis_routes(router, store, owner)
+    register_analysis_row_routes(router, store)
     return router
 
 
