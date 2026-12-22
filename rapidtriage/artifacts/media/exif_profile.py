@@ -10,6 +10,7 @@ from pathlib import Path
 from .pixels import open_evidence_image, pillow_image, pixels_over_ceiling
 from .structure import scan_image_structure
 from .tiff import EXIF_GPS_TAGS, exif_scalar
+from .values import mapping_field
 
 EXIF_DATETIME_RE = re.compile(r"^\s*(\d{4})[:\-](\d{2})[:\-](\d{2})[ T](\d{2}):(\d{2}):(\d{2})")
 EXIF_OFFSET_RE = re.compile(r"^[+-]\d{2}:\d{2}$")
@@ -72,8 +73,8 @@ def build_native_exif_profile(structure: Mapping[str, object], *, label: str) ->
     if exif.get("status") != "parsed":
         profile.update({"status": "parse-failed", "error": "invalid TIFF header in EXIF block", "parse_notes": exif.get("notes") or []})
         return profile
-    fields = exif.get("fields") if isinstance(exif.get("fields"), Mapping) else {}
-    gps = exif.get("gps") if isinstance(exif.get("gps"), Mapping) else {}
+    fields = mapping_field(exif, "fields")
+    gps = mapping_field(exif, "gps")
     datetime_original = exif_text(fields.get("datetime_original"))
     datetime_digitized = exif_text(fields.get("datetime_digitized"))
     datetime_file = exif_text(fields.get("datetime"))

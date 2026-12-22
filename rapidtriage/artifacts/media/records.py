@@ -27,7 +27,6 @@ from .av_sidecars import (
     find_codec_metadata_sidecars,
     find_media_preview_sidecars,
     find_transcript_sidecars,
-    parse_int,
 )
 from .byte_scan import image_byte_profiles, media_review_risk_flags
 from .constants import (
@@ -68,6 +67,7 @@ from .pixels import (
 )
 from .psd import psd_detail_fields
 from .structure import format_family, scan_image_structure
+from .values import mapping_field, parse_int
 
 
 def build_media_av_record(
@@ -162,6 +162,108 @@ def iso_utc_from_epoch(value: float) -> str:
         return ""
 
 
+def _capped_header_profile(path: Path, *, source_size: int, content_format: str) -> dict[str, object]:
+    """Header fields read under the evidence profile's byte and pixel caps, without decoding pixels."""
+    header = image_header_profile(path, source_size=source_size, capped=True, load_pixels=False)
+    if (
+        header.get("parse_status") == "skipped-too-large" and not header.get("width")
+        and content_format in DECODABLE_IMAGE_FORMATS and pillow_image() is not None
+    ):
+        # WHY: A recognized format with unreadable header dimensions cannot be classified
+        # safely by decoding pixels before the size check.
+        header["parse_status"] = "decode-failed"
+        header["error"] = "Image dimensions could not be read from the header"
+    return header
+
+
+def _skipped_image_fields(header: Mapping[str, object], structure: Mapping[str, object]) -> dict[str, object]:
+    fields: dict[str, object] = {
+        "decoded": False,
+        "decode_status": header["parse_status"],
+        "decode_reason": header.get("reason"),
+        "perceptual_hash_status": (
+            "skipped: too large"
+            if header["parse_status"] == "skipped-too-large"
+            else "unavailable: Pillow is not installed"
+        ),
+        "coverage_status": "container-metadata-only",
+    }
+    if header.get("width") and header.get("height"):
+        fields.update(width=header["width"], height=header["height"], dimension_source="image-header")
+    elif structure.get("ispe_width") and structure.get("ispe_height"):
+        fields.update(width=structure["ispe_width"], height=structure["ispe_height"], dimension_source="heif-ispe")
+    return fields
+
+
+def _undecoded_image_fields(
+    content_format: str,
+    structure: Mapping[str, object],
+    *,
+    decode_error: str,
+    pixel_limit: str,
+    header_size: tuple[int, int] | None,
+) -> tuple[str, dict[str, object]]:
+    """Artifact type and fields of an image whose pixels were not decoded."""
+    decode_status, decode_reason = undecoded_reason(content_format, structure, decode_error, pixel_limit)
+    fields: dict[str, object] = {
+        "decoded": False,
+        "decode_status": decode_status,
+        "decode_reason": decode_reason,
+        "parser_confidence": 0.35 if decode_status not in METADATA_ONLY_DECODE_STATUSES else 0.6,
+        "ocr_candidate": True,
+        "note": decode_reason,
+    }
+    if decode_error:
+        fields["decode_error"] = decode_error
+    if structure.get("ispe_width") and structure.get("ispe_height"):
+        # HEIF without a pixel decoder: the container's ispe property still gives the size.
+        fields["width"] = int(structure["ispe_width"])  # type: ignore[call-overload]
+        fields["height"] = int(structure["ispe_height"])  # type: ignore[call-overload]
+        fields["dimension_source"] = "heif-ispe"
+    elif pixel_limit and header_size:
+        # Over the pixel ceiling: the size still comes from the header (no pixels decoded).
+        fields["width"], fields["height"] = header_size
+        fields["dimension_source"] = "image-header"
+    # Unsupported-but-valid containers (HEIC/AVIF without a plugin), images read where no decoder is
+    # installed and images over the pixel ceiling are not "unreadable": they keep the image type and
+    # say why pixels are missing — unless the structure scan already found the container damaged.
+    damaged = decode_status in PIXELS_NOT_READ_STATUSES and bool(structure_problem(structure))
+    metadata_only = decode_status in METADATA_ONLY_DECODE_STATUSES and not damaged
+    fields["coverage_status"] = "container-metadata-only" if metadata_only else "unreadable-image-content"
+    return "media-image" if metadata_only else "media-image-unreadable", fields
+
+
+def _decoded_image_fields(image, decoder: str) -> dict[str, object]:
+    height, width = image.shape[:2]
+    channel_count = int(image.shape[2]) if len(image.shape) == 3 else 1
+    perceptual_hash = average_hash(image)
+    return {
+        "decoded": True,
+        "decode_status": "decoded",
+        "decoder": decoder,
+        "parser_confidence": 0.86,
+        "width": int(width),
+        "height": int(height),
+        "dimension_source": "decoded-pixels",
+        "coverage_status": "decoded-image",
+        "channel_count": channel_count,
+        "perceptual_hash": perceptual_hash,
+        "similarity_bucket": perceptual_hash[:8],
+        # Derived colour layout: pHash is brightness-only, so a blue and a red copy of one
+        # gradient share it; the similar-media endpoint compares this before calling a match.
+        "color_signature": safe_color_signature(image),
+        "color_signature_method": COLOR_SIGNATURE_METHOD,
+        "ocr_candidate": True,
+        "gallery_review_mode": image_gallery_review_mode(
+            perceptual_hash=perceptual_hash,
+            similarity_bucket=perceptual_hash[:8],
+            decoded=True,
+        ),
+        "visual_classification": classify_image(width=int(width), height=int(height), channel_count=channel_count),
+        "thumbnail_preview": safe_thumbnail_preview(image),
+    }
+
+
 def build_image_record(
     path: Path, *, hashes: dict[str, str] | None = None, media_hash_profile: str = "full"
 ) -> ArtifactRecord:
@@ -194,9 +296,9 @@ def build_image_record(
         context="media-image-details",
         source_path=resolved,
         source_hashes=details["hashes"] if isinstance(details.get("hashes"), Mapping) else {},
-        workflow=details.get("korean_ocr_translation_workflow") if isinstance(details.get("korean_ocr_translation_workflow"), Mapping) else {},
-        ocr_sidecar=details.get("ocr_sidecar") if isinstance(details.get("ocr_sidecar"), Mapping) else {},
-        translation_sidecar=details.get("translation_sidecar") if isinstance(details.get("translation_sidecar"), Mapping) else {},
+        workflow=mapping_field(details, "korean_ocr_translation_workflow"),
+        ocr_sidecar=mapping_field(details, "ocr_sidecar"),
+        translation_sidecar=mapping_field(details, "translation_sidecar"),
         trusted_diffs=details["media_trusted_diffs"],
     )
     details["korean_ocr_translation_report_grade_validation_plan_hash"] = details[
@@ -207,20 +309,12 @@ def build_image_record(
     if isinstance(structure.get("psd"), Mapping):
         details.update(psd_detail_fields(structure["psd"]))  # type: ignore[arg-type]
     content_format = str(structure.get("content_format") or "")
-    header = {}
+    header: dict[str, object] = {}
     if media_hash_profile == "evidence" and (
         content_format in DECODABLE_IMAGE_FORMATS or stat_result.st_size > IMAGE_MAX_SOURCE_BYTES
     ):
-        header = image_header_profile(resolved, source_size=stat_result.st_size, capped=True, load_pixels=False)
+        header = _capped_header_profile(resolved, source_size=stat_result.st_size, content_format=content_format)
     header_status = header.get("parse_status")
-    if (
-        header_status == "skipped-too-large" and not header.get("width")
-        and content_format in DECODABLE_IMAGE_FORMATS and pillow_image() is not None
-    ):
-        # WHY: A recognized format with unreadable header dimensions cannot be classified
-        # safely by decoding pixels before the size check.
-        header_status = "decode-failed"
-        header["error"] = "Image dimensions could not be read from the header"
     # WHY: A small artifact can declare a huge pixel canvas, so every profile checks the
     # header before decoding. The evidence profile already applied the guard above.
     header_size = (
@@ -231,85 +325,17 @@ def build_image_record(
         image, decoder, decode_error = decode_image(resolved, content_format)
     else:
         image, decoder, decode_error = None, "", str(header.get("error", ""))
+    artifact_type = "media-image"
     if header_status in ("skipped-too-large", "skipped-dimensions-unverified"):
-        details.update({
-            "decoded": False,
-            "decode_status": header_status,
-            "decode_reason": header.get("reason"),
-            "perceptual_hash_status": (
-                "skipped: too large" if header_status == "skipped-too-large" else "unavailable: Pillow is not installed"
-            ),
-            "coverage_status": "container-metadata-only",
-        })
-        if header.get("width") and header.get("height"):
-            details.update(width=header["width"], height=header["height"], dimension_source="image-header")
-        elif structure.get("ispe_width") and structure.get("ispe_height"):
-            details.update(width=structure["ispe_width"], height=structure["ispe_height"], dimension_source="heif-ispe")
-        artifact_type = "media-image"
+        details.update(_skipped_image_fields(header, structure))
     elif image is None:
-        decode_status, decode_reason = undecoded_reason(content_format, structure, decode_error, pixel_limit)
-        details.update(
-            {
-                "decoded": False,
-                "decode_status": decode_status,
-                "decode_reason": decode_reason,
-                "parser_confidence": 0.35 if decode_status not in METADATA_ONLY_DECODE_STATUSES else 0.6,
-                "ocr_candidate": True,
-                "note": decode_reason,
-            }
+        artifact_type, undecoded = _undecoded_image_fields(
+            content_format, structure, decode_error=decode_error, pixel_limit=pixel_limit, header_size=header_size
         )
-        if decode_error:
-            details["decode_error"] = decode_error
-        if structure.get("ispe_width") and structure.get("ispe_height"):
-            # HEIF without a pixel decoder: the container's ispe property still gives the size.
-            details["width"] = int(structure["ispe_width"])  # type: ignore[call-overload]
-            details["height"] = int(structure["ispe_height"])  # type: ignore[call-overload]
-            details["dimension_source"] = "heif-ispe"
-        elif pixel_limit and header_size:
-            # Over the pixel ceiling: the size still comes from the header (no pixels decoded).
-            details["width"], details["height"] = header_size
-            details["dimension_source"] = "image-header"
-        # Unsupported-but-valid containers (HEIC/AVIF without a plugin), images read where no decoder is
-        # installed and images over the pixel ceiling are not "unreadable": they keep the image type and
-        # say why pixels are missing — unless the structure scan already found the container damaged.
-        damaged = decode_status in PIXELS_NOT_READ_STATUSES and bool(structure_problem(structure))
-        metadata_only = decode_status in METADATA_ONLY_DECODE_STATUSES and not damaged
-        artifact_type = "media-image" if metadata_only else "media-image-unreadable"
-        details["coverage_status"] = (
-            "container-metadata-only" if artifact_type == "media-image" else "unreadable-image-content"
-        )
+        details.update(undecoded)
     else:
-        height, width = image.shape[:2]
-        perceptual_hash = average_hash(image)
-        details.update(
-            {
-                "decoded": True,
-                "decode_status": "decoded",
-                "decoder": decoder,
-                "parser_confidence": 0.86,
-                "width": int(width),
-                "height": int(height),
-                "dimension_source": "decoded-pixels",
-                "coverage_status": "decoded-image",
-                "channel_count": int(image.shape[2]) if len(image.shape) == 3 else 1,
-                "perceptual_hash": perceptual_hash,
-                "similarity_bucket": perceptual_hash[:8],
-                # Derived colour layout: pHash is brightness-only, so a blue and a red copy of one
-                # gradient share it; the similar-media endpoint compares this before calling a match.
-                "color_signature": safe_color_signature(image),
-                "color_signature_method": COLOR_SIGNATURE_METHOD,
-                "ocr_candidate": True,
-                "gallery_review_mode": image_gallery_review_mode(
-                    perceptual_hash=perceptual_hash,
-                    similarity_bucket=perceptual_hash[:8],
-                    decoded=True,
-                ),
-                "visual_classification": classify_image(width=int(width), height=int(height), channel_count=int(image.shape[2]) if len(image.shape) == 3 else 1),
-                "thumbnail_preview": safe_thumbnail_preview(image),
-            }
-        )
-        artifact_type = "media-image"
-    classification = details.get("visual_classification") if isinstance(details.get("visual_classification"), Mapping) else {}
+        details.update(_decoded_image_fields(image, decoder))
+    classification = mapping_field(details, "visual_classification")
     scan_provenance: dict[str, object] = {}
     steganography_profile, authenticity_profile = image_byte_profiles(
         resolved,

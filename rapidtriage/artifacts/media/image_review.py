@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
-import json
 from collections.abc import Mapping
 from pathlib import Path
 
@@ -13,11 +11,7 @@ from .constants import (
     MEDIA_TRUSTED_DIFF_BLOCKERS,
 )
 from .text_sidecars import contains_hangul, load_ocr_sidecar, load_translation_sidecar
-
-
-def stable_payload_sha256(value: object) -> str:
-    encoded = json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"), default=str).encode("utf-8")
-    return hashlib.sha256(encoded).hexdigest()
+from .values import mapping_field, stable_payload_sha256
 
 
 def build_ocr_and_classifier_validation(path: Path) -> dict[str, object]:
@@ -121,6 +115,130 @@ def korean_ocr_translation_workflow(
     }
 
 
+def _validation_slot(
+    slot_id: str,
+    *,
+    ready: bool,
+    evidence: str,
+    blocker_id: str | None = None,
+    operator_action: str = "",
+) -> dict[str, object]:
+    row: dict[str, object] = {
+        "slot_id": slot_id,
+        "status": "complete" if ready else "external-required",
+        "evidence": evidence,
+    }
+    if blocker_id and not ready:
+        row["blocker_id"] = blocker_id
+    if operator_action:
+        row["operator_action"] = operator_action
+    return row
+
+
+def _korean_ocr_translation_slots(
+    *,
+    workflow: Mapping[str, object],
+    language_hints: list[object],
+    ocr_sidecar: Mapping[str, object],
+    translation_sidecar: Mapping[str, object],
+    review_manifest: Mapping[str, object],
+    trusted_diff: Mapping[str, object],
+) -> list[dict[str, object]]:
+    """What a report-grade Korean OCR/translation claim needs, and what this image already carries."""
+    ocr_text_hash = str(ocr_sidecar.get("text_sha256") or "")
+    ocr_source_hash = str(ocr_sidecar.get("source_sha256") or ocr_sidecar.get("sha256") or "")
+    translation_text_hash = str(translation_sidecar.get("text_sha256") or "")
+    translation_source_hash = str(translation_sidecar.get("source_sha256") or translation_sidecar.get("sha256") or "")
+    quality_metrics = mapping_field(ocr_sidecar, "quality_metrics")
+    metadata = mapping_field(ocr_sidecar, "metadata")
+    return [
+        _validation_slot(
+            "korean-ocr-translation-workflow-profile",
+            ready=bool(workflow.get("commercial_gap_ids")) or bool(language_hints),
+            evidence=f"workflow_gap_ids={workflow.get('commercial_gap_ids', [])} language_hints={language_hints}",
+            blocker_id="korean-ocr-translation-workflow-profile-required",
+            operator_action="Emit the #59 workflow profile before report review.",
+        ),
+        _validation_slot(
+            "korean-language-hint-detection",
+            ready=bool(language_hints) or bool(workflow.get("korean_detected_or_expected")),
+            evidence=f"language_hints={language_hints} korean_detected_or_expected={workflow.get('korean_detected_or_expected', False)}",
+            blocker_id="korean-language-hint-detection-required",
+            operator_action="Preserve Korean/English language hints from sidecars or filenames.",
+        ),
+        _validation_slot(
+            "ocr-sidecar-text-provenance",
+            ready=bool(ocr_text_hash and ocr_source_hash),
+            evidence=f"ocr_text_sha256={ocr_text_hash} ocr_source_sha256={ocr_source_hash}",
+            blocker_id="ocr-sidecar-text-provenance-required",
+            operator_action="Attach OCR sidecar file hash and bounded text hash.",
+        ),
+        _validation_slot(
+            "translation-sidecar-text-provenance",
+            ready=bool(translation_text_hash and translation_source_hash) or not bool(workflow.get("translation_required")),
+            evidence=f"translation_required={workflow.get('translation_required', False)} translation_text_sha256={translation_text_hash} translation_source_sha256={translation_source_hash}",
+            blocker_id="translation-sidecar-text-provenance-required",
+            operator_action="Attach translation sidecar hash or explicitly record that translation is not required.",
+        ),
+        _validation_slot(
+            "ocr-quality-confidence-metadata",
+            ready=bool(quality_metrics) or bool(metadata) or ocr_sidecar.get("language_hint"),
+            evidence=f"quality_metrics_present={bool(quality_metrics)} metadata_present={bool(metadata)} confidence={ocr_sidecar.get('confidence', '')}",
+            blocker_id="ocr-quality-confidence-metadata-required",
+            operator_action="Preserve confidence, language, and quality metrics for Korean OCR review.",
+        ),
+        _validation_slot(
+            "side-by-side-review-citation",
+            ready=bool(review_manifest.get("manifest_hash")) or bool(ocr_sidecar or translation_sidecar),
+            evidence=f"review_manifest_hash={review_manifest.get('manifest_hash', '')} sidecars_present={bool(ocr_sidecar or translation_sidecar)}",
+            blocker_id="side-by-side-review-citation-required",
+            operator_action="Expose a side-by-side source viewer package with row hashes before citing OCR/translation text.",
+        ),
+        _validation_slot(
+            "built-in-korean-ocr-engine-execution",
+            ready=False,
+            evidence="native_korean_ocr_execution=false",
+            blocker_id="built-in-korean-ocr-engine-execution-required",
+            operator_action="Run a native Korean OCR worker or attach external OCR logs tied to source hashes.",
+        ),
+        _validation_slot(
+            "machine-translation-worker",
+            ready=False,
+            evidence="machine_translation_execution=false",
+            blocker_id="machine-translation-worker-required",
+            operator_action="Run a translation worker or attach external translation logs tied to OCR text hashes.",
+        ),
+        _validation_slot(
+            "ocr-engine-version-and-language-pack-log",
+            ready=False,
+            evidence="ocr_engine_version_and_language_pack_log=false",
+            blocker_id="ocr-engine-version-and-language-pack-log-required",
+            operator_action="Capture OCR engine path/version and Korean language-pack versions.",
+        ),
+        _validation_slot(
+            "confidence-calibration-corpus",
+            ready=False,
+            evidence="confidence_calibration_corpus=false",
+            blocker_id="confidence-calibration-corpus-required",
+            operator_action="Validate OCR language/confidence claims against known-answer Korean OCR fixtures.",
+        ),
+        _validation_slot(
+            "certified-translation-or-reviewer-signoff",
+            ready=False,
+            evidence="certified_translation_or_reviewer_signoff=false",
+            blocker_id="certified-translation-or-reviewer-signoff-required",
+            operator_action="Attach certified translation evidence or reviewer signoff before report reliance.",
+        ),
+        _validation_slot(
+            "trusted-korean-ocr-translation-review-diff",
+            ready=trusted_diff.get("status") == "pass",
+            evidence=f"trusted_diff_status={trusted_diff.get('status', 'missing')}",
+            blocker_id=MEDIA_TRUSTED_DIFF_BLOCKERS[59],
+            operator_action="Compare OCR/translation rows against trusted Korean review manifests.",
+        ),
+    ]
+
+
 def build_korean_ocr_translation_report_grade_validation_plan(
     *,
     context: str,
@@ -139,119 +257,16 @@ def build_korean_ocr_translation_report_grade_validation_plan(
     review_manifest = review_manifest if isinstance(review_manifest, Mapping) else {}
     trusted_diffs = trusted_diffs if isinstance(trusted_diffs, Mapping) else {}
 
-    def slot(
-        slot_id: str,
-        *,
-        ready: bool,
-        evidence: str,
-        blocker_id: str | None = None,
-        operator_action: str = "",
-    ) -> dict[str, object]:
-        row: dict[str, object] = {
-            "slot_id": slot_id,
-            "status": "complete" if ready else "external-required",
-            "evidence": evidence,
-        }
-        if blocker_id and not ready:
-            row["blocker_id"] = blocker_id
-        if operator_action:
-            row["operator_action"] = operator_action
-        return row
-
     language_hints = workflow.get("language_hints") if isinstance(workflow.get("language_hints"), list) else []
-    ocr_text_hash = str(ocr_sidecar.get("text_sha256") or "")
-    ocr_source_hash = str(ocr_sidecar.get("source_sha256") or ocr_sidecar.get("sha256") or "")
-    translation_text_hash = str(translation_sidecar.get("text_sha256") or "")
-    translation_source_hash = str(translation_sidecar.get("source_sha256") or translation_sidecar.get("sha256") or "")
-    quality_metrics = ocr_sidecar.get("quality_metrics") if isinstance(ocr_sidecar.get("quality_metrics"), Mapping) else {}
-    metadata = ocr_sidecar.get("metadata") if isinstance(ocr_sidecar.get("metadata"), Mapping) else {}
-    trusted_diff_59 = trusted_diffs.get("59") if isinstance(trusted_diffs.get("59"), Mapping) else {}
-    validation_slots = [
-        slot(
-            "korean-ocr-translation-workflow-profile",
-            ready=bool(workflow.get("commercial_gap_ids")) or bool(language_hints),
-            evidence=f"workflow_gap_ids={workflow.get('commercial_gap_ids', [])} language_hints={language_hints}",
-            blocker_id="korean-ocr-translation-workflow-profile-required",
-            operator_action="Emit the #59 workflow profile before report review.",
-        ),
-        slot(
-            "korean-language-hint-detection",
-            ready=bool(language_hints) or bool(workflow.get("korean_detected_or_expected")),
-            evidence=f"language_hints={language_hints} korean_detected_or_expected={workflow.get('korean_detected_or_expected', False)}",
-            blocker_id="korean-language-hint-detection-required",
-            operator_action="Preserve Korean/English language hints from sidecars or filenames.",
-        ),
-        slot(
-            "ocr-sidecar-text-provenance",
-            ready=bool(ocr_text_hash and ocr_source_hash),
-            evidence=f"ocr_text_sha256={ocr_text_hash} ocr_source_sha256={ocr_source_hash}",
-            blocker_id="ocr-sidecar-text-provenance-required",
-            operator_action="Attach OCR sidecar file hash and bounded text hash.",
-        ),
-        slot(
-            "translation-sidecar-text-provenance",
-            ready=bool(translation_text_hash and translation_source_hash) or not bool(workflow.get("translation_required")),
-            evidence=f"translation_required={workflow.get('translation_required', False)} translation_text_sha256={translation_text_hash} translation_source_sha256={translation_source_hash}",
-            blocker_id="translation-sidecar-text-provenance-required",
-            operator_action="Attach translation sidecar hash or explicitly record that translation is not required.",
-        ),
-        slot(
-            "ocr-quality-confidence-metadata",
-            ready=bool(quality_metrics) or bool(metadata) or ocr_sidecar.get("language_hint"),
-            evidence=f"quality_metrics_present={bool(quality_metrics)} metadata_present={bool(metadata)} confidence={ocr_sidecar.get('confidence', '')}",
-            blocker_id="ocr-quality-confidence-metadata-required",
-            operator_action="Preserve confidence, language, and quality metrics for Korean OCR review.",
-        ),
-        slot(
-            "side-by-side-review-citation",
-            ready=bool(review_manifest.get("manifest_hash")) or bool(ocr_sidecar or translation_sidecar),
-            evidence=f"review_manifest_hash={review_manifest.get('manifest_hash', '')} sidecars_present={bool(ocr_sidecar or translation_sidecar)}",
-            blocker_id="side-by-side-review-citation-required",
-            operator_action="Expose a side-by-side source viewer package with row hashes before citing OCR/translation text.",
-        ),
-        slot(
-            "built-in-korean-ocr-engine-execution",
-            ready=False,
-            evidence="native_korean_ocr_execution=false",
-            blocker_id="built-in-korean-ocr-engine-execution-required",
-            operator_action="Run a native Korean OCR worker or attach external OCR logs tied to source hashes.",
-        ),
-        slot(
-            "machine-translation-worker",
-            ready=False,
-            evidence="machine_translation_execution=false",
-            blocker_id="machine-translation-worker-required",
-            operator_action="Run a translation worker or attach external translation logs tied to OCR text hashes.",
-        ),
-        slot(
-            "ocr-engine-version-and-language-pack-log",
-            ready=False,
-            evidence="ocr_engine_version_and_language_pack_log=false",
-            blocker_id="ocr-engine-version-and-language-pack-log-required",
-            operator_action="Capture OCR engine path/version and Korean language-pack versions.",
-        ),
-        slot(
-            "confidence-calibration-corpus",
-            ready=False,
-            evidence="confidence_calibration_corpus=false",
-            blocker_id="confidence-calibration-corpus-required",
-            operator_action="Validate OCR language/confidence claims against known-answer Korean OCR fixtures.",
-        ),
-        slot(
-            "certified-translation-or-reviewer-signoff",
-            ready=False,
-            evidence="certified_translation_or_reviewer_signoff=false",
-            blocker_id="certified-translation-or-reviewer-signoff-required",
-            operator_action="Attach certified translation evidence or reviewer signoff before report reliance.",
-        ),
-        slot(
-            "trusted-korean-ocr-translation-review-diff",
-            ready=trusted_diff_59.get("status") == "pass",
-            evidence=f"trusted_diff_status={trusted_diff_59.get('status', 'missing')}",
-            blocker_id=MEDIA_TRUSTED_DIFF_BLOCKERS[59],
-            operator_action="Compare OCR/translation rows against trusted Korean review manifests.",
-        ),
-    ]
+    trusted_diff = mapping_field(trusted_diffs, "59")
+    validation_slots = _korean_ocr_translation_slots(
+        workflow=workflow,
+        language_hints=language_hints,
+        ocr_sidecar=ocr_sidecar,
+        translation_sidecar=translation_sidecar,
+        review_manifest=review_manifest,
+        trusted_diff=trusted_diff,
+    )
     blockers = sorted(
         str(slot_row.get("blocker_id"))
         for slot_row in validation_slots
@@ -270,10 +285,10 @@ def build_korean_ocr_translation_report_grade_validation_plan(
         "language_hints": list(language_hints),
         "korean_detected_or_expected": bool(workflow.get("korean_detected_or_expected")),
         "translation_required": bool(workflow.get("translation_required")),
-        "ocr_text_sha256": ocr_text_hash,
-        "translation_text_sha256": translation_text_hash,
+        "ocr_text_sha256": str(ocr_sidecar.get("text_sha256") or ""),
+        "translation_text_sha256": str(translation_sidecar.get("text_sha256") or ""),
         "review_manifest_hash": str(review_manifest.get("manifest_hash") or ""),
-        "trusted_diff_status": str(trusted_diff_59.get("status") or "missing"),
+        "trusted_diff_status": str(trusted_diff.get("status") or "missing"),
         "ready_slot_count": ready_slot_count,
         "blocking_slot_count": len(blockers),
         "validation_status": "report-validation-blocked",
@@ -300,17 +315,13 @@ def build_korean_ocr_translation_report_grade_validation_plan(
 
 
 def build_image_gallery_manifest(*, details: Mapping[str, object], source_path: Path) -> dict[str, object]:
-    hashes = details.get("hashes") if isinstance(details.get("hashes"), Mapping) else {}
-    thumbnail = details.get("thumbnail_preview") if isinstance(details.get("thumbnail_preview"), Mapping) else {}
-    classification = details.get("visual_classification") if isinstance(details.get("visual_classification"), Mapping) else {}
-    steganography_profile = (
-        details.get("steganography_suspicion_profile") if isinstance(details.get("steganography_suspicion_profile"), Mapping) else {}
-    )
-    authenticity_profile = details.get("media_authenticity_profile") if isinstance(details.get("media_authenticity_profile"), Mapping) else {}
-    exif_gps_profile = details.get("exif_gps_profile") if isinstance(details.get("exif_gps_profile"), Mapping) else {}
-    exif_map_review_profile = (
-        details.get("exif_map_review_profile") if isinstance(details.get("exif_map_review_profile"), Mapping) else {}
-    )
+    hashes = mapping_field(details, "hashes")
+    thumbnail = mapping_field(details, "thumbnail_preview")
+    classification = mapping_field(details, "visual_classification")
+    steganography_profile = mapping_field(details, "steganography_suspicion_profile")
+    authenticity_profile = mapping_field(details, "media_authenticity_profile")
+    exif_gps_profile = mapping_field(details, "exif_gps_profile")
+    exif_map_review_profile = mapping_field(details, "exif_map_review_profile")
     row_core = {
         "source_path": str(source_path),
         "entry_name": str(details.get("entry_name") or source_path.name),
@@ -362,7 +373,7 @@ def build_image_gallery_manifest(*, details: Mapping[str, object], source_path: 
 
 def image_tag_suggestions(details: Mapping[str, object]) -> list[str]:
     tags = ["image"]
-    classification = details.get("visual_classification") if isinstance(details.get("visual_classification"), Mapping) else {}
+    classification = mapping_field(details, "visual_classification")
     label = str(classification.get("label") or "")
     if label:
         tags.append(label)
@@ -370,7 +381,7 @@ def image_tag_suggestions(details: Mapping[str, object]) -> list[str]:
         tags.append("ocr-sidecar")
     if details.get("similarity_bucket"):
         tags.append("similarity-bucketed")
-    exif_gps_profile = details.get("exif_gps_profile") if isinstance(details.get("exif_gps_profile"), Mapping) else {}
+    exif_gps_profile = mapping_field(details, "exif_gps_profile")
     if exif_gps_profile.get("has_gps"):
         tags.append("geotagged")
     if not details.get("decoded"):

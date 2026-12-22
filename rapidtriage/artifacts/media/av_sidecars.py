@@ -16,6 +16,7 @@ from .text_sidecars import (
     ocr_sidecar_candidates,
     translation_sidecar_candidates,
 )
+from .values import mapping_field, parse_float, parse_int
 
 
 def media_preview_candidates(path: Path) -> Iterator[Path]:
@@ -127,17 +128,14 @@ def codec_tool_hint(path: Path) -> str:
 
 
 def codec_format_profile(payload: Mapping[str, object]) -> dict[str, object]:
-    format_row = payload.get("format") if isinstance(payload.get("format"), Mapping) else {}
-    duration = parse_float(format_row.get("duration")) if isinstance(format_row, Mapping) else None
-    size = parse_int(format_row.get("size")) if isinstance(format_row, Mapping) else None
-    bit_rate = parse_int(format_row.get("bit_rate")) if isinstance(format_row, Mapping) else None
+    format_row = mapping_field(payload, "format")
     return {
-        "filename": str(format_row.get("filename", ""))[:500] if isinstance(format_row, Mapping) else "",
-        "format_name": str(format_row.get("format_name", ""))[:120] if isinstance(format_row, Mapping) else "",
-        "format_long_name": str(format_row.get("format_long_name", ""))[:180] if isinstance(format_row, Mapping) else "",
-        "duration_seconds": duration,
-        "size": size,
-        "bit_rate": bit_rate,
+        "filename": str(format_row.get("filename", ""))[:500],
+        "format_name": str(format_row.get("format_name", ""))[:120],
+        "format_long_name": str(format_row.get("format_long_name", ""))[:180],
+        "duration_seconds": parse_float(format_row.get("duration")),
+        "size": parse_int(format_row.get("size")),
+        "bit_rate": parse_int(format_row.get("bit_rate")),
     }
 
 
@@ -174,8 +172,7 @@ def codec_metadata_summary(sidecars: Sequence[Mapping[str, object]]) -> dict[str
         tool_hint = sidecar.get("tool_hint")
         if isinstance(tool_hint, str) and tool_hint:
             tool_hints.append(tool_hint)
-        format_profile = sidecar.get("format_profile") if isinstance(sidecar.get("format_profile"), Mapping) else {}
-        duration = format_profile.get("duration_seconds") if isinstance(format_profile, Mapping) else None
+        duration = mapping_field(sidecar, "format_profile").get("duration_seconds")
         if isinstance(duration, (int, float)):
             duration_candidates.append(float(duration))
         stream_profiles = sidecar.get("stream_profiles")
@@ -195,30 +192,6 @@ def codec_metadata_summary(sidecars: Sequence[Mapping[str, object]]) -> dict[str
         "primary_audio": dict(audio_streams[0]) if audio_streams else {},
         "validation_status": "sidecar-linked-unvalidated" if sidecars else "not-available",
     }
-
-
-def parse_int(value: object) -> int | None:
-    if isinstance(value, bool) or value is None:
-        return None
-    if isinstance(value, int):
-        return value
-    if isinstance(value, float):
-        return int(value)
-    try:
-        return int(str(value).strip())
-    except (TypeError, ValueError):
-        return None
-
-
-def parse_float(value: object) -> float | None:
-    if isinstance(value, bool) or value is None:
-        return None
-    if isinstance(value, (int, float)):
-        return round(float(value), 6)
-    try:
-        return round(float(str(value).strip()), 6)
-    except (TypeError, ValueError):
-        return None
 
 
 def find_transcript_sidecars(

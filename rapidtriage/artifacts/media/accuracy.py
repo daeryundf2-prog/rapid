@@ -14,6 +14,7 @@ from .constants import (
     MEDIA_TRUSTED_DIFF_CHECKS,
     MEDIA_TRUSTED_TOOLS,
 )
+from .values import mapping_field
 
 
 def media_report_grade_assessment() -> dict[str, object]:
@@ -29,6 +30,79 @@ def media_report_grade_assessment() -> dict[str, object]:
     }
 
 
+def _gallery_checks(details: Mapping[str, object], trusted_diffs: Mapping[str, object]) -> list[str]:
+    satisfied: list[str] = []
+    if details.get("hashes") and (details.get("width") is not None or details.get("decoded") is not None):
+        satisfied.append("image metadata and source hashes")
+    if details.get("thumbnail_preview") or details.get("decoded") is not None:
+        satisfied.append("thumbnail or preview metadata")
+    if details.get("similarity_bucket"):
+        satisfied.append("perceptual similarity bucket")
+    if details.get("gallery_review_mode"):
+        satisfied.append("tag/report selection hints")
+    gallery_manifest = mapping_field(details, "image_gallery_manifest")
+    if gallery_manifest.get("manifest_hash"):
+        satisfied.append("image gallery source manifest")
+    if gallery_manifest.get("image_row_hash"):
+        satisfied.append("image gallery row hash")
+    if details.get("steganography_suspicion_profile"):
+        satisfied.append("steganography suspicion triage profile")
+    if details.get("media_authenticity_profile"):
+        satisfied.append("media authenticity metadata profile")
+    exif_gps_profile = mapping_field(details, "exif_gps_profile")
+    if exif_gps_profile.get("has_gps"):
+        satisfied.append("EXIF GPS map pivot")
+    if not MEDIA_NATIVE_CAPABILITIES["deepfake_detection"]:
+        satisfied.append("visual-classifier limitation warning")
+    if trusted_media_diff_passed(trusted_diffs, 56):
+        satisfied.append(MEDIA_TRUSTED_DIFF_CHECKS[56])
+    return satisfied
+
+
+def _ocr_checks(details: Mapping[str, object], trusted_diffs: Mapping[str, object]) -> list[str]:
+    ocr_sidecar = details.get("ocr_sidecar") if isinstance(details.get("ocr_sidecar"), dict) else {}
+    satisfied: list[str] = []
+    if details.get("ocr_plan"):
+        satisfied.append("queue item generation")
+    if (ocr_sidecar.get("sha256") or ocr_sidecar.get("source_sha256")) and ocr_sidecar.get("text_sha256"):
+        satisfied.append("sidecar import and hashes")
+    if details.get("ocr_queue_assessment"):
+        satisfied.append("retry state handling")
+    if ocr_sidecar.get("metadata") is not None:
+        satisfied.append("engine/metadata preservation")
+    if not MEDIA_NATIVE_CAPABILITIES["native_ocr_execution"]:
+        satisfied.append("native OCR limitation warning")
+    if trusted_media_diff_passed(trusted_diffs, 58):
+        satisfied.append(MEDIA_TRUSTED_DIFF_CHECKS[58])
+    return satisfied
+
+
+def _translation_checks(
+    details: Mapping[str, object], trusted_diffs: Mapping[str, object], korean_translation_plan: Mapping[str, object]
+) -> list[str]:
+    ocr_sidecar = details.get("ocr_sidecar") if isinstance(details.get("ocr_sidecar"), dict) else {}
+    translation_sidecar = details.get("translation_sidecar") if isinstance(details.get("translation_sidecar"), dict) else {}
+    workflow = details.get("korean_ocr_translation_workflow") if isinstance(details.get("korean_ocr_translation_workflow"), dict) else {}
+    satisfied: list[str] = []
+    if workflow.get("language_hints") or details.get("ocr_plan"):
+        satisfied.append("Korean language hinting")
+    if ocr_sidecar.get("quality_metrics"):
+        satisfied.append("OCR quality metrics")
+    if translation_sidecar:
+        satisfied.append("translation sidecar import")
+    if ocr_sidecar.get("metadata") is not None:
+        satisfied.append("confidence/engine metadata")
+    if not MEDIA_NATIVE_CAPABILITIES["machine_translation_execution"]:
+        satisfied.append("human translation validation warning")
+    if trusted_media_diff_passed(trusted_diffs, 59):
+        satisfied.append(MEDIA_TRUSTED_DIFF_CHECKS[59])
+    if korean_translation_plan.get("validation_plan_sha256"):
+        satisfied.append("Korean OCR/translation report-grade validation plan")
+    if int(korean_translation_plan.get("ready_slot_count") or 0) >= 6:
+        satisfied.append("Korean OCR/translation ready slots")
+    return satisfied
+
+
 def media_core_accuracy_gates(*, details: dict[str, object], source_path: Path) -> list[dict[str, object]]:
     evidence_refs = [
         f"source_path:{source_path}",
@@ -38,15 +112,11 @@ def media_core_accuracy_gates(*, details: dict[str, object], source_path: Path) 
     hashes = details.get("hashes") if isinstance(details.get("hashes"), dict) else {}
     if hashes.get("sha256"):
         evidence_refs.append(f"source_sha256:{hashes['sha256']}")
-    trusted_diffs = details.get("media_trusted_diffs") if isinstance(details.get("media_trusted_diffs"), Mapping) else {}
+    trusted_diffs = mapping_field(details, "media_trusted_diffs")
     for number in (56, 58, 59):
-        diff = trusted_diffs.get(str(number)) if isinstance(trusted_diffs.get(str(number)), Mapping) else {}
+        diff = mapping_field(trusted_diffs, str(number))
         evidence_refs.append(f"trusted_diff_{number}_status:{diff.get('status', 'missing')}")
-    korean_translation_plan = (
-        details.get("korean_ocr_translation_report_grade_validation_plan")
-        if isinstance(details.get("korean_ocr_translation_report_grade_validation_plan"), Mapping)
-        else {}
-    )
+    korean_translation_plan = mapping_field(details, "korean_ocr_translation_report_grade_validation_plan")
     if korean_translation_plan.get("validation_plan_sha256"):
         evidence_refs.append(
             f"korean_ocr_translation_report_grade_validation_plan_sha256:{korean_translation_plan.get('validation_plan_sha256')}"
@@ -57,74 +127,42 @@ def media_core_accuracy_gates(*, details: dict[str, object], source_path: Path) 
         evidence_refs.append(
             f"korean_ocr_translation_report_grade_blocking_slot_count:{korean_translation_plan.get('blocking_slot_count', 0)}"
         )
-
-    item56: list[str] = []
-    if details.get("hashes") and (details.get("width") is not None or details.get("decoded") is not None):
-        item56.append("image metadata and source hashes")
-    if details.get("thumbnail_preview") or details.get("decoded") is not None:
-        item56.append("thumbnail or preview metadata")
-    if details.get("similarity_bucket"):
-        item56.append("perceptual similarity bucket")
-    if details.get("gallery_review_mode"):
-        item56.append("tag/report selection hints")
-    gallery_manifest = details.get("image_gallery_manifest") if isinstance(details.get("image_gallery_manifest"), Mapping) else {}
-    if gallery_manifest.get("manifest_hash"):
-        item56.append("image gallery source manifest")
-    if gallery_manifest.get("image_row_hash"):
-        item56.append("image gallery row hash")
-    if details.get("steganography_suspicion_profile"):
-        item56.append("steganography suspicion triage profile")
-    if details.get("media_authenticity_profile"):
-        item56.append("media authenticity metadata profile")
-    exif_gps_profile = details.get("exif_gps_profile") if isinstance(details.get("exif_gps_profile"), Mapping) else {}
+    exif_gps_profile = mapping_field(details, "exif_gps_profile")
     if exif_gps_profile.get("has_gps"):
-        item56.append("EXIF GPS map pivot")
         evidence_refs.append(f"exif_gps:{exif_gps_profile.get('latitude')},{exif_gps_profile.get('longitude')}")
-    if not MEDIA_NATIVE_CAPABILITIES["deepfake_detection"]:
-        item56.append("visual-classifier limitation warning")
-    if trusted_media_diff_passed(trusted_diffs, 56):
-        item56.append(MEDIA_TRUSTED_DIFF_CHECKS[56])
-
-    ocr_sidecar = details.get("ocr_sidecar") if isinstance(details.get("ocr_sidecar"), dict) else {}
-    item58: list[str] = []
-    if details.get("ocr_plan"):
-        item58.append("queue item generation")
-    if (ocr_sidecar.get("sha256") or ocr_sidecar.get("source_sha256")) and ocr_sidecar.get("text_sha256"):
-        item58.append("sidecar import and hashes")
-    if details.get("ocr_queue_assessment"):
-        item58.append("retry state handling")
-    if ocr_sidecar.get("metadata") is not None:
-        item58.append("engine/metadata preservation")
-    if not MEDIA_NATIVE_CAPABILITIES["native_ocr_execution"]:
-        item58.append("native OCR limitation warning")
-    if trusted_media_diff_passed(trusted_diffs, 58):
-        item58.append(MEDIA_TRUSTED_DIFF_CHECKS[58])
-
-    translation_sidecar = details.get("translation_sidecar") if isinstance(details.get("translation_sidecar"), dict) else {}
-    workflow = details.get("korean_ocr_translation_workflow") if isinstance(details.get("korean_ocr_translation_workflow"), dict) else {}
-    item59: list[str] = []
-    if workflow.get("language_hints") or details.get("ocr_plan"):
-        item59.append("Korean language hinting")
-    if ocr_sidecar.get("quality_metrics"):
-        item59.append("OCR quality metrics")
-    if translation_sidecar:
-        item59.append("translation sidecar import")
-    if ocr_sidecar.get("metadata") is not None:
-        item59.append("confidence/engine metadata")
-    if not MEDIA_NATIVE_CAPABILITIES["machine_translation_execution"]:
-        item59.append("human translation validation warning")
-    if trusted_media_diff_passed(trusted_diffs, 59):
-        item59.append(MEDIA_TRUSTED_DIFF_CHECKS[59])
-    if korean_translation_plan.get("validation_plan_sha256"):
-        item59.append("Korean OCR/translation report-grade validation plan")
-    if int(korean_translation_plan.get("ready_slot_count") or 0) >= 6:
-        item59.append("Korean OCR/translation ready slots")
-
     return [
-        build_accuracy_gate(56, satisfied_checks=item56, evidence_refs=evidence_refs),
-        build_accuracy_gate(58, satisfied_checks=item58, evidence_refs=evidence_refs),
-        build_accuracy_gate(59, satisfied_checks=item59, evidence_refs=evidence_refs),
+        build_accuracy_gate(56, satisfied_checks=_gallery_checks(details, trusted_diffs), evidence_refs=evidence_refs),
+        build_accuracy_gate(58, satisfied_checks=_ocr_checks(details, trusted_diffs), evidence_refs=evidence_refs),
+        build_accuracy_gate(
+            59,
+            satisfied_checks=_translation_checks(details, trusted_diffs, korean_translation_plan),
+            evidence_refs=evidence_refs,
+        ),
     ]
+
+
+def _unmet_checks_by_item(trusted_diffs: Mapping[str, object]) -> dict[str, list[str]]:
+    return {
+        "#56": [
+            "dedicated-gallery-grid",
+            "persistent-tags",
+            "ml-visual-similarity",
+            "deepfake-classifier-validation",
+            *([] if trusted_media_diff_passed(trusted_diffs, 56) else [MEDIA_TRUSTED_DIFF_BLOCKERS[56]]),
+        ],
+        "#58": [
+            "native-ocr-engine-execution",
+            "engine-retry-logs",
+            "case-db-ocr-job-persistence",
+            *([] if trusted_media_diff_passed(trusted_diffs, 58) else [MEDIA_TRUSTED_DIFF_BLOCKERS[58]]),
+        ],
+        "#59": [
+            "built-in-korean-ocr-execution",
+            "machine-translation-worker",
+            "confidence-calibration-corpus",
+            *([] if trusted_media_diff_passed(trusted_diffs, 59) else [MEDIA_TRUSTED_DIFF_BLOCKERS[59]]),
+        ],
+    }
 
 
 def media_image_commercial_uplift_evidence(*, details: Mapping[str, object], source_path: Path) -> dict[str, object]:
@@ -133,26 +171,21 @@ def media_image_commercial_uplift_evidence(*, details: Mapping[str, object], sou
     for gate in gates:
         if isinstance(gate, Mapping) and gate.get("gap_id") in {"#56", "#58", "#59"}:
             passed_by_item[str(gate["gap_id"])] = list(gate.get("satisfied_checks") or [])
-    ocr_sidecar = details.get("ocr_sidecar") if isinstance(details.get("ocr_sidecar"), Mapping) else {}
-    translation_sidecar = details.get("translation_sidecar") if isinstance(details.get("translation_sidecar"), Mapping) else {}
-    trusted_diffs = details.get("media_trusted_diffs") if isinstance(details.get("media_trusted_diffs"), Mapping) else {}
-    gallery_manifest = details.get("image_gallery_manifest") if isinstance(details.get("image_gallery_manifest"), Mapping) else {}
-    korean_translation_plan = (
-        details.get("korean_ocr_translation_report_grade_validation_plan")
-        if isinstance(details.get("korean_ocr_translation_report_grade_validation_plan"), Mapping)
-        else {}
-    )
-    exif_gps_profile = details.get("exif_gps_profile") if isinstance(details.get("exif_gps_profile"), Mapping) else {}
-    exif_map_review_profile = (
-        details.get("exif_map_review_profile") if isinstance(details.get("exif_map_review_profile"), Mapping) else {}
-    )
+    ocr_sidecar = mapping_field(details, "ocr_sidecar")
+    translation_sidecar = mapping_field(details, "translation_sidecar")
+    trusted_diffs = mapping_field(details, "media_trusted_diffs")
+    gallery_manifest = mapping_field(details, "image_gallery_manifest")
+    korean_translation_plan = mapping_field(details, "korean_ocr_translation_report_grade_validation_plan")
+    exif_gps_profile = mapping_field(details, "exif_gps_profile")
+    exif_map_review_profile = mapping_field(details, "exif_map_review_profile")
+    unmet_checks = _unmet_checks_by_item(trusted_diffs)
     return {
         "batch_id": "commercial-uplift-056-060",
         "item_numbers": [56, 58, 59],
         "implementation_track": "image-gallery-ocr-review-gates",
         "source_refs": [
             f"source_path:{source_path}",
-            f"source_sha256:{details.get('hashes', {}).get('sha256', '') if isinstance(details.get('hashes'), Mapping) else ''}",
+            f"source_sha256:{mapping_field(details, 'hashes').get('sha256', '')}",
             f"image_gallery_manifest_hash:{gallery_manifest.get('manifest_hash', '')}",
             f"exif_gps:{exif_gps_profile.get('latitude')},{exif_gps_profile.get('longitude')}" if exif_gps_profile.get("has_gps") else "exif_gps:not-present",
             f"ocr_sidecar:{ocr_sidecar.get('source_path', '')}",
@@ -160,59 +193,17 @@ def media_image_commercial_uplift_evidence(*, details: Mapping[str, object], sou
             f"korean_ocr_translation_report_grade_validation_plan_sha256:{korean_translation_plan.get('validation_plan_sha256', '')}",
         ],
         "reportability_decision": media_image_reportability_decision(
-            failed_by_item={
-                "#56": [
-                    "dedicated-gallery-grid",
-                    "persistent-tags",
-                    "ml-visual-similarity",
-                    "deepfake-classifier-validation",
-                    *([] if trusted_media_diff_passed(trusted_diffs, 56) else [MEDIA_TRUSTED_DIFF_BLOCKERS[56]]),
-                ],
-                "#58": [
-                    "native-ocr-engine-execution",
-                    "engine-retry-logs",
-                    "case-db-ocr-job-persistence",
-                    *([] if trusted_media_diff_passed(trusted_diffs, 58) else [MEDIA_TRUSTED_DIFF_BLOCKERS[58]]),
-                ],
-                "#59": [
-                    "built-in-korean-ocr-execution",
-                    "machine-translation-worker",
-                    "confidence-calibration-corpus",
-                    *([] if trusted_media_diff_passed(trusted_diffs, 59) else [MEDIA_TRUSTED_DIFF_BLOCKERS[59]]),
-                ],
-            },
+            failed_by_item=unmet_checks,
             ocr_sidecar=ocr_sidecar,
             translation_sidecar=translation_sidecar,
         ),
         "passed_validation_check_ids_by_item": passed_by_item,
-        "failed_validation_check_ids_by_item": {
-            "#56": [
-                "dedicated-gallery-grid",
-                "persistent-tags",
-                "ml-visual-similarity",
-                "deepfake-classifier-validation",
-                *([] if trusted_media_diff_passed(trusted_diffs, 56) else [MEDIA_TRUSTED_DIFF_BLOCKERS[56]]),
-            ],
-            "#58": [
-                "native-ocr-engine-execution",
-                "engine-retry-logs",
-                "case-db-ocr-job-persistence",
-                *([] if trusted_media_diff_passed(trusted_diffs, 58) else [MEDIA_TRUSTED_DIFF_BLOCKERS[58]]),
-            ],
-            "#59": [
-                "built-in-korean-ocr-execution",
-                "machine-translation-worker",
-                "confidence-calibration-corpus",
-                *([] if trusted_media_diff_passed(trusted_diffs, 59) else [MEDIA_TRUSTED_DIFF_BLOCKERS[59]]),
-            ],
-        },
+        "failed_validation_check_ids_by_item": unmet_checks,
         "trusted_diffs": dict(trusted_diffs) if trusted_diffs else missing_media_trusted_diffs(),
         "commercial_blockers": list(MEDIA_REPORT_GRADE_BLOCKERS),
         "large_data_controls": {
             "source_size": int(details.get("source_size") or 0),
-            "thumbnail_inline_available": bool(
-                isinstance(details.get("thumbnail_preview"), Mapping) and details["thumbnail_preview"].get("available")
-            ),
+            "thumbnail_inline_available": bool(mapping_field(details, "thumbnail_preview").get("available")),
             "perceptual_hash_present": bool(details.get("perceptual_hash")),
             "similarity_bucket_present": bool(details.get("similarity_bucket")),
             "image_gallery_manifest_present": bool(gallery_manifest.get("manifest_hash")),
@@ -273,8 +264,7 @@ def missing_media_trusted_diffs() -> dict[str, dict[str, object]]:
 
 
 def trusted_media_diff_passed(trusted_diffs: Mapping[str, object], number: int) -> bool:
-    diff = trusted_diffs.get(str(number)) if isinstance(trusted_diffs.get(str(number)), Mapping) else {}
-    return diff.get("status") == "pass"
+    return mapping_field(trusted_diffs, str(number)).get("status") == "pass"
 
 
 def build_media_trusted_diff(
@@ -328,7 +318,7 @@ def index_media_trusted_rows(number: int, rows: Sequence[Mapping[str, object]]) 
         if not key:
             continue
         if number == 56:
-            hashes = row.get("hashes") if isinstance(row.get("hashes"), Mapping) else {}
+            hashes = mapping_field(row, "hashes")
             indexed[key] = {
                 "sha256": str(hashes.get("sha256") or row.get("source_sha256") or ""),
                 "width": str(row.get("width") or ""),
