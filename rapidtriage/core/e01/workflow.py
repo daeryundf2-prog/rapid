@@ -200,6 +200,57 @@ def build_e01_ingest_workflow_profile(
     }
 
 
+def _case_intake_stages(
+    source_path: Path,
+    *,
+    source_hash_status: str,
+    segment_set_profile: Mapping[str, object],
+    preflight_summary: Mapping[str, object],
+    tool_count: int,
+    partition_selection: Mapping[str, object],
+    partition_count: int,
+) -> list[dict[str, object]]:
+    """The stages before extraction: image selection, tool preflight, and partition selection."""
+    dependency_status = str(preflight_summary.get("status") or "not-recorded")
+    selected_sector = partition_selection.get("selected_start_sector")
+    return [
+        {
+            "id": "select-e01",
+            "label": "E01/Ex01 selection",
+            "status": "complete" if source_path.is_file() else "blocked",
+            "evidence": {
+                "source_path": str(source_path),
+                "hash_status": source_hash_status,
+                "segment_count": int(segment_set_profile.get("segment_count") or 0),
+                "selected_is_first_segment": bool(segment_set_profile.get("selected_is_first_segment", True)),
+            },
+        },
+        {
+            "id": "dependency-preflight",
+            "label": "Dependency preflight",
+            "status": "complete" if dependency_status.startswith("ready") else "blocked",
+            "evidence": {
+                "status": dependency_status,
+                "available_tools": list(preflight_summary.get("available_tools") or []),
+                "missing_tools": list(preflight_summary.get("missing_tools") or []),
+                "tool_count": tool_count,
+            },
+        },
+        {
+            "id": "partition-selection",
+            "label": "Partition selection",
+            "status": "complete" if selected_sector is not None else "blocked",
+            "evidence": {
+                "selected_start_sector": selected_sector,
+                "requested_start_sector": partition_selection.get("requested_start_sector"),
+                "recommended_start_sector": partition_selection.get("recommended_start_sector"),
+                "partition_count": partition_count,
+                "supported_partition_count": partition_selection.get("supported_partition_count"),
+            },
+        },
+    ]
+
+
 def build_e01_ex01_integrated_workflow_manifest(
     *,
     source_path: Path,
@@ -241,8 +292,6 @@ def build_e01_ex01_integrated_workflow_manifest(
         run_outputs=run_outputs,
     )
     source_hash_status = str((source_integrity or {}).get("hash_status") or "not-recorded")
-    dependency_status = str((preflight_summary or {}).get("status") or "not-recorded")
-    selected_sector = (partition_selection or {}).get("selected_start_sector")
     recovered_count = recovered_file_count(recovered_manifest)
     extraction_complete = bool(recovered_count) or recovery_command_succeeded(command_rows)
     vsc_ready = extraction_complete or bool(analysis_outputs) or (status_context == "run-summary" and bool(outputs))
@@ -255,40 +304,15 @@ def build_e01_ex01_integrated_workflow_manifest(
         status="ready-after-extraction" if vsc_ready else "blocked",
     )
     stages = [
-        {
-            "id": "select-e01",
-            "label": "E01/Ex01 selection",
-            "status": "complete" if source_path.is_file() else "blocked",
-            "evidence": {
-                "source_path": str(source_path),
-                "hash_status": source_hash_status,
-                "segment_count": int((segment_set_profile or {}).get("segment_count") or 0),
-                "selected_is_first_segment": bool((segment_set_profile or {}).get("selected_is_first_segment", True)),
-            },
-        },
-        {
-            "id": "dependency-preflight",
-            "label": "Dependency preflight",
-            "status": "complete" if dependency_status.startswith("ready") else "blocked",
-            "evidence": {
-                "status": dependency_status,
-                "available_tools": list((preflight_summary or {}).get("available_tools") or []),
-                "missing_tools": list((preflight_summary or {}).get("missing_tools") or []),
-                "tool_count": len(tool_rows),
-            },
-        },
-        {
-            "id": "partition-selection",
-            "label": "Partition selection",
-            "status": "complete" if selected_sector is not None else "blocked",
-            "evidence": {
-                "selected_start_sector": selected_sector,
-                "requested_start_sector": (partition_selection or {}).get("requested_start_sector"),
-                "recommended_start_sector": (partition_selection or {}).get("recommended_start_sector"),
-                "partition_count": len(partition_rows),
-                "supported_partition_count": (partition_selection or {}).get("supported_partition_count"),
-            },
-        },
+        *_case_intake_stages(
+            source_path,
+            source_hash_status=source_hash_status,
+            segment_set_profile=segment_set_profile or {},
+            preflight_summary=preflight_summary or {},
+            tool_count=len(tool_rows),
+            partition_selection=partition_selection or {},
+            partition_count=len(partition_rows),
+        ),
         {
             "id": "filesystem-extraction",
             "label": "Read-only filesystem extraction",

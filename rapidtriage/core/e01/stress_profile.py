@@ -6,6 +6,7 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 from .contract import DIRECT_IMAGE_HASH_LIMIT_BYTES, stable_manifest_sha256
+from .partitions import _optional_int
 
 IMAGE_STRESS_KNOWN_ANSWER_PROFILE_VERSION = "image-stress-known-answer-workflow-v1"
 
@@ -41,7 +42,7 @@ def build_image_stress_known_answer_profile(
         }
     )
     sizes = [
-        _image_optional_int(row.get("size_bytes", row.get("size")))
+        _optional_int(row.get("size_bytes", row.get("size")))
         for row in integrity_rows
         if isinstance(row, Mapping)
     ]
@@ -60,23 +61,7 @@ def build_image_stress_known_answer_profile(
     ]
     slot_statuses = {str(slot.get("id")): str(slot.get("status") or "") for slot in evidence_slots}
     report_grade = dict(report_grade_assessment or {})
-    fde_profile = dict(recovery_unlock_profile or {})
-    fde_workflow = (
-        fde_profile.get("fde_unlock_workflow")
-        if isinstance(fde_profile.get("fde_unlock_workflow"), Mapping)
-        else fde_profile
-    )
-    fde_status = str((fde_workflow or {}).get("status") or "not-inspected")
-    fde_indicators = [
-        dict(item)
-        for item in (fde_workflow or {}).get("indicators", [])
-        if isinstance(item, Mapping)
-    ]
-    suspected_encryption = bool(fde_indicators) or fde_status in {
-        "indicator-found",
-        "unlock-material-required",
-        "external-unlock-required-if-detected",
-    }
+    fde_status, fde_indicator_count, suspected_encryption = _encryption_state(recovery_unlock_profile or {})
     case_rows = _image_stress_case_rows(
         number,
         large_input=large_input,
@@ -154,7 +139,7 @@ def build_image_stress_known_answer_profile(
         "unlock_policy": {
             "suspected_encryption": suspected_encryption,
             "fde_status": fde_status,
-            "indicator_count": len(fde_indicators),
+            "indicator_count": fde_indicator_count,
             "rapidtriage_unlock_engine": "not-implemented",
             "accepted_workaround": "lawful decrypted export or externally unlocked mounted root with hash/log evidence",
         },
@@ -167,6 +152,21 @@ def build_image_stress_known_answer_profile(
     }
     payload["manifest_sha256"] = stable_manifest_sha256(payload)
     return payload
+
+
+def _encryption_state(recovery_unlock_profile: Mapping[str, object]) -> tuple[str, int, bool]:
+    """``(unlock status, indicator count, whether encryption is suspected)``."""
+    workflow = recovery_unlock_profile.get("fde_unlock_workflow")
+    if not isinstance(workflow, Mapping):
+        workflow = recovery_unlock_profile
+    status = str(workflow.get("status") or "not-inspected")
+    indicator_count = sum(1 for item in workflow.get("indicators", []) if isinstance(item, Mapping))
+    suspected = indicator_count > 0 or status in {
+        "indicator-found",
+        "unlock-material-required",
+        "external-unlock-required-if-detected",
+    }
+    return status, indicator_count, suspected
 
 
 def _image_source_integrity_rows(
@@ -182,15 +182,6 @@ def _image_source_integrity_rows(
     if isinstance(source_integrity, Sequence) and not isinstance(source_integrity, (str, bytes, bytearray)):
         return [item for item in source_integrity if isinstance(item, Mapping)]
     return []
-
-
-def _image_optional_int(value: object) -> int | None:
-    if value in (None, ""):
-        return None
-    try:
-        return int(value)  # type: ignore[arg-type]
-    except (TypeError, ValueError):
-        return None
 
 
 def _image_stress_case_rows(

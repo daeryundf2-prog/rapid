@@ -65,6 +65,16 @@ def image_report_grade_assessment(gap_id: str, blockers: Sequence[str]) -> dict[
     }
 
 
+def _source_integrity_rows(details: Mapping[str, object]) -> list[Mapping[str, object]]:
+    """One row per hashed source file: the image itself, or each part of a split set."""
+    source_integrity = details.get("source_integrity")
+    if isinstance(source_integrity, Mapping):
+        return [source_integrity] if source_integrity else []
+    if isinstance(source_integrity, list):
+        return [item for item in source_integrity if isinstance(item, Mapping)]
+    return []
+
+
 def image_reportability_decision(
     number: int,
     *,
@@ -79,16 +89,8 @@ def image_reportability_decision(
         25: ("do-not-report-proprietary-container-as-natively-parsed", "vendor-export-container-triage-pivot"),
     }
     decision, allowed_use = decisions.get(number, ("do-not-report-image-workflow-as-commercial-grade", "image-workflow-triage-pivot"))
-    source_integrity = details.get("source_integrity")
+    source_hash_statuses = [str(row.get("hash_status") or "") for row in _source_integrity_rows(details)]
     trusted_diff = mapping_or_empty(details, "image_trusted_diff")
-    if isinstance(source_integrity, Mapping):
-        source_hash_statuses = [str(source_integrity.get("hash_status") or "")]
-    elif isinstance(source_integrity, list):
-        source_hash_statuses = [
-            str(item.get("hash_status") or "") for item in source_integrity if isinstance(item, Mapping)
-        ]
-    else:
-        source_hash_statuses = []
     required_before_report = {
         22: [
             "validate E01/Ex01 segment metadata and extraction against known-answer images",
@@ -146,20 +148,9 @@ def image_commercial_uplift_evidence(number: int, details: Mapping[str, object])
         command_history=bool(details.get("command_history")),
         native_complete=False,
     )
-    source_integrity = details.get("source_integrity")
-    if isinstance(source_integrity, Mapping):
-        source_hashes = [str(source_integrity.get("sha256") or "")]
-        hash_statuses = [str(source_integrity.get("hash_status") or "")]
-        split_part_count = 1 if source_integrity else 0
-    elif isinstance(source_integrity, list):
-        parts = [item for item in source_integrity if isinstance(item, Mapping)]
-        source_hashes = [str(item.get("sha256") or "") for item in parts]
-        hash_statuses = [str(item.get("hash_status") or "") for item in parts]
-        split_part_count = len(parts)
-    else:
-        source_hashes = []
-        hash_statuses = []
-        split_part_count = 0
+    source_rows = _source_integrity_rows(details)
+    source_hashes = [str(row.get("sha256") or "") for row in source_rows]
+    hash_statuses = [str(row.get("hash_status") or "") for row in source_rows]
     report_grade = details.get("image_report_grade_assessment")
     blockers = (
         report_grade.get("blockers")
@@ -221,7 +212,7 @@ def image_commercial_uplift_evidence(number: int, details: Mapping[str, object])
         "large_data_controls": {
             "direct_image_hash_limit_bytes": DIRECT_IMAGE_HASH_LIMIT_BYTES,
             "source_hash_statuses": [status for status in hash_statuses if status],
-            "split_part_count": int(details.get("split_part_count") or split_part_count),
+            "split_part_count": int(details.get("split_part_count") or len(source_rows)),
             "ewf_segment_count": int(segment_set_profile.get("segment_count") or 0),
             "ewf_segment_warnings": list(segment_set_profile.get("warnings") or []),
             "split_set_contiguous": split_set_profile.get("contiguous"),
