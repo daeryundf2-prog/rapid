@@ -125,9 +125,9 @@ class RegistryDeletedContextTests(unittest.TestCase):
             return scan_preceding_key(value_cell, scanned[id(index)])
 
         with (
-            patch.object(registry, "_RegistryRecoveryIndex", RecordingIndex),
-            patch.object(registry, "registry_allocator_neighbor_context", wraps=neighbor) as reference,
-            patch.object(registry, "nearest_preceding_key", preceding),
+            patch.object(registry.provider, "_RegistryRecoveryIndex", RecordingIndex),
+            patch.object(registry.recovery_records, "registry_allocator_neighbor_context", wraps=neighbor) as reference,
+            patch.object(registry.recovery_records, "nearest_preceding_key", preceding),
         ):
             expected = [row.to_dict() for row in registry.collect_registry_hive(self.path)]
             self.assertEqual(reference.call_count, free_count)
@@ -179,7 +179,7 @@ class RegistryDeletedContextTests(unittest.TestCase):
                 dict(value, cell_offset=-8),
             ], stats
 
-        with patch.object(registry, "iter_registry_free_cell_candidates", colliding_candidates):
+        with patch.object(registry.provider, "iter_registry_free_cell_candidates", colliding_candidates):
             recovered = self.assert_matches_scan(blob, 7)
         self.assertEqual(
             [row["parent_key_confidence"] for row in recovered if "parent_key_confidence" in row],
@@ -202,7 +202,7 @@ class RegistryDeletedContextTests(unittest.TestCase):
             cells, stats = scan_cells(hive)
             return cells[::-1], stats
 
-        with patch.object(registry, "iter_registry_free_cell_candidates", reversed_candidates):
+        with patch.object(registry.provider, "iter_registry_free_cell_candidates", reversed_candidates):
             recovered = self.assert_matches_scan(blob, 3)
         self.assertEqual(recovered[-1]["parent_key_confidence"], "key-value-list")
         self.assertTrue(recovered[-1]["parent_key_path_candidate"].endswith(r"\B"))

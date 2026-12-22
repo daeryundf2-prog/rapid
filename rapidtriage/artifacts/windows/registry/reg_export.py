@@ -1,0 +1,222 @@
+"""Artifact rows of .reg export keys."""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Iterable, Mapping, Sequence
+from pathlib import Path
+
+from ....core.models import ArtifactRecord
+from ..._shared import file_hashes
+from ..registry_depth import SECRET_PLACEHOLDER, is_secret_value, read_export_snapshot
+from .analyst_review import registry_analyst_review_profile
+from .citations import registry_record_source_viewer_locator
+from .constants import PARSER_VERSION, PROVIDER_NAME
+from .indicators import executable_hint, registry_risk_flags, suspicious_value_flags
+from .user_activity import (
+    build_normalized_user_activity_rows,
+    classify_user_activity_key,
+    decode_user_activity_values,
+    registry_user_activity_profile,
+    user_activity_risk_flags,
+)
+from .values import clean_reg_value
+
+REGISTRY_EXPORT_PATTERN = re.compile(r"^\[(?P<key>.+)]$")
+REGISTRY_VALUE_PATTERN = re.compile(r'^(?P<name>@|"[^"]+")=(?P<value>.*)$')
+
+
+def collect_reg_export(
+    path: Path, *, lines: Sequence[str] | None = None, source_hashes: Mapping[str, str] | None = None
+) -> Iterable[ArtifactRecord]:
+    # Same decoding as the depth rows: UTF-16 only with a BOM or the UTF-16 NUL pattern, then
+    # UTF-8, then CP949 (an even-length ANSI export is no longer misread as UTF-16).
+    if lines is None or source_hashes is None:
+        snapshot = read_export_snapshot(path, PROVIDER_NAME)
+        if isinstance(snapshot, ArtifactRecord):
+            yield snapshot
+            return
+        lines, source_hashes = snapshot
+    if not lines:
+        return
+
+    current_key = ""
+    values: dict[str, str] = {}
+    for line in [*lines, ""]:
+        stripped = line.strip()
+        key_match = REGISTRY_EXPORT_PATTERN.match(stripped)
+        if key_match:
+            if current_key:
+                yield build_registry_record(path, current_key, values, source_hashes)
+                activity = build_registry_user_activity_from_reg(path, current_key, values, source_hashes)
+                if activity is not None:
+                    yield activity
+            current_key = key_match.group("key")
+            values = {}
+            continue
+        value_match = REGISTRY_VALUE_PATTERN.match(stripped)
+        if current_key and value_match:
+            raw_name = value_match.group("name")
+            name = "(default)" if raw_name == "@" else raw_name.strip('"')
+            values[name] = value_match.group("value")
+    if current_key:
+        yield build_registry_record(path, current_key, values, source_hashes)
+        activity = build_registry_user_activity_from_reg(path, current_key, values, source_hashes)
+        if activity is not None:
+            yield activity
+
+
+def build_registry_record(
+    path: Path,
+    key: str,
+    values: dict[str, str],
+    source_hashes: Mapping[str, str] | None = None,
+) -> ArtifactRecord:
+    resolved_hashes = dict(source_hashes or file_hashes(path))
+    # R5 L2: PuTTY/WinSCP password values of a .reg export are never copied.
+    values = {name: SECRET_PLACEHOLDER if is_secret_value(key, name) else value for name, value in values.items()}
+    lowered_key = key.lower()
+    artifact_type = "registry-key"
+    if "usb" in lowered_key or "usbstor" in lowered_key:
+        artifact_type = "registry-usb"
+    if "run\\" in lowered_key or lowered_key.endswith("\\run"):
+        artifact_type = "registry-run-key"
+    persistence_values = registry_persistence_values(values) if artifact_type == "registry-run-key" else []
+    usb_device = registry_usb_device(key, values) if artifact_type == "registry-usb" else {}
+    risk_flags = registry_risk_flags(key, values)
+    return ArtifactRecord(
+        provider=PROVIDER_NAME,
+        artifact_type=artifact_type,
+        path=str(path.resolve()),
+        supported=True,
+        details={
+            "parser": "windows-registry-reg-export",
+            "parser_version": PARSER_VERSION,
+            "coverage_status": "mapped",
+            "reportability": "triage",
+            "source_path": str(path.resolve()),
+            "source_format": "reg",
+            "source_hashes": resolved_hashes,
+            "source_viewer_locator": registry_record_source_viewer_locator(
+                source_path=str(path.resolve()),
+                source_hashes=resolved_hashes,
+                hive_name="",
+                hive_hint=key.split("\\", 1)[0],
+                key_path=key,
+                cell_offset=0,
+                allocation_status="exported-reg-key",
+                transaction_log_evidence={},
+            ),
+            "key": key,
+            "hive_hint": key.split("\\", 1)[0],
+            "value_count": len(values),
+            "value_names": sorted(values),
+            "values": dict(sorted(values.items())),
+            "persistence_values": persistence_values,
+            "usb_device": usb_device,
+            "risk_flags": risk_flags,
+            "risk_score": min(100, len(risk_flags) * 20 + (30 if persistence_values else 0)),
+            "raw_preview": f"[{key}]",
+        },
+    )
+
+
+def build_registry_user_activity_from_reg(
+    path: Path,
+    key: str,
+    values: Mapping[str, str],
+    source_hashes: Mapping[str, str],
+) -> ArtifactRecord | None:
+    classification = classify_user_activity_key(key)
+    if classification is None:
+        return None
+    decoded_values = decode_user_activity_values(key, values)
+    normalized_rows = build_normalized_user_activity_rows(
+        key=key,
+        classification=classification,
+        decoded_values=decoded_values,
+        source_format="reg",
+    )
+    risk_flags = user_activity_risk_flags(classification["category"], key, decoded_values)
+    return ArtifactRecord(
+        provider=PROVIDER_NAME,
+        artifact_type="registry-user-activity",
+        path=str(path.resolve()),
+        supported=True,
+        details={
+            "parser": "windows-registry-user-hive-activity",
+            "parser_version": PARSER_VERSION,
+            "coverage_status": "mapped-reg-export",
+            "reportability": "review",
+            "source_path": str(path.resolve()),
+            "source_format": "reg",
+            "source_hashes": dict(source_hashes),
+            "hive_hint": key.split("\\", 1)[0],
+            "user_hive_scope": "exported-user-hive" if key.upper().startswith("HKEY_CURRENT_USER") else "registry-export",
+            "user_activity_category": classification["category"],
+            "activity_label": classification["label"],
+            "key": key,
+            "value_count": len(values),
+            "value_names": sorted(values),
+            "decoded_values": decoded_values,
+            "normalized_activity_rows": normalized_rows,
+            "normalized_activity_row_count": len(normalized_rows),
+            "registry_user_activity_profile": registry_user_activity_profile(
+                source_format="reg",
+                key=key,
+                classification=classification,
+                decoded_values=decoded_values,
+                normalized_rows=normalized_rows,
+                metadata={"source_hashes": dict(source_hashes), "regf_valid": True},
+            ),
+            "registry_analyst_review_profile": registry_analyst_review_profile(
+                artifact_type="registry-user-activity",
+                category=classification["category"],
+                source_format="reg",
+                hive_hint=key.split("\\", 1)[0],
+                key_path=key,
+                decoded_values=decoded_values,
+                normalized_rows=normalized_rows,
+                risk_flags=risk_flags,
+                validation_required=False,
+            ),
+            "parser_confidence": 0.86,
+            "evidence_strength": "registry-export-key",
+            "risk_flags": risk_flags,
+            "risk_score": min(100, 20 + len(risk_flags) * 20),
+            "validation_required": False,
+            "validation_guidance": "Registry export keys preserve explicit paths and values, but report-grade user activity should still be cross-checked against source hive hashes and collection context.",
+            "raw_preview": f"[{key}]",
+        },
+    )
+
+
+def registry_persistence_values(values: Mapping[str, str]) -> list[dict[str, object]]:
+    entries: list[dict[str, object]] = []
+    for name, raw_value in sorted(values.items()):
+        command = clean_reg_value(raw_value)
+        entries.append(
+            {
+                "value_name": name,
+                "command": command,
+                "executable_hint": executable_hint(command),
+                "risk_flags": suspicious_value_flags(command),
+            }
+        )
+    return entries
+
+
+def registry_usb_device(key: str, values: Mapping[str, str]) -> dict[str, object]:
+    parts = [part for part in key.split("\\") if part]
+    try:
+        usbstor_index = next(index for index, part in enumerate(parts) if part.upper() == "USBSTOR")
+    except StopIteration:
+        usbstor_index = -1
+    device_class = parts[usbstor_index + 1] if usbstor_index >= 0 and len(parts) > usbstor_index + 1 else ""
+    serial = parts[usbstor_index + 2] if usbstor_index >= 0 and len(parts) > usbstor_index + 2 else ""
+    return {
+        "device_class": device_class,
+        "serial_hint": serial,
+        "friendly_name": clean_reg_value(values.get("FriendlyName", "")),
+        "parent_id_prefix": clean_reg_value(values.get("ParentIdPrefix", "")),
+    }
