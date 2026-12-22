@@ -50,7 +50,7 @@ def main() -> int:
 
         initial = peak_mib()
         environment = {"RAPIDTRIAGE_COLLECTION_INDEX": "1", "RAPIDTRIAGE_COLLECT_ENGINE": "python"}
-        with patch.dict(os.environ, environment), patch.object(collection_index, "selected_module", return_value=Listings()):
+        with patch.dict(os.environ, environment), patch.object(collection_index.index, "selected_module", return_value=Listings()):
             files.enable_evidence_path_cache(root)
         try:
             index = collection_index.index_for(root)

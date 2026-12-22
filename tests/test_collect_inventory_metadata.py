@@ -24,7 +24,7 @@ class CollectInventoryMetadataTests(unittest.TestCase):
         index = collect.CollectionIndex(self.root)
         self.addCleanup(index.close)
         self.addCleanup(collect.remove, self.root)
-        with patch.object(collect, "selected_module", return_value=module):
+        with patch.object(collect.index, "selected_module", return_value=module):
             index.build(lambda _path: False, scan_root=self.root, known_good_limit=-1,
                         media_hashes=False, files_enabled=True, scratch_dir=None)
         collect.publish(index)
@@ -46,7 +46,7 @@ class CollectInventoryMetadataTests(unittest.TestCase):
         child = self.root / "listed.pdf"
         child.write_bytes(b"%PDF-1.4")
         expected = self.scan_inventory()
-        with patch.object(collect, "_list_dir", return_value=([(child.name, None, errno.EACCES)], None)):
+        with patch.object(collect.index, "_list_dir", return_value=([(child.name, None, errno.EACCES)], None)):
             self.build()
         self.assertEqual(self.scan_inventory(), expected)
 
@@ -80,7 +80,7 @@ class CollectInventoryMetadataTests(unittest.TestCase):
             return [(name, marker if path / name == directory else info, err)
                     for name, info, err in entries], error
 
-        with patch.object(collect, "_list_dir", side_effect=listing):
+        with patch.object(collect.index, "_list_dir", side_effect=listing):
             index = self.build()
         self.assertIn(str(child), [entry.path for entry in index.glob_entries()])
         self.assertEqual(self.scan_inventory()[:2], ([(child.name, 6)], 1))

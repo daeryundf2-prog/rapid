@@ -24,7 +24,7 @@ class CollectIOErrorTests(unittest.TestCase):
         self.index = collect.CollectionIndex(self.root)
         stack.callback(self.index.close)
         stack.callback(collect.remove, self.root)
-        stack.enter_context(patch.object(collect, "selected_module", return_value=None))
+        stack.enter_context(patch.object(collect.index, "selected_module", return_value=None))
 
     def build(self):
         self.index.build(lambda _path: False, scan_root=self.root, known_good_limit=-1,
@@ -45,7 +45,7 @@ class CollectIOErrorTests(unittest.TestCase):
             entries, error = list_dir(path)
             return entries, denied if path == self.root else error
 
-        with patch.object(collect, "_list_dir", partial_listing):
+        with patch.object(collect.index, "_list_dir", partial_listing):
             self.build()
         exclusions = {}
         rows, scanned = files.scan_file_candidates(
@@ -71,7 +71,7 @@ class CollectIOErrorTests(unittest.TestCase):
         path = self.root / "locked.bin"
         data = b"SQLite format 3\x00synthetic"
         path.write_bytes(data)
-        with patch.object(collect, "checked_open", side_effect=PermissionError(errno.EACCES, "locked")):
+        with patch.object(collect.checked_read, "checked_open", side_effect=PermissionError(errno.EACCES, "locked")):
             self.build()
         with self.subTest(consumer="signature"):
             self.assertEqual(collect.read_head(path, 8), data[:8])
@@ -94,7 +94,7 @@ class CollectIOErrorTests(unittest.TestCase):
                     raise OSError(errno.EIO, "interrupted read")
                 return super().read(size)
 
-        with patch.object(collect, "checked_open", side_effect=lambda *args: InterruptedPrefix(data)):
+        with patch.object(collect.checked_read, "checked_open", side_effect=lambda *args: InterruptedPrefix(data)):
             self.build()
         with self.subTest(consumer="magic"):
             self.assertEqual(files.probe_category_magic(path, ".bin"), "windows-pe")
@@ -109,7 +109,7 @@ class CollectIOErrorTests(unittest.TestCase):
 
     def test_tempfile_creation_fails_after_ram_budget(self):
         payloads = self.make_files()
-        with patch.object(collect, "MEMORY_HEAD_LIMIT", 0), patch.object(
+        with patch.object(collect.index, "MEMORY_HEAD_LIMIT", 0), patch.object(
             tempfile, "TemporaryFile", side_effect=PermissionError(errno.EACCES, "denied")
         ) as create:
             self.build()
@@ -123,7 +123,7 @@ class CollectIOErrorTests(unittest.TestCase):
     def test_spill_cap_preserves_saved_heads_and_releases_temporary_file(self):
         payloads = self.make_files()
         cap = collect.HEAD_BYTES + 10
-        with patch.object(collect, "MEMORY_HEAD_LIMIT", 0), patch.object(collect, "SCRATCH_HEAD_LIMIT", cap):
+        with patch.object(collect.index, "MEMORY_HEAD_LIMIT", 0), patch.object(collect.index, "SCRATCH_HEAD_LIMIT", cap):
             self.build()
         scratch = self.index.scratch
         self.assertEqual(os.fstat(scratch.fileno()).st_size, collect.HEAD_BYTES)
@@ -153,7 +153,7 @@ class CollectIOErrorTests(unittest.TestCase):
                 raise OSError(errno.ENOSPC, "full")
 
         scratch = FullDisk()
-        with patch.object(collect, "MEMORY_HEAD_LIMIT", 0), patch.object(tempfile, "TemporaryFile", return_value=scratch):
+        with patch.object(collect.index, "MEMORY_HEAD_LIMIT", 0), patch.object(tempfile, "TemporaryFile", return_value=scratch):
             self.build()
         self.assertEqual(scratch.writes, 2)
         self.assertEqual(self.index.head_bytes, 0)

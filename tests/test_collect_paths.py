@@ -24,7 +24,7 @@ class CollectPathTests(unittest.TestCase):
     def build(self, path=None, *, module=None):
         root = path or self.tree
         index = collect.CollectionIndex(root)
-        with patch.object(collect, "selected_module", return_value=module):
+        with patch.object(collect.index, "selected_module", return_value=module):
             index.build(lambda p: p.name.startswith("rapidtriage-run"), scan_root=root,
                         known_good_limit=-1, media_hashes=True, files_enabled=True,
                         scratch_dir=self.work)
@@ -96,8 +96,8 @@ class CollectPathTests(unittest.TestCase):
                 self.skipTest("Windows file symlinks require the create-symlink privilege")
             raise
 
-        with patch.object(collect, "FINGERPRINT_FILE_LIMIT", 0), patch.object(
-            collect, "_scan_file", wraps=collect._scan_file
+        with patch.object(collect.index, "FINGERPRINT_FILE_LIMIT", 0), patch.object(
+            collect.index, "_scan_file", wraps=collect._scan_file
         ) as scanned:
             index = self.build(root)
         self.assertEqual(scanned.call_count, 2)

@@ -403,7 +403,7 @@ class OnDemandExtractionTests(unittest.TestCase):
             reads.append(str(job[0]))
             return real_scan_file(job, native_reader)
 
-        with mock.patch.dict(os.environ, env), mock.patch.object(collect, "_scan_file", counting):
+        with mock.patch.dict(os.environ, env), mock.patch.object(collect.index, "_scan_file", counting):
             index.build(
                 lambda _path: False, scan_root=stage, known_good_limit=-1, media_hashes=True,
                 files_enabled=True, scratch_dir=Path(self.temp.name),

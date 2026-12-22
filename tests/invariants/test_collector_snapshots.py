@@ -29,6 +29,7 @@ from rapidtriage.artifacts.windows.messenger import APPS
 from rapidtriage.artifacts.windows.os_account import WindowsOsAccountProvider
 from rapidtriage.core import artifacts, collection_index, files, sqlite_snapshot
 from rapidtriage.core.native_engines import ENGINES
+from tests.collection_patch import patch_lookup
 from tests.test_parser_quality_prefetch_lnk import build_scca
 from tests.windows_artifact_fixtures import build_minimal_lnk
 
@@ -268,7 +269,7 @@ class SnapshotRun:
                         raise PermissionError(errno.EACCES, os.strerror(errno.EACCES), str(path))
                     return open_content(path)
 
-                stack.enter_context(patch.object(collection_index, "open_content", deny))
+                stack.enter_context(patch_lookup("open_content", deny))
 
             if self.kind in {"omp-pi", "editor-chat", "cataly-hub"}:
                 fingerprint = sqlite_snapshot._fingerprint
@@ -574,7 +575,7 @@ def deny_paths(denied):
             raise PermissionError(errno.EACCES, os.strerror(errno.EACCES), str(path))
         return open_content(path)
 
-    return patch.object(collection_index, "open_content", deny)
+    return patch_lookup("open_content", deny)
 
 
 class EmailUnreadableFormatTests(unittest.TestCase):

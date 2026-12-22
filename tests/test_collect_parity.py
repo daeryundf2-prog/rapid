@@ -206,7 +206,7 @@ class CollectionParityTests(unittest.TestCase):
             for path, data in files_by_path.items():
                 path.write_bytes(data)
             stack.enter_context(patch.dict(os.environ, {"RAPIDTRIAGE_COLLECTION_INDEX": "1", "RAPIDTRIAGE_COLLECT_ENGINE": "python"}))
-            stack.enter_context(patch.object(collection_index, "MEMORY_HEAD_LIMIT", 1))
+            stack.enter_context(patch.object(collection_index.index, "MEMORY_HEAD_LIMIT", 1))
             opened = Counter()
             original = collection_index._open_nofollow
 
@@ -216,7 +216,7 @@ class CollectionParityTests(unittest.TestCase):
                     opened[Path(path)] += 1
                 return original(path, flags)
 
-            stack.enter_context(patch.object(collection_index, "_open_nofollow", track))
+            stack.enter_context(patch.object(collection_index.checked_read, "_open_nofollow", track))
             files.enable_evidence_path_cache(root)
             stack.callback(files.disable_evidence_path_cache)
             for path, data in files_by_path.items():
@@ -234,7 +234,7 @@ class CollectionParityTests(unittest.TestCase):
             stack.enter_context(patch.dict(os.environ, {"RAPIDTRIAGE_COLLECTION_INDEX": "1"}))
             path = root / "only-file"
             path.write_bytes(b"header")
-            stack.enter_context(patch.object(collection_index, "MEMORY_HEAD_LIMIT", 1))
+            stack.enter_context(patch.object(collection_index.index, "MEMORY_HEAD_LIMIT", 1))
             stack.enter_context(patch.object(tempfile, "tempdir", str(root)))
             original = tempfile.TemporaryFile
 
