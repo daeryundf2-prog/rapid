@@ -616,5 +616,15 @@ class AlternateStreamTests(unittest.TestCase):
         self.assertEqual((details["zone_id"], details["referrer_url"], details["host_url"]), ("3", referrer, url))
 
 
+    def test_stream_behind_the_ten_thousandth_file_is_listed(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            sidecar = Path(tmp, "z.docx.Zone.Identifier")
+            sidecar.write_bytes(b"[ZoneTransfer]\r\nZoneId=3\r\n")
+            files = [Path(tmp, f"{index}.txt") for index in range(10_000)] + [sidecar]
+            with unittest.mock.patch.object(filesystem.ads, "sorted_evidence_files", return_value=files), unittest.mock.patch.object(filesystem.ads, "_live_ads_rows", return_value=[]):
+                rows = list(filesystem.ads.collect_ads_stream_artifacts(Path(tmp)))
+        self.assertEqual([row.details["zone_id"] for row in rows], ["3"])
+
+
 if __name__ == "__main__":
     unittest.main()

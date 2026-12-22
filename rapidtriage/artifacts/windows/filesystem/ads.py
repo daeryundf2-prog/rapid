@@ -18,7 +18,6 @@ from .constants import PARSER_VERSION, PROVIDER_NAME
 from .signatures import detect_file_signature
 from .source_files import file_hashes, read_prefix
 
-ADS_SCAN_FILE_LIMIT = 10000
 ADS_PREFIX_SCAN_LIMIT = 4096
 # WHY: HostUrl and ReferrerUrl hold whole URLs; a signed download link alone can be longer than the prefix of other streams.
 ADS_ZONE_IDENTIFIER_LIMIT = 64 * 1024
@@ -56,11 +55,7 @@ ADS_SUSPICIOUS_STREAM_TERMS = (
 
 def collect_ads_stream_artifacts(root: Path) -> Iterable[ArtifactRecord]:
     yield from collect_native_ads_stream_artifacts(root)
-    scanned = 0
     for path in sorted_evidence_files(root):
-        scanned += 1
-        if scanned > ADS_SCAN_FILE_LIMIT:
-            break
         parsed = parse_ads_export_name(path.name)
         if not parsed:
             continue
