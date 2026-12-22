@@ -415,5 +415,35 @@ class DamagedJournalTests(unittest.TestCase):
         self.assertEqual(scan["skipped_bytes_during_scan"], len(damaged))
 
 
+class UsnReplayTests(unittest.TestCase):
+    """winioctl.h USN_RECORD_V2: FileName is the name at the time of the change; the $MFT holds the state after the last one."""
+
+    def transitions(self, specs: list[synth.MftSpec], journal: bytes) -> list[tuple[object, ...]]:
+        cache = filesystem.build_mft_bounded_path_cache(filesystem.parse_mft_record_headers(synth.build_mft(specs)))
+        preview = filesystem.usn_bounded_state_replay_preview(filesystem.parse_usn_record_scan(journal)["records"], cache)
+        return [(item["transition"], item["previous_path"], item["new_path"], item["confidence"]) for item in preview["transitions"]]
+
+    def test_deleted_file_does_not_get_the_path_of_the_next_file_in_its_record(self) -> None:
+        root = synth.reference(5, 5)
+        specs = [
+            synth.MftSpec(5, sequence=5, directory=True, names=[(".", synth.WIN32_AND_DOS, root)]),
+            synth.MftSpec(40, sequence=3, names=[("holiday.jpg", synth.WIN32, root)]),
+        ]
+        deletion = synth.usn_v2("accounts.xlsx", 0x8000_0200, synth.reference(40, 2), root, 8, synth.ticks(1))
+        self.assertEqual(self.transitions(specs, deletion), [("delete", "\\accounts.xlsx", "", "high")])
+        orphan = synth.usn_v2("accounts.xlsx", 0x8000_0200, synth.reference(40, 2), synth.reference(700, 1), 8, synth.ticks(1))
+        self.assertEqual(self.transitions(specs, orphan), [("delete", "", "", "medium")])
+
+    def test_rename_without_its_old_name_record_has_no_previous_path(self) -> None:
+        """The journal starts after RENAME_OLD_NAME; the $MFT path is the new name, or a later one."""
+        root = synth.reference(5, 5)
+        specs = [
+            synth.MftSpec(5, sequence=5, directory=True, names=[(".", synth.WIN32_AND_DOS, root)]),
+            synth.MftSpec(40, sequence=2, names=[("final.docx", synth.WIN32, root)]),
+        ]
+        renamed = synth.usn_v2("draft 2.docx", 0x2000, synth.reference(40, 2), root, 8, synth.ticks(1))
+        self.assertEqual(self.transitions(specs, renamed), [("rename-new-name", "", "\\draft 2.docx", "medium")])
+
+
 if __name__ == "__main__":
     unittest.main()
