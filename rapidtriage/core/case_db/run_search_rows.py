@@ -35,8 +35,8 @@ from .schema import (
     encode_artifact_data,
 )
 
-# 2: whole file and event rows, and artifact values every row of a type shares, are searchable.
 IMPORT_REVISION = 2
+"""2: whole file and event rows, and artifact values every row of a type shares, are searchable."""
 EVENT_CHUNK_ROWS = 256
 _ARTIFACT_PAGE_ROWS = 2000
 _REVISION_KEY = "import_revision:"

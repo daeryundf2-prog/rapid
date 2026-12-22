@@ -18,7 +18,7 @@ def attach_review_marks(
     if not matches:
         return matches
     links = RowLinks(connection)
-    # A row a later import holds under a new id answers to the id its review mark names.
+    # WHY: a verdict names the evidence row by the id of the import it was made on; a later import has new ids.
     matches = [
         {**match, "target_id": links.named(str(match["target_type"]), str(match["target_id"]))}
         if match.get("target_type") and match.get("target_id") not in (None, "")

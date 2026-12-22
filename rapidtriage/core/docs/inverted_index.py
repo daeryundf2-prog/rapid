@@ -249,7 +249,6 @@ def search_docs_index_payload(
         )
 
     found_terms = {term for counts in counts_by_doc.values() for term in counts}
-    # The token pattern takes words of two characters or more.
     short_terms = [term for term in query_terms if len(term) < 2]
     query_core = {
         "keywords": list(keywords),

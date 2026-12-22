@@ -122,7 +122,7 @@ def run_unified_search(
         path_fragment=normalized_path_fragment,
         hide_known_good=hide_known_good,
         include_ocr=include_ocr,
-        # One more than asked for: only a further match shows that the limit cut the result.
+        # WHY: only a further match proves that the limit left evidence rows out of the result.
         limit=limit + 1 if limit else 0,
     )
     matches = filter_matches(

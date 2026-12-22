@@ -106,7 +106,6 @@ async function indexPage(
 
 interface ScanResult {
   readonly page: RawPage;
-  /** Server notes: an index built by an older version, a time or result limit that cut the answer. */
   readonly warnings: readonly string[];
 }
 

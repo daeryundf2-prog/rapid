@@ -133,7 +133,6 @@ class BuildContext:
     doc_meta: dict[str, dict[str, str]] = field(default_factory=dict)
     skipped: Counter[str] = field(default_factory=Counter)
     skipped_fields: dict[str, Counter[str]] = field(default_factory=dict)
-    # ``{artifact type: {field: value}}`` of the large types: values all their rows have, left out of each row's text.
     shared_values: dict[str, dict[str, str]] = field(default_factory=dict)
     tz_offset: dt.timedelta | None = None
     # Text/list caps of the artifact row being flattened (``_write_kind`` sets them per row).

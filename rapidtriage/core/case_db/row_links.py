@@ -61,10 +61,9 @@ def _artifact_keys(row: sqlite3.Row, *, same_evidence: bool) -> list[object]:
     details.pop("parser_version", None)
     locator = data.pop("source_locator", None)
     named = [(locator or {}).get("output_name"), row["artifact_type"], data.get("path"), row["title"]]
-    # The digest of the whole output row, however much of it the import left to the type profile.
     whole_row = data.get("indexed_row_sha256") or stable_payload_sha256(data)
     keys: list[object] = [[*named, whole_row], [*named, _without_engine_provenance({"details": details})]]
-    # Imports of older versions did not store the values their types share, so their rows hold the varying ones only.
+    # WHY: imports of older versions stored only the varying evidence values of a row, not those its type shares.
     return [*keys, [*named, data.get("details")]] if same_evidence else keys
 
 

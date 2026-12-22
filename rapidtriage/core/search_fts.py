@@ -634,7 +634,6 @@ class _SearchContext:
         self.queries: dict[str, str | None] = {}
         self.collector = collector
         self.evidence_source_id = 0
-        # Whole file and event rows are indexed; an import by an older version indexed some of their columns.
         self.whole_rows = False
 
     def matched(self, haystack: str) -> list[str]:

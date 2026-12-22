@@ -170,7 +170,6 @@ class ResumeReviewLinkTests(unittest.TestCase):
                 )
         before = json.loads(case_json.read_text(encoding="utf-8"))["bookmarks"]
         decisions, chain = self.decisions(), self.audit_chain()
-        # Another build: one file fewer, one event more, other wording, a new detail field.
         self.files = [{**row, "size": 6} for row in self.files[1:]]
         self.events = [
             {"timestamp": "2023-01-01T00:00:00Z", "event_type": "login", "path": "C:/x", "summary": "new", "details": {}},

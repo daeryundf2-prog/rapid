@@ -291,7 +291,7 @@ def build_run_case_db(
                 try:
                     record["search_index_upgraded"] = upgrade_run_import(connection, previous, outputs)
                 except CaseDatabaseError:
-                    # WHY: the run's outputs were made anew, so the earlier import cannot be completed from them.
+                    # WHY: outputs made anew hold other evidence rows, so the earlier import cannot be completed from them.
                     pass
             connection.execute("SAVEPOINT run_import")
             if docs_text_spool is not None:

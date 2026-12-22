@@ -253,7 +253,6 @@ def _write_kind(writer: IndexWriter, ctx: BuildContext, kind: str, path: Path, h
             ctx.row_text_cap, ctx.row_list_cap = SMALL_TYPE_TEXT_MAX_CHARS, SMALL_TYPE_LIST_MAX_ITEMS
         docs = flatten_artifact_row(ctx, kind, record_index, row, text)
         if values := shared.pop(str(row.get("artifact_type") or ""), None):
-            # Some flatteners read a shared value (an event's computer) into the text; those are searchable.
             shown = fold("\n".join(part for doc in docs for part in (doc.title, doc.path, *doc.body)))
             if left_out := {name: value for name, value in values.items() if fold(value) not in shown}:
                 ctx.shared_values[str(row["artifact_type"])] = left_out
