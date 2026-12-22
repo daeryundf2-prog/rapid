@@ -499,5 +499,28 @@ class UsbSerialAttributionTests(CollectorTestCase):
         )
 
 
+class TransactionLogHeaderTests(CollectorTestCase):
+    def header(self, content: bytes) -> dict[str, object]:
+        from rapidtriage.artifacts.windows.registry.transaction_logs import (
+            parse_registry_transaction_log_header,
+        )
+
+        path = self.root / "SYSTEM.LOG1"
+        path.write_bytes(content)
+        return parse_registry_transaction_log_header(path)
+
+    def test_flags_and_sequence_come_from_their_own_fields(self) -> None:
+        """regf "Base block": flags at 144, last written time at 12. "Log entries": size at 4, flags at 8, sequence
+        number at 12."""
+        base = bytearray(1024)
+        struct.pack_into("<4sIIQ", base, 0, b"regf", 90, 90, 0x01DA0000DEADBEEF)
+        struct.pack_into("<I", base, 144, 1)
+        struct.pack_into("<4sIII", base, 512, b"HvLE", 512, 0, 90)
+        header = self.header(bytes(base))
+        self.assertEqual((header["sequence_number"], header["hive_sequence_hint"], header["flags"]), (90, 90, 1))
+        header = self.header(struct.pack("<4sIII", b"HvLE", 512, 1, 91).ljust(512, b"\x00"))
+        self.assertEqual((header["sequence_number"], header["hive_sequence_hint"], header["flags"]), (91, 0, 1))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -164,6 +164,9 @@ def parse_registry_transaction_log_header(path: Path) -> dict[str, object]:
         signature_status = "hive-like-header"
     else:
         signature_status = "unrecognized"
+    # WHY: a base block has its sequence numbers at 4 and 8 and its flags at 144, a log entry its size at 4, flags at 8
+    # and one sequence number at 12 (regf specification).
+    sequence_at, hint_at, flags_at = {b"regf": (4, 8, 144), b"HvLE": (12, 0, 8)}.get(signature, (4, 8, 12))
     return {
         "profile_version": "registry-transaction-log-header-v2",
         "signature": signature_text,
@@ -174,9 +177,9 @@ def parse_registry_transaction_log_header(path: Path) -> dict[str, object]:
         "likely_log_version": "windows-registry-transaction-log" if recognized else "unknown",
         "log_format": log_format,
         "log_file_type": file_type,
-        "sequence_number": read_u32(header, 4),
-        "hive_sequence_hint": read_u32(header, 8),
-        "flags": read_u32(header, 12),
+        "sequence_number": read_u32(header, sequence_at),
+        "hive_sequence_hint": read_u32(header, hint_at) if hint_at else 0,
+        "flags": read_u32(header, flags_at),
         "replay_applied": False,
         **entries,
     }
