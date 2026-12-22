@@ -205,6 +205,10 @@ class Compiler:
             )
         return f"d.group_id IN (SELECT doc_id FROM temp.{table})", []
 
+    def warn_letter_case(self, literal: str) -> None:
+        if not self.ctx.options.case_sensitive and any(not char.isascii() and char.lower() != char.upper() for char in literal):
+            self.ctx.warn("영문자(A~Z)가 아닌 글자는 대소문자를 구분해 찾습니다(É와 é, И와 и는 다른 글자). 필요하면 OR로 함께 찾으세요")
+
     def text_term(self, term: Term, value: Value, negated: bool, top: bool) -> tuple[str, list[object]]:
         name = term.field
         if self.ctx.options.whole_word and name == "kw":
@@ -226,6 +230,7 @@ class Compiler:
                 raise QueryError("near: 거리는 0~100 단어여야 합니다", items[2].pos)
             if not left or not right:
                 raise QueryError("빈 검색어입니다", value.pos or term.pos)
+            self.warn_letter_case(left + right)
             if not negated and self.mode == "set":
                 self.ctx.text_terms.extend([("near", left), ("near", right)])
             self.add_driver(left, negated, top)
@@ -242,6 +247,7 @@ class Compiler:
             literal = nfc(_scalar(item, name))
             if not literal:
                 raise QueryError("빈 검색어입니다", item.pos or term.pos)
+            self.warn_letter_case(literal)
             if not negated and self.mode == "set":
                 self.ctx.text_terms.append((name, literal))
             digest = normalize_hash(literal)

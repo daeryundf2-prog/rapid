@@ -66,6 +66,14 @@ class IndexedTextTests(IndexedRowsCase):
                 self.assertEqual(self.found(query), expected)
                 self.assertEqual(self.found(query, aggregates=False), expected)
 
+    def test_letters_whose_case_is_not_ignored_are_named_in_a_warning(self) -> None:
+        self.build([{"details": {"message": "Иванов"}}, {"details": {"message": "иванов"}}])
+        warned = self.query("иванов")
+        self.assertEqual(warned["page"]["total"], 1)
+        self.assertTrue(any("대소문자" in warning for warning in warned["query"]["parsed"]["warnings"]))
+        for quiet in ("급여", "kim", "漢字"):
+            self.assertFalse(any("대소문자" in warning for warning in self.query(quiet)["query"]["parsed"]["warnings"]), quiet)
+
 
 class PathQueryTests(IndexedRowsCase):
     def test_a_path_typed_as_shown_matches_with_and_without_its_drive(self) -> None:
