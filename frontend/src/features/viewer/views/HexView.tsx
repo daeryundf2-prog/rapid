@@ -10,38 +10,29 @@ import {
   useEffect,
   useLayoutEffect,
   useMemo,
-  useReducer,
   useRef,
   useState,
 } from "react";
 import { announce, useRovingTabindex } from "../../../a11y";
-import { fetchHexRange, type HexRow } from "../../../api/viewer";
+import type { HexRow } from "../../../api/viewer";
 import {
   BYTES_PER_ROW,
   byteAscii,
   byteHex,
   bytesFromHexRows,
-  CHUNK_BYTES,
   formatOffset,
   hexCursorSentence,
   parseOffsetInput,
-  ROWS_PER_CHUNK,
   rowCountForSize,
   type SignatureHit,
-  scanSignatures,
 } from "../hex";
-import { errorText } from "../useAsync";
+import { useHexChunks } from "./useHexChunks";
 
 export const HEX_ROW_HEIGHT = 20;
 /** Browsers cap element height (~33M px in Chrome); scale scrolling above this. */
 const MAX_SCROLL_PX = 4_000_000;
 const FALLBACK_VIEWPORT = 480;
 const OVERSCAN_ROWS = 8;
-
-type Chunk =
-  | { status: "loading" }
-  | { status: "ok"; bytes: Uint8Array; hits: SignatureHit[] }
-  | { status: "error"; error: string };
 
 export interface HexViewProps {
   runId: string;
@@ -57,9 +48,6 @@ export function HexView({ runId, path, size: declaredSize, highlight, staticRows
   const staticBytes = useMemo(() => (staticRows ? bytesFromHexRows(staticRows) : null), [staticRows]);
   const size = staticBytes ? staticBytes.length : Math.max(0, declaredSize);
   const totalRows = rowCountForSize(size);
-  const chunks = useRef(new Map<number, Chunk>());
-  const [, bump] = useReducer((value: number) => value + 1, 0);
-  const alive = useRef(true);
   const scrollRef = useRef<HTMLDivElement>(null);
   const gridRef = useRef<HTMLDivElement>(null);
   const wantRowFocus = useRef(false);
@@ -81,17 +69,6 @@ export function HexView({ runId, path, size: declaredSize, highlight, staticRows
   const [moved, setMoved] = useState(false);
   /** 문자 열 at narrow widths (F25): the character column hidden until asked for. */
   const [showAscii, setShowAscii] = useState(false);
-
-  useEffect(() => {
-    alive.current = true;
-    return () => {
-      alive.current = false;
-    };
-  }, []);
-
-  if (staticBytes && !chunks.current.has(0)) {
-    chunks.current.set(0, { status: "ok", bytes: staticBytes, hits: scanSignatures(staticBytes, 0) });
-  }
 
   // Measure the scroll viewport (jsdom reports 0 → fallback height).
   useLayoutEffect(() => {
@@ -159,50 +136,7 @@ export function HexView({ runId, path, size: declaredSize, highlight, staticRows
   // Load the chunks covering the rendered window.
   const renderStart = Math.max(0, firstRow - OVERSCAN_ROWS);
   const renderEnd = Math.min(totalRows, firstRow + visibleRows + OVERSCAN_ROWS);
-  useEffect(() => {
-    if (staticBytes || size === 0) return;
-    const firstChunk = Math.floor(renderStart / ROWS_PER_CHUNK);
-    const lastChunk = Math.floor(Math.max(renderStart, renderEnd - 1) / ROWS_PER_CHUNK);
-    for (let index = firstChunk; index <= lastChunk; index++) {
-      if (chunks.current.has(index)) continue;
-      chunks.current.set(index, { status: "loading" });
-      const offset = index * CHUNK_BYTES;
-      const length = Math.min(CHUNK_BYTES, size - offset);
-      if (length <= 0) continue;
-      fetchHexRange(runId, path, offset, length).then(
-        (range) => {
-          if (!alive.current) return;
-          const bytes = bytesFromHexRows(range.rows);
-          chunks.current.set(index, { status: "ok", bytes, hits: scanSignatures(bytes, offset) });
-          bump();
-        },
-        (error: unknown) => {
-          if (!alive.current) return;
-          chunks.current.set(index, { status: "error", error: errorText(error) });
-          bump();
-        },
-      );
-    }
-  }, [renderStart, renderEnd, runId, path, size, staticBytes]);
-
-  const byteAt = (offset: number): number | null | "error" => {
-    const chunk = chunks.current.get(Math.floor(offset / CHUNK_BYTES));
-    if (!chunk || chunk.status === "loading") return null;
-    if (chunk.status === "error") return "error";
-    const value = chunk.bytes[offset % CHUNK_BYTES];
-    return value === undefined ? null : value;
-  };
-
-  // Chunk map is a mutable ref; recompute on every render (cheap: ≤ 2–3 chunks).
-  const visibleHits: SignatureHit[] = [];
-  for (
-    let index = Math.floor(renderStart / ROWS_PER_CHUNK);
-    index <= Math.floor(Math.max(renderStart, renderEnd - 1) / ROWS_PER_CHUNK);
-    index++
-  ) {
-    const chunk = chunks.current.get(index);
-    if (chunk?.status === "ok") visibleHits.push(...chunk.hits);
-  }
+  const { byteAt, hits: visibleHits } = useHexChunks(runId, path, size, staticBytes, renderStart, renderEnd);
   const hitByOffset = new Map<number, SignatureHit>();
   for (const hit of visibleHits) for (let i = 0; i < hit.length; i++) hitByOffset.set(hit.offset + i, hit);
 
@@ -210,6 +144,16 @@ export function HexView({ runId, path, size: declaredSize, highlight, staticRows
   const hlEnd = hlStart !== undefined ? hlStart + Math.max(1, highlight?.length ?? 1) : undefined;
   const inHighlight = (offset: number) =>
     hlStart !== undefined && hlEnd !== undefined && offset >= hlStart && offset < hlEnd;
+
+  const cellClass = (name: string, offset: number) =>
+    [
+      name,
+      inHighlight(offset) && "is-hl",
+      hitByOffset.has(offset) && "is-sig",
+      offset === cursor && "is-cursor",
+    ]
+      .filter(Boolean)
+      .join(" ");
 
   const moveCursor = (next: number) => {
     if (size === 0) return;
@@ -399,14 +343,10 @@ export function HexView({ runId, path, size: declaredSize, highlight, staticRows
                       ? "읽기 실패"
                       : cells.map((value, i) => {
                           const offset = base + i;
-                          const classes = ["hex-byte"];
-                          if (inHighlight(offset)) classes.push("is-hl");
-                          if (hitByOffset.has(offset)) classes.push("is-sig");
-                          if (offset === cursor) classes.push("is-cursor");
                           return (
                             <span
                               key={offset}
-                              className={classes.join(" ")}
+                              className={cellClass("hex-byte", offset)}
                               data-offset={offset}
                               onClick={() => moveCursor(offset)}
                             >
@@ -420,12 +360,8 @@ export function HexView({ runId, path, size: declaredSize, highlight, staticRows
                       ? ""
                       : cells.map((value, i) => {
                           const offset = base + i;
-                          const classes = ["hex-char"];
-                          if (inHighlight(offset)) classes.push("is-hl");
-                          if (hitByOffset.has(offset)) classes.push("is-sig");
-                          if (offset === cursor) classes.push("is-cursor");
                           return (
-                            <span key={offset} className={classes.join(" ")}>
+                            <span key={offset} className={cellClass("hex-char", offset)}>
                               {typeof value === "number" ? byteAscii(value) : " "}
                             </span>
                           );
