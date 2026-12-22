@@ -13,6 +13,8 @@ from pathlib import Path
 
 from rapidtriage.artifacts.windows import filesystem
 from rapidtriage.core import ntfs_unalloc, ntfs_volume
+from rapidtriage.core.ntfs_logfile import LogFileScan, iter_logfile_rows
+from tests import ntfs_r3_fixtures as log
 from tests import ntfs_synthetic as synth
 from tests import test_rapidtriage_ntfs_indx as indx
 from tests.test_rapid_ntfs_parity import run_ntfs_meta
@@ -501,6 +503,67 @@ class IndexSlackTests(unittest.TestCase):
         struct.pack_into("<H", damaged, 8, 7)
         _inventory, *rows = self.rows(indx.index_buffer([bytes(damaged), indx.index_entry(71, "bravo.docx", indx.ALPHA), indx.index_entry(72, "charlie.docx", indx.ALPHA)]))
         self.assertEqual([(row["file_name"], row["entry_region"], row["deleted_hint"]) for row in rows], [("bravo.docx", "allocated", False), ("charlie.docx", "allocated", False)])
+
+
+class LogFilePageTests(unittest.TestCase):
+    """Linux ntfs3 fslog.c: ``read_log_rec_buf`` (last LSN of the page, wrap to the first page), ``log_init_pg_hdr`` (first page 4)."""
+
+    def fill(self, page: int, sequence: int, rest: bytes, names: list[str], last: str = "") -> tuple[bytes, bytes]:
+        """``(page, rest of its last record)``: ``rest`` of an earlier record, one record per name, then one that crosses the end."""
+        blob = rest + bytes(-len(rest) % 8)
+        lsn = 0
+        for name in [*names, *([last] if last else [])]:
+            at = log.DATA_OFFSET + len(blob)
+            lsn = log.lsn_for(page * log.PAGE + at, sequence)
+            image = b"FILE" + bytes(60) + log.file_name_value(name, parent=5, created="2024-05-01T10:00:00Z")
+            if name == last:
+                image = image.rjust(log.PAGE - at + 60, b"\x11")  # the name is on the next page
+            blob += log.log_record(lsn=lsn, redo_op=0x02, undo_op=0, redo=image)
+        room = log.PAGE - log.DATA_OFFSET
+        return log.page_with(blob[:room], log.PAGE if last else log.DATA_OFFSET + len(blob), last_lsn=lsn), blob[room:]
+
+    def parse(self, *pages: bytes) -> tuple[list[tuple[object, object]], LogFileScan]:
+        restart = log.rstr_page(log.lsn_for(4 * log.PAGE))
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp, "LogFile.bin")
+            path.write_bytes(restart * 2 + b"".join(pages))
+            scan = LogFileScan()
+            rows = list(iter_logfile_rows(path, scan=scan))
+        return [(row.get("file_name"), row.get("spanning_reassembled")) for row in rows], scan
+
+    EMPTY = b"\xff" * log.PAGE
+
+    def test_tail_copy_is_not_joined_with_the_page_behind_it(self) -> None:
+        """Page 2 is a tail copy of page 5; the rest of its last record is on page 6, not on tail copy 3."""
+        fifth, rest = self.fill(5, 3, b"", ["one.txt"], last="payroll.xlsx")
+        sixth, _ = self.fill(6, 3, rest, ["two.txt"])
+        other, _ = self.fill(4, 3, b"", ["x.txt"])
+        rows, scan = self.parse(fifth, other, other, fifth, sixth, self.EMPTY)
+        self.assertEqual(rows, [("one.txt", None), ("payroll.xlsx", True), ("x.txt", None), ("two.txt", None)])
+        self.assertEqual((scan.unresolved_spanning_records, scan.duplicate_lsn_records), (0, 3))
+
+    def test_page_of_an_earlier_round_does_not_complete_a_record(self) -> None:
+        fifth, _rest = self.fill(5, 4, b"", ["new.txt"], last="payroll.xlsx")
+        _before, old_rest = self.fill(5, 3, b"", ["old.txt"], last="budget-2019-old.xlsx")
+        sixth, _ = self.fill(6, 3, old_rest, ["earlier.txt"])
+        rows, scan = self.parse(self.EMPTY, self.EMPTY, self.EMPTY, fifth, sixth)
+        self.assertEqual(rows, [("new.txt", None), (None, False), ("earlier.txt", None)])
+        self.assertEqual(scan.unresolved_spanning_records, 1)
+
+    def test_record_on_the_last_page_continues_on_the_first_log_page(self) -> None:
+        last, rest = self.fill(6, 3, b"", ["one.txt"], last="payroll.xlsx")
+        first, _ = self.fill(4, 4, rest, ["two.txt"])
+        rows, scan = self.parse(self.EMPTY, self.EMPTY, first, self.EMPTY, last)
+        self.assertEqual(rows, [("two.txt", None), ("one.txt", None), ("payroll.xlsx", True)])
+        self.assertEqual(scan.unresolved_spanning_records, 0)
+
+    def test_records_behind_a_damaged_page_are_found(self) -> None:
+        fifth, rest = self.fill(5, 3, b"", ["one.txt"], last="payroll.xlsx")
+        sixth, _ = self.fill(6, 3, rest, ["two.txt", "three.txt"])
+        damaged = bytearray(fifth)
+        damaged[1022:1024] = b"\x99\x99"
+        rows, scan = self.parse(self.EMPTY, self.EMPTY, self.EMPTY, bytes(damaged), sixth)
+        self.assertEqual((rows, scan.corrupt_pages), ([("two.txt", None), ("three.txt", None)], 1))
 
 
 if __name__ == "__main__":

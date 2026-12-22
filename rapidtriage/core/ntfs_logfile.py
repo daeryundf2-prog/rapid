@@ -16,10 +16,10 @@ the Linux-NTFS ``logfile.h``):
 Every page's fixups are applied and checked first; a page whose update
 sequence numbers do not match, or whose magic is wrong, is counted as
 corrupt and skipped (isolated) -- the rest of the file still parses. A record
-whose client data continues on the next page(s) is reassembled from them
+whose client data continues on the page(s) behind its own is reassembled from them
 (``spans_pages = true``, ``spanning_reassembled``); the continuation is skipped
-before the next page's own records. When a continuation page is unusable the
-record keeps the part read so far and is counted as unresolved.
+before the next page's own records. When a continuation page is unusable or older
+than the record the record keeps the part read so far and is counted as unresolved.
 
 Targets: ``target_mft_entry`` is a *candidate* computed as
 ``target_vcn * cluster_size / mft_record_size + cluster_block_offset * 512 /
@@ -37,6 +37,7 @@ import struct
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import BinaryIO
 
 PARSER_NAME = "rapidtriage-ntfs-logfile"
 PARSER_VERSION = "1"
@@ -102,8 +103,11 @@ OPERATION_NAMES: dict[int, tuple[str, str]] = {
 NAME_BEARING_OPS = frozenset({0x02, 0x05, 0x0C, 0x0D, 0x0E, 0x0F, 0x13, 0x14})
 # Operations whose target is an MFT file record (target_mft_entry is meaningful).
 MFT_TARGET_OPS = frozenset({0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x09, 0x0B, 0x0C, 0x0D, 0x11, 0x13, 0x21})
-# Record pages after the restart area that may be tail copies (LFS 1.1) / buffer pages (LFS 2.0):
-# their LSNs are remembered so the same record found again later is not emitted twice.
+# First page of the log proper (Linux ntfs3 log_init_pg_hdr): the restart pages and two tail copies come before it in
+# LFS 1.x, the restart pages and 32 buffer pages in LFS 2.x.
+LFS1_FIRST_PAGE = 4
+LFS2_FIRST_PAGE = 0x22
+# Pages that may be tail copies / buffer pages when no restart page tells the LFS version.
 TAIL_COPY_PAGES = 34
 
 # Window a carved $FILE_NAME FILETIME must fall in to be a name record rather than
@@ -481,21 +485,74 @@ def _read_record_page(page: bytes, page_offset: int, scan: LogFileScan) -> bytes
         return None
 
 
+def _at_own_offset(header: _Header, position: int, page_size: int) -> bool:
+    """Whether the LSN of ``header`` belongs to ``position``: its low bits are the byte offset of the record / 8."""
+    return (header.this_lsn << 3) % page_size == position
+
+
 def _next_header(
     fixed: bytes, position: int, page_end: int, page_offset: int, scan: LogFileScan
-) -> tuple[_Header | None, int]:
-    """``(record header at position, end of the area its data may fill)``."""
+) -> tuple[_Header | None, int, int]:
+    """``(next record header from position on, its position, end of the area its data may fill)``."""
     header = _read_header(fixed, position, page_end, scan)
-    if header is not None or position < page_end:
-        return header, page_end
+    if header is not None and _at_own_offset(header, position, scan.page_size):
+        return header, position, page_end
+    # WHY: A page starts with the rest of a record of the page before it; when that page is damaged or from another
+    # round of the log, the length of the rest is unknown and the first own record has to be found by its LSN.
+    is_copy = page_offset < _first_log_page(scan)
+    for start in range(position + 8, page_end - LFS_RECORD_HEADER_SIZE + 1, 8):
+        this_lsn = struct.unpack_from("<Q", fixed, start)[0]
+        if not this_lsn or (this_lsn << 3) % scan.page_size != start:
+            continue
+        if is_copy or _lsn_offset(this_lsn, scan.seq_number_bits) in (None, page_offset + start):
+            header = _read_header(fixed, start, page_end, scan)
+            if header is not None:
+                return header, start, page_end
+    if position < page_end:
+        return None, position, page_end
     # ``next_record_offset`` may name the start of a record that continues on
     # the next page: accept it when its LSN belongs to this page.
     page_size = scan.page_size
     header = _read_header(fixed, position, page_size, scan)
     expected = _lsn_offset(header.this_lsn, scan.seq_number_bits) if header is not None else None
     if expected is None or not page_offset <= expected < page_offset + page_size:
-        return None, page_size
-    return header, page_size
+        return None, position, page_size
+    return header, position, page_size
+
+
+def _first_log_page(scan: LogFileScan) -> int:
+    """Offset of the first page of the log proper, behind the tail copies (LFS 1.x) or buffer pages (LFS 2.x)."""
+    return (LFS2_FIRST_PAGE if scan.lfs_version.startswith("2.") else LFS1_FIRST_PAGE) * scan.page_size
+
+
+def _read_continuation(handle: BinaryIO, header: _Header, scan: LogFileScan) -> int:
+    """Append the rest of a page-spanning record to ``header.client``; the length of the last piece.
+
+    The rest is on the page behind the one the LSN names, not behind a tail copy of it, and wraps to the first log
+    page at the end of the file. A page whose last LSN is older than the record belongs to an earlier round of the
+    log, so the record stays incomplete.
+    """
+    page_size = scan.page_size
+    expected = _lsn_offset(header.this_lsn, scan.seq_number_bits)
+    offset = (header.page_offset if expected is None else expected - expected % page_size) + page_size
+    piece = 0
+    while header.missing > 0:
+        if offset + page_size > scan.file_size:
+            offset = _first_log_page(scan)
+        handle.seek(offset)
+        page = handle.read(page_size)
+        if len(page) < page_size or page[:4] != b"RCRD":
+            break
+        try:
+            fixed = apply_fixups(page)
+        except FixupError:
+            break
+        if struct.unpack_from("<Q", fixed, 8)[0] < header.this_lsn:
+            break
+        piece = min(header.missing, page_size - scan.page_data_offset)
+        header.client += fixed[scan.page_data_offset : scan.page_data_offset + piece]
+        offset += page_size
+    return piece
 
 
 def iter_logfile_rows(
@@ -511,12 +568,13 @@ def iter_logfile_rows(
 ) -> Iterator[dict[str, object]]:
     """Stream ``logfile-transaction`` rows of ``path`` (pages read one at a time); ``scan`` collects counters.
 
-    A record whose client data continues on the next page(s) is reassembled from the following
-    pages' data areas (the continuation is skipped there, 8-byte aligned, before that page's own
-    records); when a following page is corrupt, empty or missing the record is emitted with the
-    part read so far (``spanning_reassembled = false``) and counted as unresolved. Records of the
-    first :data:`TAIL_COPY_PAGES` record pages (LFS 1.1 tail copies / 2.0 buffer pages) are
-    remembered by LSN, and a later copy of the same LSN is not emitted again.
+    A record whose client data continues on the next page(s) is reassembled from the data areas of the
+    pages behind the one its LSN names (:func:`_read_continuation`), and the continuation is skipped
+    there, 8-byte aligned, before that page's own records; when such a page is corrupt, empty, missing
+    or from an earlier round of the log the record is emitted with the part read so far
+    (``spanning_reassembled = false``) and counted as unresolved. Records of the
+    pages before the first log page (LFS 1.x tail copies / 2.x buffer pages) are remembered by LSN,
+    and the same LSN found later is not emitted again.
 
     ``cluster_size`` (for ``target_mft_entry``) comes from the caller (boot sector); without it
     the default 4096 is assumed and the rows say so (``cluster_size_basis``).
@@ -536,8 +594,8 @@ def iter_logfile_rows(
         page_size = scan.page_size
         offset = 2 * system_page_size  # 0 without a valid restart page: every page is examined
         pages = 0
-        pending: _Header | None = None
-        pending_page = 0
+        # Where the rest of the last record of the page before ends: ``(page offset, position in it)``.
+        rest_end = (-1, 0)
 
         def finish(header: _Header, *, complete: bool) -> dict[str, object]:
             if not complete:
@@ -550,11 +608,13 @@ def iter_logfile_rows(
                 cluster_size_basis=cluster_basis, mft_record_size=mft_record_size,
             )
 
-        def accept(row: dict[str, object], page_index: int) -> bool | None:
+        first_log_page = _first_log_page(scan) if scan.lfs_version else TAIL_COPY_PAGES * page_size
+
+        def accept(row: dict[str, object]) -> bool | None:
             """``True`` = yield, ``False`` = a tail-copy duplicate (dropped), ``None`` = row cap reached."""
             nonlocal rows
             lsn = int(row["lsn"])  # type: ignore[arg-type]
-            if page_index < TAIL_COPY_PAGES:
+            if int(row["page_offset"]) < first_log_page:  # type: ignore[arg-type]
                 tail_lsns.add(lsn)
             elif lsn in tail_lsns:
                 scan.duplicate_lsn_records += 1
@@ -582,37 +642,19 @@ def iter_logfile_rows(
             offset += page_size
             fixed = _read_record_page(page, page_offset, scan)
             if fixed is None:
-                if pending is not None:  # the continuation page is unusable: flag the record
-                    row = finish(pending, complete=False)
-                    pending = None
-                    verdict = accept(row, pending_page)
-                    if verdict is None:
-                        return
-                    if verdict:
-                        yield row
                 continue
-            page_index = pages - 1  # ordinal of the page after the restart area
             scan.record_pages += 1
             data_offset = scan.page_data_offset
             next_record = struct.unpack_from("<H", fixed, 0x18)[0]
             page_end = next_record if data_offset < next_record <= page_size else page_size
             position = data_offset
-            if pending is not None:
-                take = min(pending.missing, page_size - data_offset)
-                pending.client += fixed[data_offset : data_offset + take]
-                if pending.missing > 0:
-                    continue  # the record covers this whole page too
-                row = finish(pending, complete=True)
-                pending = None
-                verdict = accept(row, pending_page)
-                if verdict is None:
-                    return
-                if verdict:
-                    yield row
-                position = data_offset + ((take + 7) & ~7)
+            if rest_end[0] > page_offset:
+                continue  # the record before covers this whole page too
+            if rest_end[0] == page_offset:
+                position = rest_end[1]
                 page_end = max(page_end, position)
             for _ in range(MAX_RECORDS_PER_PAGE):
-                header, limit = _next_header(fixed, position, page_end, page_offset, scan)
+                header, position, limit = _next_header(fixed, position, page_end, page_offset, scan)
                 if header is None:
                     break
                 header.page_offset = page_offset
@@ -625,14 +667,25 @@ def iter_logfile_rows(
                         # Fits in the page but runs past next_record_offset: read it whole.
                         header.client += fixed[data_start + available : data_start + header.data_length]
                     else:
-                        pending = header  # continues on the next page
-                        pending_page = page_index
+                        in_page = len(header.client)
+                        piece = _read_continuation(handle, header, scan)
+                        complete = header.missing <= 0
+                        row = finish(header, complete=complete)
+                        verdict = accept(row)
+                        if verdict is None:
+                            return
+                        if verdict:
+                            yield row
+                        expected = _lsn_offset(header.this_lsn, scan.seq_number_bits)
+                        if complete and (expected is None or expected // page_size == page_offset // page_size):
+                            pieces = -(-(header.data_length - in_page) // (page_size - data_offset))
+                            rest_end = page_offset + pieces * page_size, data_offset + ((piece + 7) & ~7)
                         break
                 row = _record_row(
                     header, spans=bool(header.flags & 1), complete=True, scan=scan, cluster_size=cluster,
                     cluster_size_basis=cluster_basis, mft_record_size=mft_record_size,
                 )
-                verdict = accept(row, page_index)
+                verdict = accept(row)
                 if verdict is None:
                     return
                 if verdict:
@@ -640,7 +693,3 @@ def iter_logfile_rows(
                 position += (LFS_RECORD_HEADER_SIZE + header.data_length + 7) & ~7
                 if position >= page_size:
                     break
-        if pending is not None:
-            row = finish(pending, complete=False)
-            if accept(row, pending_page):
-                yield row
