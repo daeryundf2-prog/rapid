@@ -10,6 +10,7 @@ from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
+from ....core.case_db.base import CaseDatabaseError
 from ..routes_analyses import korean_body_errors
 from ..routes_cases import CASE_FIELD_LABELS
 
@@ -54,6 +55,11 @@ def _without_surrogates(value: object) -> object:
 
 def _install_validation_errors(api: FastAPI) -> None:
     """Korean 422 bodies on the analysis, review-tool and case intake routes."""
+
+    @api.exception_handler(CaseDatabaseError)
+    async def case_database_refusal(request: Request, exc: CaseDatabaseError):
+        """A case DB that cannot be opened (newer version, failed upgrade) is an answer, not a crash."""
+        return JSONResponse(status_code=422, content={"detail": str(exc)})
 
     @api.exception_handler(RequestValidationError)
     async def korean_analysis_body_errors(request: Request, exc: RequestValidationError):

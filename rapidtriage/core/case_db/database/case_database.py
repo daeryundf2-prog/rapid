@@ -51,6 +51,7 @@ from ..schema import (
     ensure_case_exists,
     get_schema_version,
     list_tables,
+    refuse_newer_case_database,
     register_case_db_functions,
 )
 from ..search import (
@@ -121,6 +122,7 @@ class CaseDatabase(RunImports):
         if self._import_connection is not None:
             yield self._import_connection
             return
+        refuse_newer_case_database(self.path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
         connection = sqlite3.connect(self.path, timeout=CASE_DB_BUSY_TIMEOUT_SECONDS)
         connection.row_factory = sqlite3.Row

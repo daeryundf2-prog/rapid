@@ -101,6 +101,8 @@
   accepts `auto` (default), `python` or `rust`. Doctor reports the build, and the run
   receipt records which backend processed the images. See the
   [media scan engine notes](docs/architecture/media-scan-rust-engine.md).
+- `POST /api/run-output-check` names the output folder a run would use, whether it can be written
+  and how much space is free. A run start refuses an unwritable folder the same way.
 - Collection can share one file index among a run's stages and providers. Set
   `RAPIDTRIAGE_COLLECTION_INDEX=1` to opt in. Its default scanner is Python,
   and `RAPIDTRIAGE_COLLECT_ENGINE=rust` selects the optional native scanner.
@@ -409,6 +411,10 @@
   each row and own editable copies of the cached schema matrix. APK string pivots
   lowercase each entry once.
 
+- A run no longer writes its output inside the evidence folder. `--allow-output-in-evidence`
+  (`allow_output_in_evidence`) overrides this for a run that is not read-only.
+- Case DBs have schema version 2. An older DB is backed up beside itself (`.schema-v1-<time>.bak`)
+  and upgraded in one transaction; a DB from a newer version is refused and left unchanged.
 - The gallery supports adjustable tile sizes, keyboard navigation and verdicts,
   including clearing a judged selection before advancing. It pages automatically up to
   a bound, identifies the last loaded tile and loads further pages on request. Videos
@@ -753,6 +759,8 @@
   silently a non-match; it is now counted as partly checked: `search/query` reports
   `truncated` with a warning and `search/count` sets `count_exact: false`.
 
+- `case-backup` includes verdicts that were still in the WAL, and `case-restore` checks the content
+  it restored. Case DBs open from folders with `#`, `%` or `?` in their name.
 - PDF text of composite (Type0) fonts without a `/ToUnicode` CMap is recovered where a
   standard or the embedded font defines it (`rapidtriage/core/pdf_cid.py`), instead of
   being dropped: predefined CJK CMaps (`UniKS-UCS2-H` and the other `Uni*-UCS2/UTF16/UTF8/UTF32`,

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 
 FUNCTIONAL_REPORTING_BATCH_ID = "commercial-uplift-021-025"

@@ -11,12 +11,12 @@ from fastapi import APIRouter, HTTPException, Query, Request
 from ....core import telemetry
 from ....core.case_db.base import CaseDatabaseError
 from ....core.jobs import RunJobStore
+from ....core.run.output_check import evidence_size_bytes
 from ....core.telemetry.derive import evidence_input_kind
 from ..case_access import request_case_access
 from ..case_workspace import (
     CaseWorkspace,
     checked_local_path,
-    evidence_size_bytes,
     expected_hash_algorithm,
     infer_source_type,
     raw_split_part_count,

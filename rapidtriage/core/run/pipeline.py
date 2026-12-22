@@ -33,6 +33,7 @@ from .constants import IMPLEMENTED_RUN_MODES, SUPPORTED_RUN_MODES
 from .feed_archive import archive_known_good_feeds
 from .input_preparation import image_extract_reporter, prepare_run_input_root
 from .memory import enforce_memory_cap, memory_cap_source, resolve_memory_cap_bytes
+from .output_check import BLOCK, check_run_output
 from .plan import (
     MEMORY_RESIDUE_TASK,
     REASON_FOLDER_INPUT,
@@ -85,6 +86,7 @@ def run_triage_mode(
     source_image: Mapping[str, object] | None = None,
     replay_of: Mapping[str, object] | None = None,
     run_id: str | None = None,
+    allow_output_in_evidence: bool = False,
 ) -> dict[str, object]:
     """Run every triage stage for ``root`` into ``output_dir``.
 
@@ -113,6 +115,10 @@ def run_triage_mode(
 
     ``run_id`` (the web job id) keys this run's local telemetry events; a CLI
     run uses the id the web store gives the imported output folder.
+
+    An ``output_dir`` that cannot be written, or that lies inside the evidence folder, is
+    refused before anything is written; ``allow_output_in_evidence`` permits the latter for a
+    run that is not ``read_only``.
     """
     control_since = control_since or utc_now()
     normalized_mode = mode.lower()
@@ -159,11 +165,11 @@ def run_triage_mode(
     output_dir = output_dir.expanduser().resolve()
     source_path = Path(root.source_path if isinstance(root, InputRoot) else root).expanduser().resolve()
     warn_wsl_drive_paths(source_path, output_dir, mode=normalized_mode, read_only=read_only, dry_run=dry_run)
-    if read_only and source_path.is_dir() and path_is_within(output_dir, source_path):
-        raise RunModeError(
-            f"read-only run: output directory {output_dir} is inside the evidence source {source_path}; "
-            "choose an --output-dir outside the source folder"
-        )
+    output_check = check_run_output(
+        source_path, output_dir, allow_in_evidence=allow_output_in_evidence, read_only=read_only, measure_space=False
+    )
+    if output_check.level == BLOCK:
+        raise RunModeError(output_check.message)
     output_dir.mkdir(parents=True, exist_ok=True)
     # A resumed run reuses stage outputs (manifest/docs/files/timeline/...)
     # only when the previous run's plan finished ``complete``: after a

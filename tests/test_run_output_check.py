@@ -1,0 +1,216 @@
+"""Where a run writes: never inside the evidence unasked, and only into a folder that can be written."""
+
+from __future__ import annotations
+
+import os
+import subprocess
+import tempfile
+import threading
+import unittest
+from collections import namedtuple
+from pathlib import Path
+from unittest import mock
+
+from fastapi.testclient import TestClient
+
+from rapidtriage.api.app import create_app
+from rapidtriage.core.doctor import default_app_data_dir
+from rapidtriage.core.jobs import (
+    RunJob,
+    RunJobStore,
+    RunRequest,
+    default_run_output_dir,
+)
+from rapidtriage.core.run import RunModeError, output_check, run_triage_mode
+from rapidtriage.core.run.output_check import check_run_output
+from tests import no_browser  # noqa: F401
+
+TOKEN = "output-check-token-0123456789"
+GIB = 1024**3
+Usage = namedtuple("Usage", "total used free")
+
+
+def tree(root: Path) -> list[str]:
+    return sorted(str(path.relative_to(root)) for path in root.rglob("*"))
+
+
+class OutputCheckCase(unittest.TestCase):
+    def setUp(self) -> None:
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.base = Path(temp.name).resolve()
+        self.source = self.base / "압수물 #1 100%"
+        (self.source / "docs").mkdir(parents=True)
+        (self.source / "docs" / "note.txt").write_text("합성 메모", encoding="utf-8")
+        self.before = tree(self.base)
+
+    def disk(self, free: int) -> mock._patch:
+        return mock.patch("shutil.disk_usage", return_value=Usage(1000 * GIB, 1000 * GIB - free, free))
+
+
+class PlacementTests(OutputCheckCase):
+    def assert_refused(self, output: Path) -> None:
+        check = check_run_output(self.source, output)
+        self.assertEqual((check.level, check.writable), ("block", False), output)
+        self.assertIn("증거 폴더 안에", check.message)
+        with self.assertRaisesRegex(RunModeError, "증거 폴더 안에"):
+            run_triage_mode(self.source, mode="seizure", output_dir=output)
+
+    def test_folders_inside_the_evidence_are_refused_however_they_are_spelled(self) -> None:
+        outputs = [self.source, self.source / "out", self.source / "docs" / ".." / "a" / "b"]
+        if os.name == "nt":
+            outputs.append(Path(str(self.source).upper()) / "OUT")
+        for output in outputs:
+            self.assert_refused(output)
+        self.assertEqual(tree(self.base), self.before)
+
+    def test_a_link_into_the_evidence_is_refused(self) -> None:
+        link = self.base / "results"
+        if os.name == "nt":
+            made = subprocess.run(["cmd", "/c", "mklink", "/J", str(link), str(self.source / "docs")], capture_output=True)
+            if made.returncode:
+                self.skipTest("junctions cannot be created here")
+        else:
+            link.symlink_to(self.source / "docs", target_is_directory=True)
+        self.addCleanup(lambda: os.rmdir(link) if os.name == "nt" else link.unlink())
+        self.assert_refused(link)
+        self.assert_refused(link / "run-1")
+        self.assertEqual(tree(self.source), ["docs", os.path.join("docs", "note.txt")])
+
+    def test_the_override_holds_only_for_a_run_that_may_write(self) -> None:
+        inside = self.source / "out"
+        self.assertEqual(check_run_output(self.source, inside, allow_in_evidence=True).writable, True)
+        refused = check_run_output(self.source, inside, allow_in_evidence=True, read_only=True)
+        self.assertEqual(refused.level, "block")
+        self.assertEqual(tree(self.base), self.before)
+
+    def test_default_folders_are_outside_the_source(self) -> None:
+        self.assertEqual(
+            default_run_output_dir(self.source, "Fraud", run_id="r1"),
+            self.base / "압수물 #1 100%-rapidtriage-run-fraud-r1",
+        )
+        drive = Path(self.base.anchor)
+        output = default_run_output_dir(drive, "fraud", run_id="r1")
+        self.assertEqual(output.parent, default_app_data_dir() / "runs")
+        self.assertRegex(output.name, r"^\w+-rapidtriage-run-fraud-r1$")
+
+    def test_an_unfinished_run_of_an_earlier_version_keeps_its_folder(self) -> None:
+        job = RunJob(run_id="abc", request=RunRequest(root=str(self.source), mode="fraud"))
+        self.assertEqual(job.output_dir(), self.base / "압수물 #1 100%-rapidtriage-run-fraud-abc")
+        nested = self.source / "rapidtriage-run-fraud-abc"
+        nested.mkdir()
+        self.assertEqual(job.output_dir(), nested)
+
+
+class LevelTests(OutputCheckCase):
+    def test_levels_follow_free_space_and_write_access(self) -> None:
+        output = self.base / "없는 폴더" / "결과"
+        with self.disk(500 * GIB):
+            check = check_run_output(self.source, output)
+            self.assertEqual((check.level, check.writable, check.free_bytes, check.total_bytes),
+                             ("ok", True, 500 * GIB, 1000 * GIB))
+        with self.disk(GIB):
+            check = check_run_output(self.source, output)
+            self.assertEqual((check.level, check.writable), ("warn", True))
+            self.assertIn("1.0 GB 남음, 2.0 GB 이상 권장", check.message)
+        with self.disk(500 * GIB), mock.patch.object(
+            output_check.tempfile, "TemporaryDirectory", side_effect=PermissionError(13, "Permission denied")
+        ):
+            check = check_run_output(self.source, output)
+            self.assertEqual((check.level, check.writable), ("block", False))
+            self.assertIn("쓸 수 없습니다", check.message)
+        self.assertEqual(tree(self.base), self.before)
+
+    def test_the_warning_grows_with_the_source(self) -> None:
+        output = self.base / "out"
+        with self.disk(20 * GIB), mock.patch.object(output_check, "_folder_size_bytes", return_value=2000 * GIB):
+            self.assertEqual(check_run_output(self.source, output).level, "warn")
+        image = self.base / "disk.dd"
+        image.touch()
+        with self.disk(20 * GIB), mock.patch.object(output_check, "evidence_size_bytes", return_value=64 * GIB):
+            self.assertIn("64.0 GB 이상", check_run_output(image, output).message)
+
+    def test_a_file_a_missing_drive_and_a_drive_that_never_answers_block(self) -> None:
+        check = check_run_output(self.source / "docs", self.source / "docs" / ".." / "docs" / "note.txt")
+        self.assertEqual(check.level, "block")
+        blocker = self.base / "file"
+        blocker.touch()
+        self.assertIn("폴더가 아닌 파일", check_run_output(self.source, blocker / "out").message)
+        if os.name == "nt":
+            missing = next(f"{letter}:\\" for letter in "ZYXWVUTSRQP" if not os.path.exists(f"{letter}:\\"))
+            check = check_run_output(self.source, Path(missing) / "out")
+            self.assertEqual(check.level, "block")
+            self.assertIn("드라이브를 찾을 수 없습니다", check.message)
+        stuck = threading.Event()
+        self.addCleanup(stuck.set)
+        with mock.patch.object(output_check, "path_within", side_effect=lambda *_: stuck.wait(30)), mock.patch.object(
+            output_check.with_deadline, "__defaults__", (0.2,)
+        ):
+            check = check_run_output(self.source, self.base / "out")
+        self.assertEqual((check.level, check.free_bytes), ("block", None))
+        self.assertIn("응답하지 않습니다", check.message)
+
+
+class ApiTests(OutputCheckCase):
+    def setUp(self) -> None:
+        super().setUp()
+        self.store = RunJobStore()
+        self.client = TestClient(create_app(self.store, auth_token=TOKEN), headers={"X-RapidTriage-Token": TOKEN})
+        self.addCleanup(self.client.close)
+
+    def check(self, **body: object) -> dict[str, object]:
+        response = self.client.post("/api/run-output-check", json={"root": str(self.source), **body})
+        self.assertEqual(response.status_code, 200, response.text)
+        return response.json()
+
+    def test_the_check_names_the_folder_and_leaves_nothing_behind(self) -> None:
+        with self.disk(500 * GIB):
+            default = self.check(mode="fraud", read_only=True)
+            explicit = self.check(output_dir=str(self.base / "결과#1"))
+        self.assertEqual(sorted(default), ["free_bytes", "level", "message", "output_dir", "total_bytes", "writable"])
+        self.assertEqual(default["output_dir"], str(self.base / "압수물 #1 100%-rapidtriage-run-fraud"))
+        self.assertEqual((default["level"], explicit["level"]), ("ok", "ok"))
+        self.assertEqual(explicit["output_dir"], str(self.base / "결과#1"))
+        self.assertEqual(self.check(output_dir=str(self.source / "out"))["level"], "block")
+        self.assertEqual(self.check(output_dir="상대/경로")["level"], "block")
+        self.assertEqual(tree(self.base), self.before)
+
+    def test_a_missing_source_is_named(self) -> None:
+        response = self.client.post("/api/run-output-check", json={"root": str(self.base / "없음")})
+        self.assertEqual(response.status_code, 422)
+        self.assertIn("증거 경로가 없습니다", response.json()["detail"])
+
+    def test_starting_a_run_applies_the_same_block(self) -> None:
+        body = {"root": str(self.source), "mode": "fraud", "output_dir": str(self.source / "out")}
+        response = self.client.post("/api/runs", json=body)
+        self.assertEqual(response.status_code, 422)
+        self.assertEqual(response.json()["detail"], self.check(output_dir=body["output_dir"])["message"])
+        response = self.client.post("/api/runs", json={**body, "allow_output_in_evidence": True, "read_only": True})
+        self.assertEqual(response.status_code, 422)
+        self.assertEqual(self.store.list(), [])
+        self.assertEqual(tree(self.base), self.before)
+
+    def test_a_case_run_of_a_whole_drive_does_not_default_onto_the_drive(self) -> None:
+        from rapidtriage.api.app.routes_cases.case_runs import _default_run_output_dir
+
+        output = _default_run_output_dir({"case_number": "2026-1"}, {"evidence_number": "E1"}, "c", self.base.anchor, "fraud")
+        self.assertEqual(Path(output).parent.parent, default_app_data_dir() / "runs")
+
+    def test_a_case_db_of_a_newer_version_is_an_answer_not_a_crash(self) -> None:
+        import sqlite3
+        from contextlib import closing
+
+        path = self.base / "cases.db"
+        with closing(sqlite3.connect(path)) as connection:
+            connection.execute("CREATE TABLE schema_info (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
+            connection.execute("INSERT INTO schema_info VALUES ('schema_version', '99')")
+            connection.commit()
+        app = create_app(RunJobStore(), auth_token=TOKEN, cases_db_path=path)
+        with TestClient(app, headers={"X-RapidTriage-Token": TOKEN}) as client:
+            response = client.get("/api/cases")
+        self.assertEqual(response.status_code, 422, response.text)
+        self.assertIn("더 새로운 버전의 Rapid", response.json()["detail"])
+
+
+if __name__ == "__main__":
+    unittest.main()

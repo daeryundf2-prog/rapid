@@ -36,6 +36,7 @@ from rapidtriage.core.benchmark import (
     build_stress_run_trusted_diff,
     stress_core_accuracy_gates,
 )
+from rapidtriage.core.case_db import SCHEMA_VERSION
 from rapidtriage.core.commercial_readiness import calculate_readiness_score
 from rapidtriage.core.crash import (
     build_crash_report_trusted_diff,
@@ -7194,7 +7195,7 @@ class RapidTriageOpsTests(unittest.TestCase):
             self.assertEqual(backup_payload["trusted_backup_restore_diff"]["status"], "missing")
             self.assertIn("trusted-backup-restore-rehearsal-diff-missing", backup_payload["blockers"])
             self.assertTrue((backup_dir / "rapidtriage-case-backup-manifest.json").is_file())
-            self.assertEqual(backup_payload["schema"]["current_schema_version"], 1)
+            self.assertEqual(backup_payload["schema"]["current_schema_version"], SCHEMA_VERSION)
             self.assertIn("#111", backup_payload["migration_readiness"]["commercial_gap_ids"])
             self.assertEqual(backup_payload["migration_readiness"]["core_accuracy_gates"][0]["gap_id"], "#111")
             self.assertEqual(backup_payload["migration_readiness"]["status"], "ready")
@@ -7261,8 +7262,8 @@ class RapidTriageOpsTests(unittest.TestCase):
             self.assertIn("trusted-backup-restore-rehearsal-diff-missing", restore_payload["blockers"])
             self.assertIn("migration-corpus-run-required", restore_payload["blockers"])
             self.assertTrue(restore_payload["hash_verified"])
-            self.assertEqual(restore_payload["schema"]["current_schema_version"], 1)
-            self.assertEqual(restore_payload["migration_readiness"]["expected_schema_version"], 1)
+            self.assertEqual(restore_payload["schema"]["current_schema_version"], SCHEMA_VERSION)
+            self.assertEqual(restore_payload["migration_readiness"]["expected_schema_version"], SCHEMA_VERSION)
             self.assertTrue(restored.is_file())
             backup_diff = build_backup_restore_trusted_diff(restore_payload, restore_payload)
             backup_gates = backup_restore_core_accuracy_gates(

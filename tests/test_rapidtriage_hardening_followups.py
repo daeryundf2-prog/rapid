@@ -106,14 +106,11 @@ class RecursiveDiagnosticRedactionTests(unittest.TestCase):
 class _CountingConnection:
     def __init__(self, connection: sqlite3.Connection) -> None:
         self._connection = connection
-        self.executescript_calls = 0
+        self.schema_replays = 0
 
-    def execute(self, *args, **kwargs):
-        return self._connection.execute(*args, **kwargs)
-
-    def executescript(self, script: str):
-        self.executescript_calls += 1
-        return self._connection.executescript(script)
+    def execute(self, sql: str, *args, **kwargs):
+        self.schema_replays += "CREATE TABLE IF NOT EXISTS schema_info" in sql
+        return self._connection.execute(sql, *args, **kwargs)
 
     def __getattr__(self, name: str):
         # Transaction state/control (in_transaction, commit, rollback) of the wrapped connection.
@@ -129,14 +126,14 @@ class SchemaInitFastPathTests(unittest.TestCase):
             counted = _CountingConnection(connection)
 
             apply_schema(counted)
-            self.assertEqual(counted.executescript_calls, 1)
+            self.assertEqual(counted.schema_replays, 1)
 
             apply_schema(counted)
-            self.assertEqual(counted.executescript_calls, 1, "DDL replayed for current schema")
+            self.assertEqual(counted.schema_replays, 1, "DDL replayed for current schema")
 
             connection.execute("ALTER TABLE review_mark DROP COLUMN assignee")
             apply_schema(counted)
-            self.assertEqual(counted.executescript_calls, 2, "missing migration column did not re-run DDL")
+            self.assertEqual(counted.schema_replays, 2, "missing migration column did not re-run DDL")
             columns = {row["name"] for row in connection.execute("PRAGMA table_info(review_mark)")}
             self.assertIn("assignee", columns)
             version = connection.execute(

@@ -199,8 +199,8 @@ _SCHEMA_OBJECTS = (
 def apply_case_memory_schema(connection: sqlite3.Connection) -> None:
     """Create the case-memory tables, triggers and index (cheap when already applied).
 
-    Statement by statement (no ``executescript``: it commits, and the base schema's DDL-replay
-    accounting counts executescript calls), like ``review_schema.apply_review_schema``.
+    Statement by statement (no ``executescript``: it would commit the migration's transaction),
+    like ``review_schema.apply_review_schema``.
     """
     present = {
         str(row[0])

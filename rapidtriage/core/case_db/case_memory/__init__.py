@@ -6,8 +6,8 @@ An examiner or an agent working a case over several sessions writes down what it
 run again. The notes are a work record, not evidence: the verdict of a row stays the review
 mark (``review_mark``), and every fact cites the rows it rests on.
 
-Tables (registered as a schema extension, so an older case DB gains them on its next writable
-open; ``SCHEMA_VERSION`` does not change):
+Tables (registered as a schema extension, so an older case DB gains them when it is migrated on
+its next writable open):
 
 * ``case_memory_entry`` -- one note. Append-only: only ``state`` / ``closed_at`` / ``closed_by`` /
   ``close_reason`` may change (supersede, withdraw, done, reopen); a superseded or withdrawn

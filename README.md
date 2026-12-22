@@ -434,7 +434,7 @@ Contract maturity:
 Example output commands:
 
 ```bash
-rapidtriage run . --mode fraud --output-dir ./rapidtriage-run-fraud
+rapidtriage run ./evidence --mode fraud --output-dir ./rapidtriage-run-fraud
 rapidtriage artifacts . --kind browser
 ```
 

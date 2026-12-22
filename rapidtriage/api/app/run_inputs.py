@@ -20,6 +20,14 @@ from ...core.jobs import (
 )
 from ...core.rules import YARA_RULE_EXTS
 from ...core.run.approved_image import image_input_paths
+from ...core.run.output_check import (
+    BLOCK,
+    OutputCheck,
+    OutputCheckTimeout,
+    blocked,
+    check_run_output,
+    with_deadline,
+)
 from ...core.run.plan import PlanTargetError, validate_skip_targets
 from .analyses import (
     ANALYSIS_OUTPUT_ROOTS_ENV,
@@ -30,13 +38,13 @@ from .analyses import (
     same_folder_spelling,
 )
 from .case_workspace import as_422, checked_local_path, checked_output_path
-from .models import RunCreateRequest
+from .models import RunCreateRequest, RunOutputCheckRequest
 
 
-def checked_run_output_dir(output_dir: str | None, *, root: str, mode: str, read_only: bool) -> str | None:
+def checked_run_output_dir(output_dir: str | None, *, root: str, mode: str | None) -> str | None:
     """A run output folder inside ``RAPIDTRIAGE_ANALYSIS_OUTPUT_ROOTS`` and outside the evidence roots (422 otherwise; R1·R10).
 
-    ``None``/blank = the default folder next to (or inside) the evidence: with
+    ``None``/blank = the default folder next to the evidence: with
     the list set, that default must lie inside it too (and not in an evidence
     root), so the examiner is told to pick an output folder instead of the run
     writing beside the evidence.
@@ -44,7 +52,7 @@ def checked_run_output_dir(output_dir: str | None, *, root: str, mode: str, read
     if output_dir and output_dir.strip():
         return checked_output_path(output_dir, label="출력 폴더")
     if extra_analysis_roots(ANALYSIS_OUTPUT_ROOTS_ENV):
-        default = default_run_output_dir(Path(root).resolve(), mode, read_only=read_only)
+        default = default_run_output_dir(Path(root).resolve(), mode)
         try:
             checked_output_path(str(default), label="기본 출력 폴더")
         except HTTPException as exc:
@@ -53,6 +61,47 @@ def checked_run_output_dir(output_dir: str | None, *, root: str, mode: str, read
                 detail=f"{exc.detail} — 출력 폴더(output_dir)를 {ANALYSIS_OUTPUT_ROOTS_ENV} 안으로 지정하세요",
             ) from exc
     return None
+
+
+def run_output_check(request: RunOutputCheckRequest) -> OutputCheck:
+    """The folder a run with these settings would write to, and whether it can."""
+
+    def resolve() -> tuple[Path, Path]:
+        root = Path(checked_local_path(request.root, label="처리 작업 증거", confine_to_analysis_roots=True)).resolve()
+        if not root.exists():
+            raise HTTPException(status_code=422, detail=f"증거 경로가 없습니다: {root}. 경로와 드라이브 연결을 확인하세요.")
+        return root, default_run_output_dir(root, request.mode)
+
+    foreign = foreign_path_message(request.root)
+    if foreign:
+        raise HTTPException(status_code=400, detail=foreign)
+    try:
+        root, output_dir = with_deadline(resolve)
+    except OutputCheckTimeout as exc:
+        raise HTTPException(
+            status_code=422,
+            detail=f"증거 드라이브가 응답하지 않습니다: {request.root}. 드라이브 연결을 확인한 뒤 다시 시도하세요.",
+        ) from exc
+    except OSError as exc:
+        raise HTTPException(status_code=400, detail=f"증거 경로를 읽을 수 없습니다: {request.root} ({exc})") from exc
+    requested = (request.output_dir or "").strip()
+    try:
+        explicit = with_deadline(lambda: checked_run_output_dir(requested, root=str(root), mode=request.mode))
+    except HTTPException as exc:
+        return blocked(requested or output_dir, str(exc.detail))
+    except OutputCheckTimeout:
+        return blocked(
+            requested or output_dir,
+            "출력 드라이브가 응답하지 않습니다. 네트워크 드라이브 연결을 확인하거나 이 PC의 다른 폴더를 지정하세요.",
+        )
+    except OSError as exc:
+        return blocked(requested or output_dir, f"출력 폴더를 확인할 수 없습니다 (원인: {exc}). 다른 폴더를 지정하세요.")
+    return check_run_output(
+        root,
+        Path(explicit) if explicit else output_dir,
+        allow_in_evidence=request.allow_output_in_evidence,
+        read_only=request.read_only,
+    )
 
 
 # WHY: the rule formats ``core.rules.detect_rule_format`` reads: YARA-lite, JSON, YAML.
@@ -162,6 +211,7 @@ def checked_run_inputs(
     *,
     mode: str,
     read_only: bool,
+    allow_output_in_evidence: bool = False,
     output_dir: str | None,
     approved_folders: Sequence[str] = (),
     approval: RunInputApproval | None = None,
@@ -180,15 +230,21 @@ def checked_run_inputs(
     if foreign:
         raise HTTPException(status_code=400, detail=foreign)
     checked_root = checked_local_path(root, label="처리 작업 증거", confine_to_analysis_roots=True)
-    checked_output = checked_run_output_dir(output_dir, root=checked_root, mode=mode, read_only=read_only)
+    checked_output = checked_run_output_dir(output_dir, root=checked_root, mode=mode)
     try:
         # WHY: probing the evidence root (is_file/resolve) raises EACCES on a folder the service
         # account cannot traverse: that is the examiner's path, a 400, not a crash report.
-        own_output = checked_output or default_run_output_dir(
-            Path(checked_root).resolve(), mode, read_only=read_only
-        )
+        own_output = checked_output or default_run_output_dir(Path(checked_root).resolve(), mode)
+        root_exists = Path(checked_root).exists()
     except OSError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
+    if root_exists:
+        output_check = check_run_output(
+            Path(checked_root), Path(own_output), allow_in_evidence=allow_output_in_evidence, read_only=read_only,
+            measure_space=False,
+        )
+        if output_check.level == BLOCK:
+            raise HTTPException(status_code=422, detail=output_check.message)
     if approval is None:
         input_root = str(Path(checked_root).resolve())
     else:
@@ -234,6 +290,7 @@ def run_request_from_body(request: RunCreateRequest, *, root: str | None = None,
         request.known_good_hash_feeds,
         mode=request.mode,
         read_only=request.read_only,
+        allow_output_in_evidence=request.allow_output_in_evidence,
         output_dir=output_dir if output_dir is not None else request.output_dir,
         approval=approval,
     )
@@ -269,6 +326,7 @@ def run_request_from_body(request: RunCreateRequest, *, root: str | None = None,
         skip_groups=skip_groups,
         skip_tasks=skip_tasks,
         memory_residue=request.memory_residue,
+        allow_output_in_evidence=request.allow_output_in_evidence,
     )
 
 
@@ -293,6 +351,7 @@ def check_retry_paths(job: RunJob, *, resume: bool, lookup: Callable[[str], RunJ
         request.known_good_hash_feeds,
         mode=request.mode,
         read_only=request.read_only,
+        allow_output_in_evidence=request.allow_output_in_evidence,
         output_dir=str(target) if target is not None else None,
         approved_folders=retry_chain_output_folders(job, lookup),
         approval=approval,
@@ -324,9 +383,7 @@ def retry_chain_output_folders(job: RunJob, lookup: Callable[[str], RunJob | Non
             if not candidate or candidate in folders:
                 continue
             try:
-                checked = checked_run_output_dir(
-                    candidate, root=request.root, mode=request.mode, read_only=request.read_only
-                )
+                checked = checked_run_output_dir(candidate, root=request.root, mode=request.mode)
             except HTTPException:
                 continue
             if checked:

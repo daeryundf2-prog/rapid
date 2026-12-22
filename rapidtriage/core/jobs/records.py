@@ -15,6 +15,7 @@ from .output_dirs import (
     confine_imported_output_dir,
     default_run_output_dir,
     imported_summary_path,
+    nested_run_output_dir,
     run_output_dir,
     summary_evidence_root,
 )
@@ -77,6 +78,7 @@ class RunRequest:
     approved_inputs: dict[str, FileIdentity] = field(default_factory=dict)
     memory_residue: bool | None = None
     media_hash_profile: str | None = None
+    allow_output_in_evidence: bool = False
 
     def to_dict(self) -> dict[str, object]:
         return {
@@ -104,6 +106,7 @@ class RunRequest:
             "skip_groups": list(self.skip_groups),
             "skip_tasks": list(self.skip_tasks),
             "memory_residue": self.memory_residue,
+            **({"allow_output_in_evidence": True} if self.allow_output_in_evidence else {}),
         }
 
     @classmethod
@@ -121,6 +124,7 @@ class RunRequest:
             rules=str(payload["rules"]) if payload.get("rules") else None,
             dry_run=bool(payload.get("dry_run", False)),
             read_only=bool(payload.get("read_only", False)),
+            allow_output_in_evidence=bool(payload.get("allow_output_in_evidence", False)),
             max_extract_size_bytes=int(payload.get("max_extract_size_bytes") or 0),
             max_file_count=int(payload.get("max_file_count") or 0),
             memory_cap_bytes=int(payload.get("memory_cap_bytes") or 0),
@@ -241,11 +245,9 @@ class RunJob:
         if not self.request.root:
             return None
         try:
-            return default_run_output_dir(
-                Path(self.request.root).expanduser().resolve(),
-                self.request.mode,
-                run_id=self.run_id,
-                read_only=self.request.read_only,
+            root = Path(self.request.root).expanduser().resolve()
+            return nested_run_output_dir(root, self.request.mode, self.run_id) or default_run_output_dir(
+                root, self.request.mode, run_id=self.run_id
             )
         except OSError:
             return None
