@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
+from ..registry import filetime_to_iso_ticks
 from .constants import SAM_V_DATA_BASE_OFFSET, SAM_V_STRING_LAYOUT
 from .values import (
     extract_utf16le_strings,
-    filetime_to_iso,
     parse_reg_binary,
     user_account_control_flags,
 )
@@ -44,7 +44,7 @@ def decode_sam_f_value(raw: bytes) -> dict[str, object]:
     for name, offset in timestamp_offsets.items():
         if offset + 8 > len(raw):
             continue
-        parsed = filetime_to_iso(int.from_bytes(raw[offset : offset + 8], "little", signed=False))
+        parsed = filetime_to_iso_ticks(int.from_bytes(raw[offset : offset + 8], "little", signed=False))
         if parsed:
             decoded_timestamps[name] = parsed
     result: dict[str, object] = {}

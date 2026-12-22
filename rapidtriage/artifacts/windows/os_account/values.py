@@ -154,12 +154,12 @@ def parse_timestamp_value(value: str) -> str:
     if text.lower().startswith("hex(b):"):
         raw = parse_hex_bytes(text[7:])
         if len(raw) >= 8:
-            return filetime_to_iso(int.from_bytes(raw[:8], "little", signed=False))
+            return filetime_to_iso_ticks(int.from_bytes(raw[:8], "little", signed=False))
     number = parse_int(text)
     if number is None:
         return ""
     if number > 10_000_000_000_000_000:
-        return filetime_to_iso(number)
+        return filetime_to_iso_ticks(number)
     if number > 1_000_000_000:
         try:
             return dt.datetime.fromtimestamp(number, tz=dt.timezone.utc).isoformat()
@@ -181,10 +181,6 @@ def parse_int(value: str) -> int | None:
         return int(text, base)
     except ValueError:
         return None
-
-
-def filetime_to_iso(value: int) -> str:
-    return filetime_to_iso_ticks(value)
 
 
 def decode_reg_expand_sz(value: str) -> str:

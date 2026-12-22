@@ -85,16 +85,7 @@ def sam_security_context_manifest(
             },
         ],
         "validation_summary": {
-            "passed_check_ids": [
-                key.replace("_", "-")
-                for key, value in validation_checks.items()
-                if bool(value) and not key.startswith("requires_")
-            ],
-            "required_validation_ids": [
-                key.replace("_", "-")
-                for key, value in validation_checks.items()
-                if bool(value) and key.startswith("requires_")
-            ],
+            **_validation_check_ids(validation_checks),
             "report_grade_status": str(report_grade.get("status") or ""),
             "commercial_gap_ids": list(report_grade.get("commercial_gap_ids") or []),
         },
@@ -111,9 +102,7 @@ def sam_security_context_manifest(
             "safe_for_case_db_indexing": True,
         },
     }
-    manifest["manifest_sha256"] = stable_os_account_json_sha256(
-        {key: value for key, value in manifest.items() if key != "manifest_sha256"}
-    )
+    manifest["manifest_sha256"] = stable_os_account_json_sha256(manifest)
     return manifest
 
 
@@ -173,16 +162,7 @@ def sam_security_system_row_manifest(
             "trusted_tools": ["RECmd", "Registry Explorer", "RegRipper", "Windows API", "SAM parser"],
         },
         "validation_summary": {
-            "passed_check_ids": [
-                key.replace("_", "-")
-                for key, value in validation_checks.items()
-                if bool(value) and not key.startswith("requires_")
-            ],
-            "required_validation_ids": [
-                key.replace("_", "-")
-                for key, value in validation_checks.items()
-                if bool(value) and key.startswith("requires_")
-            ],
+            **_validation_check_ids(validation_checks),
             "report_grade_status": str(report_grade.get("status") or ""),
             "report_grade_ready": bool(report_grade.get("report_grade_ready")),
         },
@@ -198,7 +178,13 @@ def sam_security_system_row_manifest(
             "safe_for_case_db_indexing": True,
         },
     }
-    manifest["manifest_sha256"] = stable_os_account_json_sha256(
-        {key: value for key, value in manifest.items() if key != "manifest_sha256"}
-    )
+    manifest["manifest_sha256"] = stable_os_account_json_sha256(manifest)
     return manifest
+
+
+def _validation_check_ids(validation_checks: Mapping[str, object]) -> dict[str, list[str]]:
+    set_checks = [key for key, value in validation_checks.items() if value]
+    return {
+        "passed_check_ids": [key.replace("_", "-") for key in set_checks if not key.startswith("requires_")],
+        "required_validation_ids": [key.replace("_", "-") for key in set_checks if key.startswith("requires_")],
+    }

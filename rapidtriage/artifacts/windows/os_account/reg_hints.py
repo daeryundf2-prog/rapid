@@ -149,13 +149,10 @@ def register_structural_key_hint(hints: dict[str, object], key: str) -> None:
         hints["mounted_devices"].setdefault(mounted["key"], mounted)
     secret_name = lsa_secret_name_from_key(key)
     if secret_name:
-        hints["lsa_policy_locations"].setdefault(key, {"key": key, "secret_name": secret_name})
+        _secret_hint_for_key(hints, key, secret_name)
     group_name = group_name_from_key(key)
     if group_name:
-        hints["group_memberships"].setdefault(
-            key,
-            {"key": key, "group_name": group_name, "member_sids": [], "member_names": []},
-        )
+        _group_hint_for_key(hints, key, group_name)
 
 
 def add_structural_value_hint(hints: dict[str, object], key: str, name: str, value: str) -> None:
@@ -183,7 +180,7 @@ def add_structural_value_hint(hints: dict[str, object], key: str, name: str, val
             hints["mounted_devices"].setdefault(value_device["key"], value_device)
     secret_name = lsa_secret_name_from_key(key)
     if secret_name:
-        secret = hints["lsa_policy_locations"].setdefault(key, {"key": key, "secret_name": secret_name})
+        secret = _secret_hint_for_key(hints, key, secret_name)
         values = secret.setdefault("values", {})
         if isinstance(values, dict) and name:
             values[name] = security_secret_value_metadata(name, value)
@@ -196,10 +193,7 @@ def add_structural_value_hint(hints: dict[str, object], key: str, name: str, val
         }
     group_name = group_name_from_key(key)
     if group_name:
-        group = hints["group_memberships"].setdefault(
-            key,
-            {"key": key, "group_name": group_name, "member_sids": [], "member_names": []},
-        )
+        group = _group_hint_for_key(hints, key, group_name)
         if lowered_name in {"members", "member", "membersids", "sids"}:
             group["member_sids"] = split_sid_list(value)
             group["member_sids_supplied"] = bool(value.strip())
@@ -210,6 +204,17 @@ def add_structural_value_hint(hints: dict[str, object], key: str, name: str, val
         parsed = parse_int(value)
         if parsed is not None:
             hints["current_control_sets"].add(f"ControlSet{parsed:03d}:{name}")
+
+
+def _group_hint_for_key(hints: dict[str, object], key: str, group_name: str) -> dict[str, object]:
+    return hints["group_memberships"].setdefault(
+        key,
+        {"key": key, "group_name": group_name, "member_sids": [], "member_names": []},
+    )
+
+
+def _secret_hint_for_key(hints: dict[str, object], key: str, secret_name: str) -> dict[str, object]:
+    return hints["lsa_policy_locations"].setdefault(key, {"key": key, "secret_name": secret_name})
 
 
 def service_hint_for_key(hints: dict[str, object], key: str, service_name: str) -> dict[str, object]:

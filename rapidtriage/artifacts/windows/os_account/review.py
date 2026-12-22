@@ -305,9 +305,7 @@ def sam_security_system_validation_profile(
             "replay or independently validate SAM/SECURITY/SYSTEM transaction logs",
         ],
     }
-    profile["profile_sha256"] = stable_os_account_json_sha256(
-        {key: value for key, value in profile.items() if key != "profile_sha256"}
-    )
+    profile["profile_sha256"] = stable_os_account_json_sha256(profile)
     return profile
 
 

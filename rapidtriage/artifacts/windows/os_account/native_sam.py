@@ -6,9 +6,10 @@ from pathlib import Path
 
 from ....core.models import ArtifactRecord
 from ..._shared import file_hashes
+from ..registry import filetime_to_iso_ticks
 from .constants import PARSER_VERSION, PROVIDER_NAME, SAM_V_DATA_BASE_OFFSET
 from .keys import is_privileged_group_name, is_rid_key_name
-from .values import decode_sid, decode_sid_list, filetime_to_iso
+from .values import decode_sid, decode_sid_list
 
 # ---------------------------------------------------------------------------
 # Native SAM decode over the full hive walk (F/V/C values, Names mapping).
@@ -64,7 +65,7 @@ def sam_filetime(raw: bytes, offset: int) -> str:
     value = int.from_bytes(raw[offset : offset + 8], "little")
     if value in (0, SAM_NEVER_FILETIME):
         return ""
-    return filetime_to_iso(value)
+    return filetime_to_iso_ticks(value)
 
 
 def decode_native_sam_f(raw: bytes) -> dict[str, object]:
@@ -112,23 +113,24 @@ def decode_native_sam_v(raw: bytes) -> dict[str, object]:
     return result
 
 
+def _descriptor_bytes(raw: bytes, base: int, offset_at: int, length_at: int) -> bytes:
+    """Bytes of the C-value field whose offset (relative to ``base``) and length sit at the given positions."""
+    offset = int.from_bytes(raw[offset_at : offset_at + 4], "little") + base
+    length = int.from_bytes(raw[length_at : length_at + 4], "little")
+    return raw[offset : offset + length] if length and offset + length <= len(raw) else b""
+
+
 def decode_sam_alias_c(raw: bytes) -> dict[str, object]:
     """Builtin/Account Aliases\\<RID>\\C: name, comment, member SIDs (data base 0x34)."""
     if len(raw) < 0x34:
         return {}
-
-    def field(offset_at: int, length_at: int) -> bytes:
-        offset = int.from_bytes(raw[offset_at : offset_at + 4], "little") + 0x34
-        length = int.from_bytes(raw[length_at : length_at + 4], "little")
-        return raw[offset : offset + length] if length and offset + length <= len(raw) else b""
-
     member_count = int.from_bytes(raw[0x30:0x34], "little")
     return {
         "rid": int.from_bytes(raw[0:4], "little"),
-        "group_name": field(0x10, 0x14).decode("utf-16-le", errors="replace"),
-        "comment": field(0x1C, 0x20).decode("utf-16-le", errors="replace"),
+        "group_name": _descriptor_bytes(raw, 0x34, 0x10, 0x14).decode("utf-16-le", errors="replace"),
+        "comment": _descriptor_bytes(raw, 0x34, 0x1C, 0x20).decode("utf-16-le", errors="replace"),
         "member_count": member_count,
-        "member_sids": decode_sid_list(field(0x28, 0x2C), member_count),
+        "member_sids": decode_sid_list(_descriptor_bytes(raw, 0x34, 0x28, 0x2C), member_count),
     }
 
 
@@ -136,23 +138,24 @@ def decode_sam_group_c(raw: bytes) -> dict[str, object]:
     """Domains\\Account\\Groups\\<RID>\\C: name, comment, member RIDs (data base 0x44)."""
     if len(raw) < 0x44:
         return {}
-
-    def field(offset_at: int, length_at: int) -> bytes:
-        offset = int.from_bytes(raw[offset_at : offset_at + 4], "little") + 0x44
-        length = int.from_bytes(raw[length_at : length_at + 4], "little")
-        return raw[offset : offset + length] if length and offset + length <= len(raw) else b""
-
     member_count = int.from_bytes(raw[0x40:0x44], "little")
     members_offset = int.from_bytes(raw[0x38:0x3C], "little") + 0x44
     members = raw[members_offset : members_offset + 4 * member_count]
     member_rids = [int.from_bytes(members[i : i + 4], "little") for i in range(0, len(members) - 3, 4)]
     return {
         "rid": int.from_bytes(raw[4:8], "little"),
-        "group_name": field(0x20, 0x24).decode("utf-16-le", errors="replace"),
-        "comment": field(0x2C, 0x30).decode("utf-16-le", errors="replace"),
+        "group_name": _descriptor_bytes(raw, 0x44, 0x20, 0x24).decode("utf-16-le", errors="replace"),
+        "comment": _descriptor_bytes(raw, 0x44, 0x2C, 0x30).decode("utf-16-le", errors="replace"),
         "member_count": member_count,
         "member_rids": member_rids,
     }
+
+
+SAM_GROUP_CONTAINERS = (
+    ("builtin-alias", "기본 제공 로컬 그룹(Builtin)", r"SAM\Domains\Builtin\Aliases", decode_sam_alias_c),
+    ("account-alias", "로컬 그룹(Account\\Aliases)", r"SAM\Domains\Account\Aliases", decode_sam_alias_c),
+    ("account-group", "계정 도메인 그룹(Account\\Groups)", r"SAM\Domains\Account\Groups", decode_sam_group_c),
+)
 
 
 def sam_domain_sid(hive: object) -> str:
@@ -180,156 +183,168 @@ def collect_native_sam_records(path: Path) -> tuple[list[ArtifactRecord], bool]:
         source_hashes = file_hashes(path)
         source_path = str(path.resolve())
         domain_sid = sam_domain_sid(hive)
-        names_by_rid: dict[int, tuple[str, str]] = {}
-        names_key = hive.subkey(users_key, "Names")
-        for name_key in hive.subkeys(names_key) if names_key is not None else []:
-            default = hive.value(name_key, "")
-            if default is not None:
-                names_by_rid[int(default.value_type or 0)] = (str(name_key.name), name_key.last_written_at)
-        accounts: list[dict[str, object]] = []
-        for rid_key in hive.subkeys(users_key):
-            name = str(rid_key.name)
-            if not is_rid_key_name(name):
-                continue
-            rid = int(name, 16)
-            values = {str(value.name): hive.value_bytes(value) for value in hive.values(rid_key)}
-            f_fields = decode_native_sam_f(values.get("F", b""))
-            v_fields = decode_native_sam_v(values.get("V", b""))
-            names_entry = names_by_rid.get(rid, ("", ""))
-            accounts.append(
-                {
-                    "rid": rid,
-                    "rid_hex": name.upper(),
-                    "sid": f"{domain_sid}-{rid}" if domain_sid else "",
-                    "user_name": str(v_fields.get("user_name") or names_entry[0]),
-                    "names_key_name": names_entry[0],
-                    "names_key_last_written_at": names_entry[1],
-                    "rid_key_last_written_at": rid_key.last_written_at,
-                    "well_known_account_ko": SAM_WELL_KNOWN_RIDS.get(rid, ""),
-                    **v_fields,
-                    **f_fields,
-                    "key_path": f"HKLM\\SAM\\SAM\\Domains\\Account\\Users\\{name}",
-                    "key_cell_offset": 4096 + int(rid_key.offset or 0),
-                }
-            )
+        accounts = _native_accounts(hive, users_key, domain_sid)
         sid_to_name = {str(item["sid"]): str(item["user_name"]) for item in accounts if item.get("sid")}
-        groups: list[dict[str, object]] = []
-        for scope, relative, decoder in (
-            ("builtin-alias", r"SAM\Domains\Builtin\Aliases", decode_sam_alias_c),
-            ("account-alias", r"SAM\Domains\Account\Aliases", decode_sam_alias_c),
-            ("account-group", r"SAM\Domains\Account\Groups", decode_sam_group_c),
-        ):
-            container = hive.open_key(relative)
-            for group_key in hive.subkeys(container) if container is not None else []:
-                if not is_rid_key_name(str(group_key.name)):
-                    continue
-                value = hive.value(group_key, "C")
-                decoded = decoder(hive.value_bytes(value)) if value is not None else {}
-                if not decoded:
-                    continue
-                rid = int(str(group_key.name), 16)
-                if scope == "builtin-alias":
-                    group_sid = f"S-1-5-32-{rid}"
-                else:
-                    group_sid = f"{domain_sid}-{rid}" if domain_sid else ""
-                member_sids = list(decoded.get("member_sids") or [])
-                if scope == "account-group" and domain_sid:
-                    member_sids = [f"{domain_sid}-{member}" for member in decoded.get("member_rids") or []]
-                groups.append(
-                    {
-                        **decoded,
-                        "group_scope": scope,
-                        "group_scope_ko": {
-                            "builtin-alias": "기본 제공 로컬 그룹(Builtin)",
-                            "account-alias": "로컬 그룹(Account\\Aliases)",
-                            "account-group": "계정 도메인 그룹(Account\\Groups)",
-                        }[scope],
-                        "rid": rid,
-                        "rid_hex": str(group_key.name).upper(),
-                        "group_sid": group_sid,
-                        "member_sids": member_sids,
-                        "member_names": [sid_to_name.get(sid, "") for sid in member_sids],
-                        "key_path": f"HKLM\\SAM\\{relative}\\{group_key.name}",
-                        "key_last_written_at": group_key.last_written_at,
-                    }
-                )
+        groups = _native_groups(hive, domain_sid, sid_to_name)
         memberships: dict[str, list[str]] = {}
         for group in groups:
             for sid in group.get("member_sids") or []:
                 memberships.setdefault(str(sid), []).append(str(group.get("group_name") or ""))
-        records: list[ArtifactRecord] = []
-        for account in accounts:
-            member_of = sorted(memberships.get(str(account.get("sid") or ""), []))
-            last_logon = str(account.get("last_logon_at") or "")
-            details = {
-                "parser": "windows-sam-native-hive",
-                "parser_version": PARSER_VERSION,
-                "coverage_status": "native-sam-fv-decoded",
-                "reportability": "review",
-                "label": "로컬 사용자 계정(SAM)",
-                "source_path": source_path,
-                "source_format": "registry-hive",
-                "source_hashes": source_hashes,
-                "hive_name": path.name,
-                **account,
-                "group_memberships": member_of,
-                "admin_member": "Administrators" in member_of,
-                "timestamp": last_logon,
-                "timestamp_label": "last_logon" if last_logon else "",
-                "timeline_events": [
-                    {"kind": field, "label_ko": label, "timestamp": account[field]}
-                    for field, _offset, label in SAM_F_TIMESTAMP_FIELDS
-                    if account.get(field)
-                ],
-                "field_labels_ko": {
-                    "user_name": "사용자 이름",
-                    "full_name": "전체 이름",
-                    "comment": "설명",
-                    "rid": "RID",
-                    "last_logon_at": "마지막 로그온",
-                    "password_last_set_at": "암호 마지막 설정",
-                    "last_failed_logon_at": "마지막 로그온 실패",
-                    "logon_count": "로그온 횟수",
-                    "failed_logon_count": "로그온 실패 횟수",
-                    "acb_flag_labels_ko": "계정 플래그",
-                    "group_memberships": "소속 그룹",
-                },
-                "secret_material": "해시·암호 값은 출력하지 않습니다(존재 여부만 표시).",
-                "raw_preview": f"{account.get('user_name')} (RID {account.get('rid')}) 로그온 {account.get('logon_count', '')}회",
-            }
-            records.append(
-                ArtifactRecord(
-                    provider=PROVIDER_NAME,
-                    artifact_type="windows-sam-account",
-                    path=source_path,
-                    supported=True,
-                    details=details,
-                )
+        records = [
+            _native_account_record(
+                account, sorted(memberships.get(str(account.get("sid") or ""), [])), path.name, source_path, source_hashes
             )
-        for group in groups:
-            records.append(
-                ArtifactRecord(
-                    provider=PROVIDER_NAME,
-                    artifact_type="windows-sam-group",
-                    path=source_path,
-                    supported=True,
-                    details={
-                        "parser": "windows-sam-native-hive",
-                        "parser_version": PARSER_VERSION,
-                        "coverage_status": "native-sam-c-decoded",
-                        "reportability": "review",
-                        "label": "로컬 그룹(SAM)",
-                        "source_path": source_path,
-                        "source_format": "registry-hive",
-                        "source_hashes": source_hashes,
-                        "hive_name": path.name,
-                        **group,
-                        "privileged_group": is_privileged_group_name(str(group.get("group_name") or "")),
-                        "timestamp": "",
-                        "raw_preview": f"{group.get('group_name')} 구성원 {group.get('member_count', 0)}명",
-                    },
-                )
-            )
+            for account in accounts
+        ]
+        records.extend(_native_group_record(group, path.name, source_path, source_hashes) for group in groups)
         return list(with_registry_engine_fields(records, hive.engine_status)), True
     finally:
         hive.close()
+
+
+def _native_accounts(hive, users_key, domain_sid: str) -> list[dict[str, object]]:
+    """Every RID key below ``Users`` with its decoded F and V values and its ``Names`` entry."""
+    names_by_rid: dict[int, tuple[str, str]] = {}
+    names_key = hive.subkey(users_key, "Names")
+    for name_key in hive.subkeys(names_key) if names_key is not None else []:
+        default = hive.value(name_key, "")
+        if default is not None:
+            names_by_rid[int(default.value_type or 0)] = (str(name_key.name), name_key.last_written_at)
+    accounts: list[dict[str, object]] = []
+    for rid_key in hive.subkeys(users_key):
+        name = str(rid_key.name)
+        if not is_rid_key_name(name):
+            continue
+        rid = int(name, 16)
+        values = {str(value.name): hive.value_bytes(value) for value in hive.values(rid_key)}
+        f_fields = decode_native_sam_f(values.get("F", b""))
+        v_fields = decode_native_sam_v(values.get("V", b""))
+        names_entry = names_by_rid.get(rid, ("", ""))
+        accounts.append(
+            {
+                "rid": rid,
+                "rid_hex": name.upper(),
+                "sid": f"{domain_sid}-{rid}" if domain_sid else "",
+                "user_name": str(v_fields.get("user_name") or names_entry[0]),
+                "names_key_name": names_entry[0],
+                "names_key_last_written_at": names_entry[1],
+                "rid_key_last_written_at": rid_key.last_written_at,
+                "well_known_account_ko": SAM_WELL_KNOWN_RIDS.get(rid, ""),
+                **v_fields,
+                **f_fields,
+                "key_path": f"HKLM\\SAM\\SAM\\Domains\\Account\\Users\\{name}",
+                "key_cell_offset": 4096 + int(rid_key.offset or 0),
+            }
+        )
+    return accounts
+
+
+def _native_groups(hive, domain_sid: str, sid_to_name: dict[str, str]) -> list[dict[str, object]]:
+    """Builtin aliases, local aliases and account-domain groups with their decoded members."""
+    groups: list[dict[str, object]] = []
+    for scope, scope_ko, relative, decoder in SAM_GROUP_CONTAINERS:
+        container = hive.open_key(relative)
+        for group_key in hive.subkeys(container) if container is not None else []:
+            if not is_rid_key_name(str(group_key.name)):
+                continue
+            value = hive.value(group_key, "C")
+            decoded = decoder(hive.value_bytes(value)) if value is not None else {}
+            if not decoded:
+                continue
+            rid = int(str(group_key.name), 16)
+            if scope == "builtin-alias":
+                group_sid = f"S-1-5-32-{rid}"
+            else:
+                group_sid = f"{domain_sid}-{rid}" if domain_sid else ""
+            member_sids = list(decoded.get("member_sids") or [])
+            if scope == "account-group" and domain_sid:
+                member_sids = [f"{domain_sid}-{member}" for member in decoded.get("member_rids") or []]
+            groups.append(
+                {
+                    **decoded,
+                    "group_scope": scope,
+                    "group_scope_ko": scope_ko,
+                    "rid": rid,
+                    "rid_hex": str(group_key.name).upper(),
+                    "group_sid": group_sid,
+                    "member_sids": member_sids,
+                    "member_names": [sid_to_name.get(sid, "") for sid in member_sids],
+                    "key_path": f"HKLM\\SAM\\{relative}\\{group_key.name}",
+                    "key_last_written_at": group_key.last_written_at,
+                }
+            )
+    return groups
+
+
+def _native_account_record(
+    account: dict[str, object], member_of: list[str], hive_name: str, source_path: str, source_hashes: dict[str, str]
+) -> ArtifactRecord:
+    last_logon = str(account.get("last_logon_at") or "")
+    return ArtifactRecord(
+        provider=PROVIDER_NAME,
+        artifact_type="windows-sam-account",
+        path=source_path,
+        supported=True,
+        details={
+            "parser": "windows-sam-native-hive",
+            "parser_version": PARSER_VERSION,
+            "coverage_status": "native-sam-fv-decoded",
+            "reportability": "review",
+            "label": "로컬 사용자 계정(SAM)",
+            "source_path": source_path,
+            "source_format": "registry-hive",
+            "source_hashes": source_hashes,
+            "hive_name": hive_name,
+            **account,
+            "group_memberships": member_of,
+            "admin_member": "Administrators" in member_of,
+            "timestamp": last_logon,
+            "timestamp_label": "last_logon" if last_logon else "",
+            "timeline_events": [
+                {"kind": field, "label_ko": label, "timestamp": account[field]}
+                for field, _offset, label in SAM_F_TIMESTAMP_FIELDS
+                if account.get(field)
+            ],
+            "field_labels_ko": {
+                "user_name": "사용자 이름",
+                "full_name": "전체 이름",
+                "comment": "설명",
+                "rid": "RID",
+                "last_logon_at": "마지막 로그온",
+                "password_last_set_at": "암호 마지막 설정",
+                "last_failed_logon_at": "마지막 로그온 실패",
+                "logon_count": "로그온 횟수",
+                "failed_logon_count": "로그온 실패 횟수",
+                "acb_flag_labels_ko": "계정 플래그",
+                "group_memberships": "소속 그룹",
+            },
+            "secret_material": "해시·암호 값은 출력하지 않습니다(존재 여부만 표시).",
+            "raw_preview": f"{account.get('user_name')} (RID {account.get('rid')}) 로그온 {account.get('logon_count', '')}회",
+        },
+    )
+
+
+def _native_group_record(
+    group: dict[str, object], hive_name: str, source_path: str, source_hashes: dict[str, str]
+) -> ArtifactRecord:
+    return ArtifactRecord(
+        provider=PROVIDER_NAME,
+        artifact_type="windows-sam-group",
+        path=source_path,
+        supported=True,
+        details={
+            "parser": "windows-sam-native-hive",
+            "parser_version": PARSER_VERSION,
+            "coverage_status": "native-sam-c-decoded",
+            "reportability": "review",
+            "label": "로컬 그룹(SAM)",
+            "source_path": source_path,
+            "source_format": "registry-hive",
+            "source_hashes": source_hashes,
+            "hive_name": hive_name,
+            **group,
+            "privileged_group": is_privileged_group_name(str(group.get("group_name") or "")),
+            "timestamp": "",
+            "raw_preview": f"{group.get('group_name')} 구성원 {group.get('member_count', 0)}명",
+        },
+    )

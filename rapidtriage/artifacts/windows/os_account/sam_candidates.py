@@ -29,16 +29,14 @@ from .keys import (
     is_sam_account_key_name,
     is_sam_group_key_name,
 )
-from .manifests import sam_security_system_row_manifest
 from .native_sam import collect_native_sam_records
 from .review import (
     account_privilege_deep_parse_profile,
-    os_account_core_accuracy_gates,
     os_account_report_grade_assessment,
     os_account_validation_matrix,
-    sam_security_system_validation_profile,
 )
 from .risk import sam_account_risk_flags, sam_group_risk_flags
+from .rows import row_review
 from .values import rid_decimal
 
 
@@ -106,13 +104,16 @@ def sam_account_candidate_details(
     metadata: dict[str, object],
     source_hashes: dict[str, str],
 ) -> dict[str, object]:
+    source_path = str(path.resolve())
     name = str(candidate.get("name") or "")
+    candidate_role = "rid-key" if is_rid_key_name(name) else "account-name-key"
     rid_hex = name.upper() if is_rid_key_name(name) else ""
     nearby_rid = nearest_rid_candidate(candidate, rid_candidates) if not rid_hex else None
     if nearby_rid is not None:
         rid_hex = str(nearby_rid.get("name") or "").upper()
     user_name = "" if is_rid_key_name(name) else name
     risk_flags = sam_account_risk_flags(user_name, rid_hex, candidate)
+    nearby_offset = nearby_rid.get("cell_offset", 0) if nearby_rid is not None else 0
     validation_checks = {
         "regf_header_valid": bool(metadata.get("regf_valid")),
         "has_user_name_candidate": bool(user_name),
@@ -127,10 +128,13 @@ def sam_account_candidate_details(
         gap_ids=["#6"],
         extra_blockers=["native-sam-account-fv-binary-decoding-required"],
     )
-    row_manifest = sam_security_system_row_manifest(
+    review = row_review(
         row_type="account",
-        source_path=str(path.resolve()),
-        source_hashes=dict(source_hashes),
+        artifact_scope="native-sam-account-key-candidate",
+        source_path=source_path,
+        source_hashes=source_hashes,
+        validation_checks=validation_checks,
+        report_grade=report_grade,
         identity={
             "user_name": user_name,
             "rid": rid_decimal(rid_hex),
@@ -140,59 +144,36 @@ def sam_account_candidate_details(
             "allocation_status": candidate.get("allocation_status", ""),
         },
         evidence={
-            "candidate_role": "rid-key" if is_rid_key_name(name) else "account-name-key",
-            "nearby_rid_cell_offset": nearby_rid.get("cell_offset", 0) if nearby_rid is not None else 0,
+            "candidate_role": candidate_role,
+            "nearby_rid_cell_offset": nearby_offset,
             "last_written_at": candidate.get("last_written_at", ""),
             "native_sam_fv_report_grade": False,
         },
-        validation_checks=validation_checks,
-        report_grade=report_grade,
-    )
-    validation_profile = sam_security_system_validation_profile(
-        artifact_scope="native-sam-account-key-candidate",
-        row_type="account",
-        source_path=str(path.resolve()),
-        source_hashes=dict(source_hashes),
-        validation_checks=validation_checks,
-        report_grade=report_grade,
-        row_manifest_hash=row_manifest["manifest_sha256"],
         evidence_fields={
             "user_name_candidate": user_name,
             "rid_hex": rid_hex,
             "cell_offset": candidate.get("cell_offset", 0),
             "allocation_status": str(candidate.get("allocation_status") or ""),
         },
-    )
-    core_accuracy_gates = os_account_core_accuracy_gates(
-        {
-            "source_path": str(path.resolve()),
-            "source_hashes": dict(source_hashes),
-            "cell_offset": candidate.get("cell_offset", 0),
-            "user_name": user_name,
-            "rid": rid_hex,
-            "sam_security_system_row_manifest_hash": row_manifest["manifest_sha256"],
-            "sam_security_system_validation_profile_hash": validation_profile["profile_sha256"],
-            "validation_checks": validation_checks,
-            "uac_flags": [],
-        }
+        gate_fields={"cell_offset": candidate.get("cell_offset", 0), "user_name": user_name, "rid": rid_hex},
     )
     return {
         "parser": "windows-sam-hive-native-account-scan",
         "parser_version": PARSER_VERSION,
         "coverage_status": "native-sam-key-candidate",
         "reportability": "triage",
-        "source_path": str(path.resolve()),
+        "source_path": source_path,
         "source_format": "registry-hive-sam",
         "source_hashes": dict(source_hashes),
         "hive_name": path.name,
         "regf_valid": bool(metadata.get("regf_valid")),
         "hive_last_written_at": metadata.get("last_written_at", ""),
-        "candidate_role": "rid-key" if is_rid_key_name(name) else "account-name-key",
+        "candidate_role": candidate_role,
         "user_name_candidate": user_name,
         "account_type_hint": account_type_hint(user_name) if user_name else "",
         "rid_hex": rid_hex,
         "rid_decimal": rid_decimal(rid_hex),
-        "nearby_rid_cell_offset": nearby_rid.get("cell_offset", 0) if nearby_rid is not None else 0,
+        "nearby_rid_cell_offset": nearby_offset,
         "cell_offset": candidate.get("cell_offset", 0),
         "cell_size": candidate.get("cell_size", 0),
         "allocation_status": candidate.get("allocation_status", ""),
@@ -201,13 +182,7 @@ def sam_account_candidate_details(
         "evidence_strength": "sam-hive-key-candidate",
         "validation_required": True,
         "validation_checks": validation_checks,
-        "os_account_validation_matrix": os_account_validation_matrix(validation_checks),
-        "os_account_report_grade_assessment": report_grade,
-        "core_accuracy_gates": core_accuracy_gates,
-        "sam_security_system_row_manifest": row_manifest,
-        "sam_security_system_row_manifest_hash": row_manifest["manifest_sha256"],
-        "sam_security_system_validation_profile": validation_profile,
-        "sam_security_system_validation_profile_hash": validation_profile["profile_sha256"],
+        **review,
         "os_account_native_capabilities": OS_ACCOUNT_NATIVE_CAPABILITIES,
         "account_privilege_deep_parse_profile": account_privilege_deep_parse_profile(
             artifact_scope="native-sam-account-key-candidate",
@@ -235,13 +210,16 @@ def sam_group_candidate_details(
     metadata: dict[str, object],
     source_hashes: dict[str, str],
 ) -> dict[str, object]:
+    source_path = str(path.resolve())
     name = str(candidate.get("name") or "")
+    candidate_role = "builtin-alias-rid-key" if is_builtin_group_rid_key_name(name) else "group-name-key"
     alias_rid_hex = name.upper() if is_builtin_group_rid_key_name(name) else ""
     nearby_rid = nearest_rid_candidate(candidate, group_rid_candidates) if not alias_rid_hex else None
     if nearby_rid is not None:
         alias_rid_hex = str(nearby_rid.get("name") or "").upper()
     group_name = SAM_BUILTIN_GROUP_RIDS.get(alias_rid_hex, "") if is_builtin_group_rid_key_name(name) else name
     risk_flags = sam_group_risk_flags(group_name, alias_rid_hex, candidate)
+    nearby_offset = nearby_rid.get("cell_offset", 0) if nearby_rid is not None else 0
     validation_checks = {
         "regf_header_valid": bool(metadata.get("regf_valid")),
         "has_group_name_candidate": bool(group_name),
@@ -256,10 +234,13 @@ def sam_group_candidate_details(
         gap_ids=["#6"],
         extra_blockers=["native-sam-alias-member-binary-decoding-required"],
     )
-    row_manifest = sam_security_system_row_manifest(
+    review = row_review(
         row_type="group",
-        source_path=str(path.resolve()),
-        source_hashes=dict(source_hashes),
+        artifact_scope="native-sam-group-alias-candidate",
+        source_path=source_path,
+        source_hashes=source_hashes,
+        validation_checks=validation_checks,
+        report_grade=report_grade,
         identity={
             "group_name": group_name,
             "rid": rid_decimal(alias_rid_hex),
@@ -269,59 +250,41 @@ def sam_group_candidate_details(
             "allocation_status": candidate.get("allocation_status", ""),
         },
         evidence={
-            "candidate_role": "builtin-alias-rid-key" if is_builtin_group_rid_key_name(name) else "group-name-key",
-            "nearby_alias_rid_cell_offset": nearby_rid.get("cell_offset", 0) if nearby_rid is not None else 0,
+            "candidate_role": candidate_role,
+            "nearby_alias_rid_cell_offset": nearby_offset,
             "native_membership_reconstruction_available": False,
         },
-        validation_checks=validation_checks,
-        report_grade=report_grade,
-    )
-    validation_profile = sam_security_system_validation_profile(
-        artifact_scope="native-sam-group-alias-candidate",
-        row_type="group",
-        source_path=str(path.resolve()),
-        source_hashes=dict(source_hashes),
-        validation_checks=validation_checks,
-        report_grade=report_grade,
-        row_manifest_hash=row_manifest["manifest_sha256"],
         evidence_fields={
             "group_name_candidate": group_name,
             "alias_rid_hex": alias_rid_hex,
             "cell_offset": candidate.get("cell_offset", 0),
             "allocation_status": str(candidate.get("allocation_status") or ""),
         },
-    )
-    core_accuracy_gates = os_account_core_accuracy_gates(
-        {
-            "source_path": str(path.resolve()),
-            "source_hashes": dict(source_hashes),
+        gate_fields={
             "cell_offset": candidate.get("cell_offset", 0),
             "group_name": group_name,
             "rid": alias_rid_hex,
-            "sam_security_system_row_manifest_hash": row_manifest["manifest_sha256"],
-            "sam_security_system_validation_profile_hash": validation_profile["profile_sha256"],
-            "validation_checks": validation_checks,
             "group_sid_candidates": [SAM_BUILTIN_GROUP_SIDS[group_name]]
             if group_name in SAM_BUILTIN_GROUP_SIDS
             else [],
-        }
+        },
     )
     return {
         "parser": "windows-sam-hive-native-group-scan",
         "parser_version": PARSER_VERSION,
         "coverage_status": "native-sam-group-key-candidate",
         "reportability": "triage",
-        "source_path": str(path.resolve()),
+        "source_path": source_path,
         "source_format": "registry-hive-sam",
         "source_hashes": dict(source_hashes),
         "hive_name": path.name,
         "regf_valid": bool(metadata.get("regf_valid")),
         "hive_last_written_at": metadata.get("last_written_at", ""),
-        "candidate_role": "builtin-alias-rid-key" if is_builtin_group_rid_key_name(name) else "group-name-key",
+        "candidate_role": candidate_role,
         "group_name_candidate": group_name,
         "alias_rid_hex": alias_rid_hex,
         "alias_rid_decimal": rid_decimal(alias_rid_hex),
-        "nearby_alias_rid_cell_offset": nearby_rid.get("cell_offset", 0) if nearby_rid is not None else 0,
+        "nearby_alias_rid_cell_offset": nearby_offset,
         "cell_offset": candidate.get("cell_offset", 0),
         "cell_size": candidate.get("cell_size", 0),
         "allocation_status": candidate.get("allocation_status", ""),
@@ -330,13 +293,7 @@ def sam_group_candidate_details(
         "evidence_strength": "sam-hive-group-key-candidate",
         "validation_required": True,
         "validation_checks": validation_checks,
-        "os_account_validation_matrix": os_account_validation_matrix(validation_checks),
-        "os_account_report_grade_assessment": report_grade,
-        "core_accuracy_gates": core_accuracy_gates,
-        "sam_security_system_row_manifest": row_manifest,
-        "sam_security_system_row_manifest_hash": row_manifest["manifest_sha256"],
-        "sam_security_system_validation_profile": validation_profile,
-        "sam_security_system_validation_profile_hash": validation_profile["profile_sha256"],
+        **review,
         "os_account_native_capabilities": OS_ACCOUNT_NATIVE_CAPABILITIES,
         "account_privilege_deep_parse_profile": account_privilege_deep_parse_profile(
             artifact_scope="native-sam-group-alias-candidate",
