@@ -40,10 +40,10 @@ class TemporaryRoot(unittest.TestCase):
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
 
-    def write(self, relative: str, data: bytes) -> Path:
+    def write(self, relative: str, data: bytes | str) -> Path:
         path = self.root.joinpath(*relative.split("/"))
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(data)
+        path.write_bytes(data.encode() if isinstance(data, str) else data)
         return path
 
 
