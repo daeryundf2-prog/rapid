@@ -84,6 +84,13 @@ class ExecutionPrimitiveTests(WebSourceTestCase):
         self.assertEqual(details["webshell_evidence_spans"][0]["line_number"], 3_002)
         self.assertFalse(details["scan_truncated"])
 
+    def test_text_offset_points_at_the_term_in_a_crlf_file(self) -> None:
+        """Windows editors end lines with CR LF, two characters; a form feed does not end a line."""
+        text = "a\r\nb\fb\r\n\r\nnew ProcessStartInfo();\r\n"
+        (span,) = webshell_evidence_spans(text, ["processstartinfo"])
+        self.assertEqual((span["line_number"], span["column"]), (4, 5))
+        self.assertEqual(text[span["text_offset"] :][:16], "ProcessStartInfo")
+
 
 if __name__ == "__main__":
     unittest.main()

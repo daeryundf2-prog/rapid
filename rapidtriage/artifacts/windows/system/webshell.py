@@ -30,6 +30,7 @@ from .web_logs import (
     web_request_suspicion_profile,
 )
 
+LINE_RE = re.compile(r"[^\r\n]*(?:\r\n|\r|\n)|[^\r\n]+")
 WEB_SOURCE_READ_LIMIT = 16 * 1024 * 1024
 REQUEST_VALUE = r"\s*\(?\s*request\b"
 # WHY: a web page names ``System.Web`` or binds ``Eval("Title")`` without running anything, so the evidence
@@ -664,7 +665,8 @@ def webshell_evidence_spans(text: str, terms: Sequence[str], *, limit: int = 50)
         for term in sorted({term.lower() for term in terms if term}, key=len, reverse=True)
     ]
     offset = 0
-    for line_number, line in enumerate(text.splitlines(), start=1):
+    for line_number, raw_line in enumerate(LINE_RE.findall(text), start=1):
+        line = raw_line.rstrip("\r\n")
         for term, pattern in patterns:
             match = pattern.search(line)
             if match is None:
@@ -685,7 +687,7 @@ def webshell_evidence_spans(text: str, terms: Sequence[str], *, limit: int = 50)
             )
             if len(spans) >= limit:
                 return spans
-        offset += len(line) + 1
+        offset += len(raw_line)
     return spans
 
 
