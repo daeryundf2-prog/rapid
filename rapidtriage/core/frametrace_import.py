@@ -51,7 +51,7 @@ def verify_frametrace_package(package_dir: Path) -> dict[str, object]:
 
     Returns a machine-readable verification payload. ``status`` is one of
     ``verified``, ``mismatch`` (one or more listed files differ or are
-    missing), or ``incomplete`` (manifest itself missing/unreadable).
+    missing), or ``incomplete`` (``manifest.sha256`` lists no file, so nothing was checked).
     """
     package_dir = Path(package_dir).expanduser().resolve()
     if not package_dir.is_dir():
@@ -98,6 +98,8 @@ def verify_frametrace_package(package_dir: Path) -> dict[str, object]:
     extra_manifest_rows = sorted(rel for rel in manifest_by_rel if rel and rel not in listed)
     problem_count = sum(1 for entry in entries if entry["status"] != "ok")
     status = "verified" if problem_count == 0 and not extra_manifest_rows else "mismatch"
+    if not entries and not extra_manifest_rows:
+        status = "incomplete"
     return {
         "profile_version": FRAMETRACE_IMPORT_VERSION,
         "package_dir": str(package_dir),

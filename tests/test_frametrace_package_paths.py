@@ -12,6 +12,7 @@ from pathlib import Path
 
 from rapidtriage.core.frametrace_import import (
     FrametraceImportError,
+    import_frametrace_package,
     main,
     parse_checksum_manifest,
     read_video_index,
@@ -80,6 +81,16 @@ class VerificationTests(PackageCase):
         )
         self.assertEqual(result["manifest_only_entries"], ["media/unlisted.mp4"])
         self.assertEqual(result["status"], "mismatch")
+
+    def test_a_checksum_list_without_files_verifies_nothing(self) -> None:
+        (self.package / "package-manifest.json").unlink()
+        for text in ("", "# no files\n\n"):
+            (self.package / "manifest.sha256").write_text(text, encoding="utf-8")
+            with self.subTest(text=text):
+                self.assertEqual(verify_frametrace_package(self.package)["status"], "incomplete")
+                database = self.root / f"case{len(text)}.db"
+                imported = import_frametrace_package(self.package, case_id="C", db_path=database)
+                self.assertEqual((imported["status"], imported["video_count"]), ("imported-with-integrity-findings", 2))
 
     def test_checksum_lines(self) -> None:
         """GNU coreutils sha256sum: hash, then two spaces (text) or a space and ``*`` (binary), then the name."""
