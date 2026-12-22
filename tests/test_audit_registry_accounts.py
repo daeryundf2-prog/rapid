@@ -688,5 +688,33 @@ class ProfileSidTests(unittest.TestCase):
         self.assertTrue(all(re.fullmatch(r"S-1-5-21-1-2-3-\d+", sid) for sids in found.values() for sid in sids))
 
 
+class ProfileHiveTests(CollectorTestCase):
+    def test_sid_comes_from_the_profile_list_of_a_real_size_hive(self) -> None:
+        """ProfileList\\<SID>\\ProfileImagePath of the SOFTWARE hive; that hive is tens of megabytes on any system."""
+        from rapidtriage.artifacts.windows.system.profile_attribution import (
+            windows_user_profile_attribution,
+        )
+
+        root = Key("ROOT")
+        profiles = root.path("Microsoft\\Windows NT\\CurrentVersion\\ProfileList")
+        for rid, folder in ((1001, "lee"), (1002, "Kim")):
+            profiles.path(f"S-1-5-21-1-2-3-{rid}").value("ProfileImagePath", 2, sz(f"C:\\Users\\{folder}"))
+        root.path("Filler").value("Blob", REG_BINARY, b"\x00" * (3 * 1024 * 1024))
+        write_hive(self.root, "Windows/System32/config/SOFTWARE", HiveWriter().build(root))
+        found = windows_user_profile_attribution(self.root / "Users" / "kim" / "a.db", root=self.root)
+        self.assertEqual((found["sid"], found["sid_correlation_status"]), ("S-1-5-21-1-2-3-1002", "profilelist-match"))
+
+    def test_string_scan_does_not_join_two_profiles(self) -> None:
+        from rapidtriage.artifacts.windows.system.profile_attribution import (
+            profile_sid_candidates,
+        )
+
+        text = "".join(f"\0ProfileList\\S-1-5-21-1-2-3-{rid}\0ProfileImagePath\0C:\\Users\\{name}\0" for rid, name in ((1001, "lee"), (1002, "kim")))
+        path = self.root / "Windows" / "System32" / "config" / "SOFTWARE"
+        path.parent.mkdir(parents=True)
+        path.write_bytes(text.encode("utf-16-le"))
+        self.assertEqual({item["sid"] for item in profile_sid_candidates(self.root, "kim")}, {"S-1-5-21-1-2-3-1002"})
+
+
 if __name__ == "__main__":
     unittest.main()

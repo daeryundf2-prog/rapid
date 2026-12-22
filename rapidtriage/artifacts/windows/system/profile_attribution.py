@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from functools import lru_cache
 from pathlib import Path
 
 from ....core.audit import compute_sha256
@@ -70,9 +71,17 @@ def profile_sid_candidates(root: Path | None, profile_name: str, *, max_files: i
         ):
             continue
         try:
-            if candidate.stat().st_size > max_bytes:
-                continue
+            stat_result = candidate.stat()
         except OSError:
+            continue
+        if lowered_name in {"software", "software.dat"}:
+            profiles = software_hive_profiles(str(candidate.resolve()), stat_result.st_size, stat_result.st_mtime_ns)
+            if profiles:
+                scanned += 1
+                folder = f"\\users\\{profile_name.casefold()}"
+                sid_candidates.extend(dict(item) for image, item in profiles if image.endswith(folder))
+                continue
+        if stat_result.st_size > max_bytes:
             continue
         scanned += 1
         if lowered_name in {"software", "software.dat"}:
@@ -91,6 +100,41 @@ def profile_sid_candidates(root: Path | None, profile_name: str, *, max_files: i
         if sid and sid not in deduped:
             deduped[sid] = item
     return list(deduped.values())[:10]
+
+
+@lru_cache(maxsize=8)
+def software_hive_profiles(path: str, _size: int, _mtime_ns: int) -> tuple[tuple[str, dict[str, object]], ...]:
+    """``(case-folded profile folder, SID candidate)`` of every ProfileList key of a readable SOFTWARE hive."""
+    from ..registry import NativeRegistryHive
+
+    hive = NativeRegistryHive.open(Path(path))
+    if hive is None:
+        return ()
+    try:
+        profile_list = hive.open_key(r"Microsoft\Windows NT\CurrentVersion\ProfileList")
+        profiles = []
+        for key in hive.subkeys(profile_list) if profile_list is not None else []:
+            image = hive.values_dict(key).get("ProfileImagePath")
+            if isinstance(image, str) and re.fullmatch(r"S-1-\d+(?:-\d+)+", str(key.name), re.IGNORECASE):
+                profiles.append((image.replace("/", "\\").rstrip("\\").casefold(), str(key.name), 4096 + int(key.offset)))
+    finally:
+        hive.close()
+    source_sha256 = compute_sha256(Path(path)) if profiles else ""
+    return tuple(
+        (
+            image,
+            {
+                "sid": sid,
+                "source_path": path,
+                "line_number": None,
+                "source_sha256": source_sha256,
+                "basis": "profilelist-profileimagepath-native-hive",
+                "key_cell_offset": offset,
+                "validation_required": True,
+            },
+        )
+        for image, sid, offset in profiles
+    )
 
 
 def profile_sid_candidates_from_text(text: str, source_path: Path, profile_token: str) -> list[dict[str, object]]:
@@ -143,7 +187,8 @@ def profile_sid_candidates_from_native_blob(
             candidates.append(candidate)
         compact_text = re.sub(r"[^\S\x00]+", " ", re.sub(r"\s*\n\s*", "\x00", normalized_text))
         for match in re.finditer(
-            r"ProfileList\\(?P<sid>S-\d-\d+(?:-\d+){1,14}).{0,400}?ProfileImagePath.{0,400}?"
+            r"ProfileList\\(?P<sid>S-\d-\d+(?:-\d+){1,14})(?:(?!ProfileList\\).){0,400}?"
+            r"ProfileImagePath(?:(?!ProfileList\\).){0,400}?"
             + profile_token,
             compact_text,
             flags=re.IGNORECASE,
