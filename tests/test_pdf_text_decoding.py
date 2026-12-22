@@ -9,7 +9,8 @@ import unittest
 import zlib
 from pathlib import Path
 
-from rapidtriage.core.doc_text.pdf_document import _pdf_file_id, _rc4
+from rapidtriage.core.doc_text.inflate import TextTooLarge
+from rapidtriage.core.doc_text.pdf_document import _pdf_file_id, _pdf_lzw_bytes, _rc4
 from rapidtriage.core.doc_text.pdf_syntax import (
     _pdf_dict_value,
     _pdf_string_at,
@@ -212,11 +213,13 @@ class DocumentStructureTests(unittest.TestCase):
                 self.assertEqual((found.status, found.text, found.reason), ("ok", expected, ""))
 
     def test_content_stream_that_cannot_be_decoded_is_disclosed(self) -> None:
-        """A page stream with a filter the reader lacks (7.4.4 LZWDecode) or with damage loses its text: the row says so."""
+        """A page stream with a filter the reader lacks (7.4.5 RunLengthDecode) or with damage loses its text: the row says so."""
         page = b"<< /Type /Page /Contents [4 0 R 6 0 R] /Resources << /Font << /F1 5 0 R >> >> >>"
         kept = stream(b"BT /F1 10 Tf 72 720 Td (kept) Tj ET")
         for name, body in (
-            ("unsupported", b"<< /Filter /LZWDecode >>\nstream\n\x80\x0b\x60\nendstream"),
+            ("unsupported", b"<< /Filter /RunLengthDecode >>\nstream\n\x80\nendstream"),
+            ("impossible LZW code", b"<< /Filter /LZWDecode >>\nstream\n\x80\x7f\xff\nendstream"),
+            ("predictor without rows", stream(b"BT", b"/DecodeParms << /Predictor 15 /Columns 0 >>")),
             ("overflowing base-85 group", b"<< /Filter /ASCII85Decode >>\nstream\nuuuuu~>\nendstream"),
             ("damaged flate", b"<< /Filter /FlateDecode >>\nstream\nxxxx\nendstream"),
         ):
@@ -447,6 +450,99 @@ class SecurityTests(unittest.TestCase):
             with self.subTest(name=name):
                 found = extract(data)
                 self.assertEqual((found.status, found.text, found.encrypted), ("encrypted", "", True))
+
+
+def lzw(data: bytes, *, early_change: int = 1) -> bytes:
+    """7.4.4.2 steps a to c, written for this test: the longest known sequence, its code, a new entry."""
+    codes, table = [(256, 9)], {bytes([value]): value for value in range(256)}
+    width, unused, sequence = 9, 258, b""
+    for index in range(len(data)):
+        longer = data[index : index + 1]
+        if sequence + longer in table:
+            sequence += longer
+            continue
+        codes.append((table[sequence], width))
+        table[sequence + longer] = unused
+        unused += 1
+        if unused > 4095:
+            codes.append((256, width))
+            table, unused, width = {bytes([value]): value for value in range(256)}, 258, 9
+        elif unused + early_change > 1 << width:
+            width += 1
+        sequence = longer
+    codes += [(table[sequence], width)] if sequence else []
+    codes.append((257, width if unused + early_change + 1 <= 1 << width or width == 12 else width + 1))
+    bits = "".join(f"{code:0{size}b}" for code, size in codes)
+    return int(bits.ljust(-(-len(bits) // 8) * 8, "0"), 2).to_bytes(-(-len(bits) // 8), "big")
+
+
+class LzwAndPredictorTests(unittest.TestCase):
+    """ISO 32000-1 7.4.4."""
+
+    PLAIN, CODED = bytes([45, 45, 45, 45, 45, 65, 45, 45, 45, 66]), bytes.fromhex("800B6050220C0C8501")
+
+    def page(self, body: bytes, dictionary: bytes) -> str:
+        page = b"<< /Type /Page /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>"
+        content = b"<< " + dictionary + b" /Length %d >>\nstream\n" % len(body) + body + b"\nendstream"
+        return extract(pdf({3: page, 4: content, 5: WIN_FONT, 8: b"<< /EarlyChange 0 >>"})).text
+
+    def test_worked_example(self) -> None:
+        """Table 7 and example 2 of 7.4.4.2."""
+        self.assertEqual(_pdf_lzw_bytes(self.CODED, early_change=1, limit=0), (self.PLAIN, False))
+        self.assertEqual(lzw(self.PLAIN), self.CODED)
+        self.assertEqual(_pdf_lzw_bytes(self.CODED[:-2], early_change=1, limit=0), (self.PLAIN[:-1], False))
+
+    def test_code_width_and_early_change(self) -> None:
+        """The table grows past 511, 1023 and 2047 entries and is cleared when full, for both values of EarlyChange."""
+        data = b"".join(hashlib.sha256(bytes([index % 256, index // 256])).digest() for index in range(600))
+        for early_change in (0, 1):
+            for size in (300, 900, 2000, 5000, len(data)):
+                with self.subTest(early_change=early_change, size=size):
+                    packed = lzw(data[:size], early_change=early_change)
+                    self.assertEqual(_pdf_lzw_bytes(packed, early_change=early_change, limit=0), (data[:size], False))
+        self.assertNotEqual(_pdf_lzw_bytes(lzw(data), early_change=0, limit=0)[0], data)
+
+    def test_expansion_is_bounded(self) -> None:
+        packed = lzw(b"a" * 100_000)
+        self.assertEqual(len(_pdf_lzw_bytes(packed, early_change=1, limit=100_000)[0]), 100_000)
+        with self.assertRaises(TextTooLarge):
+            _pdf_lzw_bytes(packed, early_change=1, limit=99_999)
+
+    def test_page_stream_with_parameters(self) -> None:
+        text = " ".join(f"word{index}" for index in range(400))
+        content = b"BT /F1 10 Tf 72 720 Td (" + text.encode() + b") Tj ET"
+        late = lzw(content, early_change=0)
+        for body, dictionary in (
+            (lzw(content), b"/Filter /LZWDecode"),
+            (late, b"/Filter [/LZW] /DecodeParms [<< /EarlyChange 0 >>]"),
+            (late, b"/Filter /LZWDecode /DecodeParms 8 0 R"),
+            (base64.a85encode(late) + b"~>", b"/Filter [/ASCII85Decode /LZWDecode] /DecodeParms [null 8 0 R]"),
+        ):
+            with self.subTest(dictionary=dictionary):
+                self.assertEqual(self.page(body, dictionary), text)
+
+    def test_predictors(self) -> None:
+        """7.4.4.4 with the row filters of RFC 2083 6: 0 none, 1 sub, 2 up, 3 average, 4 Paeth; and TIFF predictor 2."""
+        content = b"BT /F1 10 Tf 72 720 Td (predicted text) Tj 0 -20 Td (more rows) Tj ET"
+        columns, pixel = 4, 2
+        size = columns * pixel
+        rows = [content.ljust(80)[start : start + size] for start in range(0, 80, size)]
+        coded, above = b"", bytes(size)
+        for number, row in enumerate(rows):
+            left, corner = bytes(pixel) + row[:-pixel], bytes(pixel) + above[:-pixel]
+            kind = number % 5
+            guess = [bytes(size), left, above, bytes((a + b) // 2 for a, b in zip(left, above, strict=True)), bytes(
+                a if abs(b - c) <= abs(a - c) and abs(b - c) <= abs(a + b - 2 * c) else b if abs(a - c) <= abs(a + b - 2 * c) else c
+                for a, b, c in zip(left, above, corner, strict=True)
+            )][kind]  # fmt: skip
+            coded += bytes([kind]) + bytes((value - minus) & 0xFF for value, minus in zip(row, guess, strict=True))
+            above = row
+        tiff = b"".join(row[:pixel] + bytes((row[i] - row[i - pixel]) & 0xFF for i in range(pixel, size)) for row in rows)
+        for predictor, data in ((12, coded), (15, coded), (2, tiff)):
+            parameters = b" /DecodeParms << /Predictor %d /Colors %d /Columns %d >>" % (predictor, pixel, columns)
+            for name, body in ((b"/FlateDecode", zlib.compress(data)), (b"/LZWDecode", lzw(data))):
+                with self.subTest(predictor=predictor, name=name):
+                    self.assertEqual(self.page(body, b"/Filter " + name + parameters), "predicted text\nmore rows")
 
 
 class RichTextTests(unittest.TestCase):

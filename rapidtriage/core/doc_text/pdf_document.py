@@ -147,6 +147,7 @@ def open_pdf_security(data: bytes, encrypt_dictionary: bytes) -> tuple[_PdfSecur
 _PDF_FLATE_NAMES = (b"FlateDecode", b"Fl")
 _PDF_ASCII85_NAMES = (b"ASCII85Decode", b"A85")
 _PDF_ASCII_HEX_NAMES = (b"ASCIIHexDecode", b"AHx")
+_PDF_LZW_NAMES = (b"LZWDecode", b"LZW")
 _PDF_ASCII85_RE = re.compile(rb"[!-uz\x00\t\n\x0c\r ]*")
 _PDF_ASCII_HEX_RE = re.compile(rb"[0-9A-Fa-f\x00\t\n\x0c\r ]*")
 
@@ -171,6 +172,89 @@ def _pdf_ascii_bytes(name: bytes, data: bytes, limit: int) -> tuple[bytes | None
 
 _PDF_PAGE_RE = re.compile(rb"/Type\s*/Page(?![A-Za-z])")
 _PDF_NOT_TEXT_RE = re.compile(rb"/Subtype\s*/Image|/Length1|/FontFile|/Type\s*/(?:XRef|ObjStm|Metadata)")
+
+
+def _pdf_lzw_bytes(data: bytes, *, early_change: int, limit: int) -> tuple[bytes, bool]:
+    """``(bytes up to the EOD code or the first impossible code, damaged)`` of LZW data (7.4.4.2)."""
+    fixed: list[bytes] = [bytes([value]) for value in range(256)] + [b"", b""]
+    table = fixed.copy()
+    out = bytearray()
+    previous = b""
+    width = 9
+    buffer = bits = 0
+    for byte in data:
+        buffer = buffer << 8 | byte
+        bits += 8
+        if bits < width:
+            continue
+        bits -= width
+        code = buffer >> bits
+        buffer &= (1 << bits) - 1
+        if code == 256:
+            table = fixed.copy()
+            previous = b""
+            width = 9
+            continue
+        if code == 257:
+            return bytes(out), False
+        if code < len(table):
+            entry = table[code]
+        elif code == len(table) and previous:
+            entry = previous + previous[:1]
+        else:
+            return bytes(out), True
+        out += entry
+        if limit > 0 and len(out) > limit:
+            raise TextTooLarge("pdf stream expands beyond text extraction size limit")
+        if previous and len(table) < 4096:
+            table.append(previous + entry[:1])
+            if len(table) + early_change >= 1 << width and width < 12:
+                width += 1
+        previous = entry
+    return bytes(out), False
+
+
+def _pdf_unpredicted(data: bytes, parameters: bytes) -> tuple[bytes | None, bool]:
+    """``(bytes before the predictor was applied, damaged)`` (7.4.4.4); None for parameters that cannot be used."""
+    predictor = _pdf_int(parameters, b"Predictor", 1)
+    if predictor == 1:
+        return data, False
+    colors, depth, columns = (_pdf_int(parameters, key, default) for key, default in ((b"Colors", 1), (b"BitsPerComponent", 8), (b"Columns", 1)))
+    if colors < 1 or columns < 1 or depth not in (1, 2, 4, 8, 16) or not (predictor >= 10 or (predictor == 2 and depth == 8)):
+        return None, True
+    pixel = max(1, colors * depth // 8)
+    row_bytes = (colors * depth * columns + 7) // 8
+    out = bytearray()
+    if predictor == 2:
+        for start in range(0, len(data), row_bytes):
+            row = bytearray(data[start : start + row_bytes])
+            for index in range(pixel, len(row)):
+                row[index] = row[index] + row[index - pixel] & 0xFF
+            out += row
+        return bytes(out), False
+    above = bytes(min(row_bytes, len(data)))
+    for start in range(0, len(data), row_bytes + 1):
+        kind = data[start]
+        row = bytearray(data[start + 1 : start + 1 + row_bytes])
+        if kind > 4:
+            return bytes(out), True
+        for index in range(len(row)) if kind else ():
+            left = row[index - pixel] if index >= pixel else 0
+            up = above[index]
+            if kind == 1:
+                predicted = left
+            elif kind == 2:
+                predicted = up
+            elif kind == 3:
+                predicted = (left + up) // 2
+            else:
+                corner = above[index - pixel] if index >= pixel else 0
+                to_left, to_up, to_corner = abs(up - corner), abs(left - corner), abs(left + up - 2 * corner)
+                predicted = left if to_left <= to_up and to_left <= to_corner else up if to_up <= to_corner else corner
+            row[index] = row[index] + predicted & 0xFF
+        out += row
+        above = row
+    return bytes(out), False
 
 
 class _PdfDocument:
@@ -271,15 +355,15 @@ class _PdfDocument:
             return None
         filters = _pdf_dict_value(obj.dictionary, b"Filter") or b""
         names = re.findall(rb"/([A-Za-z0-9]+)", filters)
-        if any(name not in (*_PDF_FLATE_NAMES, *_PDF_ASCII85_NAMES, *_PDF_ASCII_HEX_NAMES) for name in names):
-            return None  # DCT/JPX/CCITT/LZW: not a text stream
+        if any(name not in (*_PDF_FLATE_NAMES, *_PDF_LZW_NAMES, *_PDF_ASCII85_NAMES, *_PDF_ASCII_HEX_NAMES) for name in names):
+            return None  # WHY: the other PDF filters except RunLength carry image formats (DCT, JPX, CCITT, JBIG2).
         data = obj.stream
         if self.security is not None and self.security.key and obj.number and not re.search(rb"/Type\s*/XRef", obj.dictionary):
             length = _pdf_int(obj.dictionary, b"Length", -1)
             if 0 < length <= len(data):
                 data = data[:length]
             data = self.security.decrypt(obj.number, obj.generation, data)
-        for name in names:
+        for name, parameters in zip(names, self._filter_parameters(obj.dictionary, len(names)), strict=True):
             if name in _PDF_FLATE_NAMES:
                 try:
                     data = _inflate(data, raw=False, limit=self.max_stream_bytes, label="pdf stream")
@@ -289,14 +373,31 @@ class _PdfDocument:
                     except zlib.error:
                         self.warnings.append("FlateDecode 실패")
                         return None
+                decoded, damaged = data, False
+            elif name in _PDF_LZW_NAMES:
+                early_change = _pdf_int(parameters, b"EarlyChange", 1)
+                decoded, damaged = _pdf_lzw_bytes(data, early_change=1 if early_change else 0, limit=self.max_stream_bytes)
             else:
                 decoded, damaged = _pdf_ascii_bytes(name, data, self.max_stream_bytes)
-                if damaged:
-                    self.warnings.append(f"{name.decode('ascii')} 손상")
-                if decoded is None:
-                    return None
-                data = decoded
+            if decoded and name in (*_PDF_FLATE_NAMES, *_PDF_LZW_NAMES):
+                decoded, bad_rows = _pdf_unpredicted(decoded, parameters)
+                damaged = damaged or bad_rows
+            if damaged:
+                self.warnings.append(f"{name.decode('ascii')} 손상")
+            if decoded is None or (damaged and not decoded):
+                return None
+            data = decoded
         return data
+
+    def _filter_parameters(self, dictionary: bytes, count: int) -> list[bytes]:
+        """DecodeParms (7.3.8.2 Table 5) of each filter: one dictionary, or an array beside the filter array."""
+        value = _pdf_dict_value(dictionary, b"DecodeParms")
+        obj = self.get(_pdf_ref(value))
+        value = obj.dictionary.strip() if obj is not None else value or b""
+        if not value.startswith(b"["):
+            return [value] * count
+        items = [self.resolve_dict(item) for item in re.findall(rb"<<.*?>>|\d+\s+\d+\s+R|null", value, re.DOTALL)]
+        return (items + [b""] * count)[:count]
 
     def encrypted(self) -> bool:
         return bool(re.search(rb"/Encrypt\s+(\d+\s+\d+\s+R|<<)", self.data))
