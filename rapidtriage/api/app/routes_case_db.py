@@ -45,10 +45,9 @@ from ...core.search import (
 )
 from ...core.submission import bookmark_in_report
 from .case_workspace import checked_output_path, checked_run_summary_path
+from .finished_runs import get_finished_job
 from .helpers import (
-    get_job,
     resolve_request_reviewer,
-    run_not_finished_message,
     run_output_dir_or_none,
     run_source_filter,
     served_run_output_dir,
@@ -131,41 +130,319 @@ def resolve_run_locator_targets(
     return resolved
 
 
-def build_case_db_router(
+def _resolve_run_locators(
+    store: RunJobStore,
+    database: CaseDatabase,
+    case_id: str,
+    run_id: str | None,
+    located: list[dict[str, str]],
+) -> list[dict[str, str]]:
+    """``{collection, kind?, locator}`` targets -> case-DB ``{target_type, target_id}``."""
+    if not run_id:
+        raise HTTPException(status_code=400, detail="로케이터 대상에는 run_id가 필요합니다")
+    job = get_finished_job(store, run_id)
+    outputs = job.summary.get("outputs")
+    with database.connect() as connection:
+        index = RunLocatorIndex(
+            connection,
+            case_id,
+            outputs if isinstance(outputs, dict) else {},
+            output_dir=run_output_dir_or_none(job),
+        )
+        return resolve_run_locator_targets(located, index.resolve)
+
+
+def _mark_preserving_tags(
+    database: CaseDatabase,
+    request: CaseDbReviewBatchRequest,
+    targets: list[dict[str, str]],
+) -> dict[str, object]:
+    """Console marks: omitted ``tags`` keep the row's tags; ``add_tags`` merges.
+
+    The merge happens inside the batch's write transaction, so concurrent
+    ``add_tags`` on one row keep every tag (R4); a conflict writes nothing (F14).
+    """
+    result = database.mark_reviews_batch(
+        case_id=request.case_id,
+        targets=targets,
+        status=request.status,
+        verification_status=request.verification_status,
+        tags=request.tags,
+        add_tags=request.add_tags,
+        keep_tags=True,
+        note=request.note,
+        reviewer=resolve_request_reviewer(request.reviewer),
+        assignee=request.assignee,
+        priority=request.priority,
+        due_at=request.due_at,
+        include_in_report=request.include_in_report,
+    )
+    return {
+        "command": "case-review-batch",
+        "database": str(database.path),
+        "case_id": request.case_id,
+        "run_id": request.run_id,
+        "updated_count": result["updated_count"],
+        "targets": targets,
+        "marks": result["marks"],
+    }
+
+
+def create_sample_run(store: RunJobStore, request: SampleCaseRunRequest) -> dict[str, object]:
+    """Build the sample case, analyse it and register the run."""
+    # The sample folder is output: under the output roots, never in evidence
+    # (422). With the output roots set the default is the first one's sample
+    # folder. ``overwrite`` only ever replaces an earlier sample folder.
+    output_roots = configured_root_entries(ANALYSIS_OUTPUT_ROOTS_ENV)
+    if request.output_dir:
+        output_dir = Path(checked_output_path(request.output_dir, label="샘플 출력 폴더"))
+    elif output_roots:
+        output_dir = Path(checked_output_path(os.path.join(output_roots[0], DEFAULT_SAMPLE_DIR), label="샘플 출력 폴더"))
+    else:
+        output_dir = Path.home() / ".rapidtriage" / "sample-case"
+    try:
+        sample_payload = run_sample_workflow(
+            output_dir,
+            mode=request.mode,
+            overwrite=request.overwrite,
+            read_only=request.read_only,
+        )
+        job = store.import_completed_run(Path(str(sample_payload["run"]["output_dir"])), owner=server_actor())
+        return {
+            "command": "sample-case.run",
+            "sample": sample_payload,
+            "run": job.to_dict(include_summary=True),
+        }
+    except (SampleCaseError, RunModeError, OSError, json.JSONDecodeError, ValueError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+def _mark_counts(database_path: Path, case_id: str) -> tuple[dict[str, int], int, int]:
+    """``(marks by status, marks in the report, cleared marks)``; all zero when the DB cannot be read."""
+    by_status: dict[str, int] = {}
+    in_report = 0
+    cleared = 0
+    try:
+        connection = sqlite3.connect(f"{database_path.as_uri()}?mode=ro", uri=True)
+        try:
+            # Cleared marks (back to defaults) stay in the DB for the audit
+            # trail but are not review items: counted apart, never in by_status.
+            for status, include, active, count in connection.execute(
+                f"SELECT status, include_in_report, {ACTIVE_MARK_SQL} AS active, COUNT(*) FROM review_mark "
+                "WHERE case_id = ? GROUP BY status, include_in_report, active",
+                (case_id,),
+            ):
+                if not active:
+                    cleared += int(count)
+                    continue
+                by_status[str(status)] = by_status.get(str(status), 0) + int(count)
+                if include:
+                    in_report += int(count)
+        finally:
+            connection.close()
+    except sqlite3.Error:
+        return {}, 0, 0
+    return by_status, in_report, cleared
+
+
+def _bookmark_counts(case_json: Path) -> tuple[int, int]:
+    """``(bookmarks, bookmarks in the report)`` of the case JSON; zero when it is missing or unreadable."""
+    if not case_json.is_file():
+        return 0, 0
+    try:
+        payload = json.loads(case_json.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return 0, 0
+    items = payload.get("bookmarks") if isinstance(payload, dict) else None
+    if not isinstance(items, list):
+        return 0, 0
+    return len(items), sum(1 for item in items if isinstance(item, dict) and bookmark_in_report(item))
+
+
+def review_counts(store: RunJobStore, run_id: str) -> dict[str, object]:
+    """Review tallies of the run's case DB and case JSON."""
+    job = get_finished_job(store, run_id)
+    output_dir = served_run_output_dir(job)
+    database_path, case_id = canonical_run_case(job.summary, run_id)
+    db_exists = database_path.is_file()
+    by_status, db_include, cleared = _mark_counts(database_path, case_id) if db_exists else ({}, 0, 0)
+    bookmarks, bookmarks_in_report = _bookmark_counts(output_dir / "rapidtriage-case.json")
+    return {
+        "command": "case-db.review-counts",
+        "run_id": run_id,
+        "database": str(database_path),
+        "case_id": case_id,
+        "exists": db_exists,
+        "by_status": by_status,
+        "cleared": cleared,
+        "include_in_report": db_include,
+        "case_json": {"bookmarks": bookmarks, "include_in_report": bookmarks_in_report},
+        "report_candidates": db_include + bookmarks_in_report,
+    }
+
+
+def ensure_case_database(
     store: RunJobStore,
     open_request_case_database: Callable[[str | Path], CaseDatabase],
-    resolve_request_catalog_path: Callable[[str | Path], Path],
-) -> APIRouter:
-    router = APIRouter()
+    run_id: str,
+    request: RunCaseDbEnsureRequest,
+) -> dict[str, object]:
+    """Import the run into its case DB unless its evidence is already there."""
+    job = get_finished_job(store, run_id)
+    output_dir = served_run_output_dir(job)
+    default_database, default_case_id = canonical_run_case(job.summary, run_id)
+    database_path = Path(request.database).expanduser().resolve() if request.database else default_database
+    case_id = request.case_id or (default_case_id if not request.database else f"run-{run_id}")
+    case_name = request.name or f"rapidtriage run {run_id}"
+    try:
+        database = open_request_case_database(database_path)
+        storage = database.case_storage_summary(case_id)
+        already_imported = bool(storage["exists"]) and int(storage["summary"].get("evidence_source_count") or 0) > 0
+        import_result = None
+        if not already_imported:
+            import_result = database.import_run_output(
+                output_dir, case_id=case_id, case_name=case_name, api_run_id=run_id,
+                source_allowed=run_source_filter(job.summary),
+                actor=resolve_request_reviewer(None) or "local-user",
+            )
+            storage = database.case_storage_summary(case_id)
+        return {
+            "command": "case-db.ensure-run",
+            "run_id": run_id,
+            "run_output": str(output_dir),
+            "database": str(database_path),
+            "case_id": case_id,
+            "case_name": case_name,
+            "imported": not already_imported,
+            "import_result": import_result,
+            "storage": storage,
+        }
+    except (CaseDatabaseError, SearchError, OSError, json.JSONDecodeError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+def search_case_database(
+    open_request_case_database: Callable[[str | Path], CaseDatabase], request: CaseDbSearchRequest
+) -> dict[str, object]:
+    """Keyword search of a case DB, optionally saved under ``save_as``."""
+    try:
+        keywords = resolve_keyword_packs(request.keywords, pack_names=request.keyword_packs)
+        database = open_request_case_database(request.database)
+        payload = database.search_case(
+            case_id=request.case_id,
+            keywords=keywords,
+            limit=request.limit,
+            cursor=request.cursor or "",
+            sources=request.sources,
+            metadata_filters=request.metadata_filters,
+            review_status=request.review_status,
+            verification_status=request.verification_status,
+        )
+        if request.save_as:
+            payload["saved_search"] = database.save_search(
+                case_id=request.case_id,
+                name=request.save_as,
+                keywords=keywords,
+                limit=request.limit,
+                sources=request.sources,
+                metadata_filters=request.metadata_filters,
+                review_status=request.review_status,
+                verification_status=request.verification_status,
+                created_by=resolve_request_reviewer(None) or "web-ui",
+            )
+        return payload
+    except (CaseDatabaseError, KeywordPackError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+def review_map(store: RunJobStore, run_id: str, *, limit: int, report: bool) -> dict[str, object]:
+    """The review marks of the run's case DB with their run-output locators."""
+    job = get_finished_job(store, run_id)
+    database_path, case_id = canonical_run_case(job.summary, run_id)
+    payload: dict[str, object] = {
+        "command": "case-db.review-map",
+        "run_id": run_id,
+        "database": str(database_path),
+        "case_id": case_id,
+        "exists": database_path.is_file(),
+        "marks": [],
+        "truncated": False,
+        "hidden": [],
+        "hidden_truncated": False,
+    }
+    if not database_path.is_file():
+        return payload
+    outputs = job.summary.get("outputs")
+    try:
+        connection = sqlite3.connect(f"{database_path.as_uri()}?mode=ro", uri=True)
+        connection.row_factory = sqlite3.Row
+        try:
+            located_outputs = outputs if isinstance(outputs, dict) else {}
+            output_dir = run_output_dir_or_none(job)
+            marks, truncated = review_map_entries(
+                connection, case_id, located_outputs, limit=limit, output_dir=output_dir, report=report
+            )
+            hidden, hidden_truncated = hidden_mark_versions(
+                connection, case_id, located_outputs, limit=limit, output_dir=output_dir
+            )
+        finally:
+            connection.close()
+    except sqlite3.Error as exc:
+        payload["error"] = str(exc)
+        return payload
+    payload["marks"] = marks
+    payload["truncated"] = truncated
+    payload["hidden"] = hidden
+    payload["hidden_truncated"] = hidden_truncated
+    return payload
+
+
+def mark_review_batch(
+    store: RunJobStore,
+    open_request_case_database: Callable[[str | Path], CaseDatabase],
+    request: CaseDbReviewBatchRequest,
+) -> dict[str, object]:
+    """Apply one review-batch request: tags by id, console marks, or a plain batch."""
+    try:
+        database = open_request_case_database(request.database)
+        targets, located = split_batch_targets(request.targets)
+        if located:
+            targets.extend(_resolve_run_locators(store, database, request.case_id, request.run_id, located))
+        if request.tag_ids or request.remove_tag_ids or request.propagate_by_hash:
+            return apply_review_tag_batch(database, request, targets)
+        if request.run_id or request.add_tags:
+            return _mark_preserving_tags(database, request, targets)
+        return database.mark_reviews_batch(
+            case_id=request.case_id,
+            targets=targets,
+            status=request.status,
+            verification_status=request.verification_status,
+            tags=request.tags,
+            note=request.note,
+            reviewer=resolve_request_reviewer(request.reviewer),
+            assignee=request.assignee,
+            priority=request.priority,
+            due_at=request.due_at,
+            include_in_report=request.include_in_report,
+        )
+    except ReviewConflictError as exc:
+        raise review_conflict_http_error(exc) from exc
+    except ReviewUndoVersionError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except CaseDatabaseError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+def register_sample_case_routes(router: APIRouter, store: RunJobStore) -> None:
+    """The sample case run."""
 
     @router.post("/api/sample-case/run", status_code=201)
     def run_sample_case(request: SampleCaseRunRequest) -> dict[str, object]:
-        # The sample folder is output: under the output roots, never in evidence
-        # (422). With the output roots set the default is the first one's sample
-        # folder. ``overwrite`` only ever replaces an earlier sample folder.
-        output_roots = configured_root_entries(ANALYSIS_OUTPUT_ROOTS_ENV)
-        if request.output_dir:
-            output_dir = Path(checked_output_path(request.output_dir, label="샘플 출력 폴더"))
-        elif output_roots:
-            output_dir = Path(checked_output_path(os.path.join(output_roots[0], DEFAULT_SAMPLE_DIR), label="샘플 출력 폴더"))
-        else:
-            output_dir = Path.home() / ".rapidtriage" / "sample-case"
-        try:
-            sample_payload = run_sample_workflow(
-                output_dir,
-                mode=request.mode,
-                overwrite=request.overwrite,
-                read_only=request.read_only,
-            )
-            job = store.import_completed_run(Path(str(sample_payload["run"]["output_dir"])), owner=server_actor())
-            return {
-                "command": "sample-case.run",
-                "sample": sample_payload,
-                "run": job.to_dict(include_summary=True),
-            }
-        except (SampleCaseError, RunModeError, OSError, json.JSONDecodeError, ValueError) as exc:
-            raise HTTPException(status_code=400, detail=str(exc))
+        return create_sample_run(store, request)
 
+
+def register_database_routes(router: APIRouter, store: RunJobStore, open_request_case_database: Callable[[str | Path], CaseDatabase]) -> None:
+    """Review counts, import and search of a case DB."""
 
     @router.get("/api/runs/{run_id}/review-counts")
     def run_review_counts(run_id: str) -> dict[str, object]:
@@ -175,64 +452,7 @@ def build_case_db_router(
         persisted run case, or ``run-<run_id>`` from ``/case-db/ensure``) and
         the case-review JSON without creating either.
         """
-        job = get_job(store, run_id)
-        if job.summary is None:
-            raise HTTPException(status_code=409, detail=run_not_finished_message(job))
-        output_dir = served_run_output_dir(job)
-        database_path, case_id = canonical_run_case(job.summary, run_id)
-        by_status: dict[str, int] = {}
-        db_include = 0
-        cleared = 0
-        db_exists = database_path.is_file()
-        if db_exists:
-            try:
-                connection = sqlite3.connect(f"{database_path.as_uri()}?mode=ro", uri=True)
-                try:
-                    # Cleared marks (back to defaults) stay in the DB for the audit
-                    # trail but are not review items: counted apart, never in by_status.
-                    for status, include, active, count in connection.execute(
-                        f"SELECT status, include_in_report, {ACTIVE_MARK_SQL} AS active, COUNT(*) FROM review_mark "
-                        "WHERE case_id = ? GROUP BY status, include_in_report, active",
-                        (case_id,),
-                    ):
-                        if not active:
-                            cleared += int(count)
-                            continue
-                        by_status[str(status)] = by_status.get(str(status), 0) + int(count)
-                        if include:
-                            db_include += int(count)
-                finally:
-                    connection.close()
-            except sqlite3.Error:
-                by_status = {}
-                db_include = 0
-                cleared = 0
-        bookmarks = 0
-        bookmarks_in_report = 0
-        case_json = output_dir / "rapidtriage-case.json"
-        if case_json.is_file():
-            try:
-                payload = json.loads(case_json.read_text(encoding="utf-8"))
-                items = payload.get("bookmarks") if isinstance(payload, dict) else None
-                if isinstance(items, list):
-                    bookmarks = len(items)
-                    bookmarks_in_report = sum(
-                        1 for item in items if isinstance(item, dict) and bookmark_in_report(item)
-                    )
-            except (OSError, json.JSONDecodeError):
-                pass
-        return {
-            "command": "case-db.review-counts",
-            "run_id": run_id,
-            "database": str(database_path),
-            "case_id": case_id,
-            "exists": db_exists,
-            "by_status": by_status,
-            "cleared": cleared,
-            "include_in_report": db_include,
-            "case_json": {"bookmarks": bookmarks, "include_in_report": bookmarks_in_report},
-            "report_candidates": db_include + bookmarks_in_report,
-        }
+        return review_counts(store, run_id)
 
 
     @router.post("/api/case-db/import-run")
@@ -250,72 +470,16 @@ def build_case_db_router(
 
     @router.post("/api/runs/{run_id}/case-db/ensure")
     def ensure_run_case_db(run_id: str, request: RunCaseDbEnsureRequest) -> dict[str, object]:
-        job = get_job(store, run_id)
-        if job.summary is None:
-            raise HTTPException(status_code=409, detail=run_not_finished_message(job))
-        output_dir = served_run_output_dir(job)
-        default_database, default_case_id = canonical_run_case(job.summary, run_id)
-        database_path = Path(request.database).expanduser().resolve() if request.database else default_database
-        case_id = request.case_id or (default_case_id if not request.database else f"run-{run_id}")
-        case_name = request.name or f"rapidtriage run {run_id}"
-        try:
-            database = open_request_case_database(database_path)
-            storage = database.case_storage_summary(case_id)
-            already_imported = bool(storage["exists"]) and int(storage["summary"].get("evidence_source_count") or 0) > 0
-            import_result = None
-            if not already_imported:
-                import_result = database.import_run_output(
-                    output_dir, case_id=case_id, case_name=case_name, api_run_id=run_id,
-                    source_allowed=run_source_filter(job.summary),
-                    actor=resolve_request_reviewer(None) or "local-user",
-                )
-                storage = database.case_storage_summary(case_id)
-            return {
-                "command": "case-db.ensure-run",
-                "run_id": run_id,
-                "run_output": str(output_dir),
-                "database": str(database_path),
-                "case_id": case_id,
-                "case_name": case_name,
-                "imported": not already_imported,
-                "import_result": import_result,
-                "storage": storage,
-            }
-        except (CaseDatabaseError, SearchError, OSError, json.JSONDecodeError) as exc:
-            raise HTTPException(status_code=400, detail=str(exc))
+        return ensure_case_database(store, open_request_case_database, run_id, request)
 
 
     @router.post("/api/case-db/search")
     def search_case_db(request: CaseDbSearchRequest) -> dict[str, object]:
-        try:
-            keywords = resolve_keyword_packs(request.keywords, pack_names=request.keyword_packs)
-            database = open_request_case_database(request.database)
-            payload = database.search_case(
-                case_id=request.case_id,
-                keywords=keywords,
-                limit=request.limit,
-                cursor=request.cursor or "",
-                sources=request.sources,
-                metadata_filters=request.metadata_filters,
-                review_status=request.review_status,
-                verification_status=request.verification_status,
-            )
-            if request.save_as:
-                payload["saved_search"] = database.save_search(
-                    case_id=request.case_id,
-                    name=request.save_as,
-                    keywords=keywords,
-                    limit=request.limit,
-                    sources=request.sources,
-                    metadata_filters=request.metadata_filters,
-                    review_status=request.review_status,
-                    verification_status=request.verification_status,
-                    created_by=resolve_request_reviewer(None) or "web-ui",
-                )
-            return payload
-        except (CaseDatabaseError, KeywordPackError) as exc:
-            raise HTTPException(status_code=400, detail=str(exc))
+        return search_case_database(open_request_case_database, request)
 
+
+def register_review_routes(router: APIRouter, store: RunJobStore, open_request_case_database: Callable[[str | Path], CaseDatabase]) -> None:
+    """Review marks of a case DB and their export."""
 
     @router.post("/api/case-db/review")
     def mark_case_db_review(request: CaseDbReviewRequest) -> dict[str, object]:
@@ -343,29 +507,6 @@ def build_case_db_router(
             raise HTTPException(status_code=400, detail=str(exc))
 
 
-    def _resolve_run_locators(
-        database: CaseDatabase,
-        case_id: str,
-        run_id: str | None,
-        located: list[dict[str, str]],
-    ) -> list[dict[str, str]]:
-        """``{collection, kind?, locator}`` targets -> case-DB ``{target_type, target_id}``."""
-        if not run_id:
-            raise HTTPException(status_code=400, detail="로케이터 대상에는 run_id가 필요합니다")
-        job = get_job(store, run_id)
-        if job.summary is None:
-            raise HTTPException(status_code=409, detail=run_not_finished_message(job))
-        outputs = job.summary.get("outputs")
-        with database.connect() as connection:
-            index = RunLocatorIndex(
-                connection,
-                case_id,
-                outputs if isinstance(outputs, dict) else {},
-                output_dir=run_output_dir_or_none(job),
-            )
-            return resolve_run_locator_targets(located, index.resolve)
-
-
     @router.get("/api/runs/{run_id}/review-map")
     def run_review_map(run_id: str, limit: int = Query(5000, ge=1, le=50000), report: bool = False) -> dict[str, object]:
         """Every review mark of the run's canonical case with its run-output locator.
@@ -376,82 +517,7 @@ def build_case_db_router(
         marks the board leaves out (cleared or assignment-only), so a write to
         such a row still expects the version it saw (audit 2026-11-29 #6/#8).
         """
-        job = get_job(store, run_id)
-        if job.summary is None:
-            raise HTTPException(status_code=409, detail=run_not_finished_message(job))
-        database_path, case_id = canonical_run_case(job.summary, run_id)
-        payload: dict[str, object] = {
-            "command": "case-db.review-map",
-            "run_id": run_id,
-            "database": str(database_path),
-            "case_id": case_id,
-            "exists": database_path.is_file(),
-            "marks": [],
-            "truncated": False,
-            "hidden": [],
-            "hidden_truncated": False,
-        }
-        if not database_path.is_file():
-            return payload
-        outputs = job.summary.get("outputs")
-        try:
-            connection = sqlite3.connect(f"{database_path.as_uri()}?mode=ro", uri=True)
-            connection.row_factory = sqlite3.Row
-            try:
-                located_outputs = outputs if isinstance(outputs, dict) else {}
-                output_dir = run_output_dir_or_none(job)
-                marks, truncated = review_map_entries(
-                    connection, case_id, located_outputs, limit=limit, output_dir=output_dir, report=report
-                )
-                hidden, hidden_truncated = hidden_mark_versions(
-                    connection, case_id, located_outputs, limit=limit, output_dir=output_dir
-                )
-            finally:
-                connection.close()
-        except sqlite3.Error as exc:
-            payload["error"] = str(exc)
-            return payload
-        payload["marks"] = marks
-        payload["truncated"] = truncated
-        payload["hidden"] = hidden
-        payload["hidden_truncated"] = hidden_truncated
-        return payload
-
-
-    def _mark_preserving_tags(
-        database: CaseDatabase,
-        request: CaseDbReviewBatchRequest,
-        targets: list[dict[str, str]],
-    ) -> dict[str, object]:
-        """Console marks: omitted ``tags`` keep the row's tags; ``add_tags`` merges.
-
-        The merge happens inside the batch's write transaction, so concurrent
-        ``add_tags`` on one row keep every tag (R4); a conflict writes nothing (F14).
-        """
-        result = database.mark_reviews_batch(
-            case_id=request.case_id,
-            targets=targets,
-            status=request.status,
-            verification_status=request.verification_status,
-            tags=request.tags,
-            add_tags=request.add_tags,
-            keep_tags=True,
-            note=request.note,
-            reviewer=resolve_request_reviewer(request.reviewer),
-            assignee=request.assignee,
-            priority=request.priority,
-            due_at=request.due_at,
-            include_in_report=request.include_in_report,
-        )
-        return {
-            "command": "case-review-batch",
-            "database": str(database.path),
-            "case_id": request.case_id,
-            "run_id": request.run_id,
-            "updated_count": result["updated_count"],
-            "targets": targets,
-            "marks": result["marks"],
-        }
+        return review_map(store, run_id, limit=limit, report=report)
 
 
     @router.post("/api/case-db/review-batch")
@@ -462,34 +528,7 @@ def build_case_db_router(
         with every conflict and nothing is written (F14). A Z write's ``undo_of_version`` must be
         the mark's current version, else 422 and nothing is written. Each answered mark carries
         its new ``version`` and the ``previous_version`` it replaced."""
-        try:
-            database = open_request_case_database(request.database)
-            targets, located = split_batch_targets(request.targets)
-            if located:
-                targets.extend(_resolve_run_locators(database, request.case_id, request.run_id, located))
-            if request.tag_ids or request.remove_tag_ids or request.propagate_by_hash:
-                return apply_review_tag_batch(database, request, targets)
-            if request.run_id or request.add_tags:
-                return _mark_preserving_tags(database, request, targets)
-            return database.mark_reviews_batch(
-                case_id=request.case_id,
-                targets=targets,
-                status=request.status,
-                verification_status=request.verification_status,
-                tags=request.tags,
-                note=request.note,
-                reviewer=resolve_request_reviewer(request.reviewer),
-                assignee=request.assignee,
-                priority=request.priority,
-                due_at=request.due_at,
-                include_in_report=request.include_in_report,
-            )
-        except ReviewConflictError as exc:
-            raise review_conflict_http_error(exc) from exc
-        except ReviewUndoVersionError as exc:
-            raise HTTPException(status_code=422, detail=str(exc)) from exc
-        except CaseDatabaseError as exc:
-            raise HTTPException(status_code=400, detail=str(exc))
+        return mark_review_batch(store, open_request_case_database, request)
 
 
     @router.post("/api/case-db/report-export")
@@ -505,6 +544,9 @@ def build_case_db_router(
         except CaseDatabaseError as exc:
             raise HTTPException(status_code=400, detail=str(exc))
 
+
+def register_saved_search_routes(router: APIRouter, open_request_case_database: Callable[[str | Path], CaseDatabase]) -> None:
+    """Saved searches of a case DB."""
 
     @router.post("/api/case-db/saved-searches")
     def save_case_db_search(request: CaseDbSavedSearchRequest) -> dict[str, object]:
@@ -539,6 +581,9 @@ def build_case_db_router(
             raise HTTPException(status_code=400, detail=str(exc))
 
 
+def register_catalog_routes(router: APIRouter, resolve_request_catalog_path: Callable[[str | Path], Path]) -> None:
+    """The case catalog."""
+
     @router.get("/api/case-catalog")
     def list_case_catalog(catalog: str | None = Query(None)) -> dict[str, object]:
         try:
@@ -567,4 +612,16 @@ def build_case_db_router(
         except CaseCatalogError as exc:
             raise HTTPException(status_code=400, detail=str(exc))
 
+
+def build_case_db_router(
+    store: RunJobStore,
+    open_request_case_database: Callable[[str | Path], CaseDatabase],
+    resolve_request_catalog_path: Callable[[str | Path], Path],
+) -> APIRouter:
+    router = APIRouter()
+    register_sample_case_routes(router, store)
+    register_database_routes(router, store, open_request_case_database)
+    register_review_routes(router, store, open_request_case_database)
+    register_saved_search_routes(router, open_request_case_database)
+    register_catalog_routes(router, resolve_request_catalog_path)
     return router
