@@ -340,6 +340,23 @@ class WebDataTests(unittest.TestCase):
             ],
         )
 
+    def test_sorting_code_and_dependent_locality_tokens(self) -> None:
+        """field_types.h: ADDRESS_HOME_SORTING_CODE = 79, ADDRESS_HOME_DEPENDENT_LOCALITY = 81; 80 and 82 are the
+        retired billing twins and never name a home address field."""
+        (row,) = self.rows(
+            """
+            CREATE TABLE addresses (guid VARCHAR PRIMARY KEY, use_count INTEGER, use_date INTEGER, date_modified INTEGER);
+            CREATE TABLE address_type_tokens (guid VARCHAR, type INTEGER, value VARCHAR);
+            INSERT INTO addresses VALUES ('g-1', 0, 0, 0);
+            INSERT INTO address_type_tokens VALUES ('g-1', 79, 'CEDEX 09'), ('g-1', 81, '역삼동'), ('g-1', 82, 'x');
+            """,
+            chromium_autofill.chromium_web_data_reader,
+        )
+        self.assertEqual(
+            [(t["type"], t["field_name"]) for t in row["address_fields"]],
+            [(79, "ADDRESS_HOME_SORTING_CODE"), (81, "ADDRESS_HOME_DEPENDENT_LOCALITY"), (82, "TYPE_82")],
+        )
+
     def test_edge_flagged_value_never_reaches_the_row(self) -> None:
         """``is_masked`` marks a value Edge itself hides; the row may say it exists, not what it is."""
         (row,) = self.rows(
