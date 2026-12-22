@@ -212,12 +212,7 @@ def run_artifact_collection(
         "kind": collector_kind,
         "generated_at": dt.datetime.now(dt.timezone.utc).isoformat(),
         "root": str(input_root.root_path),
-        "provider": {
-            "name": str(collector.name),
-            "description": str(collector.description),
-            "target_platform": str(collector.target_platform),
-            "supported": bool(collector.supported()),
-        },
+        "provider": _provider_header(collector),
         "summary": {
             "artifact_count": len(artifacts),
             "artifact_type_counts": dict(artifact_type_counts),
@@ -629,6 +624,85 @@ def _row_dumper(native: object) -> Callable[[object], str]:
     return dump
 
 
+class _StreamTally:
+    """What pass 1 knows about the rows written so far: counts, disclosures and profile templates."""
+
+    def __init__(self, *, kind: str, collector_kind: str, native: object, rule_set: RuleSet | None) -> None:
+        self.kind = kind
+        self.builder = StreamingProfileBuilder(native=native)
+        self.annotator = StreamingArtifactAnnotator(rule_set) if rule_set is not None else None
+        self.type_counts: Counter[str] = Counter()
+        self.skip_reasons: Counter[str] = Counter()
+        self.channels = ChannelCounter() if collector_kind == EVENTLOG_KIND else None
+        self.contract_errors: list[dict[str, object]] = []
+        self.valid_count = 0
+        self.invalid_count = 0
+        self.record_count = 0
+        self.media_refs: dict[str, str] = {}
+
+    def observe(
+        self, item: object, adapted: object, error: dict[str, object] | None, parser_errors: list[dict[str, object]]
+    ) -> bool:
+        """Account for one row (annotating it); whether it says its source was read incompletely."""
+        unreadable = False
+        if error is None:
+            self.valid_count += 1
+        else:
+            self.invalid_count += 1
+            if len(self.contract_errors) < 100:
+                self.contract_errors.append(error)
+        if isinstance(adapted, dict):
+            if isinstance(item, ScannedImageRecord) and (row_id := image_row_id(adapted)):
+                ref = register_build(item)
+                if ref is not None:
+                    self.media_refs[row_id] = ref
+            if self.annotator is not None:
+                self.annotator.annotate(adapted)
+            artifact_type = adapted.get("artifact_type")
+            if artifact_type:
+                self.type_counts[str(artifact_type)] += 1
+            observe_skipped_row(adapted, self.skip_reasons)
+            unreadable = observe_parser_error_row(adapted, parser_errors, kind=self.kind)
+            self.builder.observe(adapted)
+        if self.channels is not None:
+            self.channels.observe(adapted if isinstance(adapted, dict) else {})
+        return unreadable
+
+
+def _write_hoisted_rows(
+    raw_path: Path,
+    final_tmp: Path,
+    builder: StreamingProfileBuilder,
+    dump_row: Callable[[object], str],
+    *,
+    preview_limit: int,
+) -> list[object]:
+    """Passes 2 and 3: hoist the raw rows into ``final_tmp`` and return the first ``preview_limit``."""
+    preview: list[object] = []
+    builder.finish_types()
+    # Pass 2 is read-only (contexts/codes); pass 3 re-applies the type level
+    # and writes the final rows -- cheaper than writing an intermediate file.
+    with raw_path.open("r", encoding="utf-8", buffering=_STREAM_BUFFER_BYTES) as raw:
+        for line in raw:
+            row = json.loads(line)
+            if isinstance(row, dict):
+                builder.strip_type(row)
+                builder.observe_context(row)
+    builder.finish_contexts()
+    with raw_path.open("r", encoding="utf-8", buffering=_STREAM_BUFFER_BYTES) as raw, final_tmp.open(
+        "w", encoding="utf-8", newline="\n", buffering=_STREAM_BUFFER_BYTES
+    ) as final:
+        for line in raw:
+            row = json.loads(line)
+            if isinstance(row, dict):
+                builder.strip_type(row)
+                row = builder.strip_context(row)
+            if len(preview) < max(0, preview_limit):
+                preview.append(row)
+            final.write(dump_row(row) + "\n")
+    return preview
+
+
 def stream_artifact_collection(
     collector: object,
     input_root: InputRoot,
@@ -678,20 +752,15 @@ def stream_artifact_collection(
     final_tmp = records_path.with_name(records_path.name + ".tmp")
     module = _native_row_kernels(collector, collector_kind)
     native = _CollectionRowKernels(module) if module is not None else None
-    builder = StreamingProfileBuilder(native=native)
     dump_row = _row_dumper(native)
-    annotator = StreamingArtifactAnnotator(rule_set) if rule_set is not None else None
-    type_counts: Counter[str] = Counter()
-    skip_reasons: Counter[str] = Counter()
-    channels = ChannelCounter() if collector_kind == EVENTLOG_KIND else None
-    contract_errors: list[dict[str, object]] = []
-    valid_count = 0
-    invalid_count = 0
-    record_count = 0
+
+    def new_tally() -> _StreamTally:
+        return _StreamTally(kind=kind, collector_kind=collector_kind, native=native, rule_set=rule_set)
+
+    tally = new_tally()
     parser_errors: list[dict[str, str]] = []
     collection_status = "completed"
     id_allocator = ArtifactIdAllocator()
-    media_refs: dict[str, str] = {}
     indexed = collection_index.index_for(input_root.root_path) is not None
     cancelled = False
     next_check = time.monotonic() + CANCEL_CHECK_SECONDS
@@ -727,36 +796,16 @@ def stream_artifact_collection(
                     include_fields=False,
                     id_allocator=id_allocator,
                 )
-                if error is None:
-                    valid_count += 1
-                else:
-                    invalid_count += 1
-                    if len(contract_errors) < 100:
-                        contract_errors.append(error)
-                if isinstance(adapted, dict):
-                    if isinstance(item, ScannedImageRecord) and (row_id := image_row_id(adapted)):
-                        ref = register_build(item)
-                        if ref is not None:
-                            media_refs[row_id] = ref
-                    if annotator is not None:
-                        annotator.annotate(adapted)
-                    artifact_type = adapted.get("artifact_type")
-                    if artifact_type:
-                        type_counts[str(artifact_type)] += 1
-                    observe_skipped_row(adapted, skip_reasons)
-                    if observe_parser_error_row(adapted, parser_errors, kind=kind):
-                        collection_status = UNREADABLE_PARTIAL_STATUS
-                    builder.observe(adapted)
-                if channels is not None:
-                    channels.observe(adapted if isinstance(adapted, dict) else {})
+                if tally.observe(item, adapted, error, parser_errors):
+                    collection_status = UNREADABLE_PARTIAL_STATUS
                 raw.write(dump_row(adapted) + "\n")
-                record_count += 1
+                tally.record_count += 1
                 if (check_cancel is not None or on_rows is not None) and (
-                    record_count % CANCEL_CHECK_ROWS == 0 or time.monotonic() >= next_check
+                    tally.record_count % CANCEL_CHECK_ROWS == 0 or time.monotonic() >= next_check
                 ):
                     next_check = time.monotonic() + CANCEL_CHECK_SECONDS
                     if on_rows is not None:
-                        on_rows(record_count)
+                        on_rows(tally.record_count)
                     if check_cancel is not None and check_cancel():
                         cancelled = True
                         break
@@ -772,21 +821,14 @@ def stream_artifact_collection(
         cancelled = False
         if pump is not None:
             pump.request_stop()  # e.g. the writer failed: the provider must not keep running
-        unreadable_partial = isinstance(exc, OSError) and record_count > 0
+        unreadable_partial = isinstance(exc, OSError) and tally.record_count > 0
         collection_status = UNREADABLE_PARTIAL_STATUS if unreadable_partial else "failed-isolated"
         parser_errors.append(
             collector_error_entry(exc, kind=kind, collector_name=str(getattr(collector, "name", kind)))
         )
         if not unreadable_partial:
             # Same as the in-memory path: an isolated failure keeps no rows.
-            record_count = valid_count = invalid_count = 0
-            contract_errors = []
-            media_refs.clear()
-            type_counts = Counter()
-            skip_reasons = Counter()
-            channels = ChannelCounter() if collector_kind == EVENTLOG_KIND else None
-            builder = StreamingProfileBuilder(native=native)
-            annotator = StreamingArtifactAnnotator(rule_set) if rule_set is not None else None
+            tally = new_tally()
             raw_path.write_text("", encoding="utf-8")
     except BaseException:
         # Not an isolated provider failure (e.g. interpreter shutdown): stop
@@ -795,35 +837,14 @@ def stream_artifact_collection(
             pump.request_stop()
         _remove_temp_files(raw_path, final_tmp)
         raise
-    preview: list[object] = []
     try:
-        builder.finish_types()
-        # Pass 2 is read-only (contexts/codes); pass 3 re-applies the type level
-        # and writes the final rows -- cheaper than writing an intermediate file.
-        with raw_path.open("r", encoding="utf-8", buffering=_STREAM_BUFFER_BYTES) as raw:
-            for line in raw:
-                row = json.loads(line)
-                if isinstance(row, dict):
-                    builder.strip_type(row)
-                    builder.observe_context(row)
-        builder.finish_contexts()
-        with raw_path.open("r", encoding="utf-8", buffering=_STREAM_BUFFER_BYTES) as raw, final_tmp.open(
-            "w", encoding="utf-8", newline="\n", buffering=_STREAM_BUFFER_BYTES
-        ) as final:
-            for line in raw:
-                row = json.loads(line)
-                if isinstance(row, dict):
-                    builder.strip_type(row)
-                    row = builder.strip_context(row)
-                if len(preview) < max(0, preview_limit):
-                    preview.append(row)
-                final.write(dump_row(row) + "\n")
+        preview = _write_hoisted_rows(raw_path, final_tmp, tally.builder, dump_row, preview_limit=preview_limit)
         raw_path.unlink()
         final_tmp.replace(records_path)
     except BaseException:
         _remove_temp_files(raw_path, final_tmp)
         raise
-    if collector_kind in ROW_KERNEL_KINDS and record_count:
+    if collector_kind in ROW_KERNEL_KINDS and tally.record_count:
         if native is not None:
             native.record_execution()
         else:
@@ -845,44 +866,44 @@ def stream_artifact_collection(
         "root": str(input_root.root_path),
         "provider": provider,
         "summary": {
-            "artifact_count": record_count,
-            "artifact_type_counts": dict(type_counts),
+            "artifact_count": tally.record_count,
+            "artifact_type_counts": dict(tally.type_counts),
             "parser_error_count": count_parser_errors(parser_errors),
             **parser_error_reason_summary(parser_errors),
             "collection_status": (
                 CANCELLED_PARTIAL_STATUS
                 if cancelled
                 else "skipped"
-                if collection_status == "completed" and record_count and sum(skip_reasons.values()) == record_count
+                if collection_status == "completed" and tally.record_count and sum(tally.skip_reasons.values()) == tally.record_count
                 else collection_status
             ),
-            **({"rows_before_cancel": record_count} if cancelled else {}),
+            **({"rows_before_cancel": tally.record_count} if cancelled else {}),
             **provider_stop,
             **({"row_kernel_fallback_reason": native.fallback_reason} if native and native.fallback_reason else {}),
             **collector_disclosure(collector),
-            **skipped_row_summary(skip_reasons),
-            "artifact_record_contract_valid_count": valid_count,
-            "artifact_record_contract_invalid_count": invalid_count,
-            **(channels.summary() if channels is not None else {}),
+            **skipped_row_summary(tally.skip_reasons),
+            "artifact_record_contract_valid_count": tally.valid_count,
+            "artifact_record_contract_invalid_count": tally.invalid_count,
+            **(tally.channels.summary() if tally.channels is not None else {}),
         },
         "parser_errors": parser_errors,
         "artifacts": preview,
     }
     if collector_kind == "media-image" and current_scope() is not None:
-        payload["media_scan_builds"] = media_refs
+        payload["media_scan_builds"] = tally.media_refs
     if options:
         payload["collector_options"] = {key: options[key] for key in sorted(options)}
     payload["artifact_record_contract"] = artifact_record_contract_summary(
-        record_count=record_count,
-        valid_count=valid_count,
-        invalid_count=invalid_count,
-        errors=contract_errors,
+        record_count=tally.record_count,
+        valid_count=tally.valid_count,
+        invalid_count=tally.invalid_count,
+        errors=tally.contract_errors,
     )
-    if annotator is not None:
-        annotator.apply(payload)
-    payload[PROFILES_PAYLOAD_KEY] = builder.profiles
+    if tally.annotator is not None:
+        tally.annotator.apply(payload)
+    payload[PROFILES_PAYLOAD_KEY] = tally.builder.profiles
     payload["artifacts_preview"] = True
-    payload["record_count"] = record_count
+    payload["record_count"] = tally.record_count
     payload["records_path"] = str(records_path.resolve())
     payload["records_file"] = records_path.name
     payload["records_format"] = "jsonl"
