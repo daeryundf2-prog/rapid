@@ -148,6 +148,7 @@ fn parse_vk(blob: &[u8], cell_size: usize) -> Option<FreeValueCell> {
 
 /// `iter_merged_free_cells`: old nk/vk cells inside the free cell `data[start..end]`, its first
 /// cell excepted. Joining free neighbours rewrites only the first size field; the other headers stay.
+/// The search goes on right after a record: its size can cover neighbours it was joined with before.
 fn merged_free_cells(data: &[u8], start: usize, end: usize, cells: &mut Vec<(usize, usize, bool)>) {
     let mut cell = start + 8;
     while cell + 24 <= end {
@@ -176,7 +177,7 @@ fn merged_free_cells(data: &[u8], start: usize, end: usize, cells: &mut Vec<(usi
                         && (text::is_plausible_cell_name(&name) || (!is_key && name_length == 0))
                     {
                         cells.push((cell, size, true));
-                        cell += size;
+                        cell += (fixed + name_length).next_multiple_of(8);
                         continue;
                     }
                 }

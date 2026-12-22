@@ -46,7 +46,7 @@ def field_timezone(field: TimelineField, details: Mapping[str, object]) -> str:
 F = TimelineField
 _BROWSER_FIELDS: tuple[TimelineField, ...] = (
     F("visited_at", "visited"),
-    F("last_visited_at", "last-visited"),
+    F("last_visited_at", "last-visited", timezone_key="timestamp_timezone"),
     F("history[].visited_at", "visited"),
     F("history[].last_visited_at", "last-visited"),
     F("downloads[].started_at", "download-started"),

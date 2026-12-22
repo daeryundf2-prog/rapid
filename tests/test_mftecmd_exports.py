@@ -195,14 +195,14 @@ class MftTimeTests(unittest.TestCase):
         self.assertEqual(self.times(details, "si"), [utc(1), utc(5), utc(6), utc(7)])
         self.assertEqual(self.times(details, "fn"), [utc(3), utc(5), utc(6), utc(7)])
         self.assertEqual(details["fn_times_same_as_si"], ["modified_at", "mft_modified_at", "accessed_at"])
-        self.assertEqual((details["si_created_before_fn"], details["time_stomping_suspected"]), (True, True))
+        self.assertIs(details["si_created_before_fn"], True)
+        self.assertNotIn("time_stomping_suspected", details)
         self.assertEqual(details["timestamp_stomping_analysis"]["anomaly_indicators"], ["created_at:sia-earlier-than-fna"])
 
     def test_record_without_standard_information_has_file_name_times_only(self) -> None:
         (row,) = self.records({"Created0x10": "", "Created0x30": stamp(3)})
         self.assertEqual(self.times(row["details"], "si"), [None] * 4)
         self.assertEqual(self.times(row["details"], "fn"), [utc(3), utc(5), utc(6), utc(7)])
-        self.assertFalse(row["details"]["time_stomping_suspected"])
 
     def test_times_without_a_stated_zone_are_not_named(self) -> None:
         """--dt can write any format; such text stays in ``raw``."""
@@ -231,16 +231,14 @@ class MftTimeTests(unittest.TestCase):
         )
         self.assertEqual(len(builder.events()), 6)
 
-    def test_timestomping_rules_read_the_row(self) -> None:
+    def test_whole_second_rule_reads_the_row(self) -> None:
         rows = self.records({"Created0x30": stamp(3)}, {"EntryNumber": "51", "Created0x10": stamp(1, "0000000"), "LastModified0x10": stamp(5, "0000000"), "Created0x30": stamp(1)})
-        for rule, expected in ((ntfs_rules.SiBeforeFn, [0]), (ntfs_rules.ZeroSubsecond, [1])):
-            with self.subTest(rule=rule):
-                hits = [
-                    index
-                    for index, row in enumerate(rows)
-                    if rule().apply(RowView(kind="windows-filesystem", collection="artifacts", source_kind="", index=index, row=row), None)
-                ]
-                self.assertEqual(hits, expected)
+        hits = [
+            index
+            for index, row in enumerate(rows)
+            if ntfs_rules.ZeroSubsecond().apply(RowView(kind="windows-filesystem", collection="artifacts", source_kind="", index=index, row=row), None)
+        ]
+        self.assertEqual(hits, [1])
 
 
 class UsnReasonTests(unittest.TestCase):
@@ -264,6 +262,13 @@ class UsnReasonTests(unittest.TestCase):
         refs, _expected, summary = run_case({"rows": rows, "params": params}, rule)
         self.assertFalse(summary["rule_errors"])
         return [spec["row"]["details"].get("reason") for spec, ref in zip(rows, row_refs(rows)) if ref in refs]
+
+    def test_set_back_times_are_found_with_both_exports(self) -> None:
+        """Palmbach/Breitinger, DFRWS EU 2020, 5.3: BASIC_INFO_CHANGE dates the change of the $SI times."""
+        for reasons, hits in ((["FileCreate|DataExtend|Close", "BasicInfoChange|Close"], 1), (["FileCreate|DataExtend|BasicInfoChange|Close"], 0)):
+            with self.subTest(reasons=reasons):
+                rows = self.collect(reasons, {**LIVE, **BLANK, "Created0x30": stamp(9)})
+                self.assertEqual(len(self.flagged(rows, "ntfs.si_before_fn", min_delta_seconds=1)), hits)
 
     def test_every_name_of_the_enum_has_its_windows_name(self) -> None:
         """Windows names: Microsoft Learn, USN_RECORD_V3 (USN_REASON_*)."""
