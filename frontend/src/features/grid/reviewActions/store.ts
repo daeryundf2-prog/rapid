@@ -14,7 +14,7 @@ export const BOOKMARK_FALLBACK_NOTICE = "케이스 DB를 만들 수 없어 case.
 
 const caseDbHandles = new Map<string, Promise<CaseDbHandle | null>>();
 
-export const settledRuns = new Set<string>();
+const settledRuns = new Set<string>();
 
 /** WHY: Reimporting a run can replace the database holding its verdicts, invalidating the cached handle. */
 export function resetCaseDbHandles(): void {
@@ -28,7 +28,7 @@ export function resetCaseDbHandles(): void {
  */
 export const CASE_DB_PREPARING_NOTICE = "케이스 DB 준비 중… 완료되면 표시가 적용됩니다";
 
-export function notifyPreparing(): void {
+function notifyPreparing(): void {
   announce(CASE_DB_PREPARING_NOTICE);
   useAppStore.getState().showNotice(CASE_DB_PREPARING_NOTICE);
 }
@@ -41,7 +41,7 @@ function apiReason(error: ApiError): string {
  * WHY: An unavailable case DB can redirect a verdict to case.json. Authentication, network and server
  * failures must remain visible to the examiner.
  */
-export function caseDbHandle(runId: string): Promise<CaseDbHandle | null> {
+function caseDbHandle(runId: string): Promise<CaseDbHandle | null> {
   const cached = caseDbHandles.get(runId);
   if (cached) return cached;
   const pending = ensureCaseDb(runId).then(
@@ -64,7 +64,7 @@ export function caseDbHandle(runId: string): Promise<CaseDbHandle | null> {
 
 type ReviewListener = (runId: string, store: ReviewStore) => void;
 
-export const listeners = new Set<ReviewListener>();
+const listeners = new Set<ReviewListener>();
 
 /** WHY: Review counts and overlays must reflect the store that recorded the verdict. */
 export function onReviewApplied(listener: ReviewListener): () => void {
@@ -78,6 +78,6 @@ export function ensureRunCaseDb(runId: string): Promise<CaseDbHandle | null> {
   return pending;
 }
 
-export function notifyReviewApplied(runId: string): void {
-  for (const listener of listeners) listener(runId, "case-db");
+export function notifyReviewApplied(runId: string, store: ReviewStore = "case-db"): void {
+  for (const listener of listeners) listener(runId, store);
 }

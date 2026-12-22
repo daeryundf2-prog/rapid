@@ -25,7 +25,7 @@ import { type ConflictChoice, conflictSentence, useReviewConflict } from "../../
 import { currentTimezone } from "../columns/common";
 import type { MarkPayload } from "./marks";
 import { bookmarkTarget, markAddress, reviewTargetOf } from "./rowTargets";
-import { caseDbHandle, listeners, notifyPreparing, type ReviewStore, settledRuns } from "./store";
+import { ensureRunCaseDb, notifyReviewApplied, type ReviewStore } from "./store";
 
 async function inChunks<T>(items: T[], size: number, work: (item: T) => Promise<unknown>): Promise<void> {
   for (let i = 0; i < items.length; i += size) {
@@ -225,7 +225,7 @@ function openConflictPrompt(
             : "다른 판정을 그대로 두었습니다.",
         );
       }
-      for (const listener of listeners) listener(runId, "case-db");
+      notifyReviewApplied(runId);
       settle(picked);
     },
     abandon: () => {
@@ -257,9 +257,7 @@ export async function applyBody(
   const unresolved = targets.filter((t) => t === null).length;
   if (unresolved > 0) throw new Error(`출처 위치를 알 수 없는 행이 ${unresolved}건 있습니다.`);
   // WHY: A verdict entered during case import still belongs in that run’s database once it becomes available.
-  const pending = caseDbHandle(runId);
-  if (!settledRuns.has(runId)) notifyPreparing();
-  const handle = await pending;
+  const handle = await ensureRunCaseDb(runId);
   let store: ReviewStore;
   let versions: Array<number | undefined> | undefined;
   if (handle) {
@@ -297,7 +295,7 @@ export async function applyBody(
     });
     store = "bookmarks";
   }
-  for (const listener of listeners) listener(runId, store);
+  notifyReviewApplied(runId, store);
   return {
     applied: rows.length,
     store,

@@ -33,6 +33,30 @@ export function storeNotice(result: ApplyResult): string {
   return result.store === "bookmarks" ? ` (${BOOKMARK_FALLBACK_NOTICE})` : "";
 }
 
+/** Source files of the rows, once each; review rows also name the records asked for. */
+function extractSources(rows: readonly GridRow[]): RunExtractBody["rows"] {
+  const files = new Map<string, RunExtractBody["rows"][number]>();
+  for (const row of rows) {
+    const path = row.sourcePath;
+    if (!path) {
+      if (row.ref.collection === "review")
+        throw new Error("원본 경로가 없는 검토 행이 있어 추출을 중단했습니다.");
+      continue;
+    }
+    const file: RunExtractBody["rows"][number] = files.get(path) ?? { path, locator: row.ref.locator };
+    if (row.ref.collection === "review") {
+      file.requested_records ??= [];
+      file.requested_records.push({
+        item_id: row.rowKey,
+        source: str(row.fields.sourceCommand),
+        locator: str(row.fields.pointer),
+      });
+    }
+    files.set(path, file);
+  }
+  return [...files.values()];
+}
+
 /**
  * WHY: The case DB is the canonical verdict store. Its batch endpoint resolves source locators to rows. A
  * run without a case DB can still record addressable rows as case.json bookmarks.
@@ -44,26 +68,7 @@ export async function applyReviewAction(
   options: ApplyOptions & { tag?: string; surface?: TagSurface } = {},
 ): Promise<ApplyResult> {
   if (action === "extract") {
-    const files = new Map<string, RunExtractBody["rows"][number]>();
-    for (const row of rows) {
-      const path = row.sourcePath;
-      if (!path) {
-        if (row.ref.collection === "review")
-          throw new Error("원본 경로가 없는 검토 행이 있어 추출을 중단했습니다.");
-        continue;
-      }
-      const file: RunExtractBody["rows"][number] = files.get(path) ?? { path, locator: row.ref.locator };
-      if (row.ref.collection === "review") {
-        file.requested_records ??= [];
-        file.requested_records.push({
-          item_id: row.rowKey,
-          source: str(row.fields.sourceCommand),
-          locator: str(row.fields.pointer),
-        });
-      }
-      files.set(path, file);
-    }
-    const items = [...files.values()];
+    const items = extractSources(rows);
     if (items.length === 0) throw new Error("원본 경로가 있는 행이 없습니다.");
     if (items.length > EXTRACT_LIMIT) throw new Error(`한 번에 ${EXTRACT_LIMIT}건까지 추출할 수 있습니다.`);
     const extract = await extractRows(runId, { rows: items });
