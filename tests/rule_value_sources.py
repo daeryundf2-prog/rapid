@@ -52,6 +52,7 @@ DYNAMIC_FIELDS = frozenset(
         "TargetSid",
         "SubjectUserSid",  # Named fields of the input EventData.
         "TargetUserOrGroupType",  # Cloud audit rows retain the input object in details.raw.
+        "responseElements.ConsoleLogin",  # WHY: format of AWS CloudTrail, kept verbatim in details.raw.
         "name",
         "value_name",  # Registry key/value names come from the hive.
         "user_id",  # system.collect_task_scheduler retains XML UserId verbatim.
