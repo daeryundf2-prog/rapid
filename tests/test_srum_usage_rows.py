@@ -12,7 +12,10 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from rapidtriage.artifacts.windows.execution import collect_srum_dat_inventory, srum_schema_rows
+from rapidtriage.artifacts.windows.execution import (
+    collect_srum_dat_inventory,
+    srum_schema_rows,
+)
 from tests.test_d19_formats import ESE_PAGE, ese_catalog_entry, ese_page, id_map_row
 from tests.windows_artifact_fixtures import _minimal_ese_database_with_catalog
 
