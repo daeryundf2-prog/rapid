@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
 
-use crate::names::{Collision, OutputNames};
+use crate::names::{Collision, OutputNames, UninitializedTail};
 use crate::ntfs::{Media, Ntfs};
 use cleanup::{discard_new_paths, snapshot};
 use copy::execute;
@@ -40,6 +40,8 @@ pub struct Stats {
     pub time_restore_skips: i128,
     /// Files written with fewer bytes than their `$DATA` size (runs past the volume end).
     pub short_files: i128,
+    /// Files with a valid data length below their size (the copy holds zeros behind it).
+    pub uninitialized_tail_files: i128,
     pub file_limit: i128,
     /// Files `Options::skip_extensions` kept out of the output tree (never written, never
     /// counted as an error): selective extraction's catalog-only files.
@@ -48,7 +50,7 @@ pub struct Stats {
 }
 
 impl Stats {
-    pub fn pairs(&self) -> [(&'static str, i128); 15] {
+    pub fn pairs(&self) -> [(&'static str, i128); 16] {
         [
             ("files", self.files),
             ("bytes", self.bytes),
@@ -65,6 +67,7 @@ impl Stats {
             ),
             ("time_restore_skips", self.time_restore_skips),
             ("short_files", self.short_files),
+            ("uninitialized_tail_files", self.uninitialized_tail_files),
             ("file_limit", self.file_limit),
             ("skipped_files", self.skipped_files),
             ("skipped_bytes", self.skipped_bytes),
@@ -155,6 +158,8 @@ pub struct Outcome {
     /// Records written under a tagged name or not at all because their name was taken
     /// (`output_name_collisions`, the first [`crate::names::REPORT_LIMIT`]).
     pub collisions: Vec<Collision>,
+    /// Files with bytes that were never written (`uninitialized_tails`, same limit).
+    pub uninitialized: Vec<UninitializedTail>,
     pub walk_seconds: f64,
     pub copy_seconds: f64,
     /// Why the parallel plan could not be used, which made the walk run again sequentially (exact
@@ -224,14 +229,8 @@ pub fn extract<'a, M: Media>(
                     // extraction time (the plan only counted records without times).
                     planner.stats.time_restore_skips = time_restore_skips;
                     planner.stats.short_files = short_files;
-                    let (stats, collisions) = finish(planner)?;
-                    return Ok(Outcome {
-                        stats,
-                        collisions,
-                        walk_seconds,
-                        copy_seconds: copying.elapsed().as_secs_f64(),
-                        rerun_reason: None,
-                    });
+                    let copy_seconds = copying.elapsed().as_secs_f64();
+                    return finish(planner, walk_seconds, copy_seconds, None);
                 }
                 let known: HashMap<JobKey, JobOutcome> = jobs
                     .iter()
@@ -253,14 +252,8 @@ pub fn extract<'a, M: Media>(
                             && again.iter().zip(&jobs).all(|(a, b)| a.key == b.key)
                     });
                 if same_plan {
-                    let (stats, collisions) = finish(replay)?;
-                    return Ok(Outcome {
-                        stats,
-                        collisions,
-                        walk_seconds,
-                        copy_seconds: copying.elapsed().as_secs_f64(),
-                        rerun_reason: None,
-                    });
+                    let copy_seconds = copying.elapsed().as_secs_f64();
+                    return finish(replay, walk_seconds, copy_seconds, None);
                 }
                 rerun_reason = Some(match replayed {
                     Err(message) => message,
@@ -276,14 +269,8 @@ pub fn extract<'a, M: Media>(
     let progress = std::mem::replace(&mut options.progress, Box::new(|_| Ok(())));
     let mut walker = fresh(progress, false, HashMap::new());
     walk_all(&mut walker, ntfs, &options)?;
-    let (stats, collisions) = finish(walker)?;
-    Ok(Outcome {
-        stats,
-        collisions,
-        walk_seconds: sequential.elapsed().as_secs_f64(),
-        copy_seconds: 0.0,
-        rerun_reason,
-    })
+    let walk_seconds = sequential.elapsed().as_secs_f64();
+    finish(walker, walk_seconds, 0.0, rerun_reason)
 }
 
 /// Bytes written, files left without the record's times and files shorter than their record says;
@@ -305,9 +292,21 @@ fn copied_totals(jobs: &[Job], outcomes: &[JobOutcome]) -> Option<(i128, i128, i
 }
 
 /// Reports the last progress of a completed walk and takes its results.
-fn finish<M: Media>(mut walker: Walker<'_, M>) -> Result<(Stats, Vec<Collision>), String> {
+fn finish<M: Media>(
+    mut walker: Walker<'_, M>,
+    walk_seconds: f64,
+    copy_seconds: f64,
+    rerun_reason: Option<String>,
+) -> Result<Outcome, String> {
     walker.flush_progress().map_err(fatal_message)?;
-    Ok((walker.stats, walker.names.report))
+    Ok(Outcome {
+        stats: walker.stats,
+        collisions: walker.names.report,
+        uninitialized: walker.names.uninitialized,
+        walk_seconds,
+        copy_seconds,
+        rerun_reason,
+    })
 }
 
 #[cfg(test)]

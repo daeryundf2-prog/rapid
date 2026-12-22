@@ -278,6 +278,7 @@ def run_rust_extraction(
     extract_dir: Path,
     stats: dict[str, int],
     collisions: list[dict[str, object]],
+    uninitialized: list[dict[str, object]],
     include_deleted: bool,
     priority_paths: tuple[str, ...],
     on_progress: Callable[[Mapping[str, int]], None] | None,
@@ -286,9 +287,9 @@ def run_rust_extraction(
     free_space_probe: Callable[[], int] | None = None,
     skip_extensions: frozenset[str] = frozenset(),
 ) -> bool:
-    """Run the Rust walk into ``stats`` and ``collisions`` (``output_name_collisions``); False
-    (``status`` switched to the Python fallback, any files it wrote removed, ``stats`` and
-    ``collisions`` untouched) when the extension fails on this image."""
+    """Run the Rust walk into ``stats``, ``collisions`` (``output_name_collisions``) and
+    ``uninitialized`` (``uninitialized_tails``); False (``status`` switched to the Python fallback,
+    any files it wrote removed, the three untouched) when the extension fails on this image."""
     module, _problem = load_extract_extension()
     if module is None:
         return False
@@ -341,6 +342,7 @@ def run_rust_extraction(
         return False
     stats.update({key: int(value) for key, value in dict(result["stats"]).items()})
     collisions.extend(dict(entry) for entry in result["output_name_collisions"])
+    uninitialized.extend(dict(entry) for entry in result["uninitialized_tails"])
     status["media_reader"] = str(result["media_reader"])
     status["python_reads"] = int(result["python_reads"])
     status["rerun_reason"] = result["rerun_reason"]

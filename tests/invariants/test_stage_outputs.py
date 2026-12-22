@@ -78,7 +78,7 @@ def stage_builds(base, revision):
             # Simulate a restored evidence timestamp, including on re-extraction.
             os.utime(path, (1_700_000_000, 1_700_000_000))
             return {
-                "stats": {"files": 1, "bytes": len(data)}, "output_name_collisions": [],
+                "stats": {"files": 1, "bytes": len(data)}, "output_name_collisions": [], "uninitialized_tails": [],
                 "media_reader": "python-handle", "python_reads": 1, "rerun_reason": "",
                 "walk_seconds": 0, "copy_seconds": 0,
             }

@@ -152,10 +152,22 @@ impl<'a, M: Media> Walker<'a, M> {
         self.stats.errors += 1;
     }
 
-    /// Adds `job` to the plan and counts it as its known outcome.
-    fn plan_job(&mut self, job: Job) {
+    /// `entry` was written: notes the bytes behind its valid data length, if any.
+    fn count_uninitialized(&mut self, entry: usize, size: i128, valid: i128) {
+        if valid < size {
+            self.stats.uninitialized_tail_files += 1;
+            self.names.uninitialized_tail(entry, size, valid);
+        }
+    }
+
+    /// Adds `job` of `entry` to the plan and counts it as its known outcome.
+    fn plan_job(&mut self, entry: usize, job: Job) {
         // Not run yet: planned as copied, with the times restored when the record has them.
-        match self.known.get(&job.key).copied() {
+        let known = self.known.get(&job.key).copied();
+        if !matches!(known, Some(JobOutcome::ReadFailed)) {
+            self.count_uninitialized(entry, job.size, job.stream.valid);
+        }
+        match known {
             None => {
                 self.stats.files += 1;
                 self.stats.time_restore_skips += i128::from(job.times.is_none());
@@ -230,12 +242,13 @@ impl<'a, M: Media> Walker<'a, M> {
                 self.count_unresolved(entry);
                 return Ok(());
             };
-            self.plan_job(Job {
+            let job = Job {
                 key: (path, record.segment),
                 stream,
                 size,
                 times,
-            });
+            };
+            self.plan_job(entry, job);
             return Ok(());
         }
         let created =
@@ -258,6 +271,7 @@ impl<'a, M: Media> Walker<'a, M> {
                 self.stats.files += 1;
                 self.stats.bytes += copied;
                 self.stats.short_files += i128::from(copied < size);
+                self.count_uninitialized(entry, size, stream.valid);
             }
             Err(_) => {
                 self.stats.errors += 1;
