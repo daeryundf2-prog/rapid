@@ -26,7 +26,7 @@ afterEach(() => {
 });
 
 describe("1. viewer mode tabs at 1280px", () => {
-  const css = readFileSync(join(process.cwd(), "src/features/viewer/viewer.css"), "utf8");
+  const css = readFileSync(join(process.cwd(), "src/features/viewer/styles/navigation.css"), "utf8");
 
   it("uses compact tab padding and no strip gap (8 tabs fit the ~424px pane)", () => {
     expect(css).toMatch(/\.viewer-tabs \{[^}]*gap: 0;[^}]*padding: 0 var\(--space-1\);/);

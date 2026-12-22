@@ -1,0 +1,228 @@
+/* Panel ------------------------------------------------------------------- */
+
+.viewer-panel {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: var(--space-3);
+}
+
+/* Empty state (U-V6): icon + one sentence, centred in the pane. */
+.viewer-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-3);
+  margin: var(--space-6) auto;
+  padding: 0 var(--space-4);
+  max-width: 36em;
+  color: var(--text-muted);
+  text-align: center;
+}
+
+.viewer-empty > p {
+  margin: 0;
+}
+
+.viewer-empty-icon {
+  display: inline-grid;
+  place-content: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  background: var(--surface-2);
+}
+
+.viewer-empty kbd,
+.viewer kbd {
+  padding: 0 var(--space-1);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--bg-raised);
+  font-family: var(--font-mono);
+  font-size: var(--fs-aux);
+}
+
+.viewer-note {
+  margin: var(--space-1) 0;
+  color: var(--text-muted);
+  font-size: var(--fs-table-aux);
+}
+
+.viewer-error {
+  margin: var(--space-1) 0;
+  color: var(--danger);
+}
+
+/* Korean sentences wrap at spaces, never inside a word (파/일, 열기/로); a string with no space
+   to break at (a path, a hash) still wraps instead of overflowing. */
+.viewer-note,
+.viewer-error,
+.viewer-empty {
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+
+.viewer-warning {
+  margin: 0 0 var(--space-2);
+  padding: var(--space-2);
+  border-left: 3px solid var(--warn);
+  background: var(--bg-raised);
+}
+
+.viewer-subtitle {
+  margin: var(--space-3) 0 var(--space-1);
+  font-size: var(--fs-body);
+  font-weight: 600;
+}
+
+.viewer-row {
+  display: flex;
+  gap: var(--space-2);
+}
+
+.viewer-pre {
+  margin: 0;
+  padding: var(--space-2);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--bg);
+  font-family: var(--font-mono);
+  font-size: var(--fs-table-aux);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.viewer-break {
+  overflow-wrap: anywhere;
+}
+
+/* Folds (review #3): no native ▶ marker — the shared chevron, aligned with the text line. */
+.viewer-details summary {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  margin: 0;
+  line-height: var(--lh);
+  list-style: none;
+  cursor: pointer;
+  color: var(--text-muted);
+}
+
+.viewer-details summary::-webkit-details-marker {
+  display: none;
+}
+
+.viewer-details summary::before {
+  content: "";
+  flex: none;
+  width: 14px;
+  height: 14px;
+  background: currentColor;
+  mask:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M9 6l6 6-6 6'/%3E%3C/svg%3E")
+    center / contain no-repeat;
+  transition: transform var(--motion) var(--ease);
+}
+
+.viewer-details[open] > summary::before {
+  transform: rotate(90deg);
+}
+
+.viewer-details summary:hover {
+  color: var(--text);
+}
+
+.viewer-find-bar {
+  position: sticky;
+  top: calc(-1 * var(--space-3));
+  z-index: 1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+  margin-block-end: var(--space-2);
+  padding-block: var(--space-3) var(--space-1);
+  background: var(--bg-panel);
+}
+
+.viewer-find-bar label {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.viewer-find-count {
+  min-width: 5em;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.viewer-find {
+  background: var(--hit-bg);
+  color: var(--text);
+  outline: 1px solid var(--line);
+}
+
+.viewer-find[aria-current="true"] {
+  outline: 2px solid var(--accent);
+}
+
+.viewer-hit {
+  background: var(--hit-bg);
+  color: var(--text);
+  box-shadow: inset 0 -2px 0 var(--warn);
+}
+
+.viewer-dl {
+  display: grid;
+  /* One fixed key column in every group (review #3), so values line up across 출처 / 파일 /
+     해시 …; a long Korean label wraps at word boundaries instead of squeezing the values. */
+  grid-template-columns: 8.5rem minmax(0, 1fr);
+  gap: var(--space-1) var(--space-3);
+  margin: 0;
+}
+
+.viewer-dl dt {
+  color: var(--text-muted);
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+
+.viewer-dl dd {
+  margin: 0;
+  min-width: 0;
+}
+
+.viewer-table-wrap {
+  overflow: auto;
+  max-height: 60vh;
+}
+
+.viewer-table {
+  border-collapse: collapse;
+  font-size: var(--fs-table-aux);
+  width: max-content;
+  min-width: 100%;
+}
+
+.viewer-table th,
+.viewer-table td {
+  padding: var(--space-1) var(--space-2);
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+  vertical-align: top;
+  max-width: 32em;
+  overflow-wrap: anywhere;
+}
+
+.viewer-table th {
+  position: sticky;
+  top: 0;
+  background: var(--bg-raised);
+  font-weight: 600;
+}
+
+.viewer-table .is-hl-row td {
+  background: var(--hl-row-bg);
+}
