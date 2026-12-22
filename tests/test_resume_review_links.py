@@ -1,0 +1,214 @@
+"""An older case DB is brought up to date, and a resumed run writes its outputs anew: no review decision may lose its row."""
+
+from __future__ import annotations
+
+import json
+import tempfile
+import unittest
+from collections.abc import Iterator, Mapping
+from pathlib import Path
+from unittest import mock
+
+from rapidtriage.core import case
+from rapidtriage.core.artifact_profiles import hoist_constant_blocks
+from rapidtriage.core.case_db import CaseDatabase, run_search_rows
+from rapidtriage.core.case_db.audit_trail.audit_chain import build_audit_integrity_chain
+from rapidtriage.core.case_db.helpers import SHARED_DETAILS_KEY
+from rapidtriage.core.case_db.run_locator import RunLocatorIndex
+from rapidtriage.core.case_db.schema import encode_artifact_data
+from rapidtriage.core.run.persist import (
+    CASE_DB_FILE_NAME,
+    build_run_case_db,
+    run_case_id,
+)
+from rapidtriage.core.search import run_unified_search
+
+_real_output_rows = run_search_rows._output_rows
+
+
+def stopped_in_the_timeline(outputs: Mapping[str, object], name: str, member: str) -> Iterator[Mapping[str, object]]:
+    for position, row in enumerate(_real_output_rows(outputs, name, member)):
+        if name == "timeline" and position == 1:
+            raise KeyboardInterrupt
+        yield row
+
+
+class ResumeReviewLinkTests(unittest.TestCase):
+    def setUp(self) -> None:
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.output_dir = Path(folder.name).resolve() / "run"
+        self.output_dir.mkdir()
+        self.outputs = {
+            "files": str(self.output_dir / "files.json"),
+            "timeline": str(self.output_dir / "timeline.json"),
+            "artifacts_browser": str(self.output_dir / "browser.json"),
+        }
+        self.files = [{"path": f"C:/{name}.txt", "name": f"{name}.txt", "size": 5} for name in "abcd"]
+        self.events = [
+            {"timestamp": f"2024-05-0{day}T00:00:00Z", "event_type": "login", "path": "C:/x", "summary": f"day {day}", "details": {"account": f"user{day}"}}
+            for day in (1, 2, 3)
+        ]
+        self.visits = [
+            {"artifact_type": "browser-history", "path": "C:/History", "details": {"title": "공유제목단어", "url": f"https://e.test/{n}"}} for n in range(3)
+        ]
+        self.database = CaseDatabase(self.output_dir / CASE_DB_FILE_NAME)
+        self.case_id = run_case_id(self.output_dir)
+
+    def persist(self, **options: object) -> dict[str, object]:
+        rows, profiles = hoist_constant_blocks(json.loads(json.dumps(self.visits)))
+        for name, payload in (
+            ("files", {"command": "files", "candidates": self.files}),
+            ("timeline", {"command": "timeline", "events": self.events}),
+            ("artifacts_browser", {"command": "artifacts", "artifacts": rows, "artifact_type_profiles": profiles}),
+        ):
+            Path(self.outputs[name]).write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+        record = build_run_case_db(self.output_dir, self.outputs, root="C:/", input_fingerprint="same", **options)
+        self.assertEqual(record["status"], "completed", record.get("error"))
+        return record
+
+    def make_old_import(self) -> None:
+        """The case DB as a version before import revisions wrote it."""
+        with self.database.connect() as connection:
+            connection.execute("DELETE FROM schema_info WHERE key LIKE 'import_revision:%' OR key LIKE 'run_rows_sha256:%'")
+            for table in ("file_row_index_1", "event_row_index_1", "event_row_chunk_1"):
+                connection.execute(f"DROP TABLE {table}")
+            for row_id, stored, _compressed in list(run_search_rows._stored_artifacts(connection, 1)):
+                self.assertTrue(stored.pop(SHARED_DETAILS_KEY))
+                stub, blob, codec = encode_artifact_data(json.dumps(stored, ensure_ascii=False, sort_keys=True), locator=stored["source_locator"])
+                connection.execute("UPDATE artifact SET data_json = ?, data_blob = ?, data_codec = ? WHERE id = ?", (stub, blob, codec, row_id))
+
+    def mark(self, collection: str, locator: str, kind: str = "") -> tuple[str, str]:
+        with self.database.connect() as connection:
+            target = RunLocatorIndex(connection, self.case_id, self.outputs).resolve(collection, locator, kind)
+        assert target is not None
+        for status in ("needs-review", "relevant"):
+            self.database.mark_review(
+                case_id=self.case_id, target_type=target[0], target_id=target[1], status=status, note="메모", tags=["t"], include_in_report=True
+            )
+        return target
+
+    def row_of(self, target: tuple[str, str]) -> object:
+        """The output row the console shows a mark on."""
+        with self.database.connect() as connection:
+            index = RunLocatorIndex(connection, self.case_id, self.outputs)
+            location = index.locate(*target)
+            if location is None:
+                return None
+            self.assertEqual(index.resolve(location["collection"], location["locator"], location["kind"]), target)
+        rows = {"files": self.files, "timeline": self.events, "artifacts": self.visits}[location["collection"]]
+        return rows[int(location["locator"].rsplit("/", 1)[1])]
+
+    def decisions(self) -> list[object]:
+        with self.database.connect() as connection:
+            tables = ("review_mark", "review_mark_history")
+            return [[tuple(row) for row in connection.execute(f"SELECT * FROM {table} ORDER BY id")] for table in tables]
+
+    def audit_chain(self) -> list[str]:
+        with self.database.connect() as connection:
+            return [event["event_hash"] for event in build_audit_integrity_chain(connection, self.case_id)["events"]]
+
+    def found(self, keyword: str) -> int:
+        summary = {"root": "C:/", "outputs": {**self.outputs, "case_db": str(self.database.path)}}
+        result = run_unified_search(summary, [keyword], include_ocr=False, include_analysis=False)
+        self.assertEqual(result["backend"], "fts")
+        return len(result["matches"])
+
+    def test_an_old_import_is_upgraded_in_place(self) -> None:
+        for how in ("rebuild", "resume"):
+            with self.subTest(how=how):
+                self.setUp()
+                self.persist()
+                self.make_old_import()
+                targets = [self.mark("files", "/candidates/2"), self.mark("timeline", "/events/1"), self.mark("artifacts", "/artifacts/1", "browser")]
+                rows, decisions, chain = [self.row_of(target) for target in targets], self.decisions(), self.audit_chain()
+                self.assertEqual(rows, [self.files[2], self.events[1], self.visits[1]])
+
+                def upgrade(how: str = how) -> None:
+                    if how == "rebuild":
+                        self.assertEqual(self.database.rebuild_search_indexes(self.case_id)["status"], "rebuilt")
+                    else:
+                        self.assertTrue(self.persist()["reused"])
+
+                with mock.patch.object(run_search_rows, "_output_rows", stopped_in_the_timeline), self.assertRaises(KeyboardInterrupt):
+                    upgrade()
+                self.assertEqual(self.found("day"), 3)
+                for _ in range(2):
+                    upgrade()
+                    self.assertEqual(self.found("공유제목단어"), 3)
+                    self.assertEqual([self.row_of(target) for target in targets], rows)
+                    self.assertEqual(self.decisions(), decisions)
+                    self.assertEqual(self.audit_chain()[: len(chain)], chain)
+                    with self.database.connect() as connection:
+                        self.assertEqual(connection.execute("SELECT COUNT(*) FROM evidence_source").fetchone()[0], 1)
+
+    def test_an_upgrade_refuses_outputs_that_are_not_the_imported_ones(self) -> None:
+        self.persist()
+        self.make_old_import()
+        self.events.reverse()
+        Path(self.outputs["timeline"]).write_text(json.dumps({"events": self.events}), encoding="utf-8")
+        rebuilt = self.database.rebuild_search_indexes(self.case_id)
+        self.assertEqual(rebuilt["status"], "partial")
+        self.assertIn("timeline", rebuilt["actions"][-1]["error"])
+        with self.database.connect() as connection:
+            self.assertEqual(run_search_rows.import_revision(connection, 1), 1)
+
+    def test_marks_and_bookmarks_follow_rows_a_resume_moved(self) -> None:
+        self.persist()
+        targets = [self.mark("files", "/candidates/2"), self.mark("timeline", "/events/1"), self.mark("artifacts", "/artifacts/1", "browser")]
+        case_json = self.output_dir / "rapidtriage-case.json"
+        with mock.patch.object(case, "load_source_payload", lambda path: json.loads(path.read_text(encoding="utf-8"))):
+            for name, pointer in (("files", "/candidates/3"), ("timeline", "/events/2")):
+                case.save_case_payload(
+                    case_json,
+                    case.create_or_update_case_payload(
+                        case_json, source_path=Path(self.outputs[name]), source_pointer=pointer, note="북마크", review_status="relevant", include_in_report=True
+                    ),
+                )
+        before = json.loads(case_json.read_text(encoding="utf-8"))["bookmarks"]
+        decisions, chain = self.decisions(), self.audit_chain()
+        # Another build: one file fewer, one event more, other wording, a new detail field.
+        self.files = [{**row, "size": 6} for row in self.files[1:]]
+        self.events = [
+            {"timestamp": "2023-01-01T00:00:00Z", "event_type": "login", "path": "C:/x", "summary": "new", "details": {}},
+            *({**row, "summary": f"로그온 {row['summary']}"} for row in self.events),
+        ]
+        with mock.patch("rapidtriage.core.review_carryover.resume_bookmarks.load_source_payload", lambda path: json.loads(path.read_text(encoding="utf-8"))):
+            record = self.persist()
+        self.assertEqual(record["review_marks"], {"linked": 3, "not_linked": []})
+        self.assertEqual([self.row_of(target) for target in targets], [self.files[1], self.events[2], self.visits[1]])
+        self.assertEqual(self.decisions(), decisions)
+        self.assertEqual(self.audit_chain()[: len(chain)], chain)
+        after = json.loads(case_json.read_text(encoding="utf-8"))["bookmarks"]
+        self.assertEqual([item["reference"]["pointer"] for item in after], ["/candidates/2", "/events/3"])
+        self.assertEqual([self.files[2]["path"], self.events[3]["details"]["account"]], ["C:/d.txt", "user3"])
+        for old, new in zip(before, after, strict=True):
+            kept = ("bookmark_id", "created_at", "updated_at", "review", "tags", "note")
+            self.assertEqual([new[key] for key in kept], [old[key] for key in kept])
+            self.assertEqual(new["review_history"][:-1], old["review_history"])
+
+        self.assertEqual(self.found("user2"), 1)
+        self.persist()
+        self.assertEqual([self.row_of(target) for target in targets], [self.files[1], self.events[2], self.visits[1]])
+
+    def test_a_mark_whose_row_is_gone_or_ambiguous_is_reported_not_moved(self) -> None:
+        self.persist()
+        gone, copied = self.mark("files", "/candidates/0"), self.mark("timeline", "/events/1")
+        self.files = self.files[1:]
+        self.events.append(dict(self.events[1]))
+        record = self.persist()
+        self.assertEqual(record["review_marks"]["linked"], 0)
+        self.assertEqual({(item["target_type"], item["target_id"]) for item in record["review_marks"]["not_linked"]}, {gone, copied})
+        self.assertEqual([self.row_of(gone), self.row_of(copied)], [None, None])
+
+    def test_changed_evidence_does_not_pass_a_verdict_to_new_content(self) -> None:
+        self.persist()
+        changed, same = self.mark("files", "/candidates/1"), self.mark("files", "/candidates/2")
+        self.files[1] = {**self.files[1], "size": 999}
+        record = self.persist(same_evidence=False)
+        self.assertEqual([(item["target_type"], item["target_id"]) for item in record["review_marks"]["not_linked"]], [changed])
+        self.assertEqual(self.row_of(same), self.files[2])
+
+
+if __name__ == "__main__":
+    unittest.main()

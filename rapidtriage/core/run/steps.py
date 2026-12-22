@@ -16,6 +16,7 @@ __all__ = [
     "apply_row_truncation_warnings",
     "apply_silent_failure_verdicts",
     "apply_skipped_rules_warning",
+    "apply_unlinked_review_warning",
     "build_extract_step",
     "build_silent_failure_step",
     "build_step_rows",
@@ -299,6 +300,20 @@ def apply_skipped_rules_warning(rows: list[dict[str, object]], rule_set: RuleSet
     for row in rows:
         if message and row.get("name") == "indicators":
             _add_step_warning(row, message, cap="rules-skipped")
+
+
+def apply_unlinked_review_warning(rows: list[dict[str, object]], case_db_record: Mapping[str, object]) -> None:
+    """The persist step says which earlier decisions the resumed run could not put on a row of its new outputs."""
+    left = 0
+    for name, key in (("review_marks", "not_linked"), ("bookmarks", "not_moved")):
+        section = case_db_record.get(name)
+        if isinstance(section, Mapping):
+            left += len(section.get(key) or [])
+    for row in rows:
+        if left and row.get("name") == "persist":
+            message = f"이전 판정·북마크 {left:,}건은 새 산출물에서 같은 증거 행을 찾지 못해 표시되지 않습니다. 실행 요약의 case_db.review_marks·bookmarks를 확인하세요."
+            row["warning_messages"] = [*(row.get("warning_messages") or []), message]
+            row["warning_level"] = highest_warning_level([str(row.get("warning_level") or "none"), "warning"])
 
 
 def _add_step_warning(row: dict[str, object], message: str, *, cap: str) -> None:
