@@ -11,389 +11,28 @@
 //! (a raw line Python decodes and scans) and `CHECKPOINT`, which ends each
 //! frame and is where Python resumes after a failure. The last frame is `END`.
 
-use crate::json::{self, Value};
-use crate::scan::{self, python_space};
-use std::borrow::Cow;
-use std::collections::HashSet;
 use std::fs::File;
-use std::io::{self, BufRead, BufReader, Read, Seek, Write};
+use std::io;
+use std::io::{BufRead, BufReader, Read, Seek, Write};
 use std::path::Path;
 
+use crate::json;
+use crate::json::Value;
+use crate::scan::python_space;
+use reply::{
+    checkpoint, end, invalid, put_bytes, put_u32, put_u64, END_COMPLETE, END_DELEGATED, LINE,
+};
+use walk::{scan_row, Row, Walker};
+
+mod policy;
+mod reply;
+mod walk;
+
+use policy::Policy;
+
 pub const MAGIC: &[u8; 7] = b"RINDJ1\n";
-const HIT: u8 = 0;
-const LINE: u8 = 1;
-const CHECKPOINT: u8 = 2;
-const END: u8 = 3;
-const PYTHON_SCALAR: u8 = 4;
-const END_COMPLETE: u32 = 0;
-/// Python reads the whole file itself (it is not valid UTF-8).
-const END_DELEGATED: u32 = 1;
 const FRAME_BYTES: usize = 1 << 20;
 const FRAME_LINES: u64 = 4096;
-
-fn invalid(message: &'static str) -> io::Error {
-    io::Error::new(io::ErrorKind::InvalidData, message)
-}
-
-fn read_u32(input: &mut impl Read) -> io::Result<u32> {
-    let mut bytes = [0; 4];
-    input.read_exact(&mut bytes)?;
-    Ok(u32::from_le_bytes(bytes))
-}
-
-fn read_strings(input: &mut impl Read) -> io::Result<Vec<Vec<u8>>> {
-    let count = read_u32(input)?;
-    if count > 4096 {
-        return Err(invalid("oversized policy table"));
-    }
-    (0..count)
-        .map(|_| {
-            let length = read_u32(input)?;
-            if length > 4096 {
-                return Err(invalid("oversized policy entry"));
-            }
-            let mut text = vec![0; length as usize];
-            input.read_exact(&mut text)?;
-            Ok(text)
-        })
-        .collect()
-}
-
-/// Field policy from `rapidtriage.core.indicators`.
-pub struct Policy {
-    max_scalar: usize,
-    excluded_types: HashSet<Vec<u8>>,
-    subtree_keys: HashSet<Vec<u8>>,
-    subtree_suffixes: Vec<Vec<u8>>,
-    subtree_prefixes: Vec<Vec<u8>>,
-    leaf_keys: HashSet<Vec<u8>>,
-    evidence_hash_keys: HashSet<Vec<u8>>,
-    leaf_suffixes: Vec<Vec<u8>>,
-    context_keys: Vec<Vec<u8>>,
-}
-
-impl Policy {
-    pub fn read(mut input: impl Read) -> io::Result<Self> {
-        let mut magic = [0; MAGIC.len()];
-        input.read_exact(&mut magic)?;
-        if &magic != MAGIC {
-            return Err(invalid("invalid policy header"));
-        }
-        let max_scalar = read_u32(&mut input)? as usize;
-        let mut table = || read_strings(&mut input);
-        let set = |items: Vec<Vec<u8>>| items.into_iter().collect::<HashSet<_>>();
-        let policy = Self {
-            max_scalar,
-            excluded_types: set(table()?),
-            subtree_keys: set(table()?),
-            subtree_suffixes: table()?,
-            subtree_prefixes: table()?,
-            leaf_keys: set(table()?),
-            evidence_hash_keys: set(table()?),
-            leaf_suffixes: table()?,
-            context_keys: table()?,
-        };
-        let mut rest = [0; 1];
-        if input.read(&mut rest)? != 0 {
-            return Err(invalid("trailing policy bytes"));
-        }
-        Ok(policy)
-    }
-
-    /// `is_provenance_subtree`.
-    fn subtree(&self, key: &[u8]) -> bool {
-        self.subtree_keys.contains(key)
-            || self.subtree_suffixes.iter().any(|end| key.ends_with(end))
-            || self
-                .subtree_prefixes
-                .iter()
-                .any(|start| key.starts_with(start))
-    }
-
-    /// `is_provenance_leaf`; the regex `(a|b)$` also matches before a final newline.
-    fn leaf(&self, key: &[u8]) -> bool {
-        if self.leaf_keys.contains(key) {
-            return true;
-        }
-        if self.evidence_hash_keys.contains(key) {
-            return false;
-        }
-        let trimmed = key.strip_suffix(b"\n");
-        self.leaf_suffixes
-            .iter()
-            .any(|end| key.ends_with(end) || trimmed.is_some_and(|key| key.ends_with(end)))
-    }
-}
-
-/// Python `str(value)` for a JSON scalar; `None` for containers and null.
-fn scalar_text<'v>(value: &'v Value) -> Option<&'v [u8]> {
-    match value {
-        Value::Str(text) => Some(text),
-        Value::Int(b"-0") => Some(b"0"),
-        Value::Int(digits) => Some(digits),
-        Value::Bool(true) => Some(b"True"),
-        Value::Bool(false) => Some(b"False"),
-        Value::Null | Value::Array(_) | Value::Object(_) => None,
-    }
-}
-
-fn member<'m, 'a>(members: &'m [(Cow<'a, [u8]>, Value<'a>)], key: &[u8]) -> Option<&'m Value<'a>> {
-    members
-        .iter()
-        .find(|(name, _)| name.as_ref() == key)
-        .map(|(_, value)| value)
-}
-
-fn has_key(value: &Value, key: &[u8]) -> bool {
-    match value {
-        Value::Object(members) => members
-            .iter()
-            .any(|(name, child)| name.as_ref() == key || has_key(child, key)),
-        Value::Array(items) => items.iter().any(|child| has_key(child, key)),
-        _ => false,
-    }
-}
-
-fn put_u32(out: &mut Vec<u8>, value: u32) {
-    out.extend_from_slice(&value.to_le_bytes());
-}
-
-fn put_u64(out: &mut Vec<u8>, value: u64) {
-    out.extend_from_slice(&value.to_le_bytes());
-}
-
-fn put_bytes(out: &mut Vec<u8>, bytes: &[u8]) -> Result<(), ()> {
-    put_u32(out, u32::try_from(bytes.len()).map_err(drop)?);
-    out.extend_from_slice(bytes);
-    Ok(())
-}
-
-/// One row's traversal. `Err(())` means "send the raw line to Python".
-struct Walker<'p> {
-    policy: &'p Policy,
-    index: u64,
-    pointer: Vec<u8>,
-    spans: Vec<[u32; 3]>,
-    out: Vec<u8>,
-    scalars: u64,
-}
-
-impl Walker<'_> {
-    fn push_key(&mut self, key: &[u8]) {
-        self.pointer.push(b'/');
-        for &byte in key {
-            match byte {
-                b'~' => self.pointer.extend_from_slice(b"~0"),
-                b'/' => self.pointer.extend_from_slice(b"~1"),
-                _ => self.pointer.push(byte),
-            }
-        }
-    }
-
-    /// `context_from_mapping`: present, non-empty fields in policy order.
-    fn context(&self, members: &[(Cow<[u8]>, Value)]) -> Result<Vec<u8>, ()> {
-        let mut encoded = Vec::new();
-        let mut count = 0;
-        for (slot, key) in self.policy.context_keys.iter().enumerate() {
-            let text = match member(members, key) {
-                None | Some(Value::Null) => continue,
-                // `str()` of a container is its repr: leave it to Python.
-                Some(Value::Array(_) | Value::Object(_)) => return Err(()),
-                Some(value) => scalar_text(value).ok_or(())?,
-            };
-            if text.is_empty() {
-                continue;
-            }
-            put_u32(&mut encoded, slot as u32);
-            put_bytes(&mut encoded, text)?;
-            count += 1;
-        }
-        let mut framed = Vec::with_capacity(encoded.len() + 4);
-        put_u32(&mut framed, count);
-        framed.extend_from_slice(&encoded);
-        Ok(framed)
-    }
-
-    fn object(&mut self, members: &[(Cow<[u8]>, Value)]) -> Result<(), ()> {
-        let mut context: Option<Vec<u8>> = None;
-        for (key, value) in members {
-            let depth = self.pointer.len();
-            self.push_key(key);
-            match value {
-                Value::Object(children) => {
-                    if !self.policy.subtree(key) {
-                        self.object(children)?;
-                    }
-                }
-                Value::Array(items) => {
-                    if !self.policy.subtree(key) {
-                        self.array(items)?;
-                    }
-                }
-                Value::Null => {}
-                scalar => {
-                    let text = scalar_text(scalar).ok_or(())?;
-                    if !self.policy.leaf(key) && !text.is_empty() {
-                        self.scalar(text, members, &mut context)?;
-                    }
-                }
-            }
-            self.pointer.truncate(depth);
-        }
-        Ok(())
-    }
-
-    fn array(&mut self, items: &[Value]) -> Result<(), ()> {
-        for (index, item) in items.iter().enumerate() {
-            let depth = self.pointer.len();
-            match item {
-                Value::Object(children) => {
-                    self.pointer
-                        .extend_from_slice(format!("/{index}").as_bytes());
-                    self.object(children)?;
-                }
-                Value::Array(nested) => {
-                    self.pointer
-                        .extend_from_slice(format!("/{index}").as_bytes());
-                    self.array(nested)?;
-                }
-                // `iter_scalar_contexts` ignores list scalars.
-                _ => {}
-            }
-            self.pointer.truncate(depth);
-        }
-        Ok(())
-    }
-
-    fn scalar(
-        &mut self,
-        text: &[u8],
-        members: &[(Cow<[u8]>, Value)],
-        context: &mut Option<Vec<u8>>,
-    ) -> Result<(), ()> {
-        let tag = if text.is_ascii() {
-            if text.len() > self.policy.max_scalar {
-                return Ok(());
-            }
-            self.scalars += 1;
-            self.spans.clear();
-            scan::candidates(text, &mut self.spans);
-            if self.spans.is_empty() {
-                return Ok(());
-            }
-            HIT
-        } else {
-            if characters(text) > self.policy.max_scalar {
-                return Ok(());
-            }
-            // Unicode classes and offsets stay with Python's regexes,
-            // unless no candidate of any family can occur.
-            if !may_match(text) {
-                self.scalars += 1;
-                return Ok(());
-            }
-            PYTHON_SCALAR
-        };
-        if context.is_none() {
-            *context = Some(self.context(members)?);
-        }
-        self.hit(tag, text, context.as_deref().unwrap_or_default())
-    }
-
-    /// A `HIT` with spans, or a `PYTHON_SCALAR` that Python matches itself.
-    fn hit(&mut self, tag: u8, text: &[u8], context: &[u8]) -> Result<(), ()> {
-        self.out.push(tag);
-        put_u64(&mut self.out, self.index);
-        let pointer = std::mem::take(&mut self.pointer);
-        let written = put_bytes(&mut self.out, &pointer);
-        self.pointer = pointer;
-        written?;
-        put_bytes(&mut self.out, text)?;
-        self.out.extend_from_slice(context);
-        if tag == HIT {
-            put_u32(&mut self.out, self.spans.len() as u32);
-            for span in &self.spans {
-                for value in span {
-                    put_u32(&mut self.out, *value);
-                }
-            }
-        }
-        Ok(())
-    }
-}
-
-/// Python `len()` of valid UTF-8: one per non-continuation byte.
-fn characters(text: &[u8]) -> usize {
-    text.iter().filter(|&&byte| byte & 0xc0 != 0x80).count()
-}
-
-/// Necessary conditions for any `URL_RE`, `IP_RE` or `HASH_RE` match, whatever
-/// Unicode semantics apply: a literal `://`, three literal dots, or 32
-/// consecutive ASCII hex digits (the hash class is not case-folded).
-fn may_match(text: &[u8]) -> bool {
-    if text.windows(3).any(|window| window == b"://") {
-        return true;
-    }
-    if text.iter().filter(|&&byte| byte == b'.').count() >= 3 {
-        return true;
-    }
-    let mut run = 0;
-    text.iter().any(|byte| {
-        run = if byte.is_ascii_hexdigit() { run + 1 } else { 0 };
-        run >= 32
-    })
-}
-
-/// `str(row.get("artifact_type") or "")`, or `None` when that is a repr.
-fn artifact_type<'v>(members: &'v [(Cow<[u8]>, Value)]) -> Option<&'v [u8]> {
-    match member(members, b"artifact_type") {
-        None | Some(Value::Null | Value::Bool(false)) => Some(b""),
-        Some(Value::Int(b"0" | b"-0")) => Some(b""),
-        Some(Value::Array(items)) if items.is_empty() => Some(b""),
-        Some(Value::Object(members)) if members.is_empty() => Some(b""),
-        Some(Value::Array(_) | Value::Object(_)) => None,
-        Some(value) => scalar_text(value),
-    }
-}
-
-enum Row {
-    /// Excluded type, or every candidate was emitted natively.
-    Native(u64),
-    /// Python must decode and scan this row.
-    Python,
-}
-
-fn scan_row(
-    policy: &Policy,
-    walker: &mut Walker,
-    members: &[(Cow<[u8]>, Value)],
-    line: &[u8],
-) -> Row {
-    // Every outcome, including an excluded row, starts from an empty reply.
-    walker.out.clear();
-    let Some(kind) = artifact_type(members) else {
-        return Row::Python;
-    };
-    if policy.excluded_types.contains(kind) {
-        return Row::Native(0);
-    }
-    if members
-        .iter()
-        .any(|(name, child)| name.as_ref() == b"ioc_hits" || has_key(child, b"ioc_hits"))
-    {
-        return Row::Python;
-    }
-    walker.scalars = 0;
-    walker.pointer.clear();
-    walker
-        .pointer
-        .extend_from_slice(format!("/artifacts/{}", walker.index).as_bytes());
-    // Bound the reply: a row whose citations would dwarf its own text goes to Python.
-    match walker.object(members) {
-        Ok(()) if walker.out.len() <= 4 * line.len() + 65536 => Row::Native(walker.scalars),
-        _ => Row::Python,
-    }
-}
 
 /// Split like Python's universal-newline text mode: `\n`, `\r\n` or `\r`.
 fn next_line(
@@ -429,21 +68,6 @@ fn next_line(
 
 fn starts_object(line: &[u8]) -> bool {
     line.iter().find(|&&byte| !matches!(byte, b' ' | b'\t')) == Some(&b'{')
-}
-
-fn frame(out: &mut impl Write, records: &mut Vec<u8>) -> io::Result<()> {
-    let length = u32::try_from(records.len()).map_err(|_| invalid("oversized frame"))?;
-    out.write_all(&length.to_le_bytes())?;
-    out.write_all(records)?;
-    records.clear();
-    Ok(())
-}
-
-fn end(out: &mut impl Write, status: u32, total: u64) -> io::Result<()> {
-    let mut records = vec![END];
-    put_u32(&mut records, status);
-    put_u64(&mut records, total);
-    frame(out, &mut records)
 }
 
 pub fn scan(policy: &Policy, mut input: impl BufRead, mut out: impl Write) -> io::Result<()> {
@@ -516,21 +140,6 @@ pub fn scan(policy: &Policy, mut input: impl BufRead, mut out: impl Write) -> io
     out.flush()
 }
 
-fn checkpoint(
-    out: &mut impl Write,
-    records: &mut Vec<u8>,
-    offset: u64,
-    line: u64,
-    index: u64,
-    scalars: u64,
-) -> io::Result<()> {
-    records.push(CHECKPOINT);
-    for value in [offset, line, index, scalars] {
-        put_u64(records, value);
-    }
-    frame(out, records)
-}
-
 /// Python's `open(..., encoding="utf-8")` raises on invalid UTF-8; such a
 /// file is delegated whole so Python raises the same error itself.
 fn valid_utf8(mut file: impl Read) -> io::Result<bool> {
@@ -567,6 +176,8 @@ pub fn run(path: &Path, config: impl Read, mut out: impl Write) -> io::Result<()
 
 #[cfg(test)]
 mod tests {
+    use super::reply::{CHECKPOINT, END, HIT, PYTHON_SCALAR};
+    use super::walk::may_match;
     use super::*;
 
     fn strings(out: &mut Vec<u8>, items: &[&str]) {

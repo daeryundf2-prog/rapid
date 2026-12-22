@@ -169,7 +169,8 @@ struct IndexedFile {
     last_write_ticks: Option<u64>,
 }
 
-fn inventory(ntfs: &Ntfs<Image>) -> Res<BTreeMap<String, IndexedFile>> {
+/// Every allocated base record's slot, with the names and reparse header of its extension records.
+fn read_slots(ntfs: &Ntfs<Image>) -> Res<HashMap<u64, FileSlot>> {
     let record_size = usize::try_from(ntfs.record_size).map_err(|_| "invalid MFT record size")?;
     let size = ntfs.mft_size();
     if !(512..=CHUNK).contains(&record_size)
@@ -218,6 +219,32 @@ fn inventory(ntfs: &Ntfs<Image>) -> Res<BTreeMap<String, IndexedFile>> {
             }
         }
     }
+    Ok(base)
+}
+
+/// The reparse tag of a slot, read from the image when its attribute is nonresident.
+fn slot_reparse_tag(ntfs: &Ntfs<Image>, slot: &FileSlot) -> Res<Option<u32>> {
+    Ok(match slot.reparse_header {
+        Some(ReparseHeader::Resident(tag)) => Some(tag),
+        Some(ReparseHeader::Nonresident {
+            first_cluster,
+            size,
+        }) => {
+            let cluster = u64::try_from(ntfs.cluster_size).map_err(|_| "invalid cluster size")?;
+            let mut vol = ntfs.vol.borrow_mut();
+            if cluster < 8 || first_cluster >= vol.size() / cluster {
+                return Err("reparse header outside image".into());
+            }
+            let header = vol.read(i128::from(first_cluster * cluster), 8)?;
+            Some(reparse_tag(&header, size)?)
+        }
+        None if slot.reparse => Some(0), // Unclassified, as in the ordinary walk.
+        None => None,
+    })
+}
+
+fn inventory(ntfs: &Ntfs<Image>) -> Res<BTreeMap<String, IndexedFile>> {
+    let base = read_slots(ntfs)?;
     let root = ntfs.mft_record(5)?;
     let root_ref = 5 | ((root.sequence as u64) << 48);
     if !base
@@ -228,29 +255,12 @@ fn inventory(ntfs: &Ntfs<Image>) -> Res<BTreeMap<String, IndexedFile>> {
     }
     // An edge is reachable only when its 64-bit parent reference matches a reachable directory.
     // This also excludes orphan records and files below junctions.
-    let mut children = HashMap::<u64, Vec<(String, IndexedFile, bool)>>::new();
+    let mut children = Children::new();
     for (_, slot) in base {
         if slot.reference == root_ref || (slot.reparse && slot.directory) {
             continue;
         }
-        let tag = match slot.reparse_header {
-            Some(ReparseHeader::Resident(tag)) => Some(tag),
-            Some(ReparseHeader::Nonresident {
-                first_cluster,
-                size,
-            }) => {
-                let cluster =
-                    u64::try_from(ntfs.cluster_size).map_err(|_| "invalid cluster size")?;
-                let mut vol = ntfs.vol.borrow_mut();
-                if cluster < 8 || first_cluster >= vol.size() / cluster {
-                    return Err("reparse header outside image".into());
-                }
-                let header = vol.read(i128::from(first_cluster * cluster), 8)?;
-                Some(reparse_tag(&header, size)?)
-            }
-            None if slot.reparse => Some(0), // Unclassified, as in the ordinary walk.
-            None => None,
-        };
+        let tag = slot_reparse_tag(ntfs, &slot)?;
         if tag.is_some_and(|t| t == 0 || t & REPARSE_TAG_NAME_SURROGATE != 0) {
             continue;
         }
@@ -281,6 +291,13 @@ fn inventory(ntfs: &Ntfs<Image>) -> Res<BTreeMap<String, IndexedFile>> {
             }
         }
     }
+    reachable_files(children, root_ref)
+}
+
+type Children = HashMap<u64, Vec<(String, IndexedFile, bool)>>;
+
+/// The files below the root by relative path, following each directory's reference.
+fn reachable_files(mut children: Children, root_ref: u64) -> Res<BTreeMap<String, IndexedFile>> {
     let mut files = BTreeMap::new();
     let mut visited = HashSet::new();
     let mut queue = vec![(String::new(), root_ref)];

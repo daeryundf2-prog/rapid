@@ -11,7 +11,9 @@ use pyo3::prelude::*;
 use pyo3::types::PyBytes;
 use serde_json::{Map, Value};
 
-use super::{event_ticks, needs_python_json, ProjectedRow, RecordReader, BATCH_RECORDS};
+use super::event_time::event_ticks;
+use super::reader::{RecordReader, BATCH_RECORDS};
+use super::{needs_python_json, ProjectedRow};
 
 /// Coded columns and their lengths, and whether a profile can supply any time field.
 type ProfileSpecs = HashMap<String, (HashMap<String, usize>, bool)>;

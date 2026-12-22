@@ -82,6 +82,24 @@ fn reparse_header(attr: &[u8]) -> Result<Option<ReparseHeader>, &'static str> {
     }))
 }
 
+/// The logical size an unnamed `$DATA` attribute states.
+fn unnamed_data_size(attr: &[u8]) -> Result<Option<u64>, &'static str> {
+    // Only the leading extent of the unnamed stream owns its logical EOF.
+    Ok(match attr[8] {
+        0 => {
+            let size = u32_at(attr, 0x10);
+            let start = u16_at(attr, 0x14);
+            if start < 24 || start > attr.len() || size > (attr.len() - start) as u64 {
+                return Err("invalid resident data bounds");
+            }
+            Some(size)
+        }
+        1 if attr.len() >= 64 && u64_at(attr, 0x10) == 0 => Some(u64_at(attr, 0x30)),
+        1 if attr.len() >= 64 => None,
+        _ => return Err("invalid unnamed data header"),
+    })
+}
+
 /// Parent and base references retain their sequence numbers. Free and all-zero slots have no
 /// namespace entries. An unreadable allocated record makes a listing indeterminate.
 pub fn file_slot(raw: &[u8], number: u64) -> Result<Option<FileSlot>, &'static str> {
@@ -135,21 +153,7 @@ pub fn file_slot(raw: &[u8], number: u64) -> Result<Option<FileSlot>, &'static s
             slot.has_attribute_list = true;
         }
         if kind == 0x80 && attr[9] == 0 {
-            // Only the leading extent of the unnamed stream owns its logical EOF.
-            let size = match attr[8] {
-                0 => {
-                    let size = u32_at(attr, 0x10);
-                    let start = u16_at(attr, 0x14);
-                    if start < 24 || start > len || size > (len - start) as u64 {
-                        return Err("invalid resident data bounds");
-                    }
-                    Some(size)
-                }
-                1 if len >= 64 && u64_at(attr, 0x10) == 0 => Some(u64_at(attr, 0x30)),
-                1 if len >= 64 => None,
-                _ => return Err("invalid unnamed data header"),
-            };
-            if let Some(size) = size {
+            if let Some(size) = unnamed_data_size(attr)? {
                 if size > i64::MAX as u64 || slot.unnamed_size.replace(size).is_some() {
                     return Err("invalid or duplicate unnamed stream size");
                 }

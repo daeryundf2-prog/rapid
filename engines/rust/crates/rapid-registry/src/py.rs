@@ -12,167 +12,22 @@ use std::ffi::CStr;
 
 use pyo3::buffer::PyBuffer;
 use pyo3::exceptions::PyValueError;
-use pyo3::ffi;
-use pyo3::intern;
 use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PyDict, PyList, PyString, PyTuple};
+use pyo3::{ffi, intern};
 
-use crate::hive::{ErrorJournal, Geometry, Hive, Key, KeyWalk, Value, ValueData, WalkEntry};
-use crate::scan::{self, FreeCellKind};
-use crate::text;
+use crate::hive::{ErrorJournal, Geometry, Hive, Key, KeyWalk, Value};
+use crate::{scan, text};
+use free_cells::free_cell_row;
+use objects::{py_key, py_value, value_data_object};
+use walk::PyEntry;
 
-#[pyclass(name = "NativeRegistryKey", module = "rapid_registry_native", frozen)]
-pub struct PyKey {
-    #[pyo3(get)]
-    offset: u32,
-    name: Py<PyString>,
-    name_encoding: &'static str,
-    #[pyo3(get)]
-    flags: u16,
-    #[pyo3(get)]
-    last_written_filetime: u64,
-    #[pyo3(get)]
-    parent_offset: u32,
-    #[pyo3(get)]
-    subkey_count: u32,
-    #[pyo3(get)]
-    subkey_list_offset: u32,
-    #[pyo3(get)]
-    value_count: u32,
-    #[pyo3(get)]
-    value_list_offset: u32,
-    #[pyo3(get)]
-    allocated: bool,
-}
+mod free_cells;
+mod objects;
+mod walk;
 
-#[pymethods]
-impl PyKey {
-    #[getter]
-    fn name(&self, py: Python<'_>) -> Py<PyString> {
-        self.name.clone_ref(py)
-    }
-
-    #[getter]
-    fn name_encoding<'py>(&self, py: Python<'py>) -> Bound<'py, PyString> {
-        PyString::intern_bound(py, self.name_encoding)
-    }
-
-    #[getter]
-    fn last_written_at(&self) -> String {
-        text::filetime_to_iso_ticks(self.last_written_filetime)
-    }
-
-    fn __repr__(&self, py: Python<'_>) -> String {
-        format!(
-            "NativeRegistryKey(offset={}, name={:?})",
-            self.offset,
-            self.name.bind(py).to_string()
-        )
-    }
-}
-
-#[pyclass(name = "NativeRegistryValue", module = "rapid_registry_native", frozen)]
-pub struct PyValue {
-    #[pyo3(get)]
-    offset: u32,
-    name: Py<PyString>,
-    name_encoding: &'static str,
-    #[pyo3(get)]
-    value_type: u32,
-    #[pyo3(get)]
-    data_size: u32,
-    #[pyo3(get)]
-    data_offset: u32,
-    #[pyo3(get)]
-    inline: bool,
-    #[pyo3(get)]
-    flags: u16,
-    #[pyo3(get)]
-    allocated: bool,
-}
-
-#[pymethods]
-impl PyValue {
-    #[getter]
-    fn name(&self, py: Python<'_>) -> Py<PyString> {
-        self.name.clone_ref(py)
-    }
-
-    #[getter]
-    fn name_encoding<'py>(&self, py: Python<'py>) -> Bound<'py, PyString> {
-        PyString::intern_bound(py, self.name_encoding)
-    }
-
-    fn __repr__(&self, py: Python<'_>) -> String {
-        format!(
-            "NativeRegistryValue(offset={}, name={:?})",
-            self.offset,
-            self.name.bind(py).to_string()
-        )
-    }
-}
-
-impl PyValue {
-    /// Core value for data reads (which never look at the name).
-    fn core(&self) -> Value {
-        Value {
-            offset: self.offset,
-            name: String::new(),
-            name_encoding: self.name_encoding,
-            value_type: self.value_type,
-            data_size: self.data_size,
-            data_offset: self.data_offset,
-            inline: self.inline,
-            flags: self.flags,
-            allocated: self.allocated,
-        }
-    }
-}
-
-fn py_key(py: Python<'_>, key: Key) -> PyResult<Py<PyKey>> {
-    Py::new(
-        py,
-        PyKey {
-            offset: key.offset,
-            name: PyString::new_bound(py, &key.name).unbind(),
-            name_encoding: key.name_encoding,
-            flags: key.flags,
-            last_written_filetime: key.last_written_filetime,
-            parent_offset: key.parent_offset,
-            subkey_count: key.subkey_count,
-            subkey_list_offset: key.subkey_list_offset,
-            value_count: key.value_count,
-            value_list_offset: key.value_list_offset,
-            allocated: key.allocated,
-        },
-    )
-}
-
-fn py_value(py: Python<'_>, value: Value) -> PyResult<Py<PyValue>> {
-    Py::new(
-        py,
-        PyValue {
-            offset: value.offset,
-            name: PyString::new_bound(py, &value.name).unbind(),
-            name_encoding: value.name_encoding,
-            value_type: value.value_type,
-            data_size: value.data_size,
-            data_offset: value.data_offset,
-            inline: value.inline,
-            flags: value.flags,
-            allocated: value.allocated,
-        },
-    )
-}
-
-fn value_data_object(py: Python<'_>, data: ValueData) -> PyObject {
-    match data {
-        ValueData::Text(text) => text.into_py(py),
-        ValueData::MultiText(items) => PyList::new_bound(py, items).into_any().unbind(),
-        ValueData::Integer(number) => number.into_py(py),
-        ValueData::Bytes(raw) => PyBytes::new_bound(py, &raw).into_any().unbind(),
-    }
-}
+pub use objects::{PyKey, PyValue};
+pub use walk::PyKeyWalk;
 
 /// `str(name).casefold() == wanted_folded`: ASCII names fold in Rust, others through Python's
 /// own `str.casefold` so the Unicode tables match the running interpreter exactly.
@@ -191,10 +46,7 @@ fn find_by_name<T>(
                     .zip(wanted_folded.bytes())
                     .all(|(left, right)| left.to_ascii_lowercase() == right)
         } else {
-            let folded: String = PyString::new_bound(py, raw)
-                .call_method0(intern!(py, "casefold"))?
-                .extract()?;
-            folded == wanted_folded
+            casefold(py, &PyString::new_bound(py, raw))? == wanted_folded
         };
         if matches {
             return Ok(Some(entry));
@@ -220,26 +72,6 @@ fn narrow_offset(relative_offset: u64, journal: &mut ErrorJournal) -> Option<u32
 
 fn casefold(py: Python<'_>, name: &Bound<'_, PyString>) -> PyResult<String> {
     name.call_method0(intern!(py, "casefold"))?.extract()
-}
-
-struct PyEntry {
-    parts: Py<PyTuple>,
-    key: Py<PyKey>,
-    offset: u32,
-    subkey_count: u32,
-    subkey_list_offset: u32,
-}
-
-impl WalkEntry for PyEntry {
-    fn offset(&self) -> u32 {
-        self.offset
-    }
-    fn subkey_count(&self) -> u32 {
-        self.subkey_count
-    }
-    fn subkey_list_offset(&self) -> u32 {
-        self.subkey_list_offset
-    }
 }
 
 /// A read-only view of a mutable exporter is still mutable through its owner. Recognize
@@ -286,7 +118,7 @@ impl PyReader {
     /// bytearray. Exact bytes and the stdlib's read-only file mapping are pinned and have
     /// no Python writer. A mapped evidence file, as with any mmap read, must remain stable
     /// throughout the scan. Never infer immutability from Py_buffer.readonly alone.
-    fn read<T>(&self, work: impl FnOnce(&Hive<'_>) -> T) -> PyResult<T> {
+    pub(super) fn read<T>(&self, work: impl FnOnce(&Hive<'_>) -> T) -> PyResult<T> {
         let data = if self.detach_in_place {
             Cow::Borrowed(self.data()?)
         } else {
@@ -297,7 +129,7 @@ impl PyReader {
     }
 
     /// Apply journaled walk errors to the hive's `errors` Counter (`errors[key] += 1`).
-    fn flush(&self, py: Python<'_>, journal: ErrorJournal) -> PyResult<()> {
+    pub(super) fn flush(&self, py: Python<'_>, journal: ErrorJournal) -> PyResult<()> {
         if journal.is_empty() {
             return Ok(());
         }
@@ -594,74 +426,7 @@ impl PyReader {
             self.read(|hive| py.allow_threads(|| scan::free_cell_candidates(hive)))?;
         let candidates = PyList::empty_bound(py);
         for cell in cells {
-            let row = PyDict::new_bound(py);
-            match &cell.kind {
-                FreeCellKind::Key(key) => {
-                    row.set_item("cell_kind", "key-node")?;
-                    row.set_item("cell_signature", "nk")?;
-                    row.set_item("cell_offset", cell.cell_offset)?;
-                    row.set_item("cell_size", cell.cell_size)?;
-                    row.set_item("allocation_status", "free-or-deleted-candidate")?;
-                    row.set_item("flags", key.flags)?;
-                    row.set_item("name", &key.name)?;
-                    row.set_item("name_encoding", key.name_encoding)?;
-                    row.set_item("last_written_at", &key.last_written_at)?;
-                    row.set_item(
-                        "parent_cell_offset",
-                        scan::relative_to_file_offset(key.parent_cell_relative_offset),
-                    )?;
-                    row.set_item(
-                        "parent_cell_relative_offset",
-                        key.parent_cell_relative_offset,
-                    )?;
-                    row.set_item(
-                        "subkey_count",
-                        u64::from(key.stable_subkey_count) + u64::from(key.volatile_subkey_count),
-                    )?;
-                    row.set_item("stable_subkey_count", key.stable_subkey_count)?;
-                    row.set_item("volatile_subkey_count", key.volatile_subkey_count)?;
-                    row.set_item("stable_subkey_list_offset", 0)?;
-                    row.set_item("volatile_subkey_list_offset", 0)?;
-                    row.set_item("value_count", key.value_count)?;
-                    row.set_item(
-                        "value_list_offset",
-                        scan::relative_to_file_offset(key.value_list_relative_offset),
-                    )?;
-                    row.set_item("value_list_relative_offset", key.value_list_relative_offset)?;
-                }
-                FreeCellKind::Value(value) => {
-                    let inline = value.data_raw_size & 0x8000_0000 != 0;
-                    row.set_item("cell_kind", "value")?;
-                    row.set_item("cell_signature", "vk")?;
-                    row.set_item("cell_offset", cell.cell_offset)?;
-                    row.set_item("cell_size", cell.cell_size)?;
-                    row.set_item("allocation_status", "free-or-deleted-candidate")?;
-                    row.set_item("flags", value.flags)?;
-                    row.set_item("name", &value.name)?;
-                    row.set_item("name_encoding", value.name_encoding)?;
-                    row.set_item("value_type", text::value_type_name(value.value_type))?;
-                    row.set_item("value_data_size", value.data_raw_size & 0x7FFF_FFFF)?;
-                    row.set_item(
-                        "value_data_offset",
-                        if inline {
-                            u64::from(value.data_relative_offset)
-                        } else {
-                            scan::relative_to_file_offset(value.data_relative_offset)
-                        },
-                    )?;
-                    row.set_item("value_data_relative_offset", value.data_relative_offset)?;
-                    row.set_item("value_data_inline", inline)?;
-                    row.set_item("value_data_raw_size", value.data_raw_size)?;
-                }
-            }
-            row.set_item(
-                "cell_relative_offset",
-                cell.cell_offset - crate::hive::HIVE_BIN_BASE_OFFSET as u64,
-            )?;
-            row.set_item("cell_scan_method", "hbin-walk")?;
-            row.set_item("hbin_offset", cell.hbin_offset)?;
-            row.set_item("cell_index", cell.cell_index)?;
-            candidates.append(row)?;
+            candidates.append(free_cell_row(py, &cell)?)?;
         }
         let counters = PyDict::new_bound(py);
         for (name, count) in stats.0 {
@@ -688,58 +453,6 @@ impl PyReader {
                 )
             })
         })
-    }
-}
-
-/// Iterator returned by `RegistryReader.iter_keys`: yields (components tuple, key).
-#[pyclass(module = "rapid_registry_native")]
-pub struct PyKeyWalk {
-    reader: Py<PyReader>,
-    walk: KeyWalk<PyEntry>,
-}
-
-#[pymethods]
-impl PyKeyWalk {
-    fn __iter__(slf: PyRef<'_, Self>) -> PyRef<'_, Self> {
-        slf
-    }
-
-    fn __next__(&mut self, py: Python<'_>) -> PyResult<Option<(Py<PyTuple>, Py<PyKey>)>> {
-        let reader = self.reader.bind(py).try_borrow()?;
-        let mut journal = ErrorJournal::new();
-        let mut failure: Option<PyErr> = None;
-        let walk = &mut self.walk;
-        let next = reader.read(|hive| {
-            walk.next_entry(hive, &mut journal, |parent, key| {
-                let parent_parts = parent.parts.bind(py);
-                let name = PyString::new_bound(py, &key.name);
-                let mut items: Vec<Bound<'_, PyAny>> = parent_parts.iter().collect();
-                items.push(name.into_any());
-                let parts = PyTuple::new_bound(py, items);
-                let (offset, subkey_count, subkey_list_offset) =
-                    (key.offset, key.subkey_count, key.subkey_list_offset);
-                let key = match py_key(py, key) {
-                    Ok(key) => key,
-                    Err(error) => {
-                        failure.get_or_insert(error);
-                        Py::clone_ref(&parent.key, py)
-                    }
-                };
-                PyEntry {
-                    parts: parts.unbind(),
-                    key,
-                    offset,
-                    subkey_count,
-                    subkey_list_offset,
-                }
-            })
-        })?;
-        let next = next.map(|entry| (entry.parts.clone_ref(py), entry.key.clone_ref(py)));
-        reader.flush(py, journal)?;
-        if let Some(error) = failure {
-            return Err(error);
-        }
-        Ok(next)
     }
 }
 
