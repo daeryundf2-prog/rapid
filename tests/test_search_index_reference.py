@@ -7,7 +7,12 @@ import unittest
 from pathlib import Path
 
 from rapidtriage.core.search_index.build import build_search_index, index_meta
-from rapidtriage.core.search_index.engine import Budget, QueryRequest, run_query
+from rapidtriage.core.search_index.engine import (
+    Budget,
+    QueryRequest,
+    run_hashes,
+    run_query,
+)
 from rapidtriage.core.search_index.schema import INDEX_FILE_NAME
 from tests.search_index_fixture import write_kind
 
@@ -116,6 +121,14 @@ class PagingTests(IndexedRowsCase):
         for collapse in (True, False):
             with self.subTest(collapse=collapse):
                 self.assertEqual(self.pages("행", sort="path", limit=1, collapse=collapse), [3, 1, 2, 0])
+
+
+class HashLookupTests(IndexedRowsCase):
+    def test_a_digest_reports_every_row_that_has_it(self) -> None:
+        digest = "ab" * 32
+        self.build([{"details": {"message": "행", "sha256": digest}} for _ in range(5)])
+        result = run_hashes(self.index, index_meta(self.index) or {}, [("sha256", digest)], budget=Budget(15), docs_per_hash=2)
+        self.assertEqual((len(result["matched"][0]["docs"]), result["matched"][0]["doc_count"]), (2, 5))
 
 
 if __name__ == "__main__":

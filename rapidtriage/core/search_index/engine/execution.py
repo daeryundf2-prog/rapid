@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sqlite3
+from collections import Counter
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -498,10 +499,12 @@ def run_hashes(
         warnings: list[str] = []
         missing_hash_counts = index.hash_coverage((algorithm for algorithm, _ in hashes), warnings)
         hits: dict[tuple[str, str], list[int]] = {}
+        counts: Counter[tuple[str, str]] = Counter()
         for algorithm, value, doc_id in connection.execute(
             "SELECT h.algorithm, h.value, h.doc_id FROM temp.wanted w JOIN search_hash h ON h.algorithm = w.algorithm AND h.value = w.value ORDER BY h.doc_id"
         ):
             bucket = hits.setdefault((str(algorithm), str(value)), [])
+            counts[str(algorithm), str(value)] += 1
             if len(bucket) < docs_per_hash:
                 bucket.append(int(doc_id))
         tz = index.tz(None)
@@ -512,7 +515,7 @@ def run_hashes(
             budget.check()
         for (algorithm, value), ids in sorted(hits.items()):
             docs = [_row_payload(details[doc_id], tz=tz, terms=[], regexes=[], highlight=False, ts_kinds=None) for doc_id in ids if doc_id in details]
-            matched.append({"hash": value, "algorithm": algorithm, "docs": docs, "doc_count": len(docs)})
+            matched.append({"hash": value, "algorithm": algorithm, "docs": docs, "doc_count": counts[algorithm, value]})
         unique = int(connection.execute("SELECT COUNT(*) FROM temp.wanted").fetchone()[0])
     return {
         "matched": matched,
