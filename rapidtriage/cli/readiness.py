@@ -39,6 +39,113 @@ from .helpers import (
 )
 
 
+def _write_template(args: argparse.Namespace, payload: dict[str, object]) -> dict[str, object]:
+    template_payload = build_known_answer_manifest_template(
+        payload.get("all_items", []),
+        next_gate=args.next_gate or "validated",
+        limit=args.limit,
+    )
+    template_payload["outputs"] = write_known_answer_manifest_template(
+        template_payload,
+        resolved_path(args.write_known_answer_template),
+    )
+    return template_payload
+
+
+def _write_template_batches(
+    args: argparse.Namespace, parser: argparse.ArgumentParser, payload: dict[str, object],
+) -> dict[str, object]:
+    try:
+        template_item_numbers = parse_item_range(args.template_items)
+        batch_payload = build_known_answer_template_batches(
+            payload.get("all_items", []),
+            item_numbers=template_item_numbers,
+            batch_size=args.template_batch_size,
+            next_gate=args.next_gate or "validated",
+        )
+        batch_outputs = write_known_answer_template_batches(
+            batch_payload,
+            resolved_path(args.write_known_answer_template_dir),
+        )
+    except CommercialReadinessError as exc:
+        parser.error(str(exc))
+    batch_payload["outputs"] = batch_outputs
+    return batch_payload
+
+
+def _print_priority_work_plan(args: argparse.Namespace, payload: dict[str, object], focused_items: list[object]) -> None:
+    if args.next_gate:
+        print(f"Focused next gate: {args.next_gate}")
+        focus_source = focused_items
+    else:
+        focus_source = payload.get("priority_work_plan", [])
+    if isinstance(focus_source, list) and focus_source:
+        print("Priority work plan:")
+        for item in focus_source[: max(args.limit, 0)]:
+            if not isinstance(item, dict):
+                continue
+            action = str(item.get("required_action") or item.get("remaining_gap") or item.get("release_gate") or "")
+            if len(action) > 140:
+                action = action[:137].rstrip() + "..."
+            print(
+                f"- #{item.get('number')} {item.get('title')} "
+                f"[{item.get('category')}, {item.get('severity')}, next={item.get('next_gate') or item.get('next_required_gate')}]: "
+                f"{action}"
+            )
+
+
+def _print_commercial_readiness(args: argparse.Namespace, payload: dict[str, object], focused_items: list[object]) -> None:
+    print("RapidTriage commercial readiness gate")
+    print(f"Status: {payload['status']}")
+    print(f"Readiness score: {payload['readiness_score']}/100")
+    print(f"Non-commercial items: {payload['non_commercial_count']}/{payload['item_count']}")
+    print(f"Commercial claim allowed: {payload['commercial_claim_allowed']}")
+    maturity_summary = payload.get("maturity_gate_summary")
+    if isinstance(maturity_summary, dict):
+        gate_counts = maturity_summary.get("gate_counts")
+        if isinstance(gate_counts, dict):
+            print("Maturity gates:")
+            for gate_name in ("implemented", "usable", "validated", "commercial_grade"):
+                counts = gate_counts.get(gate_name)
+                if isinstance(counts, dict):
+                    print(f"- {gate_name}: {counts.get('passed', 0)} passed / {counts.get('failed', 0)} remaining")
+    validation_summary = payload.get("validation_evidence_summary")
+    if isinstance(validation_summary, dict) and validation_summary.get("validation_package_attached"):
+        print(
+            "Validation evidence attached: "
+            f"{validation_summary.get('items_with_passed_validation_evidence', 0)} items"
+        )
+    mac_first_summary = payload.get("mac_first_evidence_summary")
+    if isinstance(mac_first_summary, dict) and mac_first_summary.get("attached"):
+        print(f"Mac-first evidence attached: {mac_first_summary.get('evidence_count', 0)} file(s)")
+    separation = payload.get("blocker_separation_profile")
+    if isinstance(separation, dict):
+        summary = separation.get("summary") if isinstance(separation.get("summary"), dict) else {}
+        print(
+            "Blocker separation: "
+            f"internal work {summary.get('internal_work_available', 0)}, "
+            f"external/trusted evidence {summary.get('external_or_trusted_evidence_required', 0)}"
+        )
+    _print_priority_work_plan(args, payload, focused_items)
+    if payload.get("outputs"):
+        outputs = payload["outputs"]
+        print(f"Saved JSON: {outputs['json']}")
+        print(f"Saved Markdown: {outputs['markdown']}")
+    if payload.get("known_answer_manifest_template"):
+        template = payload["known_answer_manifest_template"]
+        if isinstance(template, dict) and isinstance(template.get("outputs"), dict):
+            outputs = template["outputs"]
+            print(f"Saved known-answer template JSON: {outputs['json']}")
+            print(f"Saved known-answer template Markdown: {outputs['markdown']}")
+    if payload.get("known_answer_manifest_template_batches"):
+        batches = payload["known_answer_manifest_template_batches"]
+        if isinstance(batches, dict) and isinstance(batches.get("outputs"), dict):
+            outputs = batches["outputs"]
+            print(f"Saved known-answer batch index JSON: {outputs['index_json']}")
+            print(f"Saved known-answer batch index Markdown: {outputs['index_markdown']}")
+            print(f"Known-answer batches: {outputs['batch_count']}")
+
+
 def handle_commercial_readiness(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_set) -> int:
         try:
             payload = build_commercial_readiness_report(
@@ -68,106 +175,13 @@ def handle_commercial_readiness(args: argparse.Namespace, parser: argparse.Argum
         elif args.limit != 25:
             payload["priority_work_plan"] = payload.get("priority_work_plan", [])[: max(args.limit, 0)]
         if args.write_known_answer_template:
-            template_next_gate = args.next_gate or "validated"
-            template_payload = build_known_answer_manifest_template(
-                payload.get("all_items", []),
-                next_gate=template_next_gate,
-                limit=args.limit,
-            )
-            template_outputs = write_known_answer_manifest_template(
-                template_payload,
-                resolved_path(args.write_known_answer_template),
-            )
-            template_payload["outputs"] = template_outputs
-            payload["known_answer_manifest_template"] = template_payload
+            payload["known_answer_manifest_template"] = _write_template(args, payload)
         if args.write_known_answer_template_dir:
-            template_next_gate = args.next_gate or "validated"
-            try:
-                template_item_numbers = parse_item_range(args.template_items)
-                batch_payload = build_known_answer_template_batches(
-                    payload.get("all_items", []),
-                    item_numbers=template_item_numbers,
-                    batch_size=args.template_batch_size,
-                    next_gate=template_next_gate,
-                )
-                batch_outputs = write_known_answer_template_batches(
-                    batch_payload,
-                    resolved_path(args.write_known_answer_template_dir),
-                )
-            except CommercialReadinessError as exc:
-                parser.error(str(exc))
-            batch_payload["outputs"] = batch_outputs
-            payload["known_answer_manifest_template_batches"] = batch_payload
-        stdout_payload = compact_commercial_readiness_payload(payload, limit=args.limit)
+            payload["known_answer_manifest_template_batches"] = _write_template_batches(args, parser, payload)
         if args.json:
-            print_json(stdout_payload)
+            print_json(compact_commercial_readiness_payload(payload, limit=args.limit))
         else:
-            print("RapidTriage commercial readiness gate")
-            print(f"Status: {payload['status']}")
-            print(f"Readiness score: {payload['readiness_score']}/100")
-            print(f"Non-commercial items: {payload['non_commercial_count']}/{payload['item_count']}")
-            print(f"Commercial claim allowed: {payload['commercial_claim_allowed']}")
-            maturity_summary = payload.get("maturity_gate_summary")
-            if isinstance(maturity_summary, dict):
-                gate_counts = maturity_summary.get("gate_counts")
-                if isinstance(gate_counts, dict):
-                    print("Maturity gates:")
-                    for gate_name in ("implemented", "usable", "validated", "commercial_grade"):
-                        counts = gate_counts.get(gate_name)
-                        if isinstance(counts, dict):
-                            print(f"- {gate_name}: {counts.get('passed', 0)} passed / {counts.get('failed', 0)} remaining")
-            validation_summary = payload.get("validation_evidence_summary")
-            if isinstance(validation_summary, dict) and validation_summary.get("validation_package_attached"):
-                print(
-                    "Validation evidence attached: "
-                    f"{validation_summary.get('items_with_passed_validation_evidence', 0)} items"
-                )
-            mac_first_summary = payload.get("mac_first_evidence_summary")
-            if isinstance(mac_first_summary, dict) and mac_first_summary.get("attached"):
-                print(f"Mac-first evidence attached: {mac_first_summary.get('evidence_count', 0)} file(s)")
-            separation = payload.get("blocker_separation_profile")
-            if isinstance(separation, dict):
-                summary = separation.get("summary") if isinstance(separation.get("summary"), dict) else {}
-                print(
-                    "Blocker separation: "
-                    f"internal work {summary.get('internal_work_available', 0)}, "
-                    f"external/trusted evidence {summary.get('external_or_trusted_evidence_required', 0)}"
-                )
-            if args.next_gate:
-                print(f"Focused next gate: {args.next_gate}")
-                focus_source = focused_items
-            else:
-                focus_source = payload.get("priority_work_plan", [])
-            if isinstance(focus_source, list) and focus_source:
-                print("Priority work plan:")
-                for item in focus_source[: max(args.limit, 0)]:
-                    if not isinstance(item, dict):
-                        continue
-                    action = str(item.get("required_action") or item.get("remaining_gap") or item.get("release_gate") or "")
-                    if len(action) > 140:
-                        action = action[:137].rstrip() + "..."
-                    print(
-                        f"- #{item.get('number')} {item.get('title')} "
-                        f"[{item.get('category')}, {item.get('severity')}, next={item.get('next_gate') or item.get('next_required_gate')}]: "
-                        f"{action}"
-                    )
-            if payload.get("outputs"):
-                outputs = payload["outputs"]
-                print(f"Saved JSON: {outputs['json']}")
-                print(f"Saved Markdown: {outputs['markdown']}")
-            if payload.get("known_answer_manifest_template"):
-                template = payload["known_answer_manifest_template"]
-                if isinstance(template, dict) and isinstance(template.get("outputs"), dict):
-                    outputs = template["outputs"]
-                    print(f"Saved known-answer template JSON: {outputs['json']}")
-                    print(f"Saved known-answer template Markdown: {outputs['markdown']}")
-            if payload.get("known_answer_manifest_template_batches"):
-                batches = payload["known_answer_manifest_template_batches"]
-                if isinstance(batches, dict) and isinstance(batches.get("outputs"), dict):
-                    outputs = batches["outputs"]
-                    print(f"Saved known-answer batch index JSON: {outputs['index_json']}")
-                    print(f"Saved known-answer batch index Markdown: {outputs['index_markdown']}")
-                    print(f"Known-answer batches: {outputs['batch_count']}")
+            _print_commercial_readiness(args, payload, focused_items)
         return 1 if args.strict and not payload["commercial_claim_allowed"] else 0
 
 

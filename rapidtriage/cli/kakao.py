@@ -118,13 +118,11 @@ def handle_kakaotalk_decrypt(args: argparse.Namespace, parser: argparse.Argument
             },
             output_files=[("kakaotalk-decrypt-json", output)]
             + (
-                [
-                    ("decrypted-dir", Path(str(payload["entries"][0]["decrypted_path"])).parent)
-                    for _ in [0]
-                    if args.write_decrypted
-                    and payload.get("entries")
-                    and payload["entries"][0].get("decrypted_path")
-                ]
+                [("decrypted-dir", Path(str(payload["entries"][0]["decrypted_path"])).parent)]
+                if args.write_decrypted
+                and payload.get("entries")
+                and payload["entries"][0].get("decrypted_path")
+                else []
             ),
             notes=[
                 "KakaoTalk secrets are intentionally redacted from the audit log.",

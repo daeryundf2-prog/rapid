@@ -61,7 +61,7 @@ def handle_case(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_
                 tags=args.tag or [],
                 note=args.note,
                 review_status=args.review_status,
-                include_in_report=args.include_in_report if args.include_in_report else None,
+                include_in_report=args.include_in_report or None,
             )
         except (FileNotFoundError, CaseBookmarkError) as exc:
             parser.error(str(exc))
@@ -175,6 +175,49 @@ def handle_case_acquisition(args: argparse.Namespace, parser: argparse.ArgumentP
 
 
 
+def _required_case_id(args: argparse.Namespace, parser: argparse.ArgumentParser, option: str) -> str:
+    case_id = args.case_id or args.create_case
+    if not case_id:
+        parser.error(f"--case-id or --create-case is required with {option}")
+    return case_id
+
+
+def _print_case_db_summary(payload: dict[str, object]) -> None:
+    print(f"Initialized case DB: {payload['database']}")
+    print(f"Schema version: {payload['schema_version']}")
+    created_case = payload["created_case"]
+    if created_case:
+        print(f"Created case: {created_case['case_id']}")
+    imported_run = payload["imported_run"]
+    if imported_run:
+        print(f"Imported run into case: {imported_run['case_id']}")
+        print(f"Import counts: {imported_run['summary']}")
+    imported_vsc_compare = payload["imported_vsc_compare"]
+    if imported_vsc_compare:
+        print(f"Imported VSC compare into case: {imported_vsc_compare['case_id']}")
+        print(f"VSC import counts: {imported_vsc_compare['summary']}")
+    imported_worker_jsonl = payload["imported_worker_jsonl"]
+    if imported_worker_jsonl:
+        print(f"Imported worker JSONL into case: {imported_worker_jsonl['case_id']}")
+        print(f"Worker import counts: {imported_worker_jsonl['summary']}")
+    search_index_health = payload["search_index_health"]
+    if search_index_health:
+        print(
+            "Search index health: "
+            f"{search_index_health['status']} "
+            f"(missing={search_index_health['summary']['missing_index_rows']}, "
+            f"orphan={search_index_health['summary']['orphan_fts_rows']})"
+        )
+    rebuilt_search_indexes = payload["rebuilt_search_indexes"]
+    if rebuilt_search_indexes:
+        print(f"Rebuilt search indexes: {rebuilt_search_indexes['status']}")
+    cases = payload["cases"]
+    if cases:
+        print(f"Cases: {len(cases)}")
+        for case in cases:
+            print(f"- {case['case_id']}: {case['name']}")
+
+
 def handle_case_db(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_set) -> int:
         database_path = resolved_path(args.database)
         try:
@@ -203,41 +246,31 @@ def handle_case_db(args: argparse.Namespace, parser: argparse.ArgumentParser, ru
                     params_json=json.dumps({"command": "case-db"}, ensure_ascii=False),
                 )
             if args.import_run:
-                import_case_id = args.case_id or args.create_case
-                if not import_case_id:
-                    parser.error("--case-id or --create-case is required with --import-run")
+                import_case_id = _required_case_id(args, parser, "--import-run")
                 imported_run = database.import_run_output(
                     resolved_path(args.import_run),
                     case_id=import_case_id,
                     case_name=args.name,
                 )
             if args.import_vsc_compare:
-                import_case_id = args.case_id or args.create_case
-                if not import_case_id:
-                    parser.error("--case-id or --create-case is required with --import-vsc-compare")
+                import_case_id = _required_case_id(args, parser, "--import-vsc-compare")
                 imported_vsc_compare = database.import_vsc_compare(
                     resolved_path(args.import_vsc_compare),
                     case_id=import_case_id,
                     case_name=args.name,
                 )
             if args.import_worker_jsonl:
-                import_case_id = args.case_id or args.create_case
-                if not import_case_id:
-                    parser.error("--case-id or --create-case is required with --import-worker-jsonl")
+                import_case_id = _required_case_id(args, parser, "--import-worker-jsonl")
                 imported_worker_jsonl = database.import_worker_jsonl(
                     resolved_path(args.import_worker_jsonl),
                     case_id=import_case_id,
                     case_name=args.name,
                 )
             if args.search_index_health:
-                health_case_id = args.case_id or args.create_case
-                if not health_case_id:
-                    parser.error("--case-id or --create-case is required with --search-index-health")
+                health_case_id = _required_case_id(args, parser, "--search-index-health")
                 search_index_health = database.search_index_health(health_case_id)
             if args.rebuild_search_indexes:
-                rebuild_case_id = args.case_id or args.create_case
-                if not rebuild_case_id:
-                    parser.error("--case-id or --create-case is required with --rebuild-search-indexes")
+                rebuild_case_id = _required_case_id(args, parser, "--rebuild-search-indexes")
                 rebuilt_search_indexes = database.rebuild_search_indexes(rebuild_case_id)
                 search_index_health = rebuilt_search_indexes["after"]
             cases = database.list_cases() if args.list or created_case is not None else []
@@ -259,32 +292,7 @@ def handle_case_db(args: argparse.Namespace, parser: argparse.ArgumentParser, ru
         if args.json:
             print_json(payload)
         else:
-            print(f"Initialized case DB: {database_path}")
-            print(f"Schema version: {payload['schema_version']}")
-            if created_case:
-                print(f"Created case: {created_case.case_id}")
-            if imported_run:
-                print(f"Imported run into case: {imported_run['case_id']}")
-                print(f"Import counts: {imported_run['summary']}")
-            if imported_vsc_compare:
-                print(f"Imported VSC compare into case: {imported_vsc_compare['case_id']}")
-                print(f"VSC import counts: {imported_vsc_compare['summary']}")
-            if imported_worker_jsonl:
-                print(f"Imported worker JSONL into case: {imported_worker_jsonl['case_id']}")
-                print(f"Worker import counts: {imported_worker_jsonl['summary']}")
-            if search_index_health:
-                print(
-                    "Search index health: "
-                    f"{search_index_health['status']} "
-                    f"(missing={search_index_health['summary']['missing_index_rows']}, "
-                    f"orphan={search_index_health['summary']['orphan_fts_rows']})"
-                )
-            if rebuilt_search_indexes:
-                print(f"Rebuilt search indexes: {rebuilt_search_indexes['status']}")
-            if cases:
-                print(f"Cases: {len(cases)}")
-                for case in cases:
-                    print(f"- {case.case_id}: {case.name}")
+            _print_case_db_summary(payload)
         return 0
 
 

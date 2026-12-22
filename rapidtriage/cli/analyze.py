@@ -29,6 +29,10 @@ from ..core.timeline_export import TimelineExportError, build_unified_timeline_e
 from .helpers import optional_path, print_json, resolved_path
 
 
+def _run_summary_file(run_output: Path) -> Path:
+    return run_output / "rapidtriage-run-summary.json" if run_output.is_dir() else run_output
+
+
 def handle_timeline(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_set) -> int:
         root = resolved_path(args.root)
         output = resolved_path(args.output)
@@ -176,7 +180,6 @@ def handle_search(args: argparse.Namespace, parser: argparse.ArgumentParser, rul
             parser.error(str(exc))
         write_result(payload, output)
         audit_output = audit_path_for(output)
-        input_summary = run_output / "rapidtriage-run-summary.json" if run_output.is_dir() else run_output
         write_audit_record(
             audit_output,
             command="search",
@@ -193,7 +196,7 @@ def handle_search(args: argparse.Namespace, parser: argparse.ArgumentParser, rul
                 "keyword_pack": args.keyword_pack or [],
                 "keyword_pack_file": args.keyword_pack_file or [],
             },
-            input_files=[("run-summary", input_summary)],
+            input_files=[("run-summary", _run_summary_file(run_output))],
             output_files=[("search-json", output)],
         )
         print(f"Saved search JSON: {output}")
@@ -223,7 +226,6 @@ def handle_source_read(args: argparse.Namespace, parser: argparse.ArgumentParser
             parser.error(str(exc))
         write_result(payload, output)
         audit_output = audit_path_for(output)
-        input_summary = run_output / "rapidtriage-run-summary.json" if run_output.is_dir() else run_output
         write_audit_record(
             audit_output,
             command="source-read",
@@ -239,7 +241,7 @@ def handle_source_read(args: argparse.Namespace, parser: argparse.ArgumentParser
                 "sqlite_where_contains": bool(args.sqlite_where_contains),
                 "hash": args.hash,
             },
-            input_files=[("run-summary", input_summary), ("source-file", Path(str(payload["path"])))],
+            input_files=[("run-summary", _run_summary_file(run_output)), ("source-file", Path(str(payload["path"])))],
             output_files=[("source-read-json", output)],
         )
         print(f"Saved source-read JSON: {output}")
@@ -271,7 +273,6 @@ def handle_source_search(args: argparse.Namespace, parser: argparse.ArgumentPars
             parser.error(str(exc))
         write_result(payload, output)
         audit_output = audit_path_for(output)
-        input_summary = run_output / "rapidtriage-run-summary.json" if run_output.is_dir() else run_output
         write_audit_record(
             audit_output,
             command="source-search",
@@ -286,7 +287,7 @@ def handle_source_search(args: argparse.Namespace, parser: argparse.ArgumentPars
                 "max_search_bytes": args.max_search_bytes,
                 "sqlite_row_scan_limit": args.sqlite_row_scan_limit,
             },
-            input_files=[("run-summary", input_summary), ("source-file", Path(str(payload["path"])))],
+            input_files=[("run-summary", _run_summary_file(run_output)), ("source-file", Path(str(payload["path"])))],
             output_files=[("source-search-json", output)],
             notes=[
                 "source-search is bounded current-source hit context; verify matches in source-read/source viewer before reporting.",
@@ -361,7 +362,6 @@ def handle_indicators(args: argparse.Namespace, parser: argparse.ArgumentParser,
             parser.error(str(exc))
         write_result(payload, output)
         audit_output = audit_path_for(output)
-        input_summary = run_output / "rapidtriage-run-summary.json" if run_output.is_dir() else run_output
         write_audit_record(
             audit_output,
             command="indicators",
@@ -372,7 +372,7 @@ def handle_indicators(args: argparse.Namespace, parser: argparse.ArgumentParser,
                 "rules": str(rule_set.path) if rule_set else None,
                 "ti_feed": args.ti_feed or [],
             },
-            input_files=[("run-summary", input_summary)],
+            input_files=[("run-summary", _run_summary_file(run_output))],
             output_files=[("indicators-json", output)],
         )
         if args.json:

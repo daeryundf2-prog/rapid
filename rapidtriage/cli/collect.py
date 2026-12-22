@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+from collections import Counter
 from pathlib import Path
 
 from ..core.audit import audit_path_for, write_audit_record
@@ -449,8 +450,6 @@ def _run_ntfs_metadata_parse(payload: dict) -> dict[str, object]:
             blob = journal_path.read_bytes()
             scan = parse_usn_record_scan(blob)
             records = scan.get("records") or []
-            from collections import Counter
-
             kind_counts = Counter(
                 str(usn_recovery_record(r).get("candidate_kind") or "existing")
                 for r in records

@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 import os
 import sys
-from pathlib import Path
 
 from ..artifacts.windows.registry_engine import REGISTRY_ENGINE_ENV
 from ..core import telemetry as _telemetry
@@ -30,6 +29,7 @@ from .helpers import (
     load_image_workflow_rows,
     load_source_read_review_package,
     parse_named_cli_values,
+    resolved_path,
     write_kakaotalk_message_residue_csv,
 )
 from .parser import build_parser
@@ -63,7 +63,7 @@ def main(argv=None) -> int:
     rule_set = None
     if getattr(args, "rules", None):
         try:
-            rule_set = load_rule_set(Path(args.rules).expanduser().resolve())
+            rule_set = load_rule_set(resolved_path(args.rules))
         except (FileNotFoundError, OSError, json.JSONDecodeError, RuleConfigError) as exc:
             parser.error(f"invalid rules file: {exc}")
 
