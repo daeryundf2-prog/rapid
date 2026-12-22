@@ -215,14 +215,17 @@ def pdf_find_object(data: bytes | mmap.mmap, number: int, generation: int) -> tu
     last = None
     for match in pattern.finditer(data):
         last = match
+    # WHY: an incremental PDF update is appended, so the definition furthest in the file is the current one, whether it lies there directly or in an object stream.
+    for container in reversed([match.start() for match in re.finditer(rb"/Type\s*/ObjStm", data)]):
+        if last is not None and container < last.start():
+            break
+        body = pdf_object_from_stream(data, container, number)
+        if body is not None:
+            return body, "object-stream"
     if last is not None:
         end = find_bytes(data, b"endobj", last.end())
         stop = end if end >= 0 else min(len(data), last.end() + 65536)
         return bytes(data[last.end() : stop]), "indirect-object"
-    for match in re.finditer(rb"/Type\s*/ObjStm", data):
-        body = pdf_object_from_stream(data, match.start(), number)
-        if body is not None:
-            return body, "object-stream"
     return None, "object-not-found"
 
 

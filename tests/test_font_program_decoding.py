@@ -187,6 +187,16 @@ class CharacterMapTests(unittest.TestCase):
         self.assertEqual(width, 1)
         self.assertEqual(found, {0x41: "\uac00", 0x42: "\uac01", 0x43: "\uac02", 0x70: "1", 0x71: "2", 0x80: "A"})
 
+    def test_white_space_inside_hexadecimal_strings(self) -> None:
+        """ISO 32000-1 7.3.4.3: white space between the digits of a hexadecimal string is ignored."""
+        width, found = parse_bf_cmap(
+            b"begincodespacerange <00 00> <FF\nFF> endcodespacerange beginbfchar <00 01> <0066 0069> < 0002 > <AC\r\n00> endbfchar"
+            b" beginbfrange <00 10> <00 11> <00 41> <00 20> <00 21> [<00 61> <0062 0063>] endbfrange"
+        )
+        self.assertEqual((width, found), (2, {1: "fi", 2: "\uac00", 0x10: "A", 0x11: "B", 0x20: "a", 0x21: "bc"}))
+        spaced = b"begincodespacerange <00 00> <FF FF> endcodespacerange begincidrange <00 20> <00 21> 1 endcidrange begincidchar <AC 00> 7 endcidchar"
+        self.assertEqual(parse_cid_cmap(spaced), (2, {0x20: 1, 0x21: 2, 0xAC00: 7}))
+
     def test_cid_ranges(self) -> None:
         """Adobe TN5014: cidrange gives consecutive CIDs from the first; one code width only."""
         content = b"begincodespacerange <0000> <FFFF> endcodespacerange begincidrange <0020> <0022> 1 <0030> <002F> 7 endcidrange begincidchar <AC00> 1086 endcidchar"

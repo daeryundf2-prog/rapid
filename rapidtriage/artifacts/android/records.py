@@ -53,7 +53,8 @@ def build_apk_record(path: Path) -> ArtifactRecord:
                 try:
                     with snapshot.open() as stream, zipfile.ZipFile(stream) as archive:
                         parsed: dict[str, object] | None = parse_apk_zip(archive)
-                except (OSError, zipfile.BadZipFile):
+                # WHY: opening a ZIP raises NotImplementedError for an entry version and ValueError for a name its format flags do not allow.
+                except (OSError, RuntimeError, ValueError, zipfile.BadZipFile):
                     parsed = None
         except SnapshotScratchError:
             # WHY: with no private copy for a large APK, the evidence bytes are still hashed (not parsed) so one file never ends the provider.

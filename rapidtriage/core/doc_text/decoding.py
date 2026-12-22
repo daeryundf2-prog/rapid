@@ -113,6 +113,19 @@ def decode_text_with(data: bytes, codec: str, *, final: bool = True) -> str:
     return codecs.getincrementaldecoder(codec)(errors="replace").decode(data, final)
 
 
+_CODE_PAGE_CODECS = {936: "gbk", 1361: "johab", 10000: "mac_roman", 32768: "mac_roman", 32769: "cp1252"}
+
+
+def code_page_codec(number: int) -> str:
+    """Python codec of a Windows code page identifier; ASCII for one Python lacks, whose other bytes become U+FFFD."""
+    name = _CODE_PAGE_CODECS.get(number, f"cp{number}")
+    try:
+        codecs.lookup(name)
+    except LookupError:
+        return "ascii"
+    return name
+
+
 MIN_SALVAGED_WORD_CHARS = 64
 MIN_SALVAGED_WORD_SHARE = 0.6
 

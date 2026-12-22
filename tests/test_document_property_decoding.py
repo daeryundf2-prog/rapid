@@ -9,6 +9,7 @@ import unittest
 import zipfile
 from pathlib import Path
 
+from rapidtriage.artifacts.generic.documents import collect_document_metadata_risk
 from rapidtriage.artifacts.generic.ole import (
     SUMMARY_INFORMATION_PIDS,
     biff_filepass_encryption,
@@ -19,6 +20,7 @@ from rapidtriage.artifacts.generic.ole import (
     word_fib_encryption,
 )
 from rapidtriage.artifacts.generic.zip_document import zip_document_profile
+from rapidtriage.core.rules.text_extract import extract_text_for_rule_matching
 from tests.test_parser_quality_apps_docsmem import (
     build_cfb,
     build_property_set,
@@ -46,6 +48,15 @@ HWPX_CONTENT = """<?xml version="1.0" encoding="UTF-8" standalone="yes" ?>
 <opf:meta name="ModifiedDate" content="text">2024-03-05T01:02:03Z</opf:meta>
 <opf:meta name="date" content="text">2024년 3월 4일 월요일 오후 2:06:07</opf:meta></opf:metadata>
 <opf:manifest><opf:item id="header" href="Contents/header.xml" media-type="application/xml"/></opf:manifest></opf:package>"""
+
+
+def damage_member(path: Path, name: str) -> None:
+    """Overwrite the start of one member's stored bytes; RFC 1951 3.2.3 has no block type 11 (0xFF & 7)."""
+    with zipfile.ZipFile(path) as archive:
+        start = archive.getinfo(name).header_offset
+    data = bytearray(path.read_bytes())
+    data[start + 30 + sum(struct.unpack_from("<HH", data, start + 26))] = 0xFF
+    path.write_bytes(data)
 
 
 def zip_profile(suffix: str, members: dict[str, str]) -> dict[str, object]:
@@ -99,6 +110,26 @@ class ZipDocumentTests(unittest.TestCase):
         self.assertEqual(found["timestamps_without_zone"], ["created_at"])
         self.assertEqual((found["total_edit_time_seconds"], found["total_edit_time"], found["revision"]), (93784, "PT26H3M4S", "7"))
 
+    def test_people_and_times_of_odf_and_hwpx_are_candidates(self) -> None:
+        """OpenDocument 1.3 part 3, 4.3.2: initial-creator, creator, creation-date, date and print-date; generator is the
+        program, not a person. OWPML content.hpf: creator, lastsaveby, CreatedDate, ModifiedDate and the date text."""
+        odf = zip_profile(".odt", {"meta.xml": ODF_META})
+        self.assertEqual(odf["author_candidates"], ["\ud64d\uae38\ub3d9", "\uae40\ucca0\uc218"])
+        self.assertEqual(
+            odf["timestamp_candidates"],
+            {"creation-date": "2024-03-04T05:06:07.000000000", "date": "2024-03-05T01:02:03Z", "print-date": "2024-03-06T01:02:03Z"},
+        )
+        hwpx = zip_profile(".hwpx", {"Contents/content.hpf": HWPX_CONTENT})
+        self.assertEqual(hwpx["author_candidates"], ["\ud64d\uae38\ub3d9", "\uae40\ucca0\uc218"])
+        self.assertEqual(
+            hwpx["timestamp_candidates"],
+            {"CreatedDate": "2024-03-04T05:06:07Z", "ModifiedDate": "2024-03-05T01:02:03Z", "date": "2024\ub144 3\uc6d4 4\uc77c \uc6d4\uc694\uc77c \uc624\ud6c4 2:06:07"},
+        )
+        for found in (odf, hwpx):
+            self.assertLessEqual({"document-author-metadata", "document-timestamp-metadata"}, set(found["risk_flags"]))
+        nameless = zip_profile(".odt", {"meta.xml": "<a><generator>LibreOffice/7.4</generator></a>"})
+        self.assertEqual((nameless["author_candidates"], nameless["normalized_metadata"]), ([], {"application": "LibreOffice/7.4"}))
+
     def test_package_encryption_is_read_from_the_manifest(self) -> None:
         """OpenDocument 1.3 part 2, 4.4: an encrypted entry has a manifest:encryption-data element."""
         entry = '<m:manifest xmlns:m="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0"><m:file-entry m:full-path="content.xml">%s</m:file-entry></m:manifest>'
@@ -108,6 +139,62 @@ class ZipDocumentTests(unittest.TestCase):
                     profile = zip_profile(suffix, {body: "\x00encrypted", "META-INF/manifest.xml": entry % inner})
                     self.assertEqual(profile["encryption"]["encrypted"], encrypted)
                     self.assertEqual("document-encrypted" in profile["risk_flags"], encrypted)
+
+
+    def test_damaged_member_costs_only_itself(self) -> None:
+        """RFC 1951 3.2.3: a deflate block of type 11 is an error. The other parts of the package and the other
+        documents of the folder are still read, and the row names the part that was not."""
+        core = "<a><creator>" + "kim " * 50 + "</creator></a>"
+        app = "<a><Company>Example</Company>" + "<b/>" * 50 + "</a>"
+        rels = '<a><Relationship TargetMode="External" Target="https://example.invalid/t.dotm"/></a>'
+        packages = {
+            ".docx": ({"[Content_Types].xml": "<a/>", "docProps/core.xml": core, "docProps/app.xml": app, "_rels/.rels": rels}, ["docProps/core.xml"]),
+            ".xlsx": ({"[Content_Types].xml": "<a/>", "docProps/app.xml": app, "_rels/.rels": rels}, ["_rels/.rels"]),
+            ".odt": ({"meta.xml": ODF_META, "META-INF/manifest.xml": core}, ["META-INF/manifest.xml", "meta.xml"]),
+            ".hwpx": ({"Contents/content.hpf": HWPX_CONTENT, "docProps/core.xml": core}, ["Contents/content.hpf"]),
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            for suffix, (members, damaged) in packages.items():
+                path = Path(tmp) / f"a{suffix}"
+                with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as archive:
+                    for name, data in members.items():
+                        archive.writestr(name, data)
+                for name in damaged:
+                    damage_member(path, name)
+            with zipfile.ZipFile(Path(tmp) / "z.docx", "w") as archive:
+                archive.writestr("[Content_Types].xml", "<a/>")
+                archive.writestr("docProps/core.xml", "<a><creator>lee</creator></a>")
+            rows = {Path(record.path).name: record.details for record in collect_document_metadata_risk(Path(tmp))}
+            broken_body = Path(tmp) / "body.docx"
+            with zipfile.ZipFile(broken_body, "w", zipfile.ZIP_DEFLATED) as archive:
+                archive.writestr("word/document.xml", core)
+            damage_member(broken_body, "word/document.xml")
+            self.assertEqual(extract_text_for_rule_matching(broken_body), [""])
+        self.assertEqual(sorted(rows), ["a.docx", "a.hwpx", "a.odt", "a.xlsx", "z.docx"])
+        for suffix, (_members, damaged) in packages.items():
+            with self.subTest(suffix=suffix):
+                row = rows[f"a{suffix}"]
+                self.assertEqual(sorted(row["metadata_profile"]["unreadable_parts"]), damaged)
+                self.assertIn("document-parse-failed", row["risk_flags"])
+        self.assertEqual((rows["a.docx"]["company"], len(rows["a.docx"]["external_reference_candidates"])), ("Example", 1))
+        self.assertEqual((rows["a.xlsx"]["company"], rows["z.docx"]["author"]), ("Example", "lee"))
+        self.assertNotIn("unreadable_parts", rows["z.docx"]["metadata_profile"])
+        self.assertNotIn("document-parse-failed", rows["z.docx"]["risk_flags"])
+
+    def test_wrong_checksum_does_not_drop_the_document(self) -> None:
+        """APPNOTE.TXT 4.4.7: the CRC-32 of a member. A stored part whose bytes changed fails it.
+        4.4.3: a file whose entry needs a newer reader cannot be opened, and does not stop the ones after it."""
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "a.docx"
+            with zipfile.ZipFile(path, "w") as archive:
+                archive.writestr("docProps/app.xml", "<a><Company>Example</Company></a>")
+                archive.writestr("docProps/core.xml", "<a><creator>kim</creator></a>")
+            path.write_bytes(path.read_bytes().replace(b"kim", b"kin"))
+            newer = bytearray(path.read_bytes())
+            newer[newer.rfind(b"PK\x01\x02") + 6] = 250
+            (Path(tmp) / "0.docx").write_bytes(newer)
+            rows = [record.details for record in collect_document_metadata_risk(Path(tmp))]
+        self.assertEqual([(row["company"], row["metadata_profile"]["unreadable_parts"]) for row in rows], [("Example", ["docProps/core.xml"])])
 
 
 class PropertySetTests(unittest.TestCase):

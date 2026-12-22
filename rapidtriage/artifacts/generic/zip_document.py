@@ -9,6 +9,7 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from xml.etree import ElementTree as ET
 
+from ...core.doc_text.inflate import ZIP_MEMBER_ERRORS
 from ...core.safe_xml import UnsafeXmlError, safe_xml_fromstring
 from .constants import ODF_META_PATHS, OOXML_PROPS_PATHS, OOXML_VBA_PATHS
 from .values import W3CDTF_ZONE_RE, seconds_to_iso_duration, unique_values
@@ -16,34 +17,35 @@ from .values import W3CDTF_ZONE_RE, seconds_to_iso_duration, unique_values
 
 def zip_document_profile(path: Path, suffix: str) -> dict[str, object]:
     encryption: dict[str, object] = {}
+    unreadable_parts: list[str] = []
     try:
         with zipfile.ZipFile(path) as archive:
             names = set(archive.namelist())
             if suffix in {".docx", ".xlsx", ".pptx", ".docm", ".xlsm", ".pptm"} or "[Content_Types].xml" in names:
-                props = extract_ooxml_properties(archive, names)
+                props = extract_ooxml_properties(archive, names, unreadable_parts)
                 field_map = OOXML_TOP_LEVEL_KEYS
                 macro_paths = sorted(
                     name for name in names if name in OOXML_VBA_PATHS or name.lower().endswith("vbaproject.bin")
                 )
-                external_refs = extract_ooxml_external_references(archive, names)
+                external_refs = extract_ooxml_external_references(archive, names, unreadable_parts)
                 family = suffix.lstrip(".")
                 container = "ooxml-zip"
             elif suffix in {".odt", ".ods", ".odp"} or "meta.xml" in names:
-                props = extract_odf_properties(archive, names)
+                props = extract_odf_properties(archive, names, unreadable_parts)
                 field_map = ODF_TOP_LEVEL_KEYS
                 macro_paths = sorted(name for name in names if "script" in name.lower() or "basic/" in name.lower())
                 external_refs = []
                 family = suffix.lstrip(".")
                 container = "odf-zip"
-                encryption = zip_manifest_encryption(archive, names)
+                encryption = zip_manifest_encryption(archive, names, unreadable_parts)
             elif suffix == ".hwpx" or any(name.lower().startswith("contents/") for name in names):
-                props = extract_hwpx_properties(archive, names)
+                props = extract_hwpx_properties(archive, names, unreadable_parts)
                 field_map = OOXML_TOP_LEVEL_KEYS
                 macro_paths = sorted(name for name in names if name.lower().startswith("scripts/"))
                 external_refs = []
                 family = "hwpx"
                 container = "hwpx-zip"
-                encryption = zip_manifest_encryption(archive, names)
+                encryption = zip_manifest_encryption(archive, names, unreadable_parts)
             else:
                 props = {}
                 field_map = OOXML_TOP_LEVEL_KEYS
@@ -51,23 +53,22 @@ def zip_document_profile(path: Path, suffix: str) -> dict[str, object]:
                 external_refs = []
                 family = suffix.lstrip(".")
                 container = "zip"
-    except (OSError, zipfile.BadZipFile, ValueError):
+    except (OSError, RuntimeError, zipfile.BadZipFile, ValueError):
         return {"analysis_status": "not-a-zip-document", "document_family": suffix.lstrip(".")}
+    metadata = ooxml_normalized_metadata(props, field_map)
     author_candidates = unique_values(
-        [
-            str(props.get(key) or "")
-            for key in ("creator", "lastModifiedBy", "initialCreator", "generator", "company", "manager", "Company", "Manager")
-        ]
+        [str(metadata.get(key) or "") for key in ("author", "last_modified_by", "company", "manager")]
     )
     timestamp_candidates = {
         key: value
         for key, value in props.items()
-        if key.lower() in {"created", "modified", "creationdate", "date", "lastprinted"} and value
+        if value and field_map.get(key) in TIMESTAMP_FIELDS
     }
-    metadata = ooxml_normalized_metadata(props, field_map)
-    risk_flags = document_metadata_risk_flags(author_candidates, macro_paths, external_refs, props)
+    risk_flags = document_metadata_risk_flags(author_candidates, macro_paths, external_refs, metadata)
     if encryption.get("encrypted"):
         risk_flags.append("document-encrypted")
+    if unreadable_parts:
+        risk_flags.append("document-parse-failed")
     return {
         "profile_version": "document-metadata-risk-profile-v2",
         "analysis_status": "parsed",
@@ -76,6 +77,7 @@ def zip_document_profile(path: Path, suffix: str) -> dict[str, object]:
         "properties": props,
         "normalized_metadata": metadata,
         "encryption": encryption or {"encrypted": False},
+        **({"unreadable_parts": unreadable_parts} if unreadable_parts else {}),
         "author_candidates": author_candidates,
         "timestamp_candidates": timestamp_candidates,
         "macro_profile": {
@@ -96,27 +98,32 @@ def zip_document_profile(path: Path, suffix: str) -> dict[str, object]:
     }
 
 
-def zip_manifest_encryption(archive: zipfile.ZipFile, names: set[str]) -> dict[str, object]:
+def read_part(archive: zipfile.ZipFile, name: str, unreadable_parts: list[str]) -> bytes | None:
+    """The bytes of one member; a damaged or encrypted one is named in ``unreadable_parts`` and skipped."""
+    try:
+        return archive.read(name)
+    except ZIP_MEMBER_ERRORS:
+        unreadable_parts.append(name)
+        return None
+
+
+def zip_manifest_encryption(archive: zipfile.ZipFile, names: set[str], unreadable_parts: list[str]) -> dict[str, object]:
     manifest_name = next((name for name in names if name.lower() == "meta-inf/manifest.xml"), "")
     if not manifest_name:
         return {}
-    try:
-        manifest = archive.read(manifest_name)
-    except (KeyError, OSError, zipfile.BadZipFile):
-        return {}
-    if b"encryption-data" in manifest:
+    manifest = read_part(archive, manifest_name, unreadable_parts)
+    if manifest is not None and b"encryption-data" in manifest:
         return {"encrypted": True, "encryption_reason": "zip-manifest-encryption-data"}
     return {}
 
 
-def extract_hwpx_properties(archive: zipfile.ZipFile, names: set[str]) -> dict[str, str]:
+def extract_hwpx_properties(archive: zipfile.ZipFile, names: set[str], unreadable_parts: list[str]) -> dict[str, str]:
     props: dict[str, str] = {}
     for name in sorted(names):
         if name.lower() not in {"contents/content.hpf", "docprops/core.xml", "meta-inf/container.rdf"}:
             continue
-        try:
-            xml_data = archive.read(name)
-        except (KeyError, OSError):
+        xml_data = read_part(archive, name, unreadable_parts)
+        if xml_data is None:
             continue
         try:
             root = safe_xml_fromstring(xml_data)
@@ -173,6 +180,7 @@ ODF_TOP_LEVEL_KEYS = {
     "generator": "application",
     "editing-cycles": "revision",
 }
+TIMESTAMP_FIELDS = ("created_at", "modified_at", "last_printed_at", "date_string")
 ISO_DURATION_RE = re.compile(r"^P(?:(\d+)D)?T?(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)(?:\.\d+)?S)?$")
 
 
@@ -210,23 +218,21 @@ def ooxml_normalized_metadata(props: Mapping[str, str], field_map: Mapping[str, 
     return metadata
 
 
-def extract_ooxml_properties(archive: zipfile.ZipFile, names: set[str]) -> dict[str, str]:
+def extract_ooxml_properties(archive: zipfile.ZipFile, names: set[str], unreadable_parts: list[str]) -> dict[str, str]:
     props: dict[str, str] = {}
     for name in sorted(OOXML_PROPS_PATHS.intersection(names)):
-        try:
-            xml_data = archive.read(name)
-        except (KeyError, OSError):
+        xml_data = read_part(archive, name, unreadable_parts)
+        if xml_data is None:
             continue
         props.update(extract_xml_leaf_text(xml_data))
     return props
 
 
-def extract_odf_properties(archive: zipfile.ZipFile, names: set[str]) -> dict[str, str]:
+def extract_odf_properties(archive: zipfile.ZipFile, names: set[str], unreadable_parts: list[str]) -> dict[str, str]:
     props: dict[str, str] = {}
     for name in sorted(ODF_META_PATHS.intersection(names)):
-        try:
-            xml_data = archive.read(name)
-        except (KeyError, OSError):
+        xml_data = read_part(archive, name, unreadable_parts)
+        if xml_data is None:
             continue
         props.update(extract_xml_leaf_text(xml_data))
     return props
@@ -246,12 +252,13 @@ def extract_xml_leaf_text(xml_data: bytes) -> dict[str, str]:
     return props
 
 
-def extract_ooxml_external_references(archive: zipfile.ZipFile, names: set[str]) -> list[dict[str, str]]:
+def extract_ooxml_external_references(
+    archive: zipfile.ZipFile, names: set[str], unreadable_parts: list[str]
+) -> list[dict[str, str]]:
     refs: list[dict[str, str]] = []
     for name in sorted(item for item in names if item.endswith(".rels")):
-        try:
-            xml_data = archive.read(name)
-        except (KeyError, OSError):
+        xml_data = read_part(archive, name, unreadable_parts)
+        if xml_data is None:
             continue
         try:
             root = safe_xml_fromstring(xml_data)
@@ -276,7 +283,7 @@ def document_metadata_risk_flags(
     author_candidates: Sequence[str],
     macro_paths: Sequence[str],
     external_refs: Sequence[Mapping[str, str]],
-    props: Mapping[str, str],
+    metadata: Mapping[str, object],
 ) -> list[str]:
     flags = ["document-metadata-profile"]
     if author_candidates:
@@ -285,6 +292,6 @@ def document_metadata_risk_flags(
         flags.append("document-macro-present")
     if external_refs:
         flags.append("document-external-reference-candidate")
-    if any(str(value).strip() for key, value in props.items() if key.lower() in {"created", "modified"}):
+    if metadata.get("created_at") or metadata.get("modified_at"):
         flags.append("document-timestamp-metadata")
     return flags

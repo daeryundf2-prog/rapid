@@ -10,6 +10,7 @@ import zlib
 from collections.abc import Callable, Sequence
 from pathlib import Path
 
+from rapidtriage.artifacts.generic.ole import ole_document_profile
 from rapidtriage.core.doc_text import DocumentText
 from rapidtriage.core.doc_text.hwp import (
     extract_hwp_text,
@@ -23,6 +24,7 @@ from rapidtriage.core.doc_text.msoffice import (
     extract_xls_text,
 )
 from rapidtriage.core.doc_text.ole import OLE_SIGNATURE, OleError, OleFile
+from tests.test_document_property_decoding import damage_member
 from tests.test_parser_quality_apps_docsmem import build_cfb
 from tests.test_parser_quality_core import biff, build_ole, hwp_record
 
@@ -76,6 +78,10 @@ class HwpTests(unittest.TestCase):
         payload = utf16("가") + control(9) + utf16("나") + control(11) + utf16("다") + b"\x0a\x00" + utf16("라") + b"\x1e\x00" + utf16("마") + b"\x1f\x00" + utf16("바\U0001f600") + b"\x0d\x00"
         self.assertEqual(hwp_para_text(payload), "가\t나다\n라 마 바\U0001f600\n")
 
+    def test_hyphen_is_a_character(self) -> None:
+        """HWP 5.0 document format 1.3, table 6: 24 is the hyphen, 25 to 29 are reserved one-WCHAR codes."""
+        self.assertEqual(hwp_para_text(utf16("02") + b"\x18\x00" + utf16("555") + b"\x19\x00\x1d\x00" + utf16("0")), "02-5550")
+
     def test_sections_in_number_order_with_a_damaged_one(self) -> None:
         sections = {f"Section{number}": raw_deflate(paragraph(f"구역{number}")) for number in (0, 10, 2)}
         sections["Section1"] = b"\xff\xff\xff\xff"
@@ -101,12 +107,14 @@ class HwpTests(unittest.TestCase):
 SECTION = '<hs:sec xmlns:hs="http://www.hancom.co.kr/hwpml/2011/section" xmlns:hp="http://www.hancom.co.kr/hwpml/2011/paragraph">%s</hs:sec>'
 
 
-def hwpx(members: dict[str, str]) -> DocumentText:
+def hwpx(members: dict[str, str], *, damaged: Sequence[str] = ()) -> DocumentText:
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp) / "a.hwpx"
         with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as archive:
             for name, data in members.items():
                 archive.writestr(name, data)
+        for name in damaged:
+            damage_member(path, name)
         return extract_hwpx_text(path)
 
 
@@ -118,6 +126,52 @@ class HwpxTests(unittest.TestCase):
         found = hwpx({"Contents/section10.xml": body("열"), "Contents/section2.xml": body("계", "약서"), "Contents/section3.xml": body("x")[:-9], "Preview/PrvText.txt": "미리보기"})
         self.assertEqual((found.status, found.text), ("ok", "계약서\n열"))
         self.assertEqual([warning.split(":")[0] for warning in found.warnings], ["Contents/section3.xml"])
+
+    def test_text_goes_on_after_an_element_inside_it(self) -> None:
+        """KS X 6101, ParaList schema: ``t`` has mixed content; tab, lineBreak, hyphen, nbSpace and fwSpace stand for
+        characters, markpenBegin / markpenEnd, titleMark and the track change marks for none."""
+        body = "<hp:p><hp:run><hp:t>abc<hp:tab/>def<hp:lineBreak/>ghi<hp:nbSpace/>j<hp:fwSpace/>k 02<hp:hyphen/>555 계<hp:markpenBegin/>약<hp:markpenEnd/>서</hp:t></hp:run><hp:run><hp:t><hp:titleMark/>끝</hp:t></hp:run></hp:p>"
+        self.assertEqual(hwpx({"Contents/section0.xml": SECTION % body}).text, "abc\tdef\nghi j k 02-555 계약서끝")
+
+    def test_table_cells_are_separate_paragraphs_and_appear_once(self) -> None:
+        """KS X 6101: a table cell holds a subList with its own paragraphs, inside a run of the paragraph with the table."""
+        cell = "<hp:tc><hp:subList><hp:p><hp:run><hp:t>%s</hp:t></hp:run>%s</hp:p></hp:subList></hp:tc>"
+        inner = "<hp:run><hp:tbl><hp:tr>" + cell % ("안쪽", "") + "</hp:tr></hp:tbl></hp:run>"
+        table = "<hp:tbl><hp:tr>" + cell % ("010-1234", "") + cell % ("5678", inner) + "</hp:tr></hp:tbl>"
+        body = f"<hp:p><hp:run><hp:t>앞</hp:t>{table}<hp:t>뒤</hp:t></hp:run></hp:p><hp:p><hp:run>{table}</hp:run></hp:p>"
+        self.assertEqual(hwpx({"Contents/section0.xml": SECTION % body}).text.split("\n"), ["앞뒤", "010-1234", "5678", "안쪽", "010-1234", "5678", "안쪽"])
+
+    def test_tracked_deletions_follow_the_body_and_are_counted(self) -> None:
+        """OWPML ``t`` element, TrackChangeTag (Id, TcId): deleteBegin to the deleteEnd with the same Id, also in a later
+        run and around a table; insertBegin marks live text. A begin without its end deletes nothing."""
+        cell = "<hp:tbl><hp:tr><hp:tc><hp:subList><hp:p><hp:run><hp:t>표</hp:t></hp:run></hp:p></hp:subList></hp:tc></hp:tr></hp:tbl>"
+        mark = '<hp:%s Id="%d" TcId="1"/>'
+        begin, end = "deleteBegin", "deleteEnd"
+        for name, body, text, count in (
+            ("inside a word", f"<hp:t>계약{mark % (begin, 1)}금액<hp:tab/>백{mark % (end, 1)}서</hp:t>", "계약서\n금액\t백", 1),
+            ("two", f"<hp:t>{mark % (begin, 1)}가{mark % (end, 1)}나{mark % (begin, 2)}다{mark % (end, 2)}라</hp:t>", "나라\n가\n다", 2),
+            ("over runs and a table", f"<hp:t>앞{mark % (begin, 1)}가</hp:t>{cell}<hp:t>나{mark % (end, 1)}뒤</hp:t>", "앞뒤\n가나\n표", 2),
+            ("no end", f"<hp:t>앞{mark % (begin, 1)}가{mark % (end, 2)}</hp:t>{cell}", "앞가\n표", 0),
+            ("end first", f"<hp:t>앞{mark % (end, 1)}가{mark % (begin, 1)}나</hp:t>", "앞가나", 0),
+            ("begin without an end before a pair", f"<hp:t>a{mark % (begin, 1)}b{mark % (begin, 2)}c{mark % (end, 2)}d</hp:t>", "abd\nc", 1),
+            ("inserted", f"<hp:t>앞{mark % ('insertBegin', 1)}가{mark % ('insertEnd', 1)}</hp:t>", "앞가", 0),
+        ):
+            with self.subTest(name=name):
+                found = hwpx({"Contents/section0.xml": SECTION % f"<hp:p><hp:run>{body}</hp:run></hp:p>"})
+                self.assertEqual((found.status, found.text), ("ok", text))
+                self.assertEqual(found.reason.startswith(f"변경 추적으로 삭제된 텍스트 {count}곳"), bool(count))
+                self.assertEqual(bool(found.reason), bool(count))
+
+    def test_damaged_deflate_member_keeps_the_other_sections(self) -> None:
+        """RFC 1951 3.2.3: a deflate block of type 11 is an error. The row says how many sections were not read."""
+        body = SECTION % "<hp:p><hp:run><hp:t>%s</hp:t></hp:run></hp:p>"
+        members = {"Contents/section0.xml": body % ("가나다" * 50), "Contents/section1.xml": body % "둘째", "META-INF/manifest.xml": "<a>" + "b" * 99 + "</a>"}
+        found = hwpx(members, damaged=["Contents/section0.xml", "META-INF/manifest.xml"])
+        self.assertEqual((found.status, found.text), ("ok", "둘째"))
+        self.assertIn("1개(전체 2개)", found.reason)
+        self.assertEqual([warning.split(":")[0] for warning in found.warnings], ["META-INF/manifest.xml", "Contents/section0.xml"])
+        with self.assertRaises(zlib.error):
+            hwpx({"Contents/section0.xml": members["Contents/section0.xml"]}, damaged=["Contents/section0.xml"])
 
     def test_encrypted_package_and_preview_only_package(self) -> None:
         """An encrypted OWPML package names encryption-data in META-INF/manifest.xml (as OpenDocument does)."""
@@ -222,6 +276,41 @@ class ExcelTests(unittest.TestCase):
         self.assertEqual((locked.status, locked.text), ("encrypted", ""))
 
 
+    def test_result_of_a_string_formula(self) -> None:
+        """2.4.127 Formula and 2.4.268 String: the cached string of a formula follows it, over 8,224 bytes in Continue
+        records whose first byte is the new fHighByte. Office copies text cells as RSTRING (BIFF8: runs after the text)."""
+        formula = biff(0x0006, bytes(6) + b"\x00" * 6 + b"\xff\xff" + bytes(8))
+        self.assertEqual(self.workbook(formula, biff(0x0207, struct.pack("<HB", 5, 0) + b"hello"), formula, biff(0x0207, struct.pack("<HB", 2, 1) + utf16("\uacc4\uc57d"))).text, "hello\n\uacc4\uc57d")
+        long = self.workbook(formula, biff(0x0207, struct.pack("<HB", 5, 0) + b"abc"), biff(0x003C, b"\x01" + utf16("\uacc4\uc57d")))
+        self.assertEqual((long.status, long.text), ("ok", "abc\uacc4\uc57d"))
+        rich = struct.pack("<HHHHB", 1, 2, 3, 4, 0) + b"rich" + struct.pack("<HHH", 1, 0, 5)
+        self.assertEqual(self.workbook(biff(0x00D6, rich), biff(0x0207, b"\x01")).text, "rich")
+
+    def test_biff5_workbook(self) -> None:
+        """Excel 5.0/95 (OpenOffice "Excel File Format" 2.5.2, 5.17, 5.63, 5.89, 5.95, 5.102): stream "Book", BOF version 0x0500,
+        byte strings without option flags in the code page of the CODEPAGE record."""
+
+        def book(page: int | None, *records: bytes, version: int = 0x0500, stream: str = "Book") -> DocumentText:
+            head = biff(0x0809, struct.pack("<HHHH", version, 5, 0, 0)) + (biff(0x0042, struct.pack("<H", page)) if page is not None else b"")
+            return read(extract_xls_text, build_ole({stream: head + b"".join(records) + self.EOF}))
+
+        def cell(kind: int, text: bytes, tail: bytes = b"") -> bytes:
+            return biff(kind, struct.pack("<HHHH", 0, 0, 0, len(text)) + text + tail)
+
+        name = "\ub9e4\ucd9c".encode("cp949")
+        sheet = biff(0x0085, struct.pack("<IHB", 0, 0, len(name)) + name)
+        label, rich = cell(0x0204, "\uacc4\uc57d".encode("cp949")), cell(0x00D6, "\uae08\uc561".encode("cp949"), b"\x01\x00\x05")
+        result = biff(0x0207, struct.pack("<H", 4) + "\ud569\uacc4".encode("cp949"))
+        found = book(949, sheet, label, rich, biff(0x0006, bytes(22)), result)
+        self.assertEqual((found.status, found.method, found.text), ("ok", "xls-biff5", "[\ub9e4\ucd9c]\n\uacc4\uc57d\n\uae08\uc561\n\ud569\uacc4"))
+        self.assertEqual(book(949, label, stream="Workbook").text, "\uacc4\uc57d")
+        for page, raw, text in ((None, b"caf\xe9", "caf\u00e9"), (32769, b"\x80", "\u20ac"), (32768, b"\x8e", "\u00e9"), (1251, b"\xc4\xe0", "\u0414\u0430"), (999, b"a\xe9", "a\ufffd")):
+            with self.subTest(page=page):
+                self.assertEqual(book(page, cell(0x0204, raw)).text, text)
+        self.assertEqual(book(949, biff(0x0085, b"\x00" * 6), biff(0x0204, bytes(7)), biff(0x0207, b""), label).text, "\uacc4\uc57d")
+        self.assertEqual(book(949, biff(0x002F, bytes(4)), label).status, "encrypted")
+
+
 class PowerPointTests(unittest.TestCase):
     def test_text_atoms_in_nested_containers(self) -> None:
         """[MS-PPT] 2.3.1 RecordHeader: recVer 0xF is a container; 2.9.43 TextCharsAtom is UTF-16LE and
@@ -237,6 +326,42 @@ class PowerPointTests(unittest.TestCase):
         self.assertEqual(read(extract_ppt_text, build_ole({"PowerPoint Document": data[:-2]})).text, "caf\u00e9\n발표자 노")
         self.assertEqual(read(extract_ppt_text, build_ole({"PowerPoint Document": data, "EncryptedSummary": b"x"})).status, "encrypted")
         self.assertEqual(read(extract_ppt_text, build_ole({"Current User": b"x"})).status, "unsupported")
+
+    def test_encrypted_presentation_without_an_encrypted_summary(self) -> None:
+        """[MS-PPT] 2.3.7: with fDocProps the summary streams stay plain, so only the session container, or the token
+        0xF3D1C4DF of the CurrentUserAtom, tells. PowerPoint 2002 writes the token of a plain file (note 11)."""
+        bare = struct.pack("<HHI", 0xF, 0x2F14, 60) + b"\x9b" * 60
+        plain = struct.pack("<HHI", 0, 0x0FA8, 4) + b"text"
+        for name, streams, status in (
+            ("token", encrypted_ppt(), "encrypted"),
+            ("PowerPoint 2002", encrypted_ppt(token=0xE391C05F), "encrypted"),
+            ("no current user", {"PowerPoint Document": bare}, "encrypted"),
+            ("text read before the container", {"PowerPoint Document": plain + bare}, "encrypted"),
+            ("plain file with a session field", encrypted_ppt(token=0xE391C05F, session=0x03E8, text=b"text"), "ok"),
+            ("cut current user", {"PowerPoint Document": plain, "Current User": b"\x00" * 12}, "ok"),
+            ("edit offset behind the end", {"PowerPoint Document": plain, "Current User": struct.pack("<HHIIII", 0, 0x0FF6, 24, 0x14, 0xE391C05F, 0xFFFFFFF0)}, "ok"),
+        ):
+            with self.subTest(name=name):
+                data = build_ole(streams)
+                found = read(extract_ppt_text, data)
+                self.assertEqual((found.status, found.encrypted, bool(found.text)), (status, status == "encrypted", status == "ok"))
+                if name in ("token", "PowerPoint 2002", "plain file with a session field"):
+                    with tempfile.TemporaryDirectory() as tmp:
+                        path = Path(tmp) / "a.ppt"
+                        path.write_bytes(build_cfb(streams))
+                        self.assertEqual(ole_document_profile(path, ".ppt")["encryption"]["encrypted"], status == "encrypted")
+
+
+def encrypted_ppt(*, token: int = 0xF3D1C4DF, session: int = 0x2F14, text: bytes = b"\x9b\x07\xa1\x42") -> dict[str, bytes]:
+    """[MS-PPT] 2.3.2 CurrentUserAtom, 2.3.3 UserEditAtom with encryptSessionPersistIdRef, 2.3.4 PersistDirectoryAtom:
+    an encrypted object, the encryption session (persist object 2, its header in the clear) and the unencrypted edit."""
+    hidden = struct.pack("<HHI", 0, 0x0FA8, 4) + text
+    container = struct.pack("<HHI", 0xF, session, 24) + struct.pack("<HHI", 0, 0, 16) + b"\x33" * 16
+    directory = struct.pack("<HHI", 0, 0x1772, 12) + struct.pack("<III", 1 | 2 << 20, 0, len(hidden))
+    at = len(hidden) + len(container)
+    edit = struct.pack("<HHI", 0, 0x0FF5, 0x20) + struct.pack("<IIIIIIHHI", 0, 0, 0, at, 1, 2, 0, 0, 2)[:32]
+    user = struct.pack("<HHI", 0, 0x0FF6, 24) + struct.pack("<IIIHHI", 0x14, token, at + len(directory), 0, 0x03F4, 3) + bytes(4)
+    return {"PowerPoint Document": hidden + container + directory + edit, "Current User": user}
 
 
 def directory_entry(name: str, kind: int, start: int, size: int, *, child: int = FREE, right: int = FREE) -> bytes:
@@ -285,6 +410,29 @@ class CompoundFileTests(unittest.TestCase):
         self.assertEqual(ole.list_streams(), ["one", "three", "two"])
         with self.assertRaises(OleError):
             ole.read("Four")
+
+    def test_storages_that_contain_each_other(self) -> None:
+        """[MS-CFB] 4.1: a corrupted directory can hold cycles and several trees that name one entry. Twenty storages
+        whose child is the first of them are walked once; the streams keep their place at the root level."""
+        names = [f"S{index:02}" for index in range(20)]
+        image = bytearray(build_ole({**{f"{name}/x": b"in" for name in names}, "Data": self.PAYLOAD, "Last": b"last"}))
+        for index in range(20):
+            struct.pack_into("<I", image, image.find(utf16(names[index] + "\x00")) + 0x4C, 1 if index < 19 else 41)
+        ole = OleFile(bytes(image))
+        self.assertEqual(ole.list_streams(), ["data", "last"])
+        self.assertEqual((ole.read("Data"), ole.read("Last")), (self.PAYLOAD, b"last"))
+        self.assertEqual(len(ole.paths), 22)
+
+    def test_difat_sector_that_points_to_itself(self) -> None:
+        """[MS-CFB] 2.5.1: the last entry of a DIFAT sector is the next DIFAT sector; 4.1: a loop must not run on."""
+        size = 512
+        image = bytearray(header(version=3, shift=9, directory=2, fat=[1], difat=0))
+        struct.pack_into("<I", image, 0x48, 100_000)
+        fat = struct.pack("<3I", 0xFFFFFFFC, 0xFFFFFFFD, END).ljust(size, b"\xff")
+        directory = (directory_entry("Root Entry", 5, END, 0, child=1) + directory_entry("Data", 2, END, 0)).ljust(size, b"\x00")
+        struct.pack_into("<I", image, 0x2C, 0)
+        ole = OleFile(bytes(image) + struct.pack("<128I", *[FREE] * 126, 1, 0) + fat + directory)
+        self.assertEqual((len(ole.fat), ole.list_streams()), (2 * 128, ["data"]))
 
     def test_looping_and_cut_files(self) -> None:
         """[MS-CFB] 2.3: a chain whose third sector points back to the first ends there instead of running forever."""

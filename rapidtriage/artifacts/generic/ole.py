@@ -7,6 +7,7 @@ import struct
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
+from ...core.doc_text.msoffice import ppt_is_encrypted
 from .compound_file import CompoundFile
 from .values import (
     decode_ansi_text,
@@ -228,6 +229,8 @@ def ole_profile_from_compound(compound: CompoundFile, family: str) -> dict[str, 
     elif compound.has_stream("PowerPoint Document"):
         if compound.has_stream("EncryptedSummary"):
             encryption = {"encrypted": True, "encryption_reason": "powerpoint-encrypted-summary-stream"}
+        elif ppt_is_encrypted(compound.read_stream("PowerPoint Document") or b"", compound.read_stream("Current User") or b""):
+            encryption = {"encrypted": True, "encryption_reason": "powerpoint-encryption-session"}
     macro_paths = [name for name in stream_names if name.lower().startswith(("macros/", "_vba_project_cur/", "vba/")) or "/vba/" in name.lower()]
     author_candidates = unique_values(
         [str(metadata.get(key) or "") for key in ("author", "last_modified_by", "company", "manager")]

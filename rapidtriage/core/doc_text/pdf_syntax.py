@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Iterator
 from dataclasses import dataclass
 
 # --- PDF --------------------------------------------------------------------------------
@@ -60,6 +61,51 @@ def _pdf_ref(value: bytes | None) -> int | None:
     return int(match.group(1)) if match else None
 
 
+# WHY: bounds the bytes and open parentheses looked at per string where the scanned bytes are no PDF syntax.
+_PDF_LOOSE_REACH_BYTES = 1 << 17
+_PDF_LOOSE_DEPTH = 8
+_PDF_LITERAL_MARK_RE = re.compile(rb"\\.|[()]", re.DOTALL)
+
+
+def _pdf_literal_end(data: bytes, start: int, stop: int) -> int:
+    """Offset behind the parenthesis that closes the literal string opened at ``start``, -1 when none does before ``stop``."""
+    depth = 0
+    for match in _PDF_LITERAL_MARK_RE.finditer(data, start, stop):
+        mark = match.group(0)
+        if mark == b"(":
+            depth += 1
+        elif mark == b")":
+            depth -= 1
+            if depth == 0:
+                return match.end()
+    return -1
+
+
+def _pdf_loose_literals(blob: bytes) -> Iterator[bytes]:
+    """Literal strings of bytes that need not be PDF syntax (compressed data, damaged files).
+
+    A string ends at its balancing parenthesis or, when there is none within reach, at the first unescaped one."""
+    start = blob.find(b"(")
+    while start >= 0:
+        depth = first = end = 0
+        for match in _PDF_LITERAL_MARK_RE.finditer(blob, start, start + _PDF_LOOSE_REACH_BYTES):
+            mark = match.group(0)
+            if mark == b"(":
+                depth += 1
+                if depth > _PDF_LOOSE_DEPTH:
+                    break
+            elif mark == b")":
+                depth -= 1
+                first = first or match.end()
+                if depth == 0:
+                    end = match.end()
+                    break
+        end = end or first
+        if end:
+            yield blob[start:end]
+        start = blob.find(b"(", end or start + 1)
+
+
 def _pdf_string_at(dictionary: bytes, key: bytes) -> bytes | None:
     """Raw bytes of a literal ``(...)`` or hex ``<...>`` string value of ``key``."""
     match = re.search(rb"/" + re.escape(key) + rb"(?![A-Za-z0-9])\s*", dictionary)
@@ -71,21 +117,8 @@ def _pdf_string_at(dictionary: bytes, key: bytes) -> bytes | None:
         return _pdf_string_bytes(dictionary[start : end + 1]) if end > start else None
     if dictionary[start : start + 1] != b"(":
         return None
-    depth = 0
-    index = start
-    while index < len(dictionary):
-        char = dictionary[index : index + 1]
-        if char == b"\\":
-            index += 2
-            continue
-        if char == b"(":
-            depth += 1
-        elif char == b")":
-            depth -= 1
-            if depth == 0:
-                return _pdf_literal_bytes(dictionary[start : index + 1])
-        index += 1
-    return None
+    end = _pdf_literal_end(dictionary, start, len(dictionary))
+    return _pdf_literal_bytes(dictionary[start:end]) if end > start else None
 
 
 def _pdf_int(dictionary: bytes, key: bytes, default: int = 0) -> int:
@@ -99,33 +132,18 @@ def _pdf_int(dictionary: bytes, key: bytes, default: int = 0) -> int:
 _PDF_ESCAPES = {b"n": b"\n", b"r": b"\r", b"t": b"\t", b"b": b"\b", b"f": b"\f", b"(": b"(", b")": b")", b"\\": b"\\"}
 
 
+_PDF_ESCAPE_RE = re.compile(rb"\\(?:([0-7]{1,3})|\r\n|(.)?)", re.DOTALL)
+
+
+def _pdf_unescape(match: re.Match[bytes]) -> bytes:
+    if match.group(1):
+        return bytes([int(match.group(1), 8) & 0xFF])
+    char = match.group(2) or b""
+    return _PDF_ESCAPES.get(char, b"" if char in (b"\r", b"\n") else char)
+
+
 def _pdf_literal_bytes(token: bytes) -> bytes:
-    body = token[1:-1]
-    out = bytearray()
-    index = 0
-    while index < len(body):
-        char = body[index : index + 1]
-        if char != b"\\":
-            out += char
-            index += 1
-            continue
-        nxt = body[index + 1 : index + 2]
-        if nxt in _PDF_ESCAPES:
-            out += _PDF_ESCAPES[nxt]
-            index += 2
-        elif nxt.isdigit():
-            octal = re.match(rb"[0-7]{1,3}", body[index + 1 : index + 4])
-            if octal:
-                out.append(int(octal.group(0), 8) & 0xFF)
-                index += 1 + len(octal.group(0))
-            else:
-                index += 2
-        elif nxt in (b"\r", b"\n"):
-            index += 2
-        else:
-            out += nxt
-            index += 2
-    return bytes(out)
+    return _PDF_ESCAPE_RE.sub(_pdf_unescape, token[1:-1])
 
 
 def _pdf_string_bytes(token: bytes) -> bytes:

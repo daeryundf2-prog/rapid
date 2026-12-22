@@ -60,8 +60,17 @@ def utf16be_hex(value: bytes) -> str:
     return raw.decode("utf-16-be", errors="ignore")
 
 
+_SPACED_HEX_RE = re.compile(rb"<[0-9A-Fa-f]*\s[0-9A-Fa-f\s]*>")
+
+
+def _compact_hex(content: bytes) -> bytes:
+    """``content`` without the white space a hexadecimal string may contain (PDF 32000-1 §7.3.4.3)."""
+    return _SPACED_HEX_RE.sub(lambda match: b"".join(match.group(0).split()), content)
+
+
 def parse_bf_cmap(content: bytes) -> tuple[int | None, dict[int, str]]:
     """``(code byte width or None, code -> text)`` of a ``bfchar``/``bfrange`` CMap."""
+    content = _compact_hex(content)
     code_bytes: int | None = None
     for block in re.findall(rb"begincodespacerange(.*?)endcodespacerange", content, re.DOTALL):
         first = re.search(rb"<([0-9A-Fa-f]+)>", block)
@@ -98,6 +107,7 @@ def parse_cid_cmap(content: bytes) -> tuple[int, dict[int, int]] | None:
 
     None when its codespace mixes code widths or it maps nothing; codes an embedded CMap inherits
     through ``usecmap`` are not read."""
+    content = _compact_hex(content)
     widths = {
         len(low) // 2
         for block in re.findall(rb"begincodespacerange(.*?)endcodespacerange", content, re.DOTALL)

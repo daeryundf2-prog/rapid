@@ -3,21 +3,33 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import replace
 from pathlib import Path
 
 from .decoding import DocumentText, clean_extracted_text, finalize
-from .inflate import MAX_DECOMPRESSED_STREAM_BYTES
+from .inflate import MAX_DECOMPRESSED_STREAM_BYTES, TextTooLarge
 from .ole import read_document_bytes
-from .pdf_document import _PdfDocument
+from .pdf_document import _PDF_NOT_TEXT_RE, _PDF_PAGE_RE, _PdfDocument
 from .pdf_fonts import _UNKNOWN_FONT, _pdf_font_map, _pdf_global_font_map, _PdfFont
-from .pdf_syntax import _PDF_REF_RE, _pdf_dict_value, _pdf_number, _pdf_string_bytes
+from .pdf_syntax import (
+    _PDF_REF_RE,
+    _pdf_dict_value,
+    _pdf_literal_end,
+    _pdf_number,
+    _pdf_ref,
+    _pdf_string_bytes,
+    _PdfObject,
+)
 
 _PDF_TOKEN_RE = re.compile(
-    rb"\((?:\\.|[^\\()]|\((?:\\.|[^\\()])*\))*\)|<[0-9A-Fa-f\s]*>|\[|\]|/[^\s/<>\[\]()%]+|[-+]?\d*\.?\d+|[A-Za-z'\"*]+|%[^\r\n]*",
+    rb"\((?:\\.|[^\\()]|\((?:\\.|[^\\()])*\))*\)|<[0-9A-Fa-f\s]*>|\[|\]|/[^\s/<>\[\]()%]+|[-+]?\d*\.?\d+|[A-Za-z'\"*]+|%[^\r\n]*|\(",
     re.DOTALL,
 )
+# WHY: ISO 32000-1 Annex C allows 32,767 bytes in a content stream string (four escape bytes each at most); parentheses
+# that never close are looked up this far and this often in one stream, then skipped, so damaged data stays linear.
+_PDF_LITERAL_MAX_BYTES = 4 * 32_767
+_PDF_UNCLOSED_LITERALS = 64
 
 
 class _TextLayout:
@@ -33,6 +45,7 @@ class _TextLayout:
         self.out: list[str] = []
         self.line_x = 0.0
         self.line_y = 0.0
+        self.pen_x = 0.0
         self.scale = 1.0
         self.font_size = 1.0
         self.last_y: float | None = None
@@ -43,19 +56,22 @@ class _TextLayout:
         return max(0.1, abs(self.font_size * self.scale))
 
     def begin_text(self) -> None:
-        self.line_x = self.line_y = 0.0
+        self.line_x = self.line_y = self.pen_x = 0.0
         self.scale = 1.0
 
     def move(self, tx: float, ty: float) -> None:
         self.line_x += tx * self.scale
         self.line_y += ty * self.scale
+        self.pen_x = self.line_x
 
     def set_matrix(self, a: float, e: float, f: float) -> None:
         self.scale = abs(a) or 1.0
         self.line_x, self.line_y = e, f
+        self.pen_x = e
 
     def newline(self) -> None:
         self.out.append("\n")
+        self.pen_x = self.line_x
         self.last_y = None
         self.last_end_x = None
 
@@ -65,20 +81,50 @@ class _TextLayout:
         if self.last_y is not None:
             if abs(self.line_y - self.last_y) > max(1.0, self.size * 0.5):
                 self.out.append("\n")
-            elif self.last_end_x is not None and self.line_x - self.last_end_x > self.size * 0.6:
+            elif self.last_end_x is not None and self.pen_x - self.last_end_x > self.size * 0.6:
                 self.out.append(" ")
         self.out.append(text)
         self.last_y = self.line_y
-        self.last_end_x = self.line_x + len(text) * self.size * 0.5
-        self.line_x = self.last_end_x
+        self.last_end_x = self.pen_x = self.pen_x + len(text) * self.size * 0.5
 
 
-def _pdf_content_text(content: bytes, fonts: Mapping[bytes, _PdfFont], default_font: _PdfFont) -> str:
+def _pdf_content_tokens(contents: Iterable[bytes | None]) -> Iterator[bytes]:
+    """Tokens of the streams one page or form is divided into; None stands for a stream that cannot be read.
+
+    A stream without text operators (long vector drawings) is not tokenized unless a text object
+    or font of an earlier stream reaches into it."""
+    in_text = False
+    for content in contents:
+        if content is None:
+            in_text = True
+            continue
+        if not in_text and b"BT" not in content and b"Tf" not in content:
+            continue
+        position = unclosed = 0
+        while match := _PDF_TOKEN_RE.search(content, position):
+            token = match.group(0)
+            position = match.end()
+            if token == b"(":
+                # WHY: the PDF token pattern takes one inner pair of parentheses; deeper nesting is balanced by hand.
+                start = match.start()
+                end = _pdf_literal_end(content, start, start + _PDF_LITERAL_MAX_BYTES) if unclosed < _PDF_UNCLOSED_LITERALS else -1
+                if end < 0:
+                    unclosed += 1
+                    continue
+                token = content[start:end]
+                position = end
+            if token == b"BT":
+                in_text = True
+            elif token == b"ET":
+                in_text = False
+            yield token
+
+
+def _pdf_content_text(contents: Iterable[bytes | None], fonts: Mapping[bytes, _PdfFont], default_font: _PdfFont) -> str:
     layout = _TextLayout()
     font: object = default_font
     operands: list[bytes] = []
-    for match in _PDF_TOKEN_RE.finditer(content):
-        token = match.group(0)
+    for token in _pdf_content_tokens(contents):
         first = token[:1]
         if first == b"%":
             continue
@@ -120,6 +166,23 @@ def _pdf_content_text(content: bytes, fonts: Mapping[bytes, _PdfFont], default_f
     return "".join(layout.out)
 
 
+def _pdf_content_refs(doc: _PdfDocument, page: bytes) -> list[int]:
+    """Object numbers of a page's content streams: one reference, an array, or a reference to an array."""
+    contents = _pdf_dict_value(page, b"Contents") or b""
+    array = doc.get(_pdf_ref(contents))
+    if array is not None and array.stream is None:
+        contents = array.dictionary
+    return [int(number) for number, _generation in _PDF_REF_RE.findall(contents)]
+
+
+def _pdf_stream_contents(doc: _PdfDocument, streams: Iterable[_PdfObject], unread: set[int]) -> Iterator[bytes | None]:
+    for obj in streams:
+        content = doc.stream_bytes(obj)
+        if content is None:
+            unread.add(obj.number)
+        yield content
+
+
 _PDF_NAMED_REF_RE = re.compile(rb"/([^\s/<>\[\]()]+)\s+(\d+)\s+\d+\s+R")
 
 
@@ -144,15 +207,44 @@ def _pdf_form_texts(
         form_fonts = {**fonts, **_pdf_font_map(doc, form_resources)}
         content = doc.stream_bytes(obj)
         if content and b"BT" in content:
-            texts.append(_pdf_content_text(content, form_fonts, default_font))
+            texts.append(_pdf_content_text([content], form_fonts, default_font))
         if form_resources:
             texts.extend(_pdf_form_texts(doc, form_resources, form_fonts, default_font, depth=depth + 1))
     return texts
 
 
+def _pdf_has_older_text(doc: _PdfDocument, pages: Iterable[_PdfObject], fonts: Mapping[bytes, _PdfFont], default_font: _PdfFont, body: str) -> bool:
+    """Whether content an incremental update replaced (ISO 32000-1 7.5.6) still shows text that ``body`` lacks."""
+    if not doc.superseded:
+        return False
+    current = {ref for page in pages for ref in _pdf_content_refs(doc, page.dictionary)}
+    old = {ref for page in doc.superseded if _PDF_PAGE_RE.search(page.dictionary) for ref in _pdf_content_refs(doc, page.dictionary)}
+    streams = [doc.get(ref) for ref in sorted(old - current)]
+    streams += [
+        obj
+        for obj in doc.superseded
+        if obj.stream is not None and (obj.number in current or obj.number in old or re.search(rb"/Subtype\s*/Form", obj.dictionary))
+    ]
+    shown = " ".join(body.split())
+    for obj in streams:
+        if obj is None:
+            continue
+        try:
+            content = doc.stream_bytes(obj)
+        except TextTooLarge:
+            continue
+        # WHY: a PDF text object can begin in an earlier stream of the page, so this one is read as a continuation.
+        text = " ".join(_pdf_content_text([None, content], fonts, default_font).split())
+        if text and text not in shown:
+            return True
+    return False
+
+
 def extract_pdf_document_text(path: Path, *, max_stream_bytes: int = MAX_DECOMPRESSED_STREAM_BYTES) -> DocumentText:
     data = read_document_bytes(path)
-    if not data.lstrip()[:5].startswith(b"%PDF"):
+    # WHY: PDF readers accept bytes before the header (Adobe PDF Reference, Appendix H: anywhere in the first 1,024 bytes).
+    displaced = not data.lstrip()[:5].startswith(b"%PDF")
+    if displaced and b"%PDF-" not in data[:1024]:
         return DocumentText("", status="unsupported", method="pdf-native", reason="PDF 헤더 없음")
     doc = _PdfDocument(data, max_stream_bytes=max_stream_bytes)
     if not doc.readable():
@@ -162,6 +254,8 @@ def extract_pdf_document_text(path: Path, *, max_stream_bytes: int = MAX_DECOMPR
             encrypted=True,
             empty_reason=f"암호화된 PDF(/Encrypt): {doc.security_reason or '본문 복호화 미지원'}",
         )
+    if displaced and not doc.pages():
+        return DocumentText("", status="unsupported", method="pdf-native", reason="PDF 헤더 앞에 다른 바이트가 있고 페이지 객체가 없음")
     if doc.encrypted():
         # Owner-password-only (permissions) PDF: opened with the empty user password.
         doc.warnings.insert(0, "소유자 암호만 설정된 PDF: 빈 사용자 암호로 복호화해 본문을 추출함")
@@ -169,33 +263,30 @@ def extract_pdf_document_text(path: Path, *, max_stream_bytes: int = MAX_DECOMPR
     global_fonts = _pdf_global_font_map(doc)
     texts: list[str] = []
     pages = doc.pages()
+    removed_pages = {id(page) for page in doc.removed_pages()}
+    removed_with_text = 0
     image_only_pages = 0
+    unread_streams: set[int] = set()
     for page in pages:
         resources = doc.page_resources(page)
         fonts = {**global_fonts, **_pdf_font_map(doc, resources)}
-        contents = _pdf_dict_value(page.dictionary, b"Contents") or b""
-        refs = [int(number) for number, _gen in _PDF_REF_RE.findall(contents)]
-        page_text: list[str] = []
-        for ref in refs:
-            obj = doc.get(ref)
-            if obj is None:
-                continue
-            content = doc.stream_bytes(obj)
-            if content and b"BT" in content:
-                page_text.append(_pdf_content_text(content, fonts, default_font))
+        streams = [obj for ref in _pdf_content_refs(doc, page.dictionary) if (obj := doc.get(ref)) is not None]
+        page_text = [_pdf_content_text(_pdf_stream_contents(doc, streams, unread_streams), fonts, default_font)]
         page_text.extend(_pdf_form_texts(doc, resources, fonts, default_font, depth=0))
-        text = "".join(page_text)
-        if not text.strip() and b"/XObject" in resources:
+        text = "\n".join(item for item in page_text if item)
+        if not text.strip() and b"/XObject" in resources and unread_streams.isdisjoint(obj.number for obj in streams):
             image_only_pages += 1
+        if text.strip() and id(page) in removed_pages:
+            removed_with_text += 1
         texts.append(text)
     if not pages:
         # Malformed/linearized-only PDFs: scan every non-image stream with text objects.
         for obj in doc.objects.values():
-            if obj.stream is None or re.search(rb"/Subtype\s*/Image|/Length1|/FontFile|/Type\s*/(XRef|ObjStm|Metadata)", obj.dictionary):
+            if obj.stream is None or _PDF_NOT_TEXT_RE.search(obj.dictionary):
                 continue
             content = doc.stream_bytes(obj)
             if content and b"BT" in content:
-                texts.append(_pdf_content_text(content, _pdf_font_map(doc, b""), default_font))
+                texts.append(_pdf_content_text([content], _pdf_font_map(doc, b""), default_font))
     body = "\n".join(item for item in texts if item)
     glyph_only = sum(font.glyph_only for font in doc.fonts.values())
     glyph_note = (
@@ -204,17 +295,32 @@ def extract_pdf_document_text(path: Path, *, max_stream_bytes: int = MAX_DECOMPR
         if glyph_only
         else ""
     )
+    unread_note = (
+        f"페이지 내용 스트림 {len(unread_streams):,}개를 풀지 못함(손상 또는 미지원 필터): 그 텍스트는 검색되지 않음"
+        if unread_streams
+        else ""
+    )
+    warnings = doc.warnings[:5]
+    older_note = (
+        "이전 저장본의 텍스트가 파일에 남아 있음(증분 저장): 본문은 최신 저장본이며 이전 텍스트는 검색되지 않음"
+        if _pdf_has_older_text(doc, pages, global_fonts, default_font, body)
+        else ""
+    )
+    removed_note = (
+        f"현재 페이지 목록에 없는 페이지 {removed_with_text:,}개의 텍스트가 본문에 들어 있음(증분 저장으로 지운 페이지일 수 있음)"
+        if removed_with_text
+        else ""
+    )
+    notes = [note for note in (glyph_note, unread_note, older_note, removed_note) if note]
     reason = ""
     if not clean_extracted_text(body):
-        reason = glyph_note or (
-            f"텍스트 레이어 없음(이미지 전용 페이지 {image_only_pages}/{len(pages)}): OCR 필요"
-            if image_only_pages
-            else "텍스트 객체 없음 또는 ToUnicode 없는 CID 글꼴"
-        )
-    warnings = doc.warnings[:5] + ([glyph_note] if glyph_note else [])
-    result = finalize(body, method="pdf-native", empty_reason=reason, warnings=warnings)
-    if glyph_note and result.status == "ok":
-        # WHY: the glyph-only reason travels with the PDF document row (docs collection, search
+        image_note = f"텍스트 레이어 없음(이미지 전용 페이지 {image_only_pages}/{len(pages)}): OCR 필요" if image_only_pages else ""
+        reason = " · ".join(item for item in (glyph_note or image_note, unread_note) if item)
+        reason = reason or "텍스트 객체 없음 또는 ToUnicode 없는 CID 글꼴"
+        reason = f"{reason} · {older_note}" if older_note else reason
+    result = finalize(body, method="pdf-native", empty_reason=reason, warnings=warnings + notes)
+    if notes and result.status == "ok":
+        # WHY: what the PDF text leaves out travels with the document row (docs collection, search
         # index) so a search miss is not read as the text's absence.
-        result = replace(result, reason=glyph_note)
+        result = replace(result, reason=" · ".join(notes))
     return result

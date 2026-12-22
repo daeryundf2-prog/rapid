@@ -2,19 +2,22 @@
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import re
 import zlib
 from typing import TYPE_CHECKING
 
 from ..aes_cbc import aes_cbc_decrypt
-from .inflate import MAX_DECOMPRESSED_STREAM_BYTES, _inflate
+from .inflate import MAX_DECOMPRESSED_STREAM_BYTES, TextTooLarge, _inflate
 from .pdf_syntax import (
     _PDF_ENDSTREAM_RE,
     _PDF_OBJ_RE,
+    _PDF_REF_RE,
     _PDF_STREAM_SPLIT_RE,
     _pdf_dict_value,
     _pdf_int,
+    _pdf_literal_end,
     _pdf_ref,
     _pdf_string_at,
     _pdf_string_bytes,
@@ -89,9 +92,10 @@ class _PdfSecurity:
 def _pdf_file_id(data: bytes) -> bytes:
     for match in reversed(list(re.finditer(rb"/ID\s*\[\s*", data))):
         rest = data[match.end() : match.end() + 600]
-        token = re.match(rb"<[0-9A-Fa-f\s]*>|\((?:\\.|[^\\()])*\)", rest, re.DOTALL)
-        if token:
-            return _pdf_string_bytes(token.group(0))
+        token = re.match(rb"<[0-9A-Fa-f\s]*>", rest)
+        end = token.end() if token else _pdf_literal_end(rest, 0, len(rest)) if rest.startswith(b"(") else -1
+        if end > 0:
+            return _pdf_string_bytes(rest[:end])
     return b""
 
 
@@ -140,11 +144,126 @@ def open_pdf_security(data: bytes, encrypt_dictionary: bytes) -> tuple[_PdfSecur
     return _PdfSecurity(key, aes=aes, revision=revision), ""
 
 
+_PDF_FLATE_NAMES = (b"FlateDecode", b"Fl")
+_PDF_ASCII85_NAMES = (b"ASCII85Decode", b"A85")
+_PDF_ASCII_HEX_NAMES = (b"ASCIIHexDecode", b"AHx")
+_PDF_LZW_NAMES = (b"LZWDecode", b"LZW")
+_PDF_ASCII85_RE = re.compile(rb"[!-uz\x00\t\n\x0c\r ]*")
+_PDF_ASCII_HEX_RE = re.compile(rb"[0-9A-Fa-f\x00\t\n\x0c\r ]*")
+
+
+def _pdf_ascii_bytes(name: bytes, data: bytes, limit: int) -> tuple[bytes | None, bool]:
+    """``(bytes up to the end marker or the first damaged character, damaged)`` of an ASCII filter (7.4.2, 7.4.3)."""
+    ascii85 = name in _PDF_ASCII85_NAMES
+    if ascii85:
+        data = data.lstrip().removeprefix(b"<~")
+    encoded = (_PDF_ASCII85_RE if ascii85 else _PDF_ASCII_HEX_RE).match(data).group(0)  # type: ignore[union-attr]
+    damaged = data[len(encoded) : len(encoded) + 1] not in (b"", b"~" if ascii85 else b">")
+    if ascii85:
+        if limit > 0 and len(encoded) * 4 // 5 + encoded.count(b"z") * 4 > limit:
+            raise TextTooLarge("pdf stream expands beyond text extraction size limit")
+        try:
+            return base64.a85decode(encoded, ignorechars=b"\x00\t\n\x0c\r "), damaged
+        except ValueError:
+            return None, True
+    digits = encoded.translate(None, b"\x00\t\n\x0c\r ")
+    return bytes.fromhex((digits + b"0" * (len(digits) % 2)).decode("ascii")), damaged
+
+
+_PDF_PAGE_RE = re.compile(rb"/Type\s*/Page(?![A-Za-z])")
+_PDF_NOT_TEXT_RE = re.compile(rb"/Subtype\s*/Image|/Length1|/FontFile|/Type\s*/(?:XRef|ObjStm|Metadata)")
+
+
+def _pdf_lzw_bytes(data: bytes, *, early_change: int, limit: int) -> tuple[bytes, bool]:
+    """``(bytes up to the EOD code or the first impossible code, damaged)`` of LZW data (7.4.4.2)."""
+    fixed: list[bytes] = [bytes([value]) for value in range(256)] + [b"", b""]
+    table = fixed.copy()
+    out = bytearray()
+    previous = b""
+    width = 9
+    buffer = bits = 0
+    for byte in data:
+        buffer = buffer << 8 | byte
+        bits += 8
+        if bits < width:
+            continue
+        bits -= width
+        code = buffer >> bits
+        buffer &= (1 << bits) - 1
+        if code == 256:
+            table = fixed.copy()
+            previous = b""
+            width = 9
+            continue
+        if code == 257:
+            return bytes(out), False
+        if code < len(table):
+            entry = table[code]
+        elif code == len(table) and previous:
+            entry = previous + previous[:1]
+        else:
+            return bytes(out), True
+        out += entry
+        if limit > 0 and len(out) > limit:
+            raise TextTooLarge("pdf stream expands beyond text extraction size limit")
+        if previous and len(table) < 4096:
+            table.append(previous + entry[:1])
+            if len(table) + early_change >= 1 << width and width < 12:
+                width += 1
+        previous = entry
+    return bytes(out), False
+
+
+def _pdf_unpredicted(data: bytes, parameters: bytes) -> tuple[bytes | None, bool]:
+    """``(bytes before the predictor was applied, damaged)`` (7.4.4.4); None for parameters that cannot be used."""
+    predictor = _pdf_int(parameters, b"Predictor", 1)
+    if predictor == 1:
+        return data, False
+    colors, depth, columns = (_pdf_int(parameters, key, default) for key, default in ((b"Colors", 1), (b"BitsPerComponent", 8), (b"Columns", 1)))
+    if colors < 1 or columns < 1 or depth not in (1, 2, 4, 8, 16) or not (predictor >= 10 or (predictor == 2 and depth == 8)):
+        return None, True
+    pixel = max(1, colors * depth // 8)
+    row_bytes = (colors * depth * columns + 7) // 8
+    out = bytearray()
+    if predictor == 2:
+        for start in range(0, len(data), row_bytes):
+            row = bytearray(data[start : start + row_bytes])
+            for index in range(pixel, len(row)):
+                row[index] = row[index] + row[index - pixel] & 0xFF
+            out += row
+        return bytes(out), False
+    above = bytes(min(row_bytes, len(data)))
+    for start in range(0, len(data), row_bytes + 1):
+        kind = data[start]
+        row = bytearray(data[start + 1 : start + 1 + row_bytes])
+        if kind > 4:
+            return bytes(out), True
+        for index in range(len(row)) if kind else ():
+            left = row[index - pixel] if index >= pixel else 0
+            up = above[index]
+            if kind == 1:
+                predicted = left
+            elif kind == 2:
+                predicted = up
+            elif kind == 3:
+                predicted = (left + up) // 2
+            else:
+                corner = above[index - pixel] if index >= pixel else 0
+                to_left, to_up, to_corner = abs(up - corner), abs(left - corner), abs(left + up - 2 * corner)
+                predicted = left if to_left <= to_up and to_left <= to_corner else up if to_up <= to_corner else corner
+            row[index] = row[index] + predicted & 0xFF
+        out += row
+        above = row
+    return bytes(out), False
+
+
 class _PdfDocument:
     def __init__(self, data: bytes, *, max_stream_bytes: int = MAX_DECOMPRESSED_STREAM_BYTES) -> None:
         self.data = data
         self.max_stream_bytes = max_stream_bytes
         self.objects: dict[int, _PdfObject] = {}
+        self._positions: dict[int, int] = {}
+        self.superseded: list[_PdfObject] = []
         self.warnings: list[str] = []
         self.security: _PdfSecurity | None = None
         self.security_reason = ""
@@ -156,9 +275,9 @@ class _PdfDocument:
             parts = _PDF_STREAM_SPLIT_RE.split(body, maxsplit=1)
             if len(parts) == 2:
                 dictionary, stream = parts[0], _PDF_ENDSTREAM_RE.sub(b"", parts[1])
-                self.objects[number] = _PdfObject(dictionary, stream, number, generation)
+                self._define(number, _PdfObject(dictionary, stream, number, generation), match.start())
             else:
-                self.objects[number] = _PdfObject(body, None, number, generation)
+                self._define(number, _PdfObject(body, None, number, generation), match.start())
         if self.encrypted():
             encrypt = _pdf_dict_value(self._trailer_region(), b"Encrypt") or b""
             obj = self.get(_pdf_ref(encrypt))
@@ -168,6 +287,24 @@ class _PdfDocument:
             else:
                 self.security_reason = "암호 사전을 찾지 못함"
         self._expand_object_streams()
+
+    def _define(self, number: int, obj: _PdfObject, position: int) -> None:
+        """Keep the definition that lies last in the file; earlier pages and content are ``superseded``.
+
+        ISO 32000-1 7.5.6: an incremental update is appended, so one number can have several definitions,
+        directly in the file or (``position`` of the container) in object streams."""
+        current = self.objects.get(number)
+        if current is None or position > self._positions[number]:
+            self.objects[number] = obj
+            self._positions[number] = position
+            old = current
+        else:
+            old = obj
+        latest = self.objects[number]
+        if old is None or (old.dictionary, old.stream) == (latest.dictionary, latest.stream):
+            return
+        if _PDF_PAGE_RE.search(old.dictionary) or (old.stream is not None and not _PDF_NOT_TEXT_RE.search(old.dictionary)):
+            self.superseded.append(old)
 
     def _trailer_region(self) -> bytes:
         match = list(re.finditer(rb"/Encrypt\s+(\d+\s+\d+\s+R|<<)", self.data))
@@ -181,20 +318,27 @@ class _PdfDocument:
         return not self.encrypted() or self.security is not None
 
     def _expand_object_streams(self) -> None:
-        for obj in list(self.objects.values()):
+        for container, obj in list(self.objects.items()):
             if obj.stream is None or not re.search(rb"/Type\s*/ObjStm", obj.dictionary):
                 continue
             content = self.stream_bytes(obj)
             if content is None:
                 continue
-            count = int((_pdf_dict_value(obj.dictionary, b"N") or b"0").strip() or 0)
-            first = int((_pdf_dict_value(obj.dictionary, b"First") or b"0").strip() or 0)
-            header = content[:first].split()
-            pairs = [(int(header[i]), int(header[i + 1])) for i in range(0, min(len(header) - 1, count * 2), 2)]
+            count = _pdf_int(obj.dictionary, b"N", -1)
+            first = _pdf_int(obj.dictionary, b"First", -1)
+            header = content[: max(0, first)].split()
+            entries = [(header[i], header[i + 1]) for i in range(0, min(len(header) - 1, count * 2), 2)]
+            pairs = [
+                (int(number), int(offset))
+                for number, offset in entries
+                if number.isdigit() and offset.isdigit() and len(number) <= 10 and len(offset) <= 10
+            ]
+            if count < 0 or first < 0 or len(pairs) < count:
+                self.warnings.append("객체 스트림 머리글 손상: 일부 객체를 읽지 못함")
             for position, (number, offset) in enumerate(pairs):
                 end = pairs[position + 1][1] if position + 1 < len(pairs) else len(content) - first
                 body = content[first + offset : first + end]
-                self.objects.setdefault(number, _PdfObject(body, None))
+                self._define(number, _PdfObject(body, None), self._positions[container])
 
     def get(self, ref: int | None) -> _PdfObject | None:
         return self.objects.get(ref) if ref is not None else None
@@ -211,16 +355,16 @@ class _PdfDocument:
             return None
         filters = _pdf_dict_value(obj.dictionary, b"Filter") or b""
         names = re.findall(rb"/([A-Za-z0-9]+)", filters)
-        if any(name not in (b"FlateDecode", b"Fl") for name in names):
-            return None  # DCT/JPX/CCITT/LZW: not a text stream
+        if any(name not in (*_PDF_FLATE_NAMES, *_PDF_LZW_NAMES, *_PDF_ASCII85_NAMES, *_PDF_ASCII_HEX_NAMES) for name in names):
+            return None  # WHY: the other PDF filters except RunLength carry image formats (DCT, JPX, CCITT, JBIG2).
         data = obj.stream
         if self.security is not None and self.security.key and obj.number and not re.search(rb"/Type\s*/XRef", obj.dictionary):
             length = _pdf_int(obj.dictionary, b"Length", -1)
             if 0 < length <= len(data):
                 data = data[:length]
             data = self.security.decrypt(obj.number, obj.generation, data)
-        for name in names:
-            if name in (b"FlateDecode", b"Fl"):
+        for name, parameters in zip(names, self._filter_parameters(obj.dictionary, len(names)), strict=True):
+            if name in _PDF_FLATE_NAMES:
                 try:
                     data = _inflate(data, raw=False, limit=self.max_stream_bytes, label="pdf stream")
                 except zlib.error:
@@ -229,15 +373,62 @@ class _PdfDocument:
                     except zlib.error:
                         self.warnings.append("FlateDecode 실패")
                         return None
+                decoded, damaged = data, False
+            elif name in _PDF_LZW_NAMES:
+                early_change = _pdf_int(parameters, b"EarlyChange", 1)
+                decoded, damaged = _pdf_lzw_bytes(data, early_change=1 if early_change else 0, limit=self.max_stream_bytes)
             else:
-                return None  # DCT/JPX/CCITT/LZW: not a text stream
+                decoded, damaged = _pdf_ascii_bytes(name, data, self.max_stream_bytes)
+            if decoded and name in (*_PDF_FLATE_NAMES, *_PDF_LZW_NAMES):
+                decoded, bad_rows = _pdf_unpredicted(decoded, parameters)
+                damaged = damaged or bad_rows
+            if damaged:
+                self.warnings.append(f"{name.decode('ascii')} 손상")
+            if decoded is None or (damaged and not decoded):
+                return None
+            data = decoded
         return data
+
+    def _filter_parameters(self, dictionary: bytes, count: int) -> list[bytes]:
+        """DecodeParms (7.3.8.2 Table 5) of each filter: one dictionary, or an array beside the filter array."""
+        value = _pdf_dict_value(dictionary, b"DecodeParms")
+        obj = self.get(_pdf_ref(value))
+        value = obj.dictionary.strip() if obj is not None else value or b""
+        if not value.startswith(b"["):
+            return [value] * count
+        items = [self.resolve_dict(item) for item in re.findall(rb"<<.*?>>|\d+\s+\d+\s+R|null", value, re.DOTALL)]
+        return (items + [b""] * count)[:count]
 
     def encrypted(self) -> bool:
         return bool(re.search(rb"/Encrypt\s+(\d+\s+\d+\s+R|<<)", self.data))
 
     def pages(self) -> list[_PdfObject]:
-        return [obj for obj in self.objects.values() if re.search(rb"/Type\s*/Page(?![A-Za-z])", obj.dictionary)]
+        return [obj for obj in self.objects.values() if _PDF_PAGE_RE.search(obj.dictionary)]
+
+    def removed_pages(self) -> list[_PdfObject]:
+        """Pages the current page tree (7.7.3) does not list, such as pages deleted by an incremental update.
+
+        Empty when the tree cannot be followed to every one of its kids."""
+        roots = re.findall(rb"/Root\s+(\d+)\s+\d+\s+R", self.data)
+        catalog = self.get(int(roots[-1])) if roots else None
+        pending = [_pdf_ref(_pdf_dict_value(catalog.dictionary, b"Pages")) if catalog is not None else None]
+        listed: set[int | None] = set()
+        kept: list[_PdfObject] = []
+        while pending:
+            number = pending.pop()
+            if number in listed:
+                continue
+            listed.add(number)
+            node = self.get(number)
+            if node is None:
+                return []
+            if _PDF_PAGE_RE.search(node.dictionary):
+                kept.append(node)
+                continue
+            kids = self.resolve_dict(_pdf_dict_value(node.dictionary, b"Kids"))
+            pending.extend(int(kid) for kid, _generation in _PDF_REF_RE.findall(kids))
+        current = {id(page) for page in kept}
+        return [page for page in self.pages() if id(page) not in current] if kept else []
 
     def page_resources(self, page: _PdfObject) -> bytes:
         current: _PdfObject | None = page
