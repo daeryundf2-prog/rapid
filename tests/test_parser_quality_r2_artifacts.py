@@ -416,6 +416,28 @@ class MediaAndNotificationTests(unittest.TestCase):
         self.assertIn("ExpiryTime", sample["secondary_times"])
         self.assertEqual(sample["secondary_times"]["ExpiryTime"]["label"], "expiry")
 
+    def test_every_activity_has_a_row_at_its_start_time(self) -> None:
+        """plaso ``windows_timeline`` reads 112 activities of its public ActivitiesCache.db with StartTime as the time of each;
+        ten were listed, with LastModifiedTime (row 2: start 12:04:40, last change 12:04:48)."""
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "Users" / "kim" / "AppData" / "Local" / "ConnectedDevicesPlatform" / "L.kim" / "ActivitiesCache.db"
+            path.parent.mkdir(parents=True)
+            with contextlib.closing(sqlite3.connect(path)) as connection:
+                connection.execute(
+                    "CREATE TABLE Activity (AppId TEXT, LastModifiedTime INT, Payload TEXT, CreatedInCloud INT, StartTime INT, EndTime INT)"
+                )
+                connection.executemany(
+                    "INSERT INTO Activity VALUES ('app', ?, '{}', 0, ?, 0)",
+                    [(1532520288 + number, 1532520280 + number) for number in range(112)],
+                )
+                connection.commit()
+            records = list(system.collect_activity_notification_uwp_artifacts(Path(tmp)))
+        [inventory] = [record.details for record in records if record.artifact_type == "activities-cache-db"]
+        rows = [record.details for record in records if record.artifact_type == "activities-cache-row-candidate"]
+        self.assertEqual((len(rows), rows[0]["timestamp"], rows[0]["timestamp_source"]), (112, "2018-07-25T12:04:40+00:00", "StartTime"))
+        self.assertEqual(len(inventory["sqlite_schema_inventory"]["tables"][0]["normalized_timeline_samples"]), 10)
+        self.assertFalse(inventory["sqlite_schema_inventory"]["semantic_summary"]["timeline_rows_truncated"])
+
     def test_notification_inventory_says_which_rows_and_tables_it_leaves_out(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "wpndatabase.db"
