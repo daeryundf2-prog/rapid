@@ -211,6 +211,36 @@ rules:
                                   "j": "10.0.0.1", "k": "a#b", "l": [], "m": {"x": [1]}, "n": "2024-01-01"})
         self.assertIsInstance(parsed["d"], bool)
 
+    def test_yaml_forms(self) -> None:
+        r"""YAML 1.2.2: 5.7 escapes, 7.3 flow scalars, 7.4 flow collections, 6.6 comments, 8.2.1 block sequences."""
+        for text, expected in (
+            ('path: "C:\\\\Users\\t\\x41\\u00e9"', {"path": "C:\\Users\tA\u00e9"}),
+            ("path: 'C:\\Users'", {"path": "C:\\Users"}),
+            ("k: 'it''s'", {"k": "it's"}),
+            ('k: ["a,b", c, \'d, e\']', {"k": ["a,b", "c", "d, e"]}),
+            ('k:\n  - "cmd: whoami"\n  - {"x": "y: z"}', {"k": ["cmd: whoami", {"x": "y: z"}]}),
+            ("k: o'brien # note", {"k": "o'brien"}),
+            ('k: "a # b" # note', {"k": "a # b"}),
+            ("rules:\n- id: a\n  k: b\n- id: c", {"rules": [{"id": "a", "k": "b"}, {"id": "c"}]}),
+            ("k:\n  -\n    a: 1", {"k": [{"a": 1}]}),
+            ("k:\n    - a\n    - b", {"k": ["a", "b"]}),
+            ("k:\nj: 1", {"k": None, "j": 1}),
+            ("k: |\n  a b\n  c", {"k": "a b\nc"}),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(parse_simple_yaml(text), expected)
+
+    def test_text_that_only_looks_like_a_number_or_a_word_value_stays_text(self) -> None:
+        """YAML 1.2.2 10.3.2: only null/Null/NULL/~ and true/false are words; rule terms keep their digits as written."""
+        for text in ("infinity", "nan", "none", "yes", "off", "1_000", "007", "01012345678", "1.50", "1e5", "0x1F", "12:30:45", "9" * 5000):
+            with self.subTest(text=text[:20]):
+                self.assertEqual(parse_simple_yaml(f"a: {text}"), {"a": text})
+
+    def test_text_that_yaml_does_not_allow_is_refused(self) -> None:
+        for text in ("k: [a, b", 'k: "a', "k: 'a' b", "k: *.exe", 'k: "C:\\Users"', "k: a\nk: b", "\tk: a\n\t- b", "a: 1\n---\nb: 2", "k: !!python/name:os.system x", "k: " + "[" * 100_000):
+            with self.subTest(text=text[:20]), self.assertRaises(RuleConfigError):
+                parse_simple_yaml(text)
+
     def test_dedent_ends_nested_blocks(self) -> None:
         text = "a:\n  - x: 1\n    y:\n      - 2\n      - 3\n    z: 4\n  - 5\nb:\n  c:\n    d: 6\ne: 7"
         self.assertEqual(parse_simple_yaml(text), {"a": [{"x": 1, "y": [2, 3], "z": 4}, 5], "b": {"c": {"d": 6}}, "e": 7})
