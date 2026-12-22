@@ -480,6 +480,18 @@ class WalFrameTests(DatabaseCase):
         other = {"little-endian": "big-endian", "big-endian": "little-endian"}[order]
         self.assertEqual(parse_sqlite_wal_file(wal, max_frames=1)["header"]["endianness"], other)
 
+    def test_damaged_page_size_gives_no_frames(self) -> None:
+        """4.1: the page size field is the size itself (65536 included); SQLite ignores a WAL with another value."""
+        wal = self.root / "x-wal"
+        for size, status, frames in ((65536, "parsed", 1), (0, "invalid-page-size", 0), (1000, "invalid-page-size", 0), (1, "invalid-page-size", 0)):
+            with self.subTest(size=size):
+                wal.write_bytes(write_wal_header(size) + bytes(24 + 65536))
+                parsed = parse_sqlite_wal_file(wal, max_frames=3)
+                self.assertEqual((parsed["status"], len(parsed["frames"]), parsed["header"]["page_size"]), (status, frames, size))
+                self.assertEqual(parsed["estimated_frame_count"], frames)
+                side = sqlite_wal_sidecar_info(wal)["header"]
+                self.assertEqual((side["status"], side["page_size"], side["estimated_frame_count"]), (status, size, frames))
+
     def test_text_uses_the_encoding_of_the_database_header(self) -> None:
         """1.3.13: the header field at offset 56 is 1 for UTF-8, 2 for UTF-16le and 3 for UTF-16be."""
         for encoding in ("UTF-8", "UTF-16le", "UTF-16be"):

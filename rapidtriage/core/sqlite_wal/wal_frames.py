@@ -35,11 +35,10 @@ def parse_sqlite_wal_file(
             return {**file_row(wal_path), "status": "invalid-short-header", "frames": []}
         magic, version, page_size, checkpoint_sequence, salt1, salt2, checksum1, checksum2 = struct.unpack(">IIIIIIII", header)
         endian = SQLITE_WAL_MAGIC_VALUES.get(magic, "unknown")
-        if page_size == 0:
-            page_size = 1024
+        valid_page_size = 512 <= page_size <= 65536 and not page_size & (page_size - 1)
         frames = []
         frame_index = 0
-        while frame_index < max_frames:
+        while valid_page_size and frame_index < max_frames:
             frame_header = handle.read(SQLITE_WAL_FRAME_HEADER_SIZE)
             if len(frame_header) < SQLITE_WAL_FRAME_HEADER_SIZE:
                 break
@@ -74,10 +73,10 @@ def parse_sqlite_wal_file(
                 }
             )
     frame_size = SQLITE_WAL_FRAME_HEADER_SIZE + page_size
-    estimated_frame_count = max(0, (size - SQLITE_WAL_HEADER_SIZE) // frame_size)
+    estimated_frame_count = max(0, (size - SQLITE_WAL_HEADER_SIZE) // frame_size) if valid_page_size else 0
     return {
         **file_row(wal_path),
-        "status": "parsed" if endian != "unknown" else "unknown-magic",
+        "status": "unknown-magic" if endian == "unknown" else "parsed" if valid_page_size else "invalid-page-size",
         "header": {
             "magic": f"0x{magic:08x}",
             "endianness": endian,

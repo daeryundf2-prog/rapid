@@ -151,16 +151,16 @@ def sqlite_wal_sidecar_info(path: Path) -> dict[str, object]:
         else:
             magic, version, page_size, checkpoint_sequence, salt1, salt2, checksum1, checksum2 = struct.unpack(">IIIIIIII", raw)
             endian = SQLITE_WAL_MAGIC_VALUES.get(magic, "unknown")
-            normalized_page_size = 1024 if page_size == 0 else page_size
-            frame_size = SQLITE_WAL_FRAME_HEADER_SIZE + normalized_page_size if normalized_page_size > 0 else 0
+            valid_page_size = 512 <= page_size <= 65536 and not page_size & (page_size - 1)
+            frame_size = SQLITE_WAL_FRAME_HEADER_SIZE + page_size if valid_page_size else 0
             size_bytes = int(info.get("size_bytes") or 0)
             estimated_frames = max(0, (size_bytes - SQLITE_WAL_HEADER_SIZE) // frame_size) if frame_size else 0
             header = {
-                "status": "parsed" if endian != "unknown" else "unknown-magic",
+                "status": "unknown-magic" if endian == "unknown" else "parsed" if valid_page_size else "invalid-page-size",
                 "magic_hex": f"0x{magic:08x}",
                 "endian": endian,
                 "version": version,
-                "page_size": normalized_page_size,
+                "page_size": page_size,
                 "checkpoint_sequence": checkpoint_sequence,
                 "salt1": salt1,
                 "salt2": salt2,
