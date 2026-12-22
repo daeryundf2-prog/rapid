@@ -10,7 +10,7 @@ import zipfile
 from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 
-from .._shared import mapping_field, normalize_key, optional_text
+from .._shared import CSV_EXTRA_FIELDS_KEY, mapping_field, normalize_key, optional_text
 
 
 def load_json(path: Path) -> object | None:
@@ -31,11 +31,11 @@ def load_csv_rows(path: Path, *, limit: int) -> list[Mapping[str, object]]:
     rows: list[Mapping[str, object]] = []
     try:
         with path.open("r", encoding="utf-8-sig", newline="") as handle:
-            reader = csv.DictReader(handle)
+            reader = csv.DictReader(handle, restkey=CSV_EXTRA_FIELDS_KEY)
             for index, row in enumerate(reader):
                 if index >= limit:
                     break
-                rows.append({str(key): value for key, value in row.items() if key is not None})
+                rows.append({str(key): value for key, value in row.items()})
     except (OSError, UnicodeDecodeError, csv.Error):
         return []
     return rows
@@ -48,11 +48,11 @@ def load_csv_rows_bytes(data: bytes, *, limit: int) -> list[Mapping[str, object]
         text = data.decode("utf-8", errors="replace")
     rows: list[Mapping[str, object]] = []
     try:
-        reader = csv.DictReader(io.StringIO(text))
+        reader = csv.DictReader(io.StringIO(text, newline=""), restkey=CSV_EXTRA_FIELDS_KEY)
         for index, row in enumerate(reader):
             if index >= limit:
                 break
-            rows.append({str(key): value for key, value in row.items() if key is not None})
+            rows.append({str(key): value for key, value in row.items()})
     except csv.Error:
         return []
     return rows
