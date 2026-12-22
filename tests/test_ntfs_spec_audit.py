@@ -581,5 +581,11 @@ class LogFileInventoryTests(unittest.TestCase):
         self.assertTrue(self.inventory(log.logfile())["validation_checks"]["bounded_scan_completed"])
 
 
+    def test_word_in_a_file_name_is_not_an_operation(self) -> None:
+        name = "C:\\Users\\kim\\Deleted items\\Removed clients.docx"
+        (hint,) = self.inventory(b"RCRD" + bytes(60) + name.encode("utf-16le") + bytes(64))["transaction_operation_hints"]
+        self.assertEqual((hint["operation_candidate"], hint["operation_keyword_hits"], hint["confidence"]), ("unknown", [], "low"))
+
+
 if __name__ == "__main__":
     unittest.main()
