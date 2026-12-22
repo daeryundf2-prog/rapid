@@ -165,7 +165,20 @@ class TccTests(_Temp):
         )
         self.assertEqual([r["allowed"] for r in macos.extract_tcc_rows(new)], [True, False, "", ""])
         self.assertEqual(macos.extract_tcc_rows(new)[0]["indirect_object_identifier"], "com.apple.finder")
-        self.assertIsNot(macos.allowed_from_tcc(auth_value=1, allowed=None), True)  # 1 = unknown
+
+    def test_unknown_and_limited_access_are_not_denials(self) -> None:
+        """``access.auth_value``: 0 denied, 1 unknown, 2 allowed, 3 limited (mvt, modules/mixed/tcc.py AUTH_VALUES). Limited
+        is a grant for part of the data, such as selected photos."""
+        path = self.sqlite(
+            "limited.db",
+            """
+            CREATE TABLE access (service TEXT, client TEXT, auth_value INTEGER);
+            INSERT INTO access VALUES ('kTCCServicePhotos', 'a', 0), ('kTCCServicePhotos', 'b', 1), ('kTCCServicePhotos', 'c', 2), ('kTCCServicePhotos', 'd', 3), ('kTCCServicePhotos', 'e', 9);
+            """,
+        )
+        rows = macos.extract_tcc_rows(path)
+        self.assertEqual([(r["auth_value"], r["allowed"]) for r in rows], [(0, False), (1, ""), (2, True), (3, "limited"), (9, "")])
+        self.assertEqual([("permission-allowed" in macos.tcc_risk_flags(r)) for r in rows], [False, False, True, False, False])
 
     def test_a_denied_request_is_not_scored_as_a_grant(self) -> None:
         denied = {"service": "kTCCServiceScreenCapture", "client": "/bin/sh", "allowed": False}

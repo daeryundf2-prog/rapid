@@ -38,6 +38,7 @@ LAUNCH_AGENT_DIRS = (
     ("Library", "LaunchDaemons"),
 )
 USER_TCC_DB = ("Library", "Application Support", "com.apple.TCC", "TCC.db")
+TCC_AUTH_VALUES = {0: False, 2: True, 3: "limited"}
 SYSTEM_TCC_DB = ("Library", "Application Support", "com.apple.TCC", "TCC.db")
 MACOS_NATIVE_TARGETS = (
     ("macos-unified-log-file", "macos-unified-log-native-inventory", ("private", "var", "db", "diagnostics"), {".tracev3", ".uuidtext", ".timesync"}),
@@ -456,9 +457,10 @@ def normalize_sqlite_value(value: object) -> object:
 
 
 def allowed_from_tcc(*, auth_value: object, allowed: object) -> bool | str:
+    """``access.auth_value`` (macOS 11): 0 denied, 1 unknown, 2 allowed, 3 limited; ``allowed`` before. ``""`` is unknown."""
     if auth_value not in (None, ""):
         try:
-            return int(auth_value) == 2
+            return TCC_AUTH_VALUES.get(int(auth_value), "")
         except (TypeError, ValueError):
             return ""
     if allowed not in (None, ""):
