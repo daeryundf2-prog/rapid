@@ -60,6 +60,13 @@ _BROWSER_FIELDS: tuple[TimelineField, ...] = (
 TIMELINE_FIELD_MAP: dict[str, tuple[TimelineField, ...]] = {
     "macos-knowledgec-event": (F("start_at", "started"), F("end_at", "ended")),
     "linux-journald-entry": (F("timestamp", "logged"),),
+    # WHY: evidence time: auth.log rows carry one only when syslog wrote RFC 3339; a BSD syslog time has no year.
+    "linux-auth-log-event": (F("timestamp", "event"),),
+    "linux-auditd-event": (F("timestamp", "event"),),
+    "linux-shell-history": (F("timestamp", "run"),),
+    "linux-package-event": (F("timestamp", "event", timezone="local-unknown"),),
+    "linux-container-config": (F("created", "created"),),
+    "macos-tcc-permission": (F("last_modified_at", "last-modified"),),
     "agent-message": (F("timestamp_utc", "message"),),
     "agent-tool-call": (F("timestamp_utc", "tool-call"),),
     "agent-tool-result": (F("timestamp_utc", "tool-result"),),
