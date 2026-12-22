@@ -154,7 +154,7 @@ def create_app(
     cases_db_path: str | Path | None = None,
     tokens_file: str | Path | None = None,
 ) -> FastAPI:
-    store = job_store or default_job_store
+    store = job_store or default_job_store()
     # Workspace case DB (cases, evidence, notes, processing snapshots); opened on first use.
     case_workspace = CaseWorkspace(store, Path(cases_db_path) if cases_db_path else None)
     # Identifies this app's analyses in the process-wide runner.

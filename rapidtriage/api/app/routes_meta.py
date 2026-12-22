@@ -21,7 +21,7 @@ from ...core.crash import (
     list_crash_reports,
     read_crash_report,
 )
-from ...core.doctor import run_doctor
+from ...core.doctor import WARN, DoctorCheck, run_doctor
 from ...core.enterprise import build_enterprise_policy
 from ...core.evidence import identify_evidence, supported_evidence_formats
 from ...core.jobs import RunJobStore
@@ -88,7 +88,15 @@ def commercial_readiness_payload(
     )
 
 
-def _register_status_routes(router: APIRouter) -> None:
+def _run_list_checks(store: RunJobStore | None) -> list[DoctorCheck]:
+    """A doctor warning per problem found in the saved run list."""
+    return [
+        DoctorCheck(name="run-list", category="storage", status=WARN, summary=notice, details={})
+        for notice in (store.state_notices if store is not None else ())
+    ]
+
+
+def _register_status_routes(router: APIRouter, store: RunJobStore | None) -> None:
     """Health, workbench contracts, readiness, doctor and crash reports."""
 
     @router.get("/api/health")
@@ -125,7 +133,7 @@ def _register_status_routes(router: APIRouter) -> None:
 
     @router.get("/api/doctor")
     def doctor() -> dict[str, object]:
-        return run_doctor(include_port_check=False)
+        return run_doctor(include_port_check=False, extra_checks=_run_list_checks(store))
 
 
     @router.get("/api/crash-reports")
@@ -250,7 +258,7 @@ def _register_catalog_routes(router: APIRouter) -> None:
 
 def build_meta_router(store: RunJobStore | None = None) -> APIRouter:
     router = APIRouter()
-    _register_status_routes(router)
+    _register_status_routes(router, store)
     _register_evidence_routes(router, store)
     _register_catalog_routes(router)
     return router

@@ -5,9 +5,13 @@ from __future__ import annotations
 import json
 import os
 import sys
+import traceback
 
 from ..artifacts.windows.registry_engine import REGISTRY_ENGINE_ENV
+from ..core import app_log as _app_log
 from ..core import telemetry as _telemetry
+from ..core.failures import explain_failure as _explain_failure
+from ..core.failures import failure_text as _failure_text
 from ..core.rules import RuleConfigError, load_rule_set
 from . import (
     analyze,
@@ -49,12 +53,16 @@ HANDLERS = {
 }
 
 
-def main(argv=None) -> int:
+def _use_utf8_streams() -> None:
     # Emit UTF-8 regardless of the console codec (cp1252 CI consoles crash on
     # non-ASCII evidence text such as Korean filenames and arrow glyphs).
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(encoding="utf-8")
+
+
+def main(argv=None) -> int:
+    _use_utf8_streams()
     parser = build_parser()
     args = parser.parse_args(argv)
     if getattr(args, "registry_engine", None):
@@ -75,15 +83,31 @@ def main(argv=None) -> int:
 
 
 def app_main(argv=None) -> int:
-    """``rapidtriage`` console script: the app itself, so local telemetry records (unless turned off)."""
-    _telemetry.activate_for_process()
-    return main(argv)
+    """``rapidtriage`` console script: the app itself, so it writes the log file and local telemetry (unless turned off)."""
+    return _run_as_app(main, argv)
 
 
 def web_app_main(argv=None) -> int:
     """``rapidtriage-web`` console script (see :func:`app_main`)."""
+    return _run_as_app(web_main, argv)
+
+
+def _run_as_app(command, argv) -> int:
+    """Run ``command``; an unhandled error is explained in Korean and its traceback goes to the log file."""
+    _use_utf8_streams()
     _telemetry.activate_for_process()
-    return web_main(argv)
+    _app_log.configure_app_logging()
+    try:
+        return command(argv)
+    except Exception as exc:
+        log_path = _app_log.log_failure(exc, "rapidtriage ended with an error")
+        detail = f"{type(exc).__name__}: {exc}".encode("utf-8", "backslashreplace").decode("utf-8")
+        print(f"작업이 실패했습니다.\n{_failure_text(_explain_failure(exc))}\n오류: {detail}", file=sys.stderr)
+        if log_path is not None:
+            print(f"자세한 기록: {log_path}", file=sys.stderr)
+        else:
+            traceback.print_exception(type(exc), exc, exc.__traceback__)
+        return 1
 
 __all__ = [
     "HANDLERS",

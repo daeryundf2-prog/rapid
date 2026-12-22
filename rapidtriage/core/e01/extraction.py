@@ -15,6 +15,7 @@ from ..e01_native import (
     native_e01_status,
 )
 from ..extraction_failures import StreamRunner
+from ..failures import missing_tools_error
 from .checkpoint import (
     build_e01_resume_status,
     build_tsk_recover_recovery_scope,
@@ -125,11 +126,12 @@ def extract_e01_to_directory(
     if resolved_engine == "native":
         if not native_enabled:
             missing_modules = "; ".join(native_e01_status()["problems"])
-            raise E01ExtractionError(
+            error = E01ExtractionError(
                 f"native E01 engine requested but modules are unavailable: {missing_modules}. "
                 "Install the `native-e01` extra (pyewf + dissect.ntfs), select engine=external, "
                 f"or unset {E01_ENGINE_ENV_VAR}."
             )
+            raise missing_tools_error(error, ["native-e01"])
         return _extract_e01_native_fallback(context, engine_note="requested", on_progress=on_progress)
 
     native_failure: E01ExtractionError | None = None
@@ -250,10 +252,14 @@ def _record_missing_tools(context: ExtractionContext, native_failure: E01Extract
         }
         native_context = f" Native engine also failed: {native_failure}."
     write_e01_stage_checkpoint(context.checkpoint_path, payload)
-    return E01ExtractionError(
+    error = E01ExtractionError(
         f"E01 direct input requires external tools: {', '.join(context.missing_tools)}. "
         "Install libewf/Sleuth Kit, use a Sleuth Kit build with EWF support, "
         "run `rapidtriage evidence IMAGE.E01 --json` for preflight, "
         "or mount/export the image read-only with a trusted forensic tool and scan that folder."
         + native_context
     )
+    if native_failure is None:
+        return missing_tools_error(error, context.missing_tools)
+    error.__cause__ = native_failure
+    return error

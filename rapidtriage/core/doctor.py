@@ -69,6 +69,7 @@ def run_doctor(
     tool_resolver: ToolResolver = shutil.which,
     include_port_check: bool = True,
     write_probe: bool = True,
+    extra_checks: Sequence[DoctorCheck] = (),
 ) -> dict[str, object]:
     static_root = static_dir or Path(__file__).resolve().parent.parent / "web" / "static"
     data_dir = app_data_dir or default_app_data_dir()
@@ -84,6 +85,7 @@ def run_doctor(
         check_e01_tools(tool_resolver),
         check_email_tools(tool_resolver),
         check_native_engines(),
+        *extra_checks,
     ]
     source = input_path if input_path is not None else Path(".")
     windows_command = warn_wsl_drive_paths(source, output_dir)
