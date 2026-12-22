@@ -94,21 +94,21 @@ def build_shimcache_string_candidate_record(
     """A program path found only as a string of a SYSTEM hive without decodable AppCompatCache rows."""
     source_path = str(path.resolve())
     source_format = "system-hive-native-shimcache-scan"
-    source_key = "SYSTEM\\ControlSet*\\Control\\Session Manager\\AppCompatCache"
+    source_key = ""
     executable_path = str(cluster.get("executable_path") or "")
     source_offset = int(cluster.get("source_offset") or 0)
-    cache_order = int(cluster.get("cache_order") or index)
+    # WHY: evidence attribution: strings of a whole-hive scan have no cache position and no time of their own.
+    cache_order = None
+    timestamp = ""
+    timestamp_source = "not_available_native_string_pivot"
     metadata_candidates = cluster_texts(cluster, "nearby_metadata_candidates")
-    timestamp_candidates = cluster_texts(cluster, "timestamp_candidates")
-    timestamp = timestamp_candidates[0] if timestamp_candidates else ""
-    timestamp_source = "native-shimcache-nearby-string-timestamp-candidate" if timestamp else "not_available_native_string_pivot"
     risk_flags = execution_risk_flags("shimcache-entry", executable_path, {})
     validation_checks = {
         "has_executable_path": bool(executable_path),
         "has_native_binary_path_candidates": True,
         "has_source_offsets": True,
-        "has_cache_order": True,
-        "has_timestamp_candidate": bool(timestamp),
+        "has_cache_order": False,
+        "has_timestamp_candidate": False,
         "requires_correlation": True,
         "requires_second_parser_validation": True,
         "native_binary_layout_decoding_available": False,
@@ -193,14 +193,11 @@ def build_shimcache_string_candidate_record(
             "source_path": source_path,
             "source_format": source_format,
             "source_hashes": source_hashes,
-            "source_key": source_key,
             "source_index": index,
             "source_offset": source_offset,
             "source_encoding": cluster.get("source_encoding", ""),
-            "cache_order": cache_order,
             "executable_path": executable_path,
-            "timestamp_candidate": timestamp,
-            "timestamp_source": timestamp_source,
+            "nearby_timestamp_candidates": cluster_texts(cluster, "timestamp_candidates"),
             "nearby_metadata_candidates": metadata_candidates,
             "shimcache_evidence": shimcache_entry_evidence(
                 key=source_key,
@@ -225,7 +222,6 @@ def build_shimcache_string_candidate_record(
             ),
             "shimcache_report_citation_manifest": citation_manifest,
             "shimcache_report_citation_manifest_hash": citation_manifest["manifest_sha256"],
-            "evidence_strength": "program-presence-not-proof-of-execution",
             "shimcache_binary_decode": schema_decode_profile,
             "parser_confidence": float(cluster.get("parser_confidence") or 0.52),
             "validation_required": True,
@@ -253,15 +249,13 @@ def build_shimcache_string_candidate_record(
                 risk_flags=risk_flags,
                 evidence_fields={
                     "executable_path": executable_path,
-                    "cache_order": cache_order,
-                    "timestamp": timestamp,
                     "source_offset": source_offset,
                     "nearby_metadata_candidates": metadata_candidates,
                 },
             ),
             "execution_native_capabilities": EXECUTION_NATIVE_CAPABILITIES,
             "execution_caveat": "Presence in ShimCache is not proof the executable ran.",
-            "validation_guidance": "Native SYSTEM hive scan preserves ShimCache/AppCompatCache path/order pivots only; validate OS build layout and trusted parser parity before report-grade use.",
+            "validation_guidance": "The hive scan finds path strings anywhere in the SYSTEM hive; they are not tied to the AppCompatCache value. Validate OS build layout and trusted parser parity before report-grade use.",
             "commercial_grade_ready": False,
             "commercial_grade_blockers": report_grade["blockers"],
             "risk_flags": risk_flags,

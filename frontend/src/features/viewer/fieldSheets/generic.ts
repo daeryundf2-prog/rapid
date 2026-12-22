@@ -32,6 +32,9 @@ export const STRING_CANDIDATE_CORE: FieldDef[] = [
   { key: ["user_sid"], label: "SID 후보", format: "sid" },
   { key: ["cache_order"], label: "캐시 순서", format: "number" },
   { key: ["timestamp_candidate"], label: "시각 후보" },
+  { key: ["nearby_timestamp_candidates"], label: "주변 시각 문자열(연결 미확인)" },
+  { key: ["nearby_sid_candidates"], label: "주변 SID 문자열(연결 미확인)", format: "mono" },
+  { key: ["nearby_sha1_candidates"], label: "주변 SHA-1 문자열(연결 미확인)", format: "mono" },
   { key: ["nearby_metadata_candidates"], label: "주변 메타데이터 후보" },
   { key: ["string_candidate_total"], label: "후보 수", format: "number" },
 ];

@@ -3409,7 +3409,7 @@ class RapidTriageWindowsArtifactsCollectorTests(unittest.TestCase):
         self.assertEqual(diff["mismatch_count"], 1)
         self.assertEqual(diff["mismatches"][0]["field_diffs"][0]["field"], "publisher")
 
-    def test_native_shimcache_clusters_preserve_order_offsets_and_caveat_metadata(self) -> None:
+    def test_native_shimcache_clusters_claim_no_cache_order(self) -> None:
         payload = (
             "ControlSet001\\Control\\Session Manager\\AppCompatCache\x00"
             "C:\\Users\\alice\\AppData\\Roaming\\legacy.exe\x00"
@@ -3421,7 +3421,7 @@ class RapidTriageWindowsArtifactsCollectorTests(unittest.TestCase):
         clusters = collect_shimcache_candidate_clusters(occurrences)
 
         self.assertEqual(len(clusters), 2)
-        self.assertEqual(clusters[0]["cache_order"], 0)
+        self.assertNotIn("cache_order", clusters[0])
         self.assertTrue(clusters[0]["executable_path"].endswith("legacy.exe"))
         self.assertGreater(clusters[0]["source_offset"], 0)
         self.assertEqual(clusters[0]["timestamp_candidates"], ["2024-04-01T03:04:05+00:00"])
@@ -3601,7 +3601,8 @@ class RapidTriageWindowsArtifactsCollectorTests(unittest.TestCase):
 
         self.assertEqual(len(clusters), 1)
         cluster = clusters[0]
-        self.assertEqual(cluster["user_sid"], "S-1-5-21-1000")
+        self.assertEqual(cluster["nearby_sid_candidates"], ["S-1-5-21-1000"])
+        self.assertFalse({"user_sid", "source_key"} & set(cluster))
         self.assertTrue(cluster["executable_path"].endswith("evil.exe"))
         self.assertGreater(cluster["source_offset"], 0)
         self.assertEqual(cluster["timestamp_candidates"], ["2024-04-01T06:07:08+00:00"])
@@ -3758,7 +3759,7 @@ class RapidTriageWindowsArtifactsCollectorTests(unittest.TestCase):
         self.assertEqual(diff["mismatch_count"], 1)
         self.assertEqual(diff["mismatches"][0]["field_diffs"][0]["field"], "user_sid")
 
-    def test_native_srum_row_candidates_merge_nearby_split_strings(self) -> None:
+    def test_native_srum_row_candidates_do_not_merge_neighbouring_strings(self) -> None:
         hits = [
             {"value": r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe", "offset": 4096, "encoding": "utf-16le"},
             {"value": "SruDbTable=NetworkUsage", "offset": 4200, "encoding": "utf-16le"},
@@ -3768,16 +3769,15 @@ class RapidTriageWindowsArtifactsCollectorTests(unittest.TestCase):
 
         candidates = build_srum_row_candidates(hits)
 
-        self.assertEqual(len(candidates), 1)
-        candidate = candidates[0]
-        self.assertEqual(candidate["table_family"], "network-usage")
-        self.assertTrue(candidate["app_id"].endswith("powershell.exe"))
-        self.assertEqual(candidate["user_sid"], "S-1-5-21-1000")
-        self.assertEqual(candidate["timestamp"], "2024-04-01T05:06:07+00:00")
-        self.assertEqual(candidate["bytes_received"], 2048)
-        self.assertEqual(candidate["nearby_string_count"], 4)
-        self.assertTrue(candidate["field_presence_profile"]["network_counters"])
-        self.assertGreaterEqual(candidate["candidate_confidence"], 0.6)
+        program, user = candidates
+        self.assertEqual((program["app_id"], program["user_sid"], program["timestamp"]), (hits[0]["value"], "", ""))
+        self.assertEqual((program["bytes_sent"], program["bytes_received"], program["counter_candidates"]), ("", "", {}))
+        self.assertEqual((user["app_id"], user["user_sid"], user["timestamp"]), ("", "S-1-5-21-1000", "2024-04-01T05:06:07+00:00"))
+        self.assertEqual(program["nearby_string_count"], 4)
+        self.assertFalse(program["field_presence_profile"]["network_counters"])
+        whole = {"value": "Application=a.exe SruDbTable=NetworkUsage BytesSent=0 BytesReceived=2048", "offset": 90000, "encoding": "ascii"}
+        [candidate] = build_srum_row_candidates([whole])
+        self.assertEqual((candidate["app_id"], candidate["table_family"], candidate["bytes_sent"], candidate["bytes_received"]), ("a.exe", "network-usage", 0, 2048))
 
     def test_srum_trusted_diff_accepts_nested_network_usage_rows(self) -> None:
         rapid_rows = [
@@ -3903,31 +3903,30 @@ class RapidTriageWindowsArtifactsCollectorTests(unittest.TestCase):
             }
         )
 
-        self.assertEqual(len(rows), 1)
+        self.assertEqual([row["string_kind"] for row in rows], ["path", "url", "content"])
         row = rows[0]
-        self.assertEqual(row["correlation_method"], "page-local-path-url-content-correlation")
+        self.assertEqual(row["correlation_method"], "single-string-on-page")
         self.assertEqual(row["page_offset"], 28672)
         self.assertEqual(row["page_sha256"], "a" * 64)
         self.assertTrue(row["field_presence_profile"]["item_path"])
         self.assertTrue(row["field_presence_profile"]["content_index_marker"])
         self.assertTrue(row["field_presence_profile"]["deleted_state_marker"])
-        self.assertGreaterEqual(row["parser_confidence"], 0.7)
 
     def test_windows_edb_row_candidates_never_reuse_another_items_value(self) -> None:
-        """``correlation_method`` states a pairing by position: an item without a partner at its position has none."""
+        """Neither the page nor the rank in a list says that a path, a URL and a text belong to one indexed item."""
         paths = [r"C:\a\one.txt", r"C:\b\two.txt"]
         url = "https://example.com/one"
         content = "text of one only here"
         names = ("item_path", "url", "content_snippet")
         rows = build_search_row_candidates({"path_candidates": paths, "url_candidates": [url], "content_candidates": [content]})
-        self.assertEqual([row[names[2]] for row in rows if row["item_path"]], [content, ""])
-        rows = build_search_row_candidates({"url_candidates": [url, f"{url}2"], "content_candidates": [content]})
-        self.assertEqual([tuple(row[name] for name in names) for row in rows][:2], [("", url, content), ("", f"{url}2", "")])
-        sample = {"path_candidates": paths, "url_candidates": [url], "content_candidates": [content, "second text", "third text"]}
+        expected = [(paths[0], "", ""), (paths[1], "", ""), ("", url, ""), ("", "", content)]
+        self.assertEqual([tuple(row[name] for name in names) for row in rows], expected)
+        self.assertEqual({row["correlation_method"] for row in rows}, {"single-string-in-file"})
+        sample = {"page_offset": 4096, "path_candidates": paths, "url_candidates": [url], "content_candidates": [content, "second text", "third text"]}
         rows = build_search_row_candidates({"ese_page_map": {"page_samples": [sample]}})
         self.assertEqual(
             [tuple(row[name] for name in names) for row in rows],
-            [(paths[0], url, content), (paths[1], "", "second text"), ("", "", "third text")],
+            [*expected, ("", "", "second text"), ("", "", "third text")],
         )
 
     def test_native_evtx_binxml_promotes_duplicate_event_data_without_losing_order(self) -> None:
