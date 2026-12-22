@@ -1,19 +1,27 @@
 """Rows read from tool exports: event log CSV/JSON, SRUM JSON and Windows Search JSON.
 
 JSON Lines (jsonlines.org): one JSON value per line, lines separated by "\\n". CSV: RFC 4180.
+RFC 8259 §7: U+2028, U+2029 and U+0085 may appear unescaped in a JSON string, so they never end a row.
 """
 
 from __future__ import annotations
 
+import io
 import json
 import tempfile
 import unittest
 from pathlib import Path
 
+from rapidtriage.artifacts.generic.local_llm import local_llm_jsonl_prompt_fragments
+from rapidtriage.artifacts.memory.volatility import load_rows
+from rapidtriage.artifacts.windows.browser.ai_export_rows import (
+    parse_ai_export_payloads,
+)
 from rapidtriage.artifacts.windows.eventlog.exports import (
     collect_csv_events,
     collect_json_like_events,
 )
+from rapidtriage.artifacts.windows.execution import srum_export
 from rapidtriage.artifacts.windows.execution.srum_export import collect_srum_imports
 from rapidtriage.artifacts.windows.filesystem import WindowsFilesystemProvider
 from rapidtriage.artifacts.windows.filesystem import imports as filesystem_imports
@@ -21,6 +29,8 @@ from rapidtriage.artifacts.windows.search_index import exports as search_exports
 from rapidtriage.artifacts.windows.search_index.provider import (
     WindowsSearchIndexProvider,
 )
+from rapidtriage.core.frametrace_import import read_video_index
+from rapidtriage.core.worker import parse_jsonl_records
 
 CSV_HEADER = "TimeCreated,EventID,Channel,Computer,EventRecordID,TargetUserName"
 
@@ -101,6 +111,38 @@ class CsvExtraCellTests(TemporaryRoot):
         rows = [record.details for record in WindowsSearchIndexProvider().collect(self.root) if record.artifact_type == "windows-search-index-entry"]
         self.assertEqual([row["entry_id"] for row in rows], ["1", "2"])
         self.assert_extra(rows)
+
+
+class JsonLinesSeparatorTests(TemporaryRoot):
+    TEXT = "a\u2028b\u2029c\x85d"
+    LINES = (json.dumps({"id": TEXT}, ensure_ascii=False) + '\r\n{"id": "second"}\n').encode()
+
+    def test_row_readers(self) -> None:
+        path = self.write("rows.jsonl", self.LINES)
+        (self.root / "db").mkdir()
+        self.write("db/videos.jsonl", self.LINES)
+        text = self.LINES.decode()
+        readers = {
+            "search index": lambda: search_exports.iter_json_rows(self.LINES, json_lines=True),
+            "srum": lambda: srum_export.iter_json_rows(path),
+            "filesystem": lambda: filesystem_imports.iter_json_rows(path),
+            "ai export": lambda: parse_ai_export_payloads(text, suffix=".jsonl"),
+            "volatility": lambda: load_rows(path, io.BytesIO(self.LINES)),
+            "frametrace": lambda: read_video_index(self.root),
+            "worker": lambda: parse_jsonl_records(text)[0],
+        }
+        for name, read in readers.items():
+            with self.subTest(reader=name):
+                self.assertEqual([row["id"] for row in read()], [self.TEXT, "second"])
+
+    def test_worker_error_names_the_physical_line(self) -> None:
+        _records, errors = parse_jsonl_records(self.LINES.decode() + "cut\n")
+        self.assertEqual([error["line_number"] for error in errors], [3])
+
+    def test_local_llm_messages_and_offsets(self) -> None:
+        first = json.dumps({"role": "user", "content": self.TEXT}, ensure_ascii=False) + "\r\n"
+        fragments = local_llm_jsonl_prompt_fragments(first + '{"role": "assistant", "content": "answer"}\n')
+        self.assertEqual([offset for offset, _text in fragments], [0, len(first.encode())])
 
 
 

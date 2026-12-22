@@ -58,7 +58,7 @@ def iter_json_rows(path: Path) -> Iterable[Mapping[str, object]]:
 
 def _json_rows(path: Path, text: str) -> Iterable[Mapping[str, object]]:
     if path.suffix.lower() in {".jsonl", ".ndjson"}:
-        for line in text.splitlines():
+        for line in text.split("\n"):
             line = line.strip()
             if not line:
                 continue

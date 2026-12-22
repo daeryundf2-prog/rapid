@@ -156,7 +156,7 @@ def iter_json_rows(data: bytes, *, json_lines: bool) -> Iterable[Mapping[str, ob
     except UnicodeError:
         return
     if json_lines:
-        for line in text.splitlines():
+        for line in io.StringIO(text, newline=""):
             line = line.strip()
             if not line:
                 continue
