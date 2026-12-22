@@ -1,9 +1,6 @@
-"""Parser manifest shared by APK and app-data rows, and its stable hash."""
+"""Parser manifest shared by APK and app-data rows."""
 
 from __future__ import annotations
-
-import hashlib
-import json
 
 from .constants import (
     ANDROID_QC_PREP_CONTRACT,
@@ -15,19 +12,14 @@ from .constants import (
     MAX_ANDROID_SQLITE_TABLES,
     MAX_APP_DATA_FILES,
 )
+from .values import dict_or_empty, list_or_empty, seal_manifest
 
 
 def build_android_parser_manifest(details: dict[str, object]) -> dict[str, object]:
-    apk_profile = details.get("apk_analysis_profile") if isinstance(details.get("apk_analysis_profile"), dict) else {}
-    app_data_profile = (
-        details.get("android_app_data_profile") if isinstance(details.get("android_app_data_profile"), dict) else {}
-    )
-    sqlite_inventory = (
-        app_data_profile.get("sqlite_schema_inventory")
-        if isinstance(app_data_profile.get("sqlite_schema_inventory"), dict)
-        else {}
-    )
-    hashes = details.get("hashes") if isinstance(details.get("hashes"), dict) else {}
+    apk_profile = dict_or_empty(details.get("apk_analysis_profile"))
+    app_data_profile = dict_or_empty(details.get("android_app_data_profile"))
+    sqlite_inventory = dict_or_empty(app_data_profile.get("sqlite_schema_inventory"))
+    hashes = dict_or_empty(details.get("hashes"))
     artifact_type = "android-app-data" if details.get("source_format") == "android-export-file" else "android-apk"
     viewer = "android-app-data-inventory" if artifact_type == "android-app-data" else "android-apk-inventory"
     manifest: dict[str, object] = {
@@ -52,11 +44,9 @@ def build_android_parser_manifest(details: dict[str, object]) -> dict[str, objec
         },
         "apk_inventory": {
             "manifest_format": str(details.get("manifest_format") or ""),
-            "permission_count": len(details.get("permissions") or []) if isinstance(details.get("permissions"), list) else 0,
-            "dangerous_permission_count": len(details.get("dangerous_permissions") or [])
-            if isinstance(details.get("dangerous_permissions"), list)
-            else 0,
-            "component_counts": details.get("component_counts") if isinstance(details.get("component_counts"), dict) else {},
+            "permission_count": len(list_or_empty(details.get("permissions"))),
+            "dangerous_permission_count": len(list_or_empty(details.get("dangerous_permissions"))),
+            "component_counts": dict_or_empty(details.get("component_counts")),
             "dex_count": int(details.get("dex_count") or 0),
             "native_library_count": int(details.get("native_library_count") or 0),
             "signing_inventory_present": isinstance(details.get("apk_signing_inventory"), dict),
@@ -105,15 +95,4 @@ def build_android_parser_manifest(details: dict[str, object]) -> dict[str, objec
         ],
         "validation_status": "implemented-usable-validation-required",
     }
-    manifest["manifest_sha256"] = stable_android_json_sha256(
-        {key: value for key, value in manifest.items() if key != "manifest_sha256"}
-    )
-    return manifest
-
-
-def stable_android_json_sha256(value: dict[str, object] | list[object] | str) -> str:
-    if isinstance(value, str):
-        payload = value
-    else:
-        payload = json.dumps(value, ensure_ascii=False, sort_keys=True, default=str)
-    return hashlib.sha256(payload.encode("utf-8", errors="ignore")).hexdigest()
+    return seal_manifest(manifest)

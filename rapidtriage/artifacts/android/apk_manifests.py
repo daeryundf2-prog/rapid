@@ -8,16 +8,14 @@ from .constants import (
     APK_STRING_SCAN_LIMIT,
     PARSER_VERSION,
 )
-from .parser_manifest import stable_android_json_sha256
+from .values import dict_or_empty, evidence_slot_summary, list_or_empty, seal_manifest
 
 
 def build_android_apk_deep_analysis_manifest(details: dict[str, object]) -> dict[str, object]:
-    apk_profile = details.get("apk_analysis_profile") if isinstance(details.get("apk_analysis_profile"), dict) else {}
-    signing_inventory = (
-        details.get("apk_signing_inventory") if isinstance(details.get("apk_signing_inventory"), dict) else {}
-    )
-    hashes = details.get("hashes") if isinstance(details.get("hashes"), dict) else {}
-    string_pivots = details.get("string_pivots") if isinstance(details.get("string_pivots"), list) else []
+    apk_profile = dict_or_empty(details.get("apk_analysis_profile"))
+    signing_inventory = dict_or_empty(details.get("apk_signing_inventory"))
+    hashes = dict_or_empty(details.get("hashes"))
+    string_pivots = list_or_empty(details.get("string_pivots"))
     pivot_counts: dict[str, int] = {}
     for pivot in string_pivots:
         if isinstance(pivot, dict):
@@ -47,25 +45,17 @@ def build_android_apk_deep_analysis_manifest(details: dict[str, object]) -> dict
             "version_name": str(details.get("version_name") or ""),
             "version_code": str(details.get("version_code") or ""),
             "binary_manifest_decode_status": str(apk_profile.get("binary_manifest_decode_status") or "not-decoded"),
-            "permission_count": len(details.get("permissions") or []) if isinstance(details.get("permissions"), list) else 0,
-            "dangerous_permission_count": len(details.get("dangerous_permissions") or [])
-            if isinstance(details.get("dangerous_permissions"), list)
-            else 0,
-            "dangerous_permissions": list(details.get("dangerous_permissions") or [])[:50]
-            if isinstance(details.get("dangerous_permissions"), list)
-            else [],
-            "component_counts": details.get("component_counts") if isinstance(details.get("component_counts"), dict) else {},
+            "permission_count": len(list_or_empty(details.get("permissions"))),
+            "dangerous_permission_count": len(list_or_empty(details.get("dangerous_permissions"))),
+            "dangerous_permissions": list(list_or_empty(details.get("dangerous_permissions")))[:50],
+            "component_counts": dict_or_empty(details.get("component_counts")),
         },
         "code_inventory": {
             "dex_count": int(details.get("dex_count") or 0),
-            "dex_entries": list(details.get("dex_entries") or [])[:50] if isinstance(details.get("dex_entries"), list) else [],
+            "dex_entries": list(list_or_empty(details.get("dex_entries")))[:50],
             "native_library_count": int(details.get("native_library_count") or 0),
-            "native_architectures": list(details.get("native_architectures") or [])
-            if isinstance(details.get("native_architectures"), list)
-            else [],
-            "native_libraries": list(details.get("native_libraries") or [])[:50]
-            if isinstance(details.get("native_libraries"), list)
-            else [],
+            "native_architectures": list(list_or_empty(details.get("native_architectures"))),
+            "native_libraries": list(list_or_empty(details.get("native_libraries")))[:50],
             "dex_control_flow_status": str(apk_profile.get("dex_control_flow_status") or "not-performed"),
         },
         "signing_inventory": {
@@ -94,7 +84,7 @@ def build_android_apk_deep_analysis_manifest(details: dict[str, object]) -> dict
         },
         "risk_and_reportability": {
             "risk_score": int(details.get("risk_score") or 0),
-            "risk_flags": list(details.get("risk_flags") or []) if isinstance(details.get("risk_flags"), list) else [],
+            "risk_flags": list(list_or_empty(details.get("risk_flags"))),
             "malware_verdict": "not-assessed",
             "trust_verdict": "not-assessed",
             "allowed_use": "android-apk-risk-inventory-triage-pivot",
@@ -139,41 +129,28 @@ def build_android_apk_deep_analysis_manifest(details: dict[str, object]) -> dict
         ],
         "reporting_status": "android-apk-risk-inventory-not-malware-verdict",
     }
-    manifest["manifest_sha256"] = stable_android_json_sha256(
-        {key: value for key, value in manifest.items() if key != "manifest_sha256"}
-    )
-    return manifest
+    return seal_manifest(manifest)
 
 
 def build_android_apk_report_grade_validation_plan(details: dict[str, object]) -> dict[str, object]:
-    signing_inventory = (
-        details.get("apk_signing_inventory") if isinstance(details.get("apk_signing_inventory"), dict) else {}
-    )
-    deep_manifest = (
-        details.get("android_apk_deep_analysis_manifest")
-        if isinstance(details.get("android_apk_deep_analysis_manifest"), dict)
-        else {}
-    )
-    parser_manifest = (
-        details.get("android_parser_manifest") if isinstance(details.get("android_parser_manifest"), dict) else {}
-    )
-    hashes = details.get("hashes") if isinstance(details.get("hashes"), dict) else {}
+    signing_inventory = dict_or_empty(details.get("apk_signing_inventory"))
+    deep_manifest = dict_or_empty(details.get("android_apk_deep_analysis_manifest"))
+    parser_manifest = dict_or_empty(details.get("android_parser_manifest"))
+    hashes = dict_or_empty(details.get("hashes"))
     source_locator = (
         deep_manifest.get("source_viewer_locator")
         if isinstance(deep_manifest.get("source_viewer_locator"), dict)
-        else parser_manifest.get("source_viewer_locator")
-        if isinstance(parser_manifest.get("source_viewer_locator"), dict)
-        else {}
+        else dict_or_empty(parser_manifest.get("source_viewer_locator"))
     )
     source_path = str(details.get("source_path") or "")
     source_sha256 = str(hashes.get("sha256") or "")
     package = str(details.get("package") or "")
     manifest_format = str(details.get("manifest_format") or "")
-    permissions = details.get("permissions") if isinstance(details.get("permissions"), list) else []
-    component_counts = details.get("component_counts") if isinstance(details.get("component_counts"), dict) else {}
+    permissions = list_or_empty(details.get("permissions"))
+    component_counts = dict_or_empty(details.get("component_counts"))
     dex_count = int(details.get("dex_count") or 0)
     native_library_count = int(details.get("native_library_count") or 0)
-    string_pivots = details.get("string_pivots") if isinstance(details.get("string_pivots"), list) else []
+    string_pivots = list_or_empty(details.get("string_pivots"))
     evidence_slots = [
         {
             "id": "source-apk-integrity",
@@ -238,7 +215,7 @@ def build_android_apk_report_grade_validation_plan(details: dict[str, object]) -
             "status": "complete" if source_locator else "missing-source-viewer-locator",
             "blocking": not bool(source_locator),
             "evidence_refs": [
-                f"viewer:{source_locator.get('viewer', '')}" if isinstance(source_locator, dict) else "viewer:",
+                f"viewer:{source_locator.get('viewer', '')}",
                 f"manifest_sha256:{deep_manifest.get('manifest_sha256', '')}",
             ],
         },
@@ -278,12 +255,6 @@ def build_android_apk_report_grade_validation_plan(details: dict[str, object]) -
             "evidence_refs": ["required:independent APK analysis review"],
         },
     ]
-    ready_slot_ids = [
-        str(slot.get("id"))
-        for slot in evidence_slots
-        if str(slot.get("status", "")).startswith("complete")
-    ]
-    blocking_slot_ids = [str(slot.get("id")) for slot in evidence_slots if slot.get("blocking")]
     plan: dict[str, object] = {
         "profile_version": ANDROID_APK_REPORT_GRADE_VALIDATION_PLAN_VERSION,
         "item_number": 30,
@@ -318,15 +289,8 @@ def build_android_apk_report_grade_validation_plan(details: dict[str, object]) -
                 "command": "rapidtriage commercial-readiness --validation-package <android-apk-known-answer.json> --limit 30 --json",
             },
         ],
-        "evidence_slots": evidence_slots,
-        "ready_slot_ids": ready_slot_ids,
-        "blocking_slot_ids": blocking_slot_ids,
-        "ready_slot_count": len(ready_slot_ids),
-        "blocking_slot_count": len(blocking_slot_ids),
+        **evidence_slot_summary(evidence_slots),
         "commercial_grade_blockers": list(ANDROID_APK_REPORT_GRADE_BLOCKERS),
         "report_guidance": "Use #30 rows as APK inventory and risk-pivot evidence only until trusted APK tool diffs, binary-manifest validation, signature-chain validation, behavior known answers, and independent review are attached.",
     }
-    plan["manifest_sha256"] = stable_android_json_sha256(
-        {key: value for key, value in plan.items() if key != "manifest_sha256"}
-    )
-    return plan
+    return seal_manifest(plan)

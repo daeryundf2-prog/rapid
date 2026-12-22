@@ -40,6 +40,11 @@ from .reporting import (
 )
 
 
+def _attach_manifest(details: dict[str, object], key: str, manifest: dict[str, object]) -> None:
+    details[key] = manifest
+    details[f"{key}_hash"] = manifest["manifest_sha256"]
+
+
 def build_apk_record(path: Path) -> ArtifactRecord:
     resolved = path.resolve()
     try:
@@ -99,16 +104,9 @@ def build_apk_record(path: Path) -> ArtifactRecord:
                 ),
             }
         )
-    details["android_apk_deep_analysis_manifest"] = build_android_apk_deep_analysis_manifest(details)
-    details["android_apk_deep_analysis_manifest_hash"] = details["android_apk_deep_analysis_manifest"][
-        "manifest_sha256"
-    ]
-    details["android_parser_manifest"] = build_android_parser_manifest(details)
-    details["android_parser_manifest_hash"] = details["android_parser_manifest"]["manifest_sha256"]
-    details["android_apk_report_grade_validation_plan"] = build_android_apk_report_grade_validation_plan(details)
-    details["android_apk_report_grade_validation_plan_hash"] = details["android_apk_report_grade_validation_plan"][
-        "manifest_sha256"
-    ]
+    _attach_manifest(details, "android_apk_deep_analysis_manifest", build_android_apk_deep_analysis_manifest(details))
+    _attach_manifest(details, "android_parser_manifest", build_android_parser_manifest(details))
+    _attach_manifest(details, "android_apk_report_grade_validation_plan", build_android_apk_report_grade_validation_plan(details))
     details["core_accuracy_gates"] = android_core_accuracy_gates(30, details)
     details.setdefault(
         "forensic_review",
@@ -202,18 +200,9 @@ def build_android_app_data_record(path: Path, package: str) -> ArtifactRecord:
         ],
         "legal_warning": "Inventory only. Do not infer app message/account contents from this row without authorized, validated app-specific parsing.",
     }
-    details["android_app_data_deep_parser_manifest"] = build_android_app_data_deep_parser_manifest(details)
-    details["android_app_data_deep_parser_manifest_hash"] = details["android_app_data_deep_parser_manifest"][
-        "manifest_sha256"
-    ]
-    details["android_parser_manifest"] = build_android_parser_manifest(details)
-    details["android_parser_manifest_hash"] = details["android_parser_manifest"]["manifest_sha256"]
-    details["android_app_data_report_grade_validation_plan"] = build_android_app_data_report_grade_validation_plan(
-        details
-    )
-    details["android_app_data_report_grade_validation_plan_hash"] = details[
-        "android_app_data_report_grade_validation_plan"
-    ]["manifest_sha256"]
+    _attach_manifest(details, "android_app_data_deep_parser_manifest", build_android_app_data_deep_parser_manifest(details))
+    _attach_manifest(details, "android_parser_manifest", build_android_parser_manifest(details))
+    _attach_manifest(details, "android_app_data_report_grade_validation_plan", build_android_app_data_report_grade_validation_plan(details))
     details["core_accuracy_gates"] = [
         *android_core_accuracy_gates(29, details),
         *android_core_accuracy_gates(30, details),

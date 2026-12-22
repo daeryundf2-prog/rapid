@@ -6,6 +6,7 @@ import sqlite3
 from pathlib import Path
 
 from ...core.sqlite_snapshot import open_sqlite_snapshot
+from .._shared import read_prefix
 from .constants import MAX_ANDROID_SQLITE_COLUMNS, MAX_ANDROID_SQLITE_TABLES
 
 
@@ -36,11 +37,7 @@ def build_android_app_data_profile(path: Path, package: str, category: str) -> d
         candidate_family = "browser"
     elif any(token in lowered for token in ("media", "image", "video", "audio", "thumb")):
         candidate_family = "media"
-    sqlite_header = False
-    try:
-        sqlite_header = path.read_bytes()[:16] == b"SQLite format 3\x00"
-    except OSError:
-        sqlite_header = False
+    sqlite_header = read_prefix(path, 16) == b"SQLite format 3\x00"
     sqlite_inventory = build_android_sqlite_schema_inventory(path) if sqlite_header else {
         "profile_version": "android-sqlite-schema-inventory-v1",
         "opened_readonly": False,

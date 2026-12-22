@@ -15,6 +15,7 @@ from .constants import (
     FUNCTIONAL_EXPANSION_BATCH_ID,
     MAX_APP_DATA_FILES,
 )
+from .values import dict_or_empty, list_or_empty
 
 
 def android_validation_matrix(checks: dict[str, object]) -> list[dict[str, object]]:
@@ -53,11 +54,11 @@ def android_validation_matrix(checks: dict[str, object]) -> list[dict[str, objec
 
 
 def android_commercial_uplift_evidence(details: dict[str, object], *, gap_ids: list[int]) -> dict[str, object]:
-    checks = details.get("validation_checks") if isinstance(details.get("validation_checks"), dict) else {}
+    checks = dict_or_empty(details.get("validation_checks"))
     matrix = details.get("android_validation_matrix")
     if not isinstance(matrix, list):
         matrix = android_validation_matrix(checks)
-    hashes = details.get("hashes") if isinstance(details.get("hashes"), dict) else {}
+    hashes = dict_or_empty(details.get("hashes"))
     objectives = {
         29: "Expose Android backup/app-data package attribution, source hashing, category risk flags, and encrypted-store/app-schema blockers.",
         30: "Expose Android APK package metadata, permission/component inventory, DEX/native string pivots, and signature/binary-manifest blockers.",
@@ -73,27 +74,11 @@ def android_commercial_uplift_evidence(details: dict[str, object], *, gap_ids: l
         if isinstance(details.get("android_trusted_diff"), dict)
         else {"status": "not-attached", "commercial_grade_evidence": False}
     )
-    android_manifest = details.get("android_parser_manifest") if isinstance(details.get("android_parser_manifest"), dict) else {}
-    app_data_deep_manifest = (
-        details.get("android_app_data_deep_parser_manifest")
-        if isinstance(details.get("android_app_data_deep_parser_manifest"), dict)
-        else {}
-    )
-    apk_deep_manifest = (
-        details.get("android_apk_deep_analysis_manifest")
-        if isinstance(details.get("android_apk_deep_analysis_manifest"), dict)
-        else {}
-    )
-    apk_validation_plan = (
-        details.get("android_apk_report_grade_validation_plan")
-        if isinstance(details.get("android_apk_report_grade_validation_plan"), dict)
-        else {}
-    )
-    app_data_validation_plan = (
-        details.get("android_app_data_report_grade_validation_plan")
-        if isinstance(details.get("android_app_data_report_grade_validation_plan"), dict)
-        else {}
-    )
+    android_manifest = dict_or_empty(details.get("android_parser_manifest"))
+    app_data_deep_manifest = dict_or_empty(details.get("android_app_data_deep_parser_manifest"))
+    apk_deep_manifest = dict_or_empty(details.get("android_apk_deep_analysis_manifest"))
+    apk_validation_plan = dict_or_empty(details.get("android_apk_report_grade_validation_plan"))
+    app_data_validation_plan = dict_or_empty(details.get("android_app_data_report_grade_validation_plan"))
     return {
         "batch_id": "commercial-uplift-026-030",
         "item_numbers": sorted(gap_ids),
@@ -173,27 +158,11 @@ def android_functional_expansion_profiles(
     hashes: dict[str, object],
     trusted_diff: dict[str, object],
 ) -> list[dict[str, object]]:
-    android_manifest = details.get("android_parser_manifest") if isinstance(details.get("android_parser_manifest"), dict) else {}
-    app_data_deep_manifest = (
-        details.get("android_app_data_deep_parser_manifest")
-        if isinstance(details.get("android_app_data_deep_parser_manifest"), dict)
-        else {}
-    )
-    apk_deep_manifest = (
-        details.get("android_apk_deep_analysis_manifest")
-        if isinstance(details.get("android_apk_deep_analysis_manifest"), dict)
-        else {}
-    )
-    apk_validation_plan = (
-        details.get("android_apk_report_grade_validation_plan")
-        if isinstance(details.get("android_apk_report_grade_validation_plan"), dict)
-        else {}
-    )
-    app_data_validation_plan = (
-        details.get("android_app_data_report_grade_validation_plan")
-        if isinstance(details.get("android_app_data_report_grade_validation_plan"), dict)
-        else {}
-    )
+    android_manifest = dict_or_empty(details.get("android_parser_manifest"))
+    app_data_deep_manifest = dict_or_empty(details.get("android_app_data_deep_parser_manifest"))
+    apk_deep_manifest = dict_or_empty(details.get("android_apk_deep_analysis_manifest"))
+    apk_validation_plan = dict_or_empty(details.get("android_apk_report_grade_validation_plan"))
+    app_data_validation_plan = dict_or_empty(details.get("android_app_data_report_grade_validation_plan"))
     profiles = [
         {
             "batch_id": FUNCTIONAL_EXPANSION_BATCH_ID,
@@ -367,116 +336,106 @@ def android_core_accuracy_gates(number: int, details: dict[str, object]) -> list
         f"package:{details.get('package', '')}",
         f"source_format:{details.get('source_format', '')}",
     ]
-    hashes = details.get("hashes") if isinstance(details.get("hashes"), dict) else {}
-    if hashes.get("sha256"):
-        evidence_refs.append(f"source_sha256:{hashes['sha256']}")
-    android_manifest = details.get("android_parser_manifest") if isinstance(details.get("android_parser_manifest"), dict) else {}
-    if android_manifest.get("manifest_sha256"):
-        evidence_refs.append(f"android_parser_manifest_sha256:{android_manifest['manifest_sha256']}")
-    app_data_deep_manifest = (
-        details.get("android_app_data_deep_parser_manifest")
-        if isinstance(details.get("android_app_data_deep_parser_manifest"), dict)
-        else {}
-    )
-    if app_data_deep_manifest.get("manifest_sha256"):
-        evidence_refs.append(
-            f"android_app_data_deep_parser_manifest_sha256:{app_data_deep_manifest['manifest_sha256']}"
-        )
-    app_data_validation_plan = (
-        details.get("android_app_data_report_grade_validation_plan")
-        if isinstance(details.get("android_app_data_report_grade_validation_plan"), dict)
-        else {}
-    )
-    if app_data_validation_plan.get("manifest_sha256"):
-        evidence_refs.append(
-            f"android_app_data_report_grade_validation_plan_sha256:{app_data_validation_plan['manifest_sha256']}"
-        )
-    apk_deep_manifest = (
-        details.get("android_apk_deep_analysis_manifest")
-        if isinstance(details.get("android_apk_deep_analysis_manifest"), dict)
-        else {}
-    )
-    if apk_deep_manifest.get("manifest_sha256"):
-        evidence_refs.append(f"android_apk_deep_analysis_manifest_sha256:{apk_deep_manifest['manifest_sha256']}")
-    apk_validation_plan = (
-        details.get("android_apk_report_grade_validation_plan")
-        if isinstance(details.get("android_apk_report_grade_validation_plan"), dict)
-        else {}
-    )
-    if apk_validation_plan.get("manifest_sha256"):
-        evidence_refs.append(
-            f"android_apk_report_grade_validation_plan_sha256:{apk_validation_plan['manifest_sha256']}"
-        )
-    validation = details.get("validation_checks") if isinstance(details.get("validation_checks"), dict) else {}
-    risk_flags = details.get("risk_flags") if isinstance(details.get("risk_flags"), list) else []
-    trusted_diff = details.get("android_trusted_diff") if isinstance(details.get("android_trusted_diff"), dict) else {}
+    source_sha256 = dict_or_empty(details.get("hashes")).get("sha256")
+    if source_sha256:
+        evidence_refs.append(f"source_sha256:{source_sha256}")
+    for key in (
+        "android_parser_manifest",
+        "android_app_data_deep_parser_manifest",
+        "android_app_data_report_grade_validation_plan",
+        "android_apk_deep_analysis_manifest",
+        "android_apk_report_grade_validation_plan",
+    ):
+        digest = dict_or_empty(details.get(key)).get("manifest_sha256")
+        if digest:
+            evidence_refs.append(f"{key}_sha256:{digest}")
     satisfied: list[str] = []
     if number == 29:
-        if details.get("package") and details.get("source_path"):
-            satisfied.append("package/path attribution")
-        if any(flag in risk_flags for flag in ("communication-store-candidate", "android-app-data-database")):
-            satisfied.append("SMS/call/contact row validation")
-        if any(flag in risk_flags for flag in ("browser-store-candidate", "media-store-candidate")):
-            satisfied.append("browser/media source linkage")
-        if not validation.get("secret_values_extracted") and details.get("commercial_grade_blockers"):
-            satisfied.append("encrypted-store limitation")
-        if details.get("app_schema_profile") or validation.get("app_specific_schema_version_tracked"):
-            satisfied.append("app-specific schema version tracking")
-        if details.get("android_app_data_profile"):
-            satisfied.append("android app-data profile")
-        profile = details.get("android_app_data_profile") if isinstance(details.get("android_app_data_profile"), dict) else {}
-        sqlite_inventory = profile.get("sqlite_schema_inventory") if isinstance(profile.get("sqlite_schema_inventory"), dict) else {}
-        if sqlite_inventory.get("opened_readonly") and sqlite_inventory.get("values_redacted"):
-            satisfied.append("SQLite schema inventory without value extraction")
-        if profile.get("artifact_family_matrix"):
-            satisfied.append("Android artifact family matrix")
-        if profile.get("source_layout_profile"):
-            satisfied.append("backup/filesystem layout classification")
-        if android_manifest:
-            satisfied.append("Android parser manifest")
-            if isinstance(android_manifest.get("source_viewer_locator"), dict):
-                satisfied.append("Android source locator")
-        if app_data_deep_manifest:
-            satisfied.append("Android app-data deep parser manifest")
-            if isinstance(app_data_deep_manifest.get("source_viewer_locator"), dict):
-                satisfied.append("Android app-data deep parser source locator")
-        if app_data_validation_plan:
-            satisfied.append("Android app-data report-grade validation plan")
-            if int(app_data_validation_plan.get("ready_slot_count") or 0) >= 5:
-                satisfied.append("Android app-data validation ready slots")
-        if trusted_diff.get("status") == "pass":
-            satisfied.append("trusted Android artifact export diff pass")
+        satisfied = _app_data_checks(details)
     elif number == 30:
-        if details.get("manifest_format") or not details.get("android_native_capabilities", {}).get("binary_manifest_decode", True):
-            satisfied.append("binary manifest decode or limitation")
-        if details.get("permissions") is not None and details.get("component_counts") is not None:
-            satisfied.append("permission/component normalization")
-        if details.get("certificate_entries") is not None or not details.get("android_native_capabilities", {}).get("signature_chain_validation", True):
-            satisfied.append("signature chain validation")
-        if details.get("string_pivots") is not None or details.get("dex_count") is not None or details.get("native_library_count") is not None:
-            satisfied.append("DEX/native string pivot bounds")
-        if details.get("apk_analysis_profile"):
-            satisfied.append("APK analysis profile")
-        signing_inventory = details.get("apk_signing_inventory")
-        if isinstance(signing_inventory, dict) and signing_inventory.get("entry_count"):
-            satisfied.append("APK signing entry inventory")
-        if details.get("legal_warning") and details.get("commercial_grade_blockers"):
-            satisfied.append("app-data schema and secret-handling warnings")
-        if android_manifest:
-            satisfied.append("Android parser manifest")
-            if isinstance(android_manifest.get("source_viewer_locator"), dict):
-                satisfied.append("Android source locator")
-        if apk_deep_manifest:
-            satisfied.append("Android APK deep analysis manifest")
-            if isinstance(apk_deep_manifest.get("source_viewer_locator"), dict):
-                satisfied.append("Android APK deep analysis source locator")
-        if apk_validation_plan:
-            satisfied.append("Android APK report-grade validation plan")
-            if int(apk_validation_plan.get("ready_slot_count") or 0) >= 6:
-                satisfied.append("Android APK validation ready slots")
-        if trusted_diff.get("status") == "pass":
-            satisfied.append("trusted APK/tool analysis diff pass")
+        satisfied = _apk_checks(details)
     return [build_accuracy_gate(number, satisfied_checks=satisfied, evidence_refs=evidence_refs)]
+
+
+def _app_data_checks(details: dict[str, object]) -> list[str]:
+    validation = dict_or_empty(details.get("validation_checks"))
+    risk_flags = list_or_empty(details.get("risk_flags"))
+    satisfied: list[str] = []
+    if details.get("package") and details.get("source_path"):
+        satisfied.append("package/path attribution")
+    if any(flag in risk_flags for flag in ("communication-store-candidate", "android-app-data-database")):
+        satisfied.append("SMS/call/contact row validation")
+    if any(flag in risk_flags for flag in ("browser-store-candidate", "media-store-candidate")):
+        satisfied.append("browser/media source linkage")
+    if not validation.get("secret_values_extracted") and details.get("commercial_grade_blockers"):
+        satisfied.append("encrypted-store limitation")
+    if details.get("app_schema_profile") or validation.get("app_specific_schema_version_tracked"):
+        satisfied.append("app-specific schema version tracking")
+    if details.get("android_app_data_profile"):
+        satisfied.append("android app-data profile")
+    profile = dict_or_empty(details.get("android_app_data_profile"))
+    sqlite_inventory = dict_or_empty(profile.get("sqlite_schema_inventory"))
+    if sqlite_inventory.get("opened_readonly") and sqlite_inventory.get("values_redacted"):
+        satisfied.append("SQLite schema inventory without value extraction")
+    if profile.get("artifact_family_matrix"):
+        satisfied.append("Android artifact family matrix")
+    if profile.get("source_layout_profile"):
+        satisfied.append("backup/filesystem layout classification")
+    android_manifest = dict_or_empty(details.get("android_parser_manifest"))
+    if android_manifest:
+        satisfied.append("Android parser manifest")
+        if isinstance(android_manifest.get("source_viewer_locator"), dict):
+            satisfied.append("Android source locator")
+    app_data_deep_manifest = dict_or_empty(details.get("android_app_data_deep_parser_manifest"))
+    if app_data_deep_manifest:
+        satisfied.append("Android app-data deep parser manifest")
+        if isinstance(app_data_deep_manifest.get("source_viewer_locator"), dict):
+            satisfied.append("Android app-data deep parser source locator")
+    app_data_validation_plan = dict_or_empty(details.get("android_app_data_report_grade_validation_plan"))
+    if app_data_validation_plan:
+        satisfied.append("Android app-data report-grade validation plan")
+        if int(app_data_validation_plan.get("ready_slot_count") or 0) >= 5:
+            satisfied.append("Android app-data validation ready slots")
+    if dict_or_empty(details.get("android_trusted_diff")).get("status") == "pass":
+        satisfied.append("trusted Android artifact export diff pass")
+    return satisfied
+
+
+def _apk_checks(details: dict[str, object]) -> list[str]:
+    satisfied: list[str] = []
+    if details.get("manifest_format") or not details.get("android_native_capabilities", {}).get("binary_manifest_decode", True):
+        satisfied.append("binary manifest decode or limitation")
+    if details.get("permissions") is not None and details.get("component_counts") is not None:
+        satisfied.append("permission/component normalization")
+    if details.get("certificate_entries") is not None or not details.get("android_native_capabilities", {}).get("signature_chain_validation", True):
+        satisfied.append("signature chain validation")
+    if details.get("string_pivots") is not None or details.get("dex_count") is not None or details.get("native_library_count") is not None:
+        satisfied.append("DEX/native string pivot bounds")
+    if details.get("apk_analysis_profile"):
+        satisfied.append("APK analysis profile")
+    signing_inventory = details.get("apk_signing_inventory")
+    if isinstance(signing_inventory, dict) and signing_inventory.get("entry_count"):
+        satisfied.append("APK signing entry inventory")
+    if details.get("legal_warning") and details.get("commercial_grade_blockers"):
+        satisfied.append("app-data schema and secret-handling warnings")
+    android_manifest = dict_or_empty(details.get("android_parser_manifest"))
+    if android_manifest:
+        satisfied.append("Android parser manifest")
+        if isinstance(android_manifest.get("source_viewer_locator"), dict):
+            satisfied.append("Android source locator")
+    apk_deep_manifest = dict_or_empty(details.get("android_apk_deep_analysis_manifest"))
+    if apk_deep_manifest:
+        satisfied.append("Android APK deep analysis manifest")
+        if isinstance(apk_deep_manifest.get("source_viewer_locator"), dict):
+            satisfied.append("Android APK deep analysis source locator")
+    apk_validation_plan = dict_or_empty(details.get("android_apk_report_grade_validation_plan"))
+    if apk_validation_plan:
+        satisfied.append("Android APK report-grade validation plan")
+        if int(apk_validation_plan.get("ready_slot_count") or 0) >= 6:
+            satisfied.append("Android APK validation ready slots")
+    if dict_or_empty(details.get("android_trusted_diff")).get("status") == "pass":
+        satisfied.append("trusted APK/tool analysis diff pass")
+    return satisfied
 
 
 def android_forensic_review(
@@ -501,21 +460,13 @@ def android_forensic_review(
 
 def build_android_analyst_review_profile(details: Mapping[str, object], *, gap_ids: list[str]) -> dict[str, object]:
     artifact_type = "android-app-data" if details.get("source_format") == "android-export-file" else "android-apk"
-    parser_manifest = details.get("android_parser_manifest") if isinstance(details.get("android_parser_manifest"), Mapping) else {}
-    app_data_manifest = (
-        details.get("android_app_data_deep_parser_manifest")
-        if isinstance(details.get("android_app_data_deep_parser_manifest"), Mapping)
-        else {}
-    )
-    apk_manifest = (
-        details.get("android_apk_deep_analysis_manifest")
-        if isinstance(details.get("android_apk_deep_analysis_manifest"), Mapping)
-        else {}
-    )
-    viewer_locator = parser_manifest.get("source_viewer_locator") if isinstance(parser_manifest.get("source_viewer_locator"), Mapping) else {}
-    validation_checks = details.get("validation_checks") if isinstance(details.get("validation_checks"), Mapping) else {}
-    risk_flags = details.get("risk_flags") if isinstance(details.get("risk_flags"), list) else []
-    hashes = details.get("hashes") if isinstance(details.get("hashes"), Mapping) else {}
+    parser_manifest = dict_or_empty(details.get("android_parser_manifest"))
+    app_data_manifest = dict_or_empty(details.get("android_app_data_deep_parser_manifest"))
+    apk_manifest = dict_or_empty(details.get("android_apk_deep_analysis_manifest"))
+    viewer_locator = dict_or_empty(parser_manifest.get("source_viewer_locator"))
+    validation_checks = dict_or_empty(details.get("validation_checks"))
+    risk_flags = list_or_empty(details.get("risk_flags"))
+    hashes = dict_or_empty(details.get("hashes"))
     package = str(details.get("package") or "")
     not_proof_of = [
         "malware verdict",
@@ -575,16 +526,11 @@ def build_android_analyst_review_profile(details: Mapping[str, object], *, gap_i
             "data_category": str(details.get("data_category") or ""),
             "dex_count": int(details.get("dex_count") or 0),
             "native_library_count": int(details.get("native_library_count") or 0),
-            "dangerous_permission_count": len(details.get("dangerous_permissions") or [])
-            if isinstance(details.get("dangerous_permissions"), list)
-            else 0,
+            "dangerous_permission_count": len(list_or_empty(details.get("dangerous_permissions"))),
             "sqlite_table_count": int(
-                (
-                    details.get("android_app_data_profile", {}).get("sqlite_schema_inventory", {}).get("table_count")
-                    if isinstance(details.get("android_app_data_profile"), Mapping)
-                    and isinstance(details.get("android_app_data_profile", {}).get("sqlite_schema_inventory"), Mapping)
-                    else 0
-                )
+                dict_or_empty(
+                    dict_or_empty(details.get("android_app_data_profile")).get("sqlite_schema_inventory")
+                ).get("table_count")
                 or 0
             ),
             "manifest_hashes": manifest_hashes,

@@ -10,39 +10,25 @@ from .constants import (
     MAX_APP_DATA_FILES,
     PARSER_VERSION,
 )
-from .parser_manifest import stable_android_json_sha256
+from .values import dict_or_empty, evidence_slot_summary, list_or_empty, seal_manifest
 
 
 def build_android_app_data_deep_parser_manifest(details: dict[str, object]) -> dict[str, object]:
-    app_data_profile = (
-        details.get("android_app_data_profile") if isinstance(details.get("android_app_data_profile"), dict) else {}
-    )
-    sqlite_inventory = (
-        app_data_profile.get("sqlite_schema_inventory")
-        if isinstance(app_data_profile.get("sqlite_schema_inventory"), dict)
-        else {}
-    )
-    artifact_family_matrix = (
-        app_data_profile.get("artifact_family_matrix")
-        if isinstance(app_data_profile.get("artifact_family_matrix"), dict)
-        else {}
-    )
-    source_layout = (
-        app_data_profile.get("source_layout_profile")
-        if isinstance(app_data_profile.get("source_layout_profile"), dict)
-        else {}
-    )
-    hashes = details.get("hashes") if isinstance(details.get("hashes"), dict) else {}
+    app_data_profile = dict_or_empty(details.get("android_app_data_profile"))
+    sqlite_inventory = dict_or_empty(app_data_profile.get("sqlite_schema_inventory"))
+    artifact_family_matrix = dict_or_empty(app_data_profile.get("artifact_family_matrix"))
+    source_layout = dict_or_empty(app_data_profile.get("source_layout_profile"))
+    hashes = dict_or_empty(details.get("hashes"))
     table_summaries: list[dict[str, object]] = []
-    for table in sqlite_inventory.get("tables", []) if isinstance(sqlite_inventory.get("tables"), list) else []:
+    for table in list_or_empty(sqlite_inventory.get("tables")):
         if not isinstance(table, dict):
             continue
         table_summaries.append(
             {
                 "table": str(table.get("table") or ""),
                 "row_count": int(table.get("row_count") or 0),
-                "column_count": len(table.get("columns") or []) if isinstance(table.get("columns"), list) else 0,
-                "columns_sample": list(table.get("columns") or [])[:40] if isinstance(table.get("columns"), list) else [],
+                "column_count": len(list_or_empty(table.get("columns"))),
+                "columns_sample": list(list_or_empty(table.get("columns")))[:40],
                 "artifact_family": str(table.get("artifact_family") or "other"),
                 "values_redacted": True,
                 "row_values_read": False,
@@ -143,47 +129,22 @@ def build_android_app_data_deep_parser_manifest(details: dict[str, object]) -> d
         ],
         "reporting_status": "android-app-data-inventory-not-content-decode",
     }
-    manifest["manifest_sha256"] = stable_android_json_sha256(
-        {key: value for key, value in manifest.items() if key != "manifest_sha256"}
-    )
-    return manifest
+    return seal_manifest(manifest)
 
 
 def build_android_app_data_report_grade_validation_plan(details: dict[str, object]) -> dict[str, object]:
-    app_data_profile = (
-        details.get("android_app_data_profile") if isinstance(details.get("android_app_data_profile"), dict) else {}
-    )
-    sqlite_inventory = (
-        app_data_profile.get("sqlite_schema_inventory")
-        if isinstance(app_data_profile.get("sqlite_schema_inventory"), dict)
-        else {}
-    )
-    artifact_family_matrix = (
-        app_data_profile.get("artifact_family_matrix")
-        if isinstance(app_data_profile.get("artifact_family_matrix"), dict)
-        else {}
-    )
-    source_layout = (
-        app_data_profile.get("source_layout_profile")
-        if isinstance(app_data_profile.get("source_layout_profile"), dict)
-        else {}
-    )
-    deep_manifest = (
-        details.get("android_app_data_deep_parser_manifest")
-        if isinstance(details.get("android_app_data_deep_parser_manifest"), dict)
-        else {}
-    )
-    parser_manifest = (
-        details.get("android_parser_manifest") if isinstance(details.get("android_parser_manifest"), dict) else {}
-    )
-    hashes = details.get("hashes") if isinstance(details.get("hashes"), dict) else {}
-    validation_checks = details.get("validation_checks") if isinstance(details.get("validation_checks"), dict) else {}
+    app_data_profile = dict_or_empty(details.get("android_app_data_profile"))
+    sqlite_inventory = dict_or_empty(app_data_profile.get("sqlite_schema_inventory"))
+    artifact_family_matrix = dict_or_empty(app_data_profile.get("artifact_family_matrix"))
+    source_layout = dict_or_empty(app_data_profile.get("source_layout_profile"))
+    deep_manifest = dict_or_empty(details.get("android_app_data_deep_parser_manifest"))
+    parser_manifest = dict_or_empty(details.get("android_parser_manifest"))
+    hashes = dict_or_empty(details.get("hashes"))
+    validation_checks = dict_or_empty(details.get("validation_checks"))
     source_locator = (
         deep_manifest.get("source_viewer_locator")
         if isinstance(deep_manifest.get("source_viewer_locator"), dict)
-        else parser_manifest.get("source_viewer_locator")
-        if isinstance(parser_manifest.get("source_viewer_locator"), dict)
-        else {}
+        else dict_or_empty(parser_manifest.get("source_viewer_locator"))
     )
     source_path = str(details.get("source_path") or "")
     source_sha256 = str(hashes.get("sha256") or "")
@@ -245,7 +206,7 @@ def build_android_app_data_report_grade_validation_plan(details: dict[str, objec
             "status": "complete" if source_locator else "missing-source-viewer-locator",
             "blocking": not bool(source_locator),
             "evidence_refs": [
-                f"viewer:{source_locator.get('viewer', '')}" if isinstance(source_locator, dict) else "viewer:",
+                f"viewer:{source_locator.get('viewer', '')}",
                 f"manifest_sha256:{deep_manifest.get('manifest_sha256', '')}",
             ],
         },
@@ -285,13 +246,6 @@ def build_android_app_data_report_grade_validation_plan(details: dict[str, objec
             "evidence_refs": ["required:independent review report"],
         },
     ]
-    ready_slot_ids = [
-        str(slot.get("id"))
-        for slot in evidence_slots
-        if str(slot.get("status", "")).startswith("complete")
-        or str(slot.get("status")) == "not-applicable-or-not-sqlite"
-    ]
-    blocking_slot_ids = [str(slot.get("id")) for slot in evidence_slots if slot.get("blocking")]
     plan: dict[str, object] = {
         "profile_version": ANDROID_APP_DATA_REPORT_GRADE_VALIDATION_PLAN_VERSION,
         "item_number": 29,
@@ -326,15 +280,8 @@ def build_android_app_data_report_grade_validation_plan(details: dict[str, objec
                 "command": "rapidtriage commercial-readiness --validation-package <android-app-schema-known-answer.json> --limit 30 --json",
             },
         ],
-        "evidence_slots": evidence_slots,
-        "ready_slot_ids": ready_slot_ids,
-        "blocking_slot_ids": blocking_slot_ids,
-        "ready_slot_count": len(ready_slot_ids),
-        "blocking_slot_count": len(blocking_slot_ids),
+        **evidence_slot_summary(evidence_slots),
         "commercial_grade_blockers": list(ANDROID_APP_DATA_REPORT_GRADE_BLOCKERS),
         "report_guidance": "Use #29 rows as package/path/schema inventory pivots only until acquisition metadata, trusted diffs, app-schema fixtures, encrypted/deleted-store validation, and independent review are attached.",
     }
-    plan["manifest_sha256"] = stable_android_json_sha256(
-        {key: value for key, value in plan.items() if key != "manifest_sha256"}
-    )
-    return plan
+    return seal_manifest(plan)
