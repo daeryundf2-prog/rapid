@@ -28,16 +28,17 @@ from .constants import (
     MAX_GOOGLE_STUB_BYTES,
     MAX_GOOGLE_STUBS,
     MAX_SQLITE_BYTES,
-    MAX_TREE_NODES,
 )
 from .sqlite_schema import (
     ChainCache,
     chain_from_parent,
     find_column,
     find_table,
+    item_names,
+    parent_links,
     quote_identifier,
-    sqlite_tables,
-    table_inventory,
+    record_table_inventory,
+    select_cells,
 )
 from .values import (
     CloudSyncParseError,
@@ -207,8 +208,7 @@ def google_drive_rows(collector: CloudSyncCollector, instance: ClientInstance) -
             continue
         try:
             with open_sqlite_snapshot(path) as connection:
-                tables = sqlite_tables(connection)
-                instance.sqlite_inventory.append({"source": str(path), "tables": table_inventory(connection, tables)})
+                tables = record_table_inventory(connection, instance, path)
                 found_emails, found_roots = google_account_hints(connection, tables)
                 emails.extend(email for email in found_emails if email not in emails)
                 roots.extend(root for root in found_roots if root not in roots)
@@ -269,75 +269,56 @@ def drivefs_items(collector: CloudSyncCollector, instance: ClientInstance, path:
     if not col["stable"] or not col["title"]:
         instance.unparsed.append(f"{path.name}/items: stable_id·title 열 없음(구형 protobuf 스키마일 수 있음)")
         return []
-    parents: dict[object, object] = {}
     relation = find_table(tables, exact=("stable_parents",))
-    if relation is not None:
-        rel_cols = tables[relation]
-        child = find_column(rel_cols, "item_stable_id", "child_stable_id")
-        parent = find_column(rel_cols, "parent_stable_id")
-        if child and parent:
-            for item, owner in connection.execute(
-                f"SELECT {quote_identifier(child)}, {quote_identifier(parent)} FROM {quote_identifier(relation)} LIMIT ?",
-                (MAX_TREE_NODES,),
-            ):
-                parents.setdefault(item, owner)
-    names: dict[object, str] = {}
+    parents = parent_links(
+        connection, tables, relation, ("item_stable_id", "child_stable_id"), ("parent_stable_id",)
+    )
     folder_filter = f" WHERE {quote_identifier(col['folder'])} = 1" if col["folder"] else ""
-    for stable, title in connection.execute(
-        f"SELECT {quote_identifier(col['stable'])}, {quote_identifier(col['title'])} FROM {quote_identifier(table)}{folder_filter} LIMIT ?",
-        (MAX_TREE_NODES,),
-    ):
-        names[stable] = str(title or "")
-    selected = list(dict.fromkeys(name for name in col.values() if name))
+    names = item_names(connection, table, col["stable"], col["title"], where=folder_filter)
     where = f" WHERE {quote_identifier(col['folder'])} = 0 OR {quote_identifier(col['folder'])} IS NULL" if col["folder"] else ""
-    sql = f"SELECT rowid AS __rowid, {', '.join(quote_identifier(name) for name in selected)} FROM {quote_identifier(table)}{where} LIMIT ?"
     rows: list[ArtifactRecord] = []
     chains: ChainCache = {}
-    for row in connection.execute(sql, (MAX_FILE_ROWS_PER_SOURCE + 1,)):
+    for rowid, cells in select_cells(connection, table, col, MAX_FILE_ROWS_PER_SOURCE + 1, where=where):
         if len(rows) >= MAX_FILE_ROWS_PER_SOURCE:
             instance.unparsed.append(f"{path.name}/items: 파일 행 상한 {MAX_FILE_ROWS_PER_SOURCE:,}건에서 중단")
             break
-        values = {name: row[index + 1] for index, name in enumerate(selected)}
-        stable = values.get(col["stable"])
-        title = str(values.get(col["title"]) or "")
+        stable = cells["stable"]
+        title = str(cells["title"] or "")
         segments, _top, cut = chain_from_parent(parents.get(stable), parents, names, chains)
-        trashed = as_flag(values.get(col["trashed"])) if col["trashed"] else None
-        shared_date = epoch_to_iso(values.get(col["shared_date"])) if col["shared_date"] else None
-        shared_flag = as_flag(values.get(col["shared"])) if col["shared"] else None
-        owner = as_flag(values.get(col["owner"])) if col["owner"] else None
+        trashed = as_flag(cells["trashed"])
+        shared_date = epoch_to_iso(cells["shared_date"])
+        shared_flag = as_flag(cells["shared"])
+        owner = as_flag(cells["owner"])
         shared = True if shared_flag or shared_date or owner is False else (False if shared_flag is False else None)
-        modified = epoch_to_iso(values.get(col["modified"])) if col["modified"] else None
+        modified = epoch_to_iso(cells["modified"])
         record = collector.record(
             instance,
             path,
             artifact_type="cloud-sync-file",
             recovery_method="sqlite-row",
             source_format="google-drivefs-metadata",
-            locator=f"table={table} rowid={row[0]}",
+            locator=f"table={table} rowid={rowid}",
             item_path="/".join([*segments, title]) if title else None,
             path_basis="cloud-relative",
             path_truncated=cut or None,
             file_name=title or None,
-            item_id=scalar(values.get(col["id"])) if col["id"] else scalar(stable),
+            item_id=scalar(cells["id"]) if col["id"] else scalar(stable),
             stable_id=scalar(stable),
-            size=as_int(values.get(col["size"])) if col["size"] else None,
+            size=as_int(cells["size"]),
             timestamp=modified,
             timestamp_kind="cloud-modified" if modified else None,
             modified_at=modified,
-            viewed_at=epoch_to_iso(values.get(col["viewed"])) if col["viewed"] else None,
+            viewed_at=epoch_to_iso(cells["viewed"]),
             shared_with_me_at=shared_date,
             shared=shared,
             is_owner=owner,
-            mime_type=values.get(col["mime"]) if col["mime"] else None,
-            **google_doc_fields(
-                values.get(col["mime"]) if col["mime"] else None,
-                scalar(values.get(col["id"])) if col["id"] else None,
-            ),
+            mime_type=cells["mime"],
+            **google_doc_fields(cells["mime"], scalar(cells["id"])),
             sync_state="trashed" if trashed else "metadata",
             sync_state_semantics="drivefs-items-trashed-flag",
             deleted=trashed,
             source_table=table,
-            source_rowid=row[0],
+            source_rowid=rowid,
             risk_flags=[flag for flag in ("cloud-sync-shared-item" if shared else "", "cloud-sync-deleted" if trashed else "") if flag] or None,
         )
         if record is None:
@@ -362,37 +343,34 @@ def drivefs_mirror(collector: CloudSyncCollector, instance: ClientInstance, path
     if not col["name"]:
         instance.unparsed.append(f"{path.name}/{table}: 파일 이름 열 없음")
         return []
-    selected = list(dict.fromkeys(name for name in col.values() if name))
-    sql = f"SELECT rowid AS __rowid, {', '.join(quote_identifier(name) for name in selected)} FROM {quote_identifier(table)} LIMIT ?"
     rows: list[ArtifactRecord] = []
-    for row in connection.execute(sql, (MAX_FILE_ROWS_PER_SOURCE + 1,)):
+    for rowid, cells in select_cells(connection, table, col, MAX_FILE_ROWS_PER_SOURCE + 1):
         if len(rows) >= MAX_FILE_ROWS_PER_SOURCE:
             instance.unparsed.append(f"{path.name}/{table}: 파일 행 상한 {MAX_FILE_ROWS_PER_SOURCE:,}건에서 중단")
             break
-        values = {name: row[index + 1] for index, name in enumerate(selected)}
-        if col["folder"] and as_flag(values.get(col["folder"])):
+        if as_flag(cells["folder"]):
             continue
-        name = str(values.get(col["name"]) or "")
-        modified = epoch_to_iso(values.get(col["modified"])) if col["modified"] else None
+        name = str(cells["name"] or "")
+        modified = epoch_to_iso(cells["modified"])
         record = collector.record(
             instance,
             path,
             artifact_type="cloud-sync-file",
             recovery_method="sqlite-row",
             source_format="google-drivefs-mirror",
-            locator=f"table={table} rowid={row[0]}",
+            locator=f"table={table} rowid={rowid}",
             item_path=name or None,
             path_basis="file-name-only",
             file_name=name or None,
-            item_id=scalar(values.get(col["id"])) if col["id"] else None,
-            size=as_int(values.get(col["size"])) if col["size"] else None,
+            item_id=scalar(cells["id"]),
+            size=as_int(cells["size"]),
             timestamp=modified,
             timestamp_kind="cloud-modified" if modified else None,
             modified_at=modified,
             sync_state="mirror",
             sync_state_semantics="drivefs-mirror-local-copy",
             source_table=table,
-            source_rowid=row[0],
+            source_rowid=rowid,
         )
         if record is None:
             break
@@ -422,59 +400,44 @@ def backup_sync_snapshot(collector: CloudSyncCollector, instance: ClientInstance
     names: dict[object, str] = {}
     relation = find_table(tables, exact=("cloud_relations",))
     if relation is not None and col["id"]:
-        rel_cols = tables[relation]
-        child = find_column(rel_cols, "child_doc_id")
-        parent = find_column(rel_cols, "parent_doc_id")
-        if child and parent:
-            for item, owner in connection.execute(
-                f"SELECT {quote_identifier(child)}, {quote_identifier(parent)} FROM {quote_identifier(relation)} LIMIT ?",
-                (MAX_TREE_NODES,),
-            ):
-                parents.setdefault(item, owner)
-        for doc, name in connection.execute(
-            f"SELECT {quote_identifier(col['id'])}, {quote_identifier(col['name'])} FROM {quote_identifier(table)} LIMIT ?",
-            (MAX_TREE_NODES,),
-        ):
-            names[doc] = str(name or "")
-    selected = list(dict.fromkeys(name for name in col.values() if name))
-    sql = f"SELECT rowid AS __rowid, {', '.join(quote_identifier(name) for name in selected)} FROM {quote_identifier(table)} LIMIT ?"
+        parents = parent_links(connection, tables, relation, ("child_doc_id",), ("parent_doc_id",))
+        names = item_names(connection, table, col["id"], col["name"])
     rows: list[ArtifactRecord] = []
     chains: ChainCache = {}
-    for row in connection.execute(sql, (MAX_FILE_ROWS_PER_SOURCE + 1,)):
+    for rowid, cells in select_cells(connection, table, col, MAX_FILE_ROWS_PER_SOURCE + 1):
         if len(rows) >= MAX_FILE_ROWS_PER_SOURCE:
             instance.unparsed.append(f"{path.name}/{table}: 파일 행 상한 {MAX_FILE_ROWS_PER_SOURCE:,}건에서 중단")
             break
-        values = {name: row[index + 1] for index, name in enumerate(selected)}
-        if col["type"] and as_int(values.get(col["type"])) == 0:
+        if as_int(cells["type"]) == 0:
             continue  # doc_type 0 = folder in Backup and Sync snapshots
-        name = str(values.get(col["name"]) or "")
-        segments, _top, cut = chain_from_parent(parents.get(values.get(col["id"])) if col["id"] else None, parents, names, chains)
-        removed = as_flag(values.get(col["removed"])) if col["removed"] else None
-        shared = as_flag(values.get(col["shared"])) if col["shared"] else None
-        modified = epoch_to_iso(values.get(col["modified"])) if col["modified"] else None
+        name = str(cells["name"] or "")
+        segments, _top, cut = chain_from_parent(parents.get(cells["id"]), parents, names, chains)
+        removed = as_flag(cells["removed"])
+        shared = as_flag(cells["shared"])
+        modified = epoch_to_iso(cells["modified"])
         record = collector.record(
             instance,
             path,
             artifact_type="cloud-sync-file",
             recovery_method="sqlite-row",
             source_format="google-backup-and-sync-snapshot",
-            locator=f"table={table} rowid={row[0]}",
+            locator=f"table={table} rowid={rowid}",
             item_path="/".join([*segments, name]) if name else None,
             path_basis="cloud-relative",
             path_truncated=cut or None,
             file_name=name or None,
-            item_id=scalar(values.get(col["id"])) if col["id"] else None,
-            size=as_int(values.get(col["size"])) if col["size"] else None,
+            item_id=scalar(cells["id"]),
+            size=as_int(cells["size"]),
             timestamp=modified,
             timestamp_kind="cloud-modified" if modified else None,
             modified_at=modified,
             shared=shared,
             deleted=removed,
-            content_hash=scalar(values.get(col["checksum"])) if col["checksum"] else None,
+            content_hash=scalar(cells["checksum"]),
             sync_state="removed" if removed else "cloud-entry",
             sync_state_semantics="backup-and-sync-removed-flag",
             source_table=table,
-            source_rowid=row[0],
+            source_rowid=rowid,
         )
         if record is None:
             break

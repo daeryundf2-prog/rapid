@@ -42,8 +42,7 @@ from .google_drive import (
 )
 from .onedrive import onedrive_rows
 from .sqlite_schema import (
-    sqlite_tables,
-    table_inventory,
+    record_table_inventory,
 )
 from .values import (
     CloudSyncParseError,
@@ -282,8 +281,7 @@ class CloudSyncCollector:
                 continue
             try:
                 with open_sqlite_snapshot(path) as connection:
-                    tables = sqlite_tables(connection)
-                    instance.sqlite_inventory.append({"source": str(path), "tables": table_inventory(connection, tables)})
+                    record_table_inventory(connection, instance, path)
             except Exception as exc:  # isolation: one source never drops the others
                 instance.error(path, exc)
         instance.unparsed.append(

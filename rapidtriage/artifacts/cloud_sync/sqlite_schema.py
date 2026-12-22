@@ -3,13 +3,16 @@
 from __future__ import annotations
 
 import sqlite3
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
+from pathlib import Path
 
+from .clients import ClientInstance
 from .constants import (
     MAX_CHAIN_CACHE,
     MAX_CHAIN_STEPS,
     MAX_PATH_DEPTH,
     MAX_SQLITE_TABLES_LISTED,
+    MAX_TREE_NODES,
 )
 
 
@@ -67,6 +70,63 @@ def table_inventory(connection: sqlite3.Connection, tables: Mapping[str, Sequenc
             count = None
         listed.append({"table": name, "row_count": count, "columns": list(columns)[:40]})
     return listed
+
+
+def record_table_inventory(connection: sqlite3.Connection, instance: ClientInstance, path: Path) -> dict[str, list[str]]:
+    """Columns of every table of ``path``; the table inventory is kept on the client instance."""
+    tables = sqlite_tables(connection)
+    instance.sqlite_inventory.append({"source": str(path), "tables": table_inventory(connection, tables)})
+    return tables
+
+
+def select_cells(
+    connection: sqlite3.Connection,
+    table: str,
+    columns: Mapping[str, str | None],
+    limit: int,
+    *,
+    where: str = "",
+) -> Iterator[tuple[object, dict[str, object]]]:
+    """``(rowid, cells)`` of each row; ``cells`` holds every key of ``columns``, ``None`` where the table lacks the column."""
+    selected = list(dict.fromkeys(name for name in columns.values() if name))
+    sql = f"SELECT rowid AS __rowid, {', '.join(quote_identifier(name) for name in selected)} FROM {quote_identifier(table)}{where} LIMIT ?"
+    for row in connection.execute(sql, (limit,)):
+        values = dict(zip(selected, row[1:]))
+        yield row[0], {key: values.get(name) for key, name in columns.items()}
+
+
+def parent_links(
+    connection: sqlite3.Connection,
+    tables: Mapping[str, Sequence[str]],
+    relation: str | None,
+    child_names: Sequence[str],
+    parent_names: Sequence[str],
+) -> dict[object, object]:
+    """First parent of each child in a relation table (at most ``MAX_TREE_NODES`` rows)."""
+    parents: dict[object, object] = {}
+    if relation is None:
+        return parents
+    child = find_column(tables[relation], *child_names)
+    parent = find_column(tables[relation], *parent_names)
+    if child and parent:
+        for item, owner in connection.execute(
+            f"SELECT {quote_identifier(child)}, {quote_identifier(parent)} FROM {quote_identifier(relation)} LIMIT ?",
+            (MAX_TREE_NODES,),
+        ):
+            parents.setdefault(item, owner)
+    return parents
+
+
+def item_names(
+    connection: sqlite3.Connection, table: str, id_column: str, name_column: str, *, where: str = ""
+) -> dict[object, str]:
+    return {
+        item: str(name or "")
+        for item, name in connection.execute(
+            f"SELECT {quote_identifier(id_column)}, {quote_identifier(name_column)} FROM {quote_identifier(table)}{where} LIMIT ?",
+            (MAX_TREE_NODES,),
+        )
+    }
 
 
 ChainCache = dict  # folder id -> (segments top-down, top id, parent links walked); complete chains only

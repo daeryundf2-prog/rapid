@@ -24,9 +24,8 @@ from .constants import (
 from .sqlite_schema import (
     find_column,
     find_table,
-    quote_identifier,
-    sqlite_tables,
-    table_inventory,
+    record_table_inventory,
+    select_cells,
 )
 from .values import (
     CloudSyncParseError,
@@ -142,8 +141,7 @@ def dropbox_sqlite(collector: CloudSyncCollector, instance: ClientInstance, path
     if file_size(path) > MAX_SQLITE_BYTES:
         raise CloudSyncParseError(f"SQLite 크기 상한 초과({file_size(path)} bytes)")
     with open_sqlite_snapshot(path) as connection:
-        tables = sqlite_tables(connection)
-        instance.sqlite_inventory.append({"source": str(path), "tables": table_inventory(connection, tables)})
+        tables = record_table_inventory(connection, instance, path)
         table = find_table(tables, "sync_history", exact=("sync_history",))
         if table is None:
             return
@@ -161,31 +159,28 @@ def dropbox_sqlite(collector: CloudSyncCollector, instance: ClientInstance, path
         if not col["path"] or not (col["event"] or col["direction"]):
             instance.unparsed.append(f"{path.name}/{table}: 경로·이벤트 열을 찾지 못함")
             return
-        selected = list(dict.fromkeys(name for name in col.values() if name))
-        sql = f"SELECT rowid AS __rowid, {', '.join(quote_identifier(name) for name in selected)} FROM {quote_identifier(table)} LIMIT ?"
         account = instance.primary_account
         emitted = 0
-        for row in connection.execute(sql, (MAX_EVENT_ROWS_PER_SOURCE + 1,)):
+        for rowid, cells in select_cells(connection, table, col, MAX_EVENT_ROWS_PER_SOURCE + 1):
             if emitted >= MAX_EVENT_ROWS_PER_SOURCE:
                 instance.unparsed.append(f"{path.name}/{table}: 이벤트 행 상한 {MAX_EVENT_ROWS_PER_SOURCE:,}건에서 중단")
                 break
-            values = {name: row[index + 1] for index, name in enumerate(selected)}
-            event = str(values.get(col["event"]) or "") if col["event"] else ""
-            direction = str(values.get(col["direction"]) or "") if col["direction"] else ""
+            event = str(cells["event"] or "")
+            direction = str(cells["direction"] or "")
             operation = dropbox_operation(event, direction)
             if operation is None:
                 continue
-            moment = epoch_to_iso(values.get(col["time"])) if col["time"] else None
-            item = str(values.get(col["path"]) or "") or None
-            is_dir = as_flag(values.get(col["is_dir"])) if col["is_dir"] else None
-            other = str(values.get(col["actor"]) or "") if col["actor"] else ""
+            moment = epoch_to_iso(cells["time"])
+            item = str(cells["path"] or "") or None
+            is_dir = as_flag(cells["is_dir"])
+            other = str(cells["actor"] or "")
             record = collector.record(
                 instance,
                 path,
                 artifact_type="cloud-sync-event",
                 recovery_method="sqlite-row",
                 source_format="dropbox-sync-history",
-                locator=f"table={table} rowid={row[0]}",
+                locator=f"table={table} rowid={rowid}",
                 actor=other or account or None,
                 account=account or None,
                 operation=operation,
@@ -197,11 +192,11 @@ def dropbox_sqlite(collector: CloudSyncCollector, instance: ClientInstance, path
                 timestamp_kind=f"cloud-{operation}" if moment else None,
                 item_path=item,
                 is_folder=is_dir,
-                size=as_int(values.get(col["size"])) if col["size"] else None,
-                item_id=scalar(values.get(col["id"])) if col["id"] else None,
+                size=as_int(cells["size"]),
+                item_id=scalar(cells["id"]),
                 other_user=other or None,
                 source_table=table,
-                source_rowid=row[0],
+                source_rowid=rowid,
                 bulk_rule_eligible=bool(item) and not is_dir,
                 risk_flags=[f"cloud-sync-{operation}"],
             )

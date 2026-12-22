@@ -47,8 +47,8 @@ from .sqlite_schema import (
     find_column,
     find_table,
     quote_identifier,
-    sqlite_tables,
-    table_inventory,
+    record_table_inventory,
+    select_cells,
 )
 from .values import (
     CloudSyncParseError,
@@ -178,54 +178,69 @@ def onedrive_account(collector: CloudSyncCollector, instance: ClientInstance) ->
     }
 
 
+def onedrive_folders(
+    connection: sqlite3.Connection, table: str, columns: Sequence[str]
+) -> tuple[dict[object, object], dict[object, str]]:
+    """``(parent ids, names)`` of the folder records, both keyed by resource id."""
+    folders: dict[object, object] = {}
+    folder_names: dict[object, str] = {}
+    id_col = find_column(columns, "resourceID", "resource_id", "id")
+    parent_col = find_column(columns, "parentResourceID", "parent_resource_id", "parentID")
+    name_col = find_column(columns, "folderName", "name", "folder_name")
+    if id_col and parent_col and name_col:
+        cursor = connection.execute(
+            f"SELECT {quote_identifier(id_col)}, {quote_identifier(parent_col)}, {quote_identifier(name_col)} "
+            f"FROM {quote_identifier(table)} LIMIT ?",
+            (MAX_TREE_NODES,),
+        )
+        for resource, parent, name in cursor:
+            folders[resource] = parent
+            folder_names[resource] = str(name or "")
+    return folders, folder_names
+
+
+def onedrive_scopes(
+    connection: sqlite3.Connection, table: str, columns: Sequence[str]
+) -> dict[object, dict[str, object]]:
+    """Site URL, remote path and tenant of each sync scope, keyed by scope id."""
+    scopes: dict[object, dict[str, object]] = {}
+    scope_id = find_column(columns, "scopeID", "scope_id", "id")
+    url_col = find_column(columns, "webURL", "siteURL", "web_url", "url")
+    remote_col = find_column(columns, "remotePath", "remote_path")
+    tenant_col = find_column(columns, "tenantID", "tenant_id")
+    if scope_id:
+        selected = [col for col in (scope_id, url_col, remote_col, tenant_col) if col]
+        cursor = connection.execute(
+            f"SELECT {', '.join(quote_identifier(col) for col in selected)} FROM {quote_identifier(table)} LIMIT 1000"
+        )
+        for row in cursor:
+            values = dict(zip(selected, row))
+            scopes[values[scope_id]] = {
+                "url": values.get(url_col),
+                "remote_path": values.get(remote_col),
+                "tenant": values.get(tenant_col),
+            }
+    return scopes
+
+
 def onedrive_sync_db(collector: CloudSyncCollector, instance: ClientInstance, path: Path) -> Iterator[ArtifactRecord]:
     if file_size(path) > MAX_SQLITE_BYTES:
         raise CloudSyncParseError(f"SQLite 크기 상한 초과({file_size(path)} bytes)")
     with open_sqlite_snapshot(path) as connection:
-        tables = sqlite_tables(connection)
-        instance.sqlite_inventory.append({"source": str(path), "tables": table_inventory(connection, tables)})
+        tables = record_table_inventory(connection, instance, path)
         file_table = find_table(tables, "clientfile")
         folder_table = find_table(tables, "clientfolder")
         scope_table = find_table(tables, "scopeinfo")
         if file_table is None:
             instance.unparsed.append(f"{path.name}: 파일 레코드 표(od_ClientFile_Records) 없음 — 표 인벤토리만")
             return
-        folders: dict[object, object] = {}
-        folder_names: dict[object, str] = {}
-        if folder_table is not None:
-            columns = tables[folder_table]
-            id_col = find_column(columns, "resourceID", "resource_id", "id")
-            parent_col = find_column(columns, "parentResourceID", "parent_resource_id", "parentID")
-            name_col = find_column(columns, "folderName", "name", "folder_name")
-            if id_col and parent_col and name_col:
-                cursor = connection.execute(
-                    f"SELECT {quote_identifier(id_col)}, {quote_identifier(parent_col)}, {quote_identifier(name_col)} "
-                    f"FROM {quote_identifier(folder_table)} LIMIT ?",
-                    (MAX_TREE_NODES,),
-                )
-                for resource, parent, name in cursor:
-                    folders[resource] = parent
-                    folder_names[resource] = str(name or "")
-        scopes: dict[object, dict[str, object]] = {}
-        if scope_table is not None:
-            columns = tables[scope_table]
-            scope_id = find_column(columns, "scopeID", "scope_id", "id")
-            url_col = find_column(columns, "webURL", "siteURL", "web_url", "url")
-            remote_col = find_column(columns, "remotePath", "remote_path")
-            tenant_col = find_column(columns, "tenantID", "tenant_id")
-            if scope_id:
-                selected = [col for col in (scope_id, url_col, remote_col, tenant_col) if col]
-                cursor = connection.execute(
-                    f"SELECT {', '.join(quote_identifier(col) for col in selected)} FROM {quote_identifier(scope_table)} LIMIT 1000"
-                )
-                for row in cursor:
-                    values = dict(zip(selected, row))
-                    scopes[values[scope_id]] = {
-                        "url": values.get(url_col) if url_col else None,
-                        "remote_path": values.get(remote_col) if remote_col else None,
-                        "tenant": values.get(tenant_col) if tenant_col else None,
-                    }
-        yield from onedrive_file_rows(collector, instance, path, connection, file_table, tables[file_table], folders, folder_names, scopes)
+        folders, folder_names = (
+            onedrive_folders(connection, folder_table, tables[folder_table]) if folder_table is not None else ({}, {})
+        )
+        scopes = onedrive_scopes(connection, scope_table, tables[scope_table]) if scope_table is not None else {}
+        yield from onedrive_file_rows(
+            collector, instance, path, connection, file_table, tables[file_table], folders, folder_names, scopes
+        )
 
 
 def onedrive_file_rows(
@@ -256,27 +271,22 @@ def onedrive_file_rows(
     if not col["name"]:
         instance.unparsed.append(f"{path.name}/{table}: 파일 이름 열 없음")
         return
-    selected = [name for name in col.values() if name]
-    selected = list(dict.fromkeys(selected))
-    sql = f"SELECT rowid AS __rowid, {', '.join(quote_identifier(name) for name in selected)} FROM {quote_identifier(table)} LIMIT ?"
     root = instance.sync_roots[0] if len(instance.sync_roots) == 1 else ""
     chains: ChainCache = {}
     emitted = 0
-    for row in connection.execute(sql, (MAX_FILE_ROWS_PER_SOURCE + 1,)):
+    for rowid, cells in select_cells(connection, table, col, MAX_FILE_ROWS_PER_SOURCE + 1):
         if emitted >= MAX_FILE_ROWS_PER_SOURCE:
             instance.unparsed.append(f"{path.name}/{table}: 파일 행 상한 {MAX_FILE_ROWS_PER_SOURCE:,}건에서 중단")
             break
-        values = {name: row[index + 1] for index, name in enumerate(selected)}
-        rowid = row[0]
-        name = str(values.get(col["name"]) or "")
-        parent = values.get(col["parent"]) if col["parent"] else None
+        name = str(cells["name"] or "")
+        parent = cells["parent"]
         segments, top, cut = chain_from_parent(parent, folders, folder_names, chains)
         relative = "\\".join([*segments, name]) if name else "\\".join(segments)
         item_path = f"{root}\\{relative}" if root and relative and not cut else relative
         scope = scopes.get(top) if top is not None else None
-        shared = as_flag(values.get(col["shared"])) if col["shared"] else None
-        modified = epoch_to_iso(values.get(col["modified"])) if col["modified"] else None
-        status = values.get(col["status"]) if col["status"] else None
+        shared = as_flag(cells["shared"])
+        modified = epoch_to_iso(cells["modified"])
+        status = cells["status"]
         record = collector.record(
             instance,
             path,
@@ -290,20 +300,20 @@ def onedrive_file_rows(
             path_basis="sync-root" if root and relative and not cut else "relative-to-sync-root",
             path_truncated=cut or None,
             file_name=name or None,
-            item_id=scalar(values.get(col["id"])) if col["id"] else None,
+            item_id=scalar(cells["id"]),
             parent_item_id=scalar(parent),
-            size=as_int(values.get(col["size"])) if col["size"] else None,
+            size=as_int(cells["size"]),
             timestamp=modified,
             timestamp_kind="cloud-modified" if modified else None,
             modified_at=modified,
             sync_state=None if status is None else str(status),
             sync_state_semantics="unvalidated-raw-value" if status is not None else None,
             shared=shared,
-            content_hash=scalar(values.get(col["hash"])) if col["hash"] else None,
-            etag=scalar(values.get(col["etag"])) if col["etag"] else None,
-            spo_permissions=scalar(values.get(col["perms"])) if col["perms"] else None,
-            disk_created_at=epoch_to_iso(values.get(col["created"])) if col["created"] else None,
-            disk_accessed_at=epoch_to_iso(values.get(col["accessed"])) if col["accessed"] else None,
+            content_hash=scalar(cells["hash"]),
+            etag=scalar(cells["etag"]),
+            spo_permissions=scalar(cells["perms"]),
+            disk_created_at=epoch_to_iso(cells["created"]),
+            disk_accessed_at=epoch_to_iso(cells["accessed"]),
             site_url=str(scope.get("url")) if scope and scope.get("url") else None,
             tenant=str(scope.get("tenant")) if scope and scope.get("tenant") else None,
             source_table=table,
