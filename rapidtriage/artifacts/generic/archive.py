@@ -12,6 +12,7 @@ from pathlib import Path
 from zipfile import ZipInfo
 
 from ...core.models import ArtifactRecord
+from ...core.zip_names import ZIP_DIRECTORY_ERRORS, zip_entry_name
 from .._shared import HashedSnapshot, hashed_snapshot, read_prefix
 from .._walk import sorted_evidence_files
 from .constants import (
@@ -98,12 +99,13 @@ def archive_inventory_profile(path: Path, snapshot: HashedSnapshot | None = None
             zipfile.ZipFile(source) as archive,
         ):
             entries = archive.infolist()
-    except (OSError, zipfile.BadZipFile):
+    except (OSError, *ZIP_DIRECTORY_ERRORS) as exc:
         return {
             "profile_version": "archive-inventory-profile-v1",
             "analysis_status": "zip-open-failed",
             "entry_count": 0,
             "sample_entries": [],
+            "open_error": f"{type(exc).__name__}: {exc}"[:300],
             "validation_guidance": "ZIP metadata could not be opened. Validate with a dedicated archive parser.",
         }
     sample_entries: list[dict[str, object]] = []
@@ -269,25 +271,6 @@ def archive_metadata_only_profile(path: Path, head: bytes) -> dict[str, object]:
         "values_are_metadata_only": True,
         "validation_guidance": "RAR/7z metadata is inventoried without extraction. Use a sandboxed parser for entry-level review.",
     }
-
-
-def zip_entry_name(info: ZipInfo) -> tuple[str, str]:
-    """Entry name and its encoding: UTF-8 flag (0x800) honoured, otherwise the raw bytes are
-    re-read as cp949 (Korean Windows zips) instead of Python's cp437 default."""
-    if info.flag_bits & 0x800:
-        return info.filename, "utf-8"
-    try:
-        raw = info.filename.encode("cp437")
-    except UnicodeEncodeError:
-        return info.filename, "unknown"
-    if raw.isascii():
-        return info.filename, "ascii"
-    for encoding in ("utf-8", "cp949"):
-        try:
-            return raw.decode(encoding), encoding
-        except UnicodeDecodeError:
-            continue
-    return info.filename, "cp437"
 
 
 def zip_entry_profile(info: ZipInfo, index: int) -> dict[str, object]:

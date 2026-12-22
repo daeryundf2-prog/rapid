@@ -100,6 +100,7 @@ def collect_task_scheduler(root: Path) -> Iterable[ArtifactRecord]:
         triggers = [local_name(child.tag) for child in find_children(xml_root, "Triggers")]
         trigger_details = task_trigger_details(xml_root)
         principal_details = task_principal_details(xml_root)
+        settings = {local_name(child.tag): (child.text or "").strip() for child in find_children(xml_root, "Settings")}
         # WHY: task schema: Actions/@Context names the principal the task runs as ([MS-TSCH] 2.5.8); a UserId in Triggers is only
         # the user whose logon or session change starts it.
         context = action_details[0]["context"] if action_details else ""
@@ -141,7 +142,9 @@ def collect_task_scheduler(root: Path) -> Iterable[ArtifactRecord]:
                 "logon_type": principal.get("logon_type", ""),
                 "principals": principal_details,
                 "principal_count": len(principal_details),
-                "hidden": parse_bool_text(first_text(xml_root, "Hidden")),
+                # WHY: schema defaults of Settings: Enabled is true and Hidden is false ([MS-TSCH] 2.5.6).
+                "enabled": parse_bool_text(settings.get("Enabled") or "true"),
+                "hidden": parse_bool_text(settings.get("Hidden") or "false"),
                 "trigger_types": triggers,
                 "trigger_details": trigger_details,
                 "trigger_count": len(trigger_details),
@@ -237,6 +240,7 @@ def task_action_details(root: ET.Element) -> list[dict[str, object]]:
                 "action_type": action_type,
                 "context": context,
                 **normalized_task_action(command, arguments, working_directory),
+                "class_id": first_text(action, "ClassId"),
             }
         )
     return actions

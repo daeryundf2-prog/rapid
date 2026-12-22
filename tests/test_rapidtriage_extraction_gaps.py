@@ -60,7 +60,7 @@ def sample_listing() -> bytes:
         [
             fls_row("d/d 30-144-1", "Users", 56),
             fls_row("r/r 64-128-4", "Users/evidence.txt", 13),
-            fls_row("r/r 64-128-5", "Users/evidence.txt:Zone.Identifier", 80),
+            fls_row("r/r 64-128-5", "Users/evidence.txt:Zone.Identifier", len(ZONE_BLOB)),
             fls_row("r/r 70-128-4", LONG_REL, 5),
             fls_row("r/r 71-128-4", "Users/empty.docx", 0),
             fls_row("r/r * 72-128-4", "Users/deleted.docx", 9),

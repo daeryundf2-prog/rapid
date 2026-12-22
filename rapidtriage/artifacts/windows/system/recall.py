@@ -11,7 +11,7 @@ from ..._shared import read_prefix
 from ..._walk import sorted_evidence_files
 from ..common import isoformat_from_timestamp
 from .constants import PROVIDER_NAME
-from .profile_attribution import windows_user_profile_attribution
+from .profile_attribution import ProfileAttributions
 from .sqlite_inventory import sqlite_schema_inventory
 from .strings import extract_ascii_strings, extract_utf16_strings, unique_strings
 from .values import source_details, unique_preserve_order
@@ -24,47 +24,45 @@ RECALL_PATH_MARKERS = ("coreaiplatform.00/ukp", "windows/recall", "microsoft/win
 
 
 def collect_windows_recall_artifacts(root: Path) -> Iterable[ArtifactRecord]:
-    emitted = 0
+    attributions = ProfileAttributions(root)
     for path in sorted_evidence_files(root):
-        if emitted >= 2000:
-            break
-        role = windows_recall_path_role(path)
-        if not role:
-            continue
-        emitted += 1
+        role = windows_recall_path_role(path, root)
         if role == "database":
-            yield build_windows_recall_database_record(root, path)
-        else:
-            yield build_windows_recall_snapshot_record(root, path)
+            yield build_windows_recall_database_record(path, attributions.of(path))
+        elif role:
+            yield build_windows_recall_snapshot_record(path, attributions.of(path))
 
 
-def windows_recall_path_role(path: Path) -> str:
-    normalized = str(path).lower().replace("\\", "/")
+def windows_recall_path_role(path: Path, root: Path) -> str:
+    normalized = "/" + str(path.relative_to(root)).lower().replace("\\", "/")
     name = path.name.lower()
     suffix = path.suffix.lower()
     has_known_marker = any(marker in normalized for marker in RECALL_PATH_MARKERS)
     has_coreai_store = "coreaiplatform.00" in normalized and (
         "/ukp/" in normalized or "/imagestore/" in normalized or "/images/" in normalized
     )
-    has_recall_label = "recall" in normalized or "screenray" in normalized
+    has_recall_label = "/recall/" in normalized or "screenray" in normalized
 
     if name in RECALL_DB_NAMES or (
         suffix in RECALL_DB_SUFFIXES and (has_known_marker or has_coreai_store or has_recall_label)
     ):
         return "database"
-    if suffix in RECALL_SNAPSHOT_SUFFIXES and (has_coreai_store or has_known_marker or has_recall_label):
+    # WHY: format of the store: Recall writes the JPEG files of ImageStore without a file name extension.
+    if (suffix in RECALL_SNAPSHOT_SUFFIXES and (has_coreai_store or has_known_marker or has_recall_label)) or (
+        not suffix and has_coreai_store and "/imagestore/" in normalized
+    ):
         return "snapshot"
     return ""
 
 
-def build_windows_recall_database_record(root: Path, path: Path) -> ArtifactRecord:
+def build_windows_recall_database_record(path: Path, profile_attribution: Mapping[str, object]) -> ArtifactRecord:
     stat_result = path.stat()
     schema_inventory = sqlite_schema_inventory(path, max_tables=60, max_columns=100)
     semantic_candidates = recall_table_semantic_candidates(schema_inventory)
     details = {
         **source_details(path, "windows-recall-database-candidate"),
         "source_hashes": {"sha256": compute_sha256(path)},
-        "profile_attribution": windows_user_profile_attribution(path, root=root),
+        "profile_attribution": profile_attribution,
         "size": stat_result.st_size,
         "modified_at": isoformat_from_timestamp(stat_result.st_mtime),
         "timestamp": isoformat_from_timestamp(stat_result.st_mtime),
@@ -117,14 +115,14 @@ def build_windows_recall_database_record(root: Path, path: Path) -> ArtifactReco
     )
 
 
-def build_windows_recall_snapshot_record(root: Path, path: Path) -> ArtifactRecord:
+def build_windows_recall_snapshot_record(path: Path, profile_attribution: Mapping[str, object]) -> ArtifactRecord:
     stat_result = path.stat()
     blob = read_prefix(path, RECALL_SCAN_LIMIT)
     strings = unique_strings([*extract_ascii_strings(blob), *extract_utf16_strings(blob)])
     details = {
         **source_details(path, "windows-recall-snapshot-candidate"),
         "source_hashes": {"sha256": compute_sha256(path)},
-        "profile_attribution": windows_user_profile_attribution(path, root=root),
+        "profile_attribution": profile_attribution,
         "size": stat_result.st_size,
         "modified_at": isoformat_from_timestamp(stat_result.st_mtime),
         "timestamp": isoformat_from_timestamp(stat_result.st_mtime),

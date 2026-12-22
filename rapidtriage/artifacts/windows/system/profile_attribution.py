@@ -10,6 +10,24 @@ from ....core.audit import compute_sha256
 from ..._walk import sorted_evidence_files
 
 
+class ProfileAttributions:
+    """:func:`windows_user_profile_attribution` for many files; the SIDs of a profile are looked up once."""
+
+    def __init__(self, root: Path) -> None:
+        self._root = root
+        self._profiles: dict[Path, dict[str, object]] = {}
+
+    def of(self, path: Path) -> dict[str, object]:
+        resolved = path.resolve()
+        for profile, attribution in self._profiles.items():
+            if profile in resolved.parents:
+                return {**attribution, "relative_path": str(resolved.relative_to(profile))}
+        attribution = windows_user_profile_attribution(path, root=self._root)
+        if attribution["profile_name"] and attribution["relative_path"]:
+            self._profiles[Path(str(attribution["profile_root"])).resolve()] = attribution
+        return attribution
+
+
 def windows_user_profile_attribution(path: Path, *, root: Path | None = None) -> dict[str, object]:
     resolved_path = path.resolve()
     if root is not None:
@@ -24,7 +42,7 @@ def windows_user_profile_attribution(path: Path, *, root: Path | None = None) ->
         if part == "users" and index + 1 < len(parts):
             user_name = parts[index + 1]
             relative_parts = parts[index + 2 :]
-            sid_candidates = profile_sid_candidates(root, user_name) if root else []
+            sid_candidates = profile_sid_candidates(root, user_name, resolved_path) if root else []
             profile_root = root / Path(*parts[: index + 2]) if root is not None else Path(*parts[: index + 2])
             return {
                 "profile_name": user_name,
@@ -50,14 +68,23 @@ def windows_user_profile_attribution(path: Path, *, root: Path | None = None) ->
     }
 
 
-def profile_sid_candidates(root: Path | None, profile_name: str, *, max_files: int = 80, max_bytes: int = 2 * 1024 * 1024) -> list[dict[str, object]]:
-    from ..registry import is_earlier_windows_path
+def profile_sid_candidates(
+    root: Path | None, profile_name: str, path: Path, *, max_files: int = 80, max_bytes: int = 2 * 1024 * 1024
+) -> list[dict[str, object]]:
+    """SIDs that the ProfileList of the installation ``path`` belongs to gives to the profile folder."""
+    from ..registry import earlier_installation_folder, is_earlier_windows_path
 
     if root is None or not profile_name:
         return []
     # WHY: evidence attribution: the folder name must end here: "kim" is neither the profile "kim2" nor "kim lee".
     profile_token = rf"\\{{1,2}}users\\{{1,2}}{re.escape(profile_name.lower())}" + r'(?=["\\\x00]|\s*$)'
-    sources = [path for path in sorted_evidence_files(root) if may_hold_profile_list(path)]
+    root = root.resolve()
+    installation = earlier_installation_folder(path, root)
+    sources = [
+        source
+        for source in map(Path.resolve, filter(may_hold_profile_list, sorted_evidence_files(root)))
+        if earlier_installation_folder(source, root) == installation
+    ]
     sid_candidates: list[dict[str, object]] = []
     scanned = 0
     for candidate in sorted(sources, key=lambda item: is_earlier_windows_path(item, root)):

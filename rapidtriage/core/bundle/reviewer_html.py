@@ -82,7 +82,7 @@ def render_reviewer_html(
 
 
 def escape(value: object) -> str:
-    return html.escape(str(value or ""), quote=True)
+    return html.escape("" if value is None else str(value), quote=True)
 
 
 def count_review_statuses(items: object) -> dict[str, int]:

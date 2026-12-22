@@ -7,11 +7,13 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import patch
 
 from rapidtriage.cli import main
 from rapidtriage.core.archive_image import (
+    ArchiveImageExtractionError,
     ArchiveImageExtractionResult,
     extract_archive_image_to_directory,
 )
@@ -80,7 +82,12 @@ def _fake_index(children: dict | None, dos_names: set[str] | frozenset[str] = fr
     return [_FakeIndexEntry(name, record, name in dos_names) for name, record in (children or {}).items()]
 
 
+_RESIDENT_DATA = SimpleNamespace(find=lambda _name, _type: [SimpleNamespace(header=SimpleNamespace(resident=True))])
+
+
 class _FakeNtfsRecord:
+    attributes = _RESIDENT_DATA
+
     def __init__(self, segment: int, data: bytes = b"", children: dict | None = None) -> None:
         self.segment, self._data, self._children = segment, data, children
 
@@ -560,6 +567,8 @@ Units are in 512-byte sectors
         segments = iter(range(100, 1000))
 
         class Node:
+            attributes = _RESIDENT_DATA
+
             def __init__(self, data: bytes | None = None, children: dict | None = None) -> None:
                 self.segment, self._data, self._children = next(segments), data, children
 
@@ -626,6 +635,7 @@ Units are in 512-byte sectors
             Flags = 0  # in-use bit cleared: a deleted record
 
         class DeletedRecord:
+            attributes = _RESIDENT_DATA
             header = Header()
             filename = "gone.docx"
 
@@ -1160,6 +1170,7 @@ Units are in 512-byte sectors
             Flags = 0
 
         class DeletedRecord:
+            attributes = _RESIDENT_DATA
             header = Header()
             filename = "gone.docx"
 
@@ -1191,6 +1202,7 @@ Units are in 512-byte sectors
     def _fake_ntfs_fixtures(self):
         class _FakeFile:
             _counter = 0
+            attributes = _RESIDENT_DATA
 
             def __init__(self, segment=None):
                 if segment is None:
@@ -1683,6 +1695,12 @@ Units are in 512-byte sectors
             self.assertEqual(recover_argv[recover_argv.index("-o") + 1], "0")
             stage_status = json.loads((stage_dir / "rapidtriage-e01-stage-status.json").read_text(encoding="utf-8"))
             self.assertEqual(stage_status["stages"]["partition-enumeration"]["status"], "skipped")
+            selection = result.partition_selection
+            self.assertEqual(
+                (selection["selected_byte_offset"], selection["selected_filesystem_guess"], selection["selection_source"]),
+                (0, "ext2", "largest-supported-filesystem"),
+            )
+            self.assertFalse([warning for warning in result.warnings if "no recognized filesystem" in warning])
 
     def test_extract_e01_records_user_partition_override(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
@@ -2222,6 +2240,39 @@ Units are in 512-byte sectors
             self.assertEqual(workflow_commands[0][:3], ["7z", "x", "-y"])
             self.assertTrue((result.extract_dir / "setup.log").is_file())
             self.assertFalse(result.to_dict()["commercial_grade_ready"])
+
+    def test_archive_image_keeps_the_files_before_a_damaged_entry(self) -> None:
+        """7-Zip manual, exit codes: 1 is a warning, 2 an error; both leave the entries it could read. bsdtar 3 ends with 1."""
+
+        def extract(returncode: int, files: dict[str, bytes], *, older: bool = False) -> ArchiveImageExtractionResult:
+            def runner(command):
+                if command[0] == "7z" and command[1] == "x":
+                    for name, data in files.items():
+                        (Path(command[3][2:]) / name).write_bytes(data)
+                    return subprocess.CompletedProcess(command, returncode, "", "ERROR: Data Error : b.bin")
+                return subprocess.CompletedProcess(command, 0, "", "")
+
+            with tempfile.TemporaryDirectory() as temp:
+                image = Path(temp) / "disc.iso"
+                image.write_bytes(b"iso")
+                if older:
+                    (Path(temp) / "stage" / "filesystem").mkdir(parents=True)
+                    (Path(temp) / "stage" / "filesystem" / "old.txt").write_text("other image", encoding="utf-8")
+                return extract_archive_image_to_directory(
+                    image, Path(temp) / "stage", runner=runner, tool_resolver=lambda name: name if name == "7z" else None
+                )
+
+        partial = extract(2, {"a.txt": b"a"})
+        self.assertEqual(partial.to_dict()["extraction_status"], "partial")
+        self.assertIn("ended with code 2", partial.warnings[1])
+        self.assertIn("Data Error : b.bin", partial.warnings[1])
+        self.assertEqual(extract(0, {"a.txt": b"a"}).extraction_status, "complete")
+        empty = extract(0, {})
+        self.assertEqual(empty.extraction_status, "empty")
+        self.assertIn("wrote no file", empty.warnings[1])
+        for options in ({"files": {}}, {"files": {"a.txt": b"a"}, "older": True}):
+            with self.subTest(options=options), self.assertRaises(ArchiveImageExtractionError):
+                extract(2, **options)
 
     def test_extract_virtual_disk_converts_to_raw_then_recovers(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:

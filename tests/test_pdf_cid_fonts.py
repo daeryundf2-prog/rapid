@@ -405,7 +405,7 @@ class PredefinedCMapTests(unittest.TestCase):
         self.assertIn("glyph-only", result.reason)
 
     def test_rapidtriage_case_report_pdf_is_searchable(self) -> None:
-        # WHY: core/case_report writes HYGoThic-Medium with /UniKS-UCS2-H and no ToUnicode in its PDF.
+        # WHY: core/case_report writes HYGoThic-Medium with /UniKS-UTF16-H and no ToUnicode in its PDF.
         pdf = build_pdf_document(paginate_pdf_lines([("사건 보고서 증거 목록", 14), ("해시 검증 완료", 10)]))
         result = extract(pdf)
         self.assertEqual(result.status, "ok")

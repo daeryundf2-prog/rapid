@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 from collections.abc import Mapping, Sequence
 
+from ....core.trusted_diff import compare_trusted_rows
 from ..._shared import mapping_field, normalized_diff_value
 from ..row_values import (
     diff_row_payload,
@@ -18,6 +19,13 @@ from .constants import (
     BROWSER_SECRET_TRUSTED_DIFF_BLOCKER,
     BROWSER_SECRET_TRUSTED_TOOLS,
     BROWSER_TRUSTED_TOOLS,
+)
+
+BROWSER_ROW_IDENTITY = frozenset(
+    {
+        "ai_service", "answer_source_path", "audit_event_id", "browser", "legal_authority_id", "pair_id", "profile", "question", "question_source_path",
+        "relative_path", "source_path", "source_sha256", "source_sha256s", "storage_area", "storage_name", "storage_type", "timeline_type", "url", "user",
+    }
 )
 
 
@@ -427,38 +435,14 @@ def build_browser_diff_payload(
     trusted_tools: set[str] | None = None,
     fail_decision: str = "do-not-use-browser-output-as-final",
 ) -> dict[str, object]:
-    trusted_tool_set = trusted_tools or BROWSER_TRUSTED_TOOLS
-    recognized = trusted_tool.strip().lower().replace(" ", "") in {
-        item.replace(" ", "").lower() for item in trusted_tool_set
-    }
-    common = sorted(set(rapid_index) & set(trusted_index))
-    missing = sorted(set(rapid_index) - set(trusted_index))
-    extra = sorted(set(trusted_index) - set(rapid_index))
-    mismatches: list[dict[str, object]] = []
-    for key in common:
-        for field, rapid_value in rapid_index[key].items():
-            trusted_value = trusted_index[key].get(field, "")
-            if rapid_value and trusted_value and rapid_value != trusted_value:
-                mismatches.append({key_label: key, "field": field, "rapid_value": rapid_value, "trusted_value": trusted_value})
-                break
-    status = "pass" if recognized and common and not missing and not extra and not mismatches else "diffs-present"
-    return {
-        "mode": mode,
-        "status": status,
-        "trusted_tool": trusted_tool,
-        "trusted_tool_recognized": recognized,
-        "rapid_indexed_count": len(rapid_index),
-        "trusted_indexed_count": len(trusted_index),
-        "matched_count": len(common) - len(mismatches),
-        "mismatch_count": len(mismatches),
-        "missing_in_trusted_count": len(missing),
-        "extra_in_trusted_count": len(extra),
-        "mismatches": mismatches[:25],
-        "missing_in_trusted_sample": missing[:25],
-        "extra_in_trusted_sample": extra[:25],
-        "commercial_grade_evidence": status == "pass",
-        "reportability_decision": {
-            "decision": "trusted-diff-passed" if status == "pass" else fail_decision,
-            "blockers": [] if status == "pass" else [blocker],
-        },
-    }
+    return compare_trusted_rows(
+        rapid_index,
+        trusted_index,
+        trusted_tool=trusted_tool,
+        recognized_tools=trusted_tools or BROWSER_TRUSTED_TOOLS,
+        mode=mode,
+        key_label=key_label,
+        failed_decision=fail_decision,
+        blockers=[blocker],
+        identity=BROWSER_ROW_IDENTITY,
+    )

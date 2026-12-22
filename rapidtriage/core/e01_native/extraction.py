@@ -20,6 +20,7 @@ from ..e01_lazy import (
     prepare_catalog_tree,
     project_catalog_tree,
 )
+from .damaged_files import container_damage_report
 from .limits import (
     ExtractSpaceGuard,
     native_extract_file_limit,
@@ -29,6 +30,7 @@ from .limits import (
 from .media import (
     NTFS,
     EwfSectorReader,
+    ewf_sector_size,
     open_ewf_segments,
     reference_engine_problem,
     require_ntfs_engine,
@@ -37,6 +39,7 @@ from .ntfs_volume_facts import NtfsVolumeFacts
 from .ntfs_walk import (
     PRIORITY_RECOVERY_PATHS,
     ExtractProgress,
+    _limit_mft_to_valid_data,
     _notify_progress,
     _recover_priority_paths,
     _sweep_deleted_mft_records,
@@ -62,6 +65,8 @@ def _new_extract_stats(mft_records: int, guard: ExtractSpaceGuard) -> dict[str, 
         "name_collisions_unresolved": 0,
         "disk_space_skips": 0,
         "time_restore_skips": 0,
+        "short_files": 0,
+        "uninitialized_tail_files": 0,
         # WHY: the Python engine has no skip-extension path (RAPIDTRIAGE_E01_SELECTIVE only
         # saves NTFS tree space through the Rust engine); both report these keys so
         # tests/test_e01_extract_rust_parity.py compares identical stats shapes.
@@ -127,8 +132,9 @@ def _extract_with_python_walk(
     include_deleted: bool,
     on_progress: ExtractProgress | None,
     guard: ExtractSpaceGuard,
-) -> list[dict[str, object]]:
-    """Copy the volume with dissect.ntfs; returns the output-name collision report."""
+) -> _OutputNames:
+    """Copy the volume with dissect.ntfs; returns the output names with their reports."""
+    _limit_mft_to_valid_data(fs)
     root = fs.mft.get(5)
     done: set[int] = set()
     names = _OutputNames(extract_dir, stats, reserve_deleted_dir=include_deleted)
@@ -138,7 +144,7 @@ def _extract_with_python_walk(
         _sweep_deleted_mft_records(
             fs, names.deleted_dir, stats, limit=stats["file_limit"], on_progress=on_progress, guard=guard
         )
-    return names.report
+    return names
 
 
 def _run_rust_engine(
@@ -208,7 +214,7 @@ def extract_e01_native(
         start_sector = select_native_partition(partitions, preferred_start_sector=partition_start_sector)
         if start_sector is None:
             raise ValueError("no supported filesystem partition found in the native partition table")
-        selected = next(p for p in partitions if int(p.get("start_sector") or -1) == start_sector)
+        selected = next(p for p in partitions if p.get("start_sector") == start_sector)
         byte_offset = int(selected.get("byte_offset") or start_sector * sector_size)
         partition_size = int(selected.get("size_bytes") or 0)
         reader = EwfSectorReader(handle, base=byte_offset, size=partition_size)
@@ -227,6 +233,7 @@ def extract_e01_native(
         stats = _new_extract_stats(volume.mft_record_count, guard)
         extract_engine = e01_extract_engine_status()
         collisions: list[dict[str, object]] = []
+        uninitialized: list[dict[str, object]] = []
         lazy, lazy_reason = lazy_materialization_choice(extract_dir)
         materialization: dict[str, object] = {"mode": "full", "reason": lazy_reason}
         if lazy:
@@ -252,6 +259,7 @@ def extract_e01_native(
                 size=partition_size,
                 extract_dir=extract_dir,
                 collisions=collisions,
+                uninitialized=uninitialized,
                 include_deleted=include_deleted,
                 priority_paths=PRIORITY_RECOVERY_PATHS,
                 on_progress=on_progress,
@@ -264,9 +272,10 @@ def extract_e01_native(
                 skip_extensions=SELECTIVE_EXTRACT_SKIP_EXTENSIONS if e01_selective_enabled() else frozenset(),
             )
         ):
-            collisions = _extract_with_python_walk(
+            names = _extract_with_python_walk(
                 NTFS(reader), extract_dir, stats, include_deleted=include_deleted, on_progress=on_progress, guard=guard
             )
+            collisions, uninitialized = names.report, names.uninitialized
         system_artifacts: dict[str, str] = {}
         if system_dir is not None:
             # Dump $MFT (record 0) outside the recovered tree so reference-diff
@@ -275,6 +284,11 @@ def extract_e01_native(
             # WHY: the on-demand plan already wrote the $MFT stream through the Rust EWF reader.
             if _dump_mft(volume, mft_path, stats, already_written=materialization.get("mft_bytes") is not None):
                 system_artifacts["mft"] = str(mft_path)
+        damage_fields = {}
+        if hasattr(handle, "damage"):
+            damage_fields["container_damage"] = container_damage_report(
+                handle, volume, byte_offset=byte_offset, sector_size=ewf_sector_size(handle)
+            )
         if lazy:
             # WHY: the on-demand tree lists and reads the evidence with the Rust engine, whatever was requested.
             extract_engine = {**extract_engine, "active": "rust"}
@@ -284,6 +298,7 @@ def extract_e01_native(
         engine_fields = {"extract_engine": extract_engine} if engine_ran_or_fell_back else {}
         return {
             **engine_fields,
+            **damage_fields,
             "media_size_bytes": int(handle.get_media_size()),
             "sector_size_bytes": sector_size,
             "partition_table": partitions,
@@ -293,6 +308,7 @@ def extract_e01_native(
             # Records written under another name than their own (or not at all) because the name
             # was taken: source path and MFT identity per entry (first 1,000; stats count all).
             "output_name_collisions": collisions,
+            "uninitialized_tails": uninitialized,
             "system_artifacts": system_artifacts,
             "materialization": materialization,
             "volume_name": volume.volume_name,

@@ -54,6 +54,55 @@ def _restore_record_times(rec: Any, path: Path, stats: dict[str, int]) -> None:
     stats["time_restore_skips"] = stats.get("time_restore_skips", 0) + 1
 
 
+class _ValidDataStream:
+    """An NTFS stream whose bytes behind the valid data length ("initialized size") read as zeros, as
+    Windows and The Sleuth Kit return them; dissect returns what the clusters held before the file."""
+
+    def __init__(self, stream: Any, size: int, valid: int) -> None:
+        self._stream, self.size, self.valid, self._position = stream, size, valid, 0
+
+    def seek(self, offset: int) -> int:
+        self._position = offset
+        return offset
+
+    def read(self, length: int) -> bytes:
+        length = max(min(length, self.size - self._position), 0)
+        stored = max(min(length, self.valid - self._position), 0)
+        data = b""
+        if stored:
+            self._stream.seek(self._position)
+            data = self._stream.read(stored)
+        self._position += length
+        return data if len(data) < stored else data + bytes(length - stored)
+
+
+def _valid_data_length(rec: Any, size: int) -> int:
+    """The valid data length of ``rec``'s unnamed $DATA; ``size`` for resident data and a length outside the stream."""
+    data = rec.attributes.find("", 0x80)
+    if data[0].header.resident:
+        return size
+    lead = min((attr.header for attr in data if not attr.header.resident), key=lambda header: header.lowest_vcn)
+    valid = int(lead.header.Form.Nonresident.ValidDataLength)
+    # WHY: a $MFT whose own record states no valid data at all is damaged evidence, not an empty table.
+    lowest = 1 if rec.segment == 0 else 0
+    return valid if lowest <= valid < size else size
+
+
+def _open_valid_data(rec: Any, size: int) -> tuple[Any, int]:
+    """``rec``'s unnamed $DATA with zeros behind its valid data length, and that length."""
+    valid = _valid_data_length(rec, size)
+    stream = rec.open()
+    return (stream if valid >= size else _ValidDataStream(stream, size, valid)), valid
+
+
+def _limit_mft_to_valid_data(fs: Any) -> None:
+    """Keep records of an earlier volume, left behind the $MFT's valid data length, out of this one."""
+    size = int(fs.mft.fh.size)
+    valid = _valid_data_length(fs.mft.get(0), size)
+    if valid < size:
+        fs.mft.fh = _ValidDataStream(fs.mft.fh, size, valid)
+
+
 def _dump_ntfs_record(rec: Any, entry: _OutputEntry, stats: dict[str, int], guard: ExtractSpaceGuard | None = None) -> None:
     try:
         size = int(rec.size())
@@ -71,7 +120,7 @@ def _dump_ntfs_record(rec: Any, entry: _OutputEntry, stats: dict[str, int], guar
         stats["errors"] += 1
         return
     try:
-        src = rec.open()
+        src, valid = _open_valid_data(rec, size)
     except Exception:
         stats["errors"] += 1
         return
@@ -97,6 +146,12 @@ def _dump_ntfs_record(rec: Any, entry: _OutputEntry, stats: dict[str, int], guar
     _restore_record_times(rec, entry.path, stats)
     stats["files"] += 1
     stats["bytes"] += size - max(remaining, 0)
+    if remaining > 0:
+        # WHY: a run past the end of the partition gives no bytes, so the copy lacks the end of the evidence file.
+        stats["short_files"] = stats.get("short_files", 0) + 1
+    if valid < size:
+        stats["uninitialized_tail_files"] = stats.get("uninitialized_tail_files", 0) + 1
+        names.uninitialized_tail(entry, size, valid)
 
 
 ExtractProgress = Callable[[Mapping[str, int]], None]

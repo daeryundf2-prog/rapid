@@ -24,6 +24,7 @@ from ..e01.workflow_records import (
     search_indexing_stage,
     sector_offset_arguments,
     split_evidence_slots,
+    table_sector_size,
     trusted_workflow_diff_command,
     validation_command,
     vsc_handoff_stage,
@@ -245,7 +246,9 @@ def build_raw_split_report_grade_validation_plan(
     command_rows = [dict(row) for row in command_history or []]
     recovered_manifest = dict(recovered_root_manifest or {})
     expected_file_rows = expected_comparison_rows("expected-file", expected_files)
-    validation_commands = _raw_split_validation_commands(source, parts, output_root, start_sector=expected_partition_start_sector)
+    validation_commands = _raw_split_validation_commands(
+        source, parts, output_root, offset=sector_offset_arguments(expected_partition_start_sector, table_sector_size(partition_rows))
+    )
     evidence_slots = _raw_split_evidence_slots(
         split_profile=split_profile,
         source_rows=source_rows,
@@ -300,7 +303,7 @@ def build_raw_split_report_grade_validation_plan(
 
 
 def _raw_split_validation_commands(
-    source: Path, parts: Sequence[Path], output_root: Path, *, start_sector: int | None
+    source: Path, parts: Sequence[Path], output_root: Path, *, offset: Sequence[str]
 ) -> list[dict[str, object]]:
     image_arguments = [str(path) for path in parts]
     return [
@@ -325,18 +328,18 @@ def _raw_split_validation_commands(
         ),
         validation_command(
             "trusted-filesystem-stats",
-            ["fsstat", *sector_offset_arguments(start_sector), *image_arguments],
+            ["fsstat", *offset, *image_arguments],
             purpose="Preserve filesystem metadata transcript for the selected partition or whole-image fallback.",
             expected_output=str(output_root / "fsstat-selected-filesystem.txt"),
             trusted_tool=True,
-            status="pending-partition-selection" if start_sector is None else "pending-run",
+            status="pending-partition-selection" if not offset else "pending-run",
         ),
         validation_command(
             "read-only-recovery",
             [
                 "tsk_recover",
                 *TSK_RECOVER_SCOPE_FLAGS,
-                *sector_offset_arguments(start_sector),
+                *offset,
                 *image_arguments,
                 str(output_root / "filesystem"),
             ],

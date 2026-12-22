@@ -167,6 +167,18 @@ pub struct Collision {
     pub mft_sequence: Option<u16>,
 }
 
+/// A file whose last bytes were never written (`uninitialized_tails`): the copy holds zeros there.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UninitializedTail {
+    pub source_name: String,
+    /// Volume path of the record (`None` for deleted records, which have no directory).
+    pub source_path: Option<String>,
+    pub mft_segment: Option<u64>,
+    pub mft_sequence: Option<u16>,
+    pub size: i128,
+    pub valid_data_length: i128,
+}
+
 /// `_OutputEntry`: one recovered file or directory.
 struct Entry {
     parent: Option<usize>,
@@ -192,6 +204,7 @@ pub struct OutputNames {
     /// Directories handed out, in walk order (the root first).
     pub dirs: Vec<PathBuf>,
     pub report: Vec<Collision>,
+    pub uninitialized: Vec<UninitializedTail>,
 }
 
 impl OutputNames {
@@ -217,6 +230,7 @@ impl OutputNames {
             live: HashMap::new(),
             dirs: Vec::new(),
             report: Vec::new(),
+            uninitialized: Vec::new(),
         };
         if reserve_deleted_dir {
             names
@@ -338,6 +352,22 @@ impl OutputNames {
     pub fn unresolved(&mut self, id: usize, unresolved: &mut i128) {
         *unresolved += 1;
         self.record(id, "file", "unresolved", None);
+    }
+
+    /// `_OutputNames.uninitialized_tail`: file entry `id` was written with zeros behind `valid`.
+    pub fn uninitialized_tail(&mut self, id: usize, size: i128, valid: i128) {
+        if self.uninitialized.len() >= REPORT_LIMIT {
+            return;
+        }
+        let entry = &self.entries[id];
+        self.uninitialized.push(UninitializedTail {
+            source_name: entry.source_name.clone(),
+            source_path: entry.source_path.clone(),
+            mft_segment: entry.segment,
+            mft_sequence: entry.sequence,
+            size,
+            valid_data_length: valid,
+        });
     }
 
     /// `_OutputNames.directory`: entry `id`'s output directory, created with its parents (not when

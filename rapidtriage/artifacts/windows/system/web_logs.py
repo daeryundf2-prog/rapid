@@ -7,86 +7,127 @@ import hashlib
 import json
 import re
 import shlex
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from pathlib import Path
 from urllib.parse import unquote_plus
 
 from ....core.audit import compute_sha256
 from ....core.models import ArtifactRecord
-from ..._walk import sorted_evidence_files
 from ..common import isoformat_from_timestamp
 from .constants import PROVIDER_NAME
-from .values import preview_text, source_details
+from .values import decode_text_auto, source_details
 
 WEB_SOURCE_SUFFIXES = {".asp", ".aspx", ".ashx", ".asmx", ".php", ".jsp", ".jspx", ".cshtml"}
 
 
-def parse_web_server_log_lines(lines: list[str], *, max_rows: int = 200) -> dict[str, object]:
+WEB_LOG_FORMATS = ("iis-w3c", "apache-nginx-combined", "json-lines", "key-value")
+SUSPICIOUS_LINE_TOKENS = ("cmd=", "powershell", "../", "eval", "base64", "upload")
+
+
+class _LogTally:
+    """Counts over all rows of one log format, with samples of the first ones."""
+
+    def __init__(self) -> None:
+        self.row_count = 0
+        self.status_counts: dict[str, int] = {}
+        self.method_counts: dict[str, int] = {}
+        self.uri_samples: list[str] = []
+        self.timeline_samples: list[dict[str, object]] = []
+        self.suspicious_request_count = 0
+        self.suspicious_requests: list[dict[str, object]] = []
+        self.row_samples: list[dict[str, str]] = []
+
+    def add(self, row: dict[str, str], uri: str) -> None:
+        self.row_count += 1
+        status = row.get("sc-status") or row.get("status") or ""
+        method = row.get("cs-method") or row.get("method") or ""
+        if status:
+            self.status_counts[status] = self.status_counts.get(status, 0) + 1
+        if method:
+            self.method_counts[method] = self.method_counts.get(method, 0) + 1
+        if uri and len(self.uri_samples) < 25:
+            self.uri_samples.append(uri)
+        if len(self.row_samples) < 25:
+            self.row_samples.append(row)
+        if len(self.timeline_samples) < 50:
+            time_profile = normalize_web_log_time(row)
+            if time_profile["iso8601"] or time_profile.get("local_time"):
+                self.timeline_samples.append(web_log_timeline_sample(row, uri, time_profile))
+        if web_request_risk_flags(row, uri):
+            self.suspicious_request_count += 1
+            if len(self.suspicious_requests) < 25:
+                self.suspicious_requests.append(
+                    web_request_suspicion_profile(row, uri, time_profile=normalize_web_log_time(row))
+                )
+
+
+def iter_web_log_lines(path: Path) -> Iterator[str]:
+    """Non-empty lines of a whole log file."""
+    with path.open("rb") as handle:
+        head = handle.read(4096)
+        if head.startswith((b"\xff\xfe", b"\xfe\xff")) or head.count(b"\x00") * 3 >= len(head) > 0:
+            yield from (line for line in decode_text_auto(head + handle.read()).splitlines() if line.strip())
+            return
+        handle.seek(3 if head.startswith(b"\xef\xbb\xbf") else 0)
+        for raw in handle:
+            if raw.strip():
+                yield raw.decode("utf-8", errors="replace").rstrip("\r\n")
+
+
+def parse_web_server_log_lines(
+    lines: Iterable[str], *, on_request: Callable[[Mapping[str, str], str, str], None] | None = None
+) -> dict[str, object]:
+    """Profile of all ``lines``; ``on_request`` gets every parsed row with its URI and log format."""
     fields: list[str] = []
-    rows: list[dict[str, str]] = []
-    apache_rows: list[dict[str, str]] = []
-    json_rows: list[dict[str, str]] = []
-    key_value_rows: list[dict[str, str]] = []
+    tallies = {log_format: _LogTally() for log_format in WEB_LOG_FORMATS}
+    unparsed_count = 0
     for line in lines:
         if line.startswith("#Fields:"):
             fields = line.split(":", 1)[1].strip().split()
             continue
         if line.startswith("#") or not line.strip():
             continue
-        if fields:
-            values = line.split()
-            rows.append({field: values[index] if index < len(values) else "" for index, field in enumerate(fields)})
-        else:
-            json_row = parse_json_web_log_line(line)
-            if json_row:
-                json_rows.append(json_row)
-            else:
-                apache = parse_apache_combined_line(line)
-                if apache:
-                    apache_rows.append(apache)
-                else:
-                    key_value_row = parse_key_value_web_log_line(line)
-                    if key_value_row:
-                        key_value_rows.append(key_value_row)
-        if len(rows) + len(apache_rows) + len(json_rows) + len(key_value_rows) >= max_rows:
-            break
-    normalized = rows or apache_rows or json_rows or key_value_rows
-    status_counts: dict[str, int] = {}
-    methods: dict[str, int] = {}
-    uri_samples: list[str] = []
-    suspicious_requests: list[dict[str, object]] = []
-    timeline_samples: list[dict[str, object]] = []
-    for row in normalized:
-        status = row.get("sc-status") or row.get("status") or ""
-        method = row.get("cs-method") or row.get("method") or ""
+        row, log_format = parse_web_log_line(line, fields)
+        if row is None:
+            unparsed_count += 1
+            continue
         uri = normalized_request_uri(row)
-        time_profile = normalize_web_log_time(row)
-        if status:
-            status_counts[status] = status_counts.get(status, 0) + 1
-        if method:
-            methods[method] = methods.get(method, 0) + 1
-        if uri and len(uri_samples) < 25:
-            uri_samples.append(uri)
-        if (time_profile["iso8601"] or time_profile.get("local_time")) and len(timeline_samples) < 50:
-            timeline_samples.append(web_log_timeline_sample(row, uri, time_profile))
-        suspicious_profile = web_request_suspicion_profile(row, uri, time_profile=time_profile)
-        if suspicious_profile["risk_flags"] and len(suspicious_requests) < 25:
-            suspicious_requests.append(suspicious_profile)
+        tallies[log_format].add(row, uri)
+        if on_request is not None:
+            on_request(row, uri, log_format)
+    log_format = next((name for name in WEB_LOG_FORMATS if tallies[name].row_count), "")
+    tally = tallies[log_format] if log_format else _LogTally()
     return {
         "profile_version": "web-server-log-parse-profile-v1",
-        "format": "iis-w3c" if rows else ("apache-nginx-combined" if apache_rows else ("json-lines" if json_rows else ("key-value" if key_value_rows else "unknown"))),
+        "format": log_format or "unknown",
         "fields": fields,
-        "parsed_row_count": len(normalized),
-        "status_counts": status_counts,
-        "method_counts": methods,
-        "uri_samples": uri_samples,
-        "timeline_sample_count": len(timeline_samples),
-        "timeline_samples": timeline_samples,
-        "suspicious_request_count": len(suspicious_requests),
-        "suspicious_requests": suspicious_requests,
-        "row_samples": normalized[:25],
-        "field_parse_status": "parsed" if normalized else "sample-only",
+        "parsed_row_count": tally.row_count,
+        "unparsed_line_count": unparsed_count,
+        "status_counts": tally.status_counts,
+        "method_counts": tally.method_counts,
+        "uri_samples": tally.uri_samples,
+        "timeline_sample_count": len(tally.timeline_samples),
+        "timeline_samples": tally.timeline_samples,
+        "suspicious_request_count": tally.suspicious_request_count,
+        "suspicious_requests": tally.suspicious_requests,
+        "row_samples": tally.row_samples,
+        "field_parse_status": "parsed" if tally.row_count else "sample-only",
     }
+
+
+def parse_web_log_line(line: str, fields: Sequence[str]) -> tuple[dict[str, str] | None, str]:
+    if fields:
+        values = line.split()
+        return {field: values[index] if index < len(values) else "" for index, field in enumerate(fields)}, "iis-w3c"
+    for log_format, parse in (
+        ("json-lines", parse_json_web_log_line),
+        ("apache-nginx-combined", parse_apache_combined_line),
+        ("key-value", parse_key_value_web_log_line),
+    ):
+        row = parse(line)
+        if row:
+            return row, log_format
+    return None, ""
 
 
 APACHE_COMBINED_RE = re.compile(
@@ -275,21 +316,20 @@ def web_log_timeline_sample(row: Mapping[str, str], uri: str, time_profile: Mapp
     }
 
 
+def web_request_risk_flags(row: Mapping[str, str], uri: str) -> list[str]:
+    query = row.get("cs-uri-query") or ""
+    haystack = " ".join(
+        [uri, query, *(row.get(name) or "" for name in ("user_agent", "referer", "cs(User-Agent)", "cs(Referer)"))]
+    )
+    if "%" in haystack or "+" in haystack:
+        haystack = " ".join((haystack, decode_url_for_triage(uri), decode_url_for_triage(query)))
+    haystack = haystack.lower()
+    return [token for token in WEB_REQUEST_SUSPICIOUS_TOKENS if token in haystack]
+
+
 def web_request_suspicion_profile(row: Mapping[str, str], uri: str, *, time_profile: Mapping[str, object]) -> dict[str, object]:
     decoded_uri = decode_url_for_triage(uri)
-    decoded_query = decode_url_for_triage(row.get("cs-uri-query", ""))
-    haystack = " ".join(
-        str(value)
-        for value in [
-            uri,
-            decoded_uri,
-            row.get("cs-uri-query", ""),
-            decoded_query,
-            row.get("user_agent", ""),
-            row.get("referer", ""),
-        ]
-    ).lower()
-    flags = [token for token in WEB_REQUEST_SUSPICIOUS_TOKENS if token in haystack]
+    flags = web_request_risk_flags(row, uri)
     query_keys = extract_query_keys(uri)
     method = row.get("cs-method") or row.get("method") or ""
     status = row.get("sc-status") or row.get("status") or ""
@@ -345,16 +385,16 @@ def extract_query_keys(uri: str, *, limit: int = 25) -> list[str]:
     return keys
 
 
-def correlate_web_requests_to_files(root: Path, parsed_log: Mapping[str, object]) -> dict[str, object]:
-    uri_samples = parsed_log.get("uri_samples") if isinstance(parsed_log.get("uri_samples"), list) else []
-    basename_sources = web_request_basename_sources(uri_samples)
+def correlate_web_requests_to_files(
+    files_by_name: Mapping[str, Sequence[Path]], uris: Sequence[object]
+) -> dict[str, object]:
+    """Evidence files whose name a request names; every match is counted, the first 50 are hashed and listed."""
     matches: list[dict[str, object]] = []
-    if basename_sources:
-        for candidate in sorted_evidence_files(root):
+    matched_count = 0
+    for name, basename_source in web_request_basename_sources(uris).items():
+        for candidate in files_by_name.get(name, ()):
+            matched_count += 1
             if len(matches) >= 50:
-                break
-            basename_source = basename_sources.get(candidate.name.lower())
-            if basename_source is None:
                 continue
             matches.append(
                 {
@@ -370,7 +410,7 @@ def correlate_web_requests_to_files(root: Path, parsed_log: Mapping[str, object]
             )
     return {
         "profile_version": "web-request-file-correlation-v1",
-        "matched_source_count": len(matches),
+        "matched_source_count": matched_count,
         "matches": matches,
         "correlation_status": "matched" if matches else "no-source-match",
     }
@@ -403,16 +443,43 @@ def web_log_source_ip(row: Mapping[str, str]) -> str:
     return row.get("c-ip") or row.get("remote") or row.get("remote_addr") or row.get("client_ip") or row.get("source_ip") or ""
 
 
-def build_web_server_log_record(path: Path, root: Path) -> ArtifactRecord:
-    text = preview_text(path, limit=20_000)
-    lines = [line for line in text.splitlines() if line.strip()]
-    parsed_log = parse_web_server_log_lines(lines)
-    request_file_correlation = correlate_web_requests_to_files(root, parsed_log)
-    suspicious_lines = [
-        line
-        for line in lines[:1000]
-        if any(token in line.lower() for token in ("cmd=", "powershell", "../", "eval", "base64", "upload"))
-    ][:25]
+def script_uri_name(uri: str) -> str:
+    """Lower-case name of the server-side script a request asks for, or ``""``."""
+    name = decode_url_for_triage(uri).split("?", 1)[0].rsplit("/", 1)[-1].lower()
+    return name if name[name.rfind(".") :] in WEB_SOURCE_SUFFIXES else ""
+
+
+def build_web_server_log_record(
+    path: Path,
+    source_hash: str,
+    files_by_name: Mapping[str, Sequence[Path]],
+    on_request: Callable[[Mapping[str, str], str, str], None],
+) -> ArtifactRecord:
+    line_count = suspicious_line_count = 0
+    suspicious_lines: list[str] = []
+    script_uris: dict[str, str] = {}
+
+    def counted_lines() -> Iterator[str]:
+        nonlocal line_count, suspicious_line_count
+        for line in iter_web_log_lines(path):
+            line_count += 1
+            lowered = line.lower()
+            if any(token in lowered for token in SUSPICIOUS_LINE_TOKENS):
+                suspicious_line_count += 1
+                if len(suspicious_lines) < 25:
+                    suspicious_lines.append(line)
+            yield line
+
+    def observe(row: Mapping[str, str], uri: str, log_format: str) -> None:
+        name = script_uri_name(uri)
+        if name:
+            script_uris.setdefault(name, uri)
+            on_request(row, uri, log_format)
+
+    parsed_log = parse_web_server_log_lines(counted_lines(), on_request=observe)
+    request_file_correlation = correlate_web_requests_to_files(
+        files_by_name, [*script_uris.values(), *parsed_log["uri_samples"]]
+    )
     stat_result = path.stat()
     return ArtifactRecord(
         provider=PROVIDER_NAME,
@@ -421,13 +488,13 @@ def build_web_server_log_record(path: Path, root: Path) -> ArtifactRecord:
         supported=True,
         details={
             **source_details(path, "web-server-log"),
-            "source_hashes": {"sha256": compute_sha256(path)},
-            "line_count_sampled": len(lines),
+            "source_hashes": {"sha256": source_hash},
+            "line_count_sampled": line_count,
             "parsed_log": parsed_log,
             "parsed_row_count": parsed_log.get("parsed_row_count", 0),
             "request_file_correlation": request_file_correlation,
             "correlated_source_count": request_file_correlation.get("matched_source_count", 0),
-            "suspicious_line_count": len(suspicious_lines),
+            "suspicious_line_count": suspicious_line_count,
             "suspicious_line_samples": suspicious_lines,
             "modified_at": isoformat_from_timestamp(stat_result.st_mtime),
             "timestamp": isoformat_from_timestamp(stat_result.st_mtime),
@@ -436,8 +503,8 @@ def build_web_server_log_record(path: Path, root: Path) -> ArtifactRecord:
             "parser_confidence": "medium",
             "validation_required": True,
             "validation_guidance": (
-                "Server log is sampled for webshell and intrusion pivots. Full IIS/Apache/Nginx field parsing, "
-                "timezone handling, and request-to-file correlation are required before report-grade conclusions."
+                "All rows of the server log are counted; requests, lines and times are samples of the first ones. "
+                "Timezone handling and request-to-file correlation are required before report-grade conclusions."
             ),
             "commercial_grade_ready": False,
             "commercial_grade_blockers": [

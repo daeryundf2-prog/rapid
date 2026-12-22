@@ -4,6 +4,12 @@ Each format has a *validator* (header probe -> rejection reason or ``None``)
 and, where the format states its own length, a *walker* (the bounded carve
 window -> ``(length, status, boundary method)`` or a rejection reason):
 
+* jpeg -- marker segments by their length fields up to SOS, then a scan up to the
+  EOI marker, so the EOI of a thumbnail inside an APPn segment is not the end;
+* gif -- blocks of the data stream (colour tables, extensions, images as
+  sub-blocks) up to the trailer byte;
+* pdf -- the last ``%%EOF`` whose ``startxref`` names a cross-reference section of
+  the candidate, so a linearized or incrementally updated file is kept whole;
 * wav -- RIFF/WAVE + a plausible ``fmt `` chunk; RIFF size field;
 * mp3 -- ID3v2 header (syncsafe size) or an MPEG-1/2/2.5 Layer III frame
   header; the walker follows consecutive frames (same version / layer /
@@ -76,6 +82,104 @@ def _length_boundary(declared: int, window: bytes, method: str) -> Boundary:
     if declared <= len(window):
         return declared, STATUS_LENGTH_FIELD, method
     return len(window), STATUS_LENGTH_FIELD_TRUNCATED, method
+
+
+# WHY: ITU-T T.81 B.1.1: in entropy-coded bytes 0xFF is followed by 0x00, a restart marker or a fill 0xFF.
+_JPEG_MARKER = re.compile(rb"\xff[^\x00\xff\xd0-\xd7]", re.DOTALL)
+JPEG_EOI = b"\xff\xd9"
+
+
+def walk_jpeg(window: bytes) -> Boundary:
+    """End of the EOI marker of the outer image (ITU-T T.81 B.1.1.4: APPn segments are skipped by length)."""
+    position = 2
+    while True:
+        while window[position : position + 2] == b"\xff\xff":
+            position += 1
+        if position + 2 > len(window) or window[position] != 0xFF:
+            break
+        marker = window[position + 1]
+        if marker == 0xD9:
+            return position + 2, STATUS_FOOTER_VALIDATED, "marker-walk"
+        if marker == 0x01 or 0xD0 <= marker <= 0xD7:
+            position += 2
+            continue
+        length = int.from_bytes(window[position + 2 : position + 4], "big")
+        if length < 2 or position + 2 + length > len(window):
+            break
+        position += 2 + length
+        if marker == 0xDA:
+            following = _JPEG_MARKER.search(window, position)
+            if following is None:
+                return len(window), STATUS_BOUNDED_NO_FOOTER, "marker-walk"
+            position = following.start()
+    # WHY: the segment chain is damaged, so the next EOI bytes are only a guess.
+    end = window.find(JPEG_EOI, position)
+    return (end + 2 if end >= 0 else len(window)), STATUS_BOUNDED_NO_FOOTER, "signature-footer"
+
+
+def _gif_sub_blocks(window: bytes, position: int) -> int | None:
+    """Offset after the block terminator, ``None`` past the window."""
+    while position < len(window):
+        size = window[position]
+        position += 1 + size
+        if size == 0:
+            return position
+    return None
+
+
+def walk_gif(window: bytes) -> Boundary | str:
+    """End of the trailer (GIF89a specification, 27): the byte 0x3B also occurs inside colour tables and images."""
+    if len(window) < 13:
+        return "truncated-gif-header"
+    position = 13 + (3 << ((window[10] & 0x07) + 1) if window[10] & 0x80 else 0)
+    images = 0
+    verified = 0
+    while position < len(window):
+        kind = window[position]
+        if kind == 0x3B:
+            if not images:
+                return "gif-no-image"
+            return position + 1, STATUS_FOOTER_VALIDATED, "block-walk"
+        if kind == 0x21:
+            following = _gif_sub_blocks(window, position + 2)
+        elif kind == 0x2C:
+            if position + 10 > len(window):
+                break
+            packed = window[position + 9]
+            local_table = 3 << ((packed & 0x07) + 1) if packed & 0x80 else 0
+            following = _gif_sub_blocks(window, position + 11 + local_table)
+            images += 1
+        elif images:
+            return verified, STATUS_BOUNDED_NO_FOOTER, "block-walk"
+        else:
+            return f"gif-invalid-block:0x{kind:02x}"
+        if following is None:
+            break
+        position = verified = following
+    return len(window), STATUS_BOUNDED_NO_FOOTER, "block-walk"
+
+
+_PDF_EOF = b"%%EOF"
+_PDF_TAIL = re.compile(rb"startxref[\x00\t\n\x0c\r ]+(\d{1,20})[\x00\t\n\x0c\r ]+%%EOF")
+_PDF_XREF = re.compile(rb"[\x00\t\n\x0c\r ]*(?:xref|\d+[\x00\t\n\x0c\r ]+\d+[\x00\t\n\x0c\r ]+obj)")
+
+
+def walk_pdf(window: bytes) -> Boundary:
+    """End of the last file section (ISO 32000-1 7.5.5, 7.5.6, annex F).
+
+    Every incremental update appends its own cross-reference section and ``%%EOF``; the first
+    ``%%EOF`` of a linearized file ends its first page and has ``startxref 0``. The section of a
+    later ``%%EOF`` must lie after the previous one, so a following PDF is not taken in.
+    """
+    end = 0
+    for tail in _PDF_TAIL.finditer(window):
+        section = int(tail.group(1))
+        if end <= section < tail.start() and section and _PDF_XREF.match(window, section):
+            end = tail.end()
+    if end:
+        return end, STATUS_FOOTER_VALIDATED, "startxref"
+    first = window.find(_PDF_EOF)
+    return (first + len(_PDF_EOF) if first >= 0 else len(window)), STATUS_BOUNDED_NO_FOOTER, "signature-footer"
 
 
 # --- wav ------------------------------------------------------------------------------
@@ -240,7 +344,10 @@ def walk_mp3_sync(window: bytes) -> Boundary | str:
 # --- m4a / mp4 ------------------------------------------------------------------------
 
 M4A_BRANDS = frozenset({b"M4A ", b"M4B ", b"M4P "})
-NON_AV_BRANDS = frozenset({b"heic", b"heix", b"hevc", b"heim", b"heis", b"mif1", b"msf1", b"avif", b"avis", b"jp2 ", b"jpx ", b"crx "})
+NON_AV_BRANDS = frozenset(
+    {b"heic", b"heix", b"hevc", b"hevx", b"heim", b"heis", b"hevm", b"hevs", b"mif1", b"mif2", b"msf1", b"avci", b"avcs", b"avif", b"avis",
+     b"jp2 ", b"jpx ", b"crx "}
+)
 _BRAND = re.compile(rb"^[0-9A-Za-z ._-]{4}$")
 MP4_TOP_LEVEL = frozenset(
     {b"ftyp", b"moov", b"mdat", b"free", b"skip", b"wide", b"uuid", b"meta", b"pdin", b"moof", b"mfra",
@@ -329,6 +436,7 @@ OOXML_MAIN_TYPES: tuple[tuple[str, tuple[str, ...]], ...] = (
 )
 OOXML_APP_PREFIX = {"docx": "word/", "xlsx": "xl/", "pptx": "ppt/"}
 HWPX_MIMETYPE = b"application/hwp+zip"
+ZIP64_MARKER = 0xFFFFFFFF
 ZIP_MEMBER_LIMIT = 256
 ZIP_INFLATE_LIMIT = 256 * KIB
 # Header probe of the container signatures (carving.ZIP_CONTAINER_PROBE_BYTES).
@@ -349,6 +457,22 @@ def _inflate(data: bytes, method: int, size: int) -> bytes | None:
         return None
 
 
+def _local_sizes(probe: bytes, position: int) -> tuple[int, int, int, int]:
+    """``(compressed size, size, name length, extra length)`` of the local header at ``position``."""
+    compressed, uncompressed, name_length, extra_length = struct.unpack_from("<IIHH", probe, position + 18)
+    if ZIP64_MARKER in (compressed, uncompressed):
+        # WHY: ZIP format (APPNOTE 4.5.3): the sizes are then 64-bit numbers in the extra field 0x0001.
+        extra = probe[position + 30 + name_length : position + 30 + name_length + extra_length]
+        at = 0
+        while at + 4 <= len(extra):
+            identifier, length = struct.unpack_from("<HH", extra, at)
+            if identifier == 1 and length >= 16 and at + 20 <= len(extra):
+                uncompressed, compressed = struct.unpack_from("<QQ", extra, at + 4)
+                break
+            at += 4 + length
+    return compressed, uncompressed, name_length, extra_length
+
+
 def _zip_walk(probe: bytes, limit: int = ZIP_MEMBER_LIMIT) -> tuple[list[str], dict[str, bytes | None], bool, int, int]:
     """``(names, contents, complete, end of the last whole member, central directory offset or -1)``."""
     names: list[str] = []
@@ -362,7 +486,7 @@ def _zip_walk(probe: bytes, limit: int = ZIP_MEMBER_LIMIT) -> tuple[list[str], d
         if signature != b"PK\x03\x04":
             break
         flags, method = struct.unpack_from("<HH", probe, position + 6)
-        compressed, uncompressed, name_length, extra_length = struct.unpack_from("<IIHH", probe, position + 18)
+        compressed, uncompressed, name_length, extra_length = _local_sizes(probe, position)
         name_start = position + 30
         data_start = name_start + name_length + extra_length
         if data_start > len(probe):
@@ -429,7 +553,7 @@ def _member_runs_past(probe: bytes, position: int) -> bool:
     if probe[position : position + 4] != b"PK\x03\x04" or position + 30 > len(probe):
         return False
     flags, method = struct.unpack_from("<HH", probe, position + 6)
-    compressed, _uncompressed, name_length, extra_length = struct.unpack_from("<IIHH", probe, position + 18)
+    compressed, _uncompressed, name_length, extra_length = _local_sizes(probe, position)
     name = probe[position + 30 : position + 30 + name_length]
     if method not in ZIP_METHODS or not 0 < name_length <= 512 or len(name) < name_length:
         return False
@@ -485,7 +609,14 @@ def _zip_eocd(window: bytes) -> tuple[int, int, int] | None:
     position = window.find(b"PK\x05\x06", 30)
     while 0 <= position and position + 22 <= len(window):
         cd_size, cd_offset, comment_length = struct.unpack_from("<IIH", window, position + 12)
-        if cd_offset + cd_size == position and window[cd_offset : cd_offset + 4] == b"PK\x01\x02":
+        cd_end = position
+        if position >= 76 and window[position - 20 : position - 16] == b"PK\x06\x07":
+            # WHY: ZIP format (APPNOTE 4.3.14, 4.3.15): the ZIP64 end record and its locator lie between the directory and the EOCD.
+            record = struct.unpack_from("<Q", window, position - 12)[0]
+            if window[record : record + 4] == b"PK\x06\x06" and record + 56 <= position:
+                cd_end = record
+                cd_size, cd_offset = struct.unpack_from("<QQ", window, record + 40)
+        if cd_offset + cd_size == cd_end and window[cd_offset : cd_offset + 4] == b"PK\x01\x02":
             return position, cd_offset, comment_length
         position = window.find(b"PK\x05\x06", position + 4)
     return None
@@ -509,7 +640,7 @@ def _local_content(window: bytes, offset: int) -> bytes | None:
     if window[offset : offset + 4] != b"PK\x03\x04" or offset + 30 > len(window):
         return None
     _flags, method = struct.unpack_from("<HH", window, offset + 6)
-    compressed, uncompressed, name_length, extra_length = struct.unpack_from("<IIHH", window, offset + 18)
+    compressed, uncompressed, name_length, extra_length = _local_sizes(window, offset)
     start = offset + 30 + name_length + extra_length
     return _inflate(window[start : start + (compressed or ZIP_INFLATE_LIMIT)], method, uncompressed)
 
@@ -546,16 +677,14 @@ def walk_zip(window: bytes) -> Boundary | str:
 
 
 def _starts_archive(window: bytes, cd_offset: int, end: int) -> bool:
-    """The candidate is an archive start: the first central directory entry is the local header at
-    offset 0 of the candidate (same name), not a member in the middle of a larger archive."""
-    entries = _central_directory(window, cd_offset, min(end, cd_offset + 64 * KIB))
+    """The candidate is an archive start: a central directory entry names the local header at offset 0 of the
+    candidate, not a member in the middle of a larger archive."""
+    entries = _central_directory(window, cd_offset, end)
     if not entries:
         return True
-    name, local = entries[0]
-    if local != 0:
-        return False
     first_names, _contents, _complete, _end, _cd = _zip_walk(window[: 64 * KIB], 1)
-    return not first_names or first_names[0] == name
+    # WHY: ZIP format (APPNOTE 4.3.12, 4.4.16): the entries have no fixed order, only each local header offset counts.
+    return any(local == 0 and (not first_names or first_names[0] == name) for name, local in entries)
 
 
 def walk_zip_container(kind: str):

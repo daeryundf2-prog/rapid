@@ -11,6 +11,7 @@ from pathlib import Path
 from .stage_files import (
     ADS_MAP_NAME,
     ADS_SOURCE_ID,
+    CONTENT_STATUSES,
     E01_EXTRACT_DIR_NAME,
     E01_LEGACY_EXTRACT_DIR_NAMES,
     E01_STAGE_STATUS_NAME,
@@ -18,6 +19,7 @@ from .stage_files import (
     GAP_RECOVERY_SUMMARY_NAME,
     LONG_PATH_MAP_NAME,
     LONG_PATH_SOURCE_ID,
+    SIZE_MISMATCH_STATUS,
     ZERO_BYTE_LISTING_NAME,
     ZERO_BYTE_SOURCE_ID,
     _load_json,
@@ -67,6 +69,8 @@ class SidecarFile:
     timestamps: Mapping[str, object]
     name_lossy: bool
     stream_name: str | None = None
+    listing_size: int | None = None
+    size_matches: bool = True
 
 
 def iter_extraction_sidecar_files(root: Path) -> Iterator[SidecarFile]:
@@ -77,7 +81,7 @@ def iter_extraction_sidecar_files(root: Path) -> Iterator[SidecarFile]:
     long_map = _load_json(stage / LONG_PATH_MAP_NAME)
     if long_map:
         for row in long_map.get("files") or ():
-            if not isinstance(row, Mapping) or row.get("status") not in {"recovered", "size-mismatch"}:
+            if not isinstance(row, Mapping) or row.get("status") not in CONTENT_STATUSES:
                 continue
             times = row.get("timestamps") if isinstance(row.get("timestamps"), Mapping) else {}
             yield SidecarFile(
@@ -90,6 +94,8 @@ def iter_extraction_sidecar_files(root: Path) -> Iterator[SidecarFile]:
                 sha256=str(row.get("sha256") or "") or None,
                 timestamps=dict(times),
                 name_lossy=bool(row.get("name_lossy")),
+                listing_size=_optional_int(row.get("listing_size")),
+                size_matches=row.get("status") != SIZE_MISMATCH_STATUS,
             )
     zero = _load_json(stage / ZERO_BYTE_LISTING_NAME)
     if zero:
@@ -111,7 +117,7 @@ def iter_extraction_sidecar_files(root: Path) -> Iterator[SidecarFile]:
     ads = _load_json(stage / ADS_MAP_NAME)
     if ads:
         for row in ads.get("streams") or ():
-            if not isinstance(row, Mapping) or row.get("status") != "recovered":
+            if not isinstance(row, Mapping) or row.get("status") not in CONTENT_STATUSES:
                 continue
             times = row.get("timestamps") if isinstance(row.get("timestamps"), Mapping) else {}
             stream = str(row.get("stream_name") or "")
@@ -126,6 +132,8 @@ def iter_extraction_sidecar_files(root: Path) -> Iterator[SidecarFile]:
                 timestamps=dict(times),
                 name_lossy=bool(row.get("name_lossy")),
                 stream_name=stream,
+                listing_size=_optional_int(row.get("listing_size")),
+                size_matches=row.get("status") != SIZE_MISMATCH_STATUS,
             )
 
 
@@ -159,7 +167,7 @@ def iter_recovered_ads_rows(root: Path) -> Iterator[Mapping[str, object]]:
     if not ads:
         return
     for row in ads.get("streams") or ():
-        if isinstance(row, Mapping) and row.get("status") == "recovered" and row.get("recovered_path"):
+        if isinstance(row, Mapping) and row.get("status") in CONTENT_STATUSES and row.get("recovered_path"):
             yield row
 
 

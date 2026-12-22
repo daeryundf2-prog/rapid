@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 from .. import collection_index, hash_cache
+from ..content_signatures import WINDOWS_MEMORY_FILE_NAMES
 from ..models import FileCandidate
 from .categories import (
     _KNOWN_CATEGORY_EXTENSIONS,
@@ -63,7 +64,7 @@ def signature_scan_from_head(name: str, extension: str, header: bytes, *, read_e
     ``read_error`` names the error class when the header could not be read at all.
     """
     rules = _shared_signature_rules_full()
-    expected = sorted(rules["expected"].get(extension, set()))
+    expected = [] if name.lower() in WINDOWS_MEMORY_FILE_NAMES else sorted(rules["expected"].get(extension, set()))
     signature: dict[str, object] = {
         "status": "not-applicable",
         "detected": None,

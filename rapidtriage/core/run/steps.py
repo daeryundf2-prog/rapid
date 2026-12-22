@@ -13,6 +13,7 @@ from ..rules import RuleSet, skipped_rules_message
 __all__ = [
     "annotate_step",
     "apply_cap_disclosures",
+    "apply_other_build_warnings",
     "apply_row_truncation_warnings",
     "apply_silent_failure_verdicts",
     "apply_skipped_rules_warning",
@@ -299,6 +300,17 @@ def apply_skipped_rules_warning(rows: list[dict[str, object]], rule_set: RuleSet
     for row in rows:
         if message and row.get("name") == "indicators":
             _add_step_warning(row, message, cap="rules-skipped")
+
+
+def apply_other_build_warnings(rows: list[dict[str, object]], other_builds: Mapping[str, object]) -> None:
+    """A step whose reused output another build wrote says so: its rows follow that build's rules."""
+    for row in rows:
+        if row.get("name") in other_builds:
+            row["warning_messages"] = [
+                *row.get("warning_messages", []),
+                "다른 빌드가 만든 산출물을 재사용했습니다. 지금 빌드의 규칙으로 다시 만들려면 --resume 없이 실행하세요.",
+            ]
+            row["warning_level"] = highest_warning_level([str(row.get("warning_level") or "none"), "warning"])
 
 
 def _add_step_warning(row: dict[str, object], message: str, *, cap: str) -> None:

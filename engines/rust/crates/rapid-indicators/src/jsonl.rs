@@ -30,7 +30,7 @@ mod walk;
 
 use policy::Policy;
 
-pub const MAGIC: &[u8; 7] = b"RINDJ2\n";
+pub const MAGIC: &[u8; 7] = b"RINDJ3\n";
 const FRAME_BYTES: usize = 1 << 20;
 const FRAME_LINES: u64 = 4096;
 
@@ -198,6 +198,7 @@ mod tests {
         strings(&mut config, &["sha256"]);
         strings(&mut config, &["_sha256"]);
         strings(&mut config, &["path", "kind"]);
+        strings(&mut config, &["values"]);
         Policy::read(config.as_slice()).unwrap()
     }
 
@@ -335,6 +336,28 @@ mod tests {
     }
 
     #[test]
+    fn direct_members_of_an_evidence_named_map_are_scanned_whatever_their_name() {
+        let records = scan_text(concat!(
+            "{\"values\":{\"output\":\"10.0.0.1\",\"a_manifest\":{\"output\":\"10.0.0.2\",\"u\":\"10.0.0.3\"}},",
+            "\"l\":{\"values\":[{\"output\":\"10.0.0.4\"}]}}"
+        ).as_bytes());
+        let pointers: Vec<_> = records
+            .iter()
+            .filter_map(|record| match record {
+                Record::Hit(_, pointer, ..) => Some(pointer.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            pointers,
+            [
+                "/artifacts/0/values/output",
+                "/artifacts/0/values/a_manifest/u"
+            ]
+        );
+    }
+
+    #[test]
     fn provenance_leaf_suffix_also_matches_before_a_final_newline() {
         let records =
             scan_text(b"{\"x_sha256\\n\":\"10.0.0.10\",\"y_sha256\\n\\n\":\"10.0.0.11\"}");
@@ -422,14 +445,14 @@ mod tests {
         let mut config = policy_bytes();
         config.push(0);
         assert!(Policy::read(config.as_slice()).is_err());
-        assert!(Policy::read(&b"RINDJ2\n"[..]).is_err());
+        assert!(Policy::read(&b"RINDJ3\n"[..]).is_err());
         assert!(Policy::read(&b"BADHDR!"[..]).is_err());
     }
 
     fn policy_bytes() -> Vec<u8> {
         let mut config = MAGIC.to_vec();
         put_u32(&mut config, 64);
-        for _ in 0..8 {
+        for _ in 0..9 {
             strings(&mut config, &[]);
         }
         assert!(Policy::read(config.as_slice()).is_ok());

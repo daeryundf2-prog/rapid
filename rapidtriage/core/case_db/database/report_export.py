@@ -88,6 +88,10 @@ def load_report_sources(
         """,
         (case_id, 1 if include_all else 0, item_limit),
     ).fetchall()
+    selected_count = connection.execute(
+        "SELECT COUNT(*) FROM review_mark WHERE case_id = ? AND (? OR include_in_report = 1)",
+        (case_id, 1 if include_all else 0),
+    ).fetchone()[0]
     items = [
         build_review_export_item(connection, case_id, review_mark_to_dict(row))
         for row in review_rows
@@ -97,6 +101,7 @@ def load_report_sources(
     return {
         "case": case,
         "items": items,
+        "omitted_item_count": int(selected_count) - len(items),
         "custody_workflow": build_custody_workflow(connection, case_id),
         "acquisition_hash_workflow": build_acquisition_hash_workflow(connection, case_id),
         "audit_integrity": build_audit_integrity_chain(connection, case_id),
@@ -136,6 +141,7 @@ def build_report_export(
         status_counts=counts["review_status_counts"],
         verification_counts=counts["verification_status_counts"],
         synthetic_media_summary=synthetic_media_summary,
+        omitted_item_count=int(sources["omitted_item_count"]),
     )
     reproducibility = build_report_reproducibility_manifest(items, citation_index)
     forensic_integrity_matrix = build_forensic_integrity_matrix(
@@ -280,6 +286,9 @@ def _export_summary(
     synthetic_media_summary = sources["synthetic_media_summary"]
     return {
         "exported_item_count": len(sources["items"]),
+        # WHY: marked evidence beyond max_items is not in this export; the counts say so.
+        "selected_item_count": len(sources["items"]) + int(sources["omitted_item_count"]),
+        "omitted_item_count": sources["omitted_item_count"],
         "review_status_counts": counts["review_status_counts"],
         "verification_status_counts": counts["verification_status_counts"],
         "review_workflow_gap_ids": ["#51"],

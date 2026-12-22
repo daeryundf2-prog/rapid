@@ -307,6 +307,9 @@ def build_audit_integrity_chain(
             "error": str(row["error"] or ""),
             "previous_event_hash": previous_hash,
         }
+        if not _is_json_object(row["params_json"]):
+            # WHY: damaged parameters read as {}, so the stored text itself goes into the event and its digest.
+            event["params_unreadable"] = str(row["params_json"])
         event_hash = stable_payload_sha256(event)
         event["event_hash"] = event_hash
         previous_hash = event_hash
@@ -368,6 +371,13 @@ def build_audit_integrity_chain(
             "This hash chain is generated at export time from Case DB audit rows; external notarization/signing is still required for full immutability.",
         ],
     }
+
+
+def _is_json_object(text: object) -> bool:
+    try:
+        return isinstance(json.loads(str(text or "{}")), dict)
+    except ValueError:
+        return False
 
 
 def audit_integrity_functional_profile(

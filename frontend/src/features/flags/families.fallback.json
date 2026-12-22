@@ -1,5 +1,5 @@
 {
- "version": "b0f6c6c96982f8fd",
+ "version": "6ef75e721a2a8489",
  "families": [
   {
    "id": "sam-account",
@@ -77,10 +77,10 @@
      "format": "number"
     },
     {
-     "key": "acb_flags_labels_ko",
+     "key": "acb_flag_labels_ko",
      "label": "계정 플래그(UAC)",
      "aliases": [
-      "acb_flags_names",
+      "acb_flag_names",
       "acb_flags_hex",
       "acb_flags",
       "uac_flags"
@@ -230,12 +230,17 @@
     {
      "key": "member_names",
      "semantic": "account",
-     "label": "구성원",
+     "label": "구성원 이름(이 하이브의 계정)"
+    },
+    {
+     "key": "member_sids",
+     "semantic": "account",
+     "label": "구성원 SID",
      "aliases": [
-      "member_sids",
       "member_rids",
       "members"
-     ]
+     ],
+     "format": "mono"
     },
     {
      "key": "member_count",
@@ -357,6 +362,10 @@
     {
      "key": "principals",
      "label": "주체"
+    },
+    {
+     "key": "enabled",
+     "label": "사용"
     },
     {
      "key": "hidden",
@@ -4199,12 +4208,6 @@
      "format": "mono"
     },
     {
-     "key": "x_originating_ip",
-     "semantic": "device",
-     "label": "발신 IP (X-Originating-IP)",
-     "format": "mono"
-    },
-    {
      "key": "thread_parent_id",
      "label": "상위 메시지 (In-Reply-To)",
      "aliases": [
@@ -5317,20 +5320,24 @@
      "key": "rule_title",
      "label": "탐지 규칙",
      "aliases": [
-      "rule_name",
+      "rule.title",
       "matchedRules"
      ]
     },
     {
      "key": "rule_id",
      "label": "규칙 ID",
+     "aliases": [
+      "rule.id"
+     ],
      "format": "mono"
     },
     {
      "key": "severity",
      "label": "탐지 심각도",
      "aliases": [
-      "rule_level"
+      "rule_level",
+      "rule.level"
      ],
      "format": "detectionSeverity"
     },
@@ -5338,11 +5345,11 @@
      "key": "mitre_tags",
      "label": "공격 기법 (MITRE ATT&CK)",
      "aliases": [
-      "mitre_attack"
+      "rule.mitre_tags"
      ]
     },
     {
-     "key": "rule_description",
+     "key": "rule.description",
      "label": "규칙 설명"
     },
     {
@@ -7962,22 +7969,22 @@
      "label": "호스트 이름"
     },
     {
-     "key": "droid_volume_id",
+     "key": "tracker_data.droid_volume_identifier",
      "label": "Droid 볼륨 ID",
      "format": "mono"
     },
     {
-     "key": "droid_file_id",
+     "key": "tracker_data.droid_file_identifier",
      "label": "Droid 파일 ID",
      "format": "mono"
     },
     {
-     "key": "birth_droid_volume_id",
+     "key": "tracker_data.birth_droid_volume_identifier",
      "label": "최초 Droid 볼륨 ID",
      "format": "mono"
     },
     {
-     "key": "birth_droid_file_id",
+     "key": "tracker_data.birth_droid_file_identifier",
      "label": "최초 Droid 파일 ID",
      "format": "mono"
     },
@@ -9624,15 +9631,6 @@
     {
      "key": "reaction",
      "label": "반응"
-    },
-    {
-     "key": "server_timestamp",
-     "label": "서버 시각",
-     "aliases": [
-      "receipt_server_timestamp"
-     ],
-     "format": "time",
-     "ts_kind": "server"
     },
     {
      "key": "app_version",
@@ -12620,7 +12618,6 @@
      "label": "문자열",
      "aliases": [
       "candidate_value",
-      "decoded_string",
       "string_value",
       "value",
       "path"
@@ -12840,7 +12837,6 @@
      "label": "규칙",
      "aliases": [
       "rule_name",
-      "matched_rule",
       "rule_id"
      ]
     },

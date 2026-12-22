@@ -7,11 +7,16 @@ from collections.abc import Mapping
 from pathlib import Path
 
 from ..audit import compute_sha256
+from ..e01_native.media import is_ewf_file
+from ..ewf_chunks import acquisition_error_facts
 from .contract import (
     DIRECT_IMAGE_HASH_LIMIT_BYTES,
     E01_SUFFIXES,
     stable_manifest_sha256,
 )
+
+# WHY: an EWF file format 1 section list runs forward from the start: about 1 TB of evidence in one segment file.
+_PROFILE_SECTIONS = 6000
 
 
 def is_e01_path(path: Path) -> bool:
@@ -19,36 +24,43 @@ def is_e01_path(path: Path) -> bool:
 
 
 def ewf_segment_number(path: Path) -> int | None:
+    """1-based number in the EWF naming scheme, by extension alone: .E01 to .E99, then .EAA to .EZZ, .FAA to
+    .ZZZ; .Ex01 to .Ex99, then .ExAA to .EzZZ. A number over 99 also fits other extensions (.EXE, .TXT)."""
     suffix = path.suffix
-    match = re.fullmatch(r"\.E(?P<number>\d{2})", suffix, flags=re.IGNORECASE)
-    if match:
-        return int(match.group("number"))
-    match = re.fullmatch(r"\.Ex(?P<number>\d{2})", suffix, flags=re.IGNORECASE)
-    if match:
-        return int(match.group("number"))
+    if match := re.fullmatch(r"\.Ex?(\d{2})", suffix, flags=re.IGNORECASE | re.ASCII):
+        return int(match.group(1))
+    for pattern, first in ((r"\.([E-Z])([A-Z])([A-Z])", "E"), (r"\.E([X-Z])([A-Z])([A-Z])", "X")):
+        if match := re.fullmatch(pattern, suffix.upper(), flags=re.ASCII):
+            lead, high, low = (ord(letter) for letter in match.groups())
+            return 100 + (lead - ord(first)) * 676 + (high - ord("A")) * 26 + low - ord("A")
     return None
 
 
 def discover_e01_segments(source_path: Path) -> list[Path]:
-    number = ewf_segment_number(source_path)
-    if number is None:
+    if ewf_segment_number(source_path) is None:
         return [source_path]
-    family_match = re.fullmatch(r"\.(?P<family>E|Ex)\d{2}", source_path.suffix, flags=re.IGNORECASE)
-    if not family_match:
-        return [source_path]
-    family = family_match.group("family").lower()
-    candidates: list[Path] = []
+    # WHY: EWF: .E01 and .Ex01 sets can share a folder; the length of the extension tells the two schemes apart.
+    suffix_length = len(source_path.suffix)
+    candidates: dict[Path, int] = {}
     for candidate in source_path.parent.iterdir():
-        if candidate.stem != source_path.stem:
+        if candidate.stem != source_path.stem or len(candidate.suffix) != suffix_length:
             continue
-        candidate_number = ewf_segment_number(candidate)
-        if candidate_number is None:
+        number = ewf_segment_number(candidate)
+        if number is None or (number > 99 and not is_ewf_file(candidate)):
             continue
-        candidate_family = "ex" if candidate.suffix.lower().startswith(".ex") else "e"
-        if candidate_family != family:
-            continue
-        candidates.append(candidate.resolve())
-    return sorted(candidates or [source_path], key=lambda path: ewf_segment_number(path) or 0)
+        candidates[candidate.resolve()] = number
+    return sorted(candidates or [source_path], key=lambda path: candidates.get(path, 0))
+
+
+def _expects_next_segment(path: Path) -> bool:
+    """Whether an EWF version 1 segment ends with the section descriptor (76 bytes) of a ``next`` section."""
+    try:
+        with path.open("rb") as handle:
+            end = handle.seek(0, 2)
+            handle.seek(max(end - 76, 0))
+            return handle.read(5) == b"next\0"
+    except OSError:
+        return False
 
 
 def build_e01_segment_set_profile(source_path: Path) -> dict[str, object]:
@@ -62,6 +74,9 @@ def build_e01_segment_set_profile(source_path: Path) -> dict[str, object]:
             warnings.append(f"EWF split sequence appears to have missing segment numbers: {missing}")
         if min(numbers) != 1:
             warnings.append(f"EWF split sequence starts at {min(numbers)}; select the first segment or confirm earlier segments are absent.")
+    if _expects_next_segment(segments[-1]):
+        warnings.append(f"EWF split sequence has a missing segment after {segments[-1].name}: its last section is 'next', not 'done'.")
+    acquisition_errors = acquisition_error_facts(segments, max_sections=_PROFILE_SECTIONS)
     if source_path.resolve() != segments[0].resolve():
         warnings.append(f"Selected segment is not the first discovered EWF segment: first={segments[0].name}")
     return {
@@ -82,6 +97,7 @@ def build_e01_segment_set_profile(source_path: Path) -> dict[str, object]:
             }
             for path in segments
         ],
+        **acquisition_errors,
         "warnings": warnings,
         "validation_status": "review-required" if warnings else "sequence-contiguous",
         "commercial_note": "This is filename/segment-order provenance, not native EWF segment-table decoding.",

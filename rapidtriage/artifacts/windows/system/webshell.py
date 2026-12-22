@@ -7,68 +7,114 @@ import hashlib
 import json
 import re
 import xml.etree.ElementTree as ET
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
+from functools import partial
 from pathlib import Path
 
 from ....core.audit import compute_sha256
 from ....core.models import ArtifactRecord
 from ....core.safe_xml import UnsafeXmlError, safe_xml_parse
-from ..._shared import mapping_field, stable_json_sha256_lossy
+from ..._shared import (
+    hashed_source_or_refusal,
+    mapping_field,
+    stable_json_sha256_lossy,
+    unreadable_source_record,
+)
 from ..._walk import iter_evidence_paths, sorted_evidence_files
 from ..common import isoformat_from_timestamp
 from .constants import PARSER_VERSION, PROVIDER_NAME
-from .values import preview_text, source_details
+from .values import decode_text_auto, source_details
 from .web_logs import (
     WEB_SOURCE_SUFFIXES,
     build_web_server_log_record,
     decode_url_for_triage,
+    extract_query_keys,
     is_web_server_log_path,
     normalize_web_log_time,
-    normalized_request_uri,
-    parse_web_server_log_lines,
+    script_uri_name,
     web_log_source_ip,
-    web_request_suspicion_profile,
+    web_request_risk_flags,
 )
+
+LINE_RE = re.compile(r"[^\r\n]*(?:\r\n|\r|\n)|[^\r\n]+")
+WEB_ROOT_FOLDERS = frozenset({"wwwroot", "htdocs", "public_html", "webapps"})
+WEB_SOURCE_READ_LIMIT = 16 * 1024 * 1024
+REQUEST_VALUE = r"\s*\(?\s*request\b"
+# WHY: a web page names ``System.Web`` or binds ``Eval("Title")`` without running anything, so the evidence
+# for an execution primitive is the call, not the word.
+EXECUTION_PRIMITIVES = {
+    name: re.compile(pattern, re.IGNORECASE)
+    for name, pattern in (
+        ("eval", rf"\beval(?:\s*\((?!\s*([\"'])[\w.\[\] ]+\1\s*[,)])|{REQUEST_VALUE})"),
+        ("execute", rf"(?<![\w.>])execute{REQUEST_VALUE}|\bexecuteglobal\b"),
+        ("assert", r"(?<![\w.>])assert\s*\("),
+        ("system", r"(?<![\w.>])system\s*\("),
+        ("passthru", r"\bpassthru\s*\("),
+        ("shell_exec", r"\bshell_exec\s*\("),
+        ("exec", r"(?<![\w.>])(?:pcntl_)?exec\s*\("),
+        ("cmd.exe", r"cmd\.exe"),
+        ("powershell", r"powershell"),
+        ("wscript.shell", r"wscript\.shell"),
+        ("processstartinfo", r"\bprocessstartinfo\b"),
+        ("process.start", r"\bprocess\s*\.\s*start\s*\(|\.startinfo\b"),
+        ("runtime.getruntime", r"\bruntime\s*\.\s*getruntime\b"),
+    )
+}
 
 
 def collect_webshell_and_server_log_artifacts(root: Path) -> Iterable[ArtifactRecord]:
-    for path in sorted_evidence_files(root):
-        if path.suffix.lower() in WEB_SOURCE_SUFFIXES:
-            yield build_webshell_candidate(path, root)
-        elif is_web_server_log_path(path):
-            yield build_web_server_log_record(path, root)
+    files = sorted_evidence_files(root)
+    sources = [path for path in files if path.suffix.lower() in WEB_SOURCE_SUFFIXES]
+    logs = [path for path in files if is_web_server_log_path(path)]
+    files_by_name: dict[str, list[Path]] = {}
+    if logs:
+        for path in files:
+            files_by_name.setdefault(path.name.lower(), []).append(path)
+    index = WebRequestIndex(path.name.lower() for path in sources)
+    for path in logs:
+        try:
+            log_sha256 = compute_sha256(path)
+            yield build_web_server_log_record(path, log_sha256, files_by_name, partial(index.add, path, log_sha256))
+        except OSError as exc:
+            yield unreadable_source_record(PROVIDER_NAME, path, exc)
+        else:
+            index.log_count += 1
+    iis_profiles = iis_application_host_profiles(root) if sources else []
+    for path in sources:
+        source = hashed_source_or_refusal(PROVIDER_NAME, path, algorithms=("sha256",), retain=WEB_SOURCE_READ_LIMIT)
+        if isinstance(source, ArtifactRecord):
+            yield source
+            continue
+        with source:
+            yield build_webshell_candidate(path, source.read(), source.hashes["sha256"], iis_profiles, index)
 
 
-def build_webshell_candidate(path: Path, root: Path) -> ArtifactRecord:
-    text = preview_text(path, limit=20_000)
+def build_webshell_candidate(
+    path: Path,
+    content: bytes,
+    source_hash: str,
+    iis_profiles: Sequence[Mapping[str, object]],
+    index: WebRequestIndex,
+) -> ArtifactRecord:
+    text = decode_text_auto(content)
     lowered = text.lower()
     semantic_profile = webshell_semantic_profile(path, text)
-    suspicious_terms = [
-        term
-        for term in (
-            "eval(",
-            "base64_decode",
-            "cmd.exe",
-            "powershell",
-            "wscript.shell",
-            "request[",
-            "request.form",
-            "request.querystring",
-            "system(",
-            "passthru(",
-            "shell_exec",
-            "processstartinfo",
-        )
-        if term in lowered
-    ]
-    suspicious_terms = sorted(set(suspicious_terms + list(semantic_profile.get("execution_primitives", []))))
+    primitives = list(semantic_profile.get("execution_primitives", []))
+    suspicious_terms = sorted(
+        {
+            *primitives,
+            *(f"{name}(" for name in ("eval", "system", "passthru") if name in primitives),
+            *(term for term in ("base64_decode", "request[", "request.form", "request.querystring") if term in lowered),
+        }
+    )
     evidence_spans = webshell_evidence_spans(text, suspicious_terms)
     rule_sidecars = find_webshell_rule_sidecars(path)
-    iis_site_correlation = correlate_webshell_to_iis_config(root, path)
-    web_log_correlation = correlate_webshell_to_web_logs(root, path)
+    iis_site_correlation = correlate_webshell_to_iis_config(iis_profiles, path)
+    web_log_correlation = correlate_webshell_to_web_logs(
+        index, path, expected_uri_paths(path, iis_site_correlation["matches"])
+    )
     stat_result = path.stat()
     timeline_correlation = webshell_timeline_correlation(stat_result, web_log_correlation)
-    source_hash = compute_sha256(path)
     risk_score = webshell_risk_score(suspicious_terms, semantic_profile, rule_sidecars=rule_sidecars)
     citation_package = webshell_report_citation_package(
         path=path,
@@ -105,6 +151,7 @@ def build_webshell_candidate(path: Path, root: Path) -> ArtifactRecord:
             "webshell_report_citation_package_hash": citation_package["manifest_sha256"],
             "risk_score": risk_score,
             "preview": text[:1000],
+            "scan_truncated": stat_result.st_size > WEB_SOURCE_READ_LIMIT,
             "modified_at": isoformat_from_timestamp(stat_result.st_mtime),
             "timestamp": isoformat_from_timestamp(stat_result.st_mtime),
             "coverage_status": "source-rule-triage",
@@ -378,8 +425,9 @@ def normalize_webshell_rule_matches(payload: Mapping[str, object], *, limit: int
     return matches
 
 
-def correlate_webshell_to_iis_config(root: Path, path: Path) -> dict[str, object]:
-    config_profiles = iis_application_host_profiles(root)
+def correlate_webshell_to_iis_config(
+    config_profiles: Sequence[Mapping[str, object]], path: Path
+) -> dict[str, object]:
     matches: list[dict[str, object]] = []
     resolved_path = path.resolve()
     for profile in config_profiles:
@@ -396,7 +444,7 @@ def correlate_webshell_to_iis_config(root: Path, path: Path) -> dict[str, object
                     relative_path = resolved_path.relative_to(Path(physical_root).resolve())
                 except (OSError, ValueError):
                     continue
-                app_pool = str(application.get("application_pool") or site.get("application_pool") or "")
+                app_pool = str(application.get("application_pool") or "")
                 matches.append(
                     {
                         "config_path": profile.get("config_path", ""),
@@ -415,6 +463,8 @@ def correlate_webshell_to_iis_config(root: Path, path: Path) -> dict[str, object
                         "validation_required": True,
                     }
                 )
+    # WHY: IIS serves a file of a nested application from the deepest folder, and the first match is the evidence cited.
+    matches.sort(key=lambda match: len(str(match["relative_webshell_path"])))
     return {
         "profile_version": "iis-webshell-site-correlation-v1",
         "status": "matched" if matches else ("no-match" if config_profiles else "applicationhost-config-not-found"),
@@ -429,49 +479,48 @@ def correlate_webshell_to_iis_config(root: Path, path: Path) -> dict[str, object
     }
 
 
-def correlate_webshell_to_web_logs(root: Path, path: Path, *, max_logs: int = 80) -> dict[str, object]:
-    target_basename = path.name.lower()
-    matches: list[dict[str, object]] = []
-    source_ips: set[str] = set()
-    normalized_times: list[str] = []
-    suspicious_count = 0
-    scanned_logs = 0
-    for log_path in sorted_evidence_files(root):
-        if scanned_logs >= max_logs:
-            break
-        if not is_web_server_log_path(log_path):
-            continue
-        scanned_logs += 1
-        log_sha256 = ""
-        text = preview_text(log_path, limit=20_000)
-        parsed_log = parse_web_server_log_lines([line for line in text.splitlines() if line.strip()])
-        rows = parsed_log.get("row_samples") if isinstance(parsed_log.get("row_samples"), list) else []
-        for row in rows:
-            if not isinstance(row, Mapping):
-                continue
-            uri = normalized_request_uri(row)
-            decoded_uri = decode_url_for_triage(uri)
-            raw_basename = Path(uri.split("?", 1)[0]).name.lower()
-            decoded_basename = Path(decoded_uri.split("?", 1)[0]).name.lower()
-            if target_basename not in {raw_basename, decoded_basename}:
-                continue
-            time_profile = normalize_web_log_time(row)
-            suspicion = web_request_suspicion_profile(row, uri, time_profile=time_profile)
-            source_ip = web_log_source_ip(row)
-            if source_ip:
-                source_ips.add(source_ip)
-            normalized_time = time_profile.get("iso8601")
-            if isinstance(normalized_time, str) and normalized_time:
-                normalized_times.append(normalized_time)
-            risk_flags = suspicion.get("risk_flags") if isinstance(suspicion.get("risk_flags"), list) else []
-            if risk_flags:
-                suspicious_count += 1
-            log_sha256 = log_sha256 or compute_sha256(log_path)
-            matches.append(
+class _RequestGroup:
+    """All logged requests for one URI path."""
+
+    def __init__(self) -> None:
+        self.count = 0
+        self.suspicious_count = 0
+        self.times: list[str] = []
+        self.source_ips: set[str] = set()
+        self.matches: list[dict[str, object]] = []
+
+
+class WebRequestIndex:
+    """Requests of the server logs for the scripts of the evidence, by script name and URI path."""
+
+    def __init__(self, script_names: Iterable[str]) -> None:
+        self.script_names = frozenset(script_names)
+        self.log_count = 0
+        self.groups: dict[str, dict[str, _RequestGroup]] = {}
+
+    def add(self, log_path: Path, log_sha256: str, row: Mapping[str, str], uri: str, log_format: str) -> None:
+        name = script_uri_name(uri)
+        if name not in self.script_names:
+            return
+        decoded_uri = decode_url_for_triage(uri)
+        uri_path = decoded_uri.split("?", 1)[0].lower()
+        group = self.groups.setdefault(name, {}).setdefault(uri_path, _RequestGroup())
+        time_profile = normalize_web_log_time(row)
+        normalized_time = time_profile["iso8601"]
+        risk_flags = web_request_risk_flags(row, uri)
+        source_ip = web_log_source_ip(row)
+        group.count += 1
+        group.suspicious_count += bool(risk_flags)
+        if source_ip:
+            group.source_ips.add(source_ip)
+        if normalized_time:
+            group.times = [min([*group.times, str(normalized_time)]), max([*group.times, str(normalized_time)])]
+        if len(group.matches) < 25:
+            group.matches.append(
                 {
                     "log_path": str(log_path.resolve()),
                     "log_sha256": log_sha256,
-                    "log_format": parsed_log.get("format", "unknown"),
+                    "log_format": log_format,
                     "method": row.get("cs-method") or row.get("method") or "",
                     "status": row.get("sc-status") or row.get("status") or "",
                     "source_ip": source_ip,
@@ -481,27 +530,54 @@ def correlate_webshell_to_web_logs(root: Path, path: Path, *, max_logs: int = 80
                     "normalized_time": normalized_time,
                     "time_parse_status": time_profile.get("parse_status"),
                     "risk_flags": risk_flags,
-                    "query_keys": suspicion.get("query_keys", []),
-                    "match_basis": "web-log-request-basename",
+                    "query_keys": extract_query_keys(uri),
                     "validation_required": True,
                 }
             )
-    sorted_times = sorted(normalized_times)
+
+
+def expected_uri_paths(path: Path, iis_matches: object) -> set[str]:
+    """URI paths that reach ``path``: from the IIS applications it lies in and from a usual web root folder name."""
+    expected: set[str] = set()
+    for match in iis_matches if isinstance(iis_matches, list) else []:
+        parts = [str(match[key]) for key in ("application_path", "virtual_path", "relative_webshell_path")]
+        expected.add("/".join(["", *(part for part in "/".join(parts).replace("\\", "/").split("/") if part)]).lower())
+    folders = [part.lower() for part in path.parts]
+    for index, folder in enumerate(folders[:-1]):
+        if folder in WEB_ROOT_FOLDERS:
+            below = folders[index + 1 :]
+            expected.add("/".join(["", *(below[1:] if below[0] == "root" and folder == "webapps" else below)]))
+    return expected
+
+
+def correlate_webshell_to_web_logs(
+    index: WebRequestIndex, path: Path, expected_paths: Collection[str] = ()
+) -> dict[str, object]:
+    """Requests for ``path``; those for a script of the same name in another folder count apart when the URI is known."""
+    by_uri = index.groups.get(path.name.lower(), {})
+    exact = [group for uri_path, group in by_uri.items() if uri_path in expected_paths]
+    groups = exact or list(by_uri.values())
+    basis = "web-log-request-path" if exact else "web-log-request-basename"
+    times = sorted(time for group in groups for time in group.times)
+    source_ips = sorted(set().union(*(group.source_ips for group in groups)))
+    matches = sorted(
+        ({**match, "match_basis": basis} for group in groups for match in group.matches), key=lambda match: str(match["normalized_time"] or "~")
+    )
     return {
         "profile_version": "webshell-log-correlation-v1",
         "status": "matched" if matches else "no-log-match",
-        "scanned_log_count": scanned_logs,
-        "matched_request_count": len(matches),
-        "suspicious_request_count": suspicious_count,
-        "source_ips": sorted(source_ips)[:50],
-        "first_seen": sorted_times[0] if sorted_times else None,
-        "last_seen": sorted_times[-1] if sorted_times else None,
+        "scanned_log_count": index.log_count,
+        "matched_request_count": sum(group.count for group in groups),
+        "same_name_other_path_request_count": sum(group.count for group in by_uri.values())
+        - sum(group.count for group in groups),
+        "suspicious_request_count": sum(group.suspicious_count for group in groups),
+        "source_ip_count": len(source_ips),
+        "source_ips": source_ips[:50],
+        "first_seen": times[0] if times else None,
+        "last_seen": times[-1] if times else None,
         "matches": matches[:25],
         "validation_required": True,
-        "commercial_grade_blockers": [
-            "bounded-log-scan-not-full-server-log-corpus",
-            "timezone-and-log-retention-validation-required",
-        ],
+        "commercial_grade_blockers": ["timezone-and-log-retention-validation-required"],
     }
 
 
@@ -585,6 +661,7 @@ def parse_iis_application_host_config(root: Path, config_path: Path) -> dict[str
                 "user_name_present": bool(username),
                 "user_name_sha256": hashlib.sha256(username.encode("utf-8", errors="replace")).hexdigest() if username else "",
             }
+    default_pool = iis_default_pool(root_element.find(".//sites"))
     sites: list[dict[str, object]] = []
     for site in root_element.findall(".//sites/site"):
         site_profile: dict[str, object] = {
@@ -602,8 +679,8 @@ def parse_iis_application_host_config(root: Path, config_path: Path) -> dict[str
         }
         applications: list[dict[str, object]] = []
         for application in site.findall("./application"):
-            app_pool = application.attrib.get("applicationPool", "")
-            if app_pool and not site_profile["application_pool"]:
+            app_pool = application.attrib.get("applicationPool") or iis_default_pool(site) or default_pool
+            if application.attrib.get("path") == "/":
                 site_profile["application_pool"] = app_pool
             for virtual_directory in application.findall("./virtualDirectory"):
                 physical_path = virtual_directory.attrib.get("physicalPath", "")
@@ -613,7 +690,7 @@ def parse_iis_application_host_config(root: Path, config_path: Path) -> dict[str
                         "application_pool": app_pool,
                         "virtual_path": virtual_directory.attrib.get("path", ""),
                         "physical_path": physical_path,
-                        "resolved_physical_path": str(resolve_iis_physical_path(root, physical_path)),
+                        "resolved_physical_path": str(resolve_iis_physical_path(root, physical_path) or ""),
                     }
                 )
         site_profile["applications"] = applications
@@ -630,30 +707,42 @@ def parse_iis_application_host_config(root: Path, config_path: Path) -> dict[str
     return profile
 
 
-def resolve_iis_physical_path(root: Path, physical_path: str) -> Path:
+def iis_default_pool(parent: ET.Element | None) -> str:
+    """``applicationPool`` that the ``applicationDefaults`` of a site (or of all sites) gives to its applications."""
+    defaults = parent.find("./applicationDefaults") if parent is not None else None
+    return defaults.attrib.get("applicationPool", "") if defaults is not None else ""
+
+
+def resolve_iis_physical_path(root: Path, physical_path: str) -> Path | None:
+    """Folder below the evidence root, or ``None`` for a network share: its server is not evidence and is not asked."""
     value = physical_path.replace("/", "\\")
     lowered = value.lower()
+    if lowered.startswith("\\\\"):
+        return None
     if lowered.startswith("%systemdrive%\\"):
         return root / value.split("\\", 1)[1].replace("\\", "/")
+    if lowered.startswith(("%systemroot%\\", "%windir%\\")):
+        return root / "Windows" / value.split("\\", 1)[1].replace("\\", "/")
     drive_match = re.match(r"^[A-Za-z]:\\(?P<rest>.*)", value)
     if drive_match:
         return root / drive_match.group("rest").replace("\\", "/")
-    candidate = Path(physical_path)
-    if candidate.is_absolute():
-        return candidate
-    return root / physical_path.replace("\\", "/")
+    return root / value.lstrip("\\").replace("\\", "/")
 
 
 def webshell_evidence_spans(text: str, terms: Sequence[str], *, limit: int = 50) -> list[dict[str, object]]:
     spans: list[dict[str, object]] = []
-    lowered_terms = sorted({term.lower() for term in terms if term}, key=len, reverse=True)
+    patterns = [
+        (term, EXECUTION_PRIMITIVES.get(term.rstrip("(")) or re.compile(re.escape(term), re.IGNORECASE))
+        for term in sorted({term.lower() for term in terms if term}, key=len, reverse=True)
+    ]
     offset = 0
-    for line_number, line in enumerate(text.splitlines(), start=1):
-        lowered_line = line.lower()
-        for term in lowered_terms:
-            column = lowered_line.find(term)
-            if column < 0:
+    for line_number, raw_line in enumerate(LINE_RE.findall(text), start=1):
+        line = raw_line.rstrip("\r\n")
+        for term, pattern in patterns:
+            match = pattern.search(line)
+            if match is None:
                 continue
+            column = match.start()
             preview = line.strip()[:500]
             spans.append(
                 {
@@ -669,29 +758,13 @@ def webshell_evidence_spans(text: str, terms: Sequence[str], *, limit: int = 50)
             )
             if len(spans) >= limit:
                 return spans
-        offset += len(line) + 1
+        offset += len(raw_line)
     return spans
 
 
 def webshell_semantic_profile(path: Path, text: str) -> dict[str, object]:
     lowered = text.lower()
-    execution_primitives = sorted(
-        token
-        for token in (
-            "eval",
-            "assert",
-            "system",
-            "passthru",
-            "shell_exec",
-            "exec",
-            "cmd.exe",
-            "powershell",
-            "wscript.shell",
-            "processstartinfo",
-            "runtime.getruntime",
-        )
-        if token in lowered
-    )
+    execution_primitives = sorted(name for name, pattern in EXECUTION_PRIMITIVES.items() if pattern.search(text))
     request_parameters = extract_webshell_request_parameters(text)
     obfuscation_indicators = sorted(
         token
@@ -752,9 +825,9 @@ def webshell_language_family(path: Path) -> str:
 
 def extract_webshell_request_parameters(text: str, *, limit: int = 25) -> list[dict[str, object]]:
     patterns = [
-        ("asp-request-indexer", r"(?i)\bRequest\s*\[\s*['\"](?P<name>[A-Za-z0-9_.:-]{1,80})['\"]\s*\]"),
-        ("asp-request-querystring", r"(?i)\bRequest\.(?:QueryString|Form)\s*\(\s*['\"](?P<name>[A-Za-z0-9_.:-]{1,80})['\"]\s*\)"),
-        ("php-request-array", r"(?i)\$_(?:REQUEST|GET|POST)\s*\[\s*['\"](?P<name>[A-Za-z0-9_.:-]{1,80})['\"]\s*\]"),
+        ("asp-request-indexer", r"(?i)\bRequest\s*[(\[]\s*['\"](?P<name>[A-Za-z0-9_.:-]{1,80})['\"]\s*[)\]]"),
+        ("asp-request-querystring", r"(?i)\bRequest\.(?:QueryString|Form|Item|Params|Cookies|Headers)\s*[(\[]\s*['\"](?P<name>[A-Za-z0-9_.:-]{1,80})['\"]\s*[)\]]"),
+        ("php-request-array", r"(?i)\$_(?:REQUEST|GET|POST|COOKIE)\s*\[\s*['\"](?P<name>[A-Za-z0-9_.:-]{1,80})['\"]\s*\]"),
         ("jsp-get-parameter", r"(?i)\brequest\.getParameter\s*\(\s*['\"](?P<name>[A-Za-z0-9_.:-]{1,80})['\"]\s*\)"),
     ]
     seen: set[tuple[str, str]] = set()

@@ -4,6 +4,9 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from rapidtriage.artifacts.windows.filesystem.signature_mismatch import (
+    collect_signature_mismatch_artifacts,
+)
 from rapidtriage.core.files import run_files_scan
 
 
@@ -45,6 +48,28 @@ class FileSignatureMismatchTests(unittest.TestCase):
         signature = payload["candidates"][0]["file_signature"]
         self.assertEqual(signature["status"], "extension-signature-mismatch")
         self.assertEqual(signature["mismatch_direction"], "extension-expected-signature-missing")
+
+    def test_windows_memory_files_are_not_drivers(self) -> None:
+        """The paging, swap and hibernation files end in .sys but hold memory pages (Microsoft, "Page files")."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for name, content in (("pagefile.sys", bytes(4096)), ("SwapFile.sys", b"\x91\x3c" * 2048),
+                                  ("hiberfil.sys", b"HIBR" + bytes(4092)), ("evil.sys", b"\x91\x3c" * 2048)):
+                (root / name).write_bytes(content)
+            payload = run_files_scan(root)
+            rows = list(collect_signature_mismatch_artifacts(root))
+        self.assertEqual([row["name"] for row in payload["signature_mismatch_candidates"]], ["evil.sys"])
+        self.assertEqual([Path(row.path).name for row in rows], ["evil.sys"])
+        self.assertEqual(rows[0].details["signature_scan_summary"]["skipped_extension_without_rule"], 3)
+
+    def test_a_program_named_like_the_page_file_is_still_flagged(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "pagefile.sys").write_bytes(b"MZ\x90\x00" + bytes(200))
+            payload = run_files_scan(root)
+            rows = list(collect_signature_mismatch_artifacts(root))
+        self.assertEqual([row["detected"] for row in payload["signature_mismatch_candidates"]], ["windows-pe"])
+        self.assertEqual([row.details["mismatch_direction"] for row in rows], ["magic-not-expected-for-extension"])
 
 
 if __name__ == "__main__":

@@ -11,6 +11,7 @@ from typing import Any
 
 from ..docs import write_result
 from ..input_root import InputRoot, resolve_input_root
+from ..native_engines import running_build
 from ..recovery import count_candidate_kinds
 from .checkpoint import (
     CARVE_CHECKPOINT_NAME,
@@ -58,6 +59,8 @@ class _Progress:
     scanned_files: int = 0
     scanned_bytes: int = 0
     resumed: bool = False
+    # WHY: provenance of resumed entries: other builds that carved some of them (empty values: not recorded).
+    other_builds: list[dict[str, str]] = field(default_factory=list)
 
 
 def run_bounded_carving(
@@ -136,6 +139,7 @@ def run_bounded_carving(
             scanned_hashes=progress.scanned_hashes, completed_sources=progress.completed_sources,
             entries=progress.entries, skipped=list(progress.failed.values()), scanned_files=progress.scanned_files,
             scanned_bytes=progress.scanned_bytes, complete=complete, generation=generation,
+            producers=[*progress.other_builds, running_build()],
         )
 
     def save_file(key: str, rows: list, scanned: int, failure=None) -> None:
@@ -197,6 +201,7 @@ def run_bounded_carving(
             "checkpoint_path": str(checkpoint_path),
             "resumed_from_checkpoint": progress.resumed,
             "completed_source_count": len(progress.completed_sources),
+            **({"other_builds": progress.other_builds} if progress.other_builds else {}),
         },
         "entries": progress.entries,
         "skipped": report_skipped,
@@ -315,6 +320,10 @@ def _progress_from_checkpoint(state: Mapping[str, Any], source_root: Path, *, re
     progress.scanned_files = int(state["scanned_files"])
     progress.scanned_bytes = int(state["scanned_bytes"])
     progress.resumed = True
+    if progress.completed_sources:
+        current = running_build()
+        recorded = state.get("producers") or [dict.fromkeys(current, "")]
+        progress.other_builds = [producer for producer in recorded if producer != current]
     return progress
 
 

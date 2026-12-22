@@ -32,6 +32,7 @@ from .stage_files import (
     LONG_PATH_DIR_NAME,
     LONG_PATH_MAP_NAME,
     LONG_PATH_SOURCE_ID,
+    SIZE_MISMATCH_STATUS,
     TSK_RECOVER_STDERR_LOG_NAME,
     WINDOWS_MAX_DIR_PATH,
     WINDOWS_MAX_PATH,
@@ -249,8 +250,14 @@ class PrefixSet:
         return None
 
 
-def _icat_command(image: Path | str, offset_sector: int, address: str) -> list[str]:
-    return ["icat", "-o", str(offset_sector), str(image), address]
+def _offset_arguments(offset_sector: int, sector_size: int) -> list[str]:
+    from ..e01.workflow_records import sector_offset_arguments
+
+    return sector_offset_arguments(offset_sector, sector_size)
+
+
+def _icat_command(image: Path | str, offset_sector: int, sector_size: int, address: str) -> list[str]:
+    return ["icat", *_offset_arguments(offset_sector, sector_size), str(image), address]
 
 
 def _recover_all(
@@ -262,12 +269,30 @@ def _recover_all(
     return [recover(entry) for entry in entries]
 
 
+def _set_recovery_status(row: dict[str, object], result: subprocess.CompletedProcess, entry: FlsEntry) -> None:
+    if result.returncode != 0 or row.get("sha256") is None:
+        row["status"] = "icat-failed"
+        row["error"] = str(result.stderr or row.get("error") or "")[:500]
+    elif entry.size is not None and row["size"] != entry.size:
+        row["status"] = SIZE_MISMATCH_STATUS
+    else:
+        row["status"] = "recovered"
+
+
+def _count_size_mismatches(rows: Sequence[Mapping[str, object]], warnings: list[str], what: str) -> int:
+    count = sum(1 for row in rows if row["status"] == SIZE_MISMATCH_STATUS)
+    if count:
+        warnings.append(f"{count} {what} were read with another size than the file system lists; their content is incomplete or changed")
+    return count
+
+
 def recover_long_path_files(
     targets: Sequence[FlsEntry],
     *,
     stage: Path,
     image: Path | str,
     offset_sector: int,
+    sector_size: int = 512,
     stream_runner: StreamRunner,
     max_files: int = LONG_PATH_FALLBACK_MAX_FILES,
     max_bytes: int = LONG_PATH_FALLBACK_MAX_BYTES,
@@ -291,7 +316,7 @@ def recover_long_path_files(
 
     def recover(entry: FlsEntry) -> dict[str, object]:
         dest = long_dir / f"{entry.inode}.bin"
-        result = stream_runner(_icat_command(image, offset_sector, str(entry.inode)), dest)
+        result = stream_runner(_icat_command(image, offset_sector, sector_size, str(entry.inode)), dest)
         row: dict[str, object] = {
             "inode": entry.inode,
             "address": entry.address,
@@ -310,17 +335,12 @@ def recover_long_path_files(
             row["size"] = None
             row["sha256"] = None
             row["error"] = str(exc)
-        if result.returncode != 0:
-            row["status"] = "icat-failed"
-            row["error"] = str(result.stderr or "")[:500]
-        elif row.get("size") != entry.size:
-            row["status"] = "size-mismatch"
-        else:
-            row["status"] = "recovered"
+        _set_recovery_status(row, result, entry)
         return row
 
     rows = _recover_all(recover, selected, workers)
-    recovered = [row for row in rows if row["status"] in {"recovered", "size-mismatch"}]
+    recovered = [row for row in rows if row["status"] == "recovered"]
+    mismatched = _count_size_mismatches(rows, warnings, "files beyond Windows MAX_PATH")
     payload = {
         "profile_version": GAP_RECOVERY_PROFILE_VERSION,
         "source_id": LONG_PATH_SOURCE_ID,
@@ -328,7 +348,8 @@ def recover_long_path_files(
         "attempted_count": len(rows),
         "recovered_count": len(recovered),
         "recovered_bytes": sum(int(row.get("size") or 0) for row in recovered),
-        "failed_count": len(rows) - len(recovered),
+        "size_mismatch_count": mismatched,
+        "failed_count": len(rows) - len(recovered) - mismatched,
         "caps": {"max_files": max_files, "max_bytes": max_bytes},
         "warnings": warnings,
         "files": rows,
@@ -389,6 +410,7 @@ def recover_ads_streams(
     stage: Path,
     image: Path | str,
     offset_sector: int,
+    sector_size: int = 512,
     stream_runner: StreamRunner,
     max_stream_bytes: int = ADS_STREAM_MAX_BYTES,
     max_streams: int = ADS_MAX_STREAMS,
@@ -422,7 +444,7 @@ def recover_ads_streams(
             row["status"] = "skipped-no-attribute-id"
             return row
         dest = ads_dir / f"{entry.inode}-{entry.attr_type}-{entry.attr_id}.bin"
-        result = stream_runner(_icat_command(image, offset_sector, entry.address), dest)
+        result = stream_runner(_icat_command(image, offset_sector, sector_size, entry.address), dest)
         row["recovered_path"] = str(dest)
         try:
             size, sha256 = _hash_file(dest)
@@ -430,17 +452,17 @@ def recover_ads_streams(
             row["sha256"] = sha256
         except OSError as exc:
             row["error"] = str(exc)
-        row["status"] = "recovered" if result.returncode == 0 and "sha256" in row else "icat-failed"
-        if result.returncode != 0:
-            row["error"] = str(result.stderr or "")[:500]
+        _set_recovery_status(row, result, entry)
         return row
 
     rows = _recover_all(recover, selected, workers)
+    mismatched = _count_size_mismatches(rows, warnings, "alternate data streams")
     payload = {
         "profile_version": GAP_RECOVERY_PROFILE_VERSION,
         "source_id": ADS_SOURCE_ID,
         "stream_count": len(streams),
         "recovered_count": sum(1 for row in rows if row["status"] == "recovered"),
+        "size_mismatch_count": mismatched,
         "zone_identifier_count": sum(1 for entry in streams if entry.stream_name.casefold() == "zone.identifier"),
         "skipped_size_cap_count": sum(1 for row in rows if row["status"] == "skipped-size-cap"),
         "caps": {"max_stream_bytes": max_stream_bytes, "max_streams": max_streams},
@@ -547,6 +569,7 @@ def run_extraction_gap_recovery(
     extract_dir: Path,
     image: Path | str,
     offset_sector: int,
+    sector_size: int = 512,
     stream_runner: StreamRunner,
     tsk_stderr: str | None = None,
     reuse_listing: bool = False,
@@ -567,7 +590,7 @@ def run_extraction_gap_recovery(
 
     listing_path = stage / FLS_LISTING_NAME
     if not (reuse_listing and listing_path.is_file()):
-        fls_command = ["fls", "-r", "-p", "-l", "-z", "UTC", "-o", str(offset_sector), str(image)]
+        fls_command = ["fls", "-r", "-p", "-l", "-z", "UTC", *_offset_arguments(offset_sector, sector_size), str(image)]
         fls_result = stream_runner(fls_command, listing_path)
         commands.append({"purpose": "fls-coverage-listing", "command": list(fls_result.args), "returncode": fls_result.returncode,
                          "stderr_preview": str(fls_result.stderr or "")[:2000]})
@@ -607,6 +630,7 @@ def run_extraction_gap_recovery(
         stage=stage,
         image=image,
         offset_sector=offset_sector,
+        sector_size=sector_size,
         stream_runner=stream_runner,
         max_files=long_path_max_files,
         max_bytes=long_path_max_bytes,
@@ -619,6 +643,7 @@ def run_extraction_gap_recovery(
         stage=stage,
         image=image,
         offset_sector=offset_sector,
+        sector_size=sector_size,
         stream_runner=stream_runner,
         max_stream_bytes=ads_max_stream_bytes,
         workers=workers,
@@ -628,7 +653,7 @@ def run_extraction_gap_recovery(
     commands.append(
         {
             "purpose": "icat-gap-recovery",
-            "command": ["icat", "-o", str(offset_sector), str(image), "<inode|inode-type-id>"],
+            "command": _icat_command(image, offset_sector, sector_size, "<inode|inode-type-id>"),
             "returncode": 0 if icat_failures == 0 else 1,
             "invocation_count": int(long_payload["attempted_count"]) + sum(
                 1 for row in ads_payload["streams"] if row.get("recovered_path")
@@ -643,9 +668,9 @@ def run_extraction_gap_recovery(
             "inode_map_match_counts": match_counts,
             "failure_count": len(failures),
             "failure_reason_counts": _count_by(failures, "reason"),
-            "long_path": {key: long_payload[key] for key in ("target_count", "attempted_count", "recovered_count", "recovered_bytes", "failed_count")},
+            "long_path": {key: long_payload[key] for key in ("target_count", "attempted_count", "recovered_count", "recovered_bytes", "size_mismatch_count", "failed_count")},
             "zero_byte": {"count": zero_payload["count"], "skipped_present_on_disk": zero_payload["skipped_present_on_disk"]},
-            "ads": {key: ads_payload[key] for key in ("stream_count", "recovered_count", "zone_identifier_count", "skipped_size_cap_count")},
+            "ads": {key: ads_payload[key] for key in ("stream_count", "recovered_count", "size_mismatch_count", "zone_identifier_count", "skipped_size_cap_count")},
             "outputs": {
                 "extraction_failures": str(stage / EXTRACTION_FAILURES_NAME),
                 "inode_map": str(stage / EXTRACTION_INODE_MAP_NAME),

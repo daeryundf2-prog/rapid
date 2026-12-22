@@ -92,12 +92,6 @@ families:
     ts_kind: edited
   - key: reaction
     label: 반응
-  - key: server_timestamp
-    label: 서버 시각
-    aliases:
-    - receipt_server_timestamp
-    format: time
-    ts_kind: server
   - key: app_version
     label: 앱 버전
   - key: source_path
