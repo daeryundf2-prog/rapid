@@ -48,7 +48,7 @@ CRON_PATHS = (
 # WHY: format of a syslog line: BSD time (RFC 3164: no year, no zone) or RFC 3339 time, host, program, message.
 SYSLOG_LINE = re.compile(
     r"^(?P<stamp>[A-Z][a-z]{2} [ \d]\d \d\d:\d\d:\d\d|\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\S*)"
-    r"\s+\S+\s+(?P<program>[^\s:\[]+)(?:\[(?P<pid>\d+)\])?: ?(?P<message>.*)$"
+    r"\s+\S+\s+(?P<program>[^\s:\[]+)(?:\[(?P<pid>\d+)\])?:\s*(?P<message>.*)$"
 )
 REPEATED_MESSAGE = re.compile(r"message repeated (?P<count>\d+) times: \[ ?(?P<message>.*)\]$")
 MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
