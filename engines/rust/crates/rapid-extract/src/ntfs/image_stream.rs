@@ -1,8 +1,10 @@
 //! Integrity checks specific to selected reads from an acquired volume image.
 
-use super::{
-    collection_open, u16_at, u32_at, u64_at, Attr, AttrMap, Media, Ntfs, Rc, Record, Res, Stream,
-};
+use std::rc::Rc;
+
+use super::raw::{u16_at, u32_at, u64_at};
+use super::stream::Kind;
+use super::{collection_open, Attr, AttrMap, Media, Ntfs, Record, Res, Stream};
 
 impl<M: Media> Ntfs<M> {
     fn image_data_extents(&self, record: &Record, base: &AttrMap) -> Res<Vec<Rc<Attr>>> {
@@ -159,7 +161,7 @@ impl<M: Media> Ntfs<M> {
             return Err("incomplete data stream".into());
         }
         let mut stream = collection_open(self, &data)?;
-        if let super::Kind::Compressed {
+        if let Kind::Compressed {
             classify_full_unit, ..
         } = &mut stream.kind
         {
