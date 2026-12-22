@@ -50,6 +50,10 @@
       "type": "string",
       "format": "date-time"
     },
+    "tool_version": {
+      "type": "string",
+      "description": "Version of rapidtriage that made the run; absent in runs of older versions."
+    },
     "root": {
       "type": "string"
     },
