@@ -10,6 +10,7 @@ from pathlib import Path
 from xml.sax.saxutils import escape, quoteattr
 
 from rapidtriage.artifacts.windows.eventlog import WindowsEventLogProvider
+from rapidtriage.artifacts.windows.registry import WindowsRegistryProvider
 from rapidtriage.core.triage_rules.engine import (
     FLAGS_FILE_NAME,
     TriageInputs,
@@ -123,6 +124,19 @@ class LogonBurstTests(unittest.TestCase):
 
 class DefenderExclusionTests(unittest.TestCase):
     SOURCE = ("Microsoft-Windows-Windows Defender/Operational", "Microsoft-Windows-Windows Defender")
+
+    def test_empty_exclusion_key_excludes_nothing(self) -> None:
+        """MS Defender exclusions: each excluded item is one value named after it; the empty keys are always there."""
+        key = r"HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows Defender\Exclusions\Extensions"
+        empty = f"Windows Registry Editor Version 5.00\r\n\r\n[{key}]\r\n"
+        for text, excluded in ((empty, None), (empty + '".ps1"=dword:00000000\r\n', [".ps1"])):
+            with tempfile.TemporaryDirectory() as temp:
+                (Path(temp) / "defender.reg").write_bytes(b"\xff\xfe" + text.encode("utf-16-le"))
+                rows = [record.to_dict() for record in WindowsRegistryProvider().collect(Path(temp))]
+            self.assertIn("registry-key", {row["artifact_type"] for row in rows})
+            flags, _ = run_rows({"windows-registry": rows})
+            found = [flag["evidence"]["excluded"] for flag in flags.get("eventlog.defender_exclusion_added", [])]
+            self.assertEqual(found, [excluded] if excluded else [])
 
     def test_event_5007_is_read_under_its_manifest_field_names(self) -> None:
         """Splunk data source 27f18792 (recorded 5007): the fields are "Old Value" and "New Value", with a space."""

@@ -5,7 +5,7 @@ from __future__ import annotations
 import datetime as dt
 import re
 from collections import Counter, defaultdict
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 
 from .base import (
     ENCODED_POWERSHELL,
@@ -561,9 +561,12 @@ class DefenderExclusionAdded(Rule):
             key_path = row.text("key_path", "key")
             if _DEFENDER_EXCLUSION_KEY_MARKER not in key_path.lower():
                 return None
-            return RuleResult(
-                evidence(key_path=key_path, value_name=row.text("value_name", "name"), value=row.text("value_data", "data"))
-            )
+            values = row.get("values")
+            excluded = sorted(name for name in values if name != "(default)") if isinstance(values, Mapping) else []
+            value_name = row.text("value_name", "name")
+            if not excluded and not value_name:
+                return None  # Windows creates the Exclusions keys itself: an empty key excludes nothing
+            return RuleResult(evidence(key_path=key_path, value_name=value_name, value=row.text("value_data", "data"), excluded=excluded))
         if row.event_id() != "5007" or not is_defender(row):
             return None
         new_value = row.ev_text("NewValue") or row.ev_text("SettingName")
