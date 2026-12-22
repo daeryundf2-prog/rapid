@@ -7,7 +7,6 @@ import { announce } from "../../a11y";
 import { ApiError, downloadFile } from "../../api/client";
 import { DOCS_MATCHED } from "../../api/collections";
 import type { RunExtractResult } from "../../api/extract";
-import { getExportContext, requireCsvExport } from "../../api/reviewTools";
 import { getRunTree } from "../../api/runs";
 import { WaitPanel } from "../../components/WaitPanel";
 import type { CollectionRef, GridRow } from "../../contracts/collection";
@@ -21,10 +20,7 @@ import { hasActiveFilters } from "../filters/filterModel";
 import { useFilterStore } from "../filters/filterStore";
 import { hasClock } from "../filters/rowConditions";
 import { noteKindTypeCounts, useCatalog } from "../flags/catalog";
-import { downloadCsv } from "../review/csv";
-import { csvFileName } from "../review/gridTools";
 import { mergedKindNode } from "../tree/model";
-import { ErrorState } from "../views/ViewState";
 import { useDensity, useGridLocalStore, useRoute, useSelection, useToast, useViewerTarget } from "./adapter";
 import { BatchBar, batchBarState } from "./BatchBar";
 import { ColumnFilterRow } from "./ColumnFilterRow";
@@ -32,17 +28,11 @@ import { ColumnNote, columnNoteScope } from "./ColumnNote";
 import { collectionDef, lockedColumnId, presetColumnIds } from "./columns";
 import { artifactColumnTypes, artifactTypeFamily } from "./columns/artifacts";
 import { auxColumnIds } from "./columns/families";
-import {
-  colsToKeys,
-  effectiveFieldCols,
-  fieldColumnId,
-  readStoredFieldColumns,
-  toggleFieldCol,
-  writeStoredFieldColumns,
-} from "./columns/fieldColumns";
+import { colsToKeys, effectiveFieldCols } from "./columns/fieldColumns";
 import { ntfsJoinOf } from "./columns/files";
 import { GridEmpty, GridEmptyFilters } from "./GridEmpty";
 import { GridHeader } from "./GridHeader";
+import { GridNotices } from "./GridNotices";
 import { GridSkeletonRows, RowView } from "./GridRowView";
 import { ColumnMenu, DocsMatchedToggle, GridFooter, GridToolbar } from "./GridToolbar";
 import {
@@ -66,16 +56,18 @@ import { exportColumnSpecs, formatCount, matchesFilter } from "./gridUtils";
 import { headerSorting } from "./headerSort";
 import { ReportStrip } from "./ReportStrip";
 import { RowMenu } from "./RowMenu";
-import { draftColumns, draftCsv, draftSelection } from "./reportDraft";
 import { type ColumnSpec, DENSITY_ROW_HEIGHT, type GridPreset, STACKED_ROW_HEIGHT } from "./types";
 import { useAutoHiddenColumns } from "./useAutoHiddenColumns";
 import { artifactTypesOfTree, categoryScopeText, PAGE_SIZE, useCollectionQuery } from "./useCollectionQuery";
+import { useFieldColumnRoute } from "./useFieldColumnRoute";
 import { useFocusedRowPublishing } from "./useFocusedRowPublishing";
 import { filteredCount, useGridAnnouncement } from "./useGridAnnouncement";
 import { useGridColumnModel } from "./useGridColumnModel";
 import { useGridTable } from "./useGridTable";
 import { useGridWindow } from "./useGridWindow";
 import { usePendingRange, useRangeSelection } from "./useRangeSelection";
+import { useDraftExport, useReportColumns } from "./useReportDraft";
+import { useRowMenuState } from "./useRowMenuState";
 import { useRowRestore } from "./useRowRestore";
 import { useRunTreeNotices } from "./useRunTreeNotices";
 import { useSlashFocus } from "./useSlashFocus";
@@ -94,8 +86,6 @@ export interface DataGridProps {
   /** Initial column preset. */
   initialPreset?: GridPreset;
 }
-
-type Anchor = { x: number; y: number } | null;
 
 function readPreset(fallback: GridPreset): GridPreset {
   try {
@@ -132,19 +122,11 @@ export function DataGrid(props: DataGridProps = {}) {
   // The catalogue (bundled fallback, then the server's) picks family layouts: a new one rebuilds them.
   const catalog = useCatalog();
   const shell = useShellRoute();
-  const reportable =
-    runId && ["artifacts", "analysis", "files", "timeline", "docs", "indicators", "review"].includes(ref.id);
-  const reporting = Boolean(reportable && shell.route.report);
-  const draftContext = useQuery({
-    queryKey: ["export-context", runId, ref.id === "review"],
-    queryFn: () => getExportContext(runId as string, ref.id === "review"),
-    enabled: reporting,
-    retry: false,
-  });
-  const exportContext = draftContext.isError ? undefined : draftContext.data;
-  const reportColumns = useMemo(
-    () => (reporting && runId ? draftColumns(runId, exportContext, catalog) : []),
-    [reporting, runId, exportContext, catalog],
+  const { reportable, reporting, reportColumns, draftContext } = useReportColumns(
+    runId,
+    ref,
+    catalog,
+    shell.route.report,
   );
   // Shared with the tree (same query key): the run's artifact types (exact server values) for the
   // 유형 menu and the 유형(정확히) suggestions — loaded rows alone shrink once a 유형 filter applies.
@@ -242,10 +224,7 @@ export function DataGrid(props: DataGridProps = {}) {
   /** Default columns the user showed explicitly: never hidden for width / missing values. */
   const [pinnedColumns, setPinnedColumns] = useState<ReadonlySet<string>>(() => new Set());
   const [focusIdx, setFocusIdx] = useState(0);
-  const [menuAnchor, setMenuAnchor] = useState<Anchor>(null);
-  /** Row index whose menu is open (trigger aria-expanded / aria-controls). */
-  const [menuRow, setMenuRow] = useState<number | null>(null);
-  const menuId = useId();
+  const { menuAnchor, menuRow, menuId, openMenu, closeMenu, onMenuButton } = useRowMenuState(setFocusIdx);
   const [tagPromptOpen, setTagPromptOpen] = useState(false);
   const [extractResult, setExtractResult] = useState<RunExtractResult | null>(null);
   /** Last server-sort refusal ("unsupported"), shown in the sort status line until the next sort. */
@@ -315,26 +294,16 @@ export function DataGrid(props: DataGridProps = {}) {
     setFocusIdx(0);
   }, [orderKey, cancelRange]);
 
-  // A shared link without `cols=` gets the kind's stored promoted columns written into the URL.
-  const { setCols, setSort } = route;
-  useEffect(() => {
-    if (!artifactKind || !fieldScope || isAnalysis || route.cols?.length) return;
-    const stored = readStoredFieldColumns(fieldScope);
-    // Only for the kind still on screen (a fast kind switch must not carry one kind's columns over).
-    if (stored?.length && useGridLocalStore.getState().route.collection.kind === artifactKind)
-      setCols(stored);
-  }, [artifactKind, fieldScope, isAnalysis, route.cols, setCols]);
-  const toggleField = useCallback(
-    (key: string, on: boolean) => {
-      if (!fieldScope) return;
-      const next = toggleFieldCol(promotedCols, key, on);
-      writeStoredFieldColumns(fieldScope, next);
-      setCols(next);
-      // A column hidden earlier through the checkbox list comes back when promoted again.
-      if (on) setVisibility((prev) => ({ ...prev, [fieldColumnId(key)]: true }));
-    },
-    [fieldScope, promotedCols, setCols],
-  );
+  const { setSort } = route;
+  const toggleField = useFieldColumnRoute({
+    artifactKind,
+    fieldScope,
+    isAnalysis,
+    cols: route.cols,
+    setCols: route.setCols,
+    promotedCols,
+    setVisibility,
+  });
 
   const needle = q.trim();
   const clientTextFilter = needle !== "" && cq.textFilterIsClientSide;
@@ -508,10 +477,6 @@ export function DataGrid(props: DataGridProps = {}) {
 
   const pageRows = Math.max(1, virtualItems.length > 4 ? lastVisible - firstVisible - 12 : 10);
 
-  const openMenu = (index: number, anchor: { x: number; y: number }) => {
-    setMenuRow(index);
-    setMenuAnchor(anchor);
-  };
   const { onKeyDown, onRowMouseDown, onContextMenu } = gridRowEvents({
     displayCount,
     pageRows,
@@ -530,21 +495,6 @@ export function DataGrid(props: DataGridProps = {}) {
     publishNow,
     openMenu,
   });
-
-  const menuOpenRow = useRef<number | null>(null);
-  menuOpenRow.current = menuAnchor !== null ? menuRow : null;
-  const onMenuButton = useCallback((index: number, target: HTMLElement) => {
-    if (menuOpenRow.current === index) {
-      // Same trigger again: toggle closed (aria-expanded true → false).
-      setMenuAnchor(null);
-      setMenuRow(null);
-      return;
-    }
-    setFocusIdx(index);
-    setMenuRow(index);
-    const rect = target.getBoundingClientRect();
-    setMenuAnchor({ x: rect.left, y: rect.bottom });
-  }, []);
 
   const onToggleCheckbox = useCallback(
     (index: number, checked: boolean) => toggleAt(index, checked),
@@ -568,24 +518,18 @@ export function DataGrid(props: DataGridProps = {}) {
     tagPromptOpen,
   );
 
-  const visibleForDraft = compactMode ? displayRows : loadedRows;
-  const draft = useMemo(
-    () => (reporting || ref.id === "review" ? draftSelection(visibleForDraft, selectedKeys) : null),
-    [reporting, ref.id, visibleForDraft, selectedKeys],
-  );
-  const draftReason = cq.error
-    ? "목록 오류 · 다시 불러오세요"
-    : cq.isLoading || (ref.id === "review" && cq.isFetching) || sortBuilding || draftContext.isFetching
-      ? "불러오는 중"
-      : (draft?.reason ?? "");
-  const exportDraft = async () => {
-    if (!runId || !draft || draftReason) return draftReason || "선택을 확인하세요";
-    if (pendingRange.current && !pendingRange.current.complete) return "범위 선택을 마친 뒤 다시 시도하세요";
-    const name = csvFileName(runId, "report-draft", draft.rows.length);
-    await requireCsvExport(runId);
-    downloadCsv(name, draftCsv(draft.rows, reportColumns));
-    return `초안 CSV 다운로드 요청: ${name}`;
-  };
+  const { draft, draftReason, exportDraft } = useDraftExport({
+    cq,
+    runId,
+    ref,
+    reporting,
+    reportColumns,
+    draftContext,
+    sortBuilding,
+    rows: compactMode ? displayRows : loadedRows,
+    selectedKeys,
+    pendingRange,
+  });
 
   const host: GridCommandHost = {
     reportDraft: reporting ? { reason: draftReason, download: exportDraft } : undefined,
@@ -890,35 +834,17 @@ export function DataGrid(props: DataGridProps = {}) {
         }
       />
 
-      {serverSorted ? (
-        <p className="grid-sortstatus" data-testid="grid-sort-status" hidden={!sortStatusText}>
-          {sortStatusText}
-          {sortBuilding && typeof sortState.progress === "number" ? (
-            <progress aria-label="전체 정렬 인덱스 생성 진행률" value={sortState.progress} max={1} />
-          ) : null}
-        </p>
-      ) : null}
-
-      {statusLines.map((line) => (
-        <p key={line.id} className="grid-sortstatus" data-testid={`grid-${line.id}-status`}>
-          {line.text}
-        </p>
-      ))}
-
-      {flagNotices.map((notice) => (
-        <p key={notice.id} className="flag-grid-notice" role="note" data-testid={`grid-flag-${notice.id}`}>
-          {notice.text}
-        </p>
-      ))}
-
-      {cq.reviewMapError ? (
-        <div className="grid-review-error" data-testid="grid-review-map-error">
-          <ErrorState
-            message={`검토 판정 상태를 불러오지 못했습니다. 판정 표시가 비어 있을 수 있습니다. (${cq.reviewMapError.message})`}
-            onRetry={cq.refetchReviewMap}
-          />
-        </div>
-      ) : null}
+      <GridNotices
+        sortStatus={
+          serverSorted
+            ? { text: sortStatusText, progress: sortBuilding ? sortState.progress : undefined }
+            : undefined
+        }
+        statusLines={statusLines}
+        flagNotices={flagNotices}
+        reviewMapError={cq.reviewMapError}
+        onRetryReviewMap={cq.refetchReviewMap}
+      />
 
       {cq.error && displayCount > 0 ? (
         <div className="grid-error" role="alert">
@@ -1124,8 +1050,7 @@ export function DataGrid(props: DataGridProps = {}) {
         anchor={menuAnchor}
         context={context}
         onClose={() => {
-          setMenuAnchor(null);
-          setMenuRow(null);
+          closeMenu();
           returnToGrid();
         }}
         onDisabled={(reason) => toast.show(reason, "info")}
