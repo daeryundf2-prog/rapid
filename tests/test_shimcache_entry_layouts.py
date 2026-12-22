@@ -7,9 +7,15 @@ Layouts: libyal winreg-kb "Application Compatibility Cache", EricZimmerman/AppCo
 from __future__ import annotations
 
 import struct
+import tempfile
 import unittest
+from pathlib import Path
 
-from rapidtriage.artifacts.windows.execution.shimcache import decode_shimcache_value_data
+from rapidtriage.artifacts.windows.execution.shimcache import (
+    build_native_shimcache_records,
+    decode_shimcache_value_data,
+)
+from tests.test_parser_quality_registry import REG_BINARY, HiveWriter, Key
 
 MODIFIED = 133485408000000005
 MODIFIED_TEXT = "2024-01-01T00:00:00.0000005+00:00"
@@ -65,6 +71,39 @@ class Windows10EntryTests(unittest.TestCase):
                     [(row["cache_order"], row["path"], row["last_mod_date"]) for row in rows],
                     [(0, "C:\\a.exe", MODIFIED_TEXT), (1, "C:\\no-time.exe", ""), (2, "C:\\c.exe", MODIFIED_TEXT)],
                 )
+
+
+class DamagedEntryTests(unittest.TestCase):
+    """AppCompatCacheParser reports a path size past the entry and an entry past the value; neither is a path."""
+
+    def rows(self, value: bytes) -> list[dict[str, object]]:
+        root = Key("ROOT")
+        root.path("ControlSet001\\Control\\Session Manager\\AppCompatCache").value("AppCompatCache", REG_BINARY, value)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "SYSTEM"
+            path.write_bytes(HiveWriter().build(root))
+            records = list(build_native_shimcache_records(path))
+        return [record.details for record in records if record.artifact_type == "shimcache-schema-entry"]
+
+    def test_path_size_past_the_entry_is_reported_and_the_next_entry_read(self) -> None:
+        damaged = bytearray(win10_entry("C:\\b.exe"))
+        struct.pack_into("<H", damaged, 12, 0x7FFE)
+        rows = self.rows(WIN10_HEADERS["win10"] + win10_entry("C:\\a.exe") + bytes(damaged) + win10_entry("C:\\c.exe"))
+        self.assertEqual(
+            [(row["cache_order"], row["executable_path"], row["timestamp"], row["entry_decode_status"]) for row in rows],
+            [
+                (0, "C:\\a.exe", MODIFIED_TEXT, "decoded"),
+                (1, "", "", "path-length-out-of-bounds"),
+                (2, "C:\\c.exe", MODIFIED_TEXT, "decoded"),
+            ],
+        )
+
+    def test_a_cache_cut_at_a_damaged_entry_says_where(self) -> None:
+        first = win10_entry("C:\\a.exe")
+        [row] = self.rows(WIN10_HEADERS["win10"] + first + b"\0" * 12 + win10_entry("C:\\c.exe"))
+        self.assertEqual((row["cache_decode_status"], row["cache_stopped_at_offset"]), ("entry-magic-mismatch", 0x30 + len(first)))
+        [row] = self.rows(WIN10_HEADERS["win10"] + first)
+        self.assertEqual((row["cache_decode_status"], row["cache_stopped_at_offset"]), ("decoded", ""))
 
 
 if __name__ == "__main__":

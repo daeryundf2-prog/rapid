@@ -316,6 +316,20 @@ def decode_shimcache_value_data(data: bytes) -> tuple[list[dict[str, object]], d
             return entries, profile
         body = data[entry_start : entry_start + entry_len]
         path_len = int.from_bytes(body[0:2], "little")
+        if 2 + path_len > entry_len:
+            # WHY: format rule: the path lies inside its entry; other bytes are not a path, but the entry size still leads on.
+            entries.append(
+                {
+                    "cache_order": order,
+                    "entry_offset": position,
+                    "path": "",
+                    "crc32": crc32,
+                    "entry_decode_status": "path-length-out-of-bounds",
+                }
+            )
+            order += 1
+            position = entry_start + entry_len
+            continue
         path = body[2 : 2 + path_len].decode("utf-16le", errors="replace") if path_len else ""
         entry: dict[str, object] = {
             "cache_order": order,
@@ -339,7 +353,7 @@ def decode_shimcache_value_data(data: bytes) -> tuple[list[dict[str, object]], d
         position = entry_start + entry_len
     profile["decode_status"] = "decoded" if entries else "no-entries"
     profile["entry_count"] = len(entries)
-    profile["truncated_by_cap"] = position < len(data)
+    profile["truncated_by_cap"] = order >= SHIMCACHE_MAX_ENTRIES and position < len(data)
     return entries, profile
 
 
@@ -406,6 +420,10 @@ def build_shimcache_schema_entry_record(
             "timestamp_label": "file_last_modified" if timestamp else "",
             "timestamp_semantics": "ShimCache 항목의 파일 최종 수정 시각(실행 시각 아님)",
             "exec_flag": row.get("exec_flag", ""),
+            "entry_decode_status": row.get("entry_decode_status", ""),
+            # WHY: evidence completeness: a cache that stops at a damaged entry has more entries than rows.
+            "cache_decode_status": row.get("cache_decode_status", ""),
+            "cache_stopped_at_offset": row.get("cache_stopped_at_offset", ""),
             "key_last_written_at": row.get("key_last_written_at", ""),
             "native_binary_layout_decoding_available": True,
             "evidence_strength": "program-presence-not-proof-of-execution",
@@ -462,6 +480,9 @@ def decode_shimcache_schema_native(hive: object) -> tuple[list[dict[str, object]
                     "executable_path": entry.get("path", ""),
                     "last_mod_date": entry.get("last_mod_date", ""),
                     "exec_flag": entry.get("exec_flag", ""),
+                    "entry_decode_status": entry.get("entry_decode_status", "decoded"),
+                    "cache_decode_status": value_profile.get("decode_status", ""),
+                    "cache_stopped_at_offset": value_profile.get("stopped_at_offset", ""),
                     "key_last_written_at": node.last_written_at,  # type: ignore[attr-defined]
                 }
             )
