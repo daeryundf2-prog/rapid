@@ -91,7 +91,7 @@ class NtuserActivityTests(unittest.TestCase):
                     binary("0", entry("견적서.pdf", "견적서.lnk")),
                     binary("1", entry("notes.txt", "notes (2).lnk")),
                     binary("2", utf16z("cut off")[:-2]),
-                    binary("MRUListEx", struct.pack("<4I", 1, 0, 0xFFFFFFFF, 2)),  # WHY: slot 2 is stale data after the end mark
+                    binary("MRUListEx", struct.pack("<4I", 1, 0, 0xFFFFFFFF, 2)),  # WHY: slot 2 is stale bytes after the end mark
                 ],
                 f"{EXPLORER}\\RecentDocs\\.pdf": [binary("0", entry("견적서.pdf", "견적서.lnk")), mru_list_ex(0)],
             },

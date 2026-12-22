@@ -36,8 +36,8 @@ def decompress_ese_value(buf: bytes, *, max_output: int | None = None) -> bytes 
     """Decompress an ESE compressed field; None when the scheme is unsupported.
 
     Mirrors dissect.esedb.compression.decompress: 7-bit ASCII/UNICODE are
-    decoded natively; XPRESS uses dissect.util when importable (dev-only
-    dependency); XPRESS9/XPRESS10 are unsupported upstream too.
+    decoded natively; XPRESS uses dissect.util when importable (optional, native-e01
+    extra); XPRESS9/XPRESS10 are unsupported upstream too.
 
     ``max_output`` (default ``ESE_MAX_LONG_VALUE_BYTES``) caps the result for
     every scheme, also when dissect.util supplies XPRESS: an XPRESS output above
