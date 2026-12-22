@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import urllib.request
 from collections.abc import Iterable, Mapping
 
@@ -157,6 +158,7 @@ def resolve_next_page(
         current_url=current_url,
         next_value=next_value,
         query_param=text_value(pagination.get("next_query_param") or next_field),
+        field_name=next_field,
     )
     validate_hop_url(next_url, current_url=current_url, allow_insecure_http=allow_insecure_http)
     return {
@@ -198,12 +200,23 @@ def decode_json_response(content: object, *, content_type: str) -> object:
         return None
 
 
-def next_page_url_from_value(*, current_url: str, next_value: str, query_param: str) -> str:
-    """The next page's URL from an absolute URL, a ``/``, ``./`` or ``../`` reference, else from an opaque token."""
+def next_page_url_from_value(*, current_url: str, next_value: str, query_param: str, field_name: str = "") -> str:
+    """The next page's URL from the value of the response field ``field_name``.
+
+    An absolute URL is followed. A field named as a token, cursor or marker holds opaque text for ``query_param``; one
+    named as a link or URL holds a reference relative to ``current_url``. A name that says neither (``next``) leaves the
+    form of the value: a ``/``, ``./`` or ``../`` start is a reference, anything else a token.
+    """
     parsed_next = urllib.parse.urlparse(next_value)
     if parsed_next.scheme and parsed_next.netloc:
         return next_value
-    if next_value.startswith(("/", "./", "../")):
+    if re.search(r"token|cursor|marker", field_name, re.IGNORECASE):
+        is_reference = False
+    elif re.search(r"link|ur[li]|href", field_name, re.IGNORECASE):
+        is_reference = True
+    else:
+        is_reference = next_value.startswith(("/", "./", "../"))
+    if is_reference:
         return urllib.parse.urljoin(current_url, next_value)
     parsed = urllib.parse.urlparse(current_url)
     query_items = [

@@ -247,6 +247,37 @@ class NextPageAddressTests(unittest.TestCase):
                 self.assertEqual(next_page_url_from_value(current_url=self.CURRENT, next_value=value, query_param="pageToken"), expected)
 
 
+    def test_the_field_name_tells_a_token_from_a_link(self) -> None:
+        """Google ``nextPageToken`` and Slack ``next_cursor`` are values for a query parameter; Graph and OData ``nextLink``
+        is a URL, which OData JSON 4.0 4.3 lets be relative. Confluence sends ``nextCursor`` and a relative ``next`` link."""
+        def token(value: str) -> str:
+            return f"https://api.example/v1/files?size=2&q=a%26b&pageToken={value}"
+
+        for field, value, expected in (
+            ("nextPageToken", "/abc/def==", token("%2Fabc%2Fdef%3D%3D")),
+            ("next_cursor", "../x", token("..%2Fx")),
+            ("NextMarker", "a/b", token("a%2Fb")),
+            ("@odata.nextLink", "/v1/files?$skiptoken=2", "https://api.example/v1/files?$skiptoken=2"),
+            ("nextLink", "files?$skiptoken=2", "https://api.example/v1/files?$skiptoken=2"),
+            ("next_page_url", "?page=2", "https://api.example/v1/files?page=2"),
+            ("next", "/v1/files?start=2", "https://api.example/v1/files?start=2"),
+            ("next", "abc/def==", token("abc%2Fdef%3D%3D")),
+            ("nextPageToken", "https://api.example/v1/files?page=2", "https://api.example/v1/files?page=2"),
+        ):
+            with self.subTest(field=field, value=value):
+                self.assertEqual(next_page_url_from_value(current_url=self.CURRENT, next_value=value, query_param="pageToken", field_name=field), expected)
+
+    def test_a_token_that_starts_with_a_slash_is_sent_as_the_parameter(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            server = LocalServer({"/files": page({"nextPageToken": "/abc=="}), "/files?pageToken=%2Fabc%3D%3D": page({"files": []})})
+            self.addCleanup(server.close)
+            pagination = {"mode": "next_link_field", "next_link_field": "nextPageToken", "next_query_param": "pageToken", "max_pages": 5}
+            prepared = prepare_request({"url": f"{server.url}/files", "pagination": pagination}, default_bearer_token_env="NO_SUCH_TOKEN_VARIABLE", allow_insecure_http=False)
+            row = execute_request(index=1, prepared=prepared, responses_dir=Path(tmp), timeout_seconds=5, max_response_bytes=1000)
+        self.assertEqual(server.paths, ["/files", "/files?pageToken=%2Fabc%3D%3D"])
+        self.assertEqual((row.get("error"), row["pagination_execution_profile"]["status"]), (None, "complete"))
+
+
 class ManifestInputTests(unittest.TestCase):
     def test_damaged_manifest_and_unsafe_values_are_refused(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
