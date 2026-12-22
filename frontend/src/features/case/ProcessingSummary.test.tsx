@@ -41,9 +41,9 @@ it("shows processing counts and only the file types present, never a rule or sea
   expect(screen.getByTestId("processing-summary").textContent).not.toContain("적중 7");
   expect(calls.map((call) => call.url)).toEqual([expect.stringContaining("/api/runs/r1/summary")]);
   fireEvent.click(screen.getByTestId("summary-records"));
-  expect(useAppStore.getState().route).toMatchObject({ runId: "r1", collection: "artifacts", report: true });
+  expect(useAppStore.getState().route).toMatchObject({ runId: "r1", collection: "artifacts" });
   fireEvent.click(screen.getByTestId("summary-exceptions"));
-  expect(useAppStore.getState().route).toMatchObject({ runId: "r1", collection: "intake" });
+  expect(useAppStore.getState().route).toMatchObject({ runId: "r1", collection: "process" });
 });
 
 it("leaves out the problem line when processing reported none", async () => {

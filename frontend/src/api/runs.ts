@@ -14,14 +14,6 @@ export function normalizeRunStatus(status: unknown): string {
 /** Run states that "이어서 실행" / "처음부터 다시" accept (`POST /retry`). */
 export const RETRYABLE_RUN_STATUSES: ReadonlySet<string> = new Set(["failed", "cancelled", "interrupted"]);
 
-/** Run states whose `/tree` lists the finished providers before any summary exists (R4 V1 live tree). */
-export const LIVE_TREE_STATUSES: ReadonlySet<string> = new Set([
-  "queued",
-  "running",
-  "interrupted",
-  "cancelled",
-]);
-
 export interface RunRequest {
   root?: string;
   mode?: string;
@@ -335,21 +327,6 @@ export function getRunTree(runId: string): Promise<RunTree> {
   return api<RunTree>(`/api/runs/${encodeURIComponent(runId)}/tree`);
 }
 
-export type ItemRow = Record<string, unknown>;
-
-interface PaginatedRows {
-  key: string;
-  rows: ItemRow[];
-  total: number;
-}
-
-export async function getRunIssues(runId: string): Promise<PaginatedRows> {
-  const payload = await api<{ issues: ItemRow[]; count: number }>(
-    `/api/runs/${encodeURIComponent(runId)}/issues`,
-  );
-  return { key: "issues", rows: payload.issues ?? [], total: payload.count ?? 0 };
-}
-
 /** Body of `POST /api/runs` — mirrors `RunCreateRequest` in rapidtriage/api/app/models.py. */
 export interface RunCreateBody {
   root: string;
@@ -400,39 +377,6 @@ export interface SampleCaseBody {
 
 export function runSampleCase(body: SampleCaseBody = {}): Promise<{ command: string; run: RunJob }> {
   return api("/api/sample-case/run", { method: "POST", body: JSON.stringify(body) });
-}
-
-export interface DoctorCheck {
-  name: string;
-  category: string;
-  status: "ok" | "warn" | "error" | string;
-  summary: string;
-  details?: Record<string, unknown>;
-  remediation?: string;
-}
-
-export interface DoctorReport {
-  command: string;
-  status: string;
-  summary: { ok: number; warn: number; error: number; check_count: number };
-  checks: DoctorCheck[];
-}
-
-export function getDoctor(): Promise<DoctorReport> {
-  return api<DoctorReport>("/api/doctor");
-}
-
-export function getCollectProfiles(): Promise<{ profiles: string[] }> {
-  return api<{ profiles: string[] }>("/api/collect/profiles");
-}
-
-/** `POST /api/collect/plan` — `CollectPlanRequest` (preview only; not part of the run request). */
-export function planCollect(body: {
-  root: string;
-  profile: string;
-  input_kind?: string | null;
-}): Promise<Record<string, unknown>> {
-  return api("/api/collect/plan", { method: "POST", body: JSON.stringify(body) });
 }
 
 /**

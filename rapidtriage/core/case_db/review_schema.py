@@ -8,8 +8,8 @@ an existing one is migrated to it:
   case among live tags, case-insensitive), one of the eight ``tag-1``..``tag-8``
   colour tokens, an optional shortcut digit 1-9 (unique per case among live
   tags), description, author and time; deletion is soft (``deleted_at``).
-* ``histogram_baseline`` -- saved per-category counts of a run, compared
-  later by ``GET /api/runs/{id}/histogram?compare=<id>``.
+* ``histogram_baseline`` -- per-category counts of a run saved by earlier
+  versions; kept so their case databases stay valid, no longer written.
 * ``review_mark.tag_ids_json`` -- the mark's tags as ``case_tag`` ids, the
   canonical link. ``review_mark.tags_json`` keeps the tag *names* in the
   same order as a denormalised mirror: the search filter (``tag:``), reports,

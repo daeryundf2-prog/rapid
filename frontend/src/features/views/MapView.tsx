@@ -23,7 +23,7 @@ import { switchView } from "./commands";
 import { clusterRows, formatCoordinates, type GeoCluster, geoRows } from "./geo";
 import { useAutoLoad, useViewRows } from "./useViewRows";
 import { EmptyState, ErrorState, LoadingCard } from "./ViewState";
-import "./cardMap.css";
+import "./mapView.css";
 
 /** Rows scanned automatically for coordinates (then "더 불러오기"). */
 export const MAP_AUTOLOAD_ROWS = 20_000;

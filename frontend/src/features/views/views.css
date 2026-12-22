@@ -58,7 +58,7 @@
   color: var(--text);
 }
 
-.view-pane button:not(.view-link):not(.hist-bar):not(.hist-cat):not(.hist-compare-row) {
+.view-pane button:not(.view-link):not(.hist-bar):not(.hist-cat) {
   font: inherit;
   font-size: var(--fs-table-aux);
   color: var(--text);

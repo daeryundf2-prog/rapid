@@ -15,7 +15,7 @@ import {
   fieldMenuEntries,
   UNSHAREABLE_FIELD_REASON,
 } from "./columns/fieldColumns";
-import { AUTO_HIDE_LABEL, type AutoHideReason, backendLabel, formatCount } from "./gridUtils";
+import { AUTO_HIDE_LABEL, type AutoHideReason, formatCount } from "./gridUtils";
 import type { ColumnSpec, GridPreset } from "./types";
 
 export interface GridToolbarProps {
@@ -78,6 +78,7 @@ export interface ColumnMenuProps {
   columnFilters?: { open: boolean; count: number; onToggle: () => void };
   /** Catalogue family layout (U-F3): its auxiliary columns, added or removed together. */
   auxColumns?: { family: string; ids: string[]; onToggleAll: (on: boolean) => void };
+  onReport?: () => void;
 }
 
 export interface FieldPickerProps {
@@ -261,6 +262,20 @@ export function ColumnMenu(props: ColumnMenuProps) {
               <Icon name="filter" />
               <span>열 필터 행{props.columnFilters.count ? ` (${props.columnFilters.count})` : ""}</span>
             </button>
+            {props.onReport ? (
+              <button
+                type="button"
+                className="grid-btn grid-colfilter-toggle"
+                data-testid="report-open"
+                onClick={() => {
+                  setOpen(false);
+                  props.onReport?.();
+                }}
+              >
+                <Icon name="columns" />
+                <span>보고서용 열로 보기</span>
+              </button>
+            ) : null}
           </div>
         ) : null}
 
@@ -325,13 +340,8 @@ export function ColumnMenu(props: ColumnMenuProps) {
 }
 
 export interface GridFooterProps {
-  /** Page containing the first visible row (1-based). */
-  page: number;
-  pageCount: number | null;
   total: number | null;
   shown: number;
-  backend: string;
-  elapsedMs: number;
   truncated: boolean;
   filtering: boolean;
   serverTextFilter?: boolean;
@@ -351,8 +361,6 @@ export const TRUNCATED_NOTICE =
   "결과가 상한 또는 시간 제한으로 일부만 표시되었습니다. 키워드나 범위를 좁혀 다시 검색하세요.";
 
 export function GridFooter(props: GridFooterProps) {
-  const seconds =
-    props.elapsedMs >= 1000 ? `${(props.elapsedMs / 1000).toFixed(1)}s` : `${Math.round(props.elapsedMs)}ms`;
   return (
     <div className="grid-footer">
       {props.scope ? <span className="grid-scope">{props.scope}</span> : null}
@@ -368,18 +376,6 @@ export function GridFooter(props: GridFooterProps) {
           {props.loadingText ?? "불러오는 중…"}
         </span>
       ) : null}
-      {/* Server paging and timings are diagnostics (F15): one disclosure, closed by default. */}
-      <details className="grid-diag" data-testid="grid-footer-diag">
-        <summary>진단</summary>
-        <span>
-          {props.pageCount !== null ? `페이지 ${props.page}/${formatCount(props.pageCount)}` : "페이지 -"}
-        </span>
-        {props.backend ? (
-          <span>
-            {backendLabel(props.backend)} {seconds}
-          </span>
-        ) : null}
-      </details>
       {props.filtering ? (
         <span className="grid-note">
           필터 결과 {formatCount(props.shown)}건 ·{" "}

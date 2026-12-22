@@ -115,15 +115,6 @@
   overflow-wrap: anywhere;
 }
 
-.detail-row {
-  display: contents;
-}
-
-.provenance-block {
-  border-bottom: 1px solid var(--line-subtle);
-  background: var(--bg-panel);
-}
-
 .break-all {
   word-break: break-all;
 }

@@ -56,11 +56,78 @@ export function stepNoteText(step: Record<string, unknown>): string {
   return notes.join(" · ");
 }
 
-/**
- * 처리 계획 (visual-polish S8): the run summary's steps as a full table in Korean — 단계 · 상태 ·
- * 건수 · 비고 — with a status tally above it: the fallback of a run without a plan (written before
- * R4 V1). With a plan (`planned`) only the 공개 사항 digest is left here.
- */
+const text = (v: unknown) => (typeof v === "string" || typeof v === "number" ? String(v) : "");
+const elapsedText = (step: Record<string, unknown>) =>
+  text(step.elapsed_s ?? step.duration_s ?? step.elapsed);
+
+// WHY: a warning or a parser error can mean unread evidence, so only a clean completed or skipped step folds away.
+export function isQuietStep(step: Record<string, unknown>): boolean {
+  return (
+    ["completed", "skipped"].includes(text(step.status)) &&
+    ["", "none", "notice"].includes(text(step.warning_level)) &&
+    !(Number(step.parser_error_count) > 0)
+  );
+}
+
+function StepTable({
+  steps,
+  timed,
+  label,
+}: {
+  steps: ReadonlyArray<Record<string, unknown>>;
+  timed: boolean;
+  label: string;
+}) {
+  return (
+    <div className="process-plan-wrap">
+      <table className="analysis-history process-plan-table" aria-label={label}>
+        <thead>
+          <tr>
+            <th scope="col">단계</th>
+            <th scope="col">상태</th>
+            <th scope="col" className="is-right">
+              건수
+            </th>
+            <th scope="col">비고</th>
+            {timed ? <th scope="col">소요</th> : null}
+          </tr>
+        </thead>
+        <tbody>
+          {steps.map((step, index) => {
+            const id = text(step.step ?? step.name ?? step.kind);
+            const status = text(step.status) ? stepStatusLabel(text(step.status)) : "";
+            const warning = stepWarningLabel(text(step.warning_level));
+            const messages = Array.isArray(step.warning_messages)
+              ? step.warning_messages.filter((m): m is string => typeof m === "string")
+              : [];
+            return (
+              // biome-ignore lint/suspicious/noArrayIndexKey: steps have no id; order is stable
+              <tr key={index} data-status={text(step.status) || undefined}>
+                <td title={id || undefined}>{id ? stepNameLabel(id) : `단계 ${index + 1}`}</td>
+                <td>
+                  {/* Step state as the shared dot + text chip (review #24). */}
+                  {status ? (
+                    <ToneChip tone={warning && warning !== status ? "warn" : chipToneOf(text(step.status))}>
+                      {`${status}${warning && warning !== status ? ` · ${warning}` : ""}`}
+                    </ToneChip>
+                  ) : (
+                    "—"
+                  )}
+                </td>
+                <td className="is-right">{stepCountText(step) || "—"}</td>
+                <td className="process-plan-note" title={messages.join("\n") || undefined}>
+                  {stepNoteText(step) || "—"}
+                </td>
+                {timed ? <td>{elapsedText(step) || "—"}</td> : null}
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
 export function StepList({ runId, planned = false }: { runId: string; planned?: boolean }) {
   const summary = useQuery({
     queryKey: ["run-summary", runId],
@@ -78,8 +145,9 @@ export function StepList({ runId, planned = false }: { runId: string; planned?: 
       </details>
     ) : null;
   }
-  const text = (v: unknown) => (typeof v === "string" || typeof v === "number" ? String(v) : "");
-  const timed = steps.some((step) => text(step.elapsed_s ?? step.duration_s ?? step.elapsed) !== "");
+  const timed = steps.some((step) => elapsedText(step) !== "");
+  const quiet = steps.filter(isQuietStep);
+  const attention = steps.filter((step) => !isQuietStep(step));
   const tally = new Map<string, number>();
   for (const step of steps) {
     const label = text(step.status) ? stepStatusLabel(text(step.status)) : "상태 없음";
@@ -106,54 +174,17 @@ export function StepList({ runId, planned = false }: { runId: string; planned?: 
           {summary.isPending ? "단계 목록을 불러오는 중…" : "기록된 처리 단계가 없습니다."}
         </p>
       ) : (
-        <div className="process-plan-wrap">
-          <table className="analysis-history process-plan-table" aria-label="처리 단계">
-            <thead>
-              <tr>
-                <th scope="col">단계</th>
-                <th scope="col">상태</th>
-                <th scope="col" className="is-right">
-                  건수
-                </th>
-                <th scope="col">비고</th>
-                {timed ? <th scope="col">소요</th> : null}
-              </tr>
-            </thead>
-            <tbody>
-              {steps.map((step, index) => {
-                const id = text(step.step ?? step.name ?? step.kind);
-                const status = text(step.status) ? stepStatusLabel(text(step.status)) : "";
-                const warning = stepWarningLabel(text(step.warning_level));
-                const messages = Array.isArray(step.warning_messages)
-                  ? step.warning_messages.filter((m): m is string => typeof m === "string")
-                  : [];
-                return (
-                  // biome-ignore lint/suspicious/noArrayIndexKey: steps have no id; order is stable
-                  <tr key={index} data-status={text(step.status) || undefined}>
-                    <td title={id || undefined}>{id ? stepNameLabel(id) : `단계 ${index + 1}`}</td>
-                    <td>
-                      {/* Step state as the shared dot + text chip (review #24). */}
-                      {status ? (
-                        <ToneChip
-                          tone={warning && warning !== status ? "warn" : chipToneOf(text(step.status))}
-                        >
-                          {`${status}${warning && warning !== status ? ` · ${warning}` : ""}`}
-                        </ToneChip>
-                      ) : (
-                        "—"
-                      )}
-                    </td>
-                    <td className="is-right">{stepCountText(step) || "—"}</td>
-                    <td className="process-plan-note" title={messages.join("\n") || undefined}>
-                      {stepNoteText(step) || "—"}
-                    </td>
-                    {timed ? <td>{text(step.elapsed_s ?? step.duration_s ?? step.elapsed) || "—"}</td> : null}
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
+        <>
+          {attention.length ? <StepTable steps={attention} timed={timed} label="확인할 처리 단계" /> : null}
+          {quiet.length ? (
+            <details className="stage-details" data-testid="process-quiet-steps">
+              <summary>
+                {attention.length ? "나머지 " : ""}완료·건너뛴 단계 {formatCount(quiet.length)}개
+              </summary>
+              <StepTable steps={quiet} timed={timed} label="완료·건너뛴 처리 단계" />
+            </details>
+          ) : null}
+        </>
       )}
     </section>
   );

@@ -1,6 +1,6 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import { createRun, getCollectProfiles, planCollect, runSampleCase } from "../../api/runs";
+import { createRun } from "../../api/runs";
 import { navigate } from "../tree/adapter";
 import { BrowsePanel } from "./BrowsePanel";
 import { ErrorText } from "./ErrorText";
@@ -24,7 +24,6 @@ export function RunDialog({
   const [form, setForm] = useState<RunForm>(DEFAULT_RUN_FORM);
   const [browsing, setBrowsing] = useState(false);
   const [advanced, setAdvanced] = useState(false);
-  const [planText, setPlanText] = useState("");
   const set = <K extends keyof RunForm>(key: K, value: RunForm[K]) =>
     setForm((f) => ({ ...f, [key]: value }));
 
@@ -32,44 +31,15 @@ export function RunDialog({
   const invalidReason = firstRunFormError(errors);
   const submitReason = runIsActive ? "실행 중 처리 작업이 있습니다" : invalidReason;
 
-  const profiles = useQuery({
-    queryKey: ["collect-profiles"],
-    queryFn: getCollectProfiles,
-    enabled: advanced,
-    retry: false,
-  });
-
-  const afterStart = (runId: string, message: string) => {
-    void queryClient.invalidateQueries({ queryKey: ["runs"] });
-    onNotice?.(message);
-    navigate({ runId, collection: "intake" });
-    onClose();
-  };
-
   const start = useMutation({
     mutationFn: () => createRun(buildRunBody(form)),
-    onSuccess: (job) => afterStart(job.run_id, "처리 작업을 시작했습니다."),
+    onSuccess: (job) => {
+      void queryClient.invalidateQueries({ queryKey: ["runs"] });
+      onNotice?.("처리 작업을 시작했습니다.");
+      navigate({ runId: job.run_id, collection: "intake" });
+      onClose();
+    },
   });
-  const sample = useMutation({
-    mutationFn: () => runSampleCase({}),
-    onSuccess: (payload) => afterStart(payload.run.run_id, "샘플 케이스를 불러왔습니다."),
-  });
-  const plan = useMutation({
-    mutationFn: () =>
-      planCollect({
-        root: form.root.trim(),
-        profile: form.collectProfile,
-        input_kind: form.inputKind || null,
-      }),
-    onSuccess: (payload) => setPlanText(JSON.stringify(payload, null, 2).slice(0, 1200)),
-  });
-
-  const submitError = start.error ? messageOf(start.error) : sample.error ? messageOf(sample.error) : "";
-  const planReason = !form.root.trim()
-    ? "증거 경로를 먼저 입력하세요."
-    : !form.collectProfile
-      ? "수집 프로필을 선택하세요."
-      : undefined;
 
   return (
     <Modal title="케이스 없이 빠른 처리 작업" onClose={onClose} wide>
@@ -114,36 +84,6 @@ export function RunDialog({
           onChange={set}
           advanced={advanced}
           onAdvancedChange={setAdvanced}
-          extra={
-            <>
-              <label htmlFor="run-collect-profile">수집 프로필 (계획 미리보기 전용)</label>
-              <div className="case-actions" style={{ justifyContent: "stretch" }}>
-                <select
-                  id="run-collect-profile"
-                  style={{ flex: 1 }}
-                  value={form.collectProfile}
-                  onChange={(e) => set("collectProfile", e.target.value)}
-                >
-                  <option value="">선택 안 함</option>
-                  {(profiles.data?.profiles ?? []).map((p) => (
-                    <option key={p} value={p}>
-                      {p}
-                    </option>
-                  ))}
-                </select>
-                <ReasonButton reason={planReason} onClick={() => plan.mutate()}>
-                  수집 계획 보기
-                </ReasonButton>
-              </div>
-              {plan.error && <p className="case-error">{messageOf(plan.error)}</p>}
-              {planText && (
-                <>
-                  <p className="case-reason">수집 계획</p>
-                  <pre>{planText}</pre>
-                </>
-              )}
-            </>
-          }
         />
 
         <RunPlanGroupsField
@@ -152,14 +92,8 @@ export function RunDialog({
           onMemoryResidueChange={(enabled) => set("memoryResidue", enabled)}
         />
 
-        {submitError && <ErrorText>{submitError}</ErrorText>}
+        {start.error && <ErrorText>{messageOf(start.error)}</ErrorText>}
         <div className="case-actions">
-          <ReasonButton
-            reason={runIsActive ? "실행 중 처리 작업이 있습니다" : undefined}
-            onClick={() => sample.mutate()}
-          >
-            샘플 실행
-          </ReasonButton>
           <button type="button" className="button" onClick={onClose}>
             취소
           </button>

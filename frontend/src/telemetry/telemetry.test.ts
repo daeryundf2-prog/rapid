@@ -94,7 +94,7 @@ describe("event builders", () => {
       run_id: "r1",
       props: { stage: "review" },
     });
-    expect(intakeCardOpened("r1", "unanalyzed", "open")).toEqual({
+    expect(intakeCardOpened("r1", "unanalyzed")).toEqual({
       event: "intake_card_opened",
       run_id: "r1",
       props: { card: "unanalyzed", action: "open" },
@@ -138,7 +138,7 @@ describe("event builders", () => {
         artifactType: PATH,
         tag: "중요",
       }),
-      intakeCardOpened("r1", "other", "refresh"),
+      intakeCardOpened("r1", "other"),
       filterApplied("condition", "loaded", 7),
       outputDownloaded("other", "export", "r1"),
     ];

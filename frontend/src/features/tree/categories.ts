@@ -126,29 +126,3 @@ export function kindsForCategory(category: string, available?: readonly string[]
   if (available) return available.filter((kind) => categoryOf(kind) === category);
   return Object.keys(KIND_CATEGORY).filter((kind) => KIND_CATEGORY[kind]?.category === category);
 }
-
-export interface CategoryGroup<T> {
-  category: ArtifactCategory;
-  total: number;
-  items: T[];
-}
-
-/** Group kind entries by category in display order; empty categories are dropped. */
-export function groupByCategory<T>(
-  entries: readonly T[],
-  kindOf: (entry: T) => string,
-  countOf: (entry: T) => number,
-): Array<CategoryGroup<T>> {
-  const buckets = new Map<ArtifactCategoryId, T[]>();
-  for (const entry of entries) {
-    const id = categoryOf(kindOf(entry));
-    const list = buckets.get(id) ?? [];
-    list.push(entry);
-    buckets.set(id, list);
-  }
-  return ARTIFACT_CATEGORIES.flatMap((category) => {
-    const items = buckets.get(category.id);
-    if (!items?.length) return [];
-    return [{ category, items, total: items.reduce((sum, entry) => sum + countOf(entry), 0) }];
-  });
-}

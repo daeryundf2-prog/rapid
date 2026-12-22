@@ -254,12 +254,6 @@ class EvidenceIdentifyRequest(BaseModel):
     path: str = Field(..., min_length=1)
 
 
-class CollectPlanRequest(BaseModel):
-    root: str = Field(..., min_length=1)
-    profile: str = "intrusion"
-    input_kind: str | None = None
-
-
 class RunCaseNotesRequest(BaseModel):
     examiner: str = Field("", max_length=200)
     summary: str = Field("", max_length=20000)

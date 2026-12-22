@@ -73,7 +73,6 @@ from rapidtriage.core.run import run_triage_mode
 from rapidtriage.core.submission import REPORT_MAX_ITEMS
 from tests.schema_validation import validate
 from tests.test_rapidtriage_run import build_run_fixture
-from tests.windows_artifact_fixtures import build_windows_artifact_fixture
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 TEST_API_TOKEN = "rapidtriage-test-token"
@@ -1646,27 +1645,6 @@ class RapidTriageApiTests(unittest.TestCase):
                 validate_run_evidence_source(tmp_dir)
 
         identify.assert_not_called()
-
-    def test_collect_plan_api_previews_profile_targets(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp_dir:
-            root = Path(tmp_dir) / "case-root"
-            build_windows_artifact_fixture(root)
-            client = api_test_client(RunJobStore())
-
-            profiles_response = client.get("/api/collect/profiles")
-            plan_response = client.post(
-                "/api/collect/plan",
-                json={"root": str(root), "profile": "intrusion", "input_kind": "mounted-image"},
-            )
-
-            self.assertEqual(profiles_response.status_code, 200)
-            self.assertIn("intrusion", profiles_response.json()["profiles"])
-            self.assertEqual(plan_response.status_code, 200, plan_response.text)
-            payload = plan_response.json()
-            self.assertEqual(payload["command"], "collect-plan")
-            self.assertEqual(payload["profile"], "intrusion")
-            self.assertGreater(payload["summary"]["present_count"], 0)
-            self.assertIn("EventLogs", payload["summary"]["category_counts"])
 
     def test_xml_preview_rejects_dtd_entities(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
@@ -5396,6 +5374,7 @@ class RapidTriageApiTests(unittest.TestCase):
 
             (run_dir / "rapidtriage-case-report.md").write_text("# r", encoding="utf-8")
             (run_dir / "rapidtriage-case-report.pdf").write_bytes(b"%PDF")
+            (run_dir / "rapidtriage-artifact-export.xlsx").write_bytes(b"PK")
             extract = run_dir / "extract" / "sel-20261011T000000000000"
             extract.mkdir(parents=True)
             (extract / "rapidtriage-extract-manifest.json").write_text(
@@ -5405,6 +5384,8 @@ class RapidTriageApiTests(unittest.TestCase):
             by_type = {(entry["type"], entry["name"]) for entry in exports}
             self.assertIn(("case-report", "rapidtriage-case-report.md"), by_type)
             self.assertIn(("case-report", "rapidtriage-case-report.pdf"), by_type)
+            workbook = next(entry for entry in exports if entry["type"] == "artifact-export")
+            self.assertEqual(workbook["download_url"], f"/api/runs/{run_id}/artifact-export/file")
             extract_entry = next(entry for entry in exports if entry["type"] == "extract")
             self.assertEqual(extract_entry["item_count"], 3)
             self.assertEqual(extract_entry["status"], "zip 미생성")

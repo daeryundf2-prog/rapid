@@ -418,6 +418,13 @@
   output file, which is hashed again. Rapid's own fixtures, benchmarks and outputs no longer count,
   and a carved file whose signature or length matched is `partial`. `validated_missing` says in
   Korean what is absent.
+- The console shows less at once. 접수 leads with 먼저 할 일, 브리핑 and 사건 개요, then the
+  case cards (공개 사항, 증거 소스, 케이스 요약 노트 and 키워드 일치 start folded), and its header
+  links the number of processing warnings to 처리. 처리 lists what went wrong before the plan and
+  folds a plan whose every task finished; a failed, partial or cancelled task keeps it open.
+  보고 is one page without a left panel, and 내보내기 이력 lists every file in the run's output
+  folder, 전체 아티팩트 included, not only this session's. 보고서용 열로 보기 is in 열 설정, and
+  the case picker starts, imports, switches and deletes cases.
 - `near:(a, b, n)` search walks the two phrases' hits in text order and stops at the first
   pair within `n` words, instead of indexing every word of each candidate row. Results are
   unchanged (`tests/test_search_query.py` compares it with the word-index definition);
@@ -769,6 +776,17 @@
   collectors without rows on one line and put warnings first; the summary and
   timeline JSON keep their fields, while step warning messages are Korean.
 
+- Console parts an examination does not need: 먼저 볼 것, 계열별 원시 집계 and 날짜별 활동 on
+  접수, the cards 아티팩트 범주 · 계열별 행 수 · 케이스 처리 세부 · 태그 및 리뷰 상태 · 시작할 곳 and
+  the card menu (숨기기), 행(카드) 보기 (Alt+Shift+5), 클래식 분할 (`), 기준선 저장·비교 in the
+  histogram, 환경 점검, 화면 설정 (the colour mode menu stays), 수집 계획 미리보기, the
+  AI에게 맡기기 text, the list footer's 진단 and the key hints on the landing and status bar. A
+  saved link with `view=cards` opens the column view. `rapidtriage doctor` and
+  `rapidtriage collect-plan` are unchanged.
+- API routes only those parts called: `GET /api/runs/{run_id}/artifact-family-counts`,
+  `GET /api/runs/{run_id}/histogram`, `GET /api/runs/{run_id}/issues` (use `/problems`),
+  `GET|POST /api/cases/{case_id}/histogram-baselines`, `GET /api/collect/profiles` and
+  `POST /api/collect/plan`. Baselines already saved in a case database stay in it.
 - Root-level legacy scripts outside the package: the old dashcam renamer and
   ingester (`dashcam-rename` and `dashcam-ingest` replace them), `hash_videos.py`,
   `requirements-rename-dashcam.txt` (the `[dashcam]` extra replaces it) and the

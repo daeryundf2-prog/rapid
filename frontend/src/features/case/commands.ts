@@ -1,9 +1,15 @@
 import { runSampleCase } from "../../api/runs";
-import type { Command } from "../../contracts/command";
+import type { Command, CommandContext } from "../../contracts/command";
 import { navigate, registerCommand } from "../tree/adapter";
 import { caseLinkOf } from "./caseLink";
 import { useCaseDialogs } from "./dialogs";
-import { EXPORT_ACTIONS, exportDisabledReason, performExport } from "./exports";
+import {
+  type ExportAction,
+  exportDisabledReason,
+  OTHER_EXPORT_ACTIONS,
+  performExport,
+  REPORT_ACTION,
+} from "./exports";
 import { draftKeywordsFor, useSearchState } from "./searchState";
 
 export const RUN_ACTIVE_REASON = "실행 중 처리 작업이 있습니다";
@@ -33,6 +39,12 @@ export function buildCaseCommands(facts: CaseCommandFacts): Command[] {
   const notify = (message: string) => dialogs().setNotice(message);
   const fail = (error: unknown) =>
     dialogs().setNotice(error instanceof Error ? error.message : "작업에 실패했습니다.", true);
+  const exportReason = (action: ExportAction) => (ctx: CommandContext) =>
+    exportDisabledReason(action, {
+      runId: ctx.runId,
+      runIsActive: ctx.runIsActive,
+      reportCandidates: facts.reportCandidates,
+    });
 
   const commands: Command[] = [
     {
@@ -132,12 +144,6 @@ export function buildCaseCommands(facts: CaseCommandFacts): Command[] {
       },
     },
     {
-      id: "case.doctor",
-      label: "환경 점검",
-      group: "case",
-      run: () => dialogs().openDialog("doctor"),
-    },
-    {
       id: "case.delete",
       label: "현재 케이스 삭제…",
       group: "case",
@@ -166,25 +172,20 @@ export function buildCaseCommands(facts: CaseCommandFacts): Command[] {
       run: () => useSearchState.getState().setPopoverOpen(true),
     },
     {
-      id: "export.open",
+      id: REPORT_ACTION.commandId,
       label: "보고서 내보내기…",
       group: "export",
-      disabledReason: (ctx) => (ctx.runId ? undefined : NO_CASE),
+      disabledReason: exportReason(REPORT_ACTION),
       run: () => dialogs().openDialog("report"),
     },
   ];
 
-  for (const action of EXPORT_ACTIONS) {
+  for (const action of OTHER_EXPORT_ACTIONS) {
     commands.push({
       id: action.commandId,
       label: `${action.label} 내보내기`,
       group: "export",
-      disabledReason: (ctx) =>
-        exportDisabledReason(action, {
-          runId: ctx.runId,
-          runIsActive: ctx.runIsActive,
-          reportCandidates: facts.reportCandidates,
-        }),
+      disabledReason: exportReason(action),
       run: async (ctx) => {
         if (!ctx.runId) return;
         try {

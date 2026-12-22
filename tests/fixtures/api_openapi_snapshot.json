@@ -52,10 +52,6 @@
     "/api/cases/{case_id}/evidence/{citation_id}/hash": {
       "post": "rehash_evidence_api_cases__case_id__evidence__citation_id__hash_post"
     },
-    "/api/cases/{case_id}/histogram-baselines": {
-      "get": "list_baselines_api_cases__case_id__histogram_baselines_get",
-      "post": "create_baseline_api_cases__case_id__histogram_baselines_post"
-    },
     "/api/cases/{case_id}/memory": {
       "get": "case_memory_api_cases__case_id__memory_get"
     },
@@ -80,12 +76,6 @@
     "/api/cases/{case_id}/tags/{tag_id}": {
       "delete": "delete_tag_api_cases__case_id__tags__tag_id__delete",
       "patch": "update_tag_api_cases__case_id__tags__tag_id__patch"
-    },
-    "/api/collect/plan": {
-      "post": "collect_plan_api_collect_plan_post"
-    },
-    "/api/collect/profiles": {
-      "get": "collect_profiles_api_collect_profiles_get"
     },
     "/api/crash-reports": {
       "get": "crash_reports_api_crash_reports_get"
@@ -176,9 +166,6 @@
     "/api/runs/{run_id}/artifact-export/status": {
       "get": "get_artifact_export_status_api_runs__run_id__artifact_export_status_get"
     },
-    "/api/runs/{run_id}/artifact-family-counts": {
-      "get": "get_artifact_family_counts_api_runs__run_id__artifact_family_counts_get"
-    },
     "/api/runs/{run_id}/artifacts": {
       "get": "get_run_artifacts_api_runs__run_id__artifacts_get"
     },
@@ -258,9 +245,6 @@
     "/api/runs/{run_id}/fs-tree": {
       "get": "get_fs_tree_api_runs__run_id__fs_tree_get"
     },
-    "/api/runs/{run_id}/histogram": {
-      "get": "run_histogram_api_runs__run_id__histogram_get"
-    },
     "/api/runs/{run_id}/indicators": {
       "get": "get_run_indicators_api_runs__run_id__indicators_get"
     },
@@ -272,9 +256,6 @@
     },
     "/api/runs/{run_id}/installed-programs/rows": {
       "get": "get_installed_programs_rows_api_runs__run_id__installed_programs_rows_get"
-    },
-    "/api/runs/{run_id}/issues": {
-      "get": "get_run_issues_api_runs__run_id__issues_get"
     },
     "/api/runs/{run_id}/media/groups": {
       "get": "get_media_groups_api_runs__run_id__media_groups_get"

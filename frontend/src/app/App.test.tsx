@@ -176,13 +176,13 @@ describe("App shell", () => {
     expect(recent.getAttribute("href")).toBe("#/case/run-aaaaaaaa/intake");
   });
 
-  it("접수 · 처리 · 보고 are two columns; the viewer appears on 탐색 · 검토 only (S9)", () => {
+  it("접수 · 처리 are two columns, 보고 one page; the viewer appears on 탐색 · 검토 only (S9)", () => {
     renderApp();
     const shell = screen.getByTestId("workbench-shell");
     for (const [collection, columns] of [
       ["intake", "two"],
       ["process", "two"],
-      ["outputs", "two"],
+      ["outputs", "one"],
       ["files", "three"],
       ["review", "three"],
     ] as const) {
@@ -190,7 +190,7 @@ describe("App shell", () => {
       expect(shell.getAttribute("data-columns"), collection).toBe(columns);
       const viewer = screen.queryByRole("complementary", { name: "뷰어 패널" });
       expect(Boolean(viewer), collection).toBe(columns === "three");
-      expect(screen.getByTestId("tree-region")).toBeTruthy();
+      expect(Boolean(screen.queryByTestId("tree-region")), collection).toBe(columns !== "one");
     }
   });
 
@@ -212,12 +212,9 @@ describe("App shell", () => {
     // 취소 / 재시도 only show when they apply (review #8): a running run offers 취소 only.
     expect(screen.queryByTestId("run-retry")).toBeNull();
     expect(screen.getByTestId("run-cancel").getAttribute("aria-disabled")).toBeNull();
-    // 접수 dashboard (S7) replaces the grid on the intake node: statuses with their subject (F9) on
-    // top; the processing-details card is folded on a first visit.
     await waitFor(() => expect(screen.getByTestId("dash-status").textContent).toContain("처리 오류1"));
     const intake = screen.getByTestId("intake-pane");
     expect(intake.textContent).toContain("처리실행 중");
-    expect(intake.textContent).toContain("케이스 처리 세부");
     // WHY: processing quality is not evidence; 처리 문제 and 처리 설정 스냅샷 live on the 처리 stage.
     expect(within(intake).queryByRole("region", { name: "처리 문제" })).toBeNull();
     expect(within(intake).queryByRole("region", { name: "처리 설정 스냅샷" })).toBeNull();

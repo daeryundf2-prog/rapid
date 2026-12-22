@@ -98,16 +98,6 @@
   gap: 2px;
 }
 
-/* Command lists in a stage panel (보고 › 내보내기): one column of equal-width buttons (fe-audit C2). */
-.stage-panel ul > li > .button,
-.stage-panel ul > li > .disabled-reason,
-.stage-panel ul > li > .command-with-reason,
-.stage-panel ul > li > .command-with-reason > .button,
-.stage-panel ul > li > .disabled-reason > .button {
-  width: 100%;
-  justify-content: flex-start;
-}
-
 /* Phones: a 48px rail leaves the page its width (fe-audit C3). */
 @media (max-width: 599.98px) {
   .stage-rail {
@@ -188,15 +178,16 @@
   display: none;
 }
 
-/* 보고 left panel: in-page section links (buttons styled as the panel's links). */
-.stage-panel button.stage-link {
-  width: 100%;
-  border: 0;
-  background: none;
-  font: inherit;
-  font-size: var(--fs-table-aux);
-  text-align: left;
-  cursor: pointer;
+/* 처리 panel: the state of an analysis that never ran is plain text (a chip once it has run). */
+.stage-link > .status-chip,
+.stage-link-state {
+  flex: none;
+  margin-left: auto;
+}
+
+.stage-link-state {
+  color: var(--text-muted);
+  font-weight: 400;
 }
 
 /* 특이사항 grade links: one line saying what the grade means. */
@@ -212,91 +203,6 @@
   font-size: var(--fs-table-aux);
 }
 
-/* 처리 panel analysis cards (visual-polish S8): state · last run · run, ahead of the run list. */
-.stage-panel ul.process-cards {
-  gap: var(--space-1);
-}
-
-/* Two-line card (visual-polish B2 #4): name + state badge / last-run line, with a 32px run
-   icon button on the right. The name wraps instead of truncating at the 260px panel width. */
-.process-card {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 32px;
-  grid-template-rows: auto auto;
-  align-items: center;
-  column-gap: var(--space-2);
-  row-gap: var(--space-1);
-  /* Every card is the same 58px (review #11): one title line, one ellipsized meta line. */
-  box-sizing: border-box;
-  height: 58px;
-  padding: var(--space-2) var(--space-2) var(--space-2) var(--space-3);
-  border: 1px solid var(--line-subtle);
-  border-radius: var(--radius);
-  background: var(--bg-panel);
-}
-
-.process-card.is-current {
-  border-color: var(--accent);
-  background: var(--bg-selected);
-}
-
-.process-card-link {
-  grid-column: 1;
-  display: flex;
-  align-items: center;
-  gap: var(--space-1);
-  min-width: 0;
-  color: var(--text);
-  text-decoration: none;
-  font-size: var(--fs-table-aux);
-  font-weight: 600;
-}
-
-.process-card-title {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  line-height: 20px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.process-card-link:hover .process-card-title {
-  text-decoration: underline;
-}
-
-.process-card-link:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
-  border-radius: 2px;
-}
-
-.process-card-link > .status-chip {
-  flex: none;
-  margin-left: auto;
-}
-
-.process-card-last {
-  grid-column: 1;
-  min-width: 0;
-  overflow: hidden;
-  color: var(--text-muted);
-  font-size: var(--fs-aux);
-  font-variant-numeric: tabular-nums;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.process-card-run {
-  color: var(--accent);
-}
-
-.process-cards .process-card > .disabled-reason,
-.process-cards .process-card > .process-card-run {
-  grid-column: 2;
-  grid-row: 1 / span 2;
-}
-
 /* 처리 계획: the full step table, no inner height cap (visual-polish S8). */
 .process-plan-head {
   display: flex;
@@ -304,6 +210,20 @@
   flex-wrap: wrap;
   gap: var(--space-1) var(--space-3);
   margin-bottom: var(--space-1);
+}
+
+.stage-page .process-plan-head > h3 {
+  margin: 0;
+}
+
+summary.process-plan-head {
+  display: list-item;
+  cursor: pointer;
+}
+
+.stage-page summary.process-plan-head > h3 {
+  display: inline;
+  margin-inline: var(--space-1) var(--space-2);
 }
 
 .process-plan-tally {
@@ -354,30 +274,49 @@
 .stage-page {
   display: flex;
   flex-direction: column;
-  gap: var(--space-3);
-  padding: var(--space-3);
+  gap: var(--space-5);
+  padding: var(--space-3) var(--space-4) var(--space-5);
   height: 100%;
   overflow-y: auto;
   background: var(--bg);
   color: var(--text);
 }
 
-.stage-page h2 {
+.stage-page-title {
   margin: 0;
+  font-size: var(--fs-case);
+  letter-spacing: var(--tracking-heading);
+}
+
+.stage-page-title:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.stage-section-meta {
+  margin-inline-start: var(--space-2);
+  color: var(--text-muted);
+  font-size: var(--fs-table-aux);
+  font-weight: 400;
+}
+
+.stage-page h2 {
+  margin: 0 0 var(--space-2);
   font-size: var(--fs-screen-title);
   letter-spacing: var(--tracking-heading);
 }
 
 .stage-page h3 {
-  margin: 0 0 var(--space-1);
+  margin: 0 0 var(--space-2);
   font-size: var(--fs-panel-title);
   font-weight: 600;
 }
 
-.stage-section {
-  border: 1px solid var(--line-subtle);
-  border-radius: 4px;
-  padding: var(--space-2) var(--space-3);
+/* Sections are told apart by space; the page's one framed block is the run / the next step. */
+.stage-section.is-lead {
+  padding: var(--space-4);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
   background: var(--bg-panel);
 }
 
@@ -400,21 +339,19 @@
 .analysis-cards {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
-  gap: var(--space-2);
+  gap: var(--space-4) var(--space-5);
 }
 
 .analysis-card {
   display: flex;
   flex-direction: column;
   gap: var(--space-1);
-  border: 1px solid var(--line-subtle);
-  border-radius: var(--radius);
-  padding: var(--space-2);
-  background: var(--bg-panel);
 }
 
 .analysis-card.is-selected {
-  border-color: var(--accent);
+  padding: var(--space-3);
+  border-radius: var(--radius);
+  background: var(--bg-selected);
   /* The selected card shows its history table: give it the whole row. */
   grid-column: 1 / -1;
 }
@@ -440,6 +377,8 @@
 }
 
 .analysis-card h3 {
+  margin: 0;
+  font-size: var(--fs-body);
   display: flex;
   align-items: center;
   gap: var(--space-1);
@@ -607,7 +546,7 @@
   font-size: var(--fs-table-aux);
 }
 
-.report-export-more {
+.stage-page .report-export-more {
   margin: var(--space-3) 0 var(--space-1);
   font-size: var(--fs-body);
   font-weight: 600;
@@ -679,10 +618,6 @@
 }
 
 /* 처리 계획표 (R4 V1): group rows with a bar + "3/5 태스크", indented task rows, row × buttons. */
-.run-plan-controls {
-  margin-bottom: var(--space-2);
-}
-
 .run-plan-stale,
 .process-run-note.is-warn {
   color: var(--warn);

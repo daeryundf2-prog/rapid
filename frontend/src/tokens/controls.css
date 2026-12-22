@@ -280,12 +280,6 @@ input[type="radio"]:disabled:checked {
   border-radius: 2px;
 }
 
-.progress-label {
-  color: var(--text-muted);
-  font-size: var(--fs-table-aux);
-  font-variant-numeric: tabular-nums;
-}
-
 /* --- buttons ------------------------------------------------------------------ */
 
 .button,
@@ -874,15 +868,6 @@ button.chip:hover {
   flex: 1;
   min-width: 0;
   overflow-wrap: anywhere;
-}
-
-.toast-title {
-  font-weight: 600;
-}
-
-.toast-detail {
-  color: var(--text-muted);
-  font-size: var(--fs-table-aux);
 }
 
 .toast > .icon-btn {
