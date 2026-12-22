@@ -9,7 +9,7 @@ from pathlib import Path
 
 from ...core.models import ArtifactRecord
 from ...core.triage_rules.email import folder_is_deleted
-from .constants import EXPORT_ITEM_LIMIT, ITEM_DIR_RE
+from .constants import EXPORT_ITEM_LIMIT, ITEM_DIR_RE, MAX_ENCLOSED_ITEM_DEPTH
 from .records import (
     attachment_counts,
     body_fields,
@@ -30,8 +30,49 @@ from .values import (
     safe_folder,
 )
 
+MESSAGE_KINDS = ("message", "email", "item")
+APPOINTMENT_KINDS = ("appointment", "meeting")
+ENCLOSED_MESSAGE_FIELDS = (
+    "message_id",
+    "subject",
+    "from",
+    "to",
+    "cc",
+    "bcc",
+    "date",
+    "body_preview",
+    "body_sha256",
+    "attachment_count",
+    "inline_attachment_count",
+    "attachments",
+)
 
-def pffexport_message(item_dir: Path, *, folder: str, deleted: str) -> dict[str, object]:
+
+def enclosed_item_attachment(attachment_dir: Path, *, depth: int) -> dict[str, object]:
+    """Entry of an attached Outlook item, which pffexport writes as ``Attachment00001/Message00001`` instead of a
+    file: no bytes to size or hash. Its text and attachments belong to this entry, not to the enclosing message."""
+    entry: dict[str, object] = {"filename": attachment_dir.name, "size": None, "sha256": "", "content_type": "", "inline": False}
+    try:
+        item_dir = next((path for path in sorted(attachment_dir.iterdir()) if ITEM_DIR_RE.match(path.name) and path.is_dir()), None)
+        if item_dir is None:
+            return {**entry, "enclosed_item_status": "missing"}
+        kind = ITEM_DIR_RE.match(item_dir.name).group("kind").lower()  # type: ignore[union-attr]
+        entry["enclosed_item_kind"] = kind
+        if depth >= MAX_ENCLOSED_ITEM_DEPTH:
+            return {**entry, "enclosed_item_status": "depth-limited"}
+        if kind in MESSAGE_KINDS:
+            message = pffexport_message(item_dir, folder="", deleted="", depth=depth + 1)
+            return {**entry, "enclosed_item_status": "read", "enclosed_message": {name: message[name] for name in ENCLOSED_MESSAGE_FIELDS}}
+        if kind in APPOINTMENT_KINDS:
+            return {**entry, "enclosed_item_status": "read", "enclosed_event": pffexport_appointment(item_dir)}
+        if kind == "contact":
+            return {**entry, "enclosed_item_status": "read", "enclosed_contact": pffexport_contact(item_dir)}
+    except (OSError, ValueError, UnicodeError, LookupError) as exc:
+        return {**entry, "enclosed_item_status": f"unreadable: {type(exc).__name__}"}
+    return {**entry, "enclosed_item_status": "not-read"}
+
+
+def pffexport_message(item_dir: Path, *, folder: str, deleted: str, depth: int = 0) -> dict[str, object]:
     fields = dict(parse_label_lines(read_text_bounded(item_dir / "OutlookHeaders.txt")))
     headers = HeaderParser(policy=HEADER_POLICY).parsestr(read_text_bounded(item_dir / "InternetHeaders.txt"))
     recipients = recipient_lists(read_text_bounded(item_dir / "Recipients.txt"))
@@ -52,7 +93,11 @@ def pffexport_message(item_dir: Path, *, folder: str, deleted: str) -> dict[str,
             break
     attachments_dir = item_dir / "Attachments"
     attachments = (
-        [file_attachment(path) for path in sorted(attachments_dir.iterdir(), key=lambda p: p.name.lower()) if path.is_file()][:200]
+        [
+            enclosed_item_attachment(path, depth=depth) if path.is_dir() else file_attachment(path)
+            for path in sorted(attachments_dir.iterdir(), key=lambda p: p.name.lower())
+            if path.is_file() or path.is_dir()
+        ][:200]
         if attachments_dir.is_dir()
         else []
     )
@@ -160,7 +205,7 @@ def normalize_pffexport_tree(export_dir: Path, *, base: Mapping[str, object]) ->
             kind = ITEM_DIR_RE.match(item_dir.name).group("kind").lower()  # type: ignore[union-attr]
             item = f"{tree.name}/{safe_folder(relative.parts)}"
             try:
-                if kind in ("message", "email", "item"):
+                if kind in MESSAGE_KINDS:
                     message = pffexport_message(item_dir, folder=folder, deleted=deleted)
                     if not any(message.get(key) for key in ("from", "to", "subject", "date", "body_sha256", "attachments")):
                         counts["errors"] += 1  # unreadable item folder: nothing to report
@@ -171,7 +216,7 @@ def normalize_pffexport_tree(export_dir: Path, *, base: Mapping[str, object]) ->
                     counts["messages"] += 1
                     counts["attachments"] += len(rows) - 1
                     records.extend(rows)
-                elif kind in ("appointment", "meeting"):
+                elif kind in APPOINTMENT_KINDS:
                     records.append(calendar_record(pffexport_appointment(item_dir), base=base, folder=folder, item=item))
                     counts["events"] += 1
                 elif kind == "contact":

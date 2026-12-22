@@ -119,6 +119,7 @@ def attachment_record(attachment: Mapping[str, object], message: Mapping[str, ob
             "folder": message.get("folder", ""),
             "deleted_state": message.get("deleted_state", ""),
             "export_item": message.get("export_item", ""),
+            **{key: value for key, value in attachment.items() if key.startswith("enclosed_")},
         },
     )
 

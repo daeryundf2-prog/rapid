@@ -10,11 +10,13 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from rapidtriage.artifacts.email_pst import (
     collect_outlook_container,
     normalize_pffexport_tree,
     normalize_readpst_tree,
+    pffexport,
 )
 from tests.email_pst_fixtures import PST_HEADER, write_item
 
@@ -110,6 +112,48 @@ class PffexportTests(unittest.TestCase):
         self.assertEqual((first["attachment_count"], first["inline_attachment_count"]), (2, 1))
         self.assertEqual(second["attachment_count"], 0)
         self.assertEqual((counts["messages"], counts["attachments"]), (2, 3))
+
+    def test_attached_outlook_items_are_entries_of_their_message(self) -> None:
+        """libpff ``export_handle_export_attachment_item``: an attached item becomes the folder
+        ``Attachments/Attachment%05d`` with one item folder inside; an item the store lacks leaves it empty."""
+        inner = {"OutlookHeaders.txt": "Subject:\tenclosed\nClient submit time:\tMar 04, 2024 01:00:00 UTC\n", "Message.txt": "inner body"}
+        with tempfile.TemporaryDirectory() as tmp:
+            message = write_item(Path(tmp) / "m.export/Sent Items/Message00001", {"OutlookHeaders.txt": "Subject:\touter\n", "Message.txt": "outer body"}, {"a.txt": b"file"})
+            nested = write_item(message / "Attachments/Attachment00001/Message00001", inner, {"deep.pdf": b"%PDF"})
+            write_item(nested / "Attachments/Attachment00002/Contact00001", {"Contact.txt": "Given name:\tBob\n"})
+            write_item(message / "Attachments/Attachment00003/Appointment00001", {"Appointment.txt": "Subject:\tWeekly\n"})
+            write_item(message / "Attachments/Attachment00004/Task00001", {"Task.txt": "Subject:\tx\n"})
+            (message / "Attachments/Attachment00005").mkdir()
+            records, counts = normalize_pffexport_tree(Path(tmp), base=BASE)
+        rows = Rows(records)
+        outer = rows.of("email-message")
+        self.assertEqual([(row["subject"], row["body_preview"], row["attachment_count"]) for row in outer], [("outer", "outer body", 5)])
+        files = {row["filename"]: row for row in rows.of("email-attachment")}
+        self.assertEqual(list(files), ["a.txt", "Attachment00001", "Attachment00003", "Attachment00004", "Attachment00005"])
+        enclosed = files["Attachment00001"]
+        self.assertEqual((enclosed["message_subject"], enclosed["size"], enclosed["sha256"]), ("outer", None, ""))
+        found = enclosed["enclosed_message"]
+        self.assertEqual((found["subject"], found["date"], found["body_preview"]), ("enclosed", "2024-03-04T01:00:00Z", "inner body"))
+        deep, contact = sorted(found["attachments"], key=lambda item: item["filename"], reverse=True)
+        self.assertEqual((deep["filename"], deep["sha256"]), ("deep.pdf", hashlib.sha256(b"%PDF").hexdigest()))
+        self.assertEqual(contact["enclosed_contact"]["display_name"], "Bob")
+        self.assertEqual(files["Attachment00003"]["enclosed_event"]["summary"], "Weekly")
+        self.assertEqual((files["Attachment00004"]["enclosed_item_kind"], files["Attachment00004"]["enclosed_item_status"]), ("task", "not-read"))
+        self.assertEqual(files["Attachment00005"]["enclosed_item_status"], "missing")
+        self.assertEqual((counts["messages"], counts["attachments"], counts["errors"]), (1, 5, 0))
+
+    def test_nesting_of_attached_messages_is_bounded(self) -> None:
+        with mock.patch.object(pffexport, "MAX_ENCLOSED_ITEM_DEPTH", 1), tempfile.TemporaryDirectory() as tmp:
+            item = Path(tmp) / "m.export/Inbox/Message00001"
+            for name in ("one", "two", "three"):
+                write_item(item, {"OutlookHeaders.txt": f"Subject:\t{name}\n"})
+                item = item / "Attachments/Attachment00001/Message00001"
+            records, _counts = normalize_pffexport_tree(Path(tmp), base=BASE)
+        entry = Rows(records).of("email-message")[0]["attachments"][0]
+        self.assertEqual(entry["enclosed_message"]["subject"], "two")
+        inner = entry["enclosed_message"]["attachments"][0]
+        self.assertEqual((inner["enclosed_item_kind"], inner["enclosed_item_status"]), ("message", "depth-limited"))
+        self.assertNotIn("enclosed_message", inner)
 
     def test_orphan_and_recovered_trees_are_not_reported_as_live_mail(self) -> None:
         rows, _counts = self.normalise(
