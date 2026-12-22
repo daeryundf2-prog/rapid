@@ -10,6 +10,7 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 from ..sqlite_snapshot import open_sqlite_snapshot
+from ..textnorm import lowered_offset_map
 from .constants import (
     DEFAULT_MAX_HEX_BYTES,
     DEFAULT_SOURCE_SEARCH_BYTES,
@@ -234,13 +235,15 @@ def search_preview_text(
     normalized_limit = normalize_limit(limit, default=100, maximum=10_000)
     normalized_context = normalize_limit(context, default=120, maximum=2_000)
     lower_text = text.lower()
+    original_offset = lowered_offset_map(text, lower_text)
     matches: list[dict[str, object]] = []
     for keyword in keywords:
         start = 0
         while len(matches) < normalized_limit:
-            offset = lower_text.find(keyword, start)
-            if offset < 0:
+            index = lower_text.find(keyword, start)
+            if index < 0:
                 break
+            offset = original_offset(index)
             line = text.count("\n", 0, offset) + 1
             line_start = text.rfind("\n", 0, offset) + 1
             snippet_start = max(0, offset - normalized_context)
@@ -257,7 +260,7 @@ def search_preview_text(
                     "source_path": relative_path,
                 }
             )
-            start = offset + max(1, len(keyword))
+            start = index + max(1, len(keyword))
         if len(matches) >= normalized_limit:
             break
     matches.sort(key=lambda item: int(item["offset"]))

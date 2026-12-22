@@ -17,6 +17,7 @@ Only matching and indexing normalize. Provider output values stay as parsed.
   ``\\d``). ``unicode61`` folds case and strips diacritics but does not compose
   Hangul jamo, so NFC on both the inserted text and the MATCH query is what
   makes NFD Korean searchable.
+* :func:`lowered_offset_map` - offsets found in ``text.lower()`` back to ``text``.
 * :func:`locate_normalized` - find a normalized needle in original text and
   return the matching span on the NFC form of that text, for previews.
   Normalization changes string length (NFD -> NFC shrinks, ``ß`` -> ``ss``
@@ -26,10 +27,14 @@ Only matching and indexing normalize. Provider output values stay as parsed.
 from __future__ import annotations
 
 import functools
+import re
 import unicodedata
+from bisect import bisect_right
+from collections.abc import Callable
 
 __all__ = [
     "locate_normalized",
+    "lowered_offset_map",
     "normalize_nfc",
     "normalize_search_term",
     "normalize_search_text",
@@ -58,6 +63,17 @@ def normalize_search_text(value: str) -> str:
 def normalize_search_term(value: str) -> str:
     """Cached :func:`normalize_search_text` for short, repeated needles (rule terms, keywords)."""
     return normalize_search_text(value)
+
+
+def lowered_offset_map(text: str, lowered: str) -> Callable[[int], int]:
+    """Map a character offset in ``lowered`` (``text.lower()``) to the offset of that character in ``text``.
+
+    ``İ`` (U+0130) is the only character whose lower case is longer (``i`` + U+0307).
+    """
+    if len(lowered) == len(text):
+        return lambda offset: offset
+    added = [match.start() + count for count, match in enumerate(re.finditer("\u0130", text), start=1)]
+    return lambda offset: offset - bisect_right(added, offset)
 
 
 def locate_normalized(text: str, needle: str) -> tuple[str, int, int] | None:

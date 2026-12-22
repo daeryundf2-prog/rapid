@@ -12,6 +12,7 @@ from ....core.source_reader.sqlite_tables import (
     is_sqlite_text_type,
     quote_sqlite_identifier,
 )
+from ....core.textnorm import lowered_offset_map
 from ..helpers import optional_int_for_api, stable_payload_sha256
 from ..search import snippet_around
 from .database import (
@@ -130,6 +131,7 @@ def _row_matches(
             offset = lowered.find(keyword)
             if offset < 0:
                 continue
+            offset = lowered_offset_map(text, lowered)(offset)
             rowid = row["__rapid_source_rowid"] if rowid_available else ""
             primary_key_values = {name: sqlite_preview_value(row[name]) for name in primary_key_columns}
             query_hash = stable_payload_sha256(

@@ -28,7 +28,14 @@ try:
         build_source_search,
         encode_source_search_resume_token,
     )
-    from rapidtriage.core.source_reader.search import search_sqlite_source
+    from rapidtriage.api.app.runops.text_scan import (
+        search_plain_text_file,
+        search_text_content,
+    )
+    from rapidtriage.core.source_reader.search import (
+        search_preview_text,
+        search_sqlite_source,
+    )
 
     HAS_FASTAPI = True
 except ModuleNotFoundError:  # pragma: no cover - optional dependency
@@ -158,6 +165,28 @@ class KeywordSearchTests(_DatabaseCase):
         )
         self.assertIn("NEEDLE", matches[0]["snippet"])
         self.assertEqual((truncated, state["sqlite_scanned_row_count"]), (False, 2))
+
+    def test_offsets_count_the_characters_of_the_text_itself(self) -> None:
+        """``İ`` is the one character whose lower case is two characters; an offset cites the text, not its lower case."""
+        self.assertEqual([code for code in range(0x110000) if len(chr(code).lower()) != 1], [0x130])
+        text = "İ" * 20 + "x\n" + "İ" * 5 + "Needle İ needle"
+        cell_offsets, line_offsets = [27, 36], [5, 14]
+        self.assertEqual([text[offset:offset + 6].lower() for offset in cell_offsets], ["needle"] * 2)
+        self.create("CREATE TABLE t (a TEXT)", "t", [(text,)])
+        cell, _, _ = self.search("needle", context=0)
+        self.assertEqual([(m["offset"], m["snippet"]) for m in cell], [(cell_offsets[0], "...Needle...")])
+        for name, matches in (
+            ("document text", search_text_content(text, ["needle"], limit=9, context=1)),
+            ("source-search command", search_preview_text(text, ["needle"], relative_path="n.txt", limit=9, context=1)),
+        ):
+            with self.subTest(name):
+                self.assertEqual([(m["line"], m["offset"]) for m in matches], [(2, offset) for offset in cell_offsets])
+                self.assertEqual([m["snippet"].strip(". ") for m in matches], ["İNeedle", "needle"])
+        plain = self.path.with_name("n.txt")
+        plain.write_text(text, encoding="utf-8", newline="")
+        matches, _ = search_plain_text_file(plain, ["needle"], limit=9, context=0)
+        self.assertEqual([(m["line"], m["offset"], m["snippet"].strip(".")) for m in matches],
+                         [(2, line_offsets[0], "Needle"), (2, line_offsets[1], "needle")])
 
     def test_every_column_with_text_affinity_is_searched(self) -> None:
         """https://www.sqlite.org/datatype3.html 3.1: CHAR, CLOB or TEXT anywhere in the type; Chromium's urls.url is LONGVARCHAR."""
