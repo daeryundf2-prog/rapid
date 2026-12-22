@@ -11,6 +11,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from rapidtriage.artifacts.windows.os_account.native_sam import decode_sam_group_c
 from rapidtriage.artifacts.windows.registry import (
     NativeRegistryHive,
     collect_reg_export,
@@ -921,6 +922,26 @@ class NetworkKeyClassificationTests(unittest.TestCase):
             found = classify_user_activity_key(f"{user}\\Network\\Z")
             assert found is not None
             self.assertEqual(found["category"], "network-share")
+
+
+class DomainGroupTests(unittest.TestCase):
+    # C value of SAM\\Domains\\Account\\Groups\\00000201 in the hive test_data/SAM of github.com/libyal/winreg-kb.
+    GROUP_C = bytes.fromhex(
+        "020001000102000007000000910000000000000000000000b000000002000100b00000000800000000000000b80000001c00"
+        "000000000000d400000064000000030000000100148090000000a00000001400000044000000020030000200000002c01400"
+        "0e00050101010000000000010000000002c01400ffff1f0001010000000000050700000002004c0003000000000014001100"
+        "0200010100000000000100000000000018001f000f0001020000000000052000000020020000000018001f000f0001020000"
+        "00000005200000002402000001020000000000052000000020020000010200000000000520000000200200004e006f006e00"
+        "65004f007200640069006e00610072007900200075007300650072007300f4010000f5010000e9030000"
+    ).ljust(380, b"\x00")
+
+    def test_members_of_a_domain_group(self) -> None:
+        """winreg-kb "Domains", Groups C value data: RID at 4, descriptors at 32, 44 and 56 relative to offset 68; the
+        member array has room for 25 RIDs and three are in use."""
+        self.assertEqual(
+            decode_sam_group_c(self.GROUP_C),
+            {"rid": 513, "group_name": "None", "comment": "Ordinary users", "member_count": 3, "member_rids": [500, 501, 1001]},
+        )
 
 
 class MergedFreeCellTests(CollectorTestCase):
