@@ -14,6 +14,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from rapidtriage.core.artifact_profiles import hoist_constant_blocks
 from rapidtriage.core.case_db import open_case_database
 from rapidtriage.core.run.persist import CASE_DB_FILE_NAME
 from rapidtriage.core.search import run_unified_search
@@ -175,6 +176,29 @@ class CaseSearchReferenceTests(unittest.TestCase):
             self.assertEqual([match["source"] for match in result["matches"]], ["indicators"])
             self.assertEqual(self.search("evil", sources=["artifacts"], limit=3)["summary"]["source_counts"], {"artifacts": 3})
 
+    def test_a_value_every_row_of_a_type_shares_is_found(self) -> None:
+        rows = [{"provider": "p", "artifact_type": "browser-history", "path": f"/ev/{i}", "details": {
+            "title": "공유제목단어", "user": "alice", "visit": f"v{i}", "coverage_status": "boilerplate-text"}} for i in range(4)]
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            hoisted, profiles = hoist_constant_blocks(rows)
+            self.assertNotIn("title", hoisted[0]["details"])
+            output = root / "rows.json"
+            output.write_text(json.dumps({"artifacts": hoisted, "artifact_type_profiles": profiles}, ensure_ascii=False), encoding="utf-8")
+            db_path = root / CASE_DB_FILE_NAME
+            summary = {"root": str(root), "output_dir": str(root), "outputs": {"artifacts_browser": str(output), "case_db": str(db_path)}}
+            database = open_case_database(db_path)
+            database.import_run_output(summary, case_id="case", hash_files=False)
+            for keyword, expected in (("공유제목단어", 4), ("alice", 4), ("v2", 1), ("boilerplate-text", 0)):
+                with self.subTest(keyword=keyword):
+                    self.assertEqual(len(self.found_web(summary, keyword)), expected)
+                    result = database.search_case(case_id="case", keywords=[keyword])
+                    self.assertEqual(result["summary"]["match_count"], expected)
+
+    def found_web(self, summary: dict[str, object], keyword: str) -> list[object]:
+        result = run_unified_search(summary, [keyword], sources=["web"], include_ocr=False, include_analysis=False)
+        self.assertEqual(result["backend"], "fts", result.get("index_error"))
+        return result["matches"]
     def test_a_keyword_the_index_cannot_look_up_is_disclosed_as_a_bounded_scan(self) -> None:
         self.import_texts(["★ 중요", "무관"])
         plan = {row["source"]: row for row in self.search("★")["large_case_search_plan"]["sources"]}
