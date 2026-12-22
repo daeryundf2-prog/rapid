@@ -374,5 +374,19 @@ class ExtensionRecordTests(unittest.TestCase):
         self.assertIn("$MFT record 40 (sequence 7)", rows["42"]["recovery"]["limitations"][0])
 
 
+class TimestampRuleTests(unittest.TestCase):
+    def analysis(self, si: tuple[int, int, int, int], fn: tuple[int, int, int, int]) -> dict[str, object]:
+        names = [filesystem.parse_file_name_attribute(synth.file_name("a.txt", USERS, fn))]
+        return filesystem.mft_timestamp_stomping_analysis(filesystem.parse_standard_information(synth.standard_information(si)), names)
+
+    def test_copied_file_is_not_called_time_stomping(self) -> None:
+        """Microsoft KB 299648: a copy "keeps the same modified date and time but changes the created date and time"."""
+        copied, written = synth.ticks(1), synth.ticks(1) - 90 * 86_400 * 10_000_000
+        copy = self.analysis((copied, written, copied, copied), (copied,) * 4)
+        self.assertEqual((copy["suspected"], copy["risk_flags"], copy["mismatch_count"]), (False, [], 1))
+        backdated = self.analysis((written, written, copied, copied), (copied,) * 4)
+        self.assertEqual(backdated["anomaly_indicators"], ["created_at:sia-earlier-than-fna"])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -89,7 +89,9 @@ def mft_timestamp_stomping_analysis(
                 # 갱신된다. $STANDARD_INFORMATION 은 파일을 쓸 때마다 갱신된다. 그래서
                 # SI 가 FN 보다 "나중" 인 것은 수정된 파일의 정상 모습이다. 거꾸로 SI 가
                 # 더 이르면 누군가 시각을 과거로 돌렸다는 뜻이다.
-                if direction == "sia-earlier-than-fna":
+                # WHY: Windows keeps the modified time of a file that it copies and gives the copy a new $FILE_NAME, so
+                # an earlier modified time alone is an ordinary copy.
+                if direction == "sia-earlier-than-fna" and field != "modified_at":
                     indicators.append(f"{field}:sia-earlier-than-fna")
         # timestomp 류 도구는 초 단위로만 시각을 쓴다: 7자리 소수점이 전부 0 이 된다.
         # 네 시각이 모두 그러면서 FN 쪽에는 소수부가 있으면 사람이 손댄 자국이다.
