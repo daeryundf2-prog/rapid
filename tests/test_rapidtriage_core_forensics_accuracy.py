@@ -9,18 +9,12 @@ from rapidtriage.cli import main
 from rapidtriage.core.forensic_accuracy import (
     CORE_FORENSIC_ACCURACY_ITEMS,
     accuracy_profile_for_item,
-    build_core_forensics_accuracy_profiles,
-    build_core_forensics_known_answer_template,
 )
 
 
 class RapidTriageCoreForensicsAccuracyTests(unittest.TestCase):
     def test_accuracy_profiles_cover_items_1_through_120_with_required_controls(self) -> None:
-        payload = build_core_forensics_accuracy_profiles()
-
-        self.assertEqual(payload["profile_count"], 120)
-        profiles = payload["profiles"]
-        self.assertEqual([item["number"] for item in profiles], list(range(1, 121)))
+        profiles = [accuracy_profile_for_item(number) for number in range(1, 121)]
         self.assertEqual(len(CORE_FORENSIC_ACCURACY_ITEMS), 120)
 
         for profile in profiles:
@@ -328,103 +322,6 @@ class RapidTriageCoreForensicsAccuracyTests(unittest.TestCase):
         self.assertIn("dependency monitoring report-grade validation plan", dependency_monitoring["required_checks"])
         self.assertIn("dependency monitoring report-grade ready slots", dependency_monitoring["required_checks"])
         self.assertIn("trusted dependency advisory/SBOM diff pass", dependency_monitoring["required_checks"])
-
-    def test_known_answer_template_maps_every_profile_to_a_dataset(self) -> None:
-        template = build_core_forensics_known_answer_template()
-
-        self.assertEqual(template["status"], "template-not-run")
-        self.assertEqual(template["item_count"], 120)
-        datasets = template["datasets"]
-        self.assertEqual([item["backlog_items"][0] for item in datasets], [str(number) for number in range(1, 121)])
-        self.assertEqual(datasets[0]["id"], "core-forensics-01")
-        self.assertEqual(datasets[-1]["id"], "core-forensics-120")
-        for dataset in datasets:
-            with self.subTest(dataset=dataset["id"]):
-                self.assertEqual(dataset["status"], "not-run")
-                self.assertIn("oracle", dataset["expected"])
-                self.assertGreaterEqual(len(dataset["expected"]["required_checks"]), 5)
-
-    def test_validation_package_includes_core_accuracy_profiles(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp_dir:
-            output = Path(tmp_dir) / "validation"
-            exit_code = main(["validation", "--output-dir", str(output), "--json"])
-
-            self.assertEqual(exit_code, 0)
-            payload = json.loads((output / "rapidtriage-validation-package.json").read_text(encoding="utf-8"))
-            profiles = payload["core_forensics_accuracy_profiles"]
-            self.assertEqual(profiles["profile_count"], 120)
-            self.assertEqual(profiles["profiles"][0]["number"], 1)
-            self.assertEqual(profiles["profiles"][-1]["number"], 120)
-            template = payload["core_forensics_known_answer_template"]
-            self.assertEqual(template["item_count"], 120)
-            self.assertEqual(template["datasets"][0]["id"], "core-forensics-01")
-            matrix = payload["validation_legal_defensibility_matrix"]
-            self.assertEqual(matrix["profile_version"], "validation-legal-defensibility-matrix-v1")
-            self.assertEqual(matrix["item_numbers"], [81, 82, 83, 84, 85, 86, 87, 88, 89, 90, 97, 98])
-            self.assertEqual(matrix["row_count"], 12)
-            self.assertEqual(len(matrix["matrix_hash"]), 64)
-            self.assertEqual(matrix["implemented_count"], 12)
-            self.assertEqual(matrix["usable_count"], 12)
-            self.assertEqual(matrix["external_evidence_required_count"], 12)
-            self.assertEqual(
-                {row["item_number"] for row in matrix["rows"] if row["component"] == "timezone normalization validation"},
-                {97},
-            )
-
-            markdown = (output / "rapidtriage-validation-report.md").read_text(encoding="utf-8")
-            self.assertIn("#1-#120 Core Forensics Accuracy Profiles", markdown)
-            self.assertIn("Native EVTX BinXML full parsing", markdown)
-            self.assertIn("Known-answer template datasets", markdown)
-
-    def test_legal_defensibility_matrix_uses_known_answer_coverage_for_report_controls(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp_dir:
-            root = Path(tmp_dir)
-            evidence = root / "legal-fixture.json"
-            evidence.write_text('{"status":"pass"}\n', encoding="utf-8")
-            manifest = root / "manifest.json"
-            manifest.write_text(
-                json.dumps(
-                    {
-                        "datasets": [
-                            {
-                                "id": f"legal-{number}",
-                                "status": "pass",
-                                "backlog_items": [number],
-                                "evidence_paths": [str(evidence)],
-                                "expected": {"required_assertions": [f"#{number} control emits report-grade metadata"]},
-                            }
-                            for number in (86, 87, 88, 89, 90, 97, 98)
-                        ]
-                    }
-                ),
-                encoding="utf-8",
-            )
-            output = root / "validation"
-
-            exit_code = main(
-                [
-                    "validation",
-                    "--output-dir",
-                    str(output),
-                    "--known-answer-manifest",
-                    str(manifest),
-                    "--json",
-                ]
-            )
-
-            self.assertEqual(exit_code, 0)
-            payload = json.loads((output / "rapidtriage-validation-package.json").read_text(encoding="utf-8"))
-            matrix = payload["validation_legal_defensibility_matrix"]
-            rows = {row["item_number"]: row for row in matrix["rows"]}
-            for number in (86, 87, 88, 89, 90, 97, 98):
-                with self.subTest(number=number):
-                    self.assertTrue(rows[number]["validated"])
-                    self.assertEqual(rows[number]["status"], "validated-internal-fixture")
-                    self.assertNotIn(f"internal-known-answer-#{number}-coverage-required", rows[number]["blockers"])
-                    self.assertGreater(rows[number]["known_answer_coverage"]["pass_count"], 0)
-            self.assertIn("timezone-known-answer-dst-corpus-required", rows[97]["blockers"])
-            self.assertIn("clock-baseline-corpus-required", rows[98]["blockers"])
-            self.assertEqual(matrix["external_evidence_required_count"], 12)
 
     def test_core_forensics_manifests_promote_validated_maturity_when_attached(self) -> None:
         # WHY: items 31-40 have their own test below, which also checks the evidence matrices.

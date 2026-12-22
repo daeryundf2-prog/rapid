@@ -5,11 +5,9 @@ from __future__ import annotations
 import argparse
 import textwrap
 
-from ...core.validation_diff_runners import VERSION_PROBE_TIMEOUT_SECONDS
-
 
 def register_validation_package_commands(sub: argparse._SubParsersAction) -> None:
-    """known-answer-qc, validation, validation-diff-runners and final-qc-report."""
+    """known-answer-qc and validation."""
     known_answer_qc = sub.add_parser(
         "known-answer-qc",
         help="Assess a known-answer corpus manifest and optional trusted manifest diff",
@@ -24,7 +22,7 @@ def register_validation_package_commands(sub: argparse._SubParsersAction) -> Non
     validation = sub.add_parser(
         "validation",
         help="Build a release validation package",
-        description="Build a release validation package with required checks, commands, documents, and known limits",
+        description="Build a release validation package with the checks to attach, known answers, tool versions and known limits",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=textwrap.dedent(
             """\
@@ -37,50 +35,8 @@ def register_validation_package_commands(sub: argparse._SubParsersAction) -> Non
     validation.add_argument("--output-dir", required=True, help="Directory for validation JSON and Markdown outputs")
     validation.add_argument("--overwrite", action="store_true", help="Allow writing into a non-empty validation output directory")
     validation.add_argument("--known-answer-manifest", help="Optional JSON manifest of NIST CFReDS/CFTT-style known-answer runs")
-    validation.add_argument("--fixture-root", help="Repository/root path used to discover parser fixture corpus coverage")
     validation.add_argument("--independent-report", help="Optional independent validation report to hash and attach")
     validation.add_argument("--json", action="store_true", help="Print machine-readable JSON")
-
-    validation_diff_runners = sub.add_parser(
-        "validation-diff-runners",
-        help="Show trusted-tool runner matrix for QC items #76-#80",
-        description="Build a machine-readable public corpus and trusted-tool diff runner matrix for EVTX, Registry, NTFS, and ESE validation",
-    )
-    validation_diff_runners.add_argument("--output", help="Optional JSON output path")
-    validation_diff_runners.add_argument(
-        "--search-path",
-        action="append",
-        default=[],
-        help="Additional trusted-tool search path to prepend; repeat or separate directories with the OS path separator",
-    )
-    validation_diff_runners.add_argument(
-        "--probe-versions",
-        action="store_true",
-        help="Run detected trusted-tool binaries with bounded version probes and capture output hashes",
-    )
-    validation_diff_runners.add_argument(
-        "--version-timeout-seconds",
-        type=float,
-        default=VERSION_PROBE_TIMEOUT_SECONDS,
-        help="Timeout per trusted-tool version probe when --probe-versions is set",
-    )
-    validation_diff_runners.add_argument("--json", action="store_true", help="Print machine-readable JSON")
-
-    final_qc_report = sub.add_parser(
-        "final-qc-report",
-        help="Build final QC execution report for items #81-#85",
-        description="Generate the final QC wrapper report from validation package, runner matrix, performance runs, browser traces, reviewer signoff, and blocker ledger requirements",
-    )
-    final_qc_report.add_argument("--validation-package", help="Validation package JSON to hash into the final QC report")
-    final_qc_report.add_argument("--runner-matrix", help="Validation diff runner matrix JSON to hash into the final QC report")
-    final_qc_report.add_argument("--chain-of-custody", help="Chain-of-custody record/report path to hash into the final QC report")
-    final_qc_report.add_argument("--audit-bundle", help="Audit hash chain or tamper-evident bundle path")
-    final_qc_report.add_argument("--exhibit-bundle", help="Court exhibit bundle, manifest, or ZIP path")
-    final_qc_report.add_argument("--performance-run", action="append", help="Performance run JSON/log path; repeatable")
-    final_qc_report.add_argument("--browser-trace", action="append", help="Browser trace/screenshot artifact path; repeatable")
-    final_qc_report.add_argument("--reviewer-signoff", action="append", help="Reviewer signoff document path; repeatable")
-    final_qc_report.add_argument("--output", help="Optional final QC JSON output path")
-    final_qc_report.add_argument("--json", action="store_true", help="Print machine-readable JSON")
 
 
 def register_trusted_diff_commands(sub: argparse._SubParsersAction) -> None:

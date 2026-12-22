@@ -75,7 +75,7 @@ def render_known_answer_qc_markdown(payload: Mapping[str, object]) -> str:
         f"- Status: `{validation.get('status', '')}`",
         f"- Dataset count: `{validation.get('dataset_count', 0)}`",
         f"- Trusted diff: `{trusted_diff.get('status', 'missing')}`",
-        f"- Pipeline manifest hash: `{validation.get('known_answer_pipeline_manifest_hash', '')}`",
+        f"- Manifest digest: `{validation.get('manifest_digest', '')}`",
         "",
         "## Datasets",
     ]

@@ -19,15 +19,6 @@ from ..core.run_validation import (
         attach_validation_diff_outputs,
 )
 from ..core.validation import ValidationError, build_validation_package
-from ..core.validation_diff_runners import (
-        build_tool_search_path,
-        build_validation_diff_runner_matrix,
-        write_validation_diff_runner_matrix,
-)
-from ..core.validation_final_qc import (
-        build_final_qc_execution_report,
-        write_final_qc_execution_report,
-)
 from .helpers import (
     load_image_workflow_rows,
     optional_path,
@@ -43,7 +34,6 @@ def handle_validation(args: argparse.Namespace, parser: argparse.ArgumentParser,
                 output_dir=resolved_path(args.output_dir),
                 overwrite=args.overwrite,
                 known_answer_manifest=optional_path(args.known_answer_manifest),
-                fixture_root=optional_path(args.fixture_root),
                 independent_report=optional_path(args.independent_report),
             )
         except (ValidationError, OSError) as exc:
@@ -53,63 +43,6 @@ def handle_validation(args: argparse.Namespace, parser: argparse.ArgumentParser,
         else:
             print(f"Saved validation JSON: {payload['outputs']['json']}")
             print(f"Saved validation report: {payload['outputs']['markdown']}")
-            print(f"Score target: {payload['score_target']}/100")
-        return 0
-
-
-
-def handle_validation_diff_runners(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_set) -> int:
-        payload = build_validation_diff_runner_matrix(
-            search_path=build_tool_search_path(args.search_path),
-            probe_versions=args.probe_versions,
-            version_probe_timeout_seconds=max(float(args.version_timeout_seconds), 0.1),
-        )
-        if args.output:
-            payload["output_manifest"] = write_validation_diff_runner_matrix(
-                payload,
-                resolved_path(args.output),
-            )
-        if args.json:
-            print_json(payload)
-        else:
-            summary = payload["summary"]
-            print("RapidTriage validation diff runner matrix")
-            print(f"QC items: {payload['qc_prep_item_numbers']}")
-            print(
-                f"Runner groups: {summary['runner_group_count']}  "
-                f"Tools: {summary['available_tool_count']}/{summary['trusted_tool_count']} available"
-            )
-            if payload.get("output_manifest"):
-                print(f"Saved matrix: {payload['output_manifest']['output']}")
-        return 0
-
-
-
-def handle_final_qc_report(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_set) -> int:
-        payload = build_final_qc_execution_report(
-            validation_package=optional_path(args.validation_package),
-            runner_matrix=optional_path(args.runner_matrix),
-            chain_of_custody=optional_path(args.chain_of_custody),
-            audit_bundle=optional_path(args.audit_bundle),
-            exhibit_bundle=optional_path(args.exhibit_bundle),
-            performance_runs=[resolved_path(path) for path in args.performance_run or []],
-            browser_traces=[resolved_path(path) for path in args.browser_trace or []],
-            reviewer_signoffs=[resolved_path(path) for path in args.reviewer_signoff or []],
-        )
-        if args.output:
-            payload["output_manifest"] = write_final_qc_execution_report(
-                payload,
-                resolved_path(args.output),
-            )
-        if args.json:
-            print_json(payload)
-        else:
-            print("RapidTriage final QC execution report")
-            print(f"QC items: {payload['qc_prep_item_numbers']}")
-            print(f"Status: {payload['status']}")
-            print(f"Failed checks: {len(payload['final_qc_checklist']['failed_check_ids'])}")
-            if payload.get("output_manifest"):
-                print(f"Saved report: {payload['output_manifest']['output']}")
         return 0
 
 
@@ -287,8 +220,6 @@ __all__ = ["HANDLERS"]
 
 HANDLERS = {
     "validation": handle_validation,
-    "validation-diff-runners": handle_validation_diff_runners,
-    "final-qc-report": handle_final_qc_report,
     "known-answer-qc": handle_known_answer_qc,
     "cross-tool-validate": handle_cross_tool_validate,
     "image-workflow-validate": handle_image_workflow_validate,

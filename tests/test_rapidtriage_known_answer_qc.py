@@ -46,7 +46,7 @@ class RapidTriageKnownAnswerQcTests(unittest.TestCase):
         self.assertEqual(payload["summary"]["trusted_diff_status"], "pass")
         self.assertEqual(payload["validation"]["datasets"][0]["expected_assertion_count"], 2)
         self.assertEqual(payload["validation"]["datasets"][0]["evidence_hash_count"], 1)
-        self.assertRegex(payload["validation"]["known_answer_pipeline_manifest_hash"], r"^[0-9a-f]{64}$")
+        self.assertRegex(payload["validation"]["manifest_digest"], r"^[0-9a-f]{64}$")
 
     def test_known_answer_qc_cli_emits_json(self) -> None:
         parser = build_parser()

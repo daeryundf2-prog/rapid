@@ -122,13 +122,11 @@ class KnownAnswerReadinessTests(unittest.TestCase):
         self.assertEqual(validation["status"], "all-passed")
         self.assertIs(validation["datasets"][0]["evidence_paths_present"], True)
         self.assertEqual(validation["trusted_known_answer_diff"]["status"], "pass")
-        self.assertNotIn("trusted-known-answer-manifest-diff-missing", validation["blockers"])
-        self.assertIn("trusted-diff-present-but-commercial-retest-required", validation["blockers"])
+        self.assertIn("reference-manifest-diff-missing", baseline["blockers"])
+        self.assertNotIn("reference-manifest-diff-missing", validation["blockers"])
         self.assertIn("public-corpus-coverage-must-match-claimed-parser-scope", validation["blockers"])
         self.assertIn("independent-expected-answer-review-required", validation["blockers"])
         self.assertIn("release-signoff-required", validation["blockers"])
-        self.assertIs(validation["known_answer_pipeline_manifest"]["independent_expected_answer_review_attached"], False)
-        self.assertIs(validation["known_answer_report_grade_validation_plan"]["ready_for_court_report"], False)
         self.assertIs(validation["ready_for_court_report"], False)
 
 
@@ -145,23 +143,6 @@ class RapidTriageFinalRoadmapTests(unittest.TestCase):
         self.assertIn("validation", commands)
         self.assertIn("--output-dir", commands["validation"].format_help())
         self.assertIn("--known-answer-manifest", commands["validation"].format_help())
-
-    def test_validation_package_separates_internal_and_commercial_scores(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp_dir:
-            stdout = io.StringIO()
-
-            with contextlib.redirect_stdout(stdout):
-                exit_code = main(["validation", "--output-dir", tmp_dir, "--json"])
-
-            self.assertEqual(exit_code, 0)
-            payload = json.loads(stdout.getvalue())
-            self.assertEqual(payload["internal_roadmap_score"], 100)
-            self.assertLess(payload["commercial_readiness_score"], payload["internal_roadmap_score"])
-            gaps = payload["commercial_gap_assessment"]
-            self.assertTrue(any(item["area"] == "native-evidence-acquisition" for item in gaps))
-            report = Path(tmp_dir) / "rapidtriage-validation-report.md"
-            self.assertIn("Commercial Gap Assessment", report.read_text(encoding="utf-8"))
-            self.assertTrue(Path(payload["outputs"]["artifact_manifest"]).is_file())
 
     def test_validation_package_accepts_known_answer_and_independent_report(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
@@ -201,8 +182,6 @@ class RapidTriageFinalRoadmapTests(unittest.TestCase):
                         str(known_answer),
                         "--independent-report",
                         str(independent),
-                        "--fixture-root",
-                        str(Path.cwd()),
                         "--json",
                     ]
                 )
@@ -214,7 +193,6 @@ class RapidTriageFinalRoadmapTests(unittest.TestCase):
             self.assertTrue(payload["known_answer_validation"]["datasets"][0]["evidence_paths_present"])
             self.assertEqual(payload["independent_validation_report"]["status"], "attached")
             self.assertTrue(payload["external_tool_versions"])
-            self.assertGreater(payload["parser_fixture_corpus"]["fixture_backed_count"], 0)
             artifact_manifest = json.loads(Path(payload["outputs"]["artifact_manifest"]).read_text(encoding="utf-8"))
             self.assertEqual(artifact_manifest["artifact_count"], 2)
             self.assertTrue(all(item["sha256"] for item in artifact_manifest["artifacts"]))

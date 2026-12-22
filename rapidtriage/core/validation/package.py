@@ -1,64 +1,43 @@
-"""Assembles, assesses and writes a validation package."""
+"""Writes the release validation package: checks to attach, known answers, reviewer report and tool versions."""
 
 from __future__ import annotations
 
 import platform
+import shutil
+import subprocess
+import sys
 from collections.abc import Mapping
 from pathlib import Path
 
-from ..commercial_readiness import build_commercial_readiness_report
+from ..audit import compute_sha256
 from ..docs import write_result
-from ..enterprise import build_enterprise_policy
-from ..forensic_accuracy import (
-    build_accuracy_gate,
-    build_core_forensics_accuracy_profiles,
-    build_core_forensics_known_answer_template,
-)
-from ..trusted_diff import missing_trusted_diff
-from ..validation_diff_runners import build_validation_diff_runner_matrix
-from ..validation_final_qc import build_final_qc_execution_report
-from .constants import (
-    DEPLOYMENT_OPERATIONS_GAP_IDS,
-    VALIDATION_ARTIFACTS_NAME,
-    VALIDATION_JSON_NAME,
-    VALIDATION_MARKDOWN_NAME,
-    VALIDATION_PACKAGE_GAP_ID,
-    VALIDATION_PACKAGE_REQUIRED_OUTPUTS,
-    VALIDATION_PACKAGE_TRUSTED_DIFF_BLOCKER_85,
-    ValidationError,
-    now_iso,
-)
-from .external_tools import (
-    build_external_tool_version_assessment,
-    build_external_tool_versions,
-)
-from .independent import (
-    build_independent_validation_plan,
-    build_independent_validation_report,
-)
+from .constants import ValidationError, now_iso
 from .known_answer import build_known_answer_validation
-from .legal_defensibility import build_validation_legal_defensibility_matrix
-from .manifest_diff import trusted_diff_passed
-from .markdown import render_validation_markdown
-from .operations import (
-    build_commercial_gap_assessment,
-    build_deployment_operations_assessment,
-    build_known_limits,
-    build_recommended_commands,
-    build_release_artifact_requirements,
-    build_required_documents,
-    build_support_sla_template,
+
+VALIDATION_JSON_NAME = "rapidtriage-validation-package.json"
+VALIDATION_MARKDOWN_NAME = "rapidtriage-validation-report.md"
+VALIDATION_ARTIFACTS_NAME = "rapidtriage-validation-artifacts.json"
+INDEPENDENT_REPORT_SECTIONS = (
+    "scope and datasets",
+    "tool version and commit",
+    "known-answer pass/fail table",
+    "false positive/false negative notes",
+    "legal/report wording review",
 )
-from .package_manifest import (
-    build_validation_artifact_manifest,
-    build_validation_package_manifest_profile,
-    build_validation_package_report_grade_validation_plan,
-)
-from .parser_fixtures import build_parser_fixture_corpus
-from .parser_risk import (
-    build_parser_false_positive_false_negative_notes,
-    build_parser_fp_fn_risk_register_manifest,
-    build_parser_fp_fn_risk_register_profile,
+KNOWN_LIMITS = [
+    "RapidTriage is a triage and review tool, not a replacement for a full forensic suite.",
+    "Acquisition, signed installers and legal validation need processes outside this program.",
+    "Some direct image formats are detected but must be mounted or exported before scanning.",
+    "OCR, perceptual hashing, APK risk flags, memory imports and cloud imports are analyst triage aids.",
+    "Writing this package does not prove that the listed checks were run; attach their output.",
+]
+EXTERNAL_TOOLS = (
+    ("python", (sys.executable, "--version")),
+    ("ewfmount", ("ewfmount", "-V")),
+    ("mmls", ("mmls", "-V")),
+    ("tsk_recover", ("tsk_recover", "-V")),
+    ("qemu-img", ("qemu-img", "--version")),
+    ("tesseract", ("tesseract", "--version")),
 )
 
 
@@ -67,58 +46,21 @@ def build_validation_package(
     output_dir: Path,
     overwrite: bool = False,
     known_answer_manifest: Path | None = None,
-    fixture_root: Path | None = None,
     independent_report: Path | None = None,
 ) -> dict[str, object]:
     output_dir = output_dir.expanduser().resolve()
     if output_dir.exists() and any(output_dir.iterdir()) and not overwrite:
         raise ValidationError(f"validation output directory is not empty: {output_dir}")
     output_dir.mkdir(parents=True, exist_ok=True)
-
     json_path = output_dir / VALIDATION_JSON_NAME
     markdown_path = output_dir / VALIDATION_MARKDOWN_NAME
     artifacts_path = output_dir / VALIDATION_ARTIFACTS_NAME
-    fixture_root = (fixture_root or Path.cwd()).expanduser().resolve()
-    commercial_readiness_gate = build_commercial_readiness_report()
-    known_answer_validation = build_known_answer_validation(known_answer_manifest)
-    parser_fixture_corpus = build_parser_fixture_corpus(fixture_root)
-    parser_fp_fn_notes = build_parser_false_positive_false_negative_notes()
-    parser_fp_fn_manifest = build_parser_fp_fn_risk_register_manifest(parser_fp_fn_notes)
-    parser_fp_fn_profile = build_parser_fp_fn_risk_register_profile(
-        parser_fp_fn_notes,
-        manifest=parser_fp_fn_manifest,
-    )
-    core_forensics_accuracy_profiles = build_core_forensics_accuracy_profiles()
-    core_forensics_known_answer_template = build_core_forensics_known_answer_template()
-    validation_diff_runner_matrix = build_validation_diff_runner_matrix()
-    final_qc_execution_report = build_final_qc_execution_report()
-    independent_validation_report = build_independent_validation_report(independent_report)
-    validation_package_assessment = build_validation_package_assessment(output_dir)
-
-    def legal_defensibility_matrix(package_assessment: Mapping[str, object]) -> dict[str, object]:
-        return build_validation_legal_defensibility_matrix(
-            known_answer_validation=known_answer_validation,
-            parser_fixture_corpus=parser_fixture_corpus,
-            parser_fp_fn_profile=parser_fp_fn_profile,
-            independent_validation_report=independent_validation_report,
-            validation_package_assessment=package_assessment,
-            final_qc_execution_report=final_qc_execution_report,
-            core_forensics_accuracy_profiles=core_forensics_accuracy_profiles,
-        )
-
-    def write_outputs() -> None:
-        write_result(payload, json_path)
-        markdown_path.write_text(render_validation_markdown(payload), encoding="utf-8")
-        write_result(build_validation_artifact_manifest(output_dir, (json_path, markdown_path)), artifacts_path)
-
     payload: dict[str, object] = {
         "command": "validation",
         "generated_at": now_iso(),
         "platform": platform.platform(),
-        "score_target": 100,
-        "internal_roadmap_score": 100,
-        "commercial_readiness_score": commercial_readiness_gate["readiness_score"],
         "status": "release-validation-package-ready",
+        "commercial_claim_allowed": False,
         "output_dir": str(output_dir),
         "outputs": {
             "json": str(json_path),
@@ -126,138 +68,117 @@ def build_validation_package(
             "artifact_manifest": str(artifacts_path),
         },
         "checks": build_validation_checks(),
-        "validation_package_assessment": validation_package_assessment,
-        "known_answer_validation": known_answer_validation,
-        "core_forensics_accuracy_profiles": core_forensics_accuracy_profiles,
-        "core_forensics_known_answer_template": core_forensics_known_answer_template,
-        "parser_fixture_corpus": parser_fixture_corpus,
-        "parser_false_positive_false_negative_notes": parser_fp_fn_notes,
-        "parser_fp_fn_risk_register_profile": parser_fp_fn_profile,
-        "parser_fp_fn_risk_register_manifest": parser_fp_fn_manifest,
-        "validation_diff_runner_matrix": validation_diff_runner_matrix,
-        "final_qc_execution_report": final_qc_execution_report,
-        "independent_validation_report": independent_validation_report,
-        "validation_legal_defensibility_matrix": legal_defensibility_matrix(validation_package_assessment),
+        "known_answer_validation": build_known_answer_validation(known_answer_manifest),
+        "independent_validation_report": build_independent_validation_report(independent_report),
         "external_tool_versions": build_external_tool_versions(),
-        "external_tool_version_assessment": build_external_tool_version_assessment(),
-        "enterprise_policy": build_enterprise_policy(),
-        "deployment_operations_gap_ids": DEPLOYMENT_OPERATIONS_GAP_IDS,
-        "deployment_operations_assessment": build_deployment_operations_assessment(),
-        "commercial_readiness_gate": commercial_readiness_gate,
-        "commercial_gap_assessment": build_commercial_gap_assessment(),
-        "release_artifact_requirements": build_release_artifact_requirements(),
-        "independent_validation_plan": build_independent_validation_plan(),
-        "support_sla_template": build_support_sla_template(),
-        "recommended_commands": build_recommended_commands(),
-        "required_documents": build_required_documents(),
-        "known_limits": build_known_limits(),
-        "release_decision": {
-            "meaning": "Internal 100-point target is met when these checks are run and attached to a release.",
-            "external_requirements": [
-                "Independent legal validation remains an organization process, not a CLI guarantee.",
-                "Signed Windows/macOS installers require release infrastructure outside the source tree.",
-                "Commercial support SLAs and training material must be maintained by the operator/vendor.",
-            ],
-        },
+        "known_limits": KNOWN_LIMITS,
     }
-    write_outputs()
-    final_output_presence = {
-        name: (output_dir / name).is_file() for name in VALIDATION_PACKAGE_REQUIRED_OUTPUTS
-    }
-    validation_package_assessment = build_validation_package_assessment(
-        output_dir,
-        required_output_presence=final_output_presence,
-    )
-    payload["validation_package_assessment"] = validation_package_assessment
-    payload["validation_legal_defensibility_matrix"] = legal_defensibility_matrix(validation_package_assessment)
-    write_outputs()
+    write_result(payload, json_path)
+    markdown_path.write_text(render_validation_markdown(payload), encoding="utf-8")
+    artifacts = [
+        {"name": path.name, "path": str(path), "sha256": compute_sha256(path), "size_bytes": path.stat().st_size}
+        for path in (json_path, markdown_path)
+    ]
+    write_result({"artifact_count": len(artifacts), "artifacts": artifacts}, artifacts_path)
     return payload
 
 
-def build_validation_package_assessment(
-    output_dir: Path,
-    *,
-    required_output_presence: Mapping[str, bool] | None = None,
-    trusted_diff: Mapping[str, object] | None = None,
-) -> dict[str, object]:
-    satisfied = [
-        "validation JSON output generated",
-        "validation Markdown output generated",
-        "artifact hash manifest generated",
-        "validation package manifest profile emitted",
-        "package manifest hash emitted",
-        "reproduction commands recorded",
-        "known-answer/fixture sections included",
-        "package generation limitation warning",
-    ]
-    package_manifest = build_validation_package_manifest_profile(
-        output_dir,
-        [],
-        required_output_presence=required_output_presence,
-    )
-    report_grade_validation_plan = build_validation_package_report_grade_validation_plan(
-        package_manifest=package_manifest,
-        trusted_diff=trusted_diff,
-    )
-    if trusted_diff_passed(trusted_diff):
-        satisfied.append("trusted validation package manifest diff pass")
-    satisfied.extend(
-        [
-            "validation package report-grade validation plan emitted",
-            "validation package report-grade ready slots emitted",
-        ]
-    )
-    blockers = [
-        "package-generation-does-not-prove-tests-were-run-unless-evidence-is-attached",
-        "independent-lab-validation-remains-operator-owned",
-        "court-admissibility-depends-on-jurisdiction-lab-policy-and-expert-testimony",
-    ]
-    if not trusted_diff_passed(trusted_diff):
-        blockers.append(VALIDATION_PACKAGE_TRUSTED_DIFF_BLOCKER_85)
-    blockers = list(dict.fromkeys([*blockers, *report_grade_validation_plan["blockers"]]))
+def build_independent_validation_report(report_path: Path | None) -> dict[str, object]:
+    """Path, hash and missing sections of the reviewer's report; the report itself is not judged."""
+    if report_path is None:
+        return {"status": "not-attached", "report_path": "", "sha256": "", "missing_sections": list(INDEPENDENT_REPORT_SECTIONS)}
+    resolved = report_path.expanduser().resolve()
+    if not resolved.is_file():
+        raise ValidationError(f"independent validation report not found: {resolved}")
+    text = resolved.read_text(encoding="utf-8", errors="ignore").lower()
     return {
-        "component": "tool-validation-package",
-        "status": "json-markdown-hash-manifest-generated",
-        "commercial_gap_ids": [VALIDATION_PACKAGE_GAP_ID],
-        "output_dir": str(output_dir),
-        "outputs": [VALIDATION_JSON_NAME, VALIDATION_MARKDOWN_NAME, VALIDATION_ARTIFACTS_NAME],
-        "validation_package_manifest": package_manifest,
-        "package_manifest_hash": package_manifest["package_manifest_hash"],
-        "validation_package_report_grade_validation_plan": report_grade_validation_plan,
-        "validation_package_report_grade_validation_plan_hash": report_grade_validation_plan["validation_plan_hash"],
-        "report_grade_ready_slot_count": report_grade_validation_plan["ready_slot_count"],
-        "report_grade_blocking_slot_count": report_grade_validation_plan["blocking_slot_count"],
-        "ready_for_court_report": False,
-        "trusted_validation_package_diff": dict(trusted_diff) if trusted_diff else missing_trusted_diff(
-            VALIDATION_PACKAGE_GAP_ID,
-            VALIDATION_PACKAGE_TRUSTED_DIFF_BLOCKER_85,
-            trusted_tool="validation-package-manifest",
-        ),
-        "core_accuracy_gates": [
-            build_accuracy_gate(
-                85,
-                satisfied_checks=satisfied,
-                evidence_refs=[
-                    f"output_dir:{output_dir}",
-                    VALIDATION_JSON_NAME,
-                    VALIDATION_MARKDOWN_NAME,
-                    VALIDATION_ARTIFACTS_NAME,
-                    f"package_manifest_hash:{package_manifest['package_manifest_hash']}",
-                    f"validation_package_report_grade_validation_plan_hash:{report_grade_validation_plan['validation_plan_hash']}",
-                    f"report_grade_ready_slot_count:{report_grade_validation_plan['ready_slot_count']}",
-                    f"report_grade_blocking_slot_count:{report_grade_validation_plan['blocking_slot_count']}",
-                ],
-            )
-        ],
-        "supports": [
-            "known-answer-manifest-ingest",
-            "parser-fixture-corpus-inventory",
-            "parser-false-positive-false-negative-notes",
-            "independent-report-hash-attachment",
-            "validation-output-hash-manifest",
-        ],
-        "blockers": blockers,
+        "status": "attached",
+        "report_path": str(resolved),
+        "sha256": compute_sha256(resolved),
+        "size_bytes": resolved.stat().st_size,
+        "missing_sections": [section for section in INDEPENDENT_REPORT_SECTIONS if section not in text],
     }
+
+
+def build_external_tool_versions() -> list[dict[str, object]]:
+    rows: list[dict[str, object]] = []
+    for name, (executable, *arguments) in EXTERNAL_TOOLS:
+        path = shutil.which(executable)
+        row: dict[str, object] = {
+            "name": name,
+            "available": path is not None,
+            "path": path or "",
+            "command": " ".join([path or executable, *arguments]),
+            "return_code": None,
+            "version_output": "",
+            "capture_error": "" if path else "not-found",
+        }
+        if path:
+            try:
+                completed = subprocess.run(
+                    [path, *arguments],
+                    check=False,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.STDOUT,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                    timeout=5,
+                )
+                row["return_code"] = completed.returncode
+                row["version_output"] = "\n".join((completed.stdout or "").strip().splitlines()[:3])
+            except (OSError, subprocess.SubprocessError) as exc:
+                row["capture_error"] = str(exc)
+        rows.append(row)
+    return rows
+
+
+def render_validation_markdown(payload: Mapping[str, object]) -> str:
+    known_answer = payload["known_answer_validation"]
+    independent = payload["independent_validation_report"]
+    lines = [
+        "# Rapid Release Validation Package",
+        "",
+        f"- Generated at: `{payload['generated_at']}`",
+        f"- Platform: `{payload['platform']}`",
+        f"- Status: `{payload['status']}`",
+        "",
+        "## Checks To Attach",
+        "",
+        *(
+            f"- `{item['id']}` ({'required' if item['required_for_release'] else 'operator-owned'}): {item['evidence']}"
+            for item in payload["checks"]
+        ),
+        "",
+        "## Known-Answer Validation",
+        "",
+        f"- Status: `{known_answer['status']}`",
+        f"- Datasets: `{known_answer['dataset_count']}`",
+        *(f"- `{item['id']}` ({item['source']}): `{item['status']}`" for item in known_answer["datasets"]),
+        *(f"- Open: `{blocker}`" for blocker in known_answer["blockers"]),
+        "",
+        "## Independent Validation Report",
+        "",
+        f"- Status: `{independent['status']}`",
+    ]
+    if independent["report_path"]:
+        lines += [f"- Report: `{independent['report_path']}`", f"- SHA256: `{independent['sha256']}`"]
+    lines += [
+        "",
+        "## External Tool Versions",
+        "",
+        *(
+            f"- `{item['name']}`: {'available' if item['available'] else 'missing'}; "
+            f"`{item['version_output'] or item['capture_error']}`"
+            for item in payload["external_tool_versions"]
+        ),
+        "",
+        "## Known Limits",
+        "",
+        *(f"- {item}" for item in payload["known_limits"]),
+        "",
+    ]
+    return "\n".join(lines)
 
 
 def build_validation_checks() -> list[dict[str, object]]:
