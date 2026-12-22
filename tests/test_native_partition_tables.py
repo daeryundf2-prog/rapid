@@ -151,6 +151,14 @@ class GptTests(unittest.TestCase):
                     table, _size = e01_native.native_partition_table(Media(damaged, sector))
                     self.assertEqual({row["partition_table_source"] for row in table}, {"gpt-backup"})
 
+    def test_storage_spaces_and_lvm_types(self) -> None:
+        """PARTITION_SPACES_GUID is a Storage Spaces member (Microsoft); Linux LVM has its own type GUID."""
+        image = gpt_disk([("e75caf8f-f680-4cee-afa3-b001e56efc2d", 64, 2000, "pool"), (BASIC_DATA, 2001, 2100, "D"),
+                          ("e6d6d379-f507-44c2-a23c-238f2a3df928", 2101, 2200, "vg0")])
+        table, _sector = e01_native.native_partition_table(Media(image))
+        self.assertEqual([row["description"] for row in table], ["Microsoft Storage Spaces", "Basic data partition", "Linux LVM"])
+        self.assertEqual(select_native_partition(table[:2]), 2001)
+
     def test_backup_left_by_an_earlier_layout_is_not_used(self) -> None:
         old = gpt_disk(self.PARTS)
         image = boot_record(mbr_entry(0x07, 128, 512)) + bytes(33 * 512) + old[34 * 512 :]
