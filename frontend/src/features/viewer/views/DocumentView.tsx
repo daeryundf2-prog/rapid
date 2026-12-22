@@ -46,14 +46,22 @@ export function DocumentView({ runId, preview, terms, onOpenOriginal }: Document
       {presentation === "pdf" ? (
         <PdfView preview={preview} document={pdfDocument} onOpenOriginal={onOpenOriginal} />
       ) : (
-        <ExtractedText preview={preview} terms={terms} />
+        <ExtractedText runId={runId} preview={preview} terms={terms} />
       )}
     </div>
   );
 }
 
 /** Text extracted from PDF/DOCX/etc. (source-preview runs the docs extractor). */
-function ExtractedText({ preview, terms }: { preview: SourcePreview; terms: string[] }) {
+function ExtractedText({
+  runId,
+  preview,
+  terms,
+}: {
+  runId: string;
+  preview: SourcePreview;
+  terms: string[];
+}) {
   const text = preview.text ?? "";
   // "binary": the extractor failed and the API message says why. "hex": it ran and found no text.
   const failure = preview.preview_type === "binary" ? preview.message : "";
@@ -79,7 +87,13 @@ function ExtractedText({ preview, terms }: { preview: SourcePreview; terms: stri
         서식·이미지는 포함되지 않으므로 인용 전에 원본을 확인하세요.
       </p>
       {preview.redacted ? <RedactionNote /> : null}
-      <TextLines text={text} terms={terms} label={`${preview.name} 추출 텍스트`} />
+      <TextLines
+        text={text}
+        terms={terms}
+        label={`${preview.name} 추출 텍스트`}
+        partial={preview.truncated}
+        wholeFile={{ runId, path: preview.path, scope: "추출 본문 전체" }}
+      />
       {preview.truncated ? (
         <p className="viewer-note">
           추출 텍스트는 처음 {text.length.toLocaleString("ko-KR")}자만 표시합니다. 전체 문서는 원본 열기로

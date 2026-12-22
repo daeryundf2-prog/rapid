@@ -19,6 +19,7 @@ import {
   acknowledgeViewerFocus,
   dispatchCommand,
   getCommand,
+  requestViewerFocus,
   setViewerTarget,
   useCommandContext,
   useCommandsVersion,
@@ -392,6 +393,10 @@ export function Viewer({ drawer = false }: { drawer?: boolean } = {}) {
             terms={terms}
             onComputeHash={() => {
               ensureSha256().catch((error: unknown) => announce(`해시 계산 실패: ${errorText(error)}`));
+            }}
+            onOpenHex={(offset, length = 1) => {
+              openRecordLocation({ kind: "hex", offset, length });
+              requestViewerFocus();
             }}
             onOpenPath={openGalleryPath}
             onCopy={copyAndAnnounce}

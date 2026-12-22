@@ -69,6 +69,26 @@ describe("HexView", () => {
     );
   });
 
+  it("shows the row of the highlighted byte in a file whose scroll height is scaled", async () => {
+    const size = 10_000_000_000;
+    installFetch({ "source-hex-range": hexRangeHandler(size) });
+    const measured = vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(410);
+    try {
+      render(<HexView runId="r1" path="C:/e/huge.log" size={size} highlight={{ offset: 9_876_543_216 }} />);
+      expect(rowFor("0x00024cb016f0")).toBeTruthy();
+      const scroller = screen.getByTestId("hex-scroll");
+      scroller.scrollTop = Math.round(scroller.scrollTop);
+      fireEvent.scroll(scroller);
+      expect(rowFor("0x00024cb016f0")).toBeTruthy();
+      scroller.scrollTop = 0;
+      fireEvent.scroll(scroller);
+      expect(rowFor("0x000000000000")).toBeTruthy();
+      await waitFor(() => expect(rowFor("0x000000000000")?.getAttribute("aria-label")).toContain("00 01"));
+    } finally {
+      measured.mockRestore();
+    }
+  });
+
   it("rejects malformed or out-of-range offsets with a Korean message", async () => {
     installFetch({ "source-hex-range": hexRangeHandler(64) });
     render(<HexView runId="r1" path="C:/e/a.bin" size={64} />);

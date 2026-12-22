@@ -36,6 +36,7 @@ VIEW_MESSAGE = "view는 list만 쓸 수 있습니다"
 # (grid recovery columns), ``coverage`` (부분 결과 condition), the EVTX EventData containers
 # (family columns ``event_data.<name>``, derived columns) and ``commercial_uplift_evidence``
 # ``source_refs`` (chat view service). ``None`` = every listable member, else only those members.
+# WHY: ``matched_event`` names the source record a detection row opens (탐지 → 원 이벤트 열기).
 DETAILS_NESTED_KEPT: Mapping[str, frozenset[str] | None] = {
     "raw": None,
     "exif_gps_profile": None,
@@ -47,6 +48,7 @@ DETAILS_NESTED_KEPT: Mapping[str, frozenset[str] | None] = {
     "user_data": None,
     "binxml_event_data_values_by_name": None,
     "event_data_values_by_name": None,
+    "matched_event": frozenset({"path", "record_id"}),
     "commercial_uplift_evidence": frozenset({"source_refs"}),
 }
 

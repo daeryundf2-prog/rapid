@@ -174,8 +174,15 @@ describe("vsc-compare snapshot list loading (13)", () => {
       release = resolve;
     });
     installFetch({
-      "/rows": async () => {
+      "/rows": async (url) => {
         await gate;
+        if (url.searchParams.has("sort")) {
+          return jsonResponse({
+            rows: [],
+            record_count: 1,
+            sort: { key: "details.score", order: "desc", status: "building", progress: 0 },
+          });
+        }
         return jsonResponse({
           rows: [
             {

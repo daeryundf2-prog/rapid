@@ -4,6 +4,15 @@
 
 ### Added
 
+- The viewer finds a word in a whole text file, not only in the 2 MB it shows
+  (파일 전체에서 찾기), with progress, cancel and resume; a hit opens in hex at its
+  byte offset. `GET /source-search` decodes text files over 2 MB as the viewer
+  does (UTF-8, CP949, UTF-16/32), returns byte offsets in the source and masked
+  snippets, and names guessed encodings and undecodable bytes. The same release
+  fixes console navigation: byte offsets open in hex, mixed artifact rows are
+  restored by identity, viewer history survives a grid refresh, deleting a case
+  no longer reports an error, the case wizard keeps processing groups, detections
+  open their event, and stopped runs show what they finished.
 - `rapidtriage report-numbers REPORT.md --case … --manifest … --run-summary …`
   checks a case report's numbers against the records it was made from
   (`rapidtriage/core/report_number_check.py`). The count and size lines the
