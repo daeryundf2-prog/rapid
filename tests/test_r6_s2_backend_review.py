@@ -255,7 +255,7 @@ class BoundedStreamTests(_Temp):
             return result
 
         with mock.patch.object(ntfs_metadata, "bounded_stream_runner", fake_bounded):
-            entry, _reason = ntfs_metadata._extract_boot(ntfs_metadata.default_stream_runner, self.base / "img", 0, self.base)
+            entry, _reason = ntfs_metadata._extract_boot(ntfs_metadata.default_stream_runner, self.base / "img", ["-o", "0"], self.base)
             with self.assertRaises(NtfsUnallocError):
                 ntfs_unalloc._read_bitmap_icat(self.base / "img", 0, self.base / "work", ntfs_unalloc._default_stream_runner)
         self.assertEqual(seen, [ntfs_metadata.BOOT_MAX_BYTES, ntfs_unalloc.MAX_BITMAP_BYTES])

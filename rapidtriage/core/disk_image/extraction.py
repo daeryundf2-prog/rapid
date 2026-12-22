@@ -23,6 +23,7 @@ from ..e01 import (
     image_validation_matrix,
     mark_selected_partition,
     mmls_first_filesystem,
+    mmls_sector_size_bytes,
     parse_mmls_partitions,
     recovered_inventory_fingerprint,
     select_mmls_filesystem,
@@ -381,7 +382,7 @@ def extract_raw_image_to_directory(
     command = [
         "tsk_recover",
         *TSK_RECOVER_SCOPE_FLAGS,
-        *sector_offset_arguments(start_sector),
+        *sector_offset_arguments(start_sector, mmls_sector_size_bytes(mmls_result.stdout or "")),
         *image_arguments,
         str(extract_dir),
     ]

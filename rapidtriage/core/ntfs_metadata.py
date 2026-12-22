@@ -28,6 +28,7 @@ from .e01 import (
     parse_mmls_partitions,
     select_mmls_filesystem,
 )
+from .e01.workflow_records import sector_offset_arguments
 
 NTFS_METADATA_REQUIRED_TOOLS = ("mmls", "fls", "icat")
 
@@ -196,13 +197,13 @@ def image_is_ewf(image: Path) -> bool:
 
 
 def probe_partition_filesystem(
-    runner: CommandRunner, image: Path, start_sector: int
+    runner: CommandRunner, image: Path, start_sector: int, sector_size: int = 512
 ) -> str:
     """Return the filesystem type ``fsstat`` reports, or ``""`` on failure.
 
     Goes through the TSK image layer so it works on both raw and E01.
     """
-    result = runner(["fsstat", "-o", str(start_sector), str(image)])
+    result = runner(["fsstat", *sector_offset_arguments(start_sector, sector_size), str(image)])
     if result.returncode != 0:
         return ""
     for line in (result.stdout or "").splitlines():
@@ -229,7 +230,7 @@ def _select_ntfs_partition(
 ) -> tuple[int, str]:
     """``(start sector, selection method)`` of the partition to read."""
     if requested_sector is not None:
-        if not any(int(row.get("start_sector") or -1) == requested_sector for row in partitions):
+        if not any(row.get("start_sector") == requested_sector for row in partitions):
             raise NTFSMetadataError(
                 f"requested partition start sector {requested_sector} was not found in mmls output"
             )
@@ -248,7 +249,7 @@ def _select_ntfs_partition(
     for row in sorted(partitions, key=lambda r: -int(r.get("sector_count") or 0)):
         if not ewf and partition_has_ntfs_oem_id(source, int(row.get("byte_offset") or 0)):
             return int(row["start_sector"]), "ntfs-oem-id-probe"
-        if "ntfs" in probe_partition_filesystem(runner, source, int(row["start_sector"])):
+        if "ntfs" in probe_partition_filesystem(runner, source, int(row["start_sector"]), int(row.get("sector_size_bytes") or 512)):
             return int(row["start_sector"]), "fsstat-probe"
     raise NTFSMetadataError("no filesystem partition found in mmls output")
 
@@ -273,10 +274,10 @@ def _extract_stream(
 
 
 def _extract_inode(
-    stream_runner: StreamRunner, source: Path, sector: int, inode: int, output_path: Path
+    stream_runner: StreamRunner, source: Path, offset: Sequence[str], inode: int, output_path: Path
 ) -> tuple[dict[str, object] | None, str]:
     """The whole unnamed stream of metadata file ``inode``; same result as :func:`_extract_stream`."""
-    command = ["icat", "-o", str(sector), str(source), str(inode)]
+    command = ["icat", *offset, str(source), str(inode)]
     entry, reason = _extract_stream(stream_runner, command, output_path)
     if entry is not None:
         entry.update(inode=inode, command=command, extraction_mode="full-stream")
@@ -287,19 +288,18 @@ def _extract_usn_journal(
     runner: CommandRunner,
     stream_runner: StreamRunner,
     source: Path,
-    sector: int,
+    offset: Sequence[str],
     out_dir: Path,
     sparse_journal: bool,
 ) -> tuple[dict[str, object] | None, str]:
-    fls_result = runner(["fls", "-o", str(sector), str(source), str(EXTEND_INODE)])
+    fls_result = runner(["fls", *offset, str(source), str(EXTEND_INODE)])
     journal = find_usn_journal_attribute(fls_result.stdout or "") if fls_result.returncode == 0 else None
     if journal is None:
         return None, f"$UsnJrnl not found under $Extend (fls exit {fls_result.returncode})"
     command = [
         "icat",
         *(["-h"] if sparse_journal else []),
-        "-o",
-        str(sector),
+        *offset,
         str(source),
         str(journal["attribute"]),
     ]
@@ -356,7 +356,7 @@ def extract_ntfs_metadata(
     )
     sector_size = mmls_sector_size_bytes(mmls_result.stdout or "") or 512
     partition_row = next(
-        (row for row in partitions if int(row.get("start_sector") or -1) == sector),
+        (row for row in partitions if row.get("start_sector") == sector),
         {"start_sector": sector},
     )
 
@@ -372,7 +372,7 @@ def extract_ntfs_metadata(
             "description": partition_row.get("description", ""),
             "selection_method": selection_method,
             "filesystem_verified": (
-                "ntfs" in probe_partition_filesystem(runner, source, sector)
+                "ntfs" in probe_partition_filesystem(runner, source, sector, sector_size)
                 if image_is_ewf(source)
                 else partition_has_ntfs_oem_id(source, sector * sector_size)
             ),
@@ -389,12 +389,13 @@ def extract_ntfs_metadata(
         ],
     }
 
+    offset = sector_offset_arguments(sector, sector_size)
     # WHY: $LogFile (docs/plans/r3-os-depth-2026-10-17.md §3.3) and $Boot (R6 S2) are optional NTFS files, so only the first two set extraction_status.
     for target, (entry, skip_reason) in (
-        ("mft", _extract_inode(stream_runner, source, sector, MFT_INODE, out_dir / "MFT.bin")),
-        ("usn_journal", _extract_usn_journal(runner, stream_runner, source, sector, out_dir, sparse_journal)),
-        ("logfile", _extract_inode(stream_runner, source, sector, LOGFILE_INODE, out_dir / "LogFile.bin")),
-        ("boot", _extract_boot(stream_runner, source, sector, out_dir)),
+        ("mft", _extract_inode(stream_runner, source, offset, MFT_INODE, out_dir / "MFT.bin")),
+        ("usn_journal", _extract_usn_journal(runner, stream_runner, source, offset, out_dir, sparse_journal)),
+        ("logfile", _extract_inode(stream_runner, source, offset, LOGFILE_INODE, out_dir / "LogFile.bin")),
+        ("boot", _extract_boot(stream_runner, source, offset, out_dir)),
     ):
         if entry is not None:
             manifest["outputs"][target] = entry
@@ -412,13 +413,13 @@ def extract_ntfs_metadata(
 
 
 def _extract_boot(
-    stream_runner: StreamRunner, source: Path, sector: int, out_dir: Path
+    stream_runner: StreamRunner, source: Path, offset: Sequence[str], out_dir: Path
 ) -> tuple[dict[str, object] | None, str]:
     """``icat`` inode 7 -> ``<out_dir>/$Boot`` (at least 512 bytes, at most 8 KiB: the default runner
     kills icat past the cap, so a huge stream is never written); ``(entry, "")`` or
     ``(None, skip reason)``."""
     boot_path = out_dir / BOOT_FILE_NAME
-    command = ["icat", "-o", str(sector), str(source), str(BOOT_INODE)]
+    command = ["icat", *offset, str(source), str(BOOT_INODE)]
     result, truncated, stream_size = run_stream_capped(stream_runner, command, boot_path, BOOT_MAX_BYTES)
     size = boot_path.stat().st_size if boot_path.is_file() else 0
     if result.returncode != 0 or size < BOOT_MIN_BYTES:

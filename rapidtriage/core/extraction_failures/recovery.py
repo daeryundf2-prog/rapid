@@ -249,8 +249,14 @@ class PrefixSet:
         return None
 
 
-def _icat_command(image: Path | str, offset_sector: int, address: str) -> list[str]:
-    return ["icat", "-o", str(offset_sector), str(image), address]
+def _offset_arguments(offset_sector: int, sector_size: int) -> list[str]:
+    from ..e01.workflow_records import sector_offset_arguments
+
+    return sector_offset_arguments(offset_sector, sector_size)
+
+
+def _icat_command(image: Path | str, offset_sector: int, sector_size: int, address: str) -> list[str]:
+    return ["icat", *_offset_arguments(offset_sector, sector_size), str(image), address]
 
 
 def _recover_all(
@@ -268,6 +274,7 @@ def recover_long_path_files(
     stage: Path,
     image: Path | str,
     offset_sector: int,
+    sector_size: int = 512,
     stream_runner: StreamRunner,
     max_files: int = LONG_PATH_FALLBACK_MAX_FILES,
     max_bytes: int = LONG_PATH_FALLBACK_MAX_BYTES,
@@ -291,7 +298,7 @@ def recover_long_path_files(
 
     def recover(entry: FlsEntry) -> dict[str, object]:
         dest = long_dir / f"{entry.inode}.bin"
-        result = stream_runner(_icat_command(image, offset_sector, str(entry.inode)), dest)
+        result = stream_runner(_icat_command(image, offset_sector, sector_size, str(entry.inode)), dest)
         row: dict[str, object] = {
             "inode": entry.inode,
             "address": entry.address,
@@ -389,6 +396,7 @@ def recover_ads_streams(
     stage: Path,
     image: Path | str,
     offset_sector: int,
+    sector_size: int = 512,
     stream_runner: StreamRunner,
     max_stream_bytes: int = ADS_STREAM_MAX_BYTES,
     max_streams: int = ADS_MAX_STREAMS,
@@ -422,7 +430,7 @@ def recover_ads_streams(
             row["status"] = "skipped-no-attribute-id"
             return row
         dest = ads_dir / f"{entry.inode}-{entry.attr_type}-{entry.attr_id}.bin"
-        result = stream_runner(_icat_command(image, offset_sector, entry.address), dest)
+        result = stream_runner(_icat_command(image, offset_sector, sector_size, entry.address), dest)
         row["recovered_path"] = str(dest)
         try:
             size, sha256 = _hash_file(dest)
@@ -547,6 +555,7 @@ def run_extraction_gap_recovery(
     extract_dir: Path,
     image: Path | str,
     offset_sector: int,
+    sector_size: int = 512,
     stream_runner: StreamRunner,
     tsk_stderr: str | None = None,
     reuse_listing: bool = False,
@@ -567,7 +576,7 @@ def run_extraction_gap_recovery(
 
     listing_path = stage / FLS_LISTING_NAME
     if not (reuse_listing and listing_path.is_file()):
-        fls_command = ["fls", "-r", "-p", "-l", "-z", "UTC", "-o", str(offset_sector), str(image)]
+        fls_command = ["fls", "-r", "-p", "-l", "-z", "UTC", *_offset_arguments(offset_sector, sector_size), str(image)]
         fls_result = stream_runner(fls_command, listing_path)
         commands.append({"purpose": "fls-coverage-listing", "command": list(fls_result.args), "returncode": fls_result.returncode,
                          "stderr_preview": str(fls_result.stderr or "")[:2000]})
@@ -607,6 +616,7 @@ def run_extraction_gap_recovery(
         stage=stage,
         image=image,
         offset_sector=offset_sector,
+        sector_size=sector_size,
         stream_runner=stream_runner,
         max_files=long_path_max_files,
         max_bytes=long_path_max_bytes,
@@ -619,6 +629,7 @@ def run_extraction_gap_recovery(
         stage=stage,
         image=image,
         offset_sector=offset_sector,
+        sector_size=sector_size,
         stream_runner=stream_runner,
         max_stream_bytes=ads_max_stream_bytes,
         workers=workers,
@@ -628,7 +639,7 @@ def run_extraction_gap_recovery(
     commands.append(
         {
             "purpose": "icat-gap-recovery",
-            "command": ["icat", "-o", str(offset_sector), str(image), "<inode|inode-type-id>"],
+            "command": _icat_command(image, offset_sector, sector_size, "<inode|inode-type-id>"),
             "returncode": 0 if icat_failures == 0 else 1,
             "invocation_count": int(long_payload["attempted_count"]) + sum(
                 1 for row in ads_payload["streams"] if row.get("recovered_path")
