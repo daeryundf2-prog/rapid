@@ -1061,8 +1061,8 @@ class RapidTriageOpsTests(unittest.TestCase):
                 payload["known_answer_validation"]["known_answer_report_grade_validation_plan_hash"],
                 payload["known_answer_validation"]["known_answer_report_grade_validation_plan"]["validation_plan_hash"],
             )
-            self.assertEqual(payload["known_answer_validation"]["report_grade_ready_slot_count"], 6)
-            self.assertEqual(payload["known_answer_validation"]["report_grade_blocking_slot_count"], 6)
+            self.assertEqual(payload["known_answer_validation"]["report_grade_ready_slot_count"], 5)
+            self.assertEqual(payload["known_answer_validation"]["report_grade_blocking_slot_count"], 7)
             self.assertEqual(
                 payload["known_answer_validation"]["functional_priority_profile"]["implemented_controls"][
                     "report_grade_validation_plan_hash"

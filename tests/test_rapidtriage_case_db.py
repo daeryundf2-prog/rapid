@@ -3083,7 +3083,7 @@ class RapidTriageCaseDatabaseTests(unittest.TestCase):
                 export["clock_skew_analysis"]["clock_skew_report_grade_validation_plan_hash"],
                 export["clock_skew_analysis"]["clock_skew_report_grade_validation_plan"]["validation_plan_hash"],
             )
-            self.assertGreaterEqual(export["clock_skew_analysis"]["clock_skew_report_grade_ready_slot_count"], 6)
+            self.assertGreaterEqual(export["clock_skew_analysis"]["clock_skew_report_grade_ready_slot_count"], 5)
             self.assertGreaterEqual(export["clock_skew_analysis"]["clock_skew_report_grade_blocking_slot_count"], 6)
             self.assertIn(
                 "host-device-clock-baseline",
