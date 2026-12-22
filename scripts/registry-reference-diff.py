@@ -27,7 +27,6 @@ if hasattr(_sys.stderr, "reconfigure"):
     _sys.stderr.reconfigure(encoding="utf-8")
 
 import argparse
-import hashlib
 import json
 import sys
 from datetime import datetime, timedelta, timezone
@@ -42,6 +41,7 @@ from rapidtriage.artifacts.windows.registry import (
     MAX_HIVE_CELL_SCAN_BYTES,
     collect_registry_hive,
 )
+from scripts.reference_rows import listing_hash, truncate_iso_ms
 
 HIVE_NAMES = {"NTUSER.DAT", "USRCLASS.DAT", "SYSTEM", "SOFTWARE", "SAM", "SECURITY", "DEFAULT", "COMPONENTS"}
 
@@ -55,15 +55,7 @@ def _canon_ts(value: object) -> str:
         parsed = epoch + timedelta(microseconds=value // 10)
         truncated = parsed.replace(microsecond=(parsed.microsecond // 1000) * 1000)
         return truncated.isoformat()
-    text = str(value or "").replace(" ", "T", 1)
-    if not text or text in ("None", "NoneType"):
-        return ""
-    try:
-        parsed = datetime.fromisoformat(text)
-    except ValueError:
-        return text
-    truncated = parsed.replace(microsecond=(parsed.microsecond // 1000) * 1000)
-    return truncated.isoformat()
+    return truncate_iso_ms(value)
 
 
 def _canon_rapid_key(path: str) -> str:
@@ -246,11 +238,6 @@ def main(argv: list[str] | None = None) -> int:
         if p.is_file() and p.name.upper() in HIVE_NAMES
     )[: args.max_hives]
 
-    digest = hashlib.sha256()
-    for hive in hives:
-        digest.update(hive.name.encode("utf-8"))
-        digest.update(str(hive.stat().st_size).encode())
-
     results: list[dict[str, object]] = []
     errors: list[dict[str, str]] = []
     for hive in hives:
@@ -270,7 +257,7 @@ def main(argv: list[str] | None = None) -> int:
             "per hive, so key coverage below 100% is a documented bound."
         ),
         "hive_root": str(args.hive_root),
-        "hive_root_sha256_dir_listing": digest.hexdigest(),
+        "hive_root_sha256_dir_listing": listing_hash(hives),
         "rapid_bounds": {
             "max_cell_scan_bytes": MAX_HIVE_CELL_SCAN_BYTES,
             "max_cell_records": MAX_HIVE_CELL_RECORDS,

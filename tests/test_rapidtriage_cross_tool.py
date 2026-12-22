@@ -266,7 +266,7 @@ class RapidTriageCrossToolTests(unittest.TestCase):
             rapid.write_text(text, encoding="utf-8")
             reference.write_text(text, encoding="utf-8")
 
-            with patch("rapidtriage.core.cross_tool.MAX_ROWS_PER_TOOL", 3):
+            with patch("rapidtriage.core.cross_tool.datasets.MAX_ROWS_PER_TOOL", 3):
                 payload = build_cross_tool_validation_report(
                     rapid_output=rapid,
                     reference_outputs={"evtxecmd": reference},

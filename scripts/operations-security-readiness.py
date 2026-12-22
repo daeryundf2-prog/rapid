@@ -33,6 +33,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
+from rapidtriage.core.audit import compute_sha256
 from rapidtriage.core.backup import (
     BACKUP_MANIFEST_NAME,
     build_case_backup,
@@ -105,14 +106,6 @@ def stable_hash(value: Any) -> str:
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
-def hash_file(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as handle:
-        for block in iter(lambda: handle.read(1024 * 1024), b""):
-            digest.update(block)
-    return digest.hexdigest()
-
-
 def write_json(path: Path, payload: Mapping[str, Any]) -> dict[str, Any]:
     path.parent.mkdir(parents=True, exist_ok=True)
     serialized = json.dumps(payload, ensure_ascii=False, indent=2) + "\n"
@@ -131,7 +124,7 @@ def file_entry(path: Path, base: Path) -> dict[str, Any]:
         relative = path.resolve()
     return {
         "path": relative.as_posix(),
-        "sha256": hash_file(path),
+        "sha256": compute_sha256(path),
         "size_bytes": path.stat().st_size,
     }
 
@@ -286,9 +279,9 @@ def build_backup_restore_smoke(work_dir: Path) -> dict[str, Any]:
         "audit_citation": audit_citation,
         "backup_manifest": str((backup_dir / BACKUP_MANIFEST_NAME).resolve()),
         "restored_database": str(restored_db.resolve()),
-        "backup_manifest_hash": hash_file(backup_dir / BACKUP_MANIFEST_NAME),
-        "case_backup_json_hash": hash_file(work_dir / "case-backup.json"),
-        "case_restore_json_hash": hash_file(work_dir / "case-restore.json"),
+        "backup_manifest_hash": compute_sha256(backup_dir / BACKUP_MANIFEST_NAME),
+        "case_backup_json_hash": compute_sha256(work_dir / "case-backup.json"),
+        "case_restore_json_hash": compute_sha256(work_dir / "case-restore.json"),
         "restore_hash_verified": restore_payload.get("hash_verified") is True,
         "backup_ready_slot_count": backup_payload.get("backup_restore_report_grade_ready_slot_count"),
         "backup_blocking_slot_count": backup_payload.get("backup_restore_report_grade_blocking_slot_count"),
@@ -385,10 +378,192 @@ def write_sha256sums(work_dir: Path, *, exclude: set[Path] | None = None) -> Pat
     for path in sorted(candidate for candidate in work_dir.rglob("*") if candidate.is_file()):
         if path.name == "SHA256SUMS" or path.resolve() in excluded:
             continue
-        rows.append(f"{hash_file(path)}  {path.relative_to(work_dir).as_posix()}")
+        rows.append(f"{compute_sha256(path)}  {path.relative_to(work_dir).as_posix()}")
     sha_path = work_dir / "SHA256SUMS"
     sha_path.write_text("\n".join(rows) + ("\n" if rows else ""), encoding="utf-8")
     return sha_path
+
+
+def rbac_readiness_row(policy: Mapping[str, Any], policy_evidence: Mapping[str, Any], rbac_smoke: Mapping[str, Any]) -> dict[str, Any]:
+    rbac_checks = {
+        **{
+            f"rbac_smoke_{name}": bool(value)
+            for name, value in rbac_smoke.get("checks", {}).items()
+        },
+        "rbac_evidence_manifest_hash_present": len(
+            str(policy.get("rbac", {}).get("rbac_evidence_manifest_hash") or "")
+        )
+        == 64,
+    }
+    return readiness_row(
+        item_number=108,
+        source_outputs=[policy_evidence["enterprise_policy"], policy_evidence["rbac_permission_smoke"]],
+        checks=rbac_checks,
+        evidence_hashes={
+            "enterprise_policy_sha256": policy_evidence["enterprise_policy"]["sha256"],
+            "rbac_permission_smoke_sha256": policy_evidence["rbac_permission_smoke"]["sha256"],
+            "rbac_report_grade_validation_plan_hash": str(
+                policy.get("rbac", {}).get("rbac_report_grade_validation_plan_hash") or ""
+            ),
+        },
+        ready_slot_count=int(policy.get("rbac", {}).get("rbac_report_grade_ready_slot_count") or 0),
+        blocking_slot_count=int(policy.get("rbac", {}).get("rbac_report_grade_blocking_slot_count") or 0),
+    )
+
+
+def multi_user_readiness_row(policy: Mapping[str, Any], policy_evidence: Mapping[str, Any]) -> dict[str, Any]:
+    multi_user = extract_policy_item_evidence(policy, 109)
+    multi_user_checks = {
+        "multi_user_guardrails_present": bool(multi_user.get("guardrails")),
+        "multi_user_disabled_by_default": multi_user.get("enabled") is False,
+        "multi_user_required_before_enablement_present": bool(multi_user.get("required_before_enablement")),
+        "multi_user_report_grade_plan_hash_present": len(
+            str(multi_user.get("multi_user_report_grade_validation_plan_hash") or "")
+        )
+        == 64,
+        "multi_user_blocker_preserved": "trusted-multi-user-server-review-diff-missing"
+        in set(multi_user.get("blockers") or []),
+    }
+    return readiness_row(
+        item_number=109,
+        source_outputs=[policy_evidence["enterprise_policy"]],
+        checks=multi_user_checks,
+        evidence_hashes={
+            "enterprise_policy_sha256": policy_evidence["enterprise_policy"]["sha256"],
+            "multi_user_report_grade_validation_plan_hash": str(
+                multi_user.get("multi_user_report_grade_validation_plan_hash") or ""
+            ),
+        },
+        ready_slot_count=int(multi_user.get("multi_user_report_grade_ready_slot_count") or 0),
+        blocking_slot_count=int(multi_user.get("multi_user_report_grade_blocking_slot_count") or 0),
+    )
+
+
+def collaboration_readiness_row(policy: Mapping[str, Any], policy_evidence: Mapping[str, Any]) -> dict[str, Any]:
+    collaboration = extract_policy_item_evidence(policy, 110)
+    collaboration_checks = {
+        "collaboration_audit_scope_recorded": bool(collaboration.get("scope")),
+        "collaboration_recorded_fields_present": bool(collaboration.get("recorded_fields")),
+        "collaboration_tamper_evidence_recorded": bool(collaboration.get("tamper_evidence")),
+        "collaboration_report_grade_plan_hash_present": len(
+            str(collaboration.get("collaboration_audit_report_grade_validation_plan_hash") or "")
+        )
+        == 64,
+        "collaboration_blocker_preserved": "trusted-collaboration-audit-diff-missing"
+        in set(collaboration.get("blockers") or []),
+    }
+    return readiness_row(
+        item_number=110,
+        source_outputs=[policy_evidence["enterprise_policy"]],
+        checks=collaboration_checks,
+        evidence_hashes={
+            "enterprise_policy_sha256": policy_evidence["enterprise_policy"]["sha256"],
+            "collaboration_audit_report_grade_validation_plan_hash": str(
+                collaboration.get("collaboration_audit_report_grade_validation_plan_hash") or ""
+            ),
+        },
+        ready_slot_count=int(collaboration.get("collaboration_audit_report_grade_ready_slot_count") or 0),
+        blocking_slot_count=int(collaboration.get("collaboration_audit_report_grade_blocking_slot_count") or 0),
+    )
+
+
+def backup_readiness_row(policy_evidence: Mapping[str, Any], backup_smoke: Mapping[str, Any]) -> dict[str, Any]:
+    backup_checks = {
+        f"backup_smoke_{name}": bool(value)
+        for name, value in backup_smoke.get("checks", {}).items()
+    }
+    return readiness_row(
+        item_number=111,
+        source_outputs=[
+            policy_evidence["backup_restore_drill_smoke"],
+            policy_evidence["case_backup"],
+            policy_evidence["case_restore"],
+        ],
+        checks=backup_checks,
+        evidence_hashes={
+            "backup_restore_drill_smoke_sha256": policy_evidence["backup_restore_drill_smoke"]["sha256"],
+            "case_backup_sha256": policy_evidence["case_backup"]["sha256"],
+            "case_restore_sha256": policy_evidence["case_restore"]["sha256"],
+            "backup_manifest_sha256": str(backup_smoke.get("backup_manifest_hash") or ""),
+        },
+        ready_slot_count=int(backup_smoke.get("restore_ready_slot_count") or 0),
+        blocking_slot_count=int(backup_smoke.get("restore_blocking_slot_count") or 0),
+    )
+
+
+def security_readiness_row(policy_evidence: Mapping[str, Any], security_run: Mapping[str, Any]) -> dict[str, Any]:
+    security_payload = security_run["payload"]
+    security_checks = {
+        "security_review_command_passed": security_run["passed"],
+        "security_review_profile": security_payload.get("profile_version") == "security-hardening-release-review-v1",
+        "security_review_no_failed_checks": not security_payload.get("failed_check_ids"),
+        "security_appsec_blocker_preserved": security_payload.get("checks", {}).get("appsec_blocker_preserved") is True,
+    }
+    return readiness_row(
+        item_number=118,
+        source_outputs=[policy_evidence["security_hardening_review"]],
+        checks=security_checks,
+        evidence_hashes={
+            "security_hardening_review_sha256": policy_evidence["security_hardening_review"]["sha256"],
+            "security_review_hash": str(security_payload.get("review_hash") or ""),
+        },
+        ready_slot_count=len(security_payload.get("checks", {})),
+        blocking_slot_count=len(security_payload.get("remaining_external_validation", [])),
+    )
+
+
+def sandbox_readiness_row(policy_evidence: Mapping[str, Any], sandbox_run: Mapping[str, Any]) -> dict[str, Any]:
+    sandbox_payload = sandbox_run["payload"]
+    sandbox_checks = {
+        "sandbox_smoke_command_passed": sandbox_run["passed"],
+        "sandbox_smoke_profile": sandbox_payload.get("profile_version") == "parser-subprocess-isolation-smoke-v1",
+        "sandbox_no_failed_checks": not sandbox_payload.get("failed_check_ids"),
+        "sandbox_os_level_claim_blocked": sandbox_payload.get("checks", {}).get("os_level_sandbox_claim_blocked") is True,
+    }
+    return readiness_row(
+        item_number=119,
+        source_outputs=[policy_evidence["parser_sandbox_smoke"]],
+        checks=sandbox_checks,
+        evidence_hashes={
+            "parser_sandbox_smoke_sha256": policy_evidence["parser_sandbox_smoke"]["sha256"],
+            "parser_sandbox_smoke_hash": str(sandbox_payload.get("smoke_hash") or ""),
+        },
+        ready_slot_count=int(sandbox_payload.get("passed_check_count") or 0),
+        blocking_slot_count=len(sandbox_payload.get("remaining_external_validation", [])),
+    )
+
+
+def dependency_readiness_row(policy_evidence: Mapping[str, Any], dependency_run: Mapping[str, Any]) -> dict[str, Any]:
+    dependency_payload = dependency_run["payload"]
+    dependency_checks = {
+        "dependency_command_passed": dependency_run["passed"],
+        "dependency_profile": dependency_payload.get("command") == "dependency-monitoring",
+        "dependency_inventory_emitted": len(dependency_payload.get("pip_list", {}).get("packages", [])) > 0,
+        "dependency_scheduled_workflow_configured": dependency_payload.get("dependency_ci_workflow_evidence", {}).get(
+            "configured"
+        )
+        is True,
+        "dependency_report_grade_plan_hash_present": len(
+            str(dependency_payload.get("dependency_report_grade_validation_plan_hash") or "")
+        )
+        == 64,
+    }
+    return readiness_row(
+        item_number=120,
+        source_outputs=[policy_evidence["dependency_monitoring"]],
+        checks=dependency_checks,
+        evidence_hashes={
+            "dependency_monitoring_sha256": policy_evidence["dependency_monitoring"]["sha256"],
+            "dependency_monitoring_evidence_manifest_hash": str(
+                dependency_payload.get("dependency_monitoring_evidence_manifest_hash") or ""
+            ),
+            "dependency_report_grade_validation_plan_hash": str(
+                dependency_payload.get("dependency_report_grade_validation_plan_hash") or ""
+            ),
+        },
+        ready_slot_count=int(dependency_payload.get("dependency_report_grade_ready_slot_count") or 0),
+        blocking_slot_count=int(dependency_payload.get("dependency_report_grade_blocking_slot_count") or 0),
+    )
 
 
 def build_operations_security_readiness(
@@ -411,7 +586,6 @@ def build_operations_security_readiness(
 
     security_payload = security_run["payload"]
     sandbox_payload = sandbox_run["payload"]
-    dependency_payload = dependency_run["payload"]
     policy_evidence = {
         "enterprise_policy": file_entry(enterprise_policy_path, work_dir),
         "rbac_permission_smoke": file_entry(work_dir / "rbac-permission-smoke.json", work_dir),
@@ -423,166 +597,14 @@ def build_operations_security_readiness(
         "dependency_monitoring": dependency_run["file"],
     }
 
-    rbac_checks = {
-        **{
-            f"rbac_smoke_{name}": bool(value)
-            for name, value in rbac_smoke.get("checks", {}).items()
-        },
-        "rbac_evidence_manifest_hash_present": len(
-            str(policy.get("rbac", {}).get("rbac_evidence_manifest_hash") or "")
-        )
-        == 64,
-    }
-    multi_user = extract_policy_item_evidence(policy, 109)
-    multi_user_checks = {
-        "multi_user_guardrails_present": bool(multi_user.get("guardrails")),
-        "multi_user_disabled_by_default": multi_user.get("enabled") is False,
-        "multi_user_required_before_enablement_present": bool(multi_user.get("required_before_enablement")),
-        "multi_user_report_grade_plan_hash_present": len(
-            str(multi_user.get("multi_user_report_grade_validation_plan_hash") or "")
-        )
-        == 64,
-        "multi_user_blocker_preserved": "trusted-multi-user-server-review-diff-missing"
-        in set(multi_user.get("blockers") or []),
-    }
-    collaboration = extract_policy_item_evidence(policy, 110)
-    collaboration_checks = {
-        "collaboration_audit_scope_recorded": bool(collaboration.get("scope")),
-        "collaboration_recorded_fields_present": bool(collaboration.get("recorded_fields")),
-        "collaboration_tamper_evidence_recorded": bool(collaboration.get("tamper_evidence")),
-        "collaboration_report_grade_plan_hash_present": len(
-            str(collaboration.get("collaboration_audit_report_grade_validation_plan_hash") or "")
-        )
-        == 64,
-        "collaboration_blocker_preserved": "trusted-collaboration-audit-diff-missing"
-        in set(collaboration.get("blockers") or []),
-    }
-    backup_checks = {
-        f"backup_smoke_{name}": bool(value)
-        for name, value in backup_smoke.get("checks", {}).items()
-    }
-    security_checks = {
-        "security_review_command_passed": security_run["passed"],
-        "security_review_profile": security_payload.get("profile_version") == "security-hardening-release-review-v1",
-        "security_review_no_failed_checks": not security_payload.get("failed_check_ids"),
-        "security_appsec_blocker_preserved": security_payload.get("checks", {}).get("appsec_blocker_preserved") is True,
-    }
-    sandbox_checks = {
-        "sandbox_smoke_command_passed": sandbox_run["passed"],
-        "sandbox_smoke_profile": sandbox_payload.get("profile_version") == "parser-subprocess-isolation-smoke-v1",
-        "sandbox_no_failed_checks": not sandbox_payload.get("failed_check_ids"),
-        "sandbox_os_level_claim_blocked": sandbox_payload.get("checks", {}).get("os_level_sandbox_claim_blocked") is True,
-    }
-    dependency_checks = {
-        "dependency_command_passed": dependency_run["passed"],
-        "dependency_profile": dependency_payload.get("command") == "dependency-monitoring",
-        "dependency_inventory_emitted": len(dependency_payload.get("pip_list", {}).get("packages", [])) > 0,
-        "dependency_scheduled_workflow_configured": dependency_payload.get("dependency_ci_workflow_evidence", {}).get(
-            "configured"
-        )
-        is True,
-        "dependency_report_grade_plan_hash_present": len(
-            str(dependency_payload.get("dependency_report_grade_validation_plan_hash") or "")
-        )
-        == 64,
-    }
-
     rows = [
-        readiness_row(
-            item_number=108,
-            source_outputs=[policy_evidence["enterprise_policy"], policy_evidence["rbac_permission_smoke"]],
-            checks=rbac_checks,
-            evidence_hashes={
-                "enterprise_policy_sha256": policy_evidence["enterprise_policy"]["sha256"],
-                "rbac_permission_smoke_sha256": policy_evidence["rbac_permission_smoke"]["sha256"],
-                "rbac_report_grade_validation_plan_hash": str(
-                    policy.get("rbac", {}).get("rbac_report_grade_validation_plan_hash") or ""
-                ),
-            },
-            ready_slot_count=int(policy.get("rbac", {}).get("rbac_report_grade_ready_slot_count") or 0),
-            blocking_slot_count=int(policy.get("rbac", {}).get("rbac_report_grade_blocking_slot_count") or 0),
-        ),
-        readiness_row(
-            item_number=109,
-            source_outputs=[policy_evidence["enterprise_policy"]],
-            checks=multi_user_checks,
-            evidence_hashes={
-                "enterprise_policy_sha256": policy_evidence["enterprise_policy"]["sha256"],
-                "multi_user_report_grade_validation_plan_hash": str(
-                    multi_user.get("multi_user_report_grade_validation_plan_hash") or ""
-                ),
-            },
-            ready_slot_count=int(multi_user.get("multi_user_report_grade_ready_slot_count") or 0),
-            blocking_slot_count=int(multi_user.get("multi_user_report_grade_blocking_slot_count") or 0),
-        ),
-        readiness_row(
-            item_number=110,
-            source_outputs=[policy_evidence["enterprise_policy"]],
-            checks=collaboration_checks,
-            evidence_hashes={
-                "enterprise_policy_sha256": policy_evidence["enterprise_policy"]["sha256"],
-                "collaboration_audit_report_grade_validation_plan_hash": str(
-                    collaboration.get("collaboration_audit_report_grade_validation_plan_hash") or ""
-                ),
-            },
-            ready_slot_count=int(collaboration.get("collaboration_audit_report_grade_ready_slot_count") or 0),
-            blocking_slot_count=int(collaboration.get("collaboration_audit_report_grade_blocking_slot_count") or 0),
-        ),
-        readiness_row(
-            item_number=111,
-            source_outputs=[
-                policy_evidence["backup_restore_drill_smoke"],
-                policy_evidence["case_backup"],
-                policy_evidence["case_restore"],
-            ],
-            checks=backup_checks,
-            evidence_hashes={
-                "backup_restore_drill_smoke_sha256": policy_evidence["backup_restore_drill_smoke"]["sha256"],
-                "case_backup_sha256": policy_evidence["case_backup"]["sha256"],
-                "case_restore_sha256": policy_evidence["case_restore"]["sha256"],
-                "backup_manifest_sha256": str(backup_smoke.get("backup_manifest_hash") or ""),
-            },
-            ready_slot_count=int(backup_smoke.get("restore_ready_slot_count") or 0),
-            blocking_slot_count=int(backup_smoke.get("restore_blocking_slot_count") or 0),
-        ),
-        readiness_row(
-            item_number=118,
-            source_outputs=[policy_evidence["security_hardening_review"]],
-            checks=security_checks,
-            evidence_hashes={
-                "security_hardening_review_sha256": policy_evidence["security_hardening_review"]["sha256"],
-                "security_review_hash": str(security_payload.get("review_hash") or ""),
-            },
-            ready_slot_count=len(security_payload.get("checks", {})),
-            blocking_slot_count=len(security_payload.get("remaining_external_validation", [])),
-        ),
-        readiness_row(
-            item_number=119,
-            source_outputs=[policy_evidence["parser_sandbox_smoke"]],
-            checks=sandbox_checks,
-            evidence_hashes={
-                "parser_sandbox_smoke_sha256": policy_evidence["parser_sandbox_smoke"]["sha256"],
-                "parser_sandbox_smoke_hash": str(sandbox_payload.get("smoke_hash") or ""),
-            },
-            ready_slot_count=int(sandbox_payload.get("passed_check_count") or 0),
-            blocking_slot_count=len(sandbox_payload.get("remaining_external_validation", [])),
-        ),
-        readiness_row(
-            item_number=120,
-            source_outputs=[policy_evidence["dependency_monitoring"]],
-            checks=dependency_checks,
-            evidence_hashes={
-                "dependency_monitoring_sha256": policy_evidence["dependency_monitoring"]["sha256"],
-                "dependency_monitoring_evidence_manifest_hash": str(
-                    dependency_payload.get("dependency_monitoring_evidence_manifest_hash") or ""
-                ),
-                "dependency_report_grade_validation_plan_hash": str(
-                    dependency_payload.get("dependency_report_grade_validation_plan_hash") or ""
-                ),
-            },
-            ready_slot_count=int(dependency_payload.get("dependency_report_grade_ready_slot_count") or 0),
-            blocking_slot_count=int(dependency_payload.get("dependency_report_grade_blocking_slot_count") or 0),
-        ),
+        rbac_readiness_row(policy, policy_evidence, rbac_smoke),
+        multi_user_readiness_row(policy, policy_evidence),
+        collaboration_readiness_row(policy, policy_evidence),
+        backup_readiness_row(policy_evidence, backup_smoke),
+        security_readiness_row(policy_evidence, security_run),
+        sandbox_readiness_row(policy_evidence, sandbox_run),
+        dependency_readiness_row(policy_evidence, dependency_run),
     ]
     component_checks = {
         "enterprise_policy_written": enterprise_policy_path.is_file(),

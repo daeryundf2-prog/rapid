@@ -13,6 +13,7 @@ if hasattr(_sys.stderr, "reconfigure"):
 import argparse
 import hashlib
 import json
+from collections.abc import Callable
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -73,40 +74,16 @@ def main(argv: list[str] | None = None) -> int:
     release_dir = Path(args.release_dir).expanduser().resolve()
     validation_dir = Path(args.validation_dir).expanduser().resolve()
     benchmark_dir = Path(args.benchmark_dir).expanduser().resolve()
-    columnar_benchmark_dir = (
-        Path(args.columnar_benchmark_dir).expanduser().resolve() if args.columnar_benchmark_dir else None
-    )
+    columnar_benchmark_dir = resolve_optional_path(args.columnar_benchmark_dir)
     smoke_dirs = [Path(value).expanduser().resolve() for value in args.smoke_dir]
-    crash_smoke_json = Path(args.crash_smoke_json).expanduser().resolve() if args.crash_smoke_json else None
-    crash_redaction_review_json = (
-        Path(args.crash_redaction_review_json).expanduser().resolve() if args.crash_redaction_review_json else None
-    )
-    parser_sandbox_smoke_json = (
-        Path(args.parser_sandbox_smoke_json).expanduser().resolve() if args.parser_sandbox_smoke_json else None
-    )
-    dependency_monitoring_json = (
-        Path(args.dependency_monitoring_json).expanduser().resolve() if args.dependency_monitoring_json else None
-    )
-    security_hardening_review_json = (
-        Path(args.security_hardening_review_json).expanduser().resolve()
-        if args.security_hardening_review_json
-        else None
-    )
-    external_release_evidence_json = (
-        Path(args.external_release_evidence_json).expanduser().resolve()
-        if args.external_release_evidence_json
-        else None
-    )
-    hostile_evidence_containment_json = (
-        Path(args.hostile_evidence_containment_json).expanduser().resolve()
-        if args.hostile_evidence_containment_json
-        else None
-    )
-    independent_operations_evidence_json = (
-        Path(args.independent_operations_evidence_json).expanduser().resolve()
-        if args.independent_operations_evidence_json
-        else None
-    )
+    crash_smoke_json = resolve_optional_path(args.crash_smoke_json)
+    crash_redaction_review_json = resolve_optional_path(args.crash_redaction_review_json)
+    parser_sandbox_smoke_json = resolve_optional_path(args.parser_sandbox_smoke_json)
+    dependency_monitoring_json = resolve_optional_path(args.dependency_monitoring_json)
+    security_hardening_review_json = resolve_optional_path(args.security_hardening_review_json)
+    external_release_evidence_json = resolve_optional_path(args.external_release_evidence_json)
+    hostile_evidence_containment_json = resolve_optional_path(args.hostile_evidence_containment_json)
+    independent_operations_evidence_json = resolve_optional_path(args.independent_operations_evidence_json)
     required_smoke_platforms = [normalize_platform_label(value) for value in args.require_smoke_platform if value.strip()]
     output_dir = Path(args.output_dir).expanduser().resolve()
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -154,30 +131,16 @@ def main(argv: list[str] | None = None) -> int:
             "release_dir": str(release_dir),
             "validation_dir": str(validation_dir),
             "benchmark_dir": str(benchmark_dir),
-            "columnar_benchmark_dir": str(columnar_benchmark_dir) if columnar_benchmark_dir is not None else "",
+            "columnar_benchmark_dir": optional_path_text(columnar_benchmark_dir),
             "smoke_dirs": [str(path) for path in smoke_dirs],
-            "crash_smoke_json": str(crash_smoke_json) if crash_smoke_json is not None else "",
-            "crash_redaction_review_json": str(crash_redaction_review_json)
-            if crash_redaction_review_json is not None
-            else "",
-            "parser_sandbox_smoke_json": str(parser_sandbox_smoke_json)
-            if parser_sandbox_smoke_json is not None
-            else "",
-            "dependency_monitoring_json": str(dependency_monitoring_json)
-            if dependency_monitoring_json is not None
-            else "",
-            "security_hardening_review_json": str(security_hardening_review_json)
-            if security_hardening_review_json is not None
-            else "",
-            "external_release_evidence_json": str(external_release_evidence_json)
-            if external_release_evidence_json is not None
-            else "",
-            "hostile_evidence_containment_json": str(hostile_evidence_containment_json)
-            if hostile_evidence_containment_json is not None
-            else "",
-            "independent_operations_evidence_json": str(independent_operations_evidence_json)
-            if independent_operations_evidence_json is not None
-            else "",
+            "crash_smoke_json": optional_path_text(crash_smoke_json),
+            "crash_redaction_review_json": optional_path_text(crash_redaction_review_json),
+            "parser_sandbox_smoke_json": optional_path_text(parser_sandbox_smoke_json),
+            "dependency_monitoring_json": optional_path_text(dependency_monitoring_json),
+            "security_hardening_review_json": optional_path_text(security_hardening_review_json),
+            "external_release_evidence_json": optional_path_text(external_release_evidence_json),
+            "hostile_evidence_containment_json": optional_path_text(hostile_evidence_containment_json),
+            "independent_operations_evidence_json": optional_path_text(independent_operations_evidence_json),
             "minimum_smoke_count": args.minimum_smoke_count,
             "required_smoke_platforms": required_smoke_platforms,
         },
@@ -195,6 +158,14 @@ def main(argv: list[str] | None = None) -> int:
     print(f"Wrote release evidence Markdown: {markdown_path}")
     print(f"Release evidence result: {'PASS' if payload['passed'] else 'FAIL'}")
     return 0 if payload["passed"] else 1
+
+
+def resolve_optional_path(value: str | None) -> Path | None:
+    return Path(value).expanduser().resolve() if value else None
+
+
+def optional_path_text(path: Path | None) -> str:
+    return str(path) if path is not None else ""
 
 
 def check_release_artifacts(release_dir: Path) -> list[dict[str, Any]]:
@@ -497,18 +468,33 @@ def check_security_operations_evidence(
     return checks
 
 
-def check_crash_export_smoke(path: Path | None) -> list[dict[str, Any]]:
+def open_evidence(
+    path: Path | None,
+    prefix: str,
+    skip_detail: str,
+) -> tuple[list[dict[str, Any]], dict[str, Any] | None]:
+    """Return the opening checks and the JSON object; None when it was not requested or is unreadable."""
     if path is None:
-        return [
-            make_skip_check(
-                "crash-export-smoke-not-provided",
-                "optional #105 crash export smoke evidence not requested; pass --crash-smoke-json to verify it",
-            )
-        ]
-    checks = [check_path("crash-export-smoke-json", path)]
+        return [make_skip_check(f"{prefix}-not-provided", skip_detail)], None
+    checks = [check_path(f"{prefix}-json", path)]
     payload = read_json(path)
     if not isinstance(payload, dict):
-        checks.append(make_check("crash-export-smoke-payload", False, "payload missing or invalid", path=path))
+        checks.append(make_check(f"{prefix}-payload", False, "payload missing or invalid", path=path))
+        return checks, None
+    return checks, payload
+
+
+def is_sha256_text(value: Any) -> bool:
+    return isinstance(value, str) and len(value) == 64
+
+
+def check_crash_export_smoke(path: Path | None) -> list[dict[str, Any]]:
+    checks, payload = open_evidence(
+        path,
+        "crash-export-smoke",
+        "optional #105 crash export smoke evidence not requested; pass --crash-smoke-json to verify it",
+    )
+    if payload is None:
         return checks
 
     failed_ids = payload.get("failed_check_ids")
@@ -536,8 +522,7 @@ def check_crash_export_smoke(path: Path | None) -> list[dict[str, Any]]:
     expected_bundle_hash = payload.get("export_bundle_sha256")
     bundle_exists = bundle_path.is_file()
     bundle_hash_matches = (
-        isinstance(expected_bundle_hash, str)
-        and len(expected_bundle_hash) == 64
+        is_sha256_text(expected_bundle_hash)
         and bundle_exists
         and hashlib.sha256(bundle_path.read_bytes()).hexdigest() == expected_bundle_hash
     )
@@ -552,10 +537,8 @@ def check_crash_export_smoke(path: Path | None) -> list[dict[str, Any]]:
     checks.append(
         make_check(
             "crash-export-smoke-manifest-hash",
-            isinstance(payload.get("export_manifest_hash"), str)
-            and len(str(payload.get("export_manifest_hash"))) == 64
-            and isinstance(payload.get("smoke_hash"), str)
-            and len(str(payload.get("smoke_hash"))) == 64,
+            is_sha256_text(payload.get("export_manifest_hash"))
+            and is_sha256_text(payload.get("smoke_hash")),
             f"manifest_hash={payload.get('export_manifest_hash')}, smoke_hash={payload.get('smoke_hash')}",
             path=path,
         )
@@ -563,8 +546,7 @@ def check_crash_export_smoke(path: Path | None) -> list[dict[str, Any]]:
     checks.append(
         make_check(
             "crash-export-smoke-report-grade-plan",
-            isinstance(payload.get("crash_report_grade_validation_plan_hash"), str)
-            and len(str(payload.get("crash_report_grade_validation_plan_hash"))) == 64
+            is_sha256_text(payload.get("crash_report_grade_validation_plan_hash"))
             and payload.get("checks", {}).get("report_grade_plan_present") is True
             and payload.get("checks", {}).get("export_manifest_preserves_report_grade_hash") is True,
             (
@@ -579,17 +561,12 @@ def check_crash_export_smoke(path: Path | None) -> list[dict[str, Any]]:
 
 
 def check_crash_redaction_review(path: Path | None) -> list[dict[str, Any]]:
-    if path is None:
-        return [
-            make_skip_check(
-                "crash-redaction-review-not-provided",
-                "optional #105 crash redaction/export review not requested; pass --crash-redaction-review-json to verify it",
-            )
-        ]
-    checks = [check_path("crash-redaction-review-json", path)]
-    payload = read_json(path)
-    if not isinstance(payload, dict):
-        checks.append(make_check("crash-redaction-review-payload", False, "payload missing or invalid", path=path))
+    checks, payload = open_evidence(
+        path,
+        "crash-redaction-review",
+        "optional #105 crash redaction/export review not requested; pass --crash-redaction-review-json to verify it",
+    )
+    if payload is None:
         return checks
 
     trusted_diff = payload.get("trusted_crash_report_diff") if isinstance(payload.get("trusted_crash_report_diff"), dict) else {}
@@ -621,8 +598,7 @@ def check_crash_redaction_review(path: Path | None) -> list[dict[str, Any]]:
     expected_bundle_hash = payload.get("export_bundle_sha256")
     bundle_exists = bundle_path.is_file()
     bundle_hash_matches = (
-        isinstance(expected_bundle_hash, str)
-        and len(expected_bundle_hash) == 64
+        is_sha256_text(expected_bundle_hash)
         and bundle_exists
         and hashlib.sha256(bundle_path.read_bytes()).hexdigest() == expected_bundle_hash
     )
@@ -637,7 +613,7 @@ def check_crash_redaction_review(path: Path | None) -> list[dict[str, Any]]:
     checks.append(
         make_check(
             "crash-redaction-review-hash",
-            isinstance(payload.get("review_hash"), str) and len(str(payload.get("review_hash"))) == 64,
+            is_sha256_text(payload.get("review_hash")),
             f"review_hash={payload.get('review_hash')}",
             path=path,
         )
@@ -645,8 +621,7 @@ def check_crash_redaction_review(path: Path | None) -> list[dict[str, Any]]:
     checks.append(
         make_check(
             "crash-redaction-review-report-grade-plan",
-            isinstance(payload.get("crash_report_grade_validation_plan_hash"), str)
-            and len(str(payload.get("crash_report_grade_validation_plan_hash"))) == 64
+            is_sha256_text(payload.get("crash_report_grade_validation_plan_hash"))
             and payload.get("checks", {}).get("report_grade_plan_has_hash") is True
             and payload.get("checks", {}).get("manifest_preserves_report_grade_hash") is True,
             (
@@ -661,17 +636,12 @@ def check_crash_redaction_review(path: Path | None) -> list[dict[str, Any]]:
 
 
 def check_parser_sandbox_smoke(path: Path | None) -> list[dict[str, Any]]:
-    if path is None:
-        return [
-            make_skip_check(
-                "parser-sandbox-smoke-not-provided",
-                "optional #119 parser isolation smoke evidence not requested; pass --parser-sandbox-smoke-json to verify it",
-            )
-        ]
-    checks = [check_path("parser-sandbox-smoke-json", path)]
-    payload = read_json(path)
-    if not isinstance(payload, dict):
-        checks.append(make_check("parser-sandbox-smoke-payload", False, "payload missing or invalid", path=path))
+    checks, payload = open_evidence(
+        path,
+        "parser-sandbox-smoke",
+        "optional #119 parser isolation smoke evidence not requested; pass --parser-sandbox-smoke-json to verify it",
+    )
+    if payload is None:
         return checks
 
     failed_ids = payload.get("failed_check_ids")
@@ -709,7 +679,7 @@ def check_parser_sandbox_smoke(path: Path | None) -> list[dict[str, Any]]:
     checks.append(
         make_check(
             "parser-sandbox-smoke-hash",
-            isinstance(payload.get("smoke_hash"), str) and len(str(payload.get("smoke_hash"))) == 64,
+            is_sha256_text(payload.get("smoke_hash")),
             f"smoke_hash={payload.get('smoke_hash')}",
             path=path,
         )
@@ -718,17 +688,12 @@ def check_parser_sandbox_smoke(path: Path | None) -> list[dict[str, Any]]:
 
 
 def check_dependency_monitoring_evidence(path: Path | None) -> list[dict[str, Any]]:
-    if path is None:
-        return [
-            make_skip_check(
-                "dependency-monitoring-not-provided",
-                "optional #120 dependency monitoring evidence not requested; pass --dependency-monitoring-json to verify it",
-            )
-        ]
-    checks = [check_path("dependency-monitoring-json", path)]
-    payload = read_json(path)
-    if not isinstance(payload, dict):
-        checks.append(make_check("dependency-monitoring-payload", False, "payload missing or invalid", path=path))
+    checks, payload = open_evidence(
+        path,
+        "dependency-monitoring",
+        "optional #120 dependency monitoring evidence not requested; pass --dependency-monitoring-json to verify it",
+    )
+    if payload is None:
         return checks
 
     commercial_ids = payload.get("commercial_gap_ids") if isinstance(payload.get("commercial_gap_ids"), list) else []
@@ -760,10 +725,8 @@ def check_dependency_monitoring_evidence(path: Path | None) -> list[dict[str, An
     checks.append(
         make_check(
             "dependency-monitoring-sbom-hash",
-            isinstance(payload.get("dependency_sbom_manifest_hash"), str)
-            and len(str(payload.get("dependency_sbom_manifest_hash"))) == 64
-            and isinstance(payload.get("dependency_monitoring_evidence_manifest_hash"), str)
-            and len(str(payload.get("dependency_monitoring_evidence_manifest_hash"))) == 64,
+            is_sha256_text(payload.get("dependency_sbom_manifest_hash"))
+            and is_sha256_text(payload.get("dependency_monitoring_evidence_manifest_hash")),
             (
                 f"sbom_hash={payload.get('dependency_sbom_manifest_hash')}, "
                 f"manifest_hash={payload.get('dependency_monitoring_evidence_manifest_hash')}"
@@ -798,17 +761,12 @@ def check_dependency_monitoring_evidence(path: Path | None) -> list[dict[str, An
 
 
 def check_security_hardening_review(path: Path | None) -> list[dict[str, Any]]:
-    if path is None:
-        return [
-            make_skip_check(
-                "security-hardening-review-not-provided",
-                "optional #118 security hardening self-review not requested; pass --security-hardening-review-json to verify it",
-            )
-        ]
-    checks = [check_path("security-hardening-review-json", path)]
-    payload = read_json(path)
-    if not isinstance(payload, dict):
-        checks.append(make_check("security-hardening-review-payload", False, "payload missing or invalid", path=path))
+    checks, payload = open_evidence(
+        path,
+        "security-hardening-review",
+        "optional #118 security hardening self-review not requested; pass --security-hardening-review-json to verify it",
+    )
+    if payload is None:
         return checks
 
     failed_ids = payload.get("failed_check_ids")
@@ -836,12 +794,9 @@ def check_security_hardening_review(path: Path | None) -> list[dict[str, Any]]:
     checks.append(
         make_check(
             "security-hardening-review-hashes",
-            isinstance(payload.get("review_hash"), str)
-            and len(str(payload.get("review_hash"))) == 64
-            and isinstance(payload.get("baseline_manifest_hash"), str)
-            and len(str(payload.get("baseline_manifest_hash"))) == 64
-            and isinstance(payload.get("control_evidence_matrix_hash"), str)
-            and len(str(payload.get("control_evidence_matrix_hash"))) == 64,
+            is_sha256_text(payload.get("review_hash"))
+            and is_sha256_text(payload.get("baseline_manifest_hash"))
+            and is_sha256_text(payload.get("control_evidence_matrix_hash")),
             (
                 f"review_hash={payload.get('review_hash')}, "
                 f"baseline_hash={payload.get('baseline_manifest_hash')}, "
@@ -865,49 +820,48 @@ def check_security_hardening_review(path: Path | None) -> list[dict[str, Any]]:
     return checks
 
 
-def check_external_release_evidence(path: Path | None) -> list[dict[str, Any]]:
-    if path is None:
-        return [
-            make_skip_check(
-                "external-release-evidence-not-provided",
-                "optional 1-8 external commercial evidence not requested; pass --external-release-evidence-json to verify it",
-            )
-        ]
-    checks = [check_path("external-release-evidence-json", path)]
-    payload = read_json(path)
-    if not isinstance(payload, dict):
-        checks.append(make_check("external-release-evidence-payload", False, "payload missing or invalid", path=path))
+def check_numbered_evidence_package(
+    path: Path | None,
+    prefix: str,
+    skip_detail: str,
+    *,
+    profile_version: str,
+    scope: str,
+    numbers: range,
+    item_predicates: Callable[[dict[str, Any], dict[str, Any]], dict[int, bool]],
+) -> list[dict[str, Any]]:
+    """Check an external evidence package that must cover every item number in ``numbers``."""
+    checks, payload = open_evidence(path, prefix, skip_detail)
+    if payload is None:
         return checks
 
     checks.append(
         make_check(
-            "external-release-evidence-payload",
-            payload.get("profile_version") == "external-commercial-evidence-v1"
-            and payload.get("scope") == "release-artifact-evidence-1-8",
+            f"{prefix}-payload",
+            payload.get("profile_version") == profile_version and payload.get("scope") == scope,
             f"profile={payload.get('profile_version')}, scope={payload.get('scope')}",
             path=path,
         )
     )
     items = payload.get("items") if isinstance(payload.get("items"), list) else []
     by_number = {item.get("number"): item for item in items if isinstance(item, dict)}
-    missing = [number for number in range(1, 9) if number not in by_number]
+    missing = [number for number in numbers if number not in by_number]
     checks.append(
         make_check(
-            "external-release-evidence-item-coverage",
+            f"{prefix}-item-coverage",
             not missing,
             f"items={sorted(by_number)}, missing={missing}",
             path=path,
         )
     )
-    for number in range(1, 9):
+    for number in numbers:
         item = by_number.get(number)
         if isinstance(item, dict):
-            checks.append(check_external_release_evidence_item(number, item, path))
+            checks.append(check_numbered_evidence_item(prefix, number, item, path, item_predicates))
     checks.append(
         make_check(
-            "external-release-evidence-package-hash",
-            isinstance(payload.get("evidence_package_hash"), str)
-            and len(str(payload.get("evidence_package_hash"))) == 64,
+            f"{prefix}-package-hash",
+            is_sha256_text(payload.get("evidence_package_hash")),
             f"evidence_package_hash={payload.get('evidence_package_hash')}",
             path=path,
         )
@@ -915,13 +869,40 @@ def check_external_release_evidence(path: Path | None) -> list[dict[str, Any]]:
     return checks
 
 
-def check_external_release_evidence_item(number: int, item: dict[str, Any], path: Path) -> dict[str, Any]:
+def check_numbered_evidence_item(
+    prefix: str,
+    number: int,
+    item: dict[str, Any],
+    path: Path,
+    item_predicates: Callable[[dict[str, Any], dict[str, Any]], dict[int, bool]],
+) -> dict[str, Any]:
     status = item.get("status")
     required_files = item.get("required_files") if isinstance(item.get("required_files"), list) else []
     file_rows_ok = all(check_external_file_row(row) for row in required_files if isinstance(row, dict))
-    has_required_files = bool(required_files)
     checks = item.get("checks") if isinstance(item.get("checks"), dict) else {}
-    predicates = {
+    predicate = item_predicates(item, checks).get(number, False)
+    return make_check(
+        f"{prefix}-item-{number:02d}",
+        status == "pass" and bool(required_files) and file_rows_ok and predicate,
+        f"status={status}, required_files={len(required_files)}, file_rows_ok={file_rows_ok}, predicate={predicate}",
+        path=path,
+    )
+
+
+def check_external_release_evidence(path: Path | None) -> list[dict[str, Any]]:
+    return check_numbered_evidence_package(
+        path,
+        "external-release-evidence",
+        "optional 1-8 external commercial evidence not requested; pass --external-release-evidence-json to verify it",
+        profile_version="external-commercial-evidence-v1",
+        scope="release-artifact-evidence-1-8",
+        numbers=range(1, 9),
+        item_predicates=external_release_evidence_predicates,
+    )
+
+
+def external_release_evidence_predicates(item: dict[str, Any], checks: dict[str, Any]) -> dict[int, bool]:
+    return {
         1: bool(item.get("ci_run_url")) and checks.get("ci_artifact_attached") is True,
         2: bool(item.get("sbom_path") or item.get("sbom_url")) and checks.get("sbom_hash_matches_release") is True,
         3: checks.get("authenticode_valid") is True and bool(item.get("certificate_subject")),
@@ -935,16 +916,6 @@ def check_external_release_evidence_item(number: int, item: dict[str, Any], path
         and checks.get("missing_evidence_fails") is True
         and checks.get("attached_hashes_checked") is True,
     }
-    passed = status == "pass" and has_required_files and file_rows_ok and predicates.get(number, False)
-    return make_check(
-        f"external-release-evidence-item-{number:02d}",
-        passed,
-        (
-            f"status={status}, required_files={len(required_files)}, file_rows_ok={file_rows_ok}, "
-            f"predicate={predicates.get(number, False)}"
-        ),
-        path=path,
-    )
 
 
 def check_external_file_row(row: dict[str, Any]) -> bool:
@@ -957,62 +928,19 @@ def check_external_file_row(row: dict[str, Any]) -> bool:
 
 
 def check_hostile_evidence_containment(path: Path | None) -> list[dict[str, Any]]:
-    if path is None:
-        return [
-            make_skip_check(
-                "hostile-evidence-containment-not-provided",
-                "optional 9-13 hostile evidence containment package not requested; pass --hostile-evidence-containment-json to verify it",
-            )
-        ]
-    checks = [check_path("hostile-evidence-containment-json", path)]
-    payload = read_json(path)
-    if not isinstance(payload, dict):
-        checks.append(make_check("hostile-evidence-containment-payload", False, "payload missing or invalid", path=path))
-        return checks
-
-    checks.append(
-        make_check(
-            "hostile-evidence-containment-payload",
-            payload.get("profile_version") == "hostile-evidence-containment-v1"
-            and payload.get("scope") == "hostile-evidence-containment-9-13",
-            f"profile={payload.get('profile_version')}, scope={payload.get('scope')}",
-            path=path,
-        )
+    return check_numbered_evidence_package(
+        path,
+        "hostile-evidence-containment",
+        "optional 9-13 hostile evidence containment package not requested; pass --hostile-evidence-containment-json to verify it",
+        profile_version="hostile-evidence-containment-v1",
+        scope="hostile-evidence-containment-9-13",
+        numbers=range(9, 14),
+        item_predicates=hostile_evidence_containment_predicates,
     )
-    items = payload.get("items") if isinstance(payload.get("items"), list) else []
-    by_number = {item.get("number"): item for item in items if isinstance(item, dict)}
-    missing = [number for number in range(9, 14) if number not in by_number]
-    checks.append(
-        make_check(
-            "hostile-evidence-containment-item-coverage",
-            not missing,
-            f"items={sorted(by_number)}, missing={missing}",
-            path=path,
-        )
-    )
-    for number in range(9, 14):
-        item = by_number.get(number)
-        if isinstance(item, dict):
-            checks.append(check_hostile_evidence_containment_item(number, item, path))
-    checks.append(
-        make_check(
-            "hostile-evidence-containment-package-hash",
-            isinstance(payload.get("evidence_package_hash"), str)
-            and len(str(payload.get("evidence_package_hash"))) == 64,
-            f"evidence_package_hash={payload.get('evidence_package_hash')}",
-            path=path,
-        )
-    )
-    return checks
 
 
-def check_hostile_evidence_containment_item(number: int, item: dict[str, Any], path: Path) -> dict[str, Any]:
-    status = item.get("status")
-    required_files = item.get("required_files") if isinstance(item.get("required_files"), list) else []
-    file_rows_ok = all(check_external_file_row(row) for row in required_files if isinstance(row, dict))
-    has_required_files = bool(required_files)
-    checks = item.get("checks") if isinstance(item.get("checks"), dict) else {}
-    predicates = {
+def hostile_evidence_containment_predicates(item: dict[str, Any], checks: dict[str, Any]) -> dict[int, bool]:
+    return {
         9: checks.get("threat_model_attached") is True
         and checks.get("allowed_paths_defined") is True
         and checks.get("network_policy_defined") is True
@@ -1038,75 +966,22 @@ def check_hostile_evidence_containment_item(number: int, item: dict[str, Any], p
         and checks.get("timeout_count_recorded") is True
         and checks.get("no_silent_corruption") is True,
     }
-    passed = status == "pass" and has_required_files and file_rows_ok and predicates.get(number, False)
-    return make_check(
-        f"hostile-evidence-containment-item-{number:02d}",
-        passed,
-        (
-            f"status={status}, required_files={len(required_files)}, file_rows_ok={file_rows_ok}, "
-            f"predicate={predicates.get(number, False)}"
-        ),
-        path=path,
-    )
 
 
 def check_independent_operations_evidence(path: Path | None) -> list[dict[str, Any]]:
-    if path is None:
-        return [
-            make_skip_check(
-                "independent-operations-evidence-not-provided",
-                "optional 14-18 independent validation and operations package not requested; pass --independent-operations-evidence-json to verify it",
-            )
-        ]
-    checks = [check_path("independent-operations-evidence-json", path)]
-    payload = read_json(path)
-    if not isinstance(payload, dict):
-        checks.append(make_check("independent-operations-evidence-payload", False, "payload missing or invalid", path=path))
-        return checks
-
-    checks.append(
-        make_check(
-            "independent-operations-evidence-payload",
-            payload.get("profile_version") == "independent-operations-evidence-v1"
-            and payload.get("scope") == "independent-validation-operations-14-18",
-            f"profile={payload.get('profile_version')}, scope={payload.get('scope')}",
-            path=path,
-        )
+    return check_numbered_evidence_package(
+        path,
+        "independent-operations-evidence",
+        "optional 14-18 independent validation and operations package not requested; pass --independent-operations-evidence-json to verify it",
+        profile_version="independent-operations-evidence-v1",
+        scope="independent-validation-operations-14-18",
+        numbers=range(14, 19),
+        item_predicates=independent_operations_evidence_predicates,
     )
-    items = payload.get("items") if isinstance(payload.get("items"), list) else []
-    by_number = {item.get("number"): item for item in items if isinstance(item, dict)}
-    missing = [number for number in range(14, 19) if number not in by_number]
-    checks.append(
-        make_check(
-            "independent-operations-evidence-item-coverage",
-            not missing,
-            f"items={sorted(by_number)}, missing={missing}",
-            path=path,
-        )
-    )
-    for number in range(14, 19):
-        item = by_number.get(number)
-        if isinstance(item, dict):
-            checks.append(check_independent_operations_evidence_item(number, item, path))
-    checks.append(
-        make_check(
-            "independent-operations-evidence-package-hash",
-            isinstance(payload.get("evidence_package_hash"), str)
-            and len(str(payload.get("evidence_package_hash"))) == 64,
-            f"evidence_package_hash={payload.get('evidence_package_hash')}",
-            path=path,
-        )
-    )
-    return checks
 
 
-def check_independent_operations_evidence_item(number: int, item: dict[str, Any], path: Path) -> dict[str, Any]:
-    status = item.get("status")
-    required_files = item.get("required_files") if isinstance(item.get("required_files"), list) else []
-    file_rows_ok = all(check_external_file_row(row) for row in required_files if isinstance(row, dict))
-    has_required_files = bool(required_files)
-    checks = item.get("checks") if isinstance(item.get("checks"), dict) else {}
-    predicates = {
+def independent_operations_evidence_predicates(item: dict[str, Any], checks: dict[str, Any]) -> dict[int, bool]:
+    return {
         14: checks.get("architecture_overview_attached") is True
         and checks.get("threat_model_attached") is True
         and checks.get("auth_network_boundary_attached") is True
@@ -1139,16 +1014,6 @@ def check_independent_operations_evidence_item(number: int, item: dict[str, Any]
         and checks.get("support_evidence_attached") is True
         and checks.get("remaining_blockers_owner_assigned") is True,
     }
-    passed = status == "pass" and has_required_files and file_rows_ok and predicates.get(number, False)
-    return make_check(
-        f"independent-operations-evidence-item-{number:02d}",
-        passed,
-        (
-            f"status={status}, required_files={len(required_files)}, file_rows_ok={file_rows_ok}, "
-            f"predicate={predicates.get(number, False)}"
-        ),
-        path=path,
-    )
 
 
 def check_sha256s(release_dir: Path) -> dict[str, Any]:

@@ -23,11 +23,9 @@ if hasattr(_sys.stderr, "reconfigure"):
     _sys.stderr.reconfigure(encoding="utf-8")
 
 import argparse
-import hashlib
 import json
 import os
 import sys
-from datetime import datetime
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -35,6 +33,7 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from rapidtriage.artifacts.windows.recent_files import parse_lnk_metadata
+from scripts.reference_rows import listing_hash, truncate_iso_ms
 
 MAX_FILES_DEFAULT = 200
 COMPARE_FIELDS = (
@@ -45,18 +44,6 @@ COMPARE_FIELDS = (
     "target_accessed_at",
     "target_file_size",
 )
-
-
-def _canon_ts(value: object) -> str:
-    text = str(value or "").replace(" ", "T", 1)
-    if not text or text in ("None", "NoneType"):
-        return ""
-    try:
-        parsed = datetime.fromisoformat(text)
-    except ValueError:
-        return text
-    truncated = parsed.replace(microsecond=(parsed.microsecond // 1000) * 1000)
-    return truncated.isoformat()
 
 
 def _canon_path(value: object) -> str:
@@ -94,9 +81,9 @@ def rapid_fields(path: Path) -> dict[str, str]:
         "lnk_parse_status": str(meta.get("lnk_parse_status") or ""),
         "target_path": _canon_path(meta.get("target_path")),
         "relative_path": _canon_path(meta.get("relative_path")),
-        "target_created_at": _canon_ts(meta.get("target_created_at")),
-        "target_modified_at": _canon_ts(meta.get("target_modified_at")),
-        "target_accessed_at": _canon_ts(meta.get("target_accessed_at")),
+        "target_created_at": truncate_iso_ms(meta.get("target_created_at")),
+        "target_modified_at": truncate_iso_ms(meta.get("target_modified_at")),
+        "target_accessed_at": truncate_iso_ms(meta.get("target_accessed_at")),
         "target_file_size": str(meta.get("target_file_size") or ""),
     }
 
@@ -136,9 +123,9 @@ def trusted_fields(path: Path) -> dict[str, str]:
         "lnk_parse_status": "parsed",
         "target_path": _canon_path(target),
         "relative_path": _canon_path(string_data.get("relative_path")),
-        "target_created_at": _canon_ts(header.get("creation_time")),
-        "target_modified_at": _canon_ts(header.get("modified_time")),
-        "target_accessed_at": _canon_ts(header.get("accessed_time")),
+        "target_created_at": truncate_iso_ms(header.get("creation_time")),
+        "target_modified_at": truncate_iso_ms(header.get("modified_time")),
+        "target_accessed_at": truncate_iso_ms(header.get("accessed_time")),
         "target_file_size": str(header.get("file_size") or ""),
     }
 
@@ -229,7 +216,7 @@ def main(argv: list[str] | None = None) -> int:
             "are engineering evidence only."
         ),
         "lnk_root": str(args.lnk_root),
-        "lnk_root_sha256_dir_listing": _listing_hash(files),
+        "lnk_root_sha256_dir_listing": listing_hash(files),
         "totals": totals,
         "field_match_rate": round(totals["matched"] / compared, 6) if compared else None,
         "field_match_rate_note": (
@@ -253,14 +240,6 @@ def main(argv: list[str] | None = None) -> int:
         )
         print(f"-> {args.output}")
     return 0
-
-
-def _listing_hash(files: list[Path]) -> str:
-    digest = hashlib.sha256()
-    for path in files:
-        digest.update(path.name.encode("utf-8"))
-        digest.update(str(path.stat().st_size).encode())
-    return digest.hexdigest()
 
 
 if __name__ == "__main__":

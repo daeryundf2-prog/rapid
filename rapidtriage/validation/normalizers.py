@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Final
 
+from rapidtriage.validation.json_fields import int_field, object_field
 from rapidtriage.validation.known_answer_schema import (
     load_json_document,
     validate_schema_document,
@@ -45,11 +46,11 @@ def normalize_export(tool: str, input_path: Path) -> NormalizerResult:
 def format_text(result: NormalizerResult) -> str:
     if result.exit_code != 0:
         return f"ERROR normalize trusted export: {result.document['message']}"
-    summary = _object(result.document, "summary")
+    summary = object_field(result.document, "summary")
     return "\n".join(
         [
             "PASS normalize trusted export",
-            f"items: {_int(summary, 'item_count')}",
+            f"items: {int_field(summary, 'item_count')}",
             "notes: normalized export, not raw evidence",
         ],
     )
@@ -177,13 +178,3 @@ def _recovered_row_error(index: int, row: dict[str, str | None], size_bytes: int
     if not row.get("sha256"):
         return f"row {index} recovered item requires sha256"
     return None
-
-
-def _object(document: JsonObject, field: str) -> JsonObject:
-    value: JsonValue | None = document.get(field)
-    return value if isinstance(value, dict) else {}
-
-
-def _int(document: JsonObject, field: str) -> int:
-    value: JsonValue | None = document.get(field)
-    return value if isinstance(value, int) and not isinstance(value, bool) else 0

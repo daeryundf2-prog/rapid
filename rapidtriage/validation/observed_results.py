@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Final
 
+from rapidtriage.validation.json_fields import int_or_none, string_or_none
 from rapidtriage.validation.known_answer_schema import (
     load_json_document,
     validate_schema_document,
@@ -107,21 +108,11 @@ def _item(raw_item: JsonObject) -> ObservedItem:
         normalized_path=_string(raw_item, "normalized_path"),
         observed_status=_string(raw_item, "observed_status"),
         recovery_mode=_string(raw_item, "recovery_mode"),
-        size_bytes=_int_or_none(raw_item, "size_bytes"),
-        sha256=_string_or_none(raw_item, "sha256"),
+        size_bytes=int_or_none(raw_item, "size_bytes"),
+        sha256=string_or_none(raw_item, "sha256"),
     )
 
 
 def _string(document: JsonObject, field: str) -> str:
     value: JsonValue | None = document.get(field)
     return value if isinstance(value, str) else ""
-
-
-def _string_or_none(document: JsonObject, field: str) -> str | None:
-    value: JsonValue | None = document.get(field)
-    return value if isinstance(value, str) else None
-
-
-def _int_or_none(document: JsonObject, field: str) -> int | None:
-    value: JsonValue | None = document.get(field)
-    return value if isinstance(value, int) and not isinstance(value, bool) else None

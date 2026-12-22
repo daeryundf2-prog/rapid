@@ -31,7 +31,6 @@ import argparse
 import hashlib
 import json
 import sys
-from datetime import datetime, timezone
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -39,6 +38,7 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from rapidtriage.artifacts.windows.execution import build_native_userassist_records
+from scripts.reference_rows import canon_utc_ms
 
 
 def _canon_name(value: object) -> str:
@@ -46,22 +46,8 @@ def _canon_name(value: object) -> str:
 
 
 def _canon_ts(value: object) -> str:
-    if value is None:
-        # FILETIME zero -> RapidTriage emits null, regipy emits the epoch.
-        return "1601-01-01T00:00:00.000"
-    if isinstance(value, datetime):
-        stamp = value if value.tzinfo else value.replace(tzinfo=timezone.utc)
-        return stamp.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3]
-    text = str(value).strip()
-    if not text:
-        return "1601-01-01T00:00:00.000"
-    try:
-        stamp = datetime.fromisoformat(text.replace("Z", "+00:00"))
-    except ValueError:
-        return text[:23]
-    if stamp.tzinfo:
-        stamp = stamp.astimezone(timezone.utc)
-    return stamp.strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3]
+    # FILETIME zero -> RapidTriage emits null, regipy emits the epoch.
+    return canon_utc_ms(value) or "1601-01-01T00:00:00.000"
 
 
 def rapid_side(path: Path) -> dict[str, object]:

@@ -27,7 +27,6 @@ if hasattr(_sys.stderr, "reconfigure"):
     _sys.stderr.reconfigure(encoding="utf-8")
 
 import argparse
-import hashlib
 import json
 import sys
 from pathlib import Path
@@ -39,6 +38,7 @@ if str(REPO_ROOT) not in sys.path:
 from rapidtriage.artifacts.windows.filesystem import (
     parse_mft_record_headers,
 )
+from rapidtriage.core.audit import compute_sha256
 
 # Window size must stay under the parser's 5000-record cap; 4 MiB holds at
 # most 4096 records at 1024 bytes/record.
@@ -328,9 +328,9 @@ def main(argv: list[str] | None = None) -> int:
             "Engineering diff only; reviewer sign-off required before release claims."
         ),
         "inputs": {
-            "mft": {"path": str(args.mft), "sha256": _sha256(args.mft)},
-            "ils": {"path": str(args.ils), "sha256": _sha256(args.ils)},
-            "fls": {"path": str(args.fls), "sha256": _sha256(args.fls)} if args.fls else None,
+            "mft": {"path": str(args.mft), "sha256": compute_sha256(args.mft)},
+            "ils": {"path": str(args.ils), "sha256": compute_sha256(args.ils)},
+            "fls": {"path": str(args.fls), "sha256": compute_sha256(args.fls)} if args.fls else None,
         },
         "scan": scan_stats,
         "coverage": {
@@ -383,14 +383,6 @@ def main(argv: list[str] | None = None) -> int:
         print(f"path match: {report['path_agreement']['match_rate']}  size match: {report['size_agreement']['match_rate']}")
         print(f"-> {args.output}")
     return 0
-
-
-def _sha256(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as handle:
-        for chunk in iter(lambda: handle.read(8 * 1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
 
 
 if __name__ == "__main__":

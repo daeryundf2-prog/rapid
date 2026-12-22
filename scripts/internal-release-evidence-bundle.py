@@ -33,6 +33,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
+from rapidtriage.core.audit import compute_sha256
 from rapidtriage.core.sample_case import SampleCaseError, run_sample_workflow
 
 PROFILE_VERSION = "internal-release-evidence-bundle-v1"
@@ -71,14 +72,6 @@ def stable_hash(value: Any) -> str:
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
-def hash_file(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as handle:
-        for block in iter(lambda: handle.read(1024 * 1024), b""):
-            digest.update(block)
-    return digest.hexdigest()
-
-
 def file_entry(path: Path, base: Path | None = None) -> dict[str, Any]:
     base = base or REPO_ROOT
     try:
@@ -87,7 +80,7 @@ def file_entry(path: Path, base: Path | None = None) -> dict[str, Any]:
         relative = path
     return {
         "path": relative.as_posix(),
-        "sha256": hash_file(path),
+        "sha256": compute_sha256(path),
         "size": path.stat().st_size,
     }
 
@@ -421,7 +414,7 @@ def build_dependency_release_linkage(
         if path.exists() and path.is_file()
     ]
     sbom_path = output_dir / "dependency-monitoring.json"
-    sbom_hash = hash_file(sbom_path) if sbom_path.exists() else None
+    sbom_hash = compute_sha256(sbom_path) if sbom_path.exists() else None
     checks = {
         "dependency_monitoring_script_ran": dependency_run["command_result"]["returncode"] == 0,
         "dependency_monitoring_json_exists": sbom_path.exists(),
@@ -462,7 +455,7 @@ def write_sha256sums(output_dir: Path) -> Path:
     lines = []
     for path in files:
         relative = path.relative_to(output_dir).as_posix()
-        lines.append(f"{hash_file(path)}  {relative}")
+        lines.append(f"{compute_sha256(path)}  {relative}")
     checksum_path.write_text("\n".join(lines) + ("\n" if lines else ""), encoding="utf-8")
     return checksum_path
 

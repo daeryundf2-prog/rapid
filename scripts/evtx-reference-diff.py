@@ -25,7 +25,6 @@ if hasattr(_sys.stderr, "reconfigure"):
     _sys.stderr.reconfigure(encoding="utf-8")
 
 import argparse
-import hashlib
 import json
 import sys
 import xml.etree.ElementTree as ET
@@ -40,6 +39,7 @@ from rapidtriage.artifacts.windows.eventlog import (
     build_evtx_trusted_tool_record_diff,
     collect_native_evtx_events,
 )
+from scripts.reference_rows import listing_hash
 
 MAX_FILES_DEFAULT = 25
 
@@ -238,7 +238,7 @@ def main(argv: list[str] | None = None) -> int:
             "trusted-tool list; results are engineering evidence only."
         ),
         "evtx_root": str(args.evtx_root),
-        "evtx_root_sha256_dir_listing": _listing_hash(files),
+        "evtx_root_sha256_dir_listing": listing_hash(files),
         "totals": totals,
         "record_coverage": {
             "records_compared": compared,
@@ -288,14 +288,6 @@ def main(argv: list[str] | None = None) -> int:
         )
         print(f"-> {args.output}")
     return 0
-
-
-def _listing_hash(files: list[Path]) -> str:
-    digest = hashlib.sha256()
-    for path in files:
-        digest.update(path.name.encode("utf-8"))
-        digest.update(str(path.stat().st_size).encode())
-    return digest.hexdigest()
 
 
 if __name__ == "__main__":

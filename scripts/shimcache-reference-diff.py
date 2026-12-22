@@ -30,7 +30,6 @@ import argparse
 import hashlib
 import json
 import sys
-from datetime import datetime, timezone
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -38,28 +37,11 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from rapidtriage.artifacts.windows.execution import build_native_shimcache_records
+from scripts.reference_rows import canon_utc_ms
 
 
 def _canon_path(value: object) -> str:
     return str(value or "").strip().strip('"').replace("/", "\\").lower().rstrip("\\")
-
-
-def _canon_ts(value: object) -> str:
-    if value is None:
-        return ""
-    if isinstance(value, datetime):
-        stamp = value if value.tzinfo else value.replace(tzinfo=timezone.utc)
-        return stamp.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3]
-    text = str(value).strip()
-    if not text:
-        return ""
-    try:
-        stamp = datetime.fromisoformat(text.replace("Z", "+00:00"))
-    except ValueError:
-        return text[:23]
-    if stamp.tzinfo:
-        stamp = stamp.astimezone(timezone.utc)
-    return stamp.strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3]
 
 
 def rapid_side(path: Path) -> dict[str, object]:
@@ -72,7 +54,7 @@ def rapid_side(path: Path) -> dict[str, object]:
             {
                 "order": int(details.get("cache_order") or 0),
                 "path": _canon_path(details.get("executable_path")),
-                "ts": _canon_ts(details.get("timestamp")),
+                "ts": canon_utc_ms(details.get("timestamp")),
             }
         )
     rows.sort(key=lambda row: row["order"])
@@ -89,7 +71,7 @@ def trusted_side(path: Path) -> dict[str, object]:
         {
             "order": index,
             "path": _canon_path(entry.get("path")),
-            "ts": _canon_ts(entry.get("last_mod_date")),
+            "ts": canon_utc_ms(entry.get("last_mod_date")),
         }
         for index, entry in enumerate(plugin.entries)
     ]
