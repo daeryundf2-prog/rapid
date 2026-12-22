@@ -490,10 +490,8 @@ def build_custody_completeness_matrix(
 def custody_event_stage_counts(custody_events: Sequence[Mapping[str, object]]) -> dict[str, int]:
     stages = {"acquisition": 0, "transfer": 0, "review": 0, "export": 0, "report": 0}
     for event in custody_events:
-        text = " ".join(
-            str(event.get(field) or "").lower()
-            for field in ("action", "target_type", "target_id", "result")
-        )
+        # WHY: only the recorded action says what happened; a target path such as "C:/Users/mark/export" is no evidence of a stage.
+        text = str(event.get("action") or "").lower()
         if any(token in text for token in ("acquisition", "acquire", "evidence_source", "import", "ingest")):
             stages["acquisition"] += 1
         if any(token in text for token in ("transfer", "handoff", "receipt", "custody")):
