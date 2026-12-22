@@ -10,6 +10,7 @@ from ....core.models import ArtifactRecord
 from ....core.report_grade import as_mapping
 from ..._shared import counter_items
 from .constants import (
+    MAX_COMPONENTS_RECOVERY_CELLS,
     PARSER_VERSION,
     PROVIDER_NAME,
     REGISTRY_NATIVE_CAPABILITIES,
@@ -139,6 +140,8 @@ def build_registry_summary(
         "key_tree_node_counts_by_hive": dict(sorted(key_tree_counts.items())),
         "deleted_cell_candidate_count": artifact_type_counts["registry-deleted-cell-candidate"],
         "key_recovery_candidate_count": artifact_type_counts["registry-key-recovery-candidate"],
+        "deleted_cell_found_count": native_facts["deleted_cell_found_count"],
+        "deleted_cell_row_limits": native_facts["deleted_cell_row_limits"],
         "value_recovery_candidate_count": artifact_type_counts["registry-value-recovery-candidate"],
         "user_activity_count": artifact_type_counts["registry-user-activity"],
         "source_files": sorted(source_paths),
@@ -195,7 +198,8 @@ def build_registry_summary(
         "suspicious_entries": _highest_risk(suspicious_entries),
         "summary_notes": [
             "Registry hives are walked natively from the root cell (nk/vk/lf/lh/li/ri/db, no read or cell cap); key paths use the logical mount (HKLM\\SYSTEM, HKU\\<SID>, HKU\\<SID>_Classes) and never repeat the root key name.",
-            "Free (deleted) nk/vk cells are listed as recovery candidates over the whole hive; transaction logs are detected and disclosed, never replayed.",
+            "Free (deleted) nk/vk cells are listed as recovery candidates over the whole hive; a COMPONENTS hive lists at most "
+            f"{MAX_COMPONENTS_RECOVERY_CELLS:,} cells and deleted_cell_row_limits has the number found; transaction logs are detected and disclosed, never replayed.",
             "Run-key command hints are triage pivots, not proof that a program executed.",
         ],
     }
@@ -308,12 +312,15 @@ def registry_native_summary_facts(records: Sequence[ArtifactRecord]) -> dict[str
         "current_control_set": "",
         "last_shutdown_at": "",
         "os_version": {},
+        "deleted_cell_found_count": 0,
+        "deleted_cell_row_limits": [],
         "hives": [],
         "transaction_log_disclosures": [],
         "persistence_entries": [],
         "usb_devices": [],
     }
     hives: list[dict[str, object]] = []
+    row_limits: list[dict[str, object]] = []
     disclosures: list[dict[str, object]] = []
     persistence: list[dict[str, object]] = []
     usb_devices: list[dict[str, object]] = []
@@ -322,6 +329,18 @@ def registry_native_summary_facts(records: Sequence[ArtifactRecord]) -> dict[str
         artifact_type = record.artifact_type
         if artifact_type == "registry-hive" and details.get("native_walk"):
             facts["native_key_count"] = int(facts["native_key_count"]) + int(details.get("key_count") or 0)
+            walk = as_mapping(details["native_walk"])
+            found = int(walk.get("free_cell_candidate_count") or 0)
+            facts["deleted_cell_found_count"] = int(facts["deleted_cell_found_count"]) + found
+            if details.get("deleted_cell_rows_truncated"):
+                row_limits.append(
+                    {
+                        "source_path": details.get("source_path", record.path),
+                        "found": found,
+                        "shown": walk.get("free_cell_shown_count"),
+                        "message_ko": details.get("deleted_cell_row_disclosure", ""),
+                    }
+                )
             facts["native_value_count"] = int(facts["native_value_count"]) + int(details.get("value_count") or 0)
             hives.append(
                 {
@@ -414,6 +433,7 @@ def registry_native_summary_facts(records: Sequence[ArtifactRecord]) -> dict[str
                 }
             )
     facts["hives"] = hives
+    facts["deleted_cell_row_limits"] = row_limits
     facts["transaction_log_disclosures"] = disclosures
     facts["persistence_entries"] = persistence
     facts["usb_devices"] = usb_devices
