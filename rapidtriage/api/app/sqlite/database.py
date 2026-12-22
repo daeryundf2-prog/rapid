@@ -5,6 +5,7 @@ from __future__ import annotations
 import datetime as dt
 import sqlite3
 import struct
+from collections.abc import Sequence
 from pathlib import Path
 
 from ....core.sqlite_snapshot import open_sqlite_snapshot
@@ -19,6 +20,7 @@ from ..helpers import (
     optional_int_for_api,
     stable_payload_sha256,
 )
+from .viewer_snapshot import _sqlite_interrupted
 
 
 def first_sqlite_table_name(source_path: Path) -> str:
@@ -186,3 +188,29 @@ def sqlite_preview_value(value: object, *, max_length: int = 240) -> object:
         return f"<blob {len(value)} bytes sha256={compute_hashes_for_bytes(value)['sha256'][:16]}>"
     text = str(value)
     return text if len(text) <= max_length else text[:max_length] + "...[truncated]"
+
+
+def sqlite_primary_key_columns(column_rows: Sequence[sqlite3.Row]) -> list[str]:
+    """Primary key columns of ``PRAGMA table_info`` rows, in key order."""
+    return [
+        str(row["name"])
+        for row in sorted(column_rows, key=lambda item: int(item["pk"] or 0))
+        if int(row["pk"] or 0) > 0
+    ]
+
+
+def select_sqlite_rows(
+    connection: sqlite3.Connection, columns: Sequence[str], source_sql: str, params: Sequence[object]
+) -> tuple[sqlite3.Cursor, bool]:
+    """``(cursor, rowid_available)`` of ``columns`` FROM ``source_sql``.
+
+    The rowid is selected as ``__rapid_source_rowid``; an object without one (a view, a WITHOUT ROWID
+    table) is read without it.
+    """
+    select_clause = ", ".join(quote_sqlite_identifier(column) for column in columns)
+    try:
+        return connection.execute(f"SELECT rowid AS __rapid_source_rowid, {select_clause} FROM {source_sql}", params), True
+    except sqlite3.DatabaseError as exc:
+        if _sqlite_interrupted(exc):
+            raise
+        return connection.execute(f"SELECT {select_clause} FROM {source_sql}", params), False

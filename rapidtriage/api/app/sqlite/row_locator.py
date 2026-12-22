@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import hashlib
+import sqlite3
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 from ..helpers import stable_payload_sha256
+from .database import sqlite_preview_value
 
 
 def sqlite_primary_key_values(values: Mapping[str, object], primary_key_columns: Sequence[str]) -> dict[str, object]:
@@ -126,4 +128,67 @@ def sqlite_row_review_note_citation(locator: Mapping[str, object]) -> dict[str, 
         "tags": ["sqlite-row", "source-viewer-locator"],
         "ready_for_review_note": True,
         "ready_for_report": False,
+    }
+
+
+def sqlite_row_entry(
+    row: sqlite3.Row,
+    *,
+    source_path: Path | None,
+    table: str,
+    columns: Sequence[str],
+    primary_key_columns: Sequence[str],
+    row_number: int,
+    rowid_available: bool,
+    offset: int,
+    limit: int,
+    query_hash: str,
+    source_context: str,
+) -> dict[str, object]:
+    """One served row: bounded values, rowid, primary key and its locator and citation."""
+    values = {column: sqlite_preview_value(row[column]) for column in columns}
+    rowid = row["__rapid_source_rowid"] if rowid_available else ""
+    primary_key_values = sqlite_primary_key_values(values, primary_key_columns)
+    locator = sqlite_row_source_viewer_locator(
+        source_path=source_path,
+        table=table,
+        row_number=row_number,
+        rowid=rowid,
+        primary_key_values=primary_key_values,
+        column="",
+        offset=offset,
+        limit=limit,
+        query_hash=query_hash,
+        source_context=source_context,
+    )
+    return {
+        "row_number": row_number,
+        "rowid": rowid,
+        "primary_key_values": primary_key_values,
+        "values": values,
+        "source_viewer_locator": locator,
+        "sqlite_row_locator": locator,
+        "review_note_citation": sqlite_row_review_note_citation(locator),
+    }
+
+
+def sqlite_row_manifest_entry(row: Mapping[str, object]) -> dict[str, object]:
+    """A served row as a manifest lists it: its hashed core plus the review-note citation."""
+    row_core = {
+        "row_number": row.get("row_number"),
+        "rowid": row.get("rowid", ""),
+        "primary_key_values": row.get("primary_key_values")
+        if isinstance(row.get("primary_key_values"), Mapping)
+        else {},
+        "values": row.get("values") if isinstance(row.get("values"), Mapping) else {},
+        "source_viewer_locator": row.get("source_viewer_locator")
+        if isinstance(row.get("source_viewer_locator"), Mapping)
+        else {},
+    }
+    return {
+        **row_core,
+        "row_hash": stable_payload_sha256(row_core),
+        "review_note_citation": row.get("review_note_citation")
+        if isinstance(row.get("review_note_citation"), Mapping)
+        else {},
     }

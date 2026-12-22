@@ -27,8 +27,10 @@ from ..viewer_core import (
 from .database import (
     list_sqlite_tables,
     quote_sqlite_identifier,
+    select_sqlite_rows,
     sqlite_database_metadata,
     sqlite_preview_value,
+    sqlite_primary_key_columns,
 )
 from .fts_optimization import sqlite_fts_optimization_metadata
 from .report_grade import (
@@ -36,9 +38,8 @@ from .report_grade import (
     sqlite_viewer_core_accuracy_gates,
 )
 from .row_locator import (
-    sqlite_primary_key_values,
-    sqlite_row_review_note_citation,
-    sqlite_row_source_viewer_locator,
+    sqlite_row_entry,
+    sqlite_row_manifest_entry,
     sqlite_table_query_hash,
 )
 from .viewer_snapshot import (
@@ -244,25 +245,12 @@ def preview_sqlite_table(
         else:
             raise
     selected_columns = columns[:SQLITE_PREVIEW_COLUMN_LIMIT]
-    primary_key_columns = [
-        str(column["name"])
-        for column in sorted(column_details, key=lambda item: int(item["primary_key_position"]))
-        if int(column["primary_key_position"]) > 0
-    ]
+    primary_key_columns = sqlite_primary_key_columns(column_rows)
     rows: list[dict[str, object]] = []
     if selected_columns:
-        select_clause = ", ".join(quote_sqlite_identifier(column) for column in selected_columns)
-        rowid_available = True
-        try:
-            row_cursor = connection.execute(
-                f"SELECT rowid AS __rapid_source_rowid, {select_clause} FROM {quoted} LIMIT ?",
-                (SQLITE_PREVIEW_ROW_LIMIT,),
-            )
-        except sqlite3.DatabaseError as exc:
-            if _sqlite_interrupted(exc):
-                raise
-            rowid_available = False
-            row_cursor = connection.execute(f"SELECT {select_clause} FROM {quoted} LIMIT ?", (SQLITE_PREVIEW_ROW_LIMIT,))
+        row_cursor, rowid_available = select_sqlite_rows(
+            connection, selected_columns, f"{quoted} LIMIT ?", (SQLITE_PREVIEW_ROW_LIMIT,)
+        )
         query_hash = sqlite_table_query_hash(
             table=table,
             columns=selected_columns,
@@ -273,31 +261,22 @@ def preview_sqlite_table(
             order_by=None,
             descending=False,
         )
-        for index, row in enumerate(row_cursor, start=1):
-            values = {column: sqlite_preview_value(row[column]) for column in selected_columns}
-            locator = sqlite_row_source_viewer_locator(
+        rows = [
+            sqlite_row_entry(
+                row,
                 source_path=source_path,
                 table=table,
+                columns=selected_columns,
+                primary_key_columns=primary_key_columns,
                 row_number=index,
-                rowid=row["__rapid_source_rowid"] if rowid_available else "",
-                primary_key_values=sqlite_primary_key_values(values, primary_key_columns),
-                column="",
+                rowid_available=rowid_available,
                 offset=0,
                 limit=SQLITE_PREVIEW_ROW_LIMIT,
                 query_hash=query_hash,
                 source_context="preview",
             )
-            rows.append(
-                {
-                    "row_number": index,
-                    "rowid": row["__rapid_source_rowid"] if rowid_available else "",
-                    "primary_key_values": sqlite_primary_key_values(values, primary_key_columns),
-                    "values": values,
-                    "source_viewer_locator": locator,
-                    "sqlite_row_locator": locator,
-                    "review_note_citation": sqlite_row_review_note_citation(locator),
-                }
-            )
+            for index, row in enumerate(row_cursor, start=1)
+        ]
     return {
         "name": table,
         "columns": selected_columns,
@@ -362,31 +341,13 @@ def build_sqlite_preview_manifest(
     table_entries: list[dict[str, object]] = []
     row_hash_count = 0
     for table in tables[:SQLITE_PREVIEW_TABLE_LIMIT]:
-        row_entries: list[dict[str, object]] = []
-        for row in table.get("rows", []) if isinstance(table.get("rows"), list) else []:
-            if not isinstance(row, Mapping):
-                continue
-            row_core = {
-                "row_number": row.get("row_number"),
-                "rowid": row.get("rowid", ""),
-                "primary_key_values": row.get("primary_key_values")
-                if isinstance(row.get("primary_key_values"), Mapping)
-                else {},
-                "values": row.get("values") if isinstance(row.get("values"), Mapping) else {},
-                "source_viewer_locator": row.get("source_viewer_locator")
-                if isinstance(row.get("source_viewer_locator"), Mapping)
-                else {},
-            }
-            row_entries.append(
-                {
-                    **row_core,
-                    "row_hash": stable_payload_sha256(row_core),
-                    "review_note_citation": row.get("review_note_citation")
-                    if isinstance(row.get("review_note_citation"), Mapping)
-                    else {},
-                }
-            )
-        row_hash_count += sum(1 for row in row_entries if row.get("row_hash"))
+        table_rows = table.get("rows")
+        row_entries = [
+            sqlite_row_manifest_entry(row)
+            for row in (table_rows if isinstance(table_rows, list) else [])
+            if isinstance(row, Mapping)
+        ]
+        row_hash_count += len(row_entries)
         table_core = {
             "name": str(table.get("name") or ""),
             "object_type": str(table.get("object_type") or "table"),
