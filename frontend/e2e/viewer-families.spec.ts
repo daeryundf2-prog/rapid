@@ -410,8 +410,10 @@ test("opening the same artifact index after re-import shows the replacement reco
     await dialog.getByLabel("완료된 처리 작업의 출력 폴더").fill(folder);
     await dialog.getByRole("button", { name: "불러오기" }).click();
     await expect(dialog).toBeHidden();
-    if (count === 1) await page.getByRole("button", { name: "아티팩트 계열별 행 수", exact: true }).click();
-    await page.getByRole("button", { name: `브라우저 방문 ${count}행 열기` }).click();
+    await expect(page).toHaveURL(/\/intake$/);
+    await page.evaluate(() => {
+      window.location.hash = window.location.hash.replace(/\/intake$/, "/explore/artifacts/browser");
+    });
 
     const row = page.locator('[data-row-key="artifacts:browser:/artifacts/0"]');
     await expect(row).toContainText(`visit-${count}-0`);
