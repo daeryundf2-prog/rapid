@@ -242,7 +242,9 @@ def _pdf_has_older_text(doc: _PdfDocument, pages: Iterable[_PdfObject], fonts: M
 
 def extract_pdf_document_text(path: Path, *, max_stream_bytes: int = MAX_DECOMPRESSED_STREAM_BYTES) -> DocumentText:
     data = read_document_bytes(path)
-    if not data.lstrip()[:5].startswith(b"%PDF"):
+    # WHY: PDF readers accept bytes before the header (Adobe PDF Reference, Appendix H: anywhere in the first 1,024 bytes).
+    displaced = not data.lstrip()[:5].startswith(b"%PDF")
+    if displaced and b"%PDF-" not in data[:1024]:
         return DocumentText("", status="unsupported", method="pdf-native", reason="PDF 헤더 없음")
     doc = _PdfDocument(data, max_stream_bytes=max_stream_bytes)
     if not doc.readable():
@@ -252,6 +254,8 @@ def extract_pdf_document_text(path: Path, *, max_stream_bytes: int = MAX_DECOMPR
             encrypted=True,
             empty_reason=f"암호화된 PDF(/Encrypt): {doc.security_reason or '본문 복호화 미지원'}",
         )
+    if displaced and not doc.pages():
+        return DocumentText("", status="unsupported", method="pdf-native", reason="PDF 헤더 앞에 다른 바이트가 있고 페이지 객체가 없음")
     if doc.encrypted():
         # Owner-password-only (permissions) PDF: opened with the empty user password.
         doc.warnings.insert(0, "소유자 암호만 설정된 PDF: 빈 사용자 암호로 복호화해 본문을 추출함")

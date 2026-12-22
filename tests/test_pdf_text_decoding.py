@@ -266,6 +266,18 @@ class DocumentStructureTests(unittest.TestCase):
         )
         self.assertEqual(found.text.split(), ["page", "\u017d", "form", "\u00e9", "inner"])
 
+    def test_bytes_before_the_header(self) -> None:
+        """Adobe PDF Reference, Appendix H, note on 3.4.1: the header may lie anywhere in the first 1,024 bytes."""
+        data = build_pdf(b"BT /F1 10 Tf 72 720 Td [(kern) -20 (ed)] TJ ET", {5: WIN_FONT})
+        locked = pdf({3: b"<< /Type /Page >>"}, trailer=b"<< /Encrypt 6 0 R >>")
+        for size, status, text in ((6, "ok", "kerned"), (1019, "ok", "kerned"), (1020, "unsupported", "")):
+            with self.subTest(size=size), tempfile.TemporaryDirectory() as tmp:
+                path = Path(tmp) / "a.pdf"
+                path.write_bytes(b"\n".rjust(size, b"x") + data)
+                found = extract_document_text(path, "pdf")
+                self.assertEqual((found.status, found.text), (status, text))
+        self.assertEqual(extract(b"junk\n" + locked).status, "encrypted")
+
     def test_file_that_lost_its_page_objects_still_gives_its_content_streams(self) -> None:
         objects = {
             4: stream(b"BT /F1 10 Tf 72 720 Td (survivor) Tj ET"),
@@ -437,7 +449,7 @@ class SecurityTests(unittest.TestCase):
 
 
 class FallbackTests(unittest.TestCase):
-    """The string scan behind files the PDF reader refuses (bytes before the ``%PDF`` header)."""
+    """The string scan behind files the PDF reader refuses (bytes before the ``%PDF`` header and no page object)."""
 
     def scan(self, data: bytes, **limits: int) -> str:
         with tempfile.TemporaryDirectory() as tmp:
