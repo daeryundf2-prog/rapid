@@ -74,7 +74,7 @@ def _synthetic_tsv(input_path: Path) -> NormalizerResult:
     inconclusive_count = 0
     try:
         with input_path.open("r", encoding="utf-8", newline="") as file_obj:
-            reader = csv.DictReader(file_obj, delimiter="\t")
+            reader = csv.DictReader(file_obj, delimiter="\t", quoting=csv.QUOTE_NONE)
             for index, row in enumerate(reader, start=1):
                 size_bytes, row_error = _validated_size_bytes(index, row)
                 if row_error is not None:
@@ -84,7 +84,7 @@ def _synthetic_tsv(input_path: Path) -> NormalizerResult:
                     return _error(recovered_error)
                 item = _row_to_item(index, row, size_bytes)
                 items.append(item)
-                status = row.get("observed_status")
+                status = item["observed_status"]
                 if status == "recovered":
                     recovered_count += 1
                 if status == "error":

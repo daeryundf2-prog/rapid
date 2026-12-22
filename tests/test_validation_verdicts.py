@@ -337,6 +337,17 @@ class NormalizerTests(_TempCase):
             result.document["summary"], {"item_count": 5, "recovered_count": 1, "error_count": 2, "inconclusive_count": 1}
         )
 
+    def test_a_blank_status_is_counted_as_the_inconclusive_item_it_becomes(self) -> None:
+        document = self.tsv("a.txt\t\t\t\tnone\t", "b.txt\t\t\terror\tnone\t").document
+        self.assertEqual([item["observed_status"] for item in document["items"]], ["inconclusive", "error"])
+        self.assertEqual((document["summary"]["inconclusive_count"], document["summary"]["error_count"]), (1, 1))
+
+    def test_quotes_are_part_of_the_path(self) -> None:
+        """IANA text/tab-separated-values has no quoting: a leading quote must not swallow the rows behind it."""
+        paths = ['"a.txt', "b.txt", '"c d".txt']
+        document = self.tsv(*(f"{path}\t\t\tnot_found\tnone\t" for path in paths)).document
+        self.assertEqual([item["normalized_path"] for item in document["items"]], paths)
+
     def test_one_bad_row_refuses_the_whole_export(self) -> None:
         """A cut export or a value of the wrong kind must not shrink into a valid shorter result."""
         good = f"a.txt\t3\t{ABC_SHA256}\trecovered\tfilesystem\t"
