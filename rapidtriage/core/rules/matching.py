@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import functools
+import re
 from collections.abc import Mapping, MutableMapping, Sequence
 from dataclasses import dataclass
 
@@ -74,22 +76,22 @@ class _RuleEvaluator:
         rule_hits: list[dict[str, object]] = []
 
         keyword_hits = match_substrings(rule.keywords, normalized_text)
-        if rule.keywords and not keyword_hits:
+        if _terms_missing(rule, rule.keywords, keyword_hits):
             return None
         rule_hits.extend(build_ioc_hits(rule.id, "keyword", keyword_hits))
 
         hash_hits = match_hashes(rule.hashes, self._resolve_hash(context.hash_path))
-        if rule.hashes and not hash_hits:
+        if _terms_missing(rule, rule.hashes, hash_hits):
             return None
         rule_hits.extend(build_ioc_hits(rule.id, "hash", hash_hits))
 
         domain_hits = match_domains(rule.domains, normalized_domains, normalized_urls, normalized_text)
-        if rule.domains and not domain_hits:
+        if _terms_missing(rule, rule.domains, domain_hits):
             return None
         rule_hits.extend(build_ioc_hits(rule.id, "domain", domain_hits))
 
         url_hits = match_urls(rule.urls, normalized_urls, normalized_text)
-        if rule.urls and not url_hits:
+        if _terms_missing(rule, rule.urls, url_hits):
             return None
         rule_hits.extend(build_ioc_hits(rule.id, "url", url_hits))
 
@@ -101,6 +103,10 @@ class _RuleEvaluator:
         if path not in self._hash_cache:
             self._hash_cache[path] = compute_sha256(path)
         return self._hash_cache[path]
+
+
+def _terms_missing(rule: Rule, terms: Sequence[str], hits: Sequence[str]) -> bool:
+    return len(hits) < (len(terms) if rule.match_all else min(1, len(terms)))
 
 
 @dataclass(frozen=True)
@@ -173,16 +179,32 @@ def match_hashes(needles: Sequence[str], file_hash: str | None) -> list[str]:
     return [needle for needle in needles if needle == file_hash]
 
 
+@functools.lru_cache(maxsize=1024)
+def _domain_pattern(folded: str) -> re.Pattern[str]:
+    """``folded`` as a whole domain name or the end of one: ``t.co`` in ``a.t.co/x``, not in ``microsoft.com``.
+
+    A term without a dot is one label anywhere in a name: ``naver`` in ``mail.naver.com``, not in ``navercorp.com``.
+    """
+    # WHY: RFC 1034 3.5 labels are ASCII letters, digits and hyphens; Korean text joins particles directly to a domain.
+    before = "(?<![a-z0-9_-])" if folded[:1].isalnum() else ""
+    after = ""
+    if folded[-1:].isalnum():
+        after = r"(?![a-z0-9-]|\.[a-z0-9])" if "." in folded else "(?![a-z0-9-])"
+    return re.compile(before + re.escape(folded) + after)
+
+
+def domain_term_matches(term: str, domain: str) -> bool:
+    """Whether ``domain`` is ``term`` or below it, or has a term without a dot as one of its labels."""
+    return domain == term or domain.endswith(f".{term}") or ("." not in term and term in domain.split("."))
+
+
 def match_domains(needles: Sequence[str], domains: Sequence[str], urls: Sequence[str], texts: Sequence[str]) -> list[str]:
     matched: list[str] = []
     for needle in needles:
         folded = normalize_search_term(needle)
-        if any(domain == folded or domain.endswith(f".{folded}") for domain in domains):
+        if any(domain_term_matches(folded, domain) for domain in domains):
             matched.append(needle)
             continue
-        if any(folded in url for url in urls):
-            matched.append(needle)
-            continue
-        if any(folded in text for text in texts):
+        if any(folded in value and _domain_pattern(folded).search(value) for value in (*urls, *texts)):
             matched.append(needle)
     return matched

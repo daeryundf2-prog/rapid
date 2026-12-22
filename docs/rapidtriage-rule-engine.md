@@ -1,154 +1,85 @@
 # rapidtriage rule engine and IOC lookup
 
-This document captures the current contract for `rapidtriage` rule-engine and IOC lookup support. The implementation is **additive**: existing command outputs keep their current shape, while rule/IOC metadata is added through new fields.
+`--rules <file>` reads local rules in JSON, YAML or YARA text and marks the records they match. It works for `files`, `docs`, `artifacts`, `timeline`, `run` and `indicators`. No external service is asked.
 
-The canonical sample rule file lives at `docs/samples/rapidtriage-rules.sample.yaml`.
+Sample files: `docs/samples/rapidtriage-rules.sample.yaml` and `docs/samples/rapidtriage-rules.sample.json`.
 
-## Goals
+## JSON and YAML rules
 
-- Load analyst-authored rule files from YAML or JSON.
-- Support rule conditions for `ext`, `path`, `date`, `artifact`, `keyword`, `hash`, `domain`, and `url`.
-- Record `matched_rules` and `ioc_hits` in `files`, `docs`, `artifacts`, `timeline`, and `run-summary` outputs.
-- Keep the contract additive so existing consumers do not break.
+The file is a list of rules, or an object with the key `rules` that holds the list. JSON and YAML use the same keys.
 
-## Recommended rule file shape
+```yaml
+version: 1
+rules:
+  - id: credential-doc
+    description: Documents with credential words
+    severity: high
+    tags: [docs]
+    ext: [.txt, .docx]
+    keyword: [password, credential]
+  - id: watched-site
+    description: Browser rows of a watched site in January
+    artifact: browser-history
+    domain: evil.example
+    date:
+      after: 2024-01-01
+      before: 2024-01-31T23:59:59+09:00
+```
 
-YAML and JSON should use the same object layout.
+A rule matches a record when **every** condition in it matches. A condition with a list matches when **one** of its values does. Text is compared without case.
 
-Top-level keys:
+| Condition | Other names | Matches |
+|---|---|---|
+| `ext` | `extensions` | The file extension, with or without the dot. |
+| `path` | `path_contains` | A part of the full path. |
+| `artifact` | `artifact_type`, `artifacts` | The exact artifact type. |
+| `keyword` | `keywords` | A part of the text of the record. |
+| `hash` | `hashes`, `sha256` | The hash of the file. Files are compared by SHA-256; MD5 and SHA-1 values match only rows of the indicator list. |
+| `domain` | `domains` | A domain and its subdomains: `t.co` matches `a.t.co`, not `microsoft.com`. A value without a dot matches a whole label: `naver` matches `mail.naver.com`, not `navercorp.com`. |
+| `url` | `urls` | A part of a URL or of the text. |
+| `date` | `date_after`, `date_before`, `date_on` | The time of the record, with the keys `after`, `before` and `on`. A value without an offset is UTC; `on` is a UTC day. A record without a time does not match. |
 
-- `version`
-- `defaults`
-- `rules`
-- `iocs`
+Use only one name for each condition. The conditions may also stand in an object `conditions` inside the rule.
 
-### `defaults`
+These keys only describe a rule and do not change what it matches: `id`, `name`, `title`, `description`, `severity`, `tags`, `author`, `reference`, `references`, `source`, `note`, `notes`, `version`. They are also allowed next to `rules`.
 
-Recommended defaults:
+The file is refused with a message that names the rule and the part when:
 
-- `match`: default boolean strategy (`any` or `all`)
-- `timezone`: timezone used when date windows are authored without offsets
-- `hash_algorithms`: allowed hash types such as `sha256` and `md5`
+- a key is unknown, for example a misspelt condition
+- a rule has no condition, because it would match every record
+- a value is an object or a nested list
+- a hash is not an MD5, SHA-1 or SHA-256 value
 
-### `rules[]`
+In YAML, write a value that starts with `*` or has a backslash in single quotes: `'*.exe'`, `'C:\Users'`.
 
-Each rule should include:
+## YARA text rules
 
-- `id`: stable identifier written to output payloads
-- `name`: analyst-facing label
-- `description`: short explanation of why the rule exists
-- `severity`: optional priority label such as `low`, `medium`, `high`
-- `tags`: optional classification labels
-- `match`: optional override for `any` vs `all`
-- `conditions`: one or more condition blocks
+Files with the ending `.yar` or `.yara` are read as YARA-lite. This is not a YARA engine.
 
-Supported `conditions` keys:
+```yara
+rule CredentialLeak {
+  meta:
+    description = "Credential words with a watched site"
+  strings:
+    $word1 = "credential password" nocase
+    $word2 = "wire transfer" wide
+    $site = "evil.example"
+  condition:
+    $site and any of ($word*)
+}
+```
 
-- `ext`: extension allow/block matches
-- `path`: substring, glob, or regex-style path matches
-- `date`: modified/created/accessed windows
-- `artifact`: provider, artifact kind, or artifact type filters
-- `keyword`: keyword hits from document text or previews
-- `hash`: exact hash matches against extracted file hashes
-- `domain`: observed domain matches from documents or artifact details
-- `url`: observed URL matches from documents or artifact details
+Supported: text strings, the modifiers `nocase`, `ascii`, `wide` and `private`, and conditions made of string names, `and`, `or`, parentheses and `any`/`all`/`N of` `them` or a set. Text is always compared without case. The strings are looked up in one record, not in the raw bytes of a file.
 
-## Output additions
+A rule with any other construct is skipped as a whole, for example a regular expression, a hex string, `fullword`, `not`, `filesize` or a module. The other rules of the file are applied. A file without a usable rule, with a `global` rule or with a cut rule is refused.
 
-The rule engine should add fields without removing existing keys.
+## Output
 
-### `files`
+| Field | Where | Content |
+|---|---|---|
+| `rule_set` | output | `path`, `format`, `rule_count`, and `skipped_rules` when rules were skipped. |
+| `rule_set.skipped_rules` | output | `rule` and `reason` for each skipped rule. |
+| `matched_rules` | record and output | The ids of the rules that matched. |
+| `ioc_hits` | record and output | `rule_id`, `type` (`keyword`, `hash`, `domain` or `url`) and `value`; the output also has `count`. |
 
-Per candidate row, add:
-
-- `matched_rules`: array of rule-match objects
-- `ioc_hits`: array of IOC-hit objects
-
-Recommended `matched_rules[]` shape:
-
-- `rule_id`
-- `rule_name`
-- `severity`
-- `matched_on`: condition types that matched
-
-Recommended `ioc_hits[]` shape:
-
-- `type`: `hash`, `domain`, `url`, or `keyword`
-- `value`: normalized IOC value
-- `source`: IOC list/source label
-- `context`: short explanation or evidence location
-
-### `docs`
-
-For each result row, add:
-
-- `matched_rules`
-- `ioc_hits`
-
-Keyword matches should be reusable as both document search output and rule-evaluation evidence.
-
-### `artifacts`
-
-For each artifact row, add:
-
-- `matched_rules`
-- `ioc_hits`
-
-Artifact-based rules should support matching on collector `kind`, provider name, artifact type, and artifact detail values.
-
-### `timeline`
-
-For each event row, add:
-
-- `matched_rules`
-- `ioc_hits`
-
-Timeline events derived from `files`, `docs`, or `artifacts` should carry forward the matches that produced the event so analysts can pivot from chronology back to the originating evidence.
-
-### `run-summary`
-
-Recommended additive summary fields:
-
-- `summary.rule_match_counts`
-- `summary.ioc_hit_counts`
-- `highlights.rule_hits`
-- `highlights.ioc_hits`
-
-Run-level reports should aggregate by rule id and IOC type while preserving the per-output evidence in the component JSON files.
-
-## Integration review notes
-
-Current modules that will need coordinated updates:
-
-- `rapidtriage/core/docs/` — add rule/IOC evaluation to document candidates and results
-- `rapidtriage/core/files/` — evaluate file metadata, hashes, and path/date conditions
-- `rapidtriage/core/artifacts/` — evaluate provider/artifact/detail matches
-- `rapidtriage/core/timeline/` — propagate `matched_rules` and `ioc_hits` into generated events
-- `rapidtriage/core/run/` — aggregate rule and IOC counts into run summaries and report highlights
-- `rapidtriage/core/models.py` — extend dataclasses or output shims for additive fields
-- `rapidtriage/schemas/*.schema.json` — update JSON Schema contracts for every touched command
-
-## Quality guardrails
-
-- Prefer one shared evaluator instead of duplicating rule logic in each command.
-- Normalize IOC values before comparison (`lower()` for domains/URLs, canonical hex for hashes).
-- Emit empty arrays instead of omitting `matched_rules` / `ioc_hits` when no match exists.
-- Treat schema, sample JSON, README, and tests as one contract update.
-- Keep field names stable and additive to protect downstream automation.
-
-## Sample coverage checklist
-
-The sample rule file should exercise all requested condition families:
-
-- `ext`
-- `path`
-- `date`
-- `artifact`
-- `keyword`
-- `hash`
-- `domain`
-- `url`
-
-## Sample rule file
-
-See `docs/samples/rapidtriage-rules.sample.yaml` for the concrete YAML example. JSON support should mirror the same object structure.
+`matched_rules` and `ioc_hits` are absent when nothing matched. A run with skipped rules has a warning in `warnings` and in the report. In the output of `indicators`, `skipped_rules` is in `summary`, and `rule_status_message` names the skipped rules.

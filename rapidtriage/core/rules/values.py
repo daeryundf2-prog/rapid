@@ -31,15 +31,11 @@ def is_domain_literal(value: str) -> bool:
     return bool(DOMAIN_LITERAL_RE.fullmatch(value)) and " " not in value and "/" not in value
 
 
-def rule_has_terms(rule: Rule) -> bool:
-    return any((rule.keywords, rule.hashes, rule.domains, rule.urls))
-
-
 def dedupe_rules(rules: Sequence[Rule]) -> list[Rule]:
     deduped: list[Rule] = []
     seen: set[tuple[object, ...]] = set()
     for rule in rules:
-        key = (rule.id, rule.keywords, rule.hashes, rule.domains, rule.urls)
+        key = (rule.id, rule.keywords, rule.hashes, rule.domains, rule.urls, rule.match_all)
         if key in seen:
             continue
         seen.add(key)

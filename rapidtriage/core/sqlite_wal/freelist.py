@@ -14,6 +14,7 @@ from .constants import (
 from .schema import (
     sqlite_cell_schema_mapping,
     sqlite_database_header_profile,
+    sqlite_header_text_encoding,
     sqlite_schema_profile,
     sqlite_schema_rootpage_map,
 )
@@ -108,10 +109,11 @@ def sqlite_freelist_deleted_table_rows(
     WHY: freeing a page only unlinks it from the freelist/btree as evidence of allocator
     bookkeeping; SQLite never zeroes the bytes, so a table-leaf page freed by a DELETE
     without a VACUUM keeps its old cells readable until the page is reused.
+    A long or damaged trunk chain still gives the rows of the trunks read before it stopped.
     """
     header_profile = sqlite_database_header_profile(database_path)
     freelist_profile = sqlite_freelist_profile(database_path, header_profile)
-    if freelist_profile.get("status") != "parsed":
+    if freelist_profile.get("status") not in {"parsed", "parsed-with-anomalies"}:
         return []
     page_size = int(header_profile.get("page_size") or 0)
     if page_size <= 0:
@@ -123,7 +125,8 @@ def sqlite_freelist_deleted_table_rows(
     rootpage_map = sqlite_schema_rootpage_map(sqlite_schema_profile(database_path))
     leaf_pages: list[int] = []
     for trunk in freelist_profile.get("trunk_pages", []):
-        if isinstance(trunk, dict):
+        # WHY: by the SQLite format a leaf count larger than the page is no trunk page; its numbers may name live pages.
+        if isinstance(trunk, dict) and "freelist-leaf-count-exceeds-page" not in trunk.get("anomalies", []):
             leaf_pages.extend(int(leaf) for leaf in trunk.get("leaf_pages_preview", []) or [])
     rows: list[dict[str, object]] = []
     for page_number in leaf_pages:
@@ -133,7 +136,13 @@ def sqlite_freelist_deleted_table_rows(
         if page_offset < 0 or page_offset + page_size > len(data):
             continue
         page_bytes = data[page_offset : page_offset + page_size]
-        page_profile = sqlite_page_profile(page_number=page_number, page=page_bytes, page_size=page_size)
+        page_profile = sqlite_page_profile(
+            page_number=page_number,
+            page=page_bytes,
+            page_size=page_size,
+            reserved_bytes=int(header_profile.get("reserved_space_bytes") or 0),
+            text_encoding=sqlite_header_text_encoding(header_profile),
+        )
         cell_profile = page_profile.get("cell_profile")
         if page_profile.get("page_type") != "leaf-table-btree-page" or not isinstance(cell_profile, dict):
             continue
@@ -141,7 +150,8 @@ def sqlite_freelist_deleted_table_rows(
         for cell in cell_profile.get("cells", []):
             if len(rows) >= max_rows:
                 break
-            if not isinstance(cell, dict) or cell.get("status") != "parsed":
+            # WHY: a row that continues on overflow pages is still evidence of its leading values; the cut one is marked truncated.
+            if not isinstance(cell, dict) or (cell.get("status") != "parsed" and not cell.get("overflow_page")):
                 continue
             schema_mapping = sqlite_cell_schema_mapping(cell, table) if isinstance(table, dict) else {"status": "unavailable"}
             record_profile = cell.get("record_profile")

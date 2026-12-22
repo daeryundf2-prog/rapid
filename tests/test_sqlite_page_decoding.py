@@ -29,10 +29,10 @@ from rapidtriage.core.sqlite_wal.wal_frames import parse_sqlite_wal_file
 PAGE = 1024
 
 
-def open_database(path: Path) -> sqlite3.Connection:
+def open_database(path: Path, encoding: str = "UTF-8") -> sqlite3.Connection:
     connection = sqlite3.connect(path, isolation_level=None)
     # WHY: some distributions build SQLite with secure_delete on, which zeroes deleted content.
-    for pragma in (f"page_size={PAGE}", "auto_vacuum=0", "secure_delete=0", "encoding='UTF-8'"):
+    for pragma in (f"page_size={PAGE}", "auto_vacuum=0", "secure_delete=0", f"encoding='{encoding}'"):
         connection.execute(f"PRAGMA {pragma}")
     return connection
 
@@ -70,6 +70,8 @@ class RecordDecodingTests(DatabaseCase):
     """SQLite file format 1.6 (B-tree pages), 2.1 (record format, serial types)."""
 
     ROWS: tuple[tuple[int, tuple[object, ...]], ...] = (
+        (-(1 << 63), (1, 2, 3, 4, 5)),
+        (-1, (5, 4, 3, 2, 1)),
         (1, (None, 0, 1, -2, 127)),
         (127, (-128, 128, -32768, 32767, 300)),
         (128, (-32769, 8388607, -8388608, 70000, -70000)),
@@ -145,6 +147,47 @@ class RecordDecodingTests(DatabaseCase):
         self.assertEqual((second["preview_hex"], second["size_bytes"], second["truncated"]), (blob[:128].hex(), 200, True))
         self.assertEqual(second["sha256"], hashlib.sha256(blob).hexdigest())
 
+    def test_large_payload_keeps_the_local_part_and_names_the_first_overflow_page(self) -> None:
+        """1.6: with P > X = U-35 a cell keeps K or M bytes, then a 4-byte page number; U excludes the reserved bytes."""
+        for reserved in (0, 32):
+            for size in (900, 960, 1000, 1700, 2200, 5000):
+                with self.subTest(reserved=reserved, size=size):
+                    self.new_database_with_reserved_bytes(reserved)
+                    blob = bytes(i * 31 % 251 for i in range(size))
+                    with contextlib.closing(sqlite3.connect(self.path, isolation_level=None)) as connection:
+                        connection.execute("CREATE TABLE t(id INTEGER PRIMARY KEY, a, b)")
+                        connection.execute("BEGIN")
+                        connection.execute("INSERT INTO t VALUES(1, 'x', 'OTHER-ROW')")
+                        connection.execute("INSERT INTO t VALUES(2, 'y', ?)", (blob,))
+                        connection.execute("COMMIT")
+                        self.assertEqual(connection.execute("PRAGMA integrity_check").fetchone(), ("ok",))
+                    data = self.path.read_bytes()
+                    cells = sqlite_page_profile(
+                        page_number=2, page=page_of(data, 2), page_size=PAGE, reserved_bytes=reserved
+                    )["cell_profile"]["cells"]
+                    cell = cells[-1]
+                    self.assertEqual((cell["rowid"], cell["record_profile"]["values_preview"][1]["text_preview"]), (2, "y"))
+                    payload = page_of(data, 2)[cell["payload_offset"] :][: cell["local_payload_bytes"]]
+                    self.assertEqual(cell["payload_sha256"], hashlib.sha256(payload).hexdigest())
+                    following = cell["overflow_page"]
+                    self.assertEqual(following is not None, cell["payload_length"] > PAGE - reserved - 35)
+                    self.assertEqual(cell["anomalies"], ["payload-continues-on-overflow-pages"] if following else [])
+                    while following:
+                        page = page_of(data, following)
+                        payload += page[4 : PAGE - reserved]
+                        following = int.from_bytes(page[:4], "big")
+                    self.assertEqual(payload[: cell["payload_length"]][-size:], blob)
+
+    def new_database_with_reserved_bytes(self, reserved: int) -> None:
+        self.path.unlink(missing_ok=True)
+        with contextlib.closing(open_database(self.path)) as connection:
+            connection.execute("PRAGMA user_version=1")
+        data = bytearray(self.path.read_bytes())
+        # WHY: SQLite has no SQL for the reserved size, but it keeps the value of an empty database (format 1.3.4).
+        data[20] = reserved
+        data[105:107] = (PAGE - reserved).to_bytes(2, "big")
+        self.path.write_bytes(bytes(data))
+
     def test_damaged_cell_pointers(self) -> None:
         with contextlib.closing(open_database(self.path)) as connection:
             connection.execute("CREATE TABLE t(a)")
@@ -191,6 +234,25 @@ class FreeblockTests(DatabaseCase):
         candidates = after["deleted_record_candidate_profile"]["candidates"]
         self.assertEqual([(c["rowid"], c["cell_offset"], c["cell_end_offset"]) for c in candidates], [(2, offsets[2], offsets[1])])
         self.assertEqual(values_of(candidates[0]["record_profile"]), [None, "https://example.test/2", 1002])
+
+    def test_candidate_rowid_is_signed(self) -> None:
+        page = self.page_with_freeblock_body(bytes([10]) + b"\xff" * 9 + bytes([4, 0, 23, 1]) + b"ghost\x03")
+        candidates = sqlite_page_profile(page_number=2, page=page, page_size=PAGE)["deleted_record_candidate_profile"]["candidates"]
+        self.assertEqual([c["rowid"] for c in candidates], [-1])
+
+    def test_a_payload_longer_than_its_record_is_not_a_candidate(self) -> None:
+        """2.1: a record is a header and one value per serial type, so the lengths must add up to the payload length."""
+        page = self.page_with_freeblock_body(bytes([16, 1, 2, 0]) + bytes([10, 77, 4, 0, 23, 1]) + b"ghost\x03")
+        candidates = sqlite_page_profile(page_number=2, page=page, page_size=PAGE)["deleted_record_candidate_profile"]["candidates"]
+        self.assertEqual([(c["rowid"], values_of(c["record_profile"])) for c in candidates], [(77, [None, "ghost", 3])])
+
+    def page_with_freeblock_body(self, body: bytes) -> bytes:
+        page = bytearray(PAGE)
+        page[0] = 0x0D
+        struct.pack_into(">HHHB", page, 1, 100, 0, 900, 0)
+        struct.pack_into(">HH", page, 100, 0, 48)
+        page[104 : 104 + len(body)] = body
+        return bytes(page)
 
     def test_separate_freeblocks_are_chained_in_page_order(self) -> None:
         before, after = self.delete_and_profile(2, 5)
@@ -267,6 +329,20 @@ class FreelistTests(DatabaseCase):
                 self.assertEqual(row["table_guess"], "unknown")
         self.assertEqual(len(sqlite_freelist_deleted_table_rows(self.path, max_rows=7)), 7)
 
+    def test_deleted_row_with_overflow_pages_shows_its_leading_values(self) -> None:
+        """1.6: only the first part of a large payload is on the freed leaf page; the cut value says so."""
+        with contextlib.closing(open_database(self.path)) as connection:
+            connection.execute("CREATE TABLE history(id INTEGER PRIMARY KEY, url TEXT, body TEXT)")
+            connection.execute("BEGIN")
+            connection.executemany("INSERT INTO history VALUES(?, ?, ?)", [(i, f"u{i}", "z" * 1500) for i in range(1, 40)])
+            connection.execute("COMMIT")
+            connection.execute("DELETE FROM history")
+        rows = sqlite_freelist_deleted_table_rows(self.path)
+        self.assertTrue(rows)
+        for row in rows:
+            self.assertEqual(row["values_preview"][1]["text_preview"], f"u{row['rowid']}")
+            self.assertEqual(row["values_preview"][2]["status"], "truncated")
+
     def test_leaf_page_past_the_end_of_a_cut_file_keeps_the_other_rows(self) -> None:
         self.build()
         whole = {row["rowid"]: row for row in sqlite_freelist_deleted_table_rows(self.path, max_rows=1000)}
@@ -276,6 +352,24 @@ class FreelistTests(DatabaseCase):
         self.path.write_bytes(self.path.read_bytes()[:-1])
         cut = {row["rowid"]: row for row in sqlite_freelist_deleted_table_rows(self.path, max_rows=1000)}
         self.assertEqual(cut, {key: row for key, row in whole.items() if row["page_number"] != last_page})
+
+    def test_rows_survive_a_trunk_chain_that_is_not_read_to_its_end(self) -> None:
+        """1.5: the chain may have any number of trunks; the ones read before a limit or a damage stay valid."""
+        inserted = self.build(rows=22000)
+        profile = self.profile()
+        self.assertEqual(profile["anomalies"], ["freelist-trunk-preview-limit-reached"])
+        rows = sqlite_freelist_deleted_table_rows(self.path)
+        self.assertEqual(len(rows), 20)
+        for row in rows:
+            self.assertEqual(values_of(row), list(inserted[row["rowid"]]))
+        original = self.path.read_bytes()
+        trunk = (profile["first_trunk_page"] - 1) * PAGE
+        for position, value, expected in ((trunk, profile["first_trunk_page"], 20), (trunk, 0xFFFFFF, 20), (trunk + 4, PAGE, 0)):
+            with self.subTest(position=position - trunk, value=value):
+                data = bytearray(original)
+                struct.pack_into(">I", data, position, value)
+                self.path.write_bytes(bytes(data))
+                self.assertEqual(len(sqlite_freelist_deleted_table_rows(self.path)), expected)
 
     def test_damaged_trunk_chain_is_reported(self) -> None:
         self.build()
@@ -349,6 +443,33 @@ class WalFrameTests(DatabaseCase):
         self.assertEqual(history, [[], [(5, None, "first")], [(5, None, "second")]])
         self.assertEqual(frames[-1]["commit_db_size_pages"], 2)
 
+    def test_text_uses_the_encoding_of_the_database_header(self) -> None:
+        """1.3.13: the header field at offset 56 is 1 for UTF-8, 2 for UTF-16le and 3 for UTF-16be."""
+        for encoding in ("UTF-8", "UTF-16le", "UTF-16be"):
+            with self.subTest(encoding=encoding):
+                self.path = self.root / f"{encoding}.db"
+                with contextlib.closing(open_database(self.path, encoding)) as connection:
+                    connection.execute("CREATE TABLE t(id INTEGER PRIMARY KEY, a TEXT)")
+                    connection.execute("BEGIN")
+                    connection.executemany("INSERT INTO t VALUES(?, ?)", [(i, f"\ud55c\uae00 {i}") for i in range(1, 400)])
+                    connection.execute("COMMIT")
+                    if connection.execute("PRAGMA journal_mode=WAL").fetchone()[0] != "wal":
+                        self.skipTest("no WAL support on this file system")
+                    connection.execute("PRAGMA wal_autocheckpoint=0")
+                    connection.execute("DELETE FROM t")
+                    connection.execute("INSERT INTO t VALUES(5, '\ud55c\uae00')")
+                    wal = self.root / f"{encoding}.wal"
+                    wal.write_bytes(Path(f"{self.path}-wal").read_bytes())
+                header = sqlite_database_header_profile(self.path)
+                for known in (header, None):
+                    frames = parse_sqlite_wal_file(wal, max_frames=50, header_profile=known)["frames"]
+                    cells = [f["page_profile"]["cell_profile"]["cells"] for f in frames if f["page_number"] == 2]
+                    self.assertEqual(values_of(cells[-1][0]["record_profile"]), [None, "\ud55c\uae00"])
+                deleted = sqlite_freelist_deleted_table_rows(self.path)
+                self.assertTrue(deleted)
+                for row in deleted:
+                    self.assertEqual(values_of(row), [None, f"\ud55c\uae00 {row['rowid']}"])
+
     def test_old_and_cut_frames(self) -> None:
         page = b"\x0d" + b"\x00" * (PAGE - 1)
         current = struct.pack(">IIIIII", 2, 0, 0x11111111, 0x22222222, 0, 0)
@@ -378,9 +499,19 @@ class TrustedRowMatchTests(unittest.TestCase):
             ({"table": "downloads", "rowid": "77", "url": "https://a.test/", "visits": "3"}, False),
             ({"table": "urls", "rowid": "77", "url": "https://b.test/", "visits": "4"}, False),
             ({"table": "urls", "rowid": "78", "url": "https://b.test/", "visits": "3"}, False),
+            ({"table": "urls", "rowid": "78", "url": "https://a.test/", "visits": "3"}, False),
+            ({"table": "urls", "rowid": "", "url": "https://a.test/", "visits": "3"}, True),
+            ({"table": "urls", "id": "5", "url": "https://a.test/", "visits": "3"}, True),
         ):
             with self.subTest(row=row):
                 self.assertIs(sqlite_candidate_matches_trusted_row(self.CANDIDATE, row)["matched"], expected)
+
+    def test_a_column_named_like_a_rowid_is_the_rowid_only_as_its_alias(self) -> None:
+        for column, own, exported, expected in (("id", "77", "12", False), ("id", "12", "12", True), ("oid", "5", "5", True)):
+            with self.subTest(column=column, own=own):
+                candidate = {"table_name": "u", "rowid": "77", "column_values": {column: own, "a": "x", "b": "3"}}
+                row = {"table": "u", column: exported, "a": "x", "b": "3"}
+                self.assertIs(sqlite_candidate_matches_trusted_row(candidate, row)["matched"], expected)
 
 
 if __name__ == "__main__":

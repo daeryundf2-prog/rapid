@@ -5,6 +5,7 @@ YARA syntax: "Writing YARA rules" (strings, escapes, comments, conditions). YAML
 
 from __future__ import annotations
 
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -83,10 +84,128 @@ class YaraTextRuleTests(RuleFileCase):
         self.assertEqual(self.matched(rules, "stage two from https://good.example/x"), [])
         self.assertEqual(self.matched(rules, "https://evil.example/x"), [])
 
+    def test_conditions_decide_which_strings_are_needed(self) -> None:
+        """Writing YARA rules, "Conditions" and "Sets of strings": and, or, any/all/N of them or of ($a*, $b)."""
+        strings = '$a1 = "alpha one"\n $a2 = "alpha two"\n $b = "beta three"'
+        for condition, text, expected in (
+            ("all of them", "only alpha one", False),
+            ("all of them", "alpha one, alpha two and beta three", True),
+            ("$a1 and $a2", "alpha one", False),
+            ("$a1 and $a2", "alpha two alpha one", True),
+            ("any of ($a*)", "beta three", False),
+            ("any of ($a*)", "alpha two", True),
+            ("all of ($a*) or $b", "alpha two", False),
+            ("all of ($a*) or $b", "beta three", True),
+            ("2 of them", "alpha two", False),
+            ("2 of them", "alpha two, beta three", True),
+            ("1 of ($a1, $b)", "alpha two", False),
+            ("$b and ($a1 or $a2)", "beta three", False),
+            ("$b and ($a1 or $a2)", "beta three alpha two", True),
+            ("$a1 or $a2 and $b", "alpha one", True),
+            ("$a1 or $a2 and $b", "alpha two", False),
+        ):
+            with self.subTest(condition=condition, text=text):
+                rules = self.load("r.yar", f"rule R {{\n strings:\n {strings}\n condition:\n {condition}\n}}")
+                self.assertEqual(self.matched(rules, text), ["R"] if expected else [])
+
+    def test_layout_and_anonymous_strings(self) -> None:
+        """White space does not matter; ``$`` alone declares a string that only ``them`` or ``$*`` can name."""
+        for text in (
+            'rule R { strings: $a = "alpha one" $b = "beta two" condition: any of them }',
+            'rule R{strings:$="alpha one"$="beta two"condition:any of them}',
+            'rule R\n{\nstrings\n:\n$a\n=\n"alpha one"\nnocase\n$b="beta two"wide ascii condition\n:\nany\nof\n($*)\n}',
+        ):
+            with self.subTest(text=text):
+                rules = self.load("r.yar", text)
+                self.assertEqual([self.matched(rules, value) for value in ("alpha one", "beta two", "other")], [["R"], ["R"], []])
+
+    def test_a_rule_with_an_unsupported_construct_is_skipped_and_named(self) -> None:
+        def rule(strings: str, condition: str) -> str:
+            return f"rule Bad {{ strings: {strings} condition: {condition} }}"
+
+        before, after = 'import "pe" rule First { strings: $k = "keep this" condition: $k } ', ' rule Last { strings: $k = "and this" condition: $k }'
+
+        plain = '$a = "alpha one" $b = "beta two"'
+        for text, reason in (
+            (rule('$a = "alpha one" $r = /x="[a-z]+/i', "any of them"), "regular expression"),
+            (rule("$h = { 4D 5A [2-4] ?? }", "any of them"), "hex string"),
+            (rule('$a = "alpha one" fullword', "$a"), "fullword"),
+            (rule('$a = "alpha one" xor(1-255)', "$a"), "xor"),
+            (rule('$a = "C:\\Users"', "$a"), "escape"),
+            (rule('$a = ""', "$a"), "empty"),
+            (rule('$a = "x y" $a = "z z"', "$a"), "twice"),
+            (rule(plain, "$a and not $b"), "'not'"),
+            (rule(plain, "any of them and filesize < 10KB"), "'filesize'"),
+            (rule(plain, "$a at 0"), "'at'"),
+            (rule(plain, "#a > 2"), "'#'"),
+            (rule(plain, "none of them"), "'none'"),
+            (rule(plain, "50% of them"), "'%'"),
+            (rule(plain, "3 of them"), "3 of 2"),
+            (rule(plain, "$c"), r"\$c"),
+            (rule(plain, "Ok and $a"), "'Ok'"),
+            (rule(plain, "pe.is_dll()"), "'pe'"),
+            ("rule Bad { condition: true }", "'true'"),
+            ('rule Bad { strings: $a = "x y" }', "condition"),
+            (rule("$h = { 7B 7D // }\n 4D }", "any of them"), "hex string"),
+            (rule('$a = "x y"', "$a and /[{}\"]/"), "is not supported"),
+            (rule('$a = "x y"', "(" * 5000 + "$a" + ")" * 5000), "nested"),
+        ):
+            with self.subTest(text=text[-80:]):
+                rules = self.load("r.yar", before + text + after)
+                self.assertEqual([rule.id for rule in rules.rules], ["First", "Last"])
+                self.assertEqual([item.rule for item in rules.skipped_rules], ["Bad"])
+                self.assertRegex(rules.skipped_rules[0].reason, reason)
+                with self.assertRaisesRegex(RuleConfigError, "did not contain supported.*Bad: .*" + reason):
+                    self.load("r.yar", text)
+
+    def test_file_level_constructs(self) -> None:
+        usable = 'rule Ok { strings: $k = "keep this" condition: $k } '
+        rules = self.load("r.yar", 'include "other.yar" ' + usable)
+        self.assertEqual([(rule.id) for rule in rules.rules], ["Ok"])
+        self.assertEqual([item.rule for item in rules.skipped_rules], ['include "other.yar"'])
+        for text, reason in (
+            (usable + 'global rule G { strings: $a = "x y" condition: $a }', "global rule limits every other"),
+            (usable + 'rule Cut { strings: $a = "x y" condition: not $a', "'Cut' is not a whole rule"),
+            ("rule Head " + usable, "'Head' is not a whole rule"),
+            (usable + "}", "expected a rule"),
+        ):
+            with self.subTest(reason=reason), self.assertRaisesRegex(RuleConfigError, reason):
+                self.load("r.yar", text)
+
+    def test_condition_size_is_bounded(self) -> None:
+        strings = " ".join(f'$s{index} = "value {index}"' for index in range(3000))
+        rules = self.load("r.yar", f"rule Many {{ strings: {strings} condition: any of them }}")
+        self.assertEqual(rules.rule_count, 3000)
+        with self.assertRaisesRegex(RuleConfigError, "too many combinations"):
+            self.load("r.yar", f"rule Many {{ strings: {strings} condition: 5 of them }}")
+
     def test_unusable_files_are_refused(self) -> None:
         for text in ('rule Cut { strings: $a = "x y" condition: $a', "rule HexOnly { strings: $h = { 4D 5A } condition: $h }", "// nothing"):
             with self.subTest(text=text), self.assertRaises(RuleConfigError):
                 self.load("r.yar", text)
+
+
+class DomainRuleTests(RuleFileCase):
+    def test_a_domain_term_is_a_whole_name_or_a_parent_domain(self) -> None:
+        """RFC 1034 3.1, 3.5: a domain name is a sequence of labels, so ``t.co`` is no part of ``microsoft.com``."""
+        rules = self.load("r.yaml", "- id: a\n  domain: t.co\n")
+        for text, expected in (
+            ("https://t.co/x", True), ("https://a.t.co:443/x", True), ("see T.CO.", True), ("mail k@t.co now", True),
+            ("t.co\uc5d0\uc11c \ubc1b\uc74c", True), ("https://good.example/?next=t.co", True), ("t.co_saved", True),
+            ("https://microsoft.com/index", False), ("microsoft.com", False), ("https://t.co.example/", False),
+            ("t.com", False), ("my-t.co", False), ("at.co", False),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(self.matched(rules, text), ["a"] if expected else [])
+
+    def test_a_domain_term_without_a_dot_is_one_whole_label(self) -> None:
+        rules = self.load("r.yaml", "- id: a\n  domain: naver\n")
+        for text, expected in (
+            ("https://naver.com/", True), ("https://mail.naver.com/x", True), ("mail.NAVER.com", True), ("naver.com\uc5d0\uc11c", True),
+            ("https://navercorp.com/", False), ("https://my-naver.com/", False), ("mynaver.com", False),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(self.matched(rules, text), ["a"] if expected else [])
 
 
 class YamlRuleTests(RuleFileCase):
@@ -122,6 +241,42 @@ rules:
                                   "j": "10.0.0.1", "k": "a#b", "l": [], "m": {"x": [1]}, "n": "2024-01-01"})
         self.assertIsInstance(parsed["d"], bool)
 
+    def test_yaml_forms(self) -> None:
+        r"""YAML 1.2.2: 5.7 escapes, 7.3 flow scalars, 7.4 flow collections, 6.6 comments, 8.2.1 block sequences."""
+        for text, expected in (
+            ('path: "C:\\\\Users\\t\\x41\\u00e9"', {"path": "C:\\Users\tA\u00e9"}),
+            ("path: 'C:\\Users'", {"path": "C:\\Users"}),
+            ("k: 'it''s'", {"k": "it's"}),
+            ('k: ["a,b", c, \'d, e\']', {"k": ["a,b", "c", "d, e"]}),
+            ('k:\n  - "cmd: whoami"\n  - {"x": "y: z"}', {"k": ["cmd: whoami", {"x": "y: z"}]}),
+            ("k: o'brien # note", {"k": "o'brien"}),
+            ('k: "a # b" # note', {"k": "a # b"}),
+            ("rules:\n- id: a\n  k: b\n- id: c", {"rules": [{"id": "a", "k": "b"}, {"id": "c"}]}),
+            ("k:\n  -\n    a: 1", {"k": [{"a": 1}]}),
+            ("k:\n    - a\n    - b", {"k": ["a", "b"]}),
+            ("k:\nj: 1", {"k": None, "j": 1}),
+            ("k: |\n  a b\n  c", {"k": "a b\nc"}),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(parse_simple_yaml(text), expected)
+
+    def test_text_that_only_looks_like_a_number_or_a_word_value_stays_text(self) -> None:
+        """YAML 1.2.2 10.3.2: only null/Null/NULL/~ and true/false are words; rule terms keep their digits as written."""
+        for text in ("infinity", "nan", "none", "yes", "off", "1_000", "007", "01012345678", "1.50", "1e5", "0x1F", "12:30:45", "9" * 5000):
+            with self.subTest(text=text[:20]):
+                self.assertEqual(parse_simple_yaml(f"a: {text}"), {"a": text})
+
+    def test_text_that_yaml_does_not_allow_is_refused(self) -> None:
+        for text in ("k: [a, b", 'k: "a', "k: 'a' b", "k: *.exe", 'k: "C:\\Users"', "k: a\nk: b", "\tk: a\n\t- b", "a: 1\n---\nb: 2", "k: !!python/name:os.system x", "k: " + "[" * 100_000):
+            with self.subTest(text=text[:20]), self.assertRaises(RuleConfigError):
+                parse_simple_yaml(text)
+
+    def test_refusal_says_how_to_write_the_value(self) -> None:
+        for text, advice in (("a: 1\nk: *.exe", r"line 2: .*single quotes, for example '\*\.exe'"), ('k: "C:\\Users"', r"line 1: .*single quotes, for example 'C:\\Users'"),
+                             ('k: "\\d+"', "backslash in double quotes")):
+            with self.subTest(text=text), self.assertRaisesRegex(RuleConfigError, advice):
+                parse_simple_yaml(text)
+
     def test_dedent_ends_nested_blocks(self) -> None:
         text = "a:\n  - x: 1\n    y:\n      - 2\n      - 3\n    z: 4\n  - 5\nb:\n  c:\n    d: 6\ne: 7"
         self.assertEqual(parse_simple_yaml(text), {"a": [{"x": 1, "y": [2, 3], "z": 4}, 5], "b": {"c": {"d": 6}}, "e": 7})
@@ -137,9 +292,42 @@ rules:
             with self.subTest(text=text), self.assertRaises(RuleConfigError):
                 self.load("rules.yaml", text)
 
+    def test_a_rule_part_that_would_not_be_checked_is_refused(self) -> None:
+        """A condition left out makes a rule match more, up to every record."""
+        for text, reason in (
+            ("- id: a\n  keywrods: zzz\n", "keywrods"),
+            ("- id: a\n  keyword: x\n  match: any\n", "match"),
+            ("- id: a\n", "no condition"),
+            ("- id: a\n  keyword:\n", "no condition"),
+            ("- id: a\n  keyword: {any_of: [x]}\n", "'keyword' must be"),
+            ("- id: a\n  keyword: [x, [y]]\n", "'keyword' must be"),
+            ("- id: a\n  keyword: x\n  keywords: [y]\n", "mean the same"),
+            ("- id: a\n  keyword: x\n  conditions: {keyword: y}\n", "both"),
+            ("- id: a\n  keyword: x\n  conditions: [ext]\n", "'conditions' must be"),
+            ("- id: a\n  keyword: x\n  date: 2024-01-01\n", "'date' must be"),
+            ("- id: a\n  keyword: x\n  date: {modified_after: 2024-01-01}\n", "modified_after"),
+            ("rules:\n  - id: a\n    keyword: x\niocs: [y]\n", "iocs"),
+        ):
+            with self.subTest(text=text), self.assertRaisesRegex(RuleConfigError, reason):
+                self.load("rules.yaml", text)
+        (rule,) = self.load("r.yaml", "version: 1\nrules:\n  - id: a\n    severity: high\n    tags: [x]\n    keyword: k\n    url: []\n").rules
+        self.assertEqual((rule.keywords, rule.urls), (("k",), ()))
+
     def test_wrong_hash_is_an_error(self) -> None:
         with self.assertRaises(RuleConfigError):
             self.load("rules.yaml", "- id: a\n  sha256: " + "ab" * 31 + "\n")
+
+    def test_the_word_rule_in_a_description_does_not_change_the_format(self) -> None:
+        text = "this rule finds x"
+        rows = [{"id": "a", "description": text, "keyword": "k"}, {"id": "b", "keyword": "k"}]
+        for name in ("r.json", "r.yaml", "r.txt"):
+            with self.subTest(name=name):
+                rule_set = self.load(name, json.dumps(rows))
+                self.assertEqual((rule_set.format, [rule.id for rule in rule_set.rules]), ("json", ["a", "b"]))
+        for name in ("r.yaml", "r.txt"):
+            with self.subTest(name=name):
+                rule_set = self.load(name, f"- id: a\n  description: {text}\n  keyword: 'if (k) {{'\n")
+                self.assertEqual((rule_set.format, rule_set.rules[0].keywords), ("yaml", ("if (k) {",)))
 
     def test_format_follows_the_content_when_the_name_does_not_tell(self) -> None:
         for name, text, expected in (

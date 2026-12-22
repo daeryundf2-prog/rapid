@@ -15,7 +15,7 @@ REGISTRY_CONTEXT_KEYS = (
     "cap_disclosure",
 )
 MISSING_TOOL_NOTES = {
-    "yara": "YARA 엔진 없음: .yar 규칙은 문자열 규칙으로만 적용(condition·정규식·모듈 미평가)",
+    "yara": "YARA 엔진 없음: .yar 규칙은 텍스트 문자열 규칙으로만 적용(정규식·16진 문자열·모듈 규칙은 건너뛰고 경고)",
     "tesseract": "Tesseract OCR 없음: 이미지 전용 PDF·이미지 텍스트는 색인되지 않음",
     "sleuthkit": "Sleuth Kit(fls/icat) 없음: 폴더 입력은 파일시스템 목록·삭제 파일 정보 없이 분석",
 }

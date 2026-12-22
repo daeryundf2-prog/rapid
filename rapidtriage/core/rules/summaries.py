@@ -4,16 +4,35 @@ from __future__ import annotations
 
 from collections import Counter
 from collections.abc import Mapping, MutableMapping, Sequence
+from dataclasses import asdict
 
 from .model import RuleSet
 
+MAX_NAMED_SKIPPED_RULES = 5
+
+
+def rule_set_record(rule_set: RuleSet) -> dict[str, object]:
+    """The ``rule_set`` block of an output; ``skipped_rules`` is present only when rules were not applied."""
+    record: dict[str, object] = {"path": rule_set.path, "format": rule_set.format, "rule_count": rule_set.rule_count}
+    if rule_set.skipped_rules:
+        record["skipped_rules"] = [asdict(item) for item in rule_set.skipped_rules]
+    return record
+
+
+def skipped_rules_message(rule_set: RuleSet | None) -> str:
+    """Korean warning that names the rules which were not applied; empty when every rule was."""
+    skipped = rule_set.skipped_rules if rule_set else ()
+    if not skipped:
+        return ""
+    named = "; ".join(f"{item.rule}: {item.reason}" for item in skipped[:MAX_NAMED_SKIPPED_RULES])
+    rest = len(skipped) - MAX_NAMED_SKIPPED_RULES
+    return f"규칙 {len(skipped)}개는 지원하지 않는 구문이 있어 적용하지 않음 — {named}" + (
+        f"; 외 {rest}개(전체 목록은 rule_set.skipped_rules)" if rest > 0 else ""
+    )
+
 
 def apply_annotation_summary(payload: MutableMapping[str, object], annotation_summary: Mapping[str, object], rule_set: RuleSet) -> None:
-    payload["rule_set"] = {
-        "path": rule_set.path,
-        "format": rule_set.format,
-        "rule_count": rule_set.rule_count,
-    }
+    payload["rule_set"] = rule_set_record(rule_set)
     if annotation_summary["matched_rules"]:
         payload["matched_rules"] = annotation_summary["matched_rules"]
     if annotation_summary["ioc_hits"]:

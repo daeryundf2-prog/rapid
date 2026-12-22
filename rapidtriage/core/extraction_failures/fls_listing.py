@@ -87,12 +87,17 @@ class FlsEntry:
         return ":" in self.name_hint.rsplit("/", 1)[-1]
 
     @property
+    def is_directory_stream(self) -> bool:
+        """A named $DATA stream of a directory; fls prints it as ``d/r`` (tsk_fs_name_print)."""
+        return self.name_type == "d" and self.meta_type == "r" and self.attr_type == 128 and self.is_ads
+
+    @property
     def is_regular(self) -> bool:
-        return self.name_type == "r" or (self.name_type == "-" and self.meta_type == "r")
+        return self.name_type == "r" or (self.name_type == "-" and self.meta_type == "r") or self.is_directory_stream
 
     @property
     def is_directory(self) -> bool:
-        return self.name_type == "d"
+        return self.name_type == "d" and not self.is_directory_stream
 
     @property
     def is_system_metafile(self) -> bool:
@@ -186,6 +191,9 @@ def parse_fls_line(line: bytes, legacy_encoding: str | None = None) -> FlsEntry 
         try:
             size = int(tail[4])
         except ValueError:
+            size = None
+        # WHY: in the fls listing format a name without metadata has "-" as inode type and 0 in every column, which is no size.
+        if size == 0 and match.group("meta_type") == b"-":
             size = None
     attr_type = match.group("attr_type")
     attr_id = match.group("attr_id")

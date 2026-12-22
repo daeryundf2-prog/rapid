@@ -288,7 +288,8 @@ def walk_bmff(window: bytes) -> Boundary | str:
     while position + 8 <= len(window):
         size = int.from_bytes(window[position : position + 4], "big")
         box = window[position + 4 : position + 8]
-        if box not in MP4_TOP_LEVEL:
+        # WHY: a file of this format has one ftyp box (ISO 14496-12 4.3); the next one starts another file.
+        if box not in MP4_TOP_LEVEL or (box == b"ftyp" and position):
             break
         header = 8
         if size == 1:

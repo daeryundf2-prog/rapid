@@ -1,78 +1,50 @@
+# A rule matches a record when every condition it has matches; a list matches when one of its values does.
+# Text conditions ignore case. Unknown keys are refused, so that a misspelt condition is never left out.
 version: 1
-defaults:
-  match: any
-  timezone: UTC
-  hash_algorithms:
-    - sha256
 rules:
   - id: suspicious-download-bundle
     name: Suspicious download bundle
     description: Flags recent archive files staged in user download locations.
     severity: medium
     tags: [files, download, archive]
-    match: all
-    conditions:
-      ext:
-        any_of: [.zip, .7z, .rar]
-      path:
-        contains_any: [/Users/, /Downloads/]
-      date:
-        modified_after: 2026-04-01T00:00:00Z
+    ext: [.zip, .7z, .rar]
+    path: [/Downloads/]
+    date:
+      after: 2026-04-01T00:00:00+00:00
   - id: credential-doc-hit
     name: Credential document keyword hit
     description: Flags documents containing credential theft vocabulary.
     severity: high
     tags: [docs, keyword]
-    conditions:
-      keyword:
-        any_of: [password, credential, phishing, exfil]
-      ext:
-        any_of: [.txt, .pdf, .docx]
-  - id: browser-history-ioc
-    name: Browser history IOC hit
-    description: Flags browser artifacts referencing watched domains or URLs.
+    keyword: [password, credential, phishing, exfil]
+    ext: [.txt, .pdf, .docx]
+  - id: browser-history-domain
+    name: Browser history domain hit
+    description: Flags browser artifacts that reference a watched domain or one of its subdomains.
     severity: high
     tags: [artifacts, browser]
-    conditions:
-      artifact:
-        provider_any: [windows-browser-artifacts]
-        artifact_type_any: [browser-history, browser-history-downloads]
-      domain:
-        any_of: [evil.example, bad-c2.example]
-      url:
-        any_of:
-          - https://evil.example/login
-          - https://bad-c2.example/payload
+    artifact: [browser-history, browser-download]
+    domain: [evil.example, bad-c2.example]
+  - id: watched-url
+    name: Watched URL
+    description: Flags records that contain a watched URL.
+    severity: high
+    tags: [artifacts, docs]
+    url:
+      - https://evil.example/login
+      - https://bad-c2.example/payload
   - id: known-malware-hash
     name: Known malware hash
-    description: Flags extracted files that match watched hashes.
+    description: Flags files whose SHA-256 is on the watch list.
     severity: critical
     tags: [files, hash]
-    conditions:
-      hash:
-        sha256_any:
-          - 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+    hash:
+      - 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
   - id: persistence-script
     name: Persistence script in startup path
-    description: Flags startup scripts and binaries used for persistence.
+    description: Flags startup scripts and links used for persistence.
     severity: high
     tags: [path, startup]
-    conditions:
-      path:
-        contains_any: [/Startup/, /Run/]
-      ext:
-        any_of: [.ps1, .bat, .vbs, .lnk]
-iocs:
-  source: analyst-seed-list
-  hashes:
-    sha256:
-      - 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
-  domains:
-    - evil.example
-    - bad-c2.example
-  urls:
-    - https://evil.example/login
-    - https://bad-c2.example/payload
-  keywords:
-    - credential
-    - phishing
+    # A value with a backslash or a leading '*' goes in single quotes.
+    path: ['/Startup/', '\Startup\']
+    ext: [.ps1, .bat, .vbs, .lnk]
