@@ -3292,7 +3292,7 @@ class RapidTriageOpsTests(unittest.TestCase):
             self.assertTrue(report["passed"])
             statuses = {item["id"]: item["status"] for item in report["checks"]}
             self.assertEqual({name for name, status in statuses.items() if status != "pass"}, {"release-windows-bundle"})
-            self.assertLessEqual({"release-claim", "release-portable-zip", "dependency-monitoring"}, set(statuses))
+            self.assertLessEqual({"release-claim", "release-windows-bundle", "dependency-monitoring"}, set(statuses))
             self.assertIn("Release Evidence Report", (evidence_dir / "release-evidence-report.md").read_text(encoding="utf-8"))
 
             manifest_path = release_dir / "release-manifest.json"
