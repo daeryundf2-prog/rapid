@@ -460,6 +460,9 @@
     "/api/sample-case/run": {
       "post": "run_sample_case_api_sample_case_run_post"
     },
+    "/api/support-bundle": {
+      "get": "support_bundle_api_support_bundle_get"
+    },
     "/api/telemetry/events": {
       "post": "post_event_api_telemetry_events_post"
     },

@@ -12,7 +12,9 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
 from ....core import telemetry
-from ....core.crash import write_crash_report
+from ....core.app_log import log_failure
+from ....core.crash import new_crash_id, write_crash_report
+from ....core.failures import explain_failure
 from ....core.user_tokens import (
     TOKENS_FILE_ENV,
     TokenFileWatch,
@@ -83,6 +85,34 @@ def _refused_host_or_origin(request: Request) -> JSONResponse | None:
     return None
 
 
+def _internal_error(request: Request, exc: Exception) -> JSONResponse:
+    """500 with the Korean cause, next action and error number, whether or not the crash report can be saved."""
+    crash_id = new_crash_id()
+    log_failure(exc, f"{crash_id}: {request.method} {request.url.path}")
+    try:
+        write_crash_report(
+            exc,
+            crash_id=crash_id,
+            context={"component": "web-api", "method": request.method, "path": request.url.path},
+        )
+    except Exception as report_error:
+        log_failure(report_error, f"{crash_id}: the crash report could not be saved")
+        saved = False
+    else:
+        saved = True
+    failure = explain_failure(exc)
+    note = "" if saved else " 오류 보고서는 저장하지 못했습니다."
+    return JSONResponse(
+        status_code=500,
+        content={
+            "detail": f"{failure['cause']} {failure['action']}{note} (오류 번호: {crash_id})",
+            "failure": failure,
+            "crash_id": crash_id,
+            "crash_report_saved": saved,
+        },
+    )
+
+
 def _install_auth(api: FastAPI, auth: ApiAuth, *, private_responses: bool) -> None:
     """Host, origin and token checks, the request's actor, and a crash report for an unhandled error.
 
@@ -140,18 +170,4 @@ def _install_auth(api: FastAPI, auth: ApiAuth, *, private_responses: bool) -> No
             finally:
                 REQUEST_TOKEN_ACTOR.reset(actor_reset)
         except Exception as exc:
-            report = write_crash_report(
-                exc,
-                context={
-                    "component": "web-api",
-                    "method": request.method,
-                    "path": request.url.path,
-                },
-            )
-            return JSONResponse(
-                status_code=500,
-                content={
-                    "detail": "internal RapidTriage error; local crash report written",
-                    "crash_id": report["crash_id"],
-                },
-            )
+            return _internal_error(request, exc)

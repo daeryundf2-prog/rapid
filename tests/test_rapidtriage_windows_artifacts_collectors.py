@@ -5108,7 +5108,7 @@ class RapidTriageWindowsArtifactsCollectorTests(unittest.TestCase):
         raw = bytearray(0xCC + 256)
         cursor = put_descriptor(raw, 0x0C, 0, "alice")
         cursor = put_descriptor(raw, 0x18, cursor, "Alice Example")
-        put_descriptor(raw, 0x60, cursor, r"C:\Users\alice")
+        put_descriptor(raw, 0x6C, cursor, r"C:\Users\alice")
         reg_hex = ",".join(f"{byte:02x}" for byte in raw)
 
         decoded = decode_sam_binary_field("V", f"hex:{reg_hex}")

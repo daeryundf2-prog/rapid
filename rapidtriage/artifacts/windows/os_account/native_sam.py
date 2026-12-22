@@ -7,7 +7,12 @@ from pathlib import Path
 from ....core.models import ArtifactRecord
 from ..._shared import file_hashes
 from ..registry import filetime_to_iso_ticks
-from .constants import PARSER_VERSION, PROVIDER_NAME, SAM_V_DATA_BASE_OFFSET
+from .constants import (
+    PARSER_VERSION,
+    PROVIDER_NAME,
+    SAM_V_DATA_BASE_OFFSET,
+    SAM_V_STRING_LAYOUT,
+)
 from .keys import is_privileged_group_name, is_rid_key_name
 from .values import decode_sid, decode_sid_list
 
@@ -21,16 +26,9 @@ SAM_F_TIMESTAMP_FIELDS = (
     ("account_expires_at", 0x20, "계정 만료"),
     ("last_failed_logon_at", 0x28, "마지막 로그온 실패"),
 )
-SAM_V_FIELDS = (
-    ("user_name", 0x0C),
-    ("full_name", 0x18),
-    ("comment", 0x24),
-    ("user_comment", 0x30),
-    ("home_directory", 0x48),
-    ("home_directory_drive", 0x54),
-    ("logon_script", 0x60),
-    ("profile_path", 0x6C),
-    ("workstations", 0x78),
+SAM_V_FIELDS = tuple(
+    ("home_directory_drive" if field == "home_drive" else field, descriptor)
+    for field, descriptor in SAM_V_STRING_LAYOUT
 )
 SAM_ACB_FLAGS = {
     0x0001: ("ACB_DISABLED", "계정 사용 안 함"),
