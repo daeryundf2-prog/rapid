@@ -181,7 +181,7 @@ def extract_hwpx_text(path: Path, *, max_member_bytes: int = 64 * 1024 * 1024) -
         stream = handles.enter_context(collection_index.open_content(path))
         try:
             archive = handles.enter_context(zipfile.ZipFile(stream))
-        except zipfile.BadZipFile as exc:
+        except (RuntimeError, UnicodeDecodeError, zipfile.BadZipFile) as exc:
             return DocumentText("", status="error", method="hwpx-zip", reason=f"ZIP 아님: {exc}")
         names = archive.namelist()
         warnings: list[str] = []

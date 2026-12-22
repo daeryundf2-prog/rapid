@@ -77,7 +77,7 @@ def collect_cloud_archive(
         with zipfile.ZipFile(path) as archive:
             names = [info.filename for info in archive.infolist() if not info.is_dir()]
             archive_scope = cloud_archive_signature(path, archive, names)
-    except (OSError, RuntimeError, zipfile.BadZipFile, zipfile.LargeZipFile):
+    except (OSError, RuntimeError, UnicodeDecodeError, zipfile.BadZipFile):
         archive_scope = None
     if archive_scope is None and scope is not None:
         archive_scope = CloudExportScope(path, scope.family, scope.service, f"inherited:{scope.signature}")
@@ -186,7 +186,7 @@ def collect_cloud_archive_embedded_rows(
                         row_index_key="archive_json_row_index",
                     ),
                 )
-    except (OSError, RuntimeError, zipfile.BadZipFile, zipfile.LargeZipFile):
+    except (OSError, RuntimeError, UnicodeDecodeError, zipfile.BadZipFile):
         return
 
 

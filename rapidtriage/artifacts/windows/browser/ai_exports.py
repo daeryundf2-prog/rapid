@@ -123,7 +123,7 @@ def collect_ai_service_export_archive_artifacts(
                 )
                 if record:
                     yield record
-    except (OSError, zipfile.BadZipFile, zipfile.LargeZipFile):
+    except (OSError, RuntimeError, UnicodeDecodeError, zipfile.BadZipFile):
         return
 
 

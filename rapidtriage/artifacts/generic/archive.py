@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import BinaryIO
 from zipfile import ZipInfo
 
+from ...core.doc_text.inflate import ZIP_MEMBER_ERRORS
 from ...core.models import ArtifactRecord
 from .._shared import HashedSnapshot, hashed_snapshot
 from .._walk import sorted_evidence_files
@@ -101,14 +102,8 @@ def archive_inventory_profile(path: Path, snapshot: HashedSnapshot | None = None
             zipfile.ZipFile(source) as archive,
         ):
             entries = archive.infolist()
-    except (OSError, zipfile.BadZipFile):
-        return {
-            "profile_version": "archive-inventory-profile-v1",
-            "analysis_status": "zip-open-failed",
-            "entry_count": 0,
-            "sample_entries": [],
-            "validation_guidance": "ZIP metadata could not be opened. Validate with a dedicated archive parser.",
-        }
+    except ZIP_MEMBER_ERRORS as exc:
+        return unreadable_zip_profile(path, snapshot, exc)
     sample_entries: list[dict[str, object]] = []
     total_compressed = 0
     total_uncompressed = 0
@@ -159,6 +154,57 @@ def archive_inventory_profile(path: Path, snapshot: HashedSnapshot | None = None
             "archives require a sandboxed recursive workflow before reporting file contents."
         ),
     }
+
+
+def unreadable_zip_profile(path: Path, snapshot: HashedSnapshot | None, error: Exception) -> dict[str, object]:
+    """Profile of a ZIP without a readable entry list: an encrypted central directory, or a damaged file."""
+    try:
+        with snapshot.open() if snapshot is not None else path.open("rb") as stream:
+            hidden = zip_directory_encrypted(stream)
+    except OSError:
+        hidden = False
+    return {
+        "profile_version": "archive-inventory-profile-v1",
+        "analysis_status": "zip-central-directory-encrypted" if hidden else "zip-open-failed",
+        **({"header_encrypted": True} if hidden else {}),
+        "entry_count": 0,
+        "sample_entries": [],
+        "open_error": f"{type(error).__name__}: {error}"[:300],
+        "validation_guidance": "The ZIP file list itself is encrypted; entries need the password."
+        if hidden
+        else "ZIP metadata could not be opened. Validate with a dedicated archive parser.",
+    }
+
+
+ZIP_TAIL_BYTES = 22 + 0xFFFF
+
+
+def zip_directory_encrypted(stream: BinaryIO) -> bool:
+    """Whether the ZIP hides its central directory (PKWARE APPNOTE 6.3.10, 4.4.4 bit 13 and 7.3.4).
+
+    The version 2 ZIP64 end record then carries, after its 56 fixed bytes, compression method (2),
+    compressed and original size (8, 8) and the encryption algorithm id (2). The first local header
+    has general purpose bit 13, which masks its name and sizes.
+    """
+    stream.seek(0)
+    head = stream.read(8)
+    if head[:4] == b"PK\x03\x04" and len(head) == 8 and int.from_bytes(head[6:8], "little") & 0x2000:
+        return True
+    size = stream.seek(0, 2)
+    start = max(0, size - ZIP_TAIL_BYTES - 20)
+    stream.seek(start)
+    tail = stream.read(ZIP_TAIL_BYTES + 20)
+    end = tail.rfind(b"PK\x05\x06")
+    if end < 20 or tail[end - 20 : end - 16] != b"PK\x06\x07":
+        return False
+    offset = int.from_bytes(tail[end - 12 : end - 4], "little")
+    if offset > size:
+        return False
+    stream.seek(offset)
+    record = stream.read(76)
+    if len(record) < 76 or record[:4] != b"PK\x06\x06" or int.from_bytes(record[4:12], "little") < 64:
+        return False
+    return record[14] >= 62 and int.from_bytes(record[74:76], "little") != 0
 
 
 MAX_FILE_OFFSET = (1 << 63) - 64

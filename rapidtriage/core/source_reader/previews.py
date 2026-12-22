@@ -68,8 +68,10 @@ def build_archived_source_preview(
             # Past the cap only the head is read: enough for the hex preview, never the whole member.
             with archive.open(info) as handle:
                 blob = handle.read(info.file_size if whole else hex_bytes)
-    except zipfile.BadZipFile as exc:
+    except (UnicodeDecodeError, zipfile.BadZipFile) as exc:
         raise SourceReadError(f"invalid zip archive: {archive_path}") from exc
+    except NotImplementedError as exc:
+        raise SourceReadError(f"unsupported zip feature ({exc}): {archive_path}") from exc
     except KeyError as exc:
         raise SourceReadError(f"archive entry not found: {entry_name}") from exc
     except RuntimeError as exc:

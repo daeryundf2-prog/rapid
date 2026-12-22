@@ -106,7 +106,7 @@ class EncryptedArchiveExfil(Rule):
 
 @register("archives.header_encrypted_list_hidden")
 class HeaderEncrypted(Rule):
-    """Archive whose file list itself is encrypted (EGG, RAR ``-hp``, 7z ``-mhe``)."""
+    """Archive whose file list itself is encrypted (EGG, RAR ``-hp``, 7z ``-mhe``, PKZIP central directory)."""
 
     selector = ARCHIVES
 

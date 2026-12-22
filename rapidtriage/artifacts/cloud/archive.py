@@ -86,7 +86,7 @@ def normalize_cloud_archive(
                         "csv_candidate": suffix == ".csv",
                     }
                 )
-    except (OSError, zipfile.BadZipFile, zipfile.LargeZipFile) as exc:
+    except (OSError, RuntimeError, UnicodeDecodeError, zipfile.BadZipFile) as exc:
         archive_error = str(exc)
 
     service = scope.service

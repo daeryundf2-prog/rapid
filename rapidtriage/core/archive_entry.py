@@ -171,7 +171,7 @@ def _open_zip(archive_path: Path) -> Iterator[zipfile.ZipFile]:
             with zipfile.ZipFile(source, "r") as archive:
                 source.remaining = None
                 yield archive
-    except zipfile.BadZipFile as exc:
+    except (NotImplementedError, UnicodeDecodeError, zipfile.BadZipFile) as exc:
         raise ArchiveEntryError(INVALID_ARCHIVE_MESSAGE, status=422) from exc
 
 
