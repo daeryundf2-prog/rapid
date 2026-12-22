@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import json
 import os
 from pathlib import Path
 
 import pytest
 
 from rapidtriage.core import audit
+from rapidtriage.core.docs import write_result
 
 
 def _tree(root: Path) -> Path:
@@ -57,3 +59,15 @@ def test_inventory_digest_tells_names_apart_that_are_not_valid_unicode(tmp_path:
         digests.add(audit.build_input_root_record(root)["inventory_sha256"])
 
     assert len(digests) == 2
+
+
+def test_receipt_and_result_files_hold_a_name_that_is_not_valid_unicode(tmp_path: Path) -> None:
+    path = str(tmp_path / "doc\ud800.txt")
+    receipt = tmp_path / "x.audit.json"
+    result = tmp_path / "x.json"
+
+    audit.write_audit_record(receipt, command="x", options={"path": path})
+    write_result({"path": path}, result)
+
+    assert json.loads(receipt.read_text(encoding="utf-8"))["provenance"]["options"]["path"] == path
+    assert json.loads(result.read_text(encoding="utf-8")) == {"path": path}

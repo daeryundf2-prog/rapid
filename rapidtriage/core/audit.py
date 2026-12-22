@@ -181,11 +181,13 @@ def write_text_atomic(path: Path, text: str) -> None:
     entry is flushed too. The replace is retried briefly because Windows refuses it while a
     reader holds ``path`` open. The temp file is removed when anything fails, and temp files
     of this ``path`` older than :data:`STALE_TEMP_SECONDS` (a killed writer's) are removed first.
+    A lone surrogate, which UTF-8 cannot hold, is written as ``\\udXXX``: in JSON text that is
+    the escape that reads back as the same character.
     """
     _remove_stale_temps(path)
     temporary = path.with_name(f".{path.name}.{uuid.uuid4().hex}.tmp")
     try:
-        with temporary.open("x", encoding="utf-8") as handle:
+        with temporary.open("x", encoding="utf-8", errors="backslashreplace") as handle:
             handle.write(text)
             handle.flush()
             os.fsync(handle.fileno())
