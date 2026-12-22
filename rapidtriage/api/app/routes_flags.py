@@ -13,6 +13,40 @@ from .jsonl_records import iter_records_at
 from .triage_flags import flags_join, row_citations, tree_flags_section
 
 
+def _known_kinds(scope) -> set[str]:
+    """Row kinds of this run: its artifact kinds, both files lists and ``analysis:<id>`` of its analyses."""
+    outputs = scope.summary.get("outputs") if isinstance(scope.summary.get("outputs"), Mapping) else {}
+    kinds = {str(name).removeprefix("artifacts_") for name in outputs if str(name).startswith("artifacts_")}
+    if "files" in outputs:
+        kinds.update({"files:candidates", "files:inventory"})
+    kinds.update(
+        f"analysis:{state.get('analysis_id')}"
+        for state in ANALYSIS_RUNNER.list_states(scope.output_dir)
+        if ANALYSIS_ID_PATTERN.fullmatch(str(state.get("analysis_id") or ""))
+    )
+    return kinds
+
+
+def _read_row(store: RunJobStore, scope, kind: str, record_index: int) -> Mapping[str, object] | None:
+    """The row as the grid serves it (by output name / validated analysis id; never a path from the request)."""
+    try:
+        if kind.startswith("files:"):
+            rows = store.read_output(scope.run_id, "files").get(kind.removeprefix("files:"))
+            row = rows[record_index] if isinstance(rows, list) and record_index < len(rows) else None
+            return row if isinstance(row, Mapping) else None
+        if kind.startswith("analysis:"):
+            found = read_analysis_row(scope.output_dir, kind.removeprefix("analysis:"), record_index)
+            return found[1] if found is not None else None
+        outputs = scope.summary.get("outputs") if isinstance(scope.summary.get("outputs"), Mapping) else {}
+        name = f"artifacts_{kind}"
+        if name not in outputs:
+            return None
+        payload = store.read_output(scope.run_id, name)
+        return next((row for _index, row in iter_records_at(payload, store.output_path(scope.run_id, name), [record_index])), None)
+    except (KeyError, RuntimeError, PermissionError, FileNotFoundError, OSError, ValueError):
+        return None
+
+
 def build_flags_router(store: RunJobStore) -> APIRouter:
     router = APIRouter()
 
@@ -55,7 +89,7 @@ def build_flags_router(store: RunJobStore) -> APIRouter:
         if kind not in _known_kinds(scope):
             raise HTTPException(status_code=422, detail="이 처리 작업에 없는 행 종류(kind)입니다. 아티팩트 kind, files:candidates, files:inventory, analysis:<분석 id> 중 하나여야 합니다")
         join = flags_join(scope.output_dir)
-        row = _read_row(scope, kind, record_index_value) if join.index is not None else None
+        row = _read_row(store, scope, kind, record_index_value) if join.index is not None else None
         return {
             "run_id": run_id,
             "kind": kind,
@@ -63,37 +97,5 @@ def build_flags_router(store: RunJobStore) -> APIRouter:
             "flags_join": dict(join.info),
             "citations": row_citations(join, kind, record_index_value, row),
         }
-
-    def _known_kinds(scope) -> set[str]:
-        """Row kinds of this run: its artifact kinds, both files lists and ``analysis:<id>`` of its analyses."""
-        outputs = scope.summary.get("outputs") if isinstance(scope.summary.get("outputs"), Mapping) else {}
-        kinds = {str(name).removeprefix("artifacts_") for name in outputs if str(name).startswith("artifacts_")}
-        if "files" in outputs:
-            kinds.update({"files:candidates", "files:inventory"})
-        kinds.update(
-            f"analysis:{state.get('analysis_id')}"
-            for state in ANALYSIS_RUNNER.list_states(scope.output_dir)
-            if ANALYSIS_ID_PATTERN.fullmatch(str(state.get("analysis_id") or ""))
-        )
-        return kinds
-
-    def _read_row(scope, kind: str, record_index: int) -> Mapping[str, object] | None:
-        """The row as the grid serves it (by output name / validated analysis id; never a path from the request)."""
-        try:
-            if kind.startswith("files:"):
-                rows = store.read_output(scope.run_id, "files").get(kind.removeprefix("files:"))
-                row = rows[record_index] if isinstance(rows, list) and record_index < len(rows) else None
-                return row if isinstance(row, Mapping) else None
-            if kind.startswith("analysis:"):
-                found = read_analysis_row(scope.output_dir, kind.removeprefix("analysis:"), record_index)
-                return found[1] if found is not None else None
-            outputs = scope.summary.get("outputs") if isinstance(scope.summary.get("outputs"), Mapping) else {}
-            name = f"artifacts_{kind}"
-            if name not in outputs:
-                return None
-            payload = store.read_output(scope.run_id, name)
-            return next((row for _index, row in iter_records_at(payload, store.output_path(scope.run_id, name), [record_index])), None)
-        except (KeyError, RuntimeError, PermissionError, FileNotFoundError, OSError, ValueError):
-            return None
 
     return router
