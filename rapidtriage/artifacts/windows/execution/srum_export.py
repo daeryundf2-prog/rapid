@@ -8,7 +8,11 @@ from pathlib import Path
 
 from ....core.models import ArtifactRecord
 from ..._export_rows import ExportRows
-from ..._shared import file_hashes, normalize_key, unreadable_source_record
+from ..._shared import (
+    SNAPSHOT_MEMORY_LIMIT,
+    hashed_source_or_refusal,
+    normalize_key,
+)
 from ..._walk import sorted_evidence_files
 from ..common import build_forensic_review
 from ..row_values import first_value
@@ -75,18 +79,17 @@ def collect_srum_imports(root: Path) -> Iterable[ArtifactRecord]:
             continue
         if "srum" not in str(path).lower() and "srudb" not in str(path).lower():
             continue
-        try:
-            with path.open("rb") as stream:
-                rows = ExportRows(stream, path.suffix)
-                source_hashes: dict[str, str] | None = None
-                for index, row in enumerate(rows):
-                    if srum_export_row_has_required_columns(row):
-                        if source_hashes is None:
-                            source_hashes = file_hashes(path)
-                        yield build_srum_record(path, source_hashes, row, index, rows.encoding)
-        except OSError as exc:
-            yield unreadable_source_record(PROVIDER_NAME, path, exc)
+        snapshot = hashed_source_or_refusal(
+            PROVIDER_NAME, path, algorithms=("sha256",), memory_limit=SNAPSHOT_MEMORY_LIMIT
+        )
+        if isinstance(snapshot, ArtifactRecord):
+            yield snapshot
             continue
+        with snapshot, snapshot.open() as stream:
+            rows = ExportRows(stream, path.suffix)
+            for index, row in enumerate(rows):
+                if srum_export_row_has_required_columns(row):
+                    yield build_srum_record(path, snapshot.hashes, row, index, rows.encoding)
         error = rows.error_record(PROVIDER_NAME, path)
         if error is not None:
             yield error

@@ -106,7 +106,7 @@ def av_time_text(match: re.Match[str], date_order: str) -> str:
     elif ampm in {"am", "오전"} and hour == 12:
         hour = 0
     try:
-        stamp = dt.datetime(year, month, day, hour, minute, second).isoformat()
+        stamp = f"{dt.date(year, month, day).isoformat()}T{dt.time(hour, minute, second).isoformat()}"
     except ValueError:
         return ""
     fraction = match.group("fraction")
