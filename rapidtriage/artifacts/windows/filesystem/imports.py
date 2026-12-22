@@ -19,6 +19,7 @@ from .constants import NTFS_FILESYSTEM_CAPABILITIES, PARSER_VERSION, PROVIDER_NA
 from .mftecmd_exports import (
     is_other_mftecmd_output,
     mftecmd_family,
+    mftecmd_time_fields,
 )
 from .review import (
     mft_full_parser_profile,
@@ -246,6 +247,7 @@ def build_filesystem_record(
         "file_path": file_path,
         "timestamp": timestamp,
         "deleted_hint": deleted,
+        **(mftecmd_time_fields(lowered) if family == "mft" else {}),
         "reason": str(first_value(lowered, "reason", "reasonflags", "usnreason", "updatereasons") or ""),
         "raw": dict(row),
         "raw_preview": json.dumps(row, ensure_ascii=False, sort_keys=True)[:2000],

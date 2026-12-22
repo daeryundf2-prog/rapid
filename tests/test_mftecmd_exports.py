@@ -16,6 +16,11 @@ from collections.abc import Mapping
 from pathlib import Path
 
 from rapidtriage.artifacts.windows.filesystem import WindowsFilesystemProvider
+from rapidtriage.core.timeline.artifact_events import extract_artifact_events
+from rapidtriage.core.timeline.builder import TimelineBuilder
+from rapidtriage.core.timeline.stats import TimelineStats
+from rapidtriage.core.triage_rules import ntfs as ntfs_rules
+from rapidtriage.core.triage_rules.base import RowView
 
 MFT_COLUMNS = ["EntryNumber", "SequenceNumber", "InUse", "ParentEntryNumber", "ParentSequenceNumber", "ParentPath", "FileName", "Extension", "FileSize", "ReferenceCount", "ReparseTarget", "IsDirectory", "HasAds", "IsAds", "SI<FN", "uSecZeros", "Copied", "SiFlags", "NameType", "Created0x10", "Created0x30", "LastModified0x10", "LastModified0x30", "LastRecordChange0x10", "LastRecordChange0x30", "LastAccess0x10", "LastAccess0x30", "UpdateSequenceNumber", "LogfileSequenceNumber", "SecurityId", "ObjectIdFileDroid", "LoggedUtilStream", "ZoneIdContents", "SourceFile", "ResidentDataBase64", "ResidentDataHex", "ResidentDataASCII", "ParseErrors", "ResidentDataDecoded"]
 J_COLUMNS = ["Name", "Extension", "EntryNumber", "SequenceNumber", "ParentEntryNumber", "ParentSequenceNumber", "ParentPath", "UpdateSequenceNumber", "UpdateTimestamp", "UpdateReasons", "FileAttributes", "OffsetToData", "SourceFile"]
@@ -145,6 +150,95 @@ class MftecmdExportTests(unittest.TestCase):
             with self.subTest(name=name):
                 (row,) = self.table(name, MFT_COLUMNS, MFT)
                 self.assertEqual((row["artifact_type"], row["record_number"]), ("mft-record", "50"))
+
+
+def stamp(day: int, fraction: str = "1234567") -> str:
+    return f"2024-01-{day:02d} 00:00:00.{fraction}"
+
+
+def utc(day: int, fraction: str = "1234567") -> str:
+    return f"2024-01-{day:02d}T00:00:00.{fraction}+00:00"
+
+
+LIVE = {
+    **MFT, "InUse": "True", "IsAds": "False", "uSecZeros": "False", "SI<FN": "False",
+    "Created0x10": stamp(1), "LastModified0x10": stamp(5), "LastRecordChange0x10": stamp(6), "LastAccess0x10": stamp(7),
+}
+BLANK = {f"{name}0x30": "" for name in ("Created", "LastModified", "LastRecordChange", "LastAccess")}
+
+
+class MftTimeTests(unittest.TestCase):
+    """GetCsvData (Program.cs): 0x30 is blank when equal to 0x10; without $SI three $FN times are in the 0x10 columns."""
+
+    NAMES = ("created_at", "modified_at", "mft_modified_at", "accessed_at")
+
+    def records(self, *rows: Mapping[str, str]) -> list[dict[str, object]]:
+        text = io.StringIO()
+        writer = csv.DictWriter(text, MFT_COLUMNS, restval="")
+        writer.writeheader()
+        writer.writerows([{**LIVE, **BLANK, **row} for row in rows])
+        with tempfile.TemporaryDirectory() as tmp:
+            Path(tmp, "mft.csv").write_text(text.getvalue(), encoding="utf-8-sig", newline="")
+            return [
+                {"artifact_type": row.artifact_type, "path": row.path, "provider": row.provider, "details": row.details}
+                for row in WindowsFilesystemProvider().collect(Path(tmp))
+            ]
+
+    def times(self, details: Mapping[str, object], kind: str) -> list[object]:
+        return [details.get(f"{kind}_{name}") for name in self.NAMES]
+
+    def test_blank_file_name_time_equals_the_standard_information_time(self) -> None:
+        (row,) = self.records({"Created0x30": stamp(3), "SI<FN": "True"})
+        details = row["details"]
+        self.assertEqual(self.times(details, "si"), [utc(1), utc(5), utc(6), utc(7)])
+        self.assertEqual(self.times(details, "fn"), [utc(3), utc(5), utc(6), utc(7)])
+        self.assertEqual(details["fn_times_same_as_si"], ["modified_at", "mft_modified_at", "accessed_at"])
+        self.assertEqual((details["si_created_before_fn"], details["time_stomping_suspected"]), (True, True))
+        self.assertEqual(details["timestamp_stomping_analysis"]["anomaly_indicators"], ["created_at:sia-earlier-than-fna"])
+
+    def test_record_without_standard_information_has_file_name_times_only(self) -> None:
+        (row,) = self.records({"Created0x10": "", "Created0x30": stamp(3)})
+        self.assertEqual(self.times(row["details"], "si"), [None] * 4)
+        self.assertEqual(self.times(row["details"], "fn"), [utc(3), utc(5), utc(6), utc(7)])
+        self.assertFalse(row["details"]["time_stomping_suspected"])
+
+    def test_times_without_a_stated_zone_are_not_named(self) -> None:
+        """--dt can write any format; such text stays in ``raw``."""
+        (row,) = self.records({"Created0x10": "01/02/2024 00:00", "Created0x30": stamp(3)})
+        self.assertIsNone(row["details"].get("si_created_at"))
+        self.assertEqual(row["details"]["fn_created_at"], utc(3))
+        self.assertEqual(row["details"]["raw"]["Created0x10"], "01/02/2024 00:00")
+
+    def test_timeline_counts_the_times_of_a_record_once(self) -> None:
+        """A hard link is a second row of the record and an alternate stream repeats its host's row."""
+        rows = self.records(
+            {"Created0x30": stamp(3)},
+            {"Created0x30": stamp(4), "FileName": "link.docx"},
+            {"Created0x30": stamp(3), "FileName": "보고서.docx:Zone.Identifier", "IsAds": "True"},
+        )
+        self.assertEqual(self.times(rows[2]["details"], "si"), [None] * 4)
+        builder = TimelineBuilder(TimelineStats())
+        builder.extend(extract_artifact_events({"kind": "windows-filesystem", "artifacts": rows}, Path("artifacts.json")))
+        events = {(event["timestamp_kind"], event["timestamp"][:10], event["timezone"]) for event in builder.events()}
+        self.assertEqual(
+            events,
+            {
+                ("si-created", "2024-01-01", "UTC"), ("si-modified", "2024-01-05", "UTC"), ("si-mft-modified", "2024-01-06", "UTC"),
+                ("si-accessed", "2024-01-07", "UTC"), ("fn-created", "2024-01-03", "UTC"), ("fn-created", "2024-01-04", "UTC"),
+            },
+        )
+        self.assertEqual(len(builder.events()), 6)
+
+    def test_timestomping_rules_read_the_row(self) -> None:
+        rows = self.records({"Created0x30": stamp(3)}, {"EntryNumber": "51", "Created0x10": stamp(1, "0000000"), "LastModified0x10": stamp(5, "0000000"), "Created0x30": stamp(1)})
+        for rule, expected in ((ntfs_rules.SiBeforeFn, [0]), (ntfs_rules.ZeroSubsecond, [1])):
+            with self.subTest(rule=rule):
+                hits = [
+                    index
+                    for index, row in enumerate(rows)
+                    if rule().apply(RowView(kind="windows-filesystem", collection="artifacts", source_kind="", index=index, row=row), None)
+                ]
+                self.assertEqual(hits, expected)
 
 
 if __name__ == "__main__":

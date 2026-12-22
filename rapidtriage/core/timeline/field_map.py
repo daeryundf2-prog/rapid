@@ -150,6 +150,13 @@ TIMELINE_FIELD_MAP: dict[str, tuple[TimelineField, ...]] = {
         F("attributes[].standard_information.timestamps.accessed_at", "si-accessed"),
         F("attributes[].file_name.timestamps.created_at", "fn-created"),
         F("attributes[].file_name.timestamps.modified_at", "fn-modified"),
+        # WHY: Rows imported from a parser's export have the same timestamps as flat fields; native rows have none of these.
+        F("si_created_at", "si-created"),
+        F("si_modified_at", "si-modified"),
+        F("si_mft_modified_at", "si-mft-modified"),
+        F("si_accessed_at", "si-accessed"),
+        F("fn_created_at", "fn-created"),
+        F("fn_modified_at", "fn-modified"),
     ),
     "usn-record": (F("timestamp", "usn-change"),),
     # $I30 index entries carry only the $FILE_NAME copy of the four times (allocated and slack
