@@ -9,8 +9,14 @@ from pathlib import Path
 from xml.parsers.expat import ExpatError
 
 from ..core.models import ArtifactRecord
-from ._shared import file_hashes, hashed_source_or_refusal, regex_candidates
+from ._shared import (
+    file_hashes,
+    guarded_records,
+    hashed_source_or_refusal,
+    regex_candidates,
+)
 from ._walk import iter_evidence_paths, sorted_evidence_files
+from .fsevents import decode_fsevents
 from .windows.browser import (
     build_browser_artifacts,
     build_browser_storage_only_artifacts,
@@ -28,7 +34,8 @@ from .windows.common import open_sqlite_snapshot
 PARSER_VERSION = "macos-system-v3"
 NATIVE_SCAN_LIMIT = 8 * 1024 * 1024
 MACOS_EPOCH = dt.datetime(2001, 1, 1, tzinfo=dt.timezone.utc)
-SKIP_USERS = {"shared", "guest", "daemon", "nobody"}
+# WHY: evidence completeness: only the Shared folder is no home; a kept Guest home shows what the guest account did.
+SKIP_USERS = {"shared"}
 CHROMIUM_BROWSER_ROOTS = (
     ("chrome", ("Library", "Application Support", "Google", "Chrome")),
     ("edge", ("Library", "Application Support", "Microsoft Edge")),
@@ -91,14 +98,15 @@ class MacOsSystemArtifactsProvider:
         return True
 
     def collect(self, root: Path) -> Iterable[ArtifactRecord]:
-        refused: set[str] = set()
+        refused: set[tuple[str, object]] = set()
         for record in self.collect_records(root):
             # WHY: an evidence root holding Library/ is walked as a user home and as the system root;
             # one unreadable plist gets one refusal row, not one per walk.
             if record.artifact_type == "collection-error":
-                if record.path in refused:
+                refusal = (record.path, record.details.get("collector"))
+                if refusal in refused:
                     continue
-                refused.add(record.path)
+                refused.add(refusal)
             yield record
 
     def collect_records(self, root: Path) -> Iterable[ArtifactRecord]:
@@ -106,18 +114,22 @@ class MacOsSystemArtifactsProvider:
             return
         for user_root in iter_macos_user_homes(root):
             yield user_profile_record(user_root)
-            yield from collect_macos_browsers(user_root)
-            yield from collect_quarantine_events(user_root)
-            yield from collect_tcc_permissions(user_root.joinpath(*USER_TCC_DB), owner=user_root.name, scope="user")
-            yield from collect_launch_agents(user_root)
-        yield from collect_tcc_permissions(root.joinpath(*SYSTEM_TCC_DB), owner="system", scope="system")
-        yield from collect_system_launch_agents(root)
-        yield from collect_macos_native_inventory(root)
-        yield from collect_ai_service_export_artifacts(
-            root,
-            provider=self.name,
-            parser_version=PARSER_VERSION,
-        )
+            user_tcc = collect_tcc_permissions(user_root.joinpath(*USER_TCC_DB), owner=user_root.name, scope="user")
+            for collector, records in (
+                ("browsers", collect_macos_browsers(user_root)),
+                ("quarantine", collect_quarantine_events(user_root)),
+                ("tcc", user_tcc),
+                ("launch-agents", collect_launch_agents(user_root)),
+            ):
+                yield from guarded_records(self.name, user_root, records, collector=collector)
+        exports = collect_ai_service_export_artifacts(root, provider=self.name, parser_version=PARSER_VERSION)
+        for collector, records in (
+            ("tcc", collect_tcc_permissions(root.joinpath(*SYSTEM_TCC_DB), owner="system", scope="system")),
+            ("launch-agents", collect_system_launch_agents(root)),
+            ("native-inventory", collect_macos_native_inventory(root)),
+            ("ai-service-exports", exports),
+        ):
+            yield from guarded_records(self.name, root, records, collector=collector)
 
 
 def looks_like_macos_evidence(root: Path) -> bool:
@@ -601,9 +613,19 @@ def collect_launch_agent_dir(path: Path, *, owner: str) -> Iterable[ArtifactReco
                 "program": str(details.get("Program") or ""),
                 "program_arguments": list_strings(details.get("ProgramArguments")),
                 "run_at_load": bool(details.get("RunAtLoad", False)),
+                "start_conditions": launch_start_conditions(details),
+                "disabled": bool(details.get("Disabled", False)),
+                "run_as_user": str(details.get("UserName") or ""),
                 "modified_at": path_modified_at(plist_path),
             },
         )
+
+
+def launch_start_conditions(details: Mapping[str, object]) -> list[str]:
+    """The keys that make launchd start the job by itself (launchd.plist(5)); KeepAlive starts it at load too."""
+    keys = ("RunAtLoad", "KeepAlive", "StartInterval", "StartCalendarInterval", "WatchPaths", "QueueDirectories",
+            "StartOnMount", "Sockets", "MachServices", "LaunchEvents")  # fmt: skip
+    return [key for key in keys if details.get(key) not in (None, False, 0, "") and details.get(key) != []]
 
 
 def collect_macos_native_inventory(root: Path) -> Iterable[ArtifactRecord]:
@@ -638,7 +660,9 @@ def build_macos_native_record(root: Path, path: Path, *, artifact_type: str, par
     if isinstance(source, ArtifactRecord):
         return source
     blob, source_hashes = source.read(), source.hashes
-    strings = extract_macos_strings(blob)
+    decoded = decode_fsevents(blob, limit=NATIVE_SCAN_LIMIT) if artifact_type == "macos-fsevents-file" else None
+    # WHY: format rule: a .fseventsd log is gzip-compressed, so text found in its raw bytes is chance, not evidence.
+    strings = decoded[1] if decoded else extract_macos_strings(blob)
     path_candidates = regex_candidates(strings, MACOS_PATH_RE)
     url_candidates = regex_candidates(strings, URL_RE)
     risk_flags = macos_native_risk_flags(strings)
@@ -650,7 +674,7 @@ def build_macos_native_record(root: Path, path: Path, *, artifact_type: str, par
         details={
             "parser": parser_name,
             "parser_version": PARSER_VERSION,
-            "coverage_status": "native-bounded-string-pivot",
+            "coverage_status": "fsevents-records" if decoded else "native-bounded-string-pivot",
             "reportability": "triage",
             "source_path": str(path.resolve()),
             "source_relative_path": path.relative_to(root).as_posix(),
@@ -665,6 +689,7 @@ def build_macos_native_record(root: Path, path: Path, *, artifact_type: str, par
             "url_candidates": url_candidates[:50],
             "risk_flags": risk_flags,
             "risk_score": min(len(risk_flags) * 15, 100),
+            **(decoded[0] if decoded else {}),
             "validation_required": True,
             "validation_guidance": "Native macOS rows are bounded inventory/string pivots for search and review; validate final Unified Log, Spotlight, FSEvents, and APFS snapshot claims with dedicated macOS tooling.",
         },
