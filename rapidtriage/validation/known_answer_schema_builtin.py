@@ -91,7 +91,7 @@ def _matches_type(value: JsonValue | None, type_rule: str) -> bool:
     if type_rule == "string":
         return isinstance(value, str)
     if type_rule == "integer":
-        return isinstance(value, int) and not isinstance(value, bool)
+        return (isinstance(value, int) and not isinstance(value, bool)) or (isinstance(value, float) and value.is_integer())
     if type_rule == "number":
         return _is_number(value)
     if type_rule == "boolean":

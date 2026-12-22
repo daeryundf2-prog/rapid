@@ -14,6 +14,8 @@ from pathlib import Path
 
 from rapidtriage.validation.evidence_bundle import build_bundle_manifest
 from rapidtriage.validation.known_answer_files import run_file_checks
+from rapidtriage.validation.known_answer_schema import validate_schema_document
+from rapidtriage.validation.known_answer_schema_builtin import validate_with_builtin
 from rapidtriage.validation.normalizers import NormalizerResult, normalize_export
 from rapidtriage.validation.observed_results import load_observed_results
 from rapidtriage.validation.trusted_diff import compare
@@ -123,6 +125,22 @@ class TrustedDiffVerdictTests(_TempCase):
             with self.subTest(name):
                 result = self.diff(**change)
                 self.assertEqual((result.status, result.document["counts"]["match"]), ("PASS", ITEM_COUNT))
+
+    def test_a_size_written_as_an_integral_float_is_compared(self) -> None:
+        """JSON Schema: ``100.0`` is an integer, so the schemas accept it as a size."""
+
+        def partial(size: float) -> Change:
+            return _set(observed_status="partial", sha256=None, size_bytes=size)
+
+        for ours, theirs, status in ((100.0, 200.0, "FAIL"), (100, 200.0, "FAIL"), (100.0, 100, "PASS")):
+            with self.subTest(ours=ours, theirs=theirs):
+                self.assertEqual(self.diff(expected=self.PARTIAL_TRUTH, rapid=partial(ours), trusted=partial(theirs)).status, status)
+
+    def test_both_schema_engines_read_an_integral_float_as_an_integer(self) -> None:
+        for value, valid in ((100, True), (100.0, True), (100.5, False), (True, False), ("100", False)):
+            for engine in (validate_schema_document, validate_with_builtin):
+                with self.subTest(value=value, engine=engine.__name__):
+                    self.assertEqual(engine(value, {"type": "integer"}) == [], valid)
 
     def test_a_path_only_one_tool_lists_fails_and_names_the_tool(self) -> None:
         """RAPID_ONLY is a possible false positive, TRUSTED_ONLY a possible false negative; both block."""
