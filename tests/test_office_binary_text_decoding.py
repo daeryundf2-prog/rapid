@@ -141,6 +141,27 @@ class HwpxTests(unittest.TestCase):
         body = f"<hp:p><hp:run><hp:t>앞</hp:t>{table}<hp:t>뒤</hp:t></hp:run></hp:p><hp:p><hp:run>{table}</hp:run></hp:p>"
         self.assertEqual(hwpx({"Contents/section0.xml": SECTION % body}).text.split("\n"), ["앞뒤", "010-1234", "5678", "안쪽", "010-1234", "5678", "안쪽"])
 
+    def test_tracked_deletions_follow_the_body_and_are_counted(self) -> None:
+        """OWPML ``t`` element, TrackChangeTag (Id, TcId): deleteBegin to the deleteEnd with the same Id, also in a later
+        run and around a table; insertBegin marks live text. A begin without its end deletes nothing."""
+        cell = "<hp:tbl><hp:tr><hp:tc><hp:subList><hp:p><hp:run><hp:t>표</hp:t></hp:run></hp:p></hp:subList></hp:tc></hp:tr></hp:tbl>"
+        mark = '<hp:%s Id="%d" TcId="1"/>'
+        begin, end = "deleteBegin", "deleteEnd"
+        for name, body, text, count in (
+            ("inside a word", f"<hp:t>계약{mark % (begin, 1)}금액<hp:tab/>백{mark % (end, 1)}서</hp:t>", "계약서\n금액\t백", 1),
+            ("two", f"<hp:t>{mark % (begin, 1)}가{mark % (end, 1)}나{mark % (begin, 2)}다{mark % (end, 2)}라</hp:t>", "나라\n가\n다", 2),
+            ("over runs and a table", f"<hp:t>앞{mark % (begin, 1)}가</hp:t>{cell}<hp:t>나{mark % (end, 1)}뒤</hp:t>", "앞뒤\n가나\n표", 2),
+            ("no end", f"<hp:t>앞{mark % (begin, 1)}가{mark % (end, 2)}</hp:t>{cell}", "앞가\n표", 0),
+            ("end first", f"<hp:t>앞{mark % (end, 1)}가{mark % (begin, 1)}나</hp:t>", "앞가나", 0),
+            ("begin without an end before a pair", f"<hp:t>a{mark % (begin, 1)}b{mark % (begin, 2)}c{mark % (end, 2)}d</hp:t>", "abd\nc", 1),
+            ("inserted", f"<hp:t>앞{mark % ('insertBegin', 1)}가{mark % ('insertEnd', 1)}</hp:t>", "앞가", 0),
+        ):
+            with self.subTest(name=name):
+                found = hwpx({"Contents/section0.xml": SECTION % f"<hp:p><hp:run>{body}</hp:run></hp:p>"})
+                self.assertEqual((found.status, found.text), ("ok", text))
+                self.assertEqual(found.reason.startswith(f"변경 추적으로 삭제된 텍스트 {count}곳"), bool(count))
+                self.assertEqual(bool(found.reason), bool(count))
+
     def test_damaged_deflate_member_keeps_the_other_sections(self) -> None:
         """RFC 1951 3.2.3: a deflate block of type 11 is an error. The row says how many sections were not read."""
         body = SECTION % "<hp:p><hp:run><hp:t>%s</hp:t></hp:run></hp:p>"

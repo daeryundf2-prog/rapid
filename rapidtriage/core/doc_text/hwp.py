@@ -137,23 +137,43 @@ def extract_hwp_text(path: Path) -> DocumentText:
 _HWPX_TEXT_ELEMENTS = {"tab": "\t", "lineBreak": "\n", "hyphen": "-", "nbSpace": " ", "fwSpace": " "}
 
 
-def _hwpx_paragraph_text(paragraph: ET.Element) -> str:
-    """Text of the paragraph's own runs; paragraphs inside its tables, boxes and notes are paragraphs of their own."""
-    parts: list[str] = []
+def _hwpx_paragraph_text(paragraph: ET.Element, deleted: set[ET.Element]) -> tuple[str, list[str]]:
+    """``(text, tracked deletions)`` of the paragraph's own runs; paragraphs inside its tables, boxes and notes are
+    paragraphs of their own, and join ``deleted`` when a deletion covers them.
+
+    A deletion runs from ``deleteBegin`` to the ``deleteEnd`` with the same ``Id``, possibly in a later run. One
+    without its end in the paragraph deletes nothing."""
+    parts: list[str | ET.Element] = []
     pending = list(reversed(paragraph))
     while pending:
         element = pending.pop()
         name = element.tag.rsplit("}", 1)[-1]
         if name == "p":
+            parts.append(element)
             continue
         if name != "t":
             pending.extend(reversed(element))
             continue
         parts.append(element.text or "")
         for child in element:
-            parts.append(_HWPX_TEXT_ELEMENTS.get(child.tag.rsplit("}", 1)[-1], ""))
-            parts.append(child.tail or "")
-    return "".join(parts)
+            parts.extend((child, child.tail or ""))
+    ends = {
+        part.get("Id"): index for index, part in enumerate(parts) if isinstance(part, ET.Element) and part.tag.endswith("deleteEnd")
+    }
+    live: list[str] = []
+    deletions: list[list[str]] = [[]] if paragraph in deleted else []
+    end = len(parts) if paragraph in deleted else -1
+    for index, part in enumerate(parts):
+        if isinstance(part, ET.Element):
+            name = part.tag.rsplit("}", 1)[-1]
+            if name == "p" and index < end:
+                deleted.add(part)
+            elif name == "deleteBegin" and index > end and ends.get(part.get("Id"), -1) > index:
+                end = ends[part.get("Id")]
+                deletions.append([])
+            part = _HWPX_TEXT_ELEMENTS.get(name, "")
+        (deletions[-1] if index < end else live).append(part)
+    return "".join(live).strip(), [text for pieces in deletions if (text := "".join(pieces).strip())]
 
 
 def extract_hwpx_text(path: Path, *, max_member_bytes: int = 64 * 1024 * 1024) -> DocumentText:
@@ -180,6 +200,7 @@ def extract_hwpx_text(path: Path, *, max_member_bytes: int = 64 * 1024 * 1024) -
             key=lambda name: int(re.sub(r"\D", "", name) or 0),
         )
         texts: list[str] = []
+        deletions: list[str] = []
         damaged: list[Exception] = []
         for name in sections:
             info = archive.getinfo(name)
@@ -199,18 +220,23 @@ def extract_hwpx_text(path: Path, *, max_member_bytes: int = 64 * 1024 * 1024) -
             except (ET.ParseError, ValueError) as exc:
                 warnings.append(f"{name}: {type(exc).__name__}")
                 continue
+            deleted_paragraphs: set[ET.Element] = set()
             for paragraph in root.iter():
                 if not paragraph.tag.endswith("}p"):
                     continue
-                line = _hwpx_paragraph_text(paragraph).strip()
+                line, removed = _hwpx_paragraph_text(paragraph, deleted_paragraphs)
+                deletions.extend(removed)
                 if line:
                     texts.append(line)
         if not sections and "Preview/PrvText.txt" in names:
             texts.append(archive.read("Preview/PrvText.txt").decode("utf-8", errors="ignore"))
             warnings.append("본문 대신 Preview/PrvText.txt 사용")
-    if damaged and not texts:
+    if damaged and not texts and not deletions:
         raise damaged[0]
-    result = finalize("\n".join(texts), method="hwpx-section-xml", warnings=warnings)
-    if damaged and result.status == "ok":
-        return replace(result, reason=f"손상되어 읽지 못한 구역 {len(damaged)}개(전체 {len(sections)}개): 그 본문은 검색되지 않음")
-    return result
+    result = finalize("\n".join([*texts, *deletions]), method="hwpx-section-xml", warnings=warnings)
+    notes: list[str] = []
+    if damaged:
+        notes.append(f"손상되어 읽지 못한 구역 {len(damaged)}개(전체 {len(sections)}개): 그 본문은 검색되지 않음")
+    if deletions:
+        notes.append(f"변경 추적으로 삭제된 텍스트 {len(deletions):,}곳: 본문 뒤에 따로 실음(현재 본문 아님)")
+    return replace(result, reason=" · ".join(notes)) if notes and result.status == "ok" else result
