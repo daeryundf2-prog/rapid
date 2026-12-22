@@ -21,7 +21,7 @@ from tests.evtx_engine_corpus import CHUNK_SIZE, file_bytes
 from tests.test_legacy_evt import bounds, sample_record
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-# WHY: five 4 KiB pages; the sixth page of the 64 KiB Windows allocation unit is never mapped.
+# WHY: evidence whose byte length fills the last mapped page leaves no readable byte after it, where an over-read faults.
 FILE_SIZE = 5 * 4096
 
 CHILD = """
