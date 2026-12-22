@@ -169,6 +169,106 @@ def artifact_streaming_payload(path: Path, kind: str) -> dict[str, object]:
     }
 
 
+def disk_image_result(
+    disk_image_meta: dict[str, object],
+    *,
+    source_image: Path | None,
+    extract_dir: Path,
+) -> DiskImageExtractionResult:
+    """Rebuild the extraction result from the saved disk-image metadata."""
+    return DiskImageExtractionResult(
+        source_path=Path(str(disk_image_meta.get("source_path") or source_image or "")),
+        stage_dir=Path(disk_image_meta["stage_dir"]),
+        extract_dir=extract_dir,
+        image_paths=tuple(Path(p) for p in disk_image_meta.get("image_paths", [])),
+        partition_start_sector=disk_image_meta.get("partition_start_sector"),
+        recovery_mode=str(disk_image_meta.get("recovery_mode") or ""),
+        source_integrity=tuple(disk_image_meta.get("source_integrity", [])),
+        tool_preflight=tuple(disk_image_meta.get("tool_preflight", [])),
+        partition_table=tuple(disk_image_meta.get("partition_table", [])),
+        split_part_warnings=tuple(disk_image_meta.get("split_part_warnings", [])),
+        split_set_profile=dict(disk_image_meta.get("split_set_profile", {})),
+        recovered_root_manifest=dict(disk_image_meta.get("recovered_root_manifest", {})),
+        command_history=tuple(disk_image_meta.get("command_history", [])),
+        warnings=tuple(disk_image_meta.get("warnings", [])),
+        commercial_grade_ready=bool(disk_image_meta.get("commercial_grade_ready", False)),
+    )
+
+
+def reuse_or_run_extract(
+    name: str,
+    source_path: Path,
+    extract_dir: Path,
+    manifest_path: Path,
+    checkpoint_records: list[dict[str, object]],
+    reused_outputs: set[str],
+    **extract_options: object,
+) -> dict[str, object]:
+    """Load a finished extract manifest, or run the extract and record its checkpoint."""
+    stage = f"{name}-extract"
+    if manifest_path.is_file() and manifest_path.stat().st_size > 0:
+        payload = json.loads(manifest_path.read_text(encoding="utf-8"))
+        record_run_checkpoint(checkpoint_records, stage, manifest_path, reused=True)
+        reused_outputs.add(stage)
+        log(f"{name} extract reused: {payload['summary']}")
+    else:
+        payload = run_extract(source_path, extract_dir, **extract_options)
+        write_result(payload, manifest_path)
+        record_run_checkpoint(checkpoint_records, stage, manifest_path, reused=False)
+        log(f"{name} extract done: {payload['summary']}")
+    return payload
+
+
+def reuse_or_build_timeline(
+    timeline_path: Path,
+    timeline_report_path: Path,
+    checkpoint_records: list[dict[str, object]],
+    reused_outputs: set[str],
+    *,
+    input_root: InputRoot,
+    files_path: Path,
+    files_payload: dict[str, object],
+    docs_path: Path,
+    docs_payload: dict[str, object],
+    artifact_paths: dict[str, Path],
+) -> dict[str, object]:
+    """Load a finished timeline, or build it with the artifact arrays streamed from disk."""
+    if timeline_path.is_file() and timeline_path.stat().st_size > 0:
+        timeline_payload = json.loads(timeline_path.read_text(encoding="utf-8"))
+        record_run_checkpoint(checkpoint_records, "timeline", timeline_path, reused=True)
+        reused_outputs.add("timeline")
+        log(f"timeline reused: {timeline_payload['summary']}")
+        if not timeline_report_path.is_file():
+            timeline_report_path.write_text(
+                build_timeline_report(timeline_payload),
+                encoding="utf-8",
+            )
+    else:
+        log("building timeline (artifact arrays streamed from disk)")
+        input_payloads: dict[str, dict[str, object]] = {
+            str(files_path.expanduser().resolve()): files_payload,
+            str(docs_path.expanduser().resolve()): docs_payload,
+        }
+        for kind, path in artifact_paths.items():
+            input_payloads[str(path.expanduser().resolve())] = artifact_streaming_payload(path, kind)
+        timeline_payload = run_timeline(
+            root=input_root.root_path,
+            input_kind=input_root.kind,
+            files_inputs=[files_path],
+            docs_inputs=[docs_path],
+            artifacts_inputs=list(artifact_paths.values()),
+            input_payloads=input_payloads,
+        )
+        write_result(timeline_payload, timeline_path)
+        timeline_report_path.write_text(
+            build_timeline_report(timeline_payload),
+            encoding="utf-8",
+        )
+        record_run_checkpoint(checkpoint_records, "timeline", timeline_path, reused=False)
+        log(f"timeline done: {timeline_payload['summary']}")
+    return timeline_payload
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output-dir", required=True, type=Path)
@@ -214,23 +314,7 @@ def main() -> int:
         root_path=extract_dir,
         kind="disk-image-derived",
     )
-    image_result = DiskImageExtractionResult(
-        source_path=Path(str(disk_image_meta.get("source_path") or args.source_image or "")),
-        stage_dir=Path(disk_image_meta["stage_dir"]),
-        extract_dir=extract_dir,
-        image_paths=tuple(Path(p) for p in disk_image_meta.get("image_paths", [])),
-        partition_start_sector=disk_image_meta.get("partition_start_sector"),
-        recovery_mode=str(disk_image_meta.get("recovery_mode") or ""),
-        source_integrity=tuple(disk_image_meta.get("source_integrity", [])),
-        tool_preflight=tuple(disk_image_meta.get("tool_preflight", [])),
-        partition_table=tuple(disk_image_meta.get("partition_table", [])),
-        split_part_warnings=tuple(disk_image_meta.get("split_part_warnings", [])),
-        split_set_profile=dict(disk_image_meta.get("split_set_profile", {})),
-        recovered_root_manifest=dict(disk_image_meta.get("recovered_root_manifest", {})),
-        command_history=tuple(disk_image_meta.get("command_history", [])),
-        warnings=tuple(disk_image_meta.get("warnings", [])),
-        commercial_grade_ready=bool(disk_image_meta.get("commercial_grade_ready", False)),
-    )
+    image_result = disk_image_result(disk_image_meta, source_image=args.source_image, extract_dir=extract_dir)
     fingerprint_payload = json.loads(fingerprint_path.read_text(encoding="utf-8"))
     artifact_paths = {p.stem.replace("rapidtriage-artifacts-", ""): p for p in sorted(artifacts_dir.glob("rapidtriage-artifacts-*.json"))}
 
@@ -257,71 +341,39 @@ def main() -> int:
     log("loading files payload")
     files_payload = json.loads(files_path.read_text(encoding="utf-8"))
 
-    if docs_extract_manifest.is_file() and docs_extract_manifest.stat().st_size > 0:
-        docs_extract_payload = json.loads(docs_extract_manifest.read_text(encoding="utf-8"))
-        record_run_checkpoint(checkpoint_records, "docs-extract", docs_extract_manifest, reused=True)
-        reused_outputs.add("docs-extract")
-        log(f"docs extract reused: {docs_extract_payload['summary']}")
-    else:
-        docs_extract_payload = run_extract(
-            docs_path,
-            docs_extract_dir,
-            kinds=profile.docs_extract_kinds,
-            payload=docs_payload,
-        )
-        write_result(docs_extract_payload, docs_extract_manifest)
-        record_run_checkpoint(checkpoint_records, "docs-extract", docs_extract_manifest, reused=False)
-        log(f"docs extract done: {docs_extract_payload['summary']}")
+    docs_extract_payload = reuse_or_run_extract(
+        "docs",
+        docs_path,
+        docs_extract_dir,
+        docs_extract_manifest,
+        checkpoint_records,
+        reused_outputs,
+        kinds=profile.docs_extract_kinds,
+        payload=docs_payload,
+    )
+    files_extract_payload = reuse_or_run_extract(
+        "files",
+        files_path,
+        files_extract_dir,
+        files_extract_manifest,
+        checkpoint_records,
+        reused_outputs,
+        categories=profile.file_extract_categories,
+        payload=files_payload,
+    )
 
-    if files_extract_manifest.is_file() and files_extract_manifest.stat().st_size > 0:
-        files_extract_payload = json.loads(files_extract_manifest.read_text(encoding="utf-8"))
-        record_run_checkpoint(checkpoint_records, "files-extract", files_extract_manifest, reused=True)
-        reused_outputs.add("files-extract")
-        log(f"files extract reused: {files_extract_payload['summary']}")
-    else:
-        files_extract_payload = run_extract(
-            files_path,
-            files_extract_dir,
-            categories=profile.file_extract_categories,
-            payload=files_payload,
-        )
-        write_result(files_extract_payload, files_extract_manifest)
-        record_run_checkpoint(checkpoint_records, "files-extract", files_extract_manifest, reused=False)
-        log(f"files extract done: {files_extract_payload['summary']}")
-
-    if timeline_path.is_file() and timeline_path.stat().st_size > 0:
-        timeline_payload = json.loads(timeline_path.read_text(encoding="utf-8"))
-        record_run_checkpoint(checkpoint_records, "timeline", timeline_path, reused=True)
-        reused_outputs.add("timeline")
-        log(f"timeline reused: {timeline_payload['summary']}")
-        if not timeline_report_path.is_file():
-            timeline_report_path.write_text(
-                build_timeline_report(timeline_payload),
-                encoding="utf-8",
-            )
-    else:
-        log("building timeline (artifact arrays streamed from disk)")
-        input_payloads: dict[str, dict[str, object]] = {
-            str(files_path.expanduser().resolve()): files_payload,
-            str(docs_path.expanduser().resolve()): docs_payload,
-        }
-        for kind, path in artifact_paths.items():
-            input_payloads[str(path.expanduser().resolve())] = artifact_streaming_payload(path, kind)
-        timeline_payload = run_timeline(
-            root=input_root.root_path,
-            input_kind=input_root.kind,
-            files_inputs=[files_path],
-            docs_inputs=[docs_path],
-            artifacts_inputs=list(artifact_paths.values()),
-            input_payloads=input_payloads,
-        )
-        write_result(timeline_payload, timeline_path)
-        timeline_report_path.write_text(
-            build_timeline_report(timeline_payload),
-            encoding="utf-8",
-        )
-        record_run_checkpoint(checkpoint_records, "timeline", timeline_path, reused=False)
-        log(f"timeline done: {timeline_payload['summary']}")
+    timeline_payload = reuse_or_build_timeline(
+        timeline_path,
+        timeline_report_path,
+        checkpoint_records,
+        reused_outputs,
+        input_root=input_root,
+        files_path=files_path,
+        files_payload=files_payload,
+        docs_path=docs_path,
+        docs_payload=docs_payload,
+        artifact_paths=artifact_paths,
+    )
 
     artifact_outputs = {f"artifacts_{kind}": path for kind, path in artifact_paths.items()}
     provisional_outputs = {
@@ -335,19 +387,16 @@ def main() -> int:
         "timeline_report": timeline_report_path,
         **artifact_outputs,
     }
+    # WHY: artifact outputs in neither mapping are loaded whole from disk by build_indicator_summary.
     output_payloads: dict[str, dict[str, object]] = {
         "files": files_payload,
         "timeline": timeline_payload,
     }
-    streamed = set()
-    for name, path in (
-        [("docs", docs_path), *artifact_outputs.items()]
-    ):
-        if path.is_file() and path.stat().st_size > args.stream_threshold_bytes:
-            streamed.add(name)
-        else:
-            output_payloads[name] = None  # load from disk via read_json_path
-    output_payloads = {k: v for k, v in output_payloads.items() if v is not None}
+    streamed = {
+        name
+        for name, path in [("docs", docs_path), *artifact_outputs.items()]
+        if path.is_file() and path.stat().st_size > args.stream_threshold_bytes
+    }
     log(f"indicators: streaming outputs {sorted(streamed)}")
     indicators_payload = build_indicator_summary(
         {"outputs": {key: str(path) for key, path in provisional_outputs.items()}},

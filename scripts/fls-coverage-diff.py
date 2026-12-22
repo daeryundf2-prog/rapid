@@ -32,7 +32,6 @@ if hasattr(_sys.stderr, "reconfigure"):
     _sys.stderr.reconfigure(encoding="utf-8")
 
 import argparse
-import hashlib
 import json
 import sys
 from collections.abc import Iterable, Mapping
@@ -42,6 +41,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
+from rapidtriage.core.audit import compute_sha256
 from rapidtriage.core.extraction_failures import (
     ADS_MAP_NAME,
     LONG_PATH_MAP_NAME,
@@ -307,8 +307,8 @@ def main(argv: list[str] | None = None) -> int:
             "and $OrphanFiles are excluded from the denominators."
         ),
         "inputs": {
-            "fls": {"path": str(args.fls), "sha256": _sha256(args.fls)},
-            "files_json": {"path": str(args.files_json), "sha256": _sha256(args.files_json)} if args.files_json else None,
+            "fls": {"path": str(args.fls), "sha256": compute_sha256(args.fls)},
+            "files_json": {"path": str(args.files_json), "sha256": compute_sha256(args.files_json)} if args.files_json else None,
             "extract_root": str(args.extract_root) if args.extract_root else None,
             "stage_dir": str(args.stage_dir) if args.stage_dir else None,
             "strip_prefix": prefix,
@@ -332,14 +332,6 @@ def main(argv: list[str] | None = None) -> int:
             )
         )
     return 0
-
-
-def _sha256(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as handle:
-        for chunk in iter(lambda: handle.read(8 * 1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
 
 
 if __name__ == "__main__":

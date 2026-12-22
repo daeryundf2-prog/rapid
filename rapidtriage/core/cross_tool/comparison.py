@@ -29,7 +29,7 @@ from .windows_activity import (
     compare_user_activity_fields,
 )
 
-# WHY: result key, comparison, and whether a field only one tool reports fails the comparison; the order is the report's key order.
+# WHY: tuple order is the key order of the written evidence report; True means a field only one tool reports also fails.
 FIELD_COMPARISONS = (
     ("record_field_comparison", compare_record_fields, True),
     ("registry_field_comparison", compare_registry_fields, False),

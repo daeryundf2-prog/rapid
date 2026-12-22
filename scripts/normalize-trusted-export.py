@@ -27,13 +27,13 @@ import sys
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import cast
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from rapidtriage.validation.normalizers import format_text, normalize_export
+from scripts.cli_namespace import namespace_bool, namespace_str, optional_path
 
 
 @dataclass(frozen=True, slots=True)
@@ -64,34 +64,11 @@ def _parse_args(argv: Sequence[str] | None) -> CliArgs:
     _ = parser.add_argument("--json", action="store_true", help="Emit JSON to stdout.")
     namespace = parser.parse_args(argv)
     return CliArgs(
-        tool=_namespace_str(namespace, "tool"),
-        input_path=Path(_namespace_str(namespace, "input")),
-        out=_optional_path(namespace, "out"),
-        emit_json=_namespace_bool(namespace, "json"),
+        tool=namespace_str(namespace, "tool"),
+        input_path=Path(namespace_str(namespace, "input")),
+        out=optional_path(namespace, "out"),
+        emit_json=namespace_bool(namespace, "json"),
     )
-
-
-def _namespace_str(namespace: argparse.Namespace, field: str) -> str:
-    value = cast(object, getattr(namespace, field))
-    if not isinstance(value, str):
-        raise TypeError(f"{field} must be a string")
-    return value
-
-
-def _namespace_bool(namespace: argparse.Namespace, field: str) -> bool:
-    value = cast(object, getattr(namespace, field))
-    if not isinstance(value, bool):
-        raise TypeError(f"{field} must be a boolean")
-    return value
-
-
-def _optional_path(namespace: argparse.Namespace, field: str) -> Path | None:
-    value = cast(object, getattr(namespace, field))
-    if value is None:
-        return None
-    if not isinstance(value, str):
-        raise TypeError(f"{field} must be a string")
-    return Path(value)
 
 
 if __name__ == "__main__":
