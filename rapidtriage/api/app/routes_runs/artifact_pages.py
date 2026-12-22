@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import functools
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from functools import cached_property
@@ -199,8 +198,9 @@ def artifact_sort_request(sort: str | None, order: str | None, wanted_kinds: set
 
 def _matching_records(
     store: RunJobStore, run_id: str, output_name: str, payload: dict[str, object], filters: ArtifactFilters
-) -> set[int]:
-    """Record indices passing the field filters and ``row_filter``, cached per output revision."""
+) -> tuple[set[int], bool]:
+    """Record indices passing the field filters and ``row_filter``, cached per output revision, and
+    whether the scan stopped at its row cap before the end of the kind."""
     payload_path = get_output_path(store, run_id, output_name)
     conditions, text_tokens = filters.conditions, filters.text_tokens
     cache_key = (
@@ -216,18 +216,20 @@ def _matching_records(
         if conditions is not None or text_tokens is not None
         else None
     )
-    return set(
-        MATCH_CACHE.get_or_compute(
-            cache_key,
-            functools.partial(
-                field_matching_records,
-                payload,
-                payload_path=payload_path,
-                fields=filters.fields,
-                row_filter=filters.row_filter,
-            ),
+
+    def scan() -> list[int]:
+        truncation: dict[str, bool] = {}
+        found = field_matching_records(
+            payload,
+            payload_path=payload_path,
+            fields=filters.fields,
+            row_filter=filters.row_filter,
+            truncation=truncation,
         )
-    )
+        return [int(bool(truncation)), *found]
+
+    truncated, *found = MATCH_CACHE.get_or_compute(cache_key, scan)
+    return set(found), bool(truncated)
 
 
 def _sorted_kind_page(
@@ -251,9 +253,10 @@ def _sorted_kind_page(
     allowed_records: set[int] | None = (
         set(join.require_index().matching(kind, flag_query.rule_ids, flag_query.grade)) if flag_query.filtered else None
     )
+    truncated = False
     if filters.fields or filters.row_filter is not None:
         # The sort index has no field filter / row conditions: narrow it to the matching records.
-        matching = _matching_records(store, run_id, output_name, payload, filters)
+        matching, truncated = _matching_records(store, run_id, output_name, payload, filters)
         allowed_records = matching if allowed_records is None else allowed_records & matching
     page = paginate_sorted_artifact_output(
         payload,
@@ -271,6 +274,10 @@ def _sorted_kind_page(
         channels=filters.channels,
         allowed_records=allowed_records,
     )
+    pagination = page.get("pagination")
+    if truncated and isinstance(pagination, dict) and pagination.get("filtered"):
+        # WHY: evidence rows behind the scan cap were not tested, so the count of matches so far is not a total.
+        pagination.update(total=None, truncated=True)
     if flag_query.filtered:
         mark_flag_page(page, flag_query)
     return _echo_conditions(page, filters.conditions)

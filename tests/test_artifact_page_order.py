@@ -6,9 +6,11 @@ expected filter results are a plain Python selection over the same literal rows.
 
 from __future__ import annotations
 
+import functools
 import json
 import os
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -29,6 +31,9 @@ try:
         read_rows_at,
         sort_max_records,
     )
+    from rapidtriage.api.app.routes_runs import artifact_pages
+    from rapidtriage.api.app.row_conditions import MATCH_CACHE
+    from tests.test_console_api_review import KIND, ReviewRun
 
     HAS_FASTAPI = True
 except ModuleNotFoundError:  # pragma: no cover - optional dependency
@@ -137,6 +142,34 @@ class FilterPageTests(_RecordsCase):
         for values in ({"hostname": ["x"]}, {"browser": [" "]}, {"browser": ["a\x00b"]}, {"browser": ["x"] * 33}):
             with self.subTest(values), self.assertRaises(ValueError):
                 parse_field_filters(values)
+
+    def test_a_sorted_filter_that_stops_at_its_cap_gives_no_exact_total(self) -> None:
+        rows = [{"path": str(n), "details": {"browser": "c", "timestamp": f"2024-01-0{n + 1}T00:00:00Z"}} for n in range(6)]
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        run = ReviewRun(Path(temp.name), timeline=b'{"events":[]}', files=b"{}", jsonl=b"".join(json.dumps(row).encode() + b"\n" for row in rows))
+        self.addCleanup(run.client.close)
+
+        def page(query: str) -> dict:
+            for _ in range(200):
+                found = run.get("artifacts", f"kind={KIND}&sort=timestamp&{query}")[1]["artifacts"][KIND]
+                if found["sort"]["status"] != "building":
+                    return found
+                time.sleep(0.05)
+            raise AssertionError("sort index never ready")
+
+        for query in ("browser=c", "from=2024-01-01T00:00:00Z"):  # the second kind of filter is cached between pages
+            for cap, matched in ((6, 6), (3, None)):
+                MATCH_CACHE.clear()
+                scan = functools.partial(field_matching_records, scan_cap=cap)
+                with mock.patch.object(artifact_pages, "field_matching_records", scan):
+                    for offset in (0, 2):
+                        with self.subTest(query, cap=cap, offset=offset):
+                            found = page(f"{query}&limit=2&offset={offset}")
+                            self.assertEqual([row["path"] for row in found["artifacts"]], [str(n) for n in range(offset, min(offset + 2, cap))])
+                            pagination = found["pagination"]
+                            self.assertEqual((found["matched"], pagination["total"]), (matched, matched))
+                            self.assertEqual(pagination.get("truncated", False), matched is None)
 
     def test_cached_and_streamed_pages_hold_the_same_rows(self) -> None:
         payload, path = self.records("kind", [*ROWS[:4], b"{cut", *ROWS[4:]])
