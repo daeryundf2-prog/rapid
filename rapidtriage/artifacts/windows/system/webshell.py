@@ -14,7 +14,12 @@ from pathlib import Path
 from ....core.audit import compute_sha256
 from ....core.models import ArtifactRecord
 from ....core.safe_xml import UnsafeXmlError, safe_xml_parse
-from ..._shared import mapping_field, read_prefix, stable_json_sha256_lossy
+from ..._shared import (
+    hashed_source_or_refusal,
+    mapping_field,
+    stable_json_sha256_lossy,
+    unreadable_source_record,
+)
 from ..._walk import iter_evidence_paths, sorted_evidence_files
 from ..common import isoformat_from_timestamp
 from .constants import PARSER_VERSION, PROVIDER_NAME
@@ -66,19 +71,31 @@ def collect_webshell_and_server_log_artifacts(root: Path) -> Iterable[ArtifactRe
             files_by_name.setdefault(path.name.lower(), []).append(path)
     index = WebRequestIndex(path.name.lower() for path in sources)
     for path in logs:
-        log_sha256 = compute_sha256(path)
-        yield build_web_server_log_record(path, log_sha256, files_by_name, partial(index.add, path, log_sha256))
-        index.log_count += 1
+        try:
+            log_sha256 = compute_sha256(path)
+            yield build_web_server_log_record(path, log_sha256, files_by_name, partial(index.add, path, log_sha256))
+        except OSError as exc:
+            yield unreadable_source_record(PROVIDER_NAME, path, exc)
+        else:
+            index.log_count += 1
     iis_profiles = iis_application_host_profiles(root) if sources else []
     for path in sources:
-        yield build_webshell_candidate(path, iis_profiles, index)
+        source = hashed_source_or_refusal(PROVIDER_NAME, path, algorithms=("sha256",), retain=WEB_SOURCE_READ_LIMIT)
+        if isinstance(source, ArtifactRecord):
+            yield source
+            continue
+        with source:
+            yield build_webshell_candidate(path, source.read(), source.hashes["sha256"], iis_profiles, index)
 
 
 def build_webshell_candidate(
-    path: Path, iis_profiles: Sequence[Mapping[str, object]], index: WebRequestIndex
+    path: Path,
+    content: bytes,
+    source_hash: str,
+    iis_profiles: Sequence[Mapping[str, object]],
+    index: WebRequestIndex,
 ) -> ArtifactRecord:
-    source_hash = compute_sha256(path)
-    text = decode_text_auto(read_prefix(path, WEB_SOURCE_READ_LIMIT))
+    text = decode_text_auto(content)
     lowered = text.lower()
     semantic_profile = webshell_semantic_profile(path, text)
     primitives = list(semantic_profile.get("execution_primitives", []))

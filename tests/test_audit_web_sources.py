@@ -6,9 +6,11 @@ of the test machine would block it.
 
 from __future__ import annotations
 
+import errno
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from rapidtriage.artifacts.windows.system import (
     collect_webshell_and_server_log_artifacts,
@@ -159,6 +161,24 @@ class ServerLogTests(WebSourceTestCase):
         self.assertEqual((found["matched_request_count"], found["source_ip_count"], found["scanned_log_count"]), (60, 60, 1))
         self.assertEqual((found["first_seen"], found["last_seen"]), ("2026-05-01T09:00:00+00:00", "2026-05-01T09:00:59+00:00"))
         self.assertEqual((len(found["matches"]), found["matches"][0]["source_ip"]), (25, "10.0.0.0"))
+
+    def test_a_file_that_cannot_be_read_is_reported_and_hides_no_other(self) -> None:
+        """A virus scanner that guards the examiner's machine refuses to open a web shell (EINVAL, WinError 225)."""
+        self.put("a.aspx", "<html/>")
+        self.put("b.aspx", "<html/>")
+        self.put(self.LOG, W3C_FIELDS)
+        blocked = {"a.aspx", "u_ex260501.log"}
+        original = Path.open
+
+        def refuse(path: Path, *args: object, **kwargs: object) -> object:
+            if path.name in blocked:
+                raise OSError(errno.EINVAL, "Invalid argument")
+            return original(path, *args, **kwargs)
+
+        with mock.patch.object(Path, "open", refuse):
+            records = list(collect_webshell_and_server_log_artifacts(self.root))
+        found = {Path(record.path).name: record.artifact_type for record in records}
+        self.assertEqual(found, {**dict.fromkeys(blocked, "collection-error"), "b.aspx": "webshell-source-candidate"})
 
     def test_user_agent_of_an_iis_row_is_examined(self) -> None:
         self.put(self.LOG, W3C_FIELDS + "2026-05-01 09:00:00 10.0.0.9 GET / - 200 WindowsPowerShell/5.1\r\n")
