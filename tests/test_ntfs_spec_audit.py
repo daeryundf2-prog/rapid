@@ -99,5 +99,16 @@ class AttributeListTests(unittest.TestCase):
         self.assertEqual((resolution["resolution_status"], resolution["unresolved_entries"]), ("all-resolved-bounded-scan", []))
 
 
+    def test_entry_whose_attribute_is_missing_is_not_resolved(self) -> None:
+        """The attribute identifier tells the listed $DATA extent from another $DATA of the extension record."""
+        extension = synth.MftSpec(6, nonresident_runlist=synth.RUNLIST_MIXED)  # its $DATA has identifier 4
+        for attribute_type, identifier, status in ((0x80, 4, "all-resolved-bounded-scan"), (0x80, 9, "partial-bounded-resolution"), (0x30, 4, "partial-bounded-resolution")):
+            with self.subTest(attribute_type=attribute_type, identifier=identifier):
+                listed = [(0x10, synth.reference(5, 1), 0), (attribute_type, synth.reference(6, 1), identifier)]
+                resolution = self.resolution(synth.MftSpec(5, attribute_list_entries=listed), extension)
+                self.assertEqual(resolution["resolution_status"], status)
+                self.assertEqual([entry["resolution_status"] for entry in resolution["unresolved_entries"]], ["extension-record-attribute-not-found"] * (status != "all-resolved-bounded-scan"))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -255,8 +255,16 @@ def _resolve_attribute_list_entry(
     matching_attributes = [
         item
         for item in mapping_items(extension_record, "attributes")
-        if int(item.get("attribute_type") or -1) == int(entry.get("attribute_type") or -2)
+        if item.get("attribute_type") == entry.get("attribute_type") and item.get("attribute_id") == entry.get("attribute_id")
     ]
+    if not matching_attributes:
+        return {
+            **resolution_entry,
+            "extension_record_offset": extension_record.get("record_offset", ""),
+            "actual_sequence_number": actual_sequence,
+            "resolution_status": "extension-record-attribute-not-found",
+            "blocker": "mft-attribute-list-extension-record-attribute-not-found",
+        }
     return {
         **resolution_entry,
         "extension_record_offset": extension_record.get("record_offset", ""),
