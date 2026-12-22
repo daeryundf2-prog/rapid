@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
+from contextlib import AbstractContextManager
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -139,6 +140,10 @@ class StageState:
             reason = str((self.progress.task_record(task_id) or {}).get("reason") or REASON_RUNNING_CANCEL)
             mark_stage_cancelled(payload, reason, kept_rows=kept_rows(payload))
         return payload
+
+    def reporting(self, task_id: str) -> AbstractContextManager[object]:
+        """Show the row counts of ``task_id``'s loops while the block runs; the stage always runs to its end."""
+        return stage_control(lambda: False, self.progress.message_reporter(task_id))
 
     def finish_cancellable(self, stage: str, payload: Mapping[str, object], kept_rows: int) -> None:
         """:meth:`finish` with the partial state and kept row count when a cancel cut ``payload`` short."""

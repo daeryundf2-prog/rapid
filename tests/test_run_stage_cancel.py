@@ -141,8 +141,8 @@ class StageCancelRunTests(unittest.TestCase):
         self.assertEqual(files["summary"]["duplicate_hash_profile"]["hash_error_count"], 0)
 
     def test_timeline_cancel_keeps_collected_events(self) -> None:
-        tick = self.cancel_after(3, builder.stage_tick, self.cancel_task("timeline"))
-        with mock.patch.object(builder, "STAGE_CHECK_EVENTS", 1), mock.patch.object(builder, "stage_tick", tick):
+        tick = self.cancel_after(3, builder.stage_cancelled, self.cancel_task("timeline"))
+        with mock.patch.object(builder, "STAGE_CHECK_EVENTS", 1), mock.patch.object(builder, "stage_cancelled", tick):
             summary = self.run_mode()
         timeline = self.output("timeline")
         validate(timeline, load_schema("timeline.schema.json"))

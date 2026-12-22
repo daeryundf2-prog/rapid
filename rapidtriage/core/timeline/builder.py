@@ -7,7 +7,7 @@ from collections import Counter
 from collections.abc import Iterable, Mapping
 from hashlib import blake2b
 
-from ..provider_progress import stage_tick
+from ..provider_progress import stage_cancelled
 from .field_map import EVENTLOG_TYPES
 from .spool import EventSpool
 from .stats import TimelineStats
@@ -47,7 +47,7 @@ class TimelineBuilder:
         """Add ``events``; a cancelled run stage stops after the current batch and keeps what was added."""
         for index, event in enumerate(events, start=1):
             self._add(event)
-            if index % STAGE_CHECK_EVENTS == 0 and stage_tick("타임라인 만드는 중 · 이벤트", len(self.spool)):
+            if index % STAGE_CHECK_EVENTS == 0 and stage_cancelled():
                 break
         self.stats.label_merges.update(self._label_merges)
         self.stats.key_level_collapsed.update(self._key_level_collapsed)

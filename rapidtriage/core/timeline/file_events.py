@@ -45,8 +45,9 @@ def iter_file_events(
     emitted. A legacy payload without provenance fields still yields its
     ``modified_at`` event flagged ``time_origin: unknown-legacy``.
     """
-    for index, candidate in enumerate(payload.get("candidates", [])):
-        if index % STAGE_CHECK_EVENTS == 0 and stage_tick("타임라인 만드는 중 · 파일", index):
+    candidates = payload.get("candidates", [])
+    for index, candidate in enumerate(candidates):
+        if index % STAGE_CHECK_EVENTS == 0 and stage_tick("타임라인 만드는 중 · 파일", index, len(candidates)):
             break
         if not isinstance(candidate, dict):
             continue

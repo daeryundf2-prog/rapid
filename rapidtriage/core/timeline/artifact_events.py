@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Iterator, Mapping
 from pathlib import Path
 
-from ..artifact_profiles import iter_payload_records
+from ..artifact_profiles import iter_payload_records, payload_record_count
 from ..filetime import LOCAL_TIMEZONE_LABELS, event_timestamp_utc_ticks
 from ..provider_progress import stage_tick
 from .builder import STAGE_CHECK_EVENTS
@@ -49,8 +49,11 @@ def iter_artifact_events(
     # JSONL-backed run payloads keep only a preview inline; stream every row
     # (profile-expanded) from ``records_path`` instead. ``row_index`` matches
     # the case DB's ``/artifacts/<row_index>`` locator.
+    row_count = payload_record_count(payload)
     for row_index, artifact in enumerate(iter_payload_records(payload, payload_path=input_path)):
-        if row_index % STAGE_CHECK_EVENTS == 0 and stage_tick(f"타임라인 만드는 중 · {kind or input_path.name} 행", row_index):
+        if row_index % STAGE_CHECK_EVENTS == 0 and stage_tick(
+            f"타임라인 만드는 중 · {kind or input_path.name} 행", row_index, row_count
+        ):
             break
         artifact_type = str(artifact.get("artifact_type", "artifact"))
         artifact_path = str(artifact.get("path", ""))

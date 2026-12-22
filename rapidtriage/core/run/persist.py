@@ -24,6 +24,7 @@ from ..case_db.database import CaseDatabase, iter_output_member
 from ..case_db.parallel_fts import parallel_index_workers
 from ..case_db.run_attribution import RUN_IMPORTED_ACTION, attributed_evidence_source_id
 from ..docs import extract_document_text
+from ..provider_progress import CountMessage
 
 CASE_DB_FILE_NAME = "rapidtriage-case.db"
 DOCS_TEXT_SPOOL_NAME = "rapidtriage-docs-text.tmp.jsonl"
@@ -40,14 +41,17 @@ IMPORT_PHASE_LABELS = {
 }
 
 
-def case_db_import_reporter(on_progress: Callable[[int, str], None]) -> Callable[[str, int], None]:
+def case_db_import_reporter(
+    on_progress: Callable[[int, str], None], expected_rows: Mapping[str, int]
+) -> Callable[[str, int], None]:
     """``(phase, rows)`` import callbacks -> ``(rows imported so far in all phases, Korean message)``."""
     done: dict[str, int] = {}
 
     def report(phase: str, rows: int) -> None:
         done[phase] = rows
         label = IMPORT_PHASE_LABELS.get(phase, phase)
-        on_progress(sum(done.values()), f"케이스 DB 적재 중 · {label} {rows:,}건")
+        message = CountMessage(f"케이스 DB 적재 중 · {label}", rows, expected_rows.get(phase), unit="건")
+        on_progress(sum(done.values()), message)
 
     return report
 
@@ -220,10 +224,12 @@ def build_run_case_db(
     source: Mapping[str, object] | None = None,
     docs_text_spool: Path | None = None,
     on_progress: Callable[[int, str], None] | None = None,
+    expected_rows: Mapping[str, int] | None = None,
 ) -> dict[str, object]:
     """(Re)build ``<output_dir>/rapidtriage-case.db`` from the run outputs.
 
-    ``on_progress(rows, message)`` follows the import (rows across all tables).
+    ``on_progress(rows, message)`` follows the import (rows across all tables);
+    ``expected_rows`` names the rows of each phase (``IMPORT_PHASE_LABELS``) where known.
 
     Returns a persist record: ``status`` (``completed``/``failed``), timing,
     row counts and, on failure, the error text. Never raises for import
@@ -282,7 +288,7 @@ def build_run_case_db(
                 hash_files=False,
                 input_fingerprint=input_fingerprint,
                 document_index_workers=parallel_index_workers(document_text_bytes),
-                on_progress=case_db_import_reporter(on_progress) if on_progress is not None else None,
+                on_progress=case_db_import_reporter(on_progress, expected_rows or {}) if on_progress is not None else None,
             )
             if previous is not None:
                 current = connection.execute("SELECT MAX(id) FROM evidence_source WHERE case_id = ?", (case_id,)).fetchone()[0]

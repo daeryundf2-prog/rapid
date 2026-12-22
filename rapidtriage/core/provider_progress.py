@@ -51,6 +51,22 @@ def report_provider_progress(message: str) -> None:
         sink(message)
 
 
+class CountMessage(str):
+    """``<label> <done>/<total>개`` that also carries its numbers, so the run can measure the speed.
+
+    ``total`` is ``None`` when it is not known. ``detail`` follows the count in the text."""
+
+    label: str
+    done: int
+    total: int | None
+
+    def __new__(cls, label: str, done: int, total: int | None = None, *, unit: str = "개", detail: str = "") -> CountMessage:
+        count = f"{done:,}" if total is None else f"{done:,}/{total:,}"
+        message = super().__new__(cls, f"{label} {count}{unit}{detail}")
+        message.label, message.done, message.total = label, done, total
+        return message
+
+
 class StageCancelled(Exception):
     """The examiner cancelled the running stage; raised between two chunks of one read."""
 
@@ -79,7 +95,7 @@ class StageControl:
         if now < self._next_report:
             return
         self._next_report = now + STAGE_REPORT_SECONDS
-        self._on_message(f"{label} {done:,}개" if total is None else f"{label} {done:,}/{total:,}개")
+        self._on_message(CountMessage(label, done, total))
 
 
 @contextlib.contextmanager

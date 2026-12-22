@@ -163,7 +163,16 @@ def _run_triage_stages(
             **{f"artifacts_{kind}": payload for kind, payload in artifacts.payloads.items()},
         },
     )
-    case_db_record = _run_persist_stage(input_root, options, state, proof, stage_outputs, partial_kinds)
+    case_db_record = _run_persist_stage(
+        input_root, options, state, proof, stage_outputs, partial_kinds,
+        expected_rows={
+            "files": _listed_file_count(files_payload),
+            "docs": len(docs_payload["candidates"]),
+            "artifacts": sum(map(artifact_payload_count, artifacts.payloads.values())),
+            "indicators": len(indicators_payload["indicators"]) + len(indicators_payload["ioc_scanner_hits"]),
+            "timeline": _event_count(timeline_payload),
+        },
+    )
     # triage-flags (plan viewer-families §3.1): rule engine over the run's own outputs into
     # a new analyses/run-triage-flags-<time>/ generation under the output dir; a failure is isolated to the step row.
     triage_step = _run_analysis_stage(
@@ -734,21 +743,22 @@ def _run_indicators_stage(
     if planned is not None:
         payload, reused = planned_out_indicators_payload(status=planned[0], reason=planned[1]), False
     else:
-        payload, reused = load_or_build_json(
-            paths.indicators,
-            resume=reuse.resume,
-            expected_command="indicators",
-            required_keys=("summary", "indicators"),
-            reuse_binding=reuse.bindings["indicators"],
-            producer=lambda: build_indicator_summary(
-                {"outputs": {key: str(path) for key, path in stage_outputs.items()}},
-                rule_set=options.rule_set,
-                # Uncapped in a run (parser-quality r2): the CLI ``indicators
-                # --limit`` caps explicitly; the cap policy is disclosed.
-                max_indicators=RUN_MAX_INDICATORS,
-                output_payloads=output_payloads,
-            ),
-        )
+        with state.reporting("indicators"):
+            payload, reused = load_or_build_json(
+                paths.indicators,
+                resume=reuse.resume,
+                expected_command="indicators",
+                required_keys=("summary", "indicators"),
+                reuse_binding=reuse.bindings["indicators"],
+                producer=lambda: build_indicator_summary(
+                    {"outputs": {key: str(path) for key, path in stage_outputs.items()}},
+                    rule_set=options.rule_set,
+                    # Uncapped in a run (parser-quality r2): the CLI ``indicators
+                    # --limit`` caps explicitly; the cap policy is disclosed.
+                    max_indicators=RUN_MAX_INDICATORS,
+                    output_payloads=output_payloads,
+                ),
+            )
         if reused:
             state.reused_outputs.add("indicators")
         mark_inputs_partial(payload, partial_kinds)
@@ -765,6 +775,8 @@ def _run_persist_stage(
     proof: InputProof,
     stage_outputs: Mapping[str, Path],
     partial_kinds: Sequence[str],
+    *,
+    expected_rows: Mapping[str, int],
 ) -> dict[str, object]:
     """Build the run-local case DB; its record, also when it was skipped or failed."""
     progress, paths = state.progress, state.paths
@@ -790,6 +802,7 @@ def _run_persist_stage(
             source={"type": input_root.kind, "analysis_root": str(input_root.root_path)},
             docs_text_spool=paths.docs_text_spool,
             on_progress=lambda rows, message: progress.task_progress("persist", rows=rows, message=message),
+            expected_rows=expected_rows,
         )
     else:
         paths.docs_text_spool.unlink(missing_ok=True)
@@ -830,12 +843,13 @@ def _run_analysis_stage(
     if planned is not None:
         step = planned_out_step(stage, status=planned[0], reason=planned[1])
     else:
-        step = analyse(
-            state.paths.output_dir,
-            artifact_outputs=artifacts.outputs,
-            artifact_payloads=artifacts.payloads,
-            files_path=state.paths.files,
-            files_payload=files_payload,
-        )
+        with state.reporting(stage):
+            step = analyse(
+                state.paths.output_dir,
+                artifact_outputs=artifacts.outputs,
+                artifact_payloads=artifacts.payloads,
+                files_path=state.paths.files,
+                files_payload=files_payload,
+            )
     state.finish(stage, {key: step[key] for key in details if key in step})
     return step

@@ -10,6 +10,7 @@ from ....core import collection_index
 from ....core.models import ArtifactRecord
 from ....core.provider_progress import (
     PROVIDER_SCAN_REPORT_EVERY,
+    CountMessage,
     report_provider_progress,
 )
 from ..._walk import sorted_evidence_files
@@ -54,8 +55,10 @@ def collect_signature_mismatch_artifacts(root: Path) -> Iterable[ArtifactRecord]
             # Mismatch rows are buffered until the totals are known: this message is the
             # scan's only progress (about an hour on a full Windows volume).
             report_provider_progress(
-                f"파일 서명 검사 중 · {checked:,}/{len(paths):,}개 확인"
-                f" · 불일치 {stats['mismatch_count']:,}개"
+                CountMessage(
+                    "파일 서명 검사 중 ·", checked, len(paths),
+                    detail=f" 확인 · 불일치 {stats['mismatch_count']:,}개",
+                )
             )
         stats["files_seen"] += 1
         actual_extension = path.suffix.lower()
