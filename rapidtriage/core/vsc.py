@@ -547,12 +547,7 @@ def extract_vsc_changes(
         # WHY: separate snapshots can both be mounted as "volume". Even with
         # overwrite enabled, each manifest digest must still identify its own copy.
         base_label = safe_path_part(str(comparison_row.get("snapshot_label") or "snapshot"))
-        snapshot_label = base_label
-        suffix = 2
-        while snapshot_label.rstrip(".").casefold() in used_labels:
-            snapshot_label = f"{base_label}-{suffix}"
-            suffix += 1
-        used_labels.add(snapshot_label.rstrip(".").casefold())
+        snapshot_label = claim_snapshot_label(base_label, used_labels)
         for record in comparison_row.get("records", []):
             if not isinstance(record, dict):
                 continue
@@ -563,53 +558,21 @@ def extract_vsc_changes(
                 continue
             if check_cancel is not None:
                 check_cancel()
-            source = source_entry_for_vsc_extract(record)
-            relative_path = str(record.get("relative_path") or "")
             selected_count += 1
-            if not source:
-                skipped.append(skip_record(record, "missing-source-entry"))
-                continue
-            source_path = Path(str(source.get("path") or ""))
-            if not source_path.is_file():
-                skipped.append(skip_record(record, "source-not-readable"))
-                continue
-            try:
-                size = source_path.stat().st_size
-            except OSError:
-                skipped.append(skip_record(record, "source-stat-failed"))
-                continue
-            if max_file_count > 0 and len(copied) >= max_file_count:
-                skipped.append(skip_record(record, "max-file-count"))
-                continue
-            if max_total_bytes > 0 and copied_bytes + size > max_total_bytes:
-                skipped.append(skip_record(record, "max-total-bytes"))
-                continue
-            destination = evidence_root / snapshot_label / status / safe_relative_path(relative_path)
-            if destination.exists() and not overwrite:
-                skipped.append(skip_record(record, "destination-exists", destination=destination))
-                continue
-            destination.parent.mkdir(parents=True, exist_ok=True)
-            try:
-                shutil.copy2(source_path, destination)
-            except OSError:
-                skipped.append(skip_record(record, "copy-failed", destination=destination))
-                continue
-            copied_bytes += size
-            copied.append(
-                {
-                    "status": status,
-                    "snapshot_label": snapshot_label,
-                    "relative_path": relative_path,
-                    "source_path": str(source_path.resolve()),
-                    "destination_path": str(destination.resolve()),
-                    "size": size,
-                    "source_sha256": str(source.get("sha256") or "") or file_sha256(source_path),
-                    "destination_sha256": file_sha256(destination),
-                    "modified_at": source.get("modified_at") or "",
-                    "evidence_strength": "vsc-snapshot-file-copy",
-                }
+            row, skip = copy_vsc_change(
+                record,
+                evidence_root / snapshot_label / status,
+                snapshot_label=snapshot_label,
+                file_limit_reached=max_file_count > 0 and len(copied) >= max_file_count,
+                remaining_bytes=max_total_bytes - copied_bytes if max_total_bytes > 0 else None,
+                overwrite=overwrite,
             )
-    manifest = {
+            if row is None:
+                skipped.append(skip)
+                continue
+            copied_bytes += row["size"]
+            copied.append(row)
+    return {
         "generated_at": dt.datetime.now(dt.timezone.utc).isoformat(),
         "tool": "rapidtriage-vsc-extract",
         "current_root": comparison["current_root"],
@@ -652,7 +615,64 @@ def extract_vsc_changes(
             "The manifest records source and destination SHA256 values for preservation review.",
         ],
     }
-    return manifest
+
+
+def claim_snapshot_label(base_label: str, used_labels: set[str]) -> str:
+    """``base_label``, or the first free ``base_label-N``; the claimed label is added to ``used_labels``."""
+    label = base_label
+    suffix = 2
+    while label.rstrip(".").casefold() in used_labels:
+        label = f"{base_label}-{suffix}"
+        suffix += 1
+    used_labels.add(label.rstrip(".").casefold())
+    return label
+
+
+def copy_vsc_change(
+    record: dict[str, object],
+    destination_dir: Path,
+    *,
+    snapshot_label: str,
+    file_limit_reached: bool,
+    remaining_bytes: int | None,
+    overwrite: bool,
+) -> tuple[dict[str, object] | None, dict[str, object] | None]:
+    """Copy one change's file: ``(copied row, None)``, or ``(None, skip record)``."""
+    source = source_entry_for_vsc_extract(record)
+    relative_path = str(record.get("relative_path") or "")
+    if not source:
+        return None, skip_record(record, "missing-source-entry")
+    source_path = Path(str(source.get("path") or ""))
+    if not source_path.is_file():
+        return None, skip_record(record, "source-not-readable")
+    try:
+        size = source_path.stat().st_size
+    except OSError:
+        return None, skip_record(record, "source-stat-failed")
+    if file_limit_reached:
+        return None, skip_record(record, "max-file-count")
+    if remaining_bytes is not None and size > remaining_bytes:
+        return None, skip_record(record, "max-total-bytes")
+    destination = destination_dir / safe_relative_path(relative_path)
+    if destination.exists() and not overwrite:
+        return None, skip_record(record, "destination-exists", destination=destination)
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        shutil.copy2(source_path, destination)
+    except OSError:
+        return None, skip_record(record, "copy-failed", destination=destination)
+    return {
+        "status": str(record.get("status") or ""),
+        "snapshot_label": snapshot_label,
+        "relative_path": relative_path,
+        "source_path": str(source_path.resolve()),
+        "destination_path": str(destination.resolve()),
+        "size": size,
+        "source_sha256": str(source.get("sha256") or "") or file_sha256(source_path),
+        "destination_sha256": file_sha256(destination),
+        "modified_at": source.get("modified_at") or "",
+        "evidence_strength": "vsc-snapshot-file-copy",
+    }, None
 
 
 def source_entry_for_vsc_extract(record: dict[str, object]) -> dict[str, object] | None:
