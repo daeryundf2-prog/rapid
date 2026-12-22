@@ -54,8 +54,8 @@ export interface FilterBarProps {
   extra?: ReactNode;
   /** 열 구성 / 밀도, set inside the 조건 panel (U-F1). */
   display?: DisplaySettings;
-  /** Result count at the row's end. */
-  resultCount?: { count: number | null; loading: boolean };
+  /** Result count at the row's end (`atLeast`: rows loaded so far, the total is unknown). */
+  resultCount?: { count: number | null; loading: boolean; atLeast?: boolean };
   /** Overflow at the row's end (열 선택 · 열 필터). */
   trailing?: ReactNode;
   /** Event-log channel group labels of the run (`/tree` `channel_groups`) for the 채널 chip. */
@@ -175,7 +175,7 @@ export function FilterBar(props: FilterBarProps) {
       ? result.loading
         ? "세는 중…"
         : ""
-      : `${result.count.toLocaleString("ko-KR")}건`;
+      : `${result.count.toLocaleString("ko-KR")}건${result.atLeast ? " 이상" : ""}`;
 
   const openPanel = () => setPopoverOpen(true);
   const appliedSummary = chips.length

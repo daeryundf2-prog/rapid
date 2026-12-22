@@ -14,6 +14,7 @@ import { useFilterStore } from "../filters/filterStore";
 import { openStage } from "../stages/stages";
 import { useGridLocalStore } from "./adapter";
 import { DataGrid } from "./DataGrid";
+import { TRUNCATED_NOTICE } from "./GridToolbar";
 import {
   fileCandidates,
   filesHandler,
@@ -98,6 +99,29 @@ it("withdraws the displayed count while another folder loads and announces its r
   } finally {
     release();
   }
+});
+
+it.each([
+  { name: "stopped at the scan cap", total: null, truncated: true, shown: "1건 이상" },
+  { name: "scanned to the end", total: 1, truncated: false, shown: "1건" },
+])("the toolbar count of a filtered kind: $name", async ({ total, truncated, shown }) => {
+  installFetch({
+    "/artifacts": () =>
+      jsonResponse({
+        artifacts: {
+          eventlog: {
+            artifacts: [{ artifact_type: "e", path: "C:/x/Security.evtx", details: {}, record_index: 4 }],
+            record_count: 3_000_000,
+            matched: total,
+            pagination: { filtered: true, truncated, total, matched: total, has_more: false },
+          },
+        },
+      }),
+  });
+  renderWithClient(<DataGrid collection={{ id: "artifacts", kind: "eventlog" }} />);
+  await advance(10);
+  expect(screen.getByTestId("filter-result-count").textContent).toBe(shown);
+  expect(screen.queryByText(TRUNCATED_NOTICE) !== null).toBe(truncated);
 });
 
 const filesView = (dir?: string) => (
