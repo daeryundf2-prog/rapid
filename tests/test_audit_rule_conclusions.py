@@ -10,6 +10,7 @@ import unittest
 from pathlib import Path
 from xml.sax.saxutils import escape, quoteattr
 
+from rapidtriage.artifacts.cloud.activity import normalize_cloud_audit
 from rapidtriage.artifacts.linux import (
     LinuxSystemArtifactsProvider,
     auditd_risk_flags,
@@ -338,6 +339,36 @@ class CatalogueCoverageTests(unittest.TestCase):
         )
         self.assertEqual(flags["execution.suspicious_path"][0]["evidence"]["last_run_at"], "2017-05-01T10:00:00Z")
         self.assertEqual(flags["lnk.removable_target"][0]["evidence"]["target"], r"E:\plans.pdf")
+
+def m365_audit(operation: str, hours: float, **fields: str) -> dict[str, object]:
+    """One row of the Office 365 Management Activity schema through the cloud audit normaliser."""
+    moment = (BASE + dt.timedelta(hours=hours)).strftime("%Y-%m-%dT%H:%M:%S")
+    raw = {"CreationTime": moment, "Operation": operation, "UserId": "kim@example.com", "Workload": "SharePoint", **fields}
+    return {"artifact_type": "cloud-audit", "path": "m365/audit.json", "details": normalize_cloud_audit(raw, source_path="m365/audit.json")}
+
+
+class CloudAuditTests(unittest.TestCase):
+    ITEM = "https://example.sharepoint.com/Documents/plan.docx"
+
+    def test_removed_anonymous_link_is_no_sharing(self) -> None:
+        """Microsoft audit log activities: AnonymousLinkRemoved deletes the link that AnonymousLinkCreated made."""
+        rows = [m365_audit("AnonymousLinkCreated", 0, ObjectId=self.ITEM), m365_audit("AnonymousLinkRemoved", 1, ObjectId=self.ITEM)]
+        flags, _ = run_rows({"cloud-export": rows})
+        self.assertEqual([flag["index"] for flag in flags["cloud.external_share"]], [0])
+
+    def test_failed_sign_in_is_neither_a_sign_in_nor_a_baseline(self) -> None:
+        """Microsoft audit log activities: UserLoginFailed is a refused attempt, UserLoggedIn the sign-in."""
+        known = [m365_audit("UserLoggedIn", hours, ClientIP="203.0.113.1") for hours in range(5)]
+        refused = m365_audit("UserLoginFailed", 6, ClientIP="198.51.100.7")
+        self.assertNotIn("cloud.new_device_login", run_rows({"cloud-export": [*known, refused]})[0])
+        flags, _ = run_rows({"cloud-export": [refused, *known, m365_audit("UserLoggedIn", 7, ClientIP="198.51.100.7")]})
+        self.assertEqual([flag["index"] for flag in flags["cloud.new_device_login"]], [6])
+
+    def test_restored_file_is_not_deleted(self) -> None:
+        """Google Drive audit events: "untrash" takes a file back out of the trash that "trash" put it in."""
+        rows = [m365_audit(name, hours, ObjectId=self.ITEM) for name, hours in (("download", 0), ("trash", 0.2), ("untrash", 0.4))]
+        flags, _ = run_rows({"cloud-export": rows})
+        self.assertEqual([flag["index"] for flag in flags["cloud.delete_after_share"]], [1])
 
 
 if __name__ == "__main__":

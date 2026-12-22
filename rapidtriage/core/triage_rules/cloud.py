@@ -67,7 +67,14 @@ def item_key(row: RowView) -> str:
 
 
 def _matches(op: str, names: tuple[str, ...]) -> bool:
-    return any(name in op for name in names)
+    """One of the names occurs in the operation, not as its reversal (``untrash``, ``unshare``)."""
+    return any(name in op.replace(f"un{name}", "") for name in names)
+
+
+def _sign_in_failed(row: RowView, op: str) -> bool:
+    # WHY: a refused sign-in is recorded as evidence of an attempt: M365 UserLoginFailed, AWS ConsoleLogin
+    # with responseElements.ConsoleLogin = "Failure", Google login_failure.
+    return "fail" in op or str(row.raw("responseElements.ConsoleLogin") or "").lower() == "failure"
 
 
 def _coordinates(value: object) -> tuple[float, float] | None:
@@ -138,6 +145,8 @@ class ExternalShare(Rule):
     def apply(self, row: RowView, ctx: FlagContext) -> RuleResult | None:
         op = operation(row)
         shared = row.text("shared_with", "target_user", "recipient").lower()
+        if "removed" in op or "revoked" in op:
+            return None  # the link or invitation was taken back
         anyone = "anyone" in shared or "anonymous" in op
         if not _matches(op, SHARE_OPERATIONS) and not anyone and not row.number("sharing_link_count"):
             return None
@@ -157,7 +166,8 @@ class NewDeviceLogin(Rule):
         self.logins: dict[str, list[tuple[dt.datetime, RowRef, str]]] = defaultdict(list)
 
     def apply(self, row: RowView, ctx: FlagContext) -> RuleResult | None:
-        if not _matches(operation(row), LOGIN_OPERATIONS):
+        op = operation(row)
+        if not _matches(op, LOGIN_OPERATIONS) or _sign_in_failed(row, op):
             return None
         moment = row.time("timestamp", "event_time")
         origin = row.text("ip_address", "client_ip", "device", "user_agent")
