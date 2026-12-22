@@ -185,7 +185,7 @@ SIGNATURES: tuple[CarvingSignature, ...] = (
         validator=_validate_sqlite,
         size_hint=_sqlite_size_hint,
     ),
-    CarvingSignature("gif", ".gif", b"GIF8", b"\x3b", validator=_validate_gif),
+    CarvingSignature("gif", ".gif", b"GIF8", None, validator=_validate_gif, walker=formats.walk_gif),
     CarvingSignature("7z", ".7z", b"7z\xbc\xaf\x27\x1c", None, validator=_validate_7z),
     CarvingSignature("rar", ".rar", b"Rar!\x1a\x07", None, validator=_validate_rar),
     # R3: audio/video, Office/HWP, e-mail, executables, event logs (validators: carving_formats).

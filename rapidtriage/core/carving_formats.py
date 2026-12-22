@@ -4,6 +4,8 @@ Each format has a *validator* (header probe -> rejection reason or ``None``)
 and, where the format states its own length, a *walker* (the bounded carve
 window -> ``(length, status, boundary method)`` or a rejection reason):
 
+* gif -- blocks of the data stream (colour tables, extensions, images as
+  sub-blocks) up to the trailer byte;
 * wav -- RIFF/WAVE + a plausible ``fmt `` chunk; RIFF size field;
 * mp3 -- ID3v2 header (syncsafe size) or an MPEG-1/2/2.5 Layer III frame
   header; the walker follows consecutive frames (same version / layer /
@@ -76,6 +78,51 @@ def _length_boundary(declared: int, window: bytes, method: str) -> Boundary:
     if declared <= len(window):
         return declared, STATUS_LENGTH_FIELD, method
     return len(window), STATUS_LENGTH_FIELD_TRUNCATED, method
+
+
+# --- gif ------------------------------------------------------------------------------
+
+
+def _gif_sub_blocks(window: bytes, position: int) -> int | None:
+    """Offset after the block terminator, ``None`` past the window."""
+    while position < len(window):
+        size = window[position]
+        position += 1 + size
+        if size == 0:
+            return position
+    return None
+
+
+def walk_gif(window: bytes) -> Boundary | str:
+    """End of the trailer (GIF89a specification, 27): the byte 0x3B also occurs inside colour tables and images."""
+    if len(window) < 13:
+        return "truncated-gif-header"
+    position = 13 + (3 << ((window[10] & 0x07) + 1) if window[10] & 0x80 else 0)
+    images = 0
+    verified = 0
+    while position < len(window):
+        kind = window[position]
+        if kind == 0x3B:
+            if not images:
+                return "gif-no-image"
+            return position + 1, STATUS_FOOTER_VALIDATED, "block-walk"
+        if kind == 0x21:  # extension: label, sub-blocks
+            following = _gif_sub_blocks(window, position + 2)
+        elif kind == 0x2C:  # image descriptor, local colour table, LZW code size, sub-blocks
+            if position + 10 > len(window):
+                break
+            packed = window[position + 9]
+            local_table = 3 << ((packed & 0x07) + 1) if packed & 0x80 else 0
+            following = _gif_sub_blocks(window, position + 11 + local_table)
+            images += 1
+        elif images:  # damaged after at least one image: keep what the walk verified
+            return verified, STATUS_BOUNDED_NO_FOOTER, "block-walk"
+        else:
+            return f"gif-invalid-block:0x{kind:02x}"
+        if following is None:
+            break
+        position = verified = following
+    return len(window), STATUS_BOUNDED_NO_FOOTER, "block-walk"
 
 
 # --- wav ------------------------------------------------------------------------------
