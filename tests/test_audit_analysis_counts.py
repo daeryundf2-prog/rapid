@@ -33,6 +33,11 @@ class SearchAnalysisTests(unittest.TestCase):
         found = {(item["type"], item["value"]) for item in view["entities"]}
         self.assertEqual({value for kind, value in found if kind in {"email", "url"}}, {"kim@example.com", "https://example.com/a"})
 
+    def test_url_entity_keeps_the_case_of_its_path(self) -> None:
+        """RFC 3986 6.2.2.1: scheme and host are case-insensitive, every other part is not."""
+        view = build_entity_view([{"preview": "HTTPS://YouTu.be/dQw4w9WgXcQ?t=1M"}], max_entities=20)
+        self.assertEqual([item["value"] for item in view["entities"] if item["type"] == "url"], ["https://youtu.be/dQw4w9WgXcQ?t=1M"])
+
 
 if __name__ == "__main__":
     unittest.main()

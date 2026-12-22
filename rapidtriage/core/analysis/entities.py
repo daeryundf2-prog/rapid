@@ -538,8 +538,12 @@ def collect_structured_entity_candidates(value: object, *, depth: int = 0) -> li
 
 def normalize_entity_value(entity_type: str, value: str) -> str:
     stripped = value.strip().strip(".,;:)]}\"'")
-    if entity_type in {"email", "url", "hash"}:
+    if entity_type in {"email", "hash"}:
         stripped = stripped.lower()
+    if entity_type == "url":
+        origin = re.match(r"https?://[^/?#]*", stripped, re.IGNORECASE)
+        if origin:
+            stripped = origin.group().lower() + stripped[origin.end() :]
     if entity_type == "phone":
         digits = re.sub(r"\D", "", stripped)
         return stripped if len(digits) >= 8 else ""
