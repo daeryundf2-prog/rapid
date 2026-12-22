@@ -46,9 +46,10 @@ import {
 } from "./gridTools";
 import { visibleTagNodes } from "./ReviewTagNodes";
 import { registerRowSource, resetRowSources } from "./rowSource";
-import { draftReason, SYSTEM_TAG_REASON, TagManagerDialog } from "./TagManagerDialog";
+import { TagManagerDialog } from "./TagManagerDialog";
 import { resetTagKeyFlights, unboundKeyReason } from "./tagKeys";
 import { loadCaseTags, resetCaseTagStore, sortTags } from "./tagStore";
+import { draftReason, SYSTEM_TAG_REASON } from "./useTagManager";
 import {
   CLASSIC_LAYOUT_KEY,
   CLASSIC_SPLIT_KEY,

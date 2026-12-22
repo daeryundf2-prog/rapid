@@ -8,34 +8,24 @@
  */
 
 import { useQuery } from "@tanstack/react-query";
-import { useMemo, useRef, useState } from "react";
-import { announce } from "../../a11y/announcer";
+import { useState } from "react";
 import { getCase } from "../../api/cases";
 import { fetchOutputRows } from "../../api/collections";
 import { CommandButton } from "../../commands/CommandButton";
 import { useCommandState } from "../../commands/registry";
 import { lazyFeature } from "../../components/lazyFeature";
-import type { GridRow } from "../../contracts/collection";
 import { serializeRoute } from "../../router";
 import { useRoute, useTimezone } from "../../state/hooks";
-import { formatGridTime, formatTimestamp } from "../../utils/time";
+import { formatTimestamp } from "../../utils/time";
 import { useCaseLinks } from "../case/caseLink";
 import { EXPORT_ACTIONS, reportCapNotice, useExportHistory } from "../case/exports";
 import { ReasonButton } from "../case/ReasonButton";
-import { REVIEW_LABELS, rowTimeZone } from "../grid/columns/common";
-import { hasVerdict } from "../grid/columns/review";
 import { formatCount } from "../grid/gridUtils";
-import { applyReviewAction } from "../grid/reviewActions";
-import {
-  hashCheck,
-  NOT_IN_REPORT_FILTER,
-  reportChecklist,
-  reviewerFilter,
-  useReviewBoardRows,
-} from "../review/boardModel";
-import { FILE_TIME_QUALIFIER } from "../review/ReviewBoardCells";
+import { hashCheck, NOT_IN_REPORT_FILTER, reviewerFilter } from "../review/boardModel";
 import { errorText } from "../viewer/useAsync";
 import { ErrorState } from "../views/ViewState";
+import { ReportPreview } from "./ReportPreview";
+import { useReportChecklist } from "./useReportChecklist";
 import { useReviewCounts } from "./useReviewCounts";
 import "./stages.css";
 
@@ -76,16 +66,6 @@ export function ReportPanel() {
     </nav>
   );
 }
-
-/** "2026-10-18 08:02:48 KST", with "파일 수정" for a file copy's mtime; "사건 시각 없음" when none. */
-function eventTimeText(row: GridRow, tz: string): string {
-  if (!row.timestamp) return "사건 시각 없음";
-  const text = formatGridTime(row.timestamp, tz, rowTimeZone(row));
-  return row.fields.timeKind === "file-mtime" ? `${text} (${FILE_TIME_QUALIFIER})` : text;
-}
-
-/** Preview rows shown at once; the export carries every included item. */
-const PREVIEW_LIMIT = 200;
 
 function ReportEvidenceHashCheck({ runId }: { runId: string }) {
   const caseId = useCaseLinks((s) => s.byRun[runId]?.caseId ?? null);
@@ -136,7 +116,8 @@ export function ReportPage() {
   const runId = route.runId;
   const records = useExportHistory((s) => s.records);
   const counts = useReviewCounts(runId);
-  const board = useReviewBoardRows(runId);
+  const { board, check, reloadingBoard, checklistRef, retryBoard, including, includeRelevant, message } =
+    useReportChecklist(runId);
   const outputs = useQuery({
     queryKey: ["output-files", runId],
     queryFn: ({ signal }) => fetchOutputRows(runId as string, signal),
@@ -147,47 +128,11 @@ export function ReportPage() {
   const report = useCommandState("export.case-report");
   const openDialog = useCommandState("export.open");
   const [outputsOpen, setOutputsOpen] = useState(route.collection === "outputs" && Boolean(route.row));
-  const [including, setIncluding] = useState(false);
-  const [message, setMessage] = useState<{ text: string; tone: "info" | "error" } | null>(null);
-  const checklistRef = useRef<HTMLElement>(null);
-  const check = useMemo(
-    () => (board.isSuccess ? reportChecklist(board.data) : null),
-    [board.isSuccess, board.data],
-  );
-  const reloadingBoard = board.isPending || (board.isError && board.isFetching);
   if (!runId) return <p className="pane-empty">케이스를 먼저 선택하세요.</p>;
   const mine = records.filter((record) => record.runId === runId);
   const bookmarkIncluded = counts.data?.case_json.include_in_report ?? 0;
   const capNotice = reportCapNotice(counts.data?.report_candidates ?? check?.included.length);
   const outputCount = outputs.data?.rows.length;
-
-  const retryBoard = async () => {
-    const section = checklistRef.current;
-    section?.focus();
-    announce("판정 목록을 다시 불러오는 중입니다.");
-    const result = await board.refetch();
-    if (result.isSuccess && checklistRef.current === section) {
-      announce("판정 목록을 다시 불러왔습니다.");
-    }
-  };
-
-  const includeRelevant = async () => {
-    if (including || !check?.relevantLeftOut.length) return;
-    setIncluding(true);
-    setMessage(null);
-    try {
-      const result = await applyReviewAction(runId, check.relevantLeftOut, "include-in-report");
-      const text = `관련 있음 ${formatCount(result.applied)}건을 보고서에 포함했습니다.`;
-      setMessage({ text, tone: "info" });
-      announce(text);
-    } catch (error) {
-      const text = `보고서에 포함하지 못했습니다. ${error instanceof Error ? error.message : String(error)}`;
-      setMessage({ text, tone: "error" });
-      announce(text, { politeness: "assertive" });
-    } finally {
-      setIncluding(false);
-    }
-  };
 
   return (
     <section className="stage-page is-report" aria-labelledby="report-title" data-testid="report-page">
@@ -302,45 +247,7 @@ export function ReportPage() {
         ) : check.included.length === 0 ? (
           <p className="analysis-desc">보고서에 포함한 항목이 없습니다.</p>
         ) : (
-          <>
-            <table className="report-preview" aria-label="보고서에 들어갈 항목" data-testid="report-preview">
-              <thead>
-                <tr>
-                  <th scope="col">판정</th>
-                  <th scope="col">대상</th>
-                  <th scope="col">사건 시각</th>
-                  <th scope="col">메모</th>
-                  <th scope="col">출처 경로</th>
-                </tr>
-              </thead>
-              <tbody>
-                {check.included.slice(0, PREVIEW_LIMIT).map((row) => (
-                  <tr key={row.rowKey}>
-                    <td data-label="판정">
-                      {/* The stored verdict, as the report's 검토 상태 says it (every row here is 보고서 포함). */}
-                      {row.reviewStatus && hasVerdict(row) ? REVIEW_LABELS[row.reviewStatus] : "판정 없음"}
-                    </td>
-                    <td data-label="대상" className="report-preview-target">
-                      {row.title}
-                    </td>
-                    <td data-label="사건 시각">{eventTimeText(row, timezone)}</td>
-                    <td data-label="메모">{String(row.fields.note ?? "") || "메모 없음"}</td>
-                    <td data-label="출처 경로" className="report-preview-path">
-                      {row.sourcePath ?? "경로 없음"}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-            {check.included.length > PREVIEW_LIMIT ? (
-              <p className="analysis-desc">
-                처음 {formatCount(PREVIEW_LIMIT)}건만 보입니다.{" "}
-                {capNotice
-                  ? `${capNotice}.`
-                  : `내보낸 파일에는 ${formatCount(check.included.length)}건이 모두 들어갑니다.`}
-              </p>
-            ) : null}
-          </>
+          <ReportPreview rows={check.included} capNotice={capNotice} />
         )}
       </section>
 

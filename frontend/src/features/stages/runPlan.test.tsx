@@ -15,7 +15,8 @@ import { EMPTY_ROUTE, parseHash } from "../../router";
 import { useAppStore } from "../../state/store";
 import { installFetch, jsonResponse } from "../grid/testSupport";
 import { ProcessPage } from "./ProcessStage";
-import { groupAriaLabel, planSummaryText, RunPlanTable } from "./RunPlanTable";
+import { RunPlanTable } from "./RunPlanTable";
+import { groupAriaLabel, planSummaryText } from "./runPlanModel";
 
 configure({ asyncUtilTimeout: 5000 });
 

@@ -1,10 +1,11 @@
 /** Count, marker and empty reason of one domain node, from the server tree, the summary counts and the analysis jobs. */
 
-import type { TreeNode } from "../../../api/runs";
+import type { RunTree, TreeNode } from "../../../api/runs";
 import { RECORD_FIELD_KEYS, recordFieldsKey } from "../../../contracts/collection";
 import type { IconName } from "../../../icons";
 import {
   ANALYSIS_NODES,
+  type AnalysisNodeId,
   isPartialResult,
   latestForNode,
   nodeStateIcon,
@@ -83,66 +84,131 @@ export function emptyNodeReason(state: DomainCount): string | undefined {
   return undefined;
 }
 
+/** Count, state marker and empty reason of an analysis node (or sub-view) from its jobs. */
+function analysisNodeCount(
+  analysis: AnalysisNodeId,
+  target: DomainTarget,
+  input: TreeModelInput,
+): DomainCount {
+  const tree = input.tree;
+  const node = ANALYSIS_NODES.find((n) => n.id === analysis);
+  const completed = input.analyses?.find(
+    (job) => (node?.kinds as string[] | undefined)?.includes(job.kind) && job.status === "completed",
+  );
+  const last = node ? latestForNode(input.analyses, node) : undefined;
+  const status = input.analyses ? (last?.status ?? null) : serverAnalysisState(tree, analysis);
+  const serverCount = findServerNode(tree, `analysis:${analysis}`)?.count;
+  // No completed job: a cancelled / failed one that still wrote rows counts (partial result).
+  const partial = completed
+    ? undefined
+    : input.analyses?.find(
+        (job) => (node?.kinds as string[] | undefined)?.includes(job.kind) && isPartialResult(job),
+      );
+  const rowCount = completed
+    ? completed.row_count
+    : partial
+      ? partial.row_count
+      : !input.analyses && status === "completed"
+        ? serverCount
+        : undefined;
+  // R3 §3.3 sub-view (타임스탬프 불일치, 복구됨(카빙)): the job summary's per-source / per-kind counts.
+  const count = target.analysisCount
+    ? analysisSubCount(
+        target.analysisCount,
+        (completed ?? partial)?.summary ??
+          (input.analyses
+            ? undefined
+            : (findServerNode(tree, `analysis:${analysis}`)?.latest_completed ?? undefined)),
+        rowCount,
+      )
+    : rowCount;
+  // Never disabled: the results pane explains a never-ran / running / failed job itself.
+  const stateMarker =
+    status === "completed"
+      ? undefined
+      : partial && last?.analysis_id === partial.analysis_id
+        ? `${nodeStateLabel(status)} · 부분 결과`
+        : nodeStateLabel(status);
+  // Never ran (known): hidden by default (U-F7). Unknown while the job list loads.
+  const statusKnown = input.analyses !== undefined || input.tree !== undefined;
+  return {
+    count,
+    marker: stateMarker,
+    icon: status === "completed" ? undefined : nodeStateIcon(status),
+    ...(statusKnown && status === null && count === undefined ? { neverRan: true } : {}),
+    ...(statusKnown && status === null && target.neverRanReason
+      ? { disabledReason: target.neverRanReason }
+      : {}),
+    ...(count === 0 && target.analysisCount
+      ? {
+          disabledReason: analysisEmptyReason(target, completed ?? partial) ?? NO_DATA_REASON,
+        }
+      : {}),
+  };
+}
+
+/** Count of an artifact node: the kind's rows, narrowed by channel group, record fields, count field or types. */
+function artifactNodeCount(target: DomainTarget, tree: RunTree | undefined): DomainCount {
+  if (!tree) return { count: undefined };
+  if (!target.kind) return { count: UNKNOWN_COUNT };
+  const kindNode = mergedKindNode(tree, target.kind);
+  // The run has no records of this kind at all.
+  if (!kindNode) return known(0, true);
+  // Live run (R4 V1): an unfinished provider's node is dimmed with the server reason.
+  const liveState = liveKindState(kindNode);
+  if (liveState?.live) return liveState;
+  const zero = inventoryReason(kindNode, target.types) ?? zeroReason(kindNode);
+  if (target.channelGroup) {
+    // 이벤트 로그 › 채널별: `/tree` channel_groups (absent on outputs written before R3).
+    if (!kindNode.channel_groups) return { count: 0, disabledReason: NO_CHANNEL_COUNTS_REASON };
+    const group = kindNode.channel_groups.find((item) => item.id === target.channelGroup);
+    if (!group) return known(0, true, zero);
+    return typeof group.count === "number" ? known(group.count, true, zero) : { count: UNKNOWN_COUNT };
+  }
+  // A subset of an empty kind is empty too (F24): without this, a field / count-field node of a
+  // kind with no rows read "건수 미상" and kept its 0-row domain (이벤트 로그) listed.
+  const emptyKind = kindNode.count === 0;
+  if (recordFieldsKey(target.fields)) {
+    const count = fieldCount(kindNode, target);
+    if (count !== undefined) return known(count, true, zero);
+    return emptyKind ? known(0, true, zero) : { count: UNKNOWN_COUNT };
+  }
+  if (target.countField) {
+    const value = (kindNode as unknown as Record<string, unknown>)[target.countField];
+    if (typeof value === "number") return known(value, true, zero);
+    return emptyKind ? known(0, true, zero) : { count: UNKNOWN_COUNT };
+  }
+  if (!target.types?.length) {
+    const state = known(kindNode.count, true, zero);
+    return liveState?.marker ? { ...state, marker: liveState.marker } : state;
+  }
+  const perType = kindNode.artifact_type_counts;
+  if (perType && typeof perType === "object") {
+    return known(
+      target.types.reduce((sum, type) => sum + (typeof perType[type] === "number" ? perType[type] : 0), 0),
+      true,
+      zero,
+    );
+  }
+  const typed = (kindNode.children ?? []).filter((child) => child.artifact_type);
+  if (typed.length) {
+    return known(
+      typed
+        .filter((child) => target.types?.includes(child.artifact_type as string))
+        .reduce((sum, c) => sum + c.count, 0),
+      true,
+      zero,
+    );
+  }
+  // Per-type counts unknown for this run: only an empty kind is known to be 0.
+  return kindNode.count === 0 ? known(0, true, zero) : { count: UNKNOWN_COUNT };
+}
+
 /** Count / dimming of one domain node from `/tree`, the summary counts and the analysis jobs. */
 export function domainNodeCount(target: DomainTarget, input: TreeModelInput): DomainCount {
   const tree = input.tree;
   const counts = input.summary?.summary?.counts;
-  if (target.analysis) {
-    const node = ANALYSIS_NODES.find((n) => n.id === target.analysis);
-    const completed = input.analyses?.find(
-      (job) => (node?.kinds as string[] | undefined)?.includes(job.kind) && job.status === "completed",
-    );
-    const last = node ? latestForNode(input.analyses, node) : undefined;
-    const status = input.analyses ? (last?.status ?? null) : serverAnalysisState(tree, target.analysis);
-    const serverCount = findServerNode(tree, `analysis:${target.analysis}`)?.count;
-    // No completed job: a cancelled / failed one that still wrote rows counts (partial result).
-    const partial = completed
-      ? undefined
-      : input.analyses?.find(
-          (job) => (node?.kinds as string[] | undefined)?.includes(job.kind) && isPartialResult(job),
-        );
-    const rowCount = completed
-      ? completed.row_count
-      : partial
-        ? partial.row_count
-        : !input.analyses && status === "completed"
-          ? serverCount
-          : undefined;
-    // R3 §3.3 sub-view (타임스탬프 불일치, 복구됨(카빙)): the job summary's per-source / per-kind counts.
-    const count = target.analysisCount
-      ? analysisSubCount(
-          target.analysisCount,
-          (completed ?? partial)?.summary ??
-            (input.analyses
-              ? undefined
-              : (findServerNode(tree, `analysis:${target.analysis}`)?.latest_completed ?? undefined)),
-          rowCount,
-        )
-      : rowCount;
-    // Never disabled: the results pane explains a never-ran / running / failed job itself.
-    const stateMarker =
-      status === "completed"
-        ? undefined
-        : partial && last?.analysis_id === partial.analysis_id
-          ? `${nodeStateLabel(status)} · 부분 결과`
-          : nodeStateLabel(status);
-    // Never ran (known): hidden by default (U-F7). Unknown while the job list loads.
-    const statusKnown = input.analyses !== undefined || input.tree !== undefined;
-    return {
-      count,
-      marker: stateMarker,
-      icon: status === "completed" ? undefined : nodeStateIcon(status),
-      ...(statusKnown && status === null && count === undefined ? { neverRan: true } : {}),
-      ...(statusKnown && status === null && target.neverRanReason
-        ? { disabledReason: target.neverRanReason }
-        : {}),
-      ...(count === 0 && target.analysisCount
-        ? {
-            disabledReason: analysisEmptyReason(target, completed ?? partial) ?? NO_DATA_REASON,
-          }
-        : {}),
-    };
-  }
+  if (target.analysis) return analysisNodeCount(target.analysis, target, input);
   if (target.collection === "registry") {
     // 레지스트리 탐색기: the run's key-tree rows (windows-registry `registry-key-tree-node`).
     if (!tree) return { count: undefined };
@@ -189,61 +255,7 @@ export function domainNodeCount(target: DomainTarget, input: TreeModelInput): Do
     if (!files?.children?.length) return { count: tree ? UNKNOWN_COUNT : undefined };
     return known(findServerNode(tree, `files:${target.fileCategory}`)?.count ?? 0, true);
   }
-  if (target.collection === "artifacts") {
-    if (!tree) return { count: undefined };
-    if (!target.kind) return { count: UNKNOWN_COUNT };
-    const kindNode = mergedKindNode(tree, target.kind);
-    // The run has no records of this kind at all.
-    if (!kindNode) return known(0, true);
-    // Live run (R4 V1): an unfinished provider's node is dimmed with the server reason.
-    const liveState = liveKindState(kindNode);
-    if (liveState?.live) return liveState;
-    const zero = inventoryReason(kindNode, target.types) ?? zeroReason(kindNode);
-    if (target.channelGroup) {
-      // 이벤트 로그 › 채널별: `/tree` channel_groups (absent on outputs written before R3).
-      if (!kindNode.channel_groups) return { count: 0, disabledReason: NO_CHANNEL_COUNTS_REASON };
-      const group = kindNode.channel_groups.find((item) => item.id === target.channelGroup);
-      if (!group) return known(0, true, zero);
-      return typeof group.count === "number" ? known(group.count, true, zero) : { count: UNKNOWN_COUNT };
-    }
-    // A subset of an empty kind is empty too (F24): without this, a field / count-field node of a
-    // kind with no rows read "건수 미상" and kept its 0-row domain (이벤트 로그) listed.
-    const emptyKind = kindNode.count === 0;
-    if (recordFieldsKey(target.fields)) {
-      const count = fieldCount(kindNode, target);
-      if (count !== undefined) return known(count, true, zero);
-      return emptyKind ? known(0, true, zero) : { count: UNKNOWN_COUNT };
-    }
-    if (target.countField) {
-      const value = (kindNode as unknown as Record<string, unknown>)[target.countField];
-      if (typeof value === "number") return known(value, true, zero);
-      return emptyKind ? known(0, true, zero) : { count: UNKNOWN_COUNT };
-    }
-    if (!target.types?.length) {
-      const state = known(kindNode.count, true, zero);
-      return liveState?.marker ? { ...state, marker: liveState.marker } : state;
-    }
-    const perType = kindNode.artifact_type_counts;
-    if (perType && typeof perType === "object") {
-      return known(
-        target.types.reduce((sum, type) => sum + (typeof perType[type] === "number" ? perType[type] : 0), 0),
-        true,
-        zero,
-      );
-    }
-    const typed = (kindNode.children ?? []).filter((child) => child.artifact_type);
-    if (typed.length) {
-      return known(
-        typed
-          .filter((child) => target.types?.includes(child.artifact_type as string))
-          .reduce((sum, c) => sum + c.count, 0),
-        true,
-        zero,
-      );
-    }
-    // Per-type counts unknown for this run: only an empty kind is known to be 0.
-    return kindNode.count === 0 ? known(0, true, zero) : { count: UNKNOWN_COUNT };
-  }
+  if (target.collection === "artifacts") return artifactNodeCount(target, tree);
   return { count: undefined };
 }
 

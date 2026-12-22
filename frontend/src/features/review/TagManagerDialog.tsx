@@ -6,162 +6,42 @@
  * visible line + one assertive sentence (ErrorText); results go through the polite announcer.
  */
 
-import { useEffect, useId, useRef, useState } from "react";
-import { announce } from "../../a11y";
-import { type CaseTag, TAG_COLOR_LABELS, TAG_COLOR_TOKENS, type TagColorToken } from "../../api/reviewTools";
+import { useId } from "react";
+import { TAG_COLOR_LABELS, TAG_COLOR_TOKENS } from "../../api/reviewTools";
 import { ErrorText } from "../case/ErrorText";
 import { Modal } from "../case/Modal";
 import { ReasonButton } from "../case/ReasonButton";
-import { currentReviewer, setReviewer } from "./author";
-import { removeTag, saveNewTag, saveTagChanges, sortTags, useCaseTags } from "./tagStore";
+import { setReviewer } from "./author";
+import { SYSTEM_TAG_REASON, useTagManager } from "./useTagManager";
 import "./review.css";
 
 const DIGITS = [1, 2, 3, 4, 5, 6, 7, 8, 9] as const;
-export const SYSTEM_TAG_REASON = "기본 태그는 이름을 바꾸거나 삭제할 수 없습니다";
-
-interface Draft {
-  id: number | null;
-  name: string;
-  color: TagColorToken;
-  shortcut: number | null;
-  description: string;
-  system: boolean;
-}
-
-const EMPTY_DRAFT: Draft = {
-  id: null,
-  name: "",
-  color: "tag-5",
-  shortcut: null,
-  description: "",
-  system: false,
-};
-
-/** Why the draft cannot be saved (Korean), or undefined. */
-export function draftReason(draft: Draft, tags: readonly CaseTag[]): string | undefined {
-  const name = draft.name.replace(/\s+/g, " ").trim();
-  if (!name) return "태그 이름을 입력하세요";
-  if (name.length > 60) return "태그 이름은 60자 이하여야 합니다";
-  const clash = tags.find(
-    (tag) => tag.id !== draft.id && tag.name.toLocaleLowerCase() === name.toLocaleLowerCase(),
-  );
-  if (clash) return `같은 이름의 태그가 이미 있습니다: ${clash.name}`;
-  if (draft.shortcut !== null) {
-    const owner = tags.find((tag) => tag.id !== draft.id && tag.shortcut === draft.shortcut);
-    if (owner) return `단축키 ${draft.shortcut}은(는) 이미 '${owner.name}' 태그에 지정되어 있습니다`;
-  }
-  if (draft.description.length > 500) return "설명은 500자 이하여야 합니다";
-  return undefined;
-}
 
 function Swatch({ token }: { token: string }) {
   return <span className="tag-swatch" style={{ background: `var(--${token})` }} aria-hidden="true" />;
 }
 
 export function TagManagerDialog({ runId, onClose }: { runId: string; onClose: () => void }) {
-  const state = useCaseTags(runId);
-  const tags = sortTags(state.tags);
-  const [draft, setDraft] = useState<Draft | null>(null);
-  const [confirmDelete, setConfirmDelete] = useState<CaseTag | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [author, setAuthor] = useState(() => (currentReviewer() === "web-ui" ? "" : currentReviewer()));
+  const manager = useTagManager(runId);
+  const {
+    state,
+    tags,
+    draft,
+    setDraft,
+    confirmDelete,
+    error,
+    busy,
+    author,
+    setAuthor,
+    closeForm,
+    closeConfirm,
+    saveReason,
+  } = manager;
   const formId = useId();
   const nameId = useId();
   const shortcutId = useId();
   const descriptionId = useId();
   const authorId = useId();
-  // Focus: into the form when it opens; back to the control that opened it (else 새 태그) when the
-  // form or the delete confirmation closes, so Esc/저장 never drop focus on the page body.
-  const newButtonRef = useRef<HTMLButtonElement>(null);
-  const nameRef = useRef<HTMLInputElement>(null);
-  const returnFocus = useRef<HTMLElement | null>(null);
-  const restoreFocus = useRef(false);
-  const formOpen = draft !== null;
-  const remember = () => {
-    returnFocus.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-  };
-  const closeForm = () => {
-    restoreFocus.current = true;
-    setDraft(null);
-  };
-  const closeConfirm = () => {
-    restoreFocus.current = true;
-    setConfirmDelete(null);
-  };
-  useEffect(() => {
-    if (formOpen) nameRef.current?.focus();
-  }, [formOpen]);
-  useEffect(() => {
-    if (!restoreFocus.current || draft || confirmDelete) return;
-    restoreFocus.current = false;
-    const target = returnFocus.current?.isConnected ? returnFocus.current : newButtonRef.current;
-    target?.focus();
-  }, [draft, confirmDelete]);
-
-  const startEdit = (tag: CaseTag | null) => {
-    remember();
-    setError(null);
-    setConfirmDelete(null);
-    setDraft(
-      tag
-        ? {
-            id: tag.id,
-            name: tag.name,
-            color: tag.color_token,
-            shortcut: tag.shortcut,
-            description: tag.description,
-            system: tag.kind === "system",
-          }
-        : { ...EMPTY_DRAFT },
-    );
-  };
-
-  const run = async (work: () => Promise<string>) => {
-    setBusy(true);
-    setError(null);
-    try {
-      announce(await work());
-    } catch (failure) {
-      setError(failure instanceof Error ? failure.message : String(failure));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const save = () => {
-    if (!draft) return;
-    const input = {
-      name: draft.name.replace(/\s+/g, " ").trim(),
-      color_token: draft.color,
-      shortcut: draft.shortcut,
-      description: draft.description.trim(),
-    };
-    void run(async () => {
-      if (draft.id === null) {
-        const tag = await saveNewTag(runId, input);
-        closeForm();
-        return `태그 '${tag.name}'을(를) 만들었습니다`;
-      }
-      const { name, ...rest } = input;
-      const tag = await saveTagChanges(runId, draft.id, draft.system ? rest : { name, ...rest });
-      closeForm();
-      return `태그 '${tag.name}'을(를) 저장했습니다`;
-    });
-  };
-
-  const remove = (tag: CaseTag) => {
-    void run(async () => {
-      const removed = await removeTag(runId, tag.id);
-      closeConfirm();
-      return `태그 '${tag.name}'을(를) 삭제했습니다. ${removed.toLocaleString("ko-KR")}개 행에서 뺐습니다`;
-    });
-  };
-
-  const saveReason = draft
-    ? (draftReason(draft, tags) ?? (busy ? "저장하는 중입니다" : undefined))
-    : undefined;
-  const takenBy = (digit: number) => tags.find((tag) => tag.shortcut === digit && tag.id !== draft?.id);
 
   return (
     <Modal
@@ -230,7 +110,8 @@ export function TagManagerDialog({ runId, onClose }: { runId: string; onClose: (
                     type="button"
                     className="button ghost"
                     aria-label={`${tag.name} 태그 편집`}
-                    onClick={() => startEdit(tag)}
+                    data-testid="tag-manager-dialog.button.start-edit"
+                    onClick={() => manager.startEdit(tag)}
                   >
                     편집
                   </button>
@@ -238,11 +119,8 @@ export function TagManagerDialog({ runId, onClose }: { runId: string; onClose: (
                     className="button ghost"
                     aria-label={`${tag.name} 태그 삭제`}
                     reason={tag.kind === "system" ? SYSTEM_TAG_REASON : undefined}
-                    onClick={() => {
-                      remember();
-                      setDraft(null);
-                      setConfirmDelete(tag);
-                    }}
+                    data-testid="tag-manager-dialog.button.remember"
+                    onClick={() => manager.askDelete(tag)}
                   >
                     삭제
                   </ReasonButton>
@@ -266,7 +144,7 @@ export function TagManagerDialog({ runId, onClose }: { runId: string; onClose: (
               <ReasonButton
                 className="button primary"
                 reason={busy ? "처리하는 중입니다" : undefined}
-                onClick={() => remove(confirmDelete)}
+                onClick={() => manager.remove(confirmDelete)}
               >
                 삭제
               </ReasonButton>
@@ -280,7 +158,7 @@ export function TagManagerDialog({ runId, onClose }: { runId: string; onClose: (
             aria-label={draft.id === null ? "새 태그" : `${draft.name} 태그 편집`}
             onSubmit={(event) => {
               event.preventDefault();
-              if (!saveReason) save();
+              if (!saveReason) manager.save();
             }}
             onKeyDown={(event) => {
               if (event.key === "Escape") {
@@ -293,7 +171,7 @@ export function TagManagerDialog({ runId, onClose }: { runId: string; onClose: (
             <div className="case-field">
               <label htmlFor={nameId}>이름</label>
               <input
-                ref={nameRef}
+                ref={manager.nameRef}
                 id={nameId}
                 type="text"
                 value={draft.name}
@@ -337,7 +215,7 @@ export function TagManagerDialog({ runId, onClose }: { runId: string; onClose: (
               >
                 <option value="">없음</option>
                 {DIGITS.map((digit) => {
-                  const owner = takenBy(digit);
+                  const owner = manager.takenBy(digit);
                   return (
                     <option key={digit} value={digit} disabled={Boolean(owner)}>
                       {digit}
@@ -375,10 +253,10 @@ export function TagManagerDialog({ runId, onClose }: { runId: string; onClose: (
         ) : (
           <div className="case-actions">
             <button
-              ref={newButtonRef}
+              ref={manager.newButtonRef}
               type="button"
               className="button primary"
-              onClick={() => startEdit(null)}
+              onClick={() => manager.startEdit(null)}
               data-testid="tag-new"
             >
               새 태그

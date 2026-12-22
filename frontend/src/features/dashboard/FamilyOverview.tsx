@@ -4,7 +4,7 @@
  */
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { type ReactNode, useCallback, useEffect, useId, useState } from "react";
+import { type ReactNode, type Ref, useCallback, useEffect, useId, useState } from "react";
 import type { ReviewMapMark } from "../../api/caseDb";
 import { api } from "../../api/client";
 import type { RunTree } from "../../api/runs";
@@ -14,13 +14,19 @@ import { formatTimeRange, formatTimestamp, zoneShort } from "../../utils/time";
 import { formatCount } from "../grid/gridUtils";
 import { fetchTimelineHistogram } from "../views/HistogramView";
 import { FAMILY_VERDICTS, type FamilyRow, familyOverview, fitBars, OTHER_FAMILY } from "./familyModel";
-import { inclusiveTo } from "./overviewModel";
+import { type ActivityBar, inclusiveTo } from "./overviewModel";
 
 const BAR_PITCH = 3;
 /** WHY: The timeline artifact-family filter accepts at most `row_conditions.MAX_FAMILIES` keys. */
 const MAX_FAMILIES = 512;
 
 const PREVIEW_ROWS = 3;
+
+/** WHY: Truncated review maps lack some verdicts, so their counts are lower bounds. */
+interface FamilyReview {
+  marks: readonly ReviewMapMark[];
+  truncated: boolean;
+}
 
 interface TimelineEvent {
   timestamp?: string;
@@ -75,6 +81,138 @@ function FamilyPreview({ runId, row, keys }: { runId: string; row: FamilyRow; ke
   );
 }
 
+/** One family of the overview: its bars on the shared date axis, verdicts, pivots and preview. */
+function FamilyItem({
+  runId,
+  row,
+  peak,
+  unitWord,
+  keys,
+  previewId,
+  isOpen,
+  onToggle,
+  barsRef,
+  review,
+  reviewFailed,
+  onOpenFamily,
+  onOpenTimeline,
+}: {
+  runId: string;
+  row: FamilyRow;
+  /** The axis slot of the row's tallest bar. */
+  peak: ActivityBar | undefined;
+  unitWord: string;
+  /** Artifact-family keys behind the row (several for the folded one). */
+  keys: readonly string[];
+  previewId: string;
+  isOpen: boolean;
+  onToggle: () => void;
+  barsRef: Ref<HTMLSpanElement> | undefined;
+  review: FamilyReview | undefined;
+  reviewFailed: boolean;
+  onOpenFamily: () => void;
+  onOpenTimeline: (fromMs: number, toMs: number) => void;
+}) {
+  const { timezone } = useTimezone();
+  const max = Math.max(1, ...row.bars);
+  const verdicts = FAMILY_VERDICTS.filter((verdict) => row.verdicts[verdict] > 0);
+  // WHY: A folded family can only open when its artifact keys are known and fit the server's filter limit.
+  const linkOff = !keys.length
+    ? "접힌 계열 목록이 없어 열 수 없습니다"
+    : keys.length > MAX_FAMILIES
+      ? `접힌 계열이 ${formatCount(keys.length)}개라 한 번에 열 수 없습니다`
+      : null;
+  return (
+    <li className="dash-family" data-testid="dash-family">
+      <div className="dash-family-head">
+        <span className="dash-family-name">{row.label}</span>
+        <span className="dash-family-count">{formatCount(row.count)}건</span>
+        <span
+          className="dash-family-bars"
+          ref={barsRef}
+          data-testid="family-overview.img.dash-family-bars"
+          role="img"
+          aria-label={`${unitWord}별 이벤트, 가장 많은 ${unitWord} ${peak?.label ?? ""} ${formatCount(row.bars[row.peak] ?? 0)}건`}
+        >
+          {row.bars.map((value, index) => (
+            <span
+              // biome-ignore lint/suspicious/noArrayIndexKey: one bar per axis slot, in axis order
+              key={index}
+              className="dash-family-bar"
+              style={{ blockSize: `${value ? Math.max(8, (value / max) * 100) : 0}%` }}
+            />
+          ))}
+        </span>
+        <span className="dash-family-verdicts">
+          {!review ? (
+            <span className="dash-family-none">{reviewFailed ? "판정 수를 읽지 못함" : "판정 읽는 중…"}</span>
+          ) : verdicts.length ? (
+            verdicts.map((verdict) => (
+              <span
+                key={verdict}
+                className="verdict"
+                data-verdict={verdict}
+                title={`${VERDICT_META[verdict].label} ${row.verdicts[verdict]}건${review.truncated ? " 이상 (판정 목록이 상한에서 잘림)" : ""}`}
+              >
+                <VerdictShape status={verdict} />
+                <span className="visually-hidden">{VERDICT_META[verdict].label}</span>
+                {formatCount(row.verdicts[verdict])}
+                {review.truncated ? "+" : ""}
+              </span>
+            ))
+          ) : (
+            <span className="dash-family-none">{review.truncated ? "판정 0+" : "판정 없음"}</span>
+          )}
+        </span>
+        <span className="dash-family-actions">
+          <button
+            type="button"
+            data-testid="family-overview.button.open-family"
+            className="button ghost"
+            disabled={!row.open}
+            title={row.open ? undefined : "트리에 따로 없는 계열이라 목록으로 열 수 없습니다"}
+            aria-label={`${row.label}만 보기`}
+            onClick={onOpenFamily}
+          >
+            이 계열만
+          </button>
+          <button
+            type="button"
+            data-testid="family-overview.button.open-peak-timeline"
+            className="button ghost"
+            disabled={!peak || linkOff !== null}
+            title={
+              linkOff ?? (peak ? `가장 많은 ${unitWord} ${peak.label}의 ${row.label} 이벤트` : undefined)
+            }
+            aria-label={`${row.label} 가장 많은 ${unitWord} ${peak?.label ?? ""} 이벤트를 타임라인에서 보기`}
+            onClick={() => peak && !linkOff && onOpenTimeline(peak.startMs, peak.endMs)}
+          >
+            타임라인에서 보기
+          </button>
+        </span>
+      </div>
+      {row.busiest ? (
+        <button
+          type="button"
+          data-testid="family-overview.button.dash-family-busiest"
+          className="dash-family-busiest"
+          aria-expanded={isOpen}
+          aria-controls={isOpen ? previewId : undefined}
+          onClick={onToggle}
+        >
+          가장 붐빈 시각 {formatTimeRange(row.busiest.startMs, row.busiest.endMs - 1, timezone)} ·{" "}
+          {formatCount(row.busiest.count)}건 {isOpen ? "▾" : "▸"}
+        </button>
+      ) : null}
+      {isOpen && row.busiest ? (
+        <div id={previewId}>
+          <FamilyPreview runId={runId} row={row} keys={keys} />
+        </div>
+      ) : null}
+    </li>
+  );
+}
+
 export function FamilyOverview({
   runId,
   completed,
@@ -88,8 +226,7 @@ export function FamilyOverview({
   completed: boolean;
   events: number | undefined;
   tree: RunTree | undefined;
-  /** WHY: Truncated review maps lack some verdicts, so their counts are lower bounds. */
-  review: { marks: readonly ReviewMapMark[]; truncated: boolean } | undefined;
+  review: FamilyReview | undefined;
   reviewFailed: boolean;
   /**
    * WHY: Use the evidence tree's `emptyFamilies` so the tree and overview agree on the count.
@@ -176,115 +313,29 @@ export function FamilyOverview({
           </span>
         </div>
         <ol className="dash-family-list">
-          {fitted.rows.map((row, index) => {
-            const max = Math.max(1, ...row.bars);
-            const peak = fitted.axis[row.peak];
-            const isOpen = open.has(row.key);
-            const previewId = `${headingId}-${row.key}`;
-            const verdicts = FAMILY_VERDICTS.filter((verdict) => row.verdicts[verdict] > 0);
-            const keys = familyKeys(row).length;
-            // WHY: A folded family can only open when its artifact keys are known and fit the server's filter limit.
-            const linkOff = !keys
-              ? "접힌 계열 목록이 없어 열 수 없습니다"
-              : keys > MAX_FAMILIES
-                ? `접힌 계열이 ${formatCount(keys)}개라 한 번에 열 수 없습니다`
-                : null;
-            return (
-              <li key={row.key} className="dash-family" data-testid="dash-family">
-                <div className="dash-family-head">
-                  <span className="dash-family-name">{row.label}</span>
-                  <span className="dash-family-count">{formatCount(row.count)}건</span>
-                  <span
-                    className="dash-family-bars"
-                    ref={index === 0 ? measure : undefined}
-                    role="img"
-                    aria-label={`${unitWord}별 이벤트, 가장 많은 ${unitWord} ${peak?.label ?? ""} ${formatCount(row.bars[row.peak] ?? 0)}건`}
-                  >
-                    {row.bars.map((value, index) => (
-                      <span
-                        // biome-ignore lint/suspicious/noArrayIndexKey: one bar per axis slot, in axis order
-                        key={index}
-                        className="dash-family-bar"
-                        style={{ blockSize: `${value ? Math.max(8, (value / max) * 100) : 0}%` }}
-                      />
-                    ))}
-                  </span>
-                  <span className="dash-family-verdicts">
-                    {!review ? (
-                      <span className="dash-family-none">
-                        {reviewFailed ? "판정 수를 읽지 못함" : "판정 읽는 중…"}
-                      </span>
-                    ) : verdicts.length ? (
-                      verdicts.map((verdict) => (
-                        <span
-                          key={verdict}
-                          className="verdict"
-                          data-verdict={verdict}
-                          title={`${VERDICT_META[verdict].label} ${row.verdicts[verdict]}건${review.truncated ? " 이상 (판정 목록이 상한에서 잘림)" : ""}`}
-                        >
-                          <VerdictShape status={verdict} />
-                          <span className="visually-hidden">{VERDICT_META[verdict].label}</span>
-                          {formatCount(row.verdicts[verdict])}
-                          {review.truncated ? "+" : ""}
-                        </span>
-                      ))
-                    ) : (
-                      <span className="dash-family-none">{review.truncated ? "판정 0+" : "판정 없음"}</span>
-                    )}
-                  </span>
-                  <span className="dash-family-actions">
-                    <button
-                      type="button"
-                      data-testid="family-overview.button.open-family"
-                      className="button ghost"
-                      disabled={!row.open}
-                      title={row.open ? undefined : "트리에 따로 없는 계열이라 목록으로 열 수 없습니다"}
-                      aria-label={`${row.label}만 보기`}
-                      onClick={() => row.open && navigate({ runId, ...row.open, ...tz })}
-                    >
-                      이 계열만
-                    </button>
-                    <button
-                      type="button"
-                      data-testid="family-overview.button.open-peak-timeline"
-                      className="button ghost"
-                      disabled={!peak || linkOff !== null}
-                      title={
-                        linkOff ??
-                        (peak ? `가장 많은 ${unitWord} ${peak.label}의 ${row.label} 이벤트` : undefined)
-                      }
-                      aria-label={`${row.label} 가장 많은 ${unitWord} ${peak?.label ?? ""} 이벤트를 타임라인에서 보기`}
-                      onClick={() => peak && !linkOff && openTimeline(row, peak.startMs, peak.endMs)}
-                    >
-                      타임라인에서 보기
-                    </button>
-                  </span>
-                </div>
-                {row.busiest ? (
-                  <button
-                    type="button"
-                    className="dash-family-busiest"
-                    aria-expanded={isOpen}
-                    aria-controls={isOpen ? previewId : undefined}
-                    onClick={() => {
-                      const next = new Set(open);
-                      if (isOpen) next.delete(row.key);
-                      else next.add(row.key);
-                      setOpened(next);
-                    }}
-                  >
-                    가장 붐빈 시각 {formatTimeRange(row.busiest.startMs, row.busiest.endMs - 1, timezone)} ·{" "}
-                    {formatCount(row.busiest.count)}건 {isOpen ? "▾" : "▸"}
-                  </button>
-                ) : null}
-                {isOpen && row.busiest ? (
-                  <div id={previewId}>
-                    <FamilyPreview runId={runId} row={row} keys={familyKeys(row)} />
-                  </div>
-                ) : null}
-              </li>
-            );
-          })}
+          {fitted.rows.map((row, index) => (
+            <FamilyItem
+              key={row.key}
+              runId={runId}
+              row={row}
+              peak={fitted.axis[row.peak]}
+              unitWord={unitWord}
+              keys={familyKeys(row)}
+              previewId={`${headingId}-${row.key}`}
+              isOpen={open.has(row.key)}
+              onToggle={() => {
+                const next = new Set(open);
+                if (next.has(row.key)) next.delete(row.key);
+                else next.add(row.key);
+                setOpened(next);
+              }}
+              barsRef={index === 0 ? measure : undefined}
+              review={review}
+              reviewFailed={reviewFailed}
+              onOpenFamily={() => row.open && navigate({ runId, ...row.open, ...tz })}
+              onOpenTimeline={(fromMs, toMs) => openTimeline(row, fromMs, toMs)}
+            />
+          ))}
         </ol>
       </>
     );
