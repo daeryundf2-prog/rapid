@@ -304,6 +304,15 @@ class FlagContext:
         return True if parent and parent in self.file_dirs else None
 
 
+def shortcut_key(path: str) -> str:
+    return path.replace("/", "\\").casefold()
+
+
+def shortcut_written(row: RowView, ctx: FlagContext) -> dt.datetime | None:
+    """When a shortcut file was last written: its own time, else the time the file listing of the image gives."""
+    return row.time("modified_at") or parse_time((ctx.shared.get("shortcut_times") or {}).get(shortcut_key(row.path())))
+
+
 # --- value helpers -------------------------------------------------------------------
 
 _FRACTION = re.compile(r"(\.\d{6})\d+")

@@ -317,7 +317,7 @@ rules:
   family: shortcut
   grade: C
   label_ko: 바로 가기 대상 시각 이상
-  rationale_ko: '대상 생성 시각이 바로 가기 기록 시각보다 늦거나, LinkInfo가 있는데 대상 시각이 모두 0: 조작·복사.'
+  rationale_ko: '대상 생성 시각이 바로 가기 기록 시각보다 늦거나, LinkInfo가 있는데 대상 시각이 모두 0: 조작·복사. 바로 가기 기록 시각은 이미지 목록에 있을 때만 비교.'
   false_positive_ko: 복사된 LNK.
   sources: *id001
   version: 2

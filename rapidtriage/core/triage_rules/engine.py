@@ -43,6 +43,7 @@ from .base import (
     Rule,
     as_list,
     parse_time,
+    shortcut_key,
     split_windows_path,
 )
 from .catalog import Catalog, load_catalog
@@ -225,6 +226,7 @@ def _files_context(ctx: FlagContext, files: FilesOutput, *, max_rows: int | None
     """Fold the file listing into ``ctx`` (at most ``max_rows`` rows); returns the ``files_context`` summary block."""
     cap = FILES_CONTEXT_MAX_ROWS if max_rows is None else max_rows
     mtimes: dict[str, object] = {}
+    shortcut_times: dict[str, object] = {}
     folded = 0
     unlisted = 0
     capped = False
@@ -252,6 +254,8 @@ def _files_context(ctx: FlagContext, files: FilesOutput, *, max_rows: int | None
                 modified = row.get("fs_modified_at") or row.get("modified_at")
                 if path and modified and name.rsplit(".", 1)[-1] in DOCUMENT_MTIME_EXTENSIONS:
                     mtimes[path.casefold()] = modified
+                elif name.endswith(".lnk") and row.get("fs_modified_at"):
+                    shortcut_times[shortcut_key(path)] = row["fs_modified_at"]
             if capped:
                 break
         else:
@@ -267,6 +271,7 @@ def _files_context(ctx: FlagContext, files: FilesOutput, *, max_rows: int | None
     else:
         ctx.file_paths_known = bool(ctx.file_paths)
     ctx.shared["file_mtimes"] = mtimes
+    ctx.shared["shortcut_times"] = shortcut_times
     block: dict[str, object] = {
         "rows_folded": folded,
         "max_rows": cap,

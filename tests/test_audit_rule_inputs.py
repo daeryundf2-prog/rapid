@@ -162,5 +162,22 @@ class MessageFieldTests(unittest.TestCase):
         self.assertEqual([item["index"] for item in flags["messenger.disappearing_on"]], [1])
 
 
+class ShortcutTimeTests(unittest.TestCase):
+    def test_shortcut_file_times_come_from_the_image_listing(self) -> None:
+        """MS-SHLLINK holds no time of the link file itself; $STANDARD_INFORMATION of the listing does. A copy's time is none."""
+        folder = r"C:\Users\kim\Recent"
+        links = [
+            {"artifact_type": "recent-shortcut", "path": rf"{folder}\f{index}.lnk", "details": {"target_path": rf"C:\d\f{index}.txt", "target_created_at": created, "target_modified_at": created}}
+            for index, created in enumerate(["2024-05-01T12:00:00Z", *["2024-04-01T00:00:00Z"] * 19])
+        ]
+        usb = {"artifact_type": "windows-usb-device", "path": "SYSTEM", "details": {"key_path": "SYSTEM\\\\ControlSet001\\\\Enum\\\\USBSTOR\\\\Disk&Ven_X\\\\1", "friendly_name": "Stick", "last_arrival_at": "2024-05-01T10:10:00Z"}}
+        kinds = {"recent-files": links, "windows-registry": [usb]}
+        for field, fires in (("fs_modified_at", True), ("source_file_mtime", False)):
+            listing = {"summary": {}, "candidates": [{"path": rf"{folder}\f{index}.lnk", "name": f"f{index}.lnk", field: f"2024-05-01T10:{index:02}:00Z"} for index in range(20)]}
+            flags, _ = run_rows(kinds, files=listing)
+            self.assertEqual([item["index"] for item in flags.get("lnk.timestamp_anomaly", [])], [0] if fires else [], field)
+            self.assertEqual("usb.mass_storage_activity" in flags, fires, field)
+
+
 if __name__ == "__main__":
     unittest.main()

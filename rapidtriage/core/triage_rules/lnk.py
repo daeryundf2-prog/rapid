@@ -17,6 +17,7 @@ from .base import (
     parse_time,
     register,
     select,
+    shortcut_written,
     split_windows_path,
     under_system_dir,
     user_writable_marker,
@@ -206,7 +207,7 @@ class TimestampAnomaly(Rule):
         created = parse_time(row.get("target_created_at"))
         modified = parse_time(row.get("target_modified_at"))
         accessed = parse_time(row.get("target_accessed_at"))
-        link_written = parse_time(row.get("modified_at"))
+        link_written = shortcut_written(row, ctx)
         tolerance = dt.timedelta(minutes=float(self.param("tolerance_minutes", 1)))
         if created is not None and link_written is not None and created > link_written + tolerance:
             return RuleResult(evidence(target_created_at=created, shortcut_modified_at=link_written, target=lnk_target(row)), note="대상 생성 시각이 바로 가기 기록 시각보다 늦음")
