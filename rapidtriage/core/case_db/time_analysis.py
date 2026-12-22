@@ -450,6 +450,9 @@ def build_timezone_validation(
     }
 
 
+CLOCK_SKEW_WARNING_EXPORT_LIMIT = 100
+
+
 def attach_clock_skew_warning_row_hash(warning: Mapping[str, object]) -> dict[str, object]:
     row = dict(warning)
     row["clock_skew_warning_row_hash"] = stable_payload_sha256(
@@ -481,7 +484,7 @@ def build_clock_skew_baseline_manifest(
         "item_number": 98,
         "parsed_timestamp_count": parsed_timestamp_count,
         "warning_count": len(warnings),
-        "warning_row_hashes": [str(item.get("clock_skew_warning_row_hash") or "") for item in warnings],
+        "warning_row_hashes": [str(item.get("clock_skew_warning_row_hash") or "") for item in warnings[:CLOCK_SKEW_WARNING_EXPORT_LIMIT]],
         "earliest_timestamp": earliest,
         "latest_timestamp": latest,
         "clock_skew_range_matrix": range_matrix,
@@ -703,17 +706,17 @@ def build_clock_skew_analysis(
         blockers.append(CLOCK_SKEW_TRUSTED_DIFF_BLOCKER_98)
     earliest = min((value.isoformat() for value in instants), default="")
     latest = max((value.isoformat() for value in instants), default="")
-    warnings_for_report = warnings[:100]
+    warnings_for_report = warnings[:CLOCK_SKEW_WARNING_EXPORT_LIMIT]
     clock_manifest = build_clock_skew_baseline_manifest(
         parsed_timestamp_count=parsed_count,
-        warnings=warnings_for_report,
+        warnings=warnings,
         earliest=earliest,
         latest=latest,
         trusted_diff=trusted_diff,
     )
     report_grade_validation_plan = build_clock_skew_report_grade_validation_plan(
         parsed_timestamp_count=parsed_count,
-        warnings=warnings_for_report,
+        warnings=warnings,
         earliest=earliest,
         latest=latest,
         clock_manifest=clock_manifest,
@@ -735,6 +738,7 @@ def build_clock_skew_analysis(
             "event_count": len(rows),
             "parsed_timestamp_count": parsed_count,
             "warning_count": len(warnings),
+            "exported_warning_count": len(warnings_for_report),
             "earliest_timestamp": earliest,
             "latest_timestamp": latest,
             "clock_skew_baseline_manifest_hash": clock_manifest["manifest_hash"],

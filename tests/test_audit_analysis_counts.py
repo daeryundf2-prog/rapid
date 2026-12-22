@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sqlite3
 import unittest
 
 from tests.test_audit_rule_conclusions import collect_events, event_xml, logon
@@ -11,6 +12,7 @@ from rapidtriage.core.analysis.correlated_timeline import build_correlated_timel
 from rapidtriage.core.analysis.entities import build_entity_view
 from rapidtriage.core.run.summary.disclosures import summarize_input_row_truncation
 from rapidtriage.core.timeline.stats import TimelineStats
+from rapidtriage.core.case_db.time_analysis import build_clock_skew_analysis
 from rapidtriage.core.case_report import build_case_report_markdown
 from rapidtriage.core.reporting import append_extract_section, append_hit_sections
 
@@ -131,6 +133,21 @@ class TimelineCountTests(unittest.TestCase):
         run_summary = {"steps": [], "summary": {"counts": {"validation_issues": 7}}}
         text = self._report("korean-expert", run_summary=run_summary, bookmarks=[], items=[])
         self.assertIn("- 검증 상태: validation_issues=7", text)
+
+    def test_clock_warnings_are_counted_before_the_export_cut(self) -> None:
+        """Warnings are exported in time order, 100 at most: the ones about the future are always the last."""
+        connection = sqlite3.connect(":memory:")
+        connection.row_factory = sqlite3.Row
+        connection.execute("CREATE TABLE event (id INTEGER PRIMARY KEY, case_id, timestamp, timezone, source, event_type, description)")
+        stamps = [f"1970-01-01T00:{index // 60:02}:{index % 60:02}+00:00" for index in range(100)] + ["2399-01-01T00:00:00+00:00"]
+        connection.executemany(
+            "INSERT INTO event (case_id, timestamp, timezone, source, event_type) VALUES ('c', ?, 'UTC', 's', 't')", [(stamp,) for stamp in stamps]
+        )
+        result = build_clock_skew_analysis(connection, "c")
+        connection.close()
+        matrix = result["clock_skew_baseline_manifest"]["clock_skew_range_matrix"]
+        self.assertEqual(matrix["warning_type_counts"], {"timestamp-before-1980": 100, "timestamp-in-future": 1})
+        self.assertEqual((matrix["warning_count"], result["summary"]["warning_count"], len(result["warnings"])), (101, 101, 100))
 
 
 if __name__ == "__main__":
