@@ -10,6 +10,7 @@ from xml.etree import ElementTree
 from rapidtriage.core.artifact_export import (
     ArtifactTypeSource,
     build_artifact_export_workbook,
+    build_cover_fields,
 )
 
 _NS = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
