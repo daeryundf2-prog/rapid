@@ -593,29 +593,15 @@ def build_native_evtx_event_record(
     # Legacy text tokens in binxml_system_fields remain separate evidence.
     timestamp_iso = filetime_to_iso(fields.created_filetime)
     event_created_at = timestamp_iso if timestamp_status == "ok" else ""
-    data = {
-        "evtx_parse_status": "native-binary-decoded" if decoded is not None else "native-binary-partial",
-        "evtx_reader_strategy": NATIVE_EVTX_READER_STRATEGY,
-        "evtx_native_parse_scope": NATIVE_EVTX_PARSE_SCOPE,
-        "evtx_decoder_version": EVTX_NATIVE_DECODER_VERSION if decoded is not None else "legacy-token-scan",
-        "evtx_decode_error": decode_error,
-        "evtx_record_state": record_state,
-        "evtx_binxml_status": binxml_status,
-        "evtx_field_fidelity": (
-            EVTX_DECODED_FIELD_FIDELITY if decoded is not None else native_evtx_field_fidelity(binxml_status)
-        ),
-        "evtx_binxml": binxml,
-        **_promoted_field_blocks(fields.promoted),
-        "event_data_source": fields.event_data_source,
-        "evtx_record_offset": offset,
-        "evtx_recovery_status": recovery_context["status"],
-        "evtx_allocation_status": recovery_context["allocation_status"],
-        "native_message_preview": fields.raw_preview,
-        "ProviderName": native_indicators.get("provider_name", ""),
-        "Channel": native_indicators.get("channel", ""),
-        "Computer": native_indicators.get("computer", ""),
-    }
-    data.update(fields.promoted["flat_fields"])
+    data = _native_row_data(
+        fields,
+        offset=offset,
+        record_state=record_state,
+        is_decoded=decoded is not None,
+        decode_error=decode_error,
+        binxml_status=binxml_status,
+        recovery_context=recovery_context,
+    )
     details = normalize_event_details(
         parser=EVTX_NATIVE_PARSER,
         source_format="evtx",
@@ -826,6 +812,43 @@ def _next_record_sequence(context: NativeEvtxFileContext, record_id: int, record
     sequence = native_evtx_sequence(record_id, context.previous_record_id)
     context.previous_record_id = record_id or context.previous_record_id
     return sequence
+
+
+def _native_row_data(
+    fields: _NativeRecordFields,
+    *,
+    offset: int,
+    record_state: str,
+    is_decoded: bool,
+    decode_error: str,
+    binxml_status: str,
+    recovery_context: Mapping[str, object],
+) -> dict[str, object]:
+    """Decoder bookkeeping and decoded fields: the ``data`` of the row, repeated at its top level."""
+    native_indicators = fields.native_indicators
+    return {
+        "evtx_parse_status": "native-binary-decoded" if is_decoded else "native-binary-partial",
+        "evtx_reader_strategy": NATIVE_EVTX_READER_STRATEGY,
+        "evtx_native_parse_scope": NATIVE_EVTX_PARSE_SCOPE,
+        "evtx_decoder_version": EVTX_NATIVE_DECODER_VERSION if is_decoded else "legacy-token-scan",
+        "evtx_decode_error": decode_error,
+        "evtx_record_state": record_state,
+        "evtx_binxml_status": binxml_status,
+        "evtx_field_fidelity": (
+            EVTX_DECODED_FIELD_FIDELITY if is_decoded else native_evtx_field_fidelity(binxml_status)
+        ),
+        "evtx_binxml": fields.binxml,
+        **_promoted_field_blocks(fields.promoted),
+        "event_data_source": fields.event_data_source,
+        "evtx_record_offset": offset,
+        "evtx_recovery_status": recovery_context["status"],
+        "evtx_allocation_status": recovery_context["allocation_status"],
+        "native_message_preview": fields.raw_preview,
+        "ProviderName": native_indicators.get("provider_name", ""),
+        "Channel": native_indicators.get("channel", ""),
+        "Computer": native_indicators.get("computer", ""),
+        **fields.promoted["flat_fields"],
+    }
 
 
 def _promoted_field_blocks(promoted: Mapping[str, object]) -> dict[str, object]:

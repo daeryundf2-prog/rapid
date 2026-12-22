@@ -54,40 +54,17 @@ def build_eventlog_file_record(
     if native_chunk_count is not None:
         extra["native_chunk_count"] = native_chunk_count
     stats = native_stats or {}
-    missing_chunks = int(stats.get("missing_declared_chunk_count", 0))
-    missing_bytes = int(stats.get("missing_declared_byte_count", 0))
-    short_chunks = int(stats.get("short_active_chunk_count", 0))
-    declared_range_short = bool(missing_chunks or missing_bytes or short_chunks)
-    chunk_walk = "partial-chunk-walk" if declared_range_short else "complete-chunk-walk"
+    declared_range_short = bool(
+        stats.get("missing_declared_chunk_count")
+        or stats.get("missing_declared_byte_count")
+        or stats.get("short_active_chunk_count")
+    )
+    decoded_count = stats.get("decoded_record_count")
+    fallback_count = stats.get("fallback_record_count")
+    fully_decoded = bool(decoded_count and not fallback_count)
     if native_stats is not None:
-        decoded = int(stats.get("decoded_record_count", 0))
-        fallback = int(stats.get("fallback_record_count", 0))
         if "declared_chunk_count" in stats:
-            first_missing = int(stats.get("first_missing_declared_chunk_index", -1))
-            extra.update(
-                {
-                    "native_declared_chunk_count": int(stats["declared_chunk_count"]),
-                    "native_missing_declared_chunk_count": missing_chunks,
-                    "native_short_active_chunk_count": short_chunks,
-                    "native_first_missing_chunk_index": first_missing if first_missing >= 0 else None,
-                    "native_first_missing_chunk_offset": (
-                        EVTX_FILE_HEADER_SIZE + first_missing * EVTX_CHUNK_SIZE if first_missing >= 0 else None
-                    ),
-                    "native_declared_end_offset": int(stats.get("declared_end_offset", 0)),
-                    "native_data_end_offset": int(stats.get("data_end_offset", 0)),
-                    "native_missing_declared_byte_count": missing_bytes,
-                    "native_chunk_walk_status": (
-                        "declared-range-incomplete" if declared_range_short else "declared-range-complete"
-                    ),
-                }
-            )
-            if declared_range_short:
-                extra["native_truncation_note_ko"] = (
-                    f"파일 헤더는 활성 청크 {int(stats['declared_chunk_count'])}개(끝 오프셋 "
-                    f"{int(stats.get('declared_end_offset', 0))})를 선언하지만 실제 데이터는 오프셋 "
-                    f"{int(stats.get('data_end_offset', 0))}에서 끝나며, 누락 청크 {missing_chunks}개·"
-                    f"불완전 청크 {short_chunks}개입니다. 누락 구간의 레코드는 집계되지 않았습니다."
-                )
+            extra.update(_declared_range_fields(stats, declared_range_short))
         extra.update(
             {
                 "native_live_record_count": int(stats.get("live_record_count", 0)),
@@ -96,8 +73,8 @@ def build_eventlog_file_record(
                 "native_unchunked_record_count": int(stats.get(f"{EVTX_RECORD_STATE_UNCHUNKED}_record_count", 0)),
                 "native_slack_duplicate_count": int(stats.get("slack_duplicate_count", 0)),
                 "stale_below_first_record_count": int(stats.get("stale_below_first_record_count", 0)),
-                "native_decoded_record_count": decoded,
-                "native_fallback_record_count": fallback,
+                "native_decoded_record_count": int(decoded_count or 0),
+                "native_fallback_record_count": int(fallback_count or 0),
                 "native_decode_error_count": int(stats.get("decode_error_count", 0)),
                 "native_timestamp_out_of_range_count": int(stats.get("timestamp_out_of_range_count", 0)),
                 "native_active_chunk_count": int(stats.get("active_chunk_count", 0)),
@@ -116,6 +93,13 @@ def build_eventlog_file_record(
         # Chunk/record-candidate rows were counted but not emitted
         # (``--eventlog-structure-rows`` restores them).
         extra["structure_rows_emitted"] = False
+    if native_record_count and decoded_count:
+        chunk_walk = "partial-chunk-walk" if declared_range_short else "complete-chunk-walk"
+        parse_status = f"{chunk_walk}-decoded" if fully_decoded else f"{chunk_walk}-partial-decode"
+    elif native_record_count:
+        parse_status = "partial-record-scan"
+    else:
+        parse_status = "candidate-record-scan" if native_record_candidate_count else "no-records-emitted"
     return ArtifactRecord(
         provider=PROVIDER_NAME,
         artifact_type="eventlog-file",
@@ -133,23 +117,11 @@ def build_eventlog_file_record(
             "channel_hint": channel_hint_from_path(path),
             "native_record_count": native_record_count,
             "native_record_candidate_count": native_record_candidate_count,
-            "native_parse_status": (
-                (
-                    f"{chunk_walk}-decoded"
-                    if stats.get("decoded_record_count") and not stats.get("fallback_record_count")
-                    else f"{chunk_walk}-partial-decode"
-                    if stats.get("decoded_record_count")
-                    else "partial-record-scan"
-                )
-                if native_record_count
-                else ("candidate-record-scan" if native_record_candidate_count else "no-records-emitted")
-            ),
+            "native_parse_status": parse_status,
             "native_parser_scope": NATIVE_EVTX_PARSE_SCOPE,
             "native_reader_strategy": NATIVE_EVTX_READER_STRATEGY,
             "native_binxml_status": (
-                EVTX_DECODED_BINXML_STATUS
-                if stats.get("decoded_record_count") and not stats.get("fallback_record_count")
-                else NATIVE_EVTX_BINXML_STATUS
+                EVTX_DECODED_BINXML_STATUS if fully_decoded else NATIVE_EVTX_BINXML_STATUS
             ),
             "native_capabilities": NATIVE_EVTX_CAPABILITIES,
             "native_report_grade_blockers": NATIVE_EVTX_REPORT_GRADE_BLOCKERS,
@@ -159,6 +131,36 @@ def build_eventlog_file_record(
             **extra,
         },
     )
+
+
+def _declared_range_fields(stats: Mapping[str, int], declared_range_short: bool) -> dict[str, object]:
+    """Chunks and bytes the EVTX file header declares against what the file holds."""
+    declared_chunks = int(stats["declared_chunk_count"])
+    declared_end = int(stats.get("declared_end_offset", 0))
+    data_end = int(stats.get("data_end_offset", 0))
+    missing_chunks = int(stats.get("missing_declared_chunk_count", 0))
+    short_chunks = int(stats.get("short_active_chunk_count", 0))
+    first_missing = int(stats.get("first_missing_declared_chunk_index", -1))
+    fields: dict[str, object] = {
+        "native_declared_chunk_count": declared_chunks,
+        "native_missing_declared_chunk_count": missing_chunks,
+        "native_short_active_chunk_count": short_chunks,
+        "native_first_missing_chunk_index": first_missing if first_missing >= 0 else None,
+        "native_first_missing_chunk_offset": (
+            EVTX_FILE_HEADER_SIZE + first_missing * EVTX_CHUNK_SIZE if first_missing >= 0 else None
+        ),
+        "native_declared_end_offset": declared_end,
+        "native_data_end_offset": data_end,
+        "native_missing_declared_byte_count": int(stats.get("missing_declared_byte_count", 0)),
+        "native_chunk_walk_status": "declared-range-incomplete" if declared_range_short else "declared-range-complete",
+    }
+    if declared_range_short:
+        fields["native_truncation_note_ko"] = (
+            f"파일 헤더는 활성 청크 {declared_chunks}개(끝 오프셋 {declared_end})를 선언하지만 "
+            f"실제 데이터는 오프셋 {data_end}에서 끝나며, 누락 청크 {missing_chunks}개·"
+            f"불완전 청크 {short_chunks}개입니다. 누락 구간의 레코드는 집계되지 않았습니다."
+        )
+    return fields
 
 
 def build_etl_trace_inventory_record(path: Path) -> ArtifactRecord:
