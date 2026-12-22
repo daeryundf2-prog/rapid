@@ -1,6 +1,14 @@
 import { baseName, formatBytes, str } from "../common";
 import { type ArtifactSummary, clip, count, type Details, dot, firstStr, num } from "./values";
 
+// WHY: format of the TCC artifact field `allowed`: true / false / "limited" / "unknown"; earlier runs wrote "" for unknown.
+export function tccAccessLabel(value: unknown): string {
+  if (value === undefined || value === null) return "";
+  if (value === true) return "허용";
+  if (value === false) return "거부";
+  return value === "limited" ? "제한적 허용" : "불명";
+}
+
 export function macosSummary(type: string, details: Details, name: string): ArtifactSummary | undefined {
   // macOS 시스템 — macos.py: 격리 이벤트는 QuarantineEventsV2 하나(L299), TCC 권한은 TCC.db
   // 하나(L358)에서 전부 나온다. 받은 주소 / 권한을 요구한 앱이 행을 가른다.
@@ -11,16 +19,10 @@ export function macosSummary(type: string, details: Details, name: string): Arti
     };
   }
   if (type === "macos-tcc-permission") {
-    // extract_tcc_rows L406-422; allowed 는 allowed_from_tcc (L439) 의 bool 또는 "".
     const client = str(details.client);
     return {
       title: dot(str(details.service), client ? baseName(client) || client : "") || name,
-      detail: dot(
-        details.allowed === true ? "허용" : details.allowed === false ? "거부" : "",
-        str(details.auth_reason),
-        client,
-        str(details.owner),
-      ),
+      detail: dot(tccAccessLabel(details.allowed), str(details.auth_reason), client, str(details.owner)),
     };
   }
   if (type === "macos-launch-agent") {

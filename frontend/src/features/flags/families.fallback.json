@@ -1,5 +1,5 @@
 {
- "version": "0a5e476906fd82c9",
+ "version": "151392b422947546",
  "families": [
   {
    "id": "sam-account",
@@ -8187,7 +8187,13 @@
     },
     {
      "key": "allowed",
-     "label": "허용 여부"
+     "label": "허용 여부",
+     "value_labels": {
+      "true": "허용",
+      "false": "거부",
+      "limited": "제한적 허용",
+      "unknown": "불명"
+     }
     },
     {
      "key": "last_modified_at",

@@ -861,6 +861,12 @@ For OS/account specifically, exported group-membership rows now include SID/name
 
 Current macOS parser rows include user profile inventory, Safari/Chromium/Firefox history/download rows, Safari download rows correlated from LaunchServices `QuarantineEventsV2` with quarantine source table/row ID/source hash provenance, LaunchServices quarantine events, TCC privacy permissions with `service`, `client`, `allowed`, `last_modified_at`, `risk_flags`, and `risk_score`, and LaunchAgent plist fields such as `label`, `program`, `program_arguments`, and `run_at_load`. Native macOS inventory rows for Unified Logs, Spotlight stores, FSEvents, and APFS snapshot hints add source hashes, size, modified time, bounded string/path/URL pivots, risk flags, validation guidance, and reportability fields for search/review before dedicated macOS tooling validation.
 
+`macos-tcc-permission.allowed` is `true` (allowed), `false` (denied), `"limited"` (allowed for part of the data, such as selected photos) or `"unknown"` (the database marks the decision as unknown, or holds no value or one with no known meaning). Databases of macOS 11 and later give it from `auth_value` (`0` denied, `1` unknown, `2` allowed, `3` limited), which stays in the row as stored; older ones from their `allowed` column. Only `true` sets the `permission-allowed` risk flag. Earlier runs wrote `false` for `auth_value` 1 and 3, and `""` where no value could be read.
+
+A macOS browser history database that cannot be read gives a `browser-parse-error` row, and an unreadable `TCC.db` or `QuarantineEventsV2` a `collection-error` row, both with `error_type` and `error_message`.
+
+`timestamp_candidates` of `desktop-cloud-sync-row-candidate` rows holds ISO times. A number whose time would lie outside 1980-01-01 to 2100-01-01 is kept as the stored number, not shown as a date; `raw_value_preview` always holds the stored value.
+
 Current Linux parser rows include user inventory, shell history commands, SSH authorized-key hashes and known-host pivots, auth log events, auditd events, dpkg package/status events, Docker container config rows, cron entries, and systemd units. High-value fields include `user`, `uid`, `shell`, `command`, `src_ip`, `schedule`, `unit_name`, `exec_start`, `package`, `version`, `container_id`, `image`, `source_hashes`, `risk_flags`, and `risk_score`.
 
 <!-- parser-quality-r1 W4 (core): begin -->

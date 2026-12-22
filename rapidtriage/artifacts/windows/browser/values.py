@@ -8,6 +8,7 @@ import sqlite3
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
+from ..common import evidence_profile_folder
 from .constants import MAX_BROWSER_DEEP_FILE_HASH_BYTES
 
 SQLITE_HEADER = b"SQLite format 3\x00"
@@ -35,6 +36,7 @@ CHROMIUM_TRANSITION_QUALIFIERS = (
     (0x40000000, "CLIENT_REDIRECT"),
     (0x80000000, "SERVER_REDIRECT"),
 )
+WEBKIT_UNIX_OFFSET_SECONDS = 11_644_473_600
 WEBKIT_EPOCH = dt.datetime(1601, 1, 1, tzinfo=dt.timezone.utc)
 UNIX_EPOCH = dt.datetime(1970, 1, 1, tzinfo=dt.timezone.utc)
 
@@ -64,25 +66,25 @@ def browser_unique_preserve_order(values: Sequence[str]) -> list[str]:
     return unique
 
 
-def windows_browser_user_profile(path: Path, *, root: Path | None = None) -> dict[str, object]:
-    parts = list(path.resolve().parts)
-    lowered = [part.lower() for part in parts]
-    for index, part in enumerate(lowered):
-        if part == "users" and index + 1 < len(parts):
-            return {
-                "profile_name": parts[index + 1],
-                "profile_root": str(Path(*parts[: index + 2])) if index + 2 > 0 else "",
-                "relative_path": str(Path(*parts[index + 2 :])) if index + 2 < len(parts) else "",
-                "attribution_basis": "path-under-users-profile",
-                "root": str(root.resolve()) if root else "",
-                "validation_required": True,
-            }
+def windows_browser_user_profile(path: Path, *, root: Path) -> dict[str, object]:
+    """Evidence user of ``path``; a profile folder of the host that only holds the evidence copy is not one."""
+    source = path.resolve()
+    profile_root = evidence_profile_folder(source, root.resolve())
+    if profile_root is not None:
+        return {
+            "profile_name": profile_root.name,
+            "profile_root": str(profile_root),
+            "relative_path": str(source.relative_to(profile_root)),
+            "attribution_basis": "path-under-users-profile",
+            "root": str(root.resolve()),
+            "validation_required": True,
+        }
     return {
         "profile_name": "",
         "profile_root": "",
         "relative_path": str(path),
         "attribution_basis": "not-under-users-profile",
-        "root": str(root.resolve()) if root else "",
+        "root": str(root.resolve()),
         "validation_required": True,
     }
 

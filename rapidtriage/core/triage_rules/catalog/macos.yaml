@@ -67,6 +67,11 @@ families:
     label: 권한 받은 앱
   - key: allowed
     label: 허용 여부
+    value_labels:
+      'true': 허용
+      'false': 거부
+      limited: 제한적 허용
+      unknown: 불명
   - key: last_modified_at
     label: 권한 변경 시각
     format: time

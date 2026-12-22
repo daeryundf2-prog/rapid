@@ -51,7 +51,14 @@ MAX_CONTENT_FILE_HASH_BYTES = 4 * 1024 * 1024
 FILETIME_EPOCH = dt.datetime(1601, 1, 1, tzinfo=dt.timezone.utc)
 FILETIME_MIN = 116_444_736_000_000_000  # 1970-01-01
 FILETIME_MAX = 160_000_000_000_000_000  # ~2108
-UTF16_STRING = re.compile(rb"(?:[\x20-\x7e]\x00){6,}")
+# WHY: format: an ASCII run, or the start of a path whose first folder name is not ASCII.
+UTF16_STRING = re.compile(rb"(?:[\x20-\x7e]\x00){6,}|[A-Za-z]\x00:\x00\\\x00|\\\x00\\\x00")
+# WHY: encoding: UTF-16LE code units of text only, so no control character, no unpaired surrogate, no U+FFFE / U+FFFF.
+UTF16_TEXT = re.compile(
+    rb"(?:[\x20-\x7e\xa0-\xff]\x00|[\x00-\xff][\x01-\xd7\xe0-\xfe]|[\x00-\xfd]\xff|[\x00-\xff][\xd8-\xdb][\x00-\xff][\xdc-\xdf])*",
+    re.DOTALL,
+)
+MIN_UTF16_CHARS = 6
 # One path component of the INetCache layout: no separators, no drive / UNC / device
 # prefixes, no ``..``; a SecureDirectories slot is exactly 8 such characters.
 SAFE_COMPONENT = re.compile(r"^[^\\/:*?\"<>|\x00-\x1f]{1,255}$")
@@ -103,7 +110,8 @@ def split_user_url(url: str) -> tuple[str, str]:
         elif text.lower().startswith("cookie:"):
             text = text[7:]
     user, sep, rest = text.partition("@")
-    if sep and "/" not in user and " " not in user:
+    # WHY: the cache format is <username>@<URI>; an account name may hold spaces (USER_INFO_1), never "/" or ":".
+    if sep and "/" not in user and ":" not in user:
         return user, rest
     return "", text
 
@@ -117,9 +125,30 @@ def host_of(url: str) -> str:
 
 
 def utf16_strings(blob: object, limit: int = 32) -> list[str]:
+    """UTF-16LE strings that start with ASCII and end at a NUL or at the end of ``blob``; else only the ASCII run."""
     if not isinstance(blob, (bytes, bytearray)):
         return []
-    return [match.group(0).decode("utf-16-le", "replace") for match in UTF16_STRING.finditer(bytes(blob))][:limit]
+    data = bytes(blob)
+    strings: list[str] = []
+    consumed = 0
+    unterminated = [0, 0]
+    for match in UTF16_STRING.finditer(data):
+        start, end = match.span()
+        if start < consumed:
+            continue
+        # WHY: byte offsets up to here already read as text without a terminator; reading them again is quadratic.
+        if end >= unterminated[end % 2]:
+            text = UTF16_TEXT.match(data, end)
+            text_end = text.end() if text else end
+            if text_end >= len(data) - 1 or data[text_end : text_end + 2] == b"\x00\x00":
+                end = consumed = text_end
+            else:
+                unterminated[end % 2] = text_end
+        if end - start >= MIN_UTF16_CHARS * 2:
+            strings.append(data[start:end].decode("utf-16-le", "replace"))
+        if len(strings) >= limit:
+            break
+    return strings
 
 
 def safe_component(value: str) -> bool:

@@ -4,7 +4,7 @@ import datetime as dt
 import plistlib
 import re
 import sqlite3
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from pathlib import Path
 from xml.parsers.expat import ExpatError
 
@@ -18,6 +18,10 @@ from .windows.browser import (
     extract_chromium_history_and_downloads,
     extract_firefox_history,
     sqlite_table_exists,
+)
+from .windows.browser.row_records import (
+    BrowserRowContext,
+    browser_parse_error_record,
 )
 from .windows.common import open_sqlite_snapshot
 
@@ -38,6 +42,7 @@ LAUNCH_AGENT_DIRS = (
     ("Library", "LaunchDaemons"),
 )
 USER_TCC_DB = ("Library", "Application Support", "com.apple.TCC", "TCC.db")
+TCC_AUTH_VALUES = {0: False, 1: "unknown", 2: True, 3: "limited"}
 SYSTEM_TCC_DB = ("Library", "Application Support", "com.apple.TCC", "TCC.db")
 MACOS_NATIVE_TARGETS = (
     ("macos-unified-log-file", "macos-unified-log-native-inventory", ("private", "var", "db", "diagnostics"), {".tracev3", ".uuidtext", ".timesync"}),
@@ -161,7 +166,13 @@ def collect_macos_browsers(user_root: Path) -> Iterable[ArtifactRecord]:
             if not profile_dir.is_dir():
                 continue
             history_path = profile_dir / "History"
-            if not history_path.is_file():
+            errors: list[dict[str, object]] = []
+            history_rows, download_rows = (
+                extract_chromium_history_and_downloads(history_path, errors=errors) if history_path.is_file() else ([], [])
+            )
+            if history_rows or download_rows:
+                yield from browser_records(user_root, browser_name, profile_dir.name, history_path, history_rows, download_rows)
+            else:
                 yield from build_browser_storage_only_artifacts(
                     provider=MacOsSystemArtifactsProvider.name,
                     user=user_root.name,
@@ -172,10 +183,7 @@ def collect_macos_browsers(user_root: Path) -> Iterable[ArtifactRecord]:
                     ai_conversation_artifact_type="macos-browser-ai-conversation",
                     storage_inventory_artifact_type="macos-browser-storage-inventory",
                 )
-                continue
-            history_rows, download_rows = extract_chromium_history_and_downloads(history_path)
-            if history_rows or download_rows:
-                yield from browser_records(user_root, browser_name, profile_dir.name, history_path, history_rows, download_rows)
+            yield from unreadable_history_records(user_root, browser_name, profile_dir.name, history_path, errors)
 
     firefox_root = user_root.joinpath(*FIREFOX_PROFILE_ROOT)
     if firefox_root.is_dir():
@@ -183,16 +191,52 @@ def collect_macos_browsers(user_root: Path) -> Iterable[ArtifactRecord]:
             places_path = profile_dir / "places.sqlite"
             if not places_path.is_file():
                 continue
-            history_rows = extract_firefox_history(places_path)
+            errors = []
+            history_rows = extract_firefox_history(places_path, errors=errors)
             if history_rows:
                 yield from browser_records(user_root, "firefox", profile_dir.name, places_path, history_rows, [])
+            yield from unreadable_history_records(user_root, "firefox", profile_dir.name, places_path, errors)
 
     safari_path = user_root.joinpath(*SAFARI_HISTORY)
     if safari_path.is_file():
-        history_rows = extract_safari_history(safari_path)
+        errors = []
+        history_rows = extract_safari_history(safari_path, errors=errors)
         download_rows = extract_safari_download_rows_from_quarantine(user_root.joinpath(*QUARANTINE_DB))
         if history_rows or download_rows:
             yield from browser_records(user_root, "safari", "Default", safari_path, history_rows, download_rows)
+        yield from unreadable_history_records(user_root, "safari", "Default", safari_path, errors)
+
+
+def unreadable_history_records(
+    user_root: Path, browser: str, profile: str, path: Path, errors: Iterable[Mapping[str, object]]
+) -> Iterable[ArtifactRecord]:
+    """One ``browser-parse-error`` row per history database that could not be read."""
+    context = BrowserRowContext(provider=MacOsSystemArtifactsProvider.name, user=user_root.name, browser=browser, profile=profile)
+    for error in errors:
+        record = browser_parse_error_record(context, path.resolve(), reason=str(error["reason"]))
+        record.details.update(error_type=error["error_type"], error_message=error["error_message"])
+        yield record
+
+
+def unreadable_database_records(path: Path, errors: Iterable[Mapping[str, object]]) -> Iterable[ArtifactRecord]:
+    """One ``collection-error`` row per system database that could not be read."""
+    for error in errors:
+        yield ArtifactRecord(
+            provider=MacOsSystemArtifactsProvider.name,
+            artifact_type="collection-error",
+            path=str(path.resolve()),
+            supported=True,
+            details={**error, "parser_error": True, "collection_status": "unreadable-partial"},
+        )
+
+
+def sqlite_read_error(path: Path, exc: Exception) -> dict[str, object]:
+    return {
+        "source_path": str(path.resolve()),
+        "reason": "SQLite 스냅숏/질의 실패",
+        "error_type": type(exc).__name__,
+        "error_message": str(exc),
+    }
 
 
 def browser_records(
@@ -220,7 +264,9 @@ def browser_records(
     )
 
 
-def extract_safari_history(history_db: Path) -> list[dict[str, object]]:
+def extract_safari_history(
+    history_db: Path, *, errors: list[dict[str, object]] | None = None
+) -> list[dict[str, object]]:
     try:
         with open_sqlite_snapshot(history_db) as connection:
             if not sqlite_table_exists(connection, "history_items") or not sqlite_table_exists(connection, "history_visits"):
@@ -256,7 +302,9 @@ def extract_safari_history(history_db: Path) -> list[dict[str, object]]:
                     }
                 )
             return rows
-    except (sqlite3.DatabaseError, OSError):
+    except (sqlite3.DatabaseError, OSError) as exc:
+        if errors is not None:
+            errors.append(sqlite_read_error(history_db, exc))
         return []
 
 
@@ -312,7 +360,10 @@ def collect_quarantine_events(user_root: Path) -> Iterable[ArtifactRecord]:
     if not path.is_file():
         return
     source_hashes = file_hashes(path)
-    for index, row in enumerate(extract_quarantine_rows(path)):
+    errors: list[dict[str, object]] = []
+    rows = extract_quarantine_rows(path, errors=errors)
+    yield from unreadable_database_records(path, errors)
+    for index, row in enumerate(rows):
         yield ArtifactRecord(
             provider=MacOsSystemArtifactsProvider.name,
             artifact_type="macos-quarantine-event",
@@ -332,7 +383,7 @@ def collect_quarantine_events(user_root: Path) -> Iterable[ArtifactRecord]:
         )
 
 
-def extract_quarantine_rows(path: Path) -> list[dict[str, object]]:
+def extract_quarantine_rows(path: Path, *, errors: list[dict[str, object]] | None = None) -> list[dict[str, object]]:
     try:
         with open_sqlite_snapshot(path) as connection:
             if not sqlite_table_exists(connection, "LSQuarantineEvent"):
@@ -362,7 +413,9 @@ def extract_quarantine_rows(path: Path) -> list[dict[str, object]]:
                     }
                 )
             return rows
-    except (sqlite3.DatabaseError, OSError):
+    except (sqlite3.DatabaseError, OSError) as exc:
+        if errors is not None:
+            errors.append(sqlite_read_error(path, exc))
         return []
 
 
@@ -370,7 +423,10 @@ def collect_tcc_permissions(path: Path, *, owner: str, scope: str) -> Iterable[A
     if not path.is_file():
         return
     source_hashes = file_hashes(path)
-    for index, row in enumerate(extract_tcc_rows(path)):
+    errors: list[dict[str, object]] = []
+    rows = extract_tcc_rows(path, errors=errors)
+    yield from unreadable_database_records(path, errors)
+    for index, row in enumerate(rows):
         flags = tcc_risk_flags(row)
         yield ArtifactRecord(
             provider=MacOsSystemArtifactsProvider.name,
@@ -394,7 +450,7 @@ def collect_tcc_permissions(path: Path, *, owner: str, scope: str) -> Iterable[A
         )
 
 
-def extract_tcc_rows(path: Path) -> list[dict[str, object]]:
+def extract_tcc_rows(path: Path, *, errors: list[dict[str, object]] | None = None) -> list[dict[str, object]]:
     try:
         with open_sqlite_snapshot(path) as connection:
             if not sqlite_table_exists(connection, "access"):
@@ -441,7 +497,9 @@ def extract_tcc_rows(path: Path) -> list[dict[str, object]]:
                     }
                 )
             return rows
-    except (sqlite3.DatabaseError, OSError):
+    except (sqlite3.DatabaseError, OSError) as exc:
+        if errors is not None:
+            errors.append(sqlite_read_error(path, exc))
         return []
 
 
@@ -456,17 +514,19 @@ def normalize_sqlite_value(value: object) -> object:
 
 
 def allowed_from_tcc(*, auth_value: object, allowed: object) -> bool | str:
+    """``access.auth_value`` (macOS 11): 0 denied, 1 unknown, 2 allowed, 3 limited; ``allowed`` (0 / 1) before.
+    A missing or undefined value is ``"unknown"``, never a denial."""
     if auth_value not in (None, ""):
         try:
-            return int(auth_value) == 2
+            return TCC_AUTH_VALUES.get(int(auth_value), "unknown")
         except (TypeError, ValueError):
-            return ""
+            return "unknown"
     if allowed not in (None, ""):
         try:
             return bool(int(allowed))
         except (TypeError, ValueError):
-            return ""
-    return ""
+            return "unknown"
+    return "unknown"
 
 
 def isoformat_from_unix_seconds(value: object) -> str:

@@ -11,6 +11,7 @@ import { FALLBACK_CATALOG } from "../../flags/fallbackCatalog";
 import { flagCitation } from "../../flags/flags";
 import { recordLayout } from "../../viewer/fieldSheets";
 import { KIND_COLUMNS, MESSENGER_DIRECTION_KO } from "./artifacts";
+import { kindColumn } from "./artifacts/kindColumn";
 import { catalogColumn, cellTsKind, tsKindLabel } from "./families";
 
 beforeEach(() => setCatalog(FALLBACK_CATALOG, "server"));
@@ -77,6 +78,31 @@ describe("M7: value_labels", () => {
         value: "outgoing",
       }),
     ).toBe(true);
+  });
+
+  it("TCC access reads 허용/거부/제한적 허용/불명 in the family, mixed and viewer views, and filters by it", () => {
+    const family = column("macos-tcc-permission", "allowed");
+    const mixedDef = KIND_COLUMNS["macos-system"]?.find((c) => c.keys[0] === "allowed");
+    if (!mixedDef) throw new Error("macos-system.allowed");
+    const mixed = kindColumn(mixedDef);
+    const cases: Array<[unknown, string]> = [
+      [true, "허용"],
+      [false, "거부"],
+      ["limited", "제한적 허용"],
+      ["unknown", "불명"],
+    ];
+    for (const [raw, shown] of cases) {
+      const r = row("macos-tcc-permission", { allowed: raw });
+      expect(family.format?.(r), String(raw)).toBe(shown);
+      expect(mixed.format?.(r), String(raw)).toBe(shown);
+      expect(typeValueLabel("macos-tcc-permission", "allowed", raw)).toBe(shown);
+      expect(matchesColumnFilter(mixed, r, { col: mixed.id, op: ":", value: "제한적" }), String(raw)).toBe(
+        raw === "limited",
+      );
+    }
+    // WHY: format: earlier runs wrote "" for an access value that could not be read; other macOS rows have no such key.
+    expect(mixed.format?.(row("macos-tcc-permission", { allowed: "" }))).toBe("불명");
+    expect(mixed.format?.(row("macos-quarantine-event", { agent_name: "Safari" }))).toBe("");
   });
 
   it("deleted / encryption / sync / cache format values read Korean", () => {

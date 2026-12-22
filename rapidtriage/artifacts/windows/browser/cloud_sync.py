@@ -13,6 +13,7 @@ from ....core.models import ArtifactRecord
 from ..._shared import normalize_key, quote_sqlite_identifier
 from ..._walk import sorted_evidence_files
 from ..common import (
+    PLAUSIBLE_UNIX_SECONDS,
     isoformat_from_timestamp,
     isoformat_from_webkit_micros,
     open_sqlite_snapshot,
@@ -27,6 +28,7 @@ from .constants import (
 )
 from .values import (
     SQLITE_HEADER,
+    WEBKIT_UNIX_OFFSET_SECONDS,
     browser_unique_preserve_order,
     safe_browser_file_hashes,
     sqlite_table_columns,
@@ -391,18 +393,20 @@ def sync_timestamp_candidates(values: Mapping[str, str]) -> dict[str, str]:
 
 
 def normalize_sync_timestamp(value: str) -> str:
+    """ISO time of a number by its magnitude; the raw text when it is no number or lies outside 1980 .. 2100."""
     stripped = value.strip()
     if not stripped:
         return ""
     if re.fullmatch(r"\d{9,18}", stripped):
         number = int(stripped)
         if number > 10_000_000_000_000_000:
-            return isoformat_from_webkit_micros(number) or stripped
-        if number > 10_000_000_000_000:
-            return isoformat_from_timestamp(number / 1_000_000) or stripped
-        if number > 10_000_000_000:
-            return isoformat_from_timestamp(number / 1000) or stripped
-        return isoformat_from_timestamp(number) or stripped
+            scale, unix = 1_000_000, number - WEBKIT_UNIX_OFFSET_SECONDS * 1_000_000
+            iso = isoformat_from_webkit_micros(number)
+        else:
+            scale = 1_000_000 if number > 10_000_000_000_000 else 1000 if number > 10_000_000_000 else 1
+            unix, iso = number, isoformat_from_timestamp(number / scale)
+        earliest, latest = PLAUSIBLE_UNIX_SECONDS
+        return iso if iso and earliest * scale <= unix <= latest * scale else stripped
     return stripped[:120]
 
 

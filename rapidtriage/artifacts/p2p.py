@@ -327,7 +327,7 @@ def user_of(path: Path, root: Path) -> str:
     try:
         parts = path.relative_to(root).parts
     except ValueError:
-        parts = path.parts
+        return ""
     lowered = [part.lower() for part in parts[:-1]]
     for index, part in enumerate(lowered[:-1]):
         if part in ("users", "documents and settings"):
@@ -411,8 +411,14 @@ def torrent_rows(path: Path) -> list[ArtifactRecord]:
     return [_record("p2p-torrent", path, client, fields, timestamp=created if isinstance(created, str) else None, kind="torrent-created")]
 
 
+def _hash_hex(value: object, *lengths: int) -> str:
+    """Hex of a stored info-hash. libtorrent writes the hash version a torrent does not have as zero bytes."""
+    return value.hex() if isinstance(value, bytes) and len(value) in lengths and any(value) else ""
+
+
 def _transfer_fields(entry: Mapping[bytes, object], client: str) -> dict[str, object]:
-    info_hash = _get(entry, b"info-hash", b"info")
+    info_hash = _hash_hex(_get(entry, b"info-hash", b"info"), 20, 32)
+    info_hash_v2 = _hash_hex(entry.get(b"info-hash2"), 32)
     info = entry.get(b"info") if isinstance(entry.get(b"info"), dict) else None
     name = _text(_get(entry, b"qBt-name", b"caption", b"name"))
     if not name and info is not None:
@@ -421,7 +427,8 @@ def _transfer_fields(entry: Mapping[bytes, object], client: str) -> dict[str, ob
     completed = _unix(_get(entry, b"completed_time", b"completed_on"))
     labels = _get(entry, b"qBt-tags", b"labels")
     return {
-        "info_hash": info_hash.hex() if isinstance(info_hash, bytes) and len(info_hash) in (20, 32) else "",
+        "info_hash": info_hash or info_hash_v2,
+        **({"info_hash_v2": info_hash_v2} if info_hash_v2 else {}),
         "name": name,
         "save_path": _text(_get(entry, b"qBt-savePath", b"save_path", b"path")),
         "added_at": added,

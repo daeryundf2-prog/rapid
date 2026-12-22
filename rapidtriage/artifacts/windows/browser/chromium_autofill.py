@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import sqlite3
+from collections.abc import Mapping
+from contextlib import suppress
 from pathlib import Path
 
 from ....core.models import ArtifactRecord
@@ -34,8 +36,8 @@ CHROMIUM_ADDRESS_TOKEN_TYPES = {
     36: "ADDRESS_HOME_COUNTRY",
     60: "COMPANY_NAME",
     77: "ADDRESS_HOME_STREET_ADDRESS",
-    81: "ADDRESS_HOME_SORTING_CODE",
-    82: "ADDRESS_HOME_DEPENDENT_LOCALITY",
+    79: "ADDRESS_HOME_SORTING_CODE",
+    81: "ADDRESS_HOME_DEPENDENT_LOCALITY",
 }
 
 
@@ -184,6 +186,13 @@ def chromium_credit_card_rows(context: BrowserRowContext, connection: sqlite3.Co
         if "id" in columns and "last_four" in columns:
             for row in connection.execute("SELECT id, last_four FROM masked_credit_cards"):
                 last_four_by_id[str(row["id"])] = str(row["last_four"] or "")
+    records = chromium_local_card_rows(context, connection, source, last_four_by_id)
+    return [*records, *chromium_server_card_rows(context, connection, source, {str(record.details["guid"]) for record in records})]
+
+
+def chromium_local_card_rows(
+    context: BrowserRowContext, connection: sqlite3.Connection, source: Path, last_four_by_id: Mapping[str, str]
+) -> list[ArtifactRecord]:
     if not sqlite_table_exists(connection, "credit_cards"):
         return []
     columns = sqlite_table_columns(connection, "credit_cards")
@@ -216,6 +225,58 @@ def chromium_credit_card_rows(context: BrowserRowContext, connection: sqlite3.Co
                     "use_count": browser_int(row["use_count"]) or 0,
                     "use_date": unix_seconds_to_iso(row["use_date"]),
                     "date_modified": modified_at,
+                },
+            )
+        )
+    return records
+
+
+def chromium_server_card_rows(
+    context: BrowserRowContext, connection: sqlite3.Connection, source: Path, local_guids: set[str]
+) -> list[ArtifactRecord]:
+    """Cards kept in the Google account (``masked_credit_cards``); no ``credit_cards`` row exists for them.
+
+    ``server_card_metadata.use_date`` is ``base::Time`` in microseconds since 1601, unlike the Unix seconds
+    of ``credit_cards`` (payments_autofill_table.cc).
+    """
+    if not sqlite_table_exists(connection, "masked_credit_cards"):
+        return []
+    usage: dict[str, tuple[object, object]] = {}
+    if sqlite_table_exists(connection, "server_card_metadata"):
+        # WHY: a damaged page of the usage table leaves the use of a card unknown; the evidence rows stay.
+        with suppress(sqlite3.DatabaseError):
+            select = select_columns(connection, "server_card_metadata", ("id", "use_count", "use_date"))
+            for row in connection.execute(f"SELECT {select} FROM server_card_metadata"):
+                usage[str(row["id"])] = (row["use_count"], row["use_date"])
+    select = select_columns(connection, "masked_credit_cards", ("id", "name_on_card", "last_four", "exp_month", "exp_year", "nickname"))
+    records: list[ArtifactRecord] = []
+    for row in connection.execute(f"SELECT rowid AS source_rowid, {select} FROM masked_credit_cards ORDER BY rowid"):
+        server_id = str(row["id"] or "")
+        if server_id and server_id in local_guids:
+            continue
+        use_count, use_date = usage.get(server_id, (None, None))
+        records.append(
+            browser_row_record(
+                context,
+                "browser-credit-card",
+                source,
+                timestamp=None,
+                timestamp_kind="",
+                source_table="masked_credit_cards",
+                source_row_id=browser_int(row["source_rowid"]),
+                fields={
+                    "guid": server_id,
+                    "name_on_card": browser_pii_value("holder_name", row["name_on_card"], default_mask=True)["value_preview"],
+                    "nickname": str(row["nickname"] or ""),
+                    "expiration_month": browser_int(row["exp_month"]),
+                    "expiration_year": browser_int(row["exp_year"]),
+                    "card_number_masked": f"**** **** **** {row['last_four']}" if row["last_four"] else "****",
+                    "card_number_stored": False,
+                    "card_number_policy": "카드 번호는 수집·복호화하지 않음(마스킹)",
+                    "origin": "",
+                    "use_count": browser_int(use_count),
+                    "use_date": webkit_micros_to_iso(use_date),
+                    "date_modified": None,
                 },
             )
         )
