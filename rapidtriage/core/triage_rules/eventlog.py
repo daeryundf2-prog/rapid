@@ -635,6 +635,7 @@ class BitsNonMicrosoftTransfer(Rule):
         )
 
 
+_HOST_APPLICATION = re.compile(r"^\s*HostApplication=(.*)$", re.MULTILINE)
 _IEX_URL = re.compile(r"(?:\biex\b|invoke-expression|downloadstring|invoke-webrequest).{0,200}https?://", re.IGNORECASE | re.DOTALL)
 _NONINTERACTIVE_HIDDEN = re.compile(
     r"-noninteractive\b.{0,200}-w(?:indowstyle)?\s+hidden|-w(?:indowstyle)?\s+hidden\b.{0,200}-noninteractive\b",
@@ -654,10 +655,14 @@ class SuspiciousPowerShell(Rule):
         event_id = row.event_id()
         if event_id not in {"4103", "4104", "400", "800"}:
             return None
-        text = (
-            row.text("script_block_text", "command_line", "payload")
-            or row.ev_text("ScriptBlockText", "CommandLine", "Payload", "HostApplication")
-        )
+        if event_id in {"400", "800"}:
+            # The classic log has no field names: the host's command line is a "HostApplication=" line
+            # inside one of the values.
+            if "powershell" not in row.provider() and row.channel() != "windows powershell":
+                return None
+            text = "\n".join(value for value in row.event_fields().values() if isinstance(value, str))
+        else:
+            text = row.text("script_block_text", "command_line", "payload") or row.ev_text("ScriptBlockText", "CommandLine", "Payload")
         if not text:
             return None
         reasons = []
@@ -672,7 +677,8 @@ class SuspiciousPowerShell(Rule):
         if event_id == "4104" and reasons == ["-EncodedCommand/-enc"]:
             # WHY: eventlog.encoded_powershell already flags this evidence from the same 4104 row; skip to avoid double-counting.
             return None
-        return RuleResult(evidence(event_id=event_id, reasons=reasons, command=text))
+        host = _HOST_APPLICATION.search(text)
+        return RuleResult(evidence(event_id=event_id, reasons=reasons, host_application=host and host.group(1).strip(), command=text))
 
 
 @register("eventlog.account_deleted")

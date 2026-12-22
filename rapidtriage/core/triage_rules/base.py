@@ -88,8 +88,8 @@ class RowView:
             return ""
         return str(value).strip()
 
-    def ev(self, *names: str) -> object:
-        """First non-empty EventData/UserData value among ``names`` (without spaces, case-insensitive)."""
+    def event_fields(self) -> Mapping[str, object]:
+        """EventData/UserData values by lower-case name without spaces."""
         if self._lower_event is None:
             merged: dict[str, object] = {}
             for key in EVENT_DATA_KEYS:
@@ -101,8 +101,13 @@ class RowView:
                         # Some providers' manifests name fields with spaces (Defender 5007 "New Value").
                         merged.setdefault(str(name).lower().replace(" ", ""), value)
             self._lower_event = merged
+        return self._lower_event
+
+    def ev(self, *names: str) -> object:
+        """First non-empty EventData/UserData value among ``names`` (without spaces, case-insensitive)."""
+        fields = self.event_fields()
         for name in names:
-            value = self._lower_event.get(name.lower())
+            value = fields.get(name.lower())
             if not _empty(value) and value != "-":
                 return value
         return None

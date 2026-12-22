@@ -60,6 +60,12 @@ def task_xml(command: str, arguments: str = "") -> str:
     return f"<Task><Actions><Exec><Command>{command}</Command>{args}</Exec></Actions></Task>"
 
 
+def engine_started(host_application: str) -> dict[str, object]:
+    """Event 400 of the classic log: three values without names, the host's command line inside the third."""
+    context = f"\tNewEngineState=Available\r\n\tPreviousEngineState=None\r\n\r\n\tHostName=ConsoleHost\r\n\tHostApplication={host_application}\r\n"
+    return {"data_1": "Available", "data_2": "None", "data_3": context}
+
+
 def defender_5007(new_value: str) -> dict[str, object]:
     return event("5007", "Microsoft-Windows-Windows Defender/Operational", "Microsoft-Windows-Windows Defender", event_data={"Product Name": "Microsoft Defender Antivirus", "New Value": new_value})
 
@@ -219,11 +225,11 @@ CASES = {
     },
     "eventlog.suspicious_powershell": {
         "positive": {
-            "rows": [event("400", "Windows PowerShell", "PowerShell", event_data={"HostApplication": "powershell.exe -NonInteractive -w hidden -Command Get-Content x"})],
+            "rows": [event("400", "Windows PowerShell", "PowerShell", event_data=engine_started("powershell.exe -NonInteractive -w hidden -Command Get-Content x"))],
             "flagged": [0],
         },
         # WHY: look-alike evidence: an interactive administrator session with no hiding or download.
-        "negative": {"rows": [event("400", "Windows PowerShell", "PowerShell", event_data={"HostApplication": "powershell.exe -NoLogo"})], "flagged": []},
+        "negative": {"rows": [event("400", "Windows PowerShell", "PowerShell", event_data=engine_started("powershell.exe -NoLogo"))], "flagged": []},
     },
     "eventlog.account_deleted": {
         "positive": {"rows": [security_data("4726", TargetUserName="temp01", SubjectUserName="admin01")], "flagged": [0]},
