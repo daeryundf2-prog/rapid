@@ -9,7 +9,7 @@ from pathlib import Path
 from ....core.audit import compute_sha256
 from ....core.models import ArtifactRecord
 from ....core.safe_xml import UnsafeXmlError, safe_xml_parse
-from ..._shared import local_name
+from ..._shared import local_name, unreadable_source_record
 from ..._walk import sorted_evidence_files
 from ..common import isoformat_from_timestamp
 from .constants import PROVIDER_NAME
@@ -78,7 +78,11 @@ def collect_task_scheduler(root: Path) -> Iterable[ArtifactRecord]:
     for path in sorted_evidence_files(tasks_root):
         try:
             xml_root = safe_xml_parse(path).getroot()
-        except (ET.ParseError, UnsafeXmlError, OSError):
+        except OSError as exc:
+            yield unreadable_source_record(PROVIDER_NAME, path, exc)
+            continue
+        except (ET.ParseError, UnsafeXmlError) as exc:
+            yield damaged_task_record(path, exc)
             continue
         stat_result = path.stat()
         source_hashes = {"sha256": compute_sha256(path)}
@@ -180,6 +184,25 @@ def collect_task_scheduler(root: Path) -> Iterable[ArtifactRecord]:
                 "raw_preview": preview_text(path),
             }),
         )
+
+
+def damaged_task_record(path: Path, exc: Exception) -> ArtifactRecord:
+    """Row for a task file that is not readable XML: the task exists, its actions could not be decoded."""
+    return ArtifactRecord(
+        provider=PROVIDER_NAME,
+        artifact_type="collection-error",
+        path=str(path.resolve()),
+        supported=True,
+        details={
+            **source_details(path, "task-xml"),
+            "parser_error": True,
+            "reason": "invalid-task-xml",
+            "error": str(exc)[:300],
+            "collection_status": "unreadable-partial",
+            "source_hashes": {"sha256": compute_sha256(path)},
+            "raw_preview": preview_text(path),
+        },
+    )
 
 
 def task_scheduler_risk_flags(command: str, arguments: str, working_directory: str, uri: str) -> list[str]:

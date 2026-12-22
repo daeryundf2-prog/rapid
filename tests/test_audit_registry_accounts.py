@@ -626,5 +626,15 @@ class TaskTests(CollectorTestCase):
         profile = record.details["task_temporal_profile"]
         self.assertEqual((profile["enabled_trigger_count"], profile["disabled_trigger_count"]), (1, 1))
 
+    def test_damaged_task_is_reported_beside_its_neighbour(self) -> None:
+        good = TASK_XML.encode("utf-16")
+        records = self.tasks(Damaged=good[: len(good) // 2], Good=good)
+        self.assertEqual(
+            [(Path(record.path).name, record.artifact_type) for record in records],
+            [("Damaged", "collection-error"), ("Good", "task-scheduler-task")],
+        )
+        self.assertEqual(records[0].details["reason"], "invalid-task-xml")
+
+
 if __name__ == "__main__":
     unittest.main()
