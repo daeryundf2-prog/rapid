@@ -93,3 +93,52 @@ class JpegTests(unittest.TestCase):
         self.assertEqual(carve(data[:-2], "jpeg")[0], (0, len(data) - 2, "bounded-no-footer"))
         table = data.index(b"\xff\xdb", 600)
         self.assertEqual(carve(data[:table] + b"\0\0" + data[table + 2 :] + SLACK, "jpeg")[0], (0, len(data), "bounded-no-footer"))
+
+
+def pdf_section(start: int, number: int, body: bytes, trailer: bytes = b"") -> bytes:
+    """One object, a cross-reference section for it, and a trailer; ``start`` is the file offset of the section."""
+    obj = b"%d 0 obj\n%s\nendobj\n" % (number, body)
+    xref = start + len(obj)
+    return obj + (
+        b"xref\n%d 1\n%010d 00000 n \ntrailer\n<< /Size 9 /Root 1 0 R %s>>\nstartxref\n%d\n%%%%EOF" % (number, start, trailer, xref)
+    )
+
+
+class PdfTests(unittest.TestCase):
+    """ISO 32000-1 7.5.5: the number after ``startxref`` is the offset of the last cross-reference section."""
+
+    def base(self, body: bytes = b"<< /Type /Catalog >>") -> bytes:
+        header = b"%PDF-1.7\n"
+        return header + pdf_section(len(header), 1, body)
+
+    def test_incremental_updates_belong_to_the_file(self) -> None:
+        data = self.base()
+        for number in (2, 3):
+            data += b"\n"
+            data += pdf_section(len(data), number, b"(signature or later edit)", b"/Prev 45 ")
+        self.assertEqual(data.count(b"%%EOF"), 3)
+        self.assertEqual(carve(b"\0" * 700 + data + SLACK, "pdf"), [(700, 700 + len(data), "footer-validated")])
+
+    def test_linearized_file_does_not_end_with_its_first_page(self) -> None:
+        """Annex F.3: the first-page section ends with ``startxref 0``; the last ``startxref`` names that section."""
+        head = b"%PDF-1.5\n1 0 obj\n<< /Linearized 1 >>\nendobj\n"
+        first = head + b"xref\n0 1\n0000000000 65535 f \ntrailer\n<< /Size 9 >>\nstartxref\n0\n%%EOF\n"
+        data = first + b"2 0 obj\n(other pages)\nendobj\nxref\n0 1\n0000000000 65535 f \ntrailer\n<< >>\n"
+        data += b"startxref\n%d\n%%%%EOF" % len(head)
+        self.assertEqual(carve(data + SLACK, "pdf"), [(0, len(data), "footer-validated")])
+        self.assertEqual(carve(first + SLACK, "pdf"), [(0, len(first) - 1, "bounded-no-footer")])
+
+    def test_neighbouring_files_stay_apart(self) -> None:
+        one, two = self.base(), self.base(b"<< /Type /Catalog /Lang (ko) >>")
+        for second in (one, two):
+            with self.subTest(size=len(second)):
+                self.assertEqual(
+                    carve(one + b"\n" + second + SLACK, "pdf"),
+                    [(0, len(one), "footer-validated"), (len(one) + 1, len(one) + 1 + len(second), "footer-validated")],
+                )
+
+    def test_cross_reference_stream(self) -> None:
+        """7.5.8: from PDF 1.5 the section may be a stream object, so the offset names ``N G obj``."""
+        head = b"%PDF-1.5\n"
+        data = head + b"7 0 obj\n<< /Type /XRef >>\nstream\n\nendstream\nendobj\nstartxref\r\n%d\r\n%%%%EOF" % len(head)
+        self.assertEqual(carve(data + SLACK, "pdf"), [(0, len(data), "footer-validated")])
