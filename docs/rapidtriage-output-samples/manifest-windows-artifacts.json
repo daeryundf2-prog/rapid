@@ -30545,7 +30545,8 @@
                 "working_directory": "",
                 "command_line": "powershell.exe -ExecutionPolicy Bypass -File C:\\Users\\alice\\AppData\\Roaming\\updater.ps1",
                 "executable_name": "powershell.exe",
-                "path_category": "user-writable"
+                "path_category": "user-writable",
+                "class_id": ""
               }
             ],
             "action_count": 1,
@@ -30563,7 +30564,8 @@
               }
             ],
             "principal_count": 1,
-            "hidden": null,
+            "enabled": true,
+            "hidden": false,
             "trigger_types": [
               "LogonTrigger"
             ],
@@ -31213,6 +31215,7 @@
                 "size"
               ],
               "parsed_row_count": 2,
+              "unparsed_line_count": 0,
               "status_counts": {},
               "method_counts": {},
               "uri_samples": [],
@@ -31289,7 +31292,7 @@
             "reportability": "triage",
             "parser_confidence": "medium",
             "validation_required": true,
-            "validation_guidance": "Server log is sampled for webshell and intrusion pivots. Full IIS/Apache/Nginx field parsing, timezone handling, and request-to-file correlation are required before report-grade conclusions.",
+            "validation_guidance": "All rows of the server log are counted; requests, lines and times are samples of the first ones. Timezone handling and request-to-file correlation are required before report-grade conclusions.",
             "commercial_grade_ready": false,
             "commercial_grade_blockers": [
               "iis-apache-nginx-field-parser-required",
