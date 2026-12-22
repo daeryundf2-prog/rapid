@@ -1,0 +1,161 @@
+"""Which row fields hold evidence values and which hold tool provenance."""
+
+from __future__ import annotations
+
+import re
+
+# --- evidence field policy (parser-quality r1, finding C5) ------------------
+# Indicators are extracted only from evidence-derived values. Subtrees that
+# hold tool provenance (manifests, validation plans, accuracy gates, hash
+# blocks the tool computed, review profiles that copy primary fields) are
+# skipped; so are leaf keys naming tool identities (row/manifest hashes,
+# artifact ids, output paths).
+PROVENANCE_SUBTREE_KEYS: frozenset[str] = frozenset(
+    {
+        "core_accuracy_gates",
+        "commercial_uplift_evidence",
+        "forensic_review",
+        "source_hashes",
+        "hashes",
+        "artifact_record",
+        "profile_ref",
+        "validation_checks",
+        "options",
+        "filters",
+        "inputs",
+        "manifest",
+        "index",
+        "ioc_hits",
+        "matched_rules",
+        "hash_cache_manifest",
+        "hash_cache_assessment",
+        "duplicate_content_groups",
+        "fuzzy_text_duplicate_groups",
+        "known_good_suppressed_candidates",
+        "known_good_match",
+        "file_signature",
+        "signature_mismatch_candidates",
+        "time_provenance",
+        "file_exclusions",
+        "recovery",
+        "source_viewer_locator",
+        "commercial_grade_blockers",
+        "parser_errors",
+        "time_policy",
+        "redacted_row_samples",
+        "redaction",
+        "field_hashes",
+    }
+)
+PROVENANCE_SUBTREE_SUFFIXES: tuple[str, ...] = (
+    "_manifest",
+    "_validation_plan",
+    "_assessment",
+    "_profile",
+    "_gates",
+    "_matrix",
+    "_capabilities",
+    "_citation",
+    "_locator",
+    "_trusted_diffs",
+    "_trusted_diff",
+)
+PROVENANCE_LEAF_KEYS: frozenset[str] = frozenset(
+    {
+        "input_file",
+        "records_path",
+        "records_file",
+        "output",
+        "output_path",
+        "artifacts_output",
+        "run_summary",
+        "root",
+        "case_id",
+        "citation_id",
+        "artifact_id",
+        "record_key",
+        "group_id",
+        "profile_version",
+        "manifest_version",
+        "parser_version",
+        "generated_at",
+    }
+)
+PROVENANCE_LEAF_SUFFIXES: tuple[str, ...] = (
+    "_sha256", "_sha1", "_md5", "_hash", "_hashes", "_fingerprint", "_digest", "_row_hash", "_id_hash",
+)
+PROVENANCE_LEAF_RE = re.compile(f"({'|'.join(map(re.escape, PROVENANCE_LEAF_SUFFIXES))})$")
+# ``source_hashes*`` (incl. ``source_hashes_by_file``) are hashes the tool
+# computed over evidence files, keyed by host path.
+PROVENANCE_SUBTREE_PREFIX = "source_hash"
+# Leaf keys whose values are hashes recorded *inside* the evidence (Amcache
+# SHA-1, Sysmon Hashes=, file-id). Hash tokens elsewhere count only when the
+# whole value is the hash ("standalone").
+EVIDENCE_HASH_KEYS: frozenset[str] = frozenset(
+    {"sha1", "sha256", "md5", "file_id", "fileid", "file_hash", "hash_value", "hashes_value", "imphash", "hashes"}
+)
+# Leaf-key words that make a dotted quad an IP even when every octet <= 9.
+# Matched per word of the key (``script_block_text``/``description`` contain
+# "ip" as letters, not as a word).
+IP_CONTEXT_KEY_WORDS: frozenset[str] = frozenset(
+    {"ip", "ipv4", "ipaddress", "addr", "address", "host", "hostname", "remote", "source", "destination", "dest",
+     "peer", "client", "server", "gateway", "dns", "src", "dst", "nameserver", "servers"}
+)
+_KEY_WORD_RE = re.compile(r"[A-Z]?[a-z]+|[A-Z]+(?![a-z])|\d+")
+
+
+def field_key_words(field_key: str) -> set[str]:
+    """Lower-case words of a field key (``ClientAddress`` -> client, address)."""
+    return {word.lower() for word in _KEY_WORD_RE.findall(field_key)}
+
+
+def has_ip_context_key(field_key: str) -> bool:
+    return bool(field_key_words(field_key) & IP_CONTEXT_KEY_WORDS) or "ipaddress" in field_key.lower()
+
+
+# Bulk inventory rows with no evidence indicator content of their own
+# (registry key tree: names/offsets; their values surface in semantic rows).
+INDICATOR_EXCLUDED_ARTIFACT_TYPES: frozenset[str] = frozenset(
+    {"registry-key-tree-node", "registry-hive-cell"}
+)
+# Outputs not scanned: the timeline re-copies artifact fields (double counting).
+INDICATOR_SCANNED_OUTPUTS = ("docs", "files")
+
+
+def is_provenance_subtree(key: str) -> bool:
+    return (
+        key in PROVENANCE_SUBTREE_KEYS
+        or key.endswith(PROVENANCE_SUBTREE_SUFFIXES)
+        or key.startswith(PROVENANCE_SUBTREE_PREFIX)
+    )
+
+
+def is_provenance_leaf(key: str) -> bool:
+    if key in PROVENANCE_LEAF_KEYS:
+        return True
+    if key in EVIDENCE_HASH_KEYS:
+        return False
+    return bool(PROVENANCE_LEAF_RE.search(key))
+
+
+def pointer_field_key(pointer: str) -> str:
+    """Leaf field name of a JSON pointer (``/a/b/0`` -> ``b``)."""
+    for part in reversed(pointer.split("/")):
+        if part and not part.isdigit():
+            return part.replace("~1", "/").replace("~0", "~")
+    return ""
+
+
+# Evidence-recorded hash fields sit directly under a row's details (Amcache
+# SHA-1/FileId, Sysmon Hashes); the same key nested deeper (ole_streams[].sha256,
+# redacted samples) is a hash the tool computed.
+EVIDENCE_HASH_POINTER_RE = re.compile(r"/details/(?:decoded_values/|event_data/|values/)?[^/]+$")
+
+
+def is_evidence_hash_field(pointer: str, field_key: str) -> bool:
+    key = field_key.lower()
+    if key not in EVIDENCE_HASH_KEYS and not key.endswith(("_sha1", "_md5", "_sha256")):
+        return False
+    if key not in EVIDENCE_HASH_KEYS and is_provenance_leaf(field_key):
+        return False
+    return bool(EVIDENCE_HASH_POINTER_RE.search(pointer))
