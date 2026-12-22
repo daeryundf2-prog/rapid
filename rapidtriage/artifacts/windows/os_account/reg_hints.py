@@ -130,7 +130,7 @@ def consolidate_account_lifecycle_hints(accounts: object) -> list[dict[str, obje
         # alone cannot establish that they belong to the same security principal.
         key = (str(account.get("key") or ""), "")
         if is_sam_user_key(key[0]) and account.get("rid"):
-            # WHY: the Names key holds the RID, so it names a numbered key whose V value has no readable name.
+            # WHY: SAM format: a Names key holds the RID, so it names a numbered key whose V value has no readable name.
             names = {str(account["user_name"]).lower()} if account.get("user_name") else names_by_rid.get(str(account["rid"]), set())
             if len(names) == 1:
                 key = (str(account["rid"]), *names)

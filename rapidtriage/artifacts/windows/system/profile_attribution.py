@@ -53,7 +53,7 @@ def windows_user_profile_attribution(path: Path, *, root: Path | None = None) ->
 def profile_sid_candidates(root: Path | None, profile_name: str, *, max_files: int = 80, max_bytes: int = 2 * 1024 * 1024) -> list[dict[str, object]]:
     if root is None or not profile_name:
         return []
-    # WHY: the folder name must end here: "kim" is neither the profile "kim2" nor "kim lee".
+    # WHY: evidence attribution: the folder name must end here: "kim" is neither the profile "kim2" nor "kim lee".
     profile_token = rf"\\{{1,2}}users\\{{1,2}}{re.escape(profile_name.lower())}" + r'(?=["\\\x00]|\s*$)'
     sid_candidates: list[dict[str, object]] = []
     scanned = 0
@@ -70,24 +70,20 @@ def profile_sid_candidates(root: Path | None, profile_name: str, *, max_files: i
             and any(token in lowered_path for token in ("software", "profilelist", "registry", "system32/config"))
         ):
             continue
-        try:
-            stat_result = candidate.stat()
-        except OSError:
+        profiles = software_hive_profiles(candidate) if lowered_name in {"software", "software.dat"} else ()
+        if profiles:
+            scanned += 1
+            folder = f"\\users\\{profile_name.casefold()}"
+            sid_candidates.extend(dict(item) for image, item in profiles if image.endswith(folder))
             continue
-        if lowered_name in {"software", "software.dat"}:
-            profiles = software_hive_profiles(str(candidate.resolve()), stat_result.st_size, stat_result.st_mtime_ns)
-            if profiles:
-                scanned += 1
-                folder = f"\\users\\{profile_name.casefold()}"
-                sid_candidates.extend(dict(item) for image, item in profiles if image.endswith(folder))
+        try:
+            if candidate.stat().st_size > max_bytes:
                 continue
-        if stat_result.st_size > max_bytes:
+        except OSError:
             continue
         scanned += 1
         if lowered_name in {"software", "software.dat"}:
-            sid_candidates.extend(
-                profile_sid_candidates_from_native_blob(candidate, profile_token, rf"\users\{profile_name.lower()}")
-            )
+            sid_candidates.extend(profile_sid_candidates_from_native_blob(candidate, profile_token))
         else:
             try:
                 text = candidate.read_text(encoding="utf-8", errors="replace")
@@ -102,9 +98,17 @@ def profile_sid_candidates(root: Path | None, profile_name: str, *, max_files: i
     return list(deduped.values())[:10]
 
 
+def software_hive_profiles(path: Path) -> tuple[tuple[str, dict[str, object]], ...]:
+    """``(case-folded profile folder, SID candidate)`` of every ProfileList key; empty for an unreadable hive."""
+    try:
+        stat_result = path.stat()
+    except OSError:
+        return ()
+    return _hive_profiles(str(path.resolve()), stat_result.st_size, stat_result.st_mtime_ns)
+
+
 @lru_cache(maxsize=8)
-def software_hive_profiles(path: str, _size: int, _mtime_ns: int) -> tuple[tuple[str, dict[str, object]], ...]:
-    """``(case-folded profile folder, SID candidate)`` of every ProfileList key of a readable SOFTWARE hive."""
+def _hive_profiles(path: str, _size: int, _mtime_ns: int) -> tuple[tuple[str, dict[str, object]], ...]:
     from ..registry import NativeRegistryHive
 
     hive = NativeRegistryHive.open(Path(path))
@@ -162,9 +166,7 @@ def profile_sid_candidates_from_text(text: str, source_path: Path, profile_token
     return candidates
 
 
-def profile_sid_candidates_from_native_blob(
-    source_path: Path, profile_token: str, profile_fragment: str
-) -> list[dict[str, object]]:
+def profile_sid_candidates_from_native_blob(source_path: Path, profile_token: str) -> list[dict[str, object]]:
     try:
         blob = source_path.read_bytes()
     except OSError:
@@ -175,6 +177,8 @@ def profile_sid_candidates_from_native_blob(
         ("latin1", blob.decode("latin1", errors="ignore")),
     ):
         normalized_text = text.replace("\x00", "\n")
+        found = re.search(profile_token, text.lower())
+        profile_fragment = found[0] if found else ""
         for candidate in profile_sid_candidates_from_text(normalized_text, source_path, profile_token):
             candidate["basis"] = "profilelist-profileimagepath-native-string-scan"
             candidate["encoding"] = encoding

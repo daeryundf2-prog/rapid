@@ -100,7 +100,7 @@ def collect_task_scheduler(root: Path) -> Iterable[ArtifactRecord]:
         triggers = [local_name(child.tag) for child in find_children(xml_root, "Triggers")]
         trigger_details = task_trigger_details(xml_root)
         principal_details = task_principal_details(xml_root)
-        # WHY: Actions/@Context names the principal the task runs as ([MS-TSCH] 2.5.8); a UserId in Triggers is only
+        # WHY: task schema: Actions/@Context names the principal the task runs as ([MS-TSCH] 2.5.8); a UserId in Triggers is only
         # the user whose logon or session change starts it.
         context = action_details[0]["context"] if action_details else ""
         sole = principal_details[0] if len(principal_details) == 1 else {}

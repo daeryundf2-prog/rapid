@@ -86,7 +86,9 @@ class TimeZoneTransitionTests(unittest.TestCase):
         self.assertEqual(fields["standard_start"], {**rule, "month": 11, "day": 1})
 
     def test_weekday_is_the_last_field(self) -> None:
-        from rapidtriage.artifacts.windows.registry.timezone import timezone_transition_rule
+        from rapidtriage.artifacts.windows.registry.timezone import (
+            timezone_transition_rule,
+        )
 
         rule = timezone_transition_rule(struct.pack("<8H", 0, 4, 1, 23, 59, 59, 999, 4))
         assert rule is not None
@@ -415,6 +417,7 @@ class DamagedOctetTests(CollectorTestCase):
 
 class TruncatedDataTests(CollectorTestCase):
     def damaged(self) -> bytes:
+        """One value of declared size 4000 in a 64-byte cell; one key with a value count of 50 and a list of 2."""
         root = Key("ROOT")
         root.path("Short").value("Blob", REG_BINARY, bytes(range(64)))
         root.path("List").value("a", REG_DWORD, dword(1)).value("b", REG_DWORD, dword(2))
@@ -422,8 +425,8 @@ class TruncatedDataTests(CollectorTestCase):
         hive = NativeRegistryHive.from_bytes(bytes(blob))
         assert hive is not None
         value = hive.values(hive.open_key("Short"))[0]
-        struct.pack_into("<I", blob, 4096 + int(value.offset) + 8, 4000)  # declared size; the cell holds 64 bytes
-        struct.pack_into("<I", blob, 4096 + int(hive.open_key("List").offset) + 4 + 36, 50)  # value count; list of 2
+        struct.pack_into("<I", blob, 4096 + int(value.offset) + 8, 4000)
+        struct.pack_into("<I", blob, 4096 + int(hive.open_key("List").offset) + 4 + 36, 50)
         hive.close()
         return bytes(blob)
 

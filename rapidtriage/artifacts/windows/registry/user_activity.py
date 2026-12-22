@@ -31,7 +31,7 @@ USER_ACTIVITY_KEY_PATTERNS: tuple[tuple[str, str, str], ...] = (
     ("mountpoints2", "mounted-device", "MountPoints2 device history"),
     ("\\network\\", "network-share", "Mapped network share"),
 )
-# WHY: mapped drives are <user hive>\Network\<letter>; HKLM\SYSTEM\...\Control\Network\{class GUID} lists adapters.
+# WHY: artifact type: mapped drives are <user hive>\Network\<letter>; HKLM\...\Control\Network lists adapters.
 USER_NETWORK_KEY = re.compile(r"(?:hkey_current_user|hkcu|(?:hkey_users|hku)\\[^\\]+)\\network\\")
 MRU_LIST_NAMES = frozenset({"mrulist", "mrulistex"})
 ROT13_TRANS = str.maketrans(

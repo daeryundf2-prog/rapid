@@ -182,7 +182,7 @@ def usb_and_mounted_device_records(context: NativeHiveRowContext, ccs: str) -> I
     for device_class in hive.subkeys(usbstor) if usbstor is not None else []:
         for instance in hive.subkeys(device_class):
             serial = str(instance.name)
-            # WHY: an instance ID is unique only below its device ID; cheap devices share serials such as 1234567890&0.
+            # WHY: evidence attribution: an instance ID is unique only below its device ID; cheap devices share serials.
             needle = f"usbstor#{device_class.name}#{serial}#".lower()
             mounts = [item for item in mounted if needle in str(item.get("device_path") or "").lower()]
             for item in mounts:
