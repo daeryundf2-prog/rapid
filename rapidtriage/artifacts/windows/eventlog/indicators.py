@@ -90,7 +90,6 @@ def native_evtx_field_fidelity(binxml_status: str) -> str:
 
 
 def native_evtx_promoted_fields(binxml: Mapping[str, object]) -> dict[str, object]:
-    value_fields = binxml.get("value_fields", []) if isinstance(binxml, Mapping) else []
     system_fields: dict[str, str] = {}
     event_data_fields: dict[str, str] = {}
     user_data_fields: dict[str, str] = {}
@@ -98,12 +97,8 @@ def native_evtx_promoted_fields(binxml: Mapping[str, object]) -> dict[str, objec
     event_data_sequence: list[dict[str, object]] = []
     event_data_values_by_name: dict[str, list[str]] = {}
     pending_event_data_name = ""
-    event_data_index = 0
 
-    if not isinstance(value_fields, list):
-        value_fields = []
-
-    for item in value_fields:
+    for item in list_field(binxml, "value_fields"):
         if not isinstance(item, Mapping):
             continue
         path = str(item.get("element_path") or "").strip()
@@ -121,33 +116,17 @@ def native_evtx_promoted_fields(binxml: Mapping[str, object]) -> dict[str, objec
             pending_event_data_name = text
             continue
 
-        if path == "Event/EventData/Data":
-            key = pending_event_data_name or f"Data{event_data_index}"
-            event_data_index += 1
-            pending_event_data_name = ""
-            event_data_fields.setdefault(key, text)
-            event_data_sequence.append(
-                {
-                    "index": event_data_index - 1,
-                    "name": key,
-                    "value": text,
-                    "path": path,
-                    "value_type": str(item.get("value_type") or ""),
-                    "confidence": str(item.get("confidence") or ""),
-                }
-            )
-            values = event_data_values_by_name.setdefault(key, [])
-            if text not in values:
-                values.append(text)
-            continue
-
         if path.startswith("Event/EventData/"):
-            key = native_evtx_leaf_field_name(path.removeprefix("Event/EventData/"))
+            if path == "Event/EventData/Data":
+                key = pending_event_data_name or f"Data{len(event_data_sequence)}"
+                pending_event_data_name = ""
+            else:
+                key = native_evtx_leaf_field_name(path.removeprefix("Event/EventData/"))
             if key:
                 event_data_fields.setdefault(key, text)
                 event_data_sequence.append(
                     {
-                        "index": event_data_index,
+                        "index": len(event_data_sequence),
                         "name": key,
                         "value": text,
                         "path": path,
@@ -155,7 +134,6 @@ def native_evtx_promoted_fields(binxml: Mapping[str, object]) -> dict[str, objec
                         "confidence": str(item.get("confidence") or ""),
                     }
                 )
-                event_data_index += 1
                 values = event_data_values_by_name.setdefault(key, [])
                 if text not in values:
                     values.append(text)
@@ -166,12 +144,9 @@ def native_evtx_promoted_fields(binxml: Mapping[str, object]) -> dict[str, objec
             if key:
                 user_data_fields.setdefault(f"UserData.{key}", text)
 
-    for key, value in system_fields.items():
-        flat_fields.setdefault(key, value)
-    for key, value in event_data_fields.items():
-        flat_fields.setdefault(key, value)
-    for key, value in user_data_fields.items():
-        flat_fields.setdefault(key, value)
+    for fields in (system_fields, event_data_fields, user_data_fields):
+        for key, value in fields.items():
+            flat_fields.setdefault(key, value)
 
     return {
         "system_fields": system_fields,
