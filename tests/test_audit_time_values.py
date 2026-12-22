@@ -32,6 +32,7 @@ from rapidtriage.artifacts.windows.browser.chromium_profile import (
 from rapidtriage.artifacts.windows.browser.firefox import (
     collect_firefox_profile_rows,
 )
+from rapidtriage.artifacts.windows.eventlog.normalize import _export_timestamp_fields
 from rapidtriage.artifacts.windows.execution.srum_export import collect_srum_imports
 from rapidtriage.artifacts.windows.phone_link import decode_phone_time
 from rapidtriage.artifacts.windows.system.sqlite_inventory import (
@@ -357,6 +358,14 @@ class ZoneClaimTests(TempCase):
         )
         instant = "2024-05-07T00:00:00+00:00"
         self.assertEqual((skew["parsed_timestamp_count"], skew["earliest_timestamp"], skew["latest_timestamp"]), (2, instant, instant))
+
+    def test_event_log_export_without_a_zone_says_utc_is_assumed(self) -> None:
+        """EvtxECmd writes UTC and ``Get-WinEvent | Export-Csv`` the local time, both without an offset."""
+        for written, basis in (("2024-05-06 07:08:10", "iso-no-offset-assumed-utc"), ("2024-05-06T07:08:10Z", None)):
+            with self.subTest(written=written):
+                details = {"event_created_at": written, "event_id": "1", **_export_timestamp_fields(written)}
+                (event,) = iter_artifact_detail_events("eventlog-event", details)
+                self.assertEqual(event["context"].get("timestamp_utc_basis"), basis)
 
     def test_first_and_last_sighting_use_instants_only(self) -> None:
         plan = SimpleNamespace(time_keys=(("message_time",), ("key_last_written_at",)))
