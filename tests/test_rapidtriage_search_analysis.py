@@ -98,7 +98,7 @@ class RapidTriageSearchAnalysisTests(unittest.TestCase):
                 },
             )
 
-            with patch("rapidtriage.core.search.extract_text", side_effect=OSError("cannot read pdf")):
+            with patch("rapidtriage.core.search.sources.extract_text", side_effect=OSError("cannot read pdf")):
                 matches, errors = search_docs({"docs": str(docs_path)}, ["secret"], limit=10)
 
             self.assertEqual(matches, [])
@@ -186,7 +186,7 @@ class RapidTriageSearchAnalysisTests(unittest.TestCase):
             )
             write_json(summary_path, {"outputs": {"summary": str(summary_path), "docs": str(docs_path)}})
 
-            with patch("rapidtriage.core.search.extract_text", side_effect=ValueError("corrupt document")):
+            with patch("rapidtriage.core.search.sources.extract_text", side_effect=ValueError("corrupt document")):
                 payload = run_unified_search(summary_path, ["secret"], include_analysis=False)
 
             self.assertEqual(payload["summary"]["document_error_count"], 1)

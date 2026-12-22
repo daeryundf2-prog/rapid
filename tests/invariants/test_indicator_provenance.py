@@ -66,7 +66,7 @@ class IndicatorLifecycleContract(unittest.TestCase):
         options = ("--mode", "fraud", "--read-only", "--no-case-db")
         with (
             patch.dict(run.RUN_PROFILES, {"fraud": profile}),
-            patch.object(docs, "all_providers", return_value=[]),
+            patch.object(docs.manifest, "all_providers", return_value=[]),
             patch.dict(os.environ, {indicator_kernel.WORKER_ENV: "1"}),
             patch.object(indicator_kernel, "worker_path", return_value=worker),
             patch.object(indicator_kernel, "scan_batch", side_effect=scan_batch),

@@ -1,0 +1,111 @@
+"""Row-level SQL functions registered on the index connection."""
+
+from __future__ import annotations
+
+import functools
+import re
+import sqlite3
+from collections.abc import Iterator
+
+from ..textutil import fold, nfc
+
+# ---------------------------------------------------------------------------
+# SQL functions (row-level predicates; linear time -- regexes never run in SQLite)
+# ---------------------------------------------------------------------------
+
+
+@functools.lru_cache(maxsize=256)
+def _word_regex(term: str) -> re.Pattern[str]:
+    # WHY: Seeking the first literal skips unrelated offsets. Check the boundary
+    # before the rest of the term, even when the first character is a newline.
+    left = r"(?<!\w.)" if term else r"(?<!\w)"
+    return re.compile(re.escape(term[:1]) + left + re.escape(term[1:]) + r"(?!\w)", re.IGNORECASE | re.DOTALL)
+
+
+@functools.lru_cache(maxsize=256)
+def _literal_regex(term: str) -> re.Pattern[str]:
+    return re.compile(re.escape(term), re.IGNORECASE)
+
+
+def sx_word(text: object, term: object) -> int:
+    if not isinstance(text, str) or not isinstance(term, str):
+        return 0
+    return 1 if _word_regex(nfc(term)).search(text) else 0
+
+
+_WORD_START_RE = re.compile(r"(?<!\w)\w")
+
+
+def sx_near(text: object, left: object, right: object, distance: object) -> int:
+    """Both phrases occur within ``distance`` words of each other (case-insensitive)."""
+    if not isinstance(text, str) or not isinstance(left, str) or not isinstance(right, str):
+        return 0
+    folded = fold(text)
+    a, b = fold(left), fold(right)
+    first_a, first_b = folded.find(a), folded.find(b)
+    if first_a < 0 or first_b < 0:
+        return 0
+
+    first_word = _WORD_START_RE.search(folded)
+    if first_word is None:
+        return 0
+    limit = int(distance or 0)
+    if limit < 0:
+        return 0
+
+    def remaining_hits(needle: str, index: int) -> Iterator[int]:
+        for _ in range(999):  # WHY: The initial offset counts toward the 1,000-hit cap.
+            index = folded.find(needle, index + 1)
+            if index < 0:
+                break
+            yield index
+
+    lo, hi = first_a, first_b
+    earlier, later = remaining_hits(a, lo), remaining_hits(b, hi)
+    if lo > hi:
+        lo, hi, earlier, later = hi, lo, later, earlier
+    while lo != hi:
+        # WHY: Word positions never decrease with offset, so only the last hit
+        # at or before hi can be closest. The next hit bounds the reversed pair.
+        for following in earlier:
+            if following > hi:
+                break
+            lo = following
+        else:
+            following = None
+        # WHY: Offsets before the first word also map to word zero, so skip its start.
+        pos = max(lo, first_word.start()) + 1
+        remaining = limit
+        while (start := _WORD_START_RE.search(folded, pos, hi + 1)) is not None:
+            if not remaining:
+                break
+            remaining -= 1
+            pos = start.end()
+        else:
+            return 1
+        if following is None:
+            return 0
+        lo, hi, earlier, later = hi, following, later, earlier
+    return 1
+
+
+def sx_data(text: object, name: object, value: object, prefix: object) -> int:
+    """An EventData ``Name=Value`` line of the row text equals (or, with ``prefix``, starts with) the value."""
+    if not isinstance(text, str) or not isinstance(name, str):
+        return 0
+    wanted_name = fold(name)
+    wanted = fold(value)
+    for line in text.split("\n"):
+        key, sep, rest = line.partition("=")
+        if not sep or fold(key) != wanted_name:
+            continue
+        candidate = fold(rest)
+        if (prefix and candidate.startswith(wanted)) or candidate == wanted:
+            return 1
+    return 0
+
+
+def register_functions(connection: sqlite3.Connection) -> None:
+    connection.create_function("sx_word", 2, sx_word, deterministic=True)
+    connection.create_function("sx_near", 4, sx_near, deterministic=True)
+    connection.create_function("sx_data", 4, sx_data, deterministic=True)

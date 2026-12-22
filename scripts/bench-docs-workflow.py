@@ -52,7 +52,7 @@ def measure(source: Path, index: Path, count: int) -> dict:
         mark("collect")
         return build(*args, **kwargs)
 
-    with patch.object(docs, "build_docs_index", timed_build):
+    with patch.object(docs.document_search, "build_docs_index", timed_build):
         wall, cpu = perf_counter(), process_time()
         collected = docs.run_docs_search(
             source, ["계약"], manifest={}, index_output=index
@@ -128,7 +128,7 @@ def main() -> None:
     index = work / "benchmark-index.json"
     index.touch(exist_ok=False)
     try:
-        with patch.object(docs, "dt", clock), patch.object(submission, "dt", clock):
+        with patch.object(docs.document_search, "dt", clock), patch.object(docs.inverted_index, "dt", clock), patch.object(submission, "dt", clock):
             print(
                 json.dumps(
                     measure(source, index, int(marker.read_text(encoding="utf-8")))

@@ -126,7 +126,7 @@ class ImageAndScanContract(unittest.TestCase):
         fs = SimpleNamespace(mft=SimpleNamespace(get=Mock(side_effect=KeyError("no system records"))))
         with (
             patch.dict(os.environ, env), patch.dict(run.RUN_PROFILES, {"seizure": profile}),
-            patch("rapidtriage.core.docs.all_providers", return_value=[provider]),
+            patch("rapidtriage.core.docs.manifest.all_providers", return_value=[provider]),
             patch.object(artifacts, "get_artifact_collector", {provider.name: provider}.__getitem__),
             patch.object(e01.extraction, "native_e01_available", return_value=True),
             patch.object(e01_native.extraction, "open_ewf_segments", lambda parts: e01_native.RawMediaHandle(parts[0])),

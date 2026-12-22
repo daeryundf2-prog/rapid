@@ -1,0 +1,247 @@
+"""Legacy Word, Excel and PowerPoint text."""
+
+from __future__ import annotations
+
+import re
+import struct
+from collections.abc import Iterator
+from dataclasses import replace
+from pathlib import Path
+
+from .decoding import DocumentText, finalize
+from .ole import OleError, open_ole
+
+# --- Word .doc (OLE2) -------------------------------------------------------------
+
+
+def _word_piece_text(word: bytes, table: bytes, fc_clx: int, lcb_clx: int) -> str | None:
+    clx = table[fc_clx : fc_clx + lcb_clx]
+    position = 0
+    while position < len(clx) and clx[position] == 0x01:  # Prc entries
+        if position + 3 > len(clx):
+            return None
+        cb = struct.unpack_from("<H", clx, position + 1)[0]
+        position += 3 + cb
+    if position >= len(clx) or clx[position] != 0x02:
+        return None
+    lcb = struct.unpack_from("<I", clx, position + 1)[0]
+    plc = clx[position + 5 : position + 5 + lcb]
+    count = (len(plc) - 4) // 12
+    if count <= 0:
+        return None
+    cps = struct.unpack_from(f"<{count + 1}I", plc, 0)
+    pieces: list[str] = []
+    for index in range(count):
+        pcd_offset = (count + 1) * 4 + index * 8
+        fc_raw = struct.unpack_from("<I", plc, pcd_offset + 2)[0]
+        length = max(0, cps[index + 1] - cps[index])
+        if fc_raw & 0x40000000:
+            start = (fc_raw & 0x3FFFFFFF) // 2
+            pieces.append(word[start : start + length].decode("cp1252", errors="replace"))
+        else:
+            start = fc_raw
+            pieces.append(word[start : start + length * 2].decode("utf-16le", errors="replace"))
+    return "".join(pieces)
+
+
+_FIELD_INSTRUCTION_RE = re.compile("\x13[^\x13\x14\x15]*\x14?")
+
+
+def _clean_word_text(text: str) -> str:
+    text = _FIELD_INSTRUCTION_RE.sub("", text).replace("\x15", "")
+    text = text.replace("\x07", "\t").replace("\x0b", "\n").replace("\x0c", "\n").replace("\r", "\n")
+    return text
+
+
+def _utf16_runs(data: bytes, *, min_chars: int = 4) -> list[str]:
+    runs: list[str] = []
+    for match in re.finditer(rb"(?:[\x20-\x7e\t\r\n]\x00|[\x00-\xff][\xac-\xd7]){%d,}" % min_chars, data):
+        runs.append(match.group(0).decode("utf-16le", errors="ignore"))
+    return runs
+
+
+def extract_doc_text(path: Path) -> DocumentText:
+    try:
+        ole = open_ole(path)
+    except OleError as exc:
+        return DocumentText("", status="unsupported", method="doc-ole", reason=f"OLE2 문서 아님: {exc}")
+    if not ole.exists("WordDocument"):
+        return DocumentText("", status="unsupported", method="doc-ole", reason="WordDocument 스트림 없음")
+    word = ole.read("WordDocument")
+    if len(word) < 0x1AA or struct.unpack_from("<H", word, 0)[0] != 0xA5EC:
+        return DocumentText("", status="unsupported", method="doc-ole", reason="Word FIB 시그니처 불일치")
+    flags = struct.unpack_from("<H", word, 0x0A)[0]
+    if flags & 0x0100:
+        return finalize("", method="doc-fib", encrypted=True, empty_reason="암호 설정 Word 문서(fEncrypted)")
+    table_name = "1Table" if flags & 0x0200 else "0Table"
+    fc_clx, lcb_clx = struct.unpack_from("<II", word, 0x01A2)
+    warnings: list[str] = []
+    text: str | None = None
+    if ole.exists(table_name) and lcb_clx:
+        try:
+            text = _word_piece_text(word, ole.read(table_name), fc_clx, lcb_clx)
+        except (struct.error, OleError) as exc:
+            warnings.append(f"piece table: {type(exc).__name__}")
+    method = "doc-piece-table"
+    if text is None:
+        text = "\n".join(_utf16_runs(word[0x200:]))
+        method = "doc-text-runs"
+        warnings.append("piece table 해석 실패: UTF-16 텍스트 처리 작업으로 대체")
+    return finalize(_clean_word_text(text), method=method, warnings=warnings)
+
+
+# --- Excel .xls (BIFF8) -----------------------------------------------------------------
+
+
+def _iter_biff_records(data: bytes) -> Iterator[tuple[int, bytes]]:
+    offset = 0
+    while offset + 4 <= len(data):
+        record_type, length = struct.unpack_from("<HH", data, offset)
+        yield record_type, data[offset + 4 : offset + 4 + length]
+        offset += 4 + length
+
+
+class _ContinuedReader:
+    """Reads across a record and its CONTINUE records (BIFF8 string rules)."""
+
+    def __init__(self, chunks: list[bytes]) -> None:
+        self.chunks = chunks
+        self.chunk = 0
+        self.pos = 0
+
+    def _ensure(self) -> bool:
+        while self.chunk < len(self.chunks) and self.pos >= len(self.chunks[self.chunk]):
+            self.chunk += 1
+            self.pos = 0
+        return self.chunk < len(self.chunks)
+
+    def read(self, size: int) -> bytes:
+        out = bytearray()
+        while size > 0 and self._ensure():
+            current = self.chunks[self.chunk]
+            take = min(size, len(current) - self.pos)
+            out += current[self.pos : self.pos + take]
+            self.pos += take
+            size -= take
+        return bytes(out)
+
+    def read_chars(self, count: int, high_byte: bool) -> str:
+        parts: list[str] = []
+        while count > 0 and self.chunk < len(self.chunks):
+            current = self.chunks[self.chunk]
+            width = 2 if high_byte else 1
+            available = (len(current) - self.pos) // width
+            if available <= 0:
+                # Character data continued in a CONTINUE record restarts with
+                # a fresh option byte (fHighByte may change mid-string).
+                self.chunk += 1
+                self.pos = 0
+                if self.chunk >= len(self.chunks) or not self.chunks[self.chunk]:
+                    break
+                high_byte = bool(self.chunks[self.chunk][0] & 0x01)
+                self.pos = 1
+                continue
+            take = min(count, available)
+            raw = current[self.pos : self.pos + take * width]
+            parts.append(raw.decode("utf-16le" if high_byte else "latin-1", errors="replace"))
+            self.pos += take * width
+            count -= take
+        return "".join(parts)
+
+    def unicode_string(self) -> str:
+        header = self.read(3)
+        if len(header) < 3:
+            return ""
+        cch, option = struct.unpack("<HB", header)
+        runs = struct.unpack("<H", self.read(2))[0] if option & 0x08 else 0
+        ext = struct.unpack("<I", self.read(4))[0] if option & 0x04 else 0
+        text = self.read_chars(cch, bool(option & 0x01))
+        self.read(4 * runs + ext)
+        return text
+
+
+def extract_xls_text(path: Path) -> DocumentText:
+    try:
+        ole = open_ole(path)
+    except OleError as exc:
+        return DocumentText("", status="unsupported", method="xls-biff8", reason=f"OLE2 문서 아님: {exc}")
+    stream_name = "Workbook" if ole.exists("Workbook") else ("Book" if ole.exists("Book") else "")
+    if not stream_name:
+        return DocumentText("", status="unsupported", method="xls-biff8", reason="Workbook 스트림 없음")
+    data = ole.read(stream_name)
+    records = list(_iter_biff_records(data))
+    texts: list[str] = []
+    sheet_names: list[str] = []
+    warnings: list[str] = []
+    index = 0
+    while index < len(records):
+        record_type, payload = records[index]
+        if record_type == 0x002F:  # FILEPASS
+            return finalize("\n".join(sheet_names), method="xls-biff8", encrypted=True, empty_reason="암호 설정 Excel 문서(FILEPASS)")
+        if record_type == 0x0085 and len(payload) > 8:  # BOUNDSHEET8
+            cch, option = payload[6], payload[7]
+            sheet_names.append(payload[8 : 8 + cch * (2 if option & 1 else 1)].decode("utf-16le" if option & 1 else "latin-1", errors="replace"))
+        elif record_type == 0x00FC:  # SST (+ CONTINUE)
+            chunks = [payload[8:]]
+            total_unique = struct.unpack_from("<I", payload, 4)[0] if len(payload) >= 8 else 0
+            while index + 1 < len(records) and records[index + 1][0] == 0x003C:
+                index += 1
+                chunks.append(records[index][1])
+            reader = _ContinuedReader(chunks)
+            for _ in range(total_unique):
+                if not reader._ensure():
+                    break
+                try:
+                    value = reader.unicode_string()
+                except struct.error:
+                    warnings.append("SST truncated")
+                    break
+                if value.strip():
+                    texts.append(value)
+        elif record_type == 0x0204 and len(payload) > 8:  # LABEL
+            cch = struct.unpack_from("<H", payload, 6)[0]
+            option = payload[8]
+            value = payload[9 : 9 + cch * (2 if option & 1 else 1)].decode("utf-16le" if option & 1 else "latin-1", errors="replace")
+            if value.strip():
+                texts.append(value)
+        index += 1
+    body = "\n".join([*(f"[{name}]" for name in sheet_names), *texts])
+    result = finalize(body, method="xls-biff8", warnings=warnings, empty_reason="문자열 셀 없음(숫자만 있거나 빈 통합 문서)")
+    if result.status == "ok" and not texts:
+        # Only sheet names: the cells (numbers, or nothing) were not read as text. Saying "ok" with
+        # a few characters would rank a numbers-only ledger with the hollow files; the sheet names
+        # stay in the text so a search still finds them.
+        return replace(result, status="no-text", reason="문자열 셀 없음(숫자만 있거나 빈 통합 문서)")
+    return result
+
+
+# --- PowerPoint .ppt -------------------------------------------------------------------
+
+
+def extract_ppt_text(path: Path) -> DocumentText:
+    try:
+        ole = open_ole(path)
+    except OleError as exc:
+        return DocumentText("", status="unsupported", method="ppt-records", reason=f"OLE2 문서 아님: {exc}")
+    if not ole.exists("PowerPoint Document"):
+        return DocumentText("", status="unsupported", method="ppt-records", reason="PowerPoint Document 스트림 없음")
+    if ole.exists("EncryptedSummary"):
+        return finalize("", method="ppt-records", encrypted=True, empty_reason="암호 설정 PowerPoint 문서")
+    data = ole.read("PowerPoint Document")
+    texts: list[str] = []
+    offset = 0
+    encrypted = False
+    while offset + 8 <= len(data):
+        ver_inst, record_type, length = struct.unpack_from("<HHI", data, offset)
+        if (ver_inst & 0x0F) == 0x0F:  # container: descend
+            offset += 8
+            continue
+        payload = data[offset + 8 : offset + 8 + length]
+        if record_type == 0x0FA0:  # TextCharsAtom
+            texts.append(payload.decode("utf-16le", errors="replace"))
+        elif record_type == 0x0FA8:  # TextBytesAtom
+            texts.append(payload.decode("latin-1", errors="replace"))
+        elif record_type == 0x2F14:  # CryptSession10Container
+            encrypted = True
+        offset += 8 + length
+    return finalize("\n".join(texts), method="ppt-records", encrypted=encrypted)

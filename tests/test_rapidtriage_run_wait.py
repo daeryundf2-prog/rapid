@@ -49,7 +49,7 @@ class WaitTrueRunTests(unittest.TestCase):
         self.running = 0
         self.max_running = 0
         self._count_lock = threading.Lock()
-        execute = patch("rapidtriage.core.jobs.execute_run_request", side_effect=self._blocking_execute)
+        execute = patch("rapidtriage.core.jobs.store.execute_run_request", side_effect=self._blocking_execute)
         execute.start()
         self.addCleanup(execute.stop)
         self.store = RunJobStore(max_workers=RUN_WORKERS)

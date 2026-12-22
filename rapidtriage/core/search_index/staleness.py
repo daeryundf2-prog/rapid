@@ -1,0 +1,152 @@
+"""Index metadata, staleness and skipped-field accounting."""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+import time
+from collections import Counter
+from collections.abc import Callable, Mapping
+from pathlib import Path
+
+from .build_inputs import (
+    LEGACY_OFFICE_BODY_SKIP,
+    LEGACY_OFFICE_BODY_UNEXTRACTED_SKIP,
+    _legacy_office_bodies,
+    _requires_office_text_rebuild,
+    indexable_analyses,
+    source_signature,
+    summary_sha256,
+)
+from .schema import FLATTEN_VERSION, INDEX_VERSION, open_read_only
+
+SKIPPED_FIELDS_MAX = 200
+
+
+def skipped_fields_payload(fields: Mapping[str, Counter[str]]) -> dict[str, dict[str, int]]:
+    """``{reason: {field: count}}`` (top ``SKIPPED_FIELDS_MAX`` fields per reason)."""
+    return {reason: dict(counter.most_common(SKIPPED_FIELDS_MAX)) for reason, counter in sorted(fields.items())}
+
+
+def merge_skipped_fields(previous: object, current: Mapping[str, Counter[str]]) -> dict[str, dict[str, int]]:
+    merged: dict[str, Counter[str]] = {}
+    if isinstance(previous, Mapping):
+        for reason, fields in previous.items():
+            if isinstance(fields, Mapping):
+                merged[str(reason)] = Counter({str(name): int(count) for name, count in fields.items() if isinstance(count, int)})
+    for reason, counter in current.items():
+        merged.setdefault(reason, Counter()).update(counter)
+    return skipped_fields_payload(merged)
+
+
+def truncated_by_domain(connection: sqlite3.Connection) -> dict[str, int]:
+    """Primary rows cut at a cap, per domain (the query warns when matched domains have some)."""
+    return {
+        str(domain): int(count)
+        for domain, count in connection.execute(
+            "SELECT domain, COUNT(*) FROM search_doc WHERE truncated = 1 AND doc_id = group_id GROUP BY domain ORDER BY domain"
+        )
+    }
+
+
+# ---------------------------------------------------------------------------
+# status / staleness
+# ---------------------------------------------------------------------------
+
+
+META_READ_ATTEMPTS = 3
+META_RETRY_SECONDS = 0.2
+
+
+def read_index_meta(index_path: Path, *, attempts: int = META_READ_ATTEMPTS) -> tuple[dict[str, object] | None, str | None]:
+    """``(meta, None)``, ``(None, None)`` without an index, ``(None, reason)`` for an unreadable (corrupt) one.
+
+    A short lock (an incremental commit, a swap in progress) is retried ``attempts`` times
+    so readers never report "no index" for a moment.
+    """
+    reason: str | None = None
+    for attempt in range(max(1, attempts)):
+        if not index_path.is_file():
+            if attempt == 0:
+                return None, None
+            reason = "색인 파일이 교체되는 중입니다"
+        else:
+            try:
+                connection = open_read_only(index_path)
+                try:
+                    raw = {str(row[0]): str(row[1]) for row in connection.execute("SELECT key, value FROM search_meta")}
+                finally:
+                    connection.close()
+            except sqlite3.OperationalError as exc:
+                reason = _meta_error(exc)
+            except sqlite3.DatabaseError as exc:
+                return None, _meta_error(exc)
+            else:
+                if raw.get("build_id"):
+                    return _decode_meta(raw), None
+                reason = "색인 메타데이터가 없습니다(빌드가 끝나지 않은 파일)"
+        if attempt + 1 < attempts:
+            time.sleep(META_RETRY_SECONDS * (attempt + 1))
+    return None, reason
+
+
+def _meta_error(exc: sqlite3.Error) -> str:
+    text = str(exc).lower()
+    if "locked" in text or "busy" in text:
+        return "색인이 잠겨 있습니다(다른 작업이 쓰는 중)"
+    if "no such table" in text:
+        return "검색 색인 파일이 아닙니다(search_meta 없음)"
+    return f"색인 파일을 읽을 수 없습니다(손상): {exc}"
+
+
+def index_meta(index_path: Path, *, attempts: int = META_READ_ATTEMPTS) -> dict[str, object] | None:
+    """Decoded ``search_meta`` of an index, or ``None`` when there is none (or it is unreadable)."""
+    meta, _reason = read_index_meta(index_path, attempts=attempts)
+    return meta
+
+
+def _decode_meta(raw: Mapping[str, str]) -> dict[str, object]:
+    meta: dict[str, object] = {}
+    for key, value in raw.items():
+        if key in {"sources", "analyses_indexed", "summary"}:
+            try:
+                meta[key] = json.loads(value)
+            except ValueError:
+                meta[key] = None
+        else:
+            meta[key] = value
+    return meta
+
+
+def stale_reasons(meta: Mapping[str, object], summary: Mapping[str, object], output_dir: Path, load_state: Callable[[Path, str], Mapping[str, object] | None] | None = None) -> list[str]:
+    """Korean reasons the index no longer matches the run outputs (empty: fresh)."""
+    reasons: list[str] = []
+    if meta.get("index_version") != INDEX_VERSION or meta.get("flatten_version") != FLATTEN_VERSION:
+        reasons.append("색인 형식이 바뀌었습니다. 다시 만드세요")
+    if _requires_office_text_rebuild(meta, summary):
+        reasons.append("Office 문서 검색 텍스트 형식이 바뀌었습니다. 색인을 다시 만드세요")
+    missing_bodies = _legacy_office_bodies(meta, LEGACY_OFFICE_BODY_SKIP)
+    if missing_bodies:
+        reasons.append(
+            f"원본을 찾지 못한 Office 문서 {missing_bodies:,}개는 이전 형식 본문(추적 삭제·공유 문자열 구분 없음)으로 색인했습니다. 원본을 다시 연결한 뒤 색인을 다시 만드세요"
+        )
+    unextracted_bodies = _legacy_office_bodies(meta, LEGACY_OFFICE_BODY_UNEXTRACTED_SKIP)
+    if unextracted_bodies:
+        reasons.append(
+            f"원본에서 다시 추출하지 못한 Office 문서 {unextracted_bodies:,}개는 이전 형식 본문(추적 삭제·공유 문자열 구분 없음)으로 색인했습니다(원본이 손상되었거나 처리 작업 뒤에 바뀌었을 수 있음)"
+        )
+    if meta.get("source_summary_sha256") != summary_sha256(summary):
+        reasons.append("처리 작업 출력 목록이 바뀌었습니다")
+    sources = meta.get("sources") if isinstance(meta.get("sources"), Mapping) else {}
+    changed = [name for name, signature in sources.items() if source_signature(Path(name)) != signature]
+    if changed:
+        reasons.append(f"색인한 뒤 바뀐 출력 파일이 있습니다({len(changed)}개)")
+    indexed = {
+        str(item.get("analysis_id")): int(item.get("row_count") or 0)
+        for item in (meta.get("analyses_indexed") or [])
+        if isinstance(item, Mapping)
+    }
+    missing = [item for item in indexable_analyses(output_dir, load_state) if indexed.get(str(item["analysis_id"])) != int(item["row_count"])]
+    if missing:
+        reasons.append(f"색인에 없는 분석 결과가 있습니다({len(missing)}개)")
+    return reasons

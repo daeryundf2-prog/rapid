@@ -43,17 +43,17 @@ class DocumentChangeTests(unittest.TestCase):
             self.path.write_bytes(b"replacement text")
             return candidates
 
-        with patch.object(docs, "scan_document_candidates", edit_after_scan):
+        with patch.object(docs.document_search, "scan_document_candidates", edit_after_scan):
             self.assert_document_error()
 
     def test_document_changed_during_extraction(self):
-        decode = docs.decode_text_bytes
+        decode = docs.extraction.decode_text_bytes
 
         def edit_during_decode(data):
             self.path.write_bytes(b"replacement text")
             return decode(data)
 
-        with patch.object(docs, "decode_text_bytes", edit_during_decode):
+        with patch.object(docs.extraction, "decode_text_bytes", edit_during_decode):
             self.assert_document_error()
 
     def test_document_changed_before_selection_retains_enumerated_metadata(self):

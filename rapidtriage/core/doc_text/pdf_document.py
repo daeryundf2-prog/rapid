@@ -1,0 +1,251 @@
+"""PDF objects, streams and encryption."""
+
+from __future__ import annotations
+
+import hashlib
+import re
+import zlib
+from typing import TYPE_CHECKING
+
+from ..aes_cbc import aes_cbc_decrypt
+from .inflate import MAX_DECOMPRESSED_STREAM_BYTES, _inflate
+from .pdf_syntax import (
+    _PDF_ENDSTREAM_RE,
+    _PDF_OBJ_RE,
+    _PDF_STREAM_SPLIT_RE,
+    _pdf_dict_value,
+    _pdf_int,
+    _pdf_ref,
+    _pdf_string_at,
+    _pdf_string_bytes,
+    _PdfObject,
+)
+
+if TYPE_CHECKING:
+    from .pdf_fonts import _PdfFont
+
+
+# --- PDF Standard security handler (empty user password) ---------------------
+#
+# Parser-quality r2: a PDF protected only by an owner password (permissions)
+# opens with the empty user password. Revisions 2-4 (RC4 40-128 bit, AESV2
+# AES-128-CBC) are decrypted natively; revision 5/6 (AES-256, SHA-2 key
+# derivation) and a non-empty user password stay ``encrypted``.
+
+_PDF_PASSWORD_PADDING = bytes.fromhex(
+    "28bf4e5e4e758a4164004e56fffa01082e2e00b6d0683e802f0ca9fe6453697a"
+)
+
+
+def _rc4(key: bytes, data: bytes) -> bytes:
+    state = list(range(256))
+    j = 0
+    key_length = len(key)
+    for i in range(256):
+        j = (j + state[i] + key[i % key_length]) & 0xFF
+        state[i], state[j] = state[j], state[i]
+    out = bytearray(len(data))
+    i = j = 0
+    for position, byte in enumerate(data):
+        i = (i + 1) & 0xFF
+        j = (j + state[i]) & 0xFF
+        state[i], state[j] = state[j], state[i]
+        out[position] = byte ^ state[(state[i] + state[j]) & 0xFF]
+    return bytes(out)
+
+
+def _aes_cbc_decrypt(key: bytes, data: bytes) -> bytes:
+    """AES-CBC with the IV in the first block and PKCS#5 padding (PDF AESV2/V3)."""
+    if len(data) < 32 or len(data) % 16:
+        data = data[: len(data) - len(data) % 16]
+        if len(data) < 32:
+            return b""
+    out = bytearray(aes_cbc_decrypt(key, data[:16], data[16:]))
+    pad = out[-1] if out else 0
+    if 1 <= pad <= 16 and out[-pad:] == bytes([pad]) * pad:
+        del out[-pad:]
+    return bytes(out)
+
+
+class _PdfSecurity:
+    """Standard security handler for R2-R4 with the empty user password."""
+
+    def __init__(self, key: bytes, *, aes: bool, revision: int) -> None:
+        self.key = key
+        self.aes = aes
+        self.revision = revision
+
+    def object_key(self, number: int, generation: int) -> bytes:
+        seed = self.key + number.to_bytes(4, "little")[:3] + generation.to_bytes(4, "little")[:2]
+        if self.aes:
+            seed += b"sAlT"
+        return hashlib.md5(seed).digest()[: min(len(self.key) + 5, 16)]
+
+    def decrypt(self, number: int, generation: int, data: bytes) -> bytes:
+        key = self.object_key(number, generation)
+        return _aes_cbc_decrypt(key, data) if self.aes else _rc4(key, data)
+
+
+def _pdf_file_id(data: bytes) -> bytes:
+    for match in reversed(list(re.finditer(rb"/ID\s*\[\s*", data))):
+        rest = data[match.end() : match.end() + 600]
+        token = re.match(rb"<[0-9A-Fa-f\s]*>|\((?:\\.|[^\\()])*\)", rest, re.DOTALL)
+        if token:
+            return _pdf_string_bytes(token.group(0))
+    return b""
+
+
+def open_pdf_security(data: bytes, encrypt_dictionary: bytes) -> tuple[_PdfSecurity | None, str]:
+    """``(handler, "")`` when the empty user password opens the file, else ``(None, reason)``."""
+    if b"/Standard" not in (_pdf_dict_value(encrypt_dictionary, b"Filter") or b""):
+        return None, "표준 보안 처리기 아님(공개키/사용자 정의 암호)"
+    version = _pdf_int(encrypt_dictionary, b"V")
+    revision = _pdf_int(encrypt_dictionary, b"R")
+    if revision >= 5 or version >= 5:
+        return None, f"AES-256 암호화(R{revision}): 본문 복호화 미지원"
+    owner = _pdf_string_at(encrypt_dictionary, b"O")
+    user = _pdf_string_at(encrypt_dictionary, b"U")
+    if owner is None or user is None:
+        return None, "암호 사전(O/U) 해석 실패"
+    permissions = _pdf_int(encrypt_dictionary, b"P") & 0xFFFFFFFF
+    length = _pdf_int(encrypt_dictionary, b"Length", 40) if revision >= 3 else 40
+    aes = False
+    if version == 4:
+        filters = _pdf_dict_value(encrypt_dictionary, b"CF") or b""
+        aes = b"AESV2" in filters
+        if b"AESV3" in filters:
+            return None, "AES-256 암호화(AESV3): 본문 복호화 미지원"
+        if b"/Identity" in (_pdf_dict_value(encrypt_dictionary, b"StmF") or b""):
+            return _PdfSecurity(b"", aes=False, revision=revision), ""
+        length = 128
+    key_length = max(5, min(16, length // 8))
+    file_id = _pdf_file_id(data)
+    seed = _PDF_PASSWORD_PADDING + owner[:32] + permissions.to_bytes(4, "little") + file_id
+    if revision >= 4 and b"false" in (_pdf_dict_value(encrypt_dictionary, b"EncryptMetadata") or b""):
+        seed += b"\xff\xff\xff\xff"
+    digest = hashlib.md5(seed).digest()
+    if revision >= 3:
+        for _ in range(50):
+            digest = hashlib.md5(digest[:key_length]).digest()
+    key = digest[:key_length]
+    if revision == 2:
+        valid = _rc4(key, _PDF_PASSWORD_PADDING) == user[:32]
+    else:
+        check = _rc4(key, hashlib.md5(_PDF_PASSWORD_PADDING + file_id).digest())
+        for round_index in range(1, 20):
+            check = _rc4(bytes(byte ^ round_index for byte in key), check)
+        valid = check == user[:16]
+    if not valid:
+        return None, "사용자 암호가 설정된 PDF: 본문 복호화 불가"
+    return _PdfSecurity(key, aes=aes, revision=revision), ""
+
+
+class _PdfDocument:
+    def __init__(self, data: bytes, *, max_stream_bytes: int = MAX_DECOMPRESSED_STREAM_BYTES) -> None:
+        self.data = data
+        self.max_stream_bytes = max_stream_bytes
+        self.objects: dict[int, _PdfObject] = {}
+        self.warnings: list[str] = []
+        self.security: _PdfSecurity | None = None
+        self.security_reason = ""
+        self.fonts: dict[int, _PdfFont] = {}
+        for match in _PDF_OBJ_RE.finditer(data):
+            number = int(match.group(1))
+            generation = int(match.group(2))
+            body = match.group(3)
+            parts = _PDF_STREAM_SPLIT_RE.split(body, maxsplit=1)
+            if len(parts) == 2:
+                dictionary, stream = parts[0], _PDF_ENDSTREAM_RE.sub(b"", parts[1])
+                self.objects[number] = _PdfObject(dictionary, stream, number, generation)
+            else:
+                self.objects[number] = _PdfObject(body, None, number, generation)
+        if self.encrypted():
+            encrypt = _pdf_dict_value(self._trailer_region(), b"Encrypt") or b""
+            obj = self.get(_pdf_ref(encrypt))
+            dictionary = obj.dictionary if obj is not None else (encrypt if encrypt.startswith(b"<<") else b"")
+            if dictionary:
+                self.security, self.security_reason = open_pdf_security(data, dictionary)
+            else:
+                self.security_reason = "암호 사전을 찾지 못함"
+        self._expand_object_streams()
+
+    def _trailer_region(self) -> bytes:
+        match = list(re.finditer(rb"/Encrypt\s+(\d+\s+\d+\s+R|<<)", self.data))
+        if not match:
+            return b""
+        start = match[-1].start()
+        return self.data[start : start + 4096]
+
+    def readable(self) -> bool:
+        """Not encrypted, or opened with the empty user password."""
+        return not self.encrypted() or self.security is not None
+
+    def _expand_object_streams(self) -> None:
+        for obj in list(self.objects.values()):
+            if obj.stream is None or not re.search(rb"/Type\s*/ObjStm", obj.dictionary):
+                continue
+            content = self.stream_bytes(obj)
+            if content is None:
+                continue
+            count = int((_pdf_dict_value(obj.dictionary, b"N") or b"0").strip() or 0)
+            first = int((_pdf_dict_value(obj.dictionary, b"First") or b"0").strip() or 0)
+            header = content[:first].split()
+            pairs = [(int(header[i]), int(header[i + 1])) for i in range(0, min(len(header) - 1, count * 2), 2)]
+            for position, (number, offset) in enumerate(pairs):
+                end = pairs[position + 1][1] if position + 1 < len(pairs) else len(content) - first
+                body = content[first + offset : first + end]
+                self.objects.setdefault(number, _PdfObject(body, None))
+
+    def get(self, ref: int | None) -> _PdfObject | None:
+        return self.objects.get(ref) if ref is not None else None
+
+    def resolve_dict(self, value: bytes | None) -> bytes:
+        ref = _pdf_ref(value)
+        if ref is not None:
+            obj = self.get(ref)
+            return obj.dictionary if obj else b""
+        return value or b""
+
+    def stream_bytes(self, obj: _PdfObject) -> bytes | None:
+        if obj.stream is None:
+            return None
+        filters = _pdf_dict_value(obj.dictionary, b"Filter") or b""
+        names = re.findall(rb"/([A-Za-z0-9]+)", filters)
+        if any(name not in (b"FlateDecode", b"Fl") for name in names):
+            return None  # DCT/JPX/CCITT/LZW: not a text stream
+        data = obj.stream
+        if self.security is not None and self.security.key and obj.number and not re.search(rb"/Type\s*/XRef", obj.dictionary):
+            length = _pdf_int(obj.dictionary, b"Length", -1)
+            if 0 < length <= len(data):
+                data = data[:length]
+            data = self.security.decrypt(obj.number, obj.generation, data)
+        for name in names:
+            if name in (b"FlateDecode", b"Fl"):
+                try:
+                    data = _inflate(data, raw=False, limit=self.max_stream_bytes, label="pdf stream")
+                except zlib.error:
+                    try:
+                        data = _inflate(data.lstrip(b"\r\n"), raw=False, limit=self.max_stream_bytes, label="pdf stream")
+                    except zlib.error:
+                        self.warnings.append("FlateDecode 실패")
+                        return None
+            else:
+                return None  # DCT/JPX/CCITT/LZW: not a text stream
+        return data
+
+    def encrypted(self) -> bool:
+        return bool(re.search(rb"/Encrypt\s+(\d+\s+\d+\s+R|<<)", self.data))
+
+    def pages(self) -> list[_PdfObject]:
+        return [obj for obj in self.objects.values() if re.search(rb"/Type\s*/Page(?![A-Za-z])", obj.dictionary)]
+
+    def page_resources(self, page: _PdfObject) -> bytes:
+        current: _PdfObject | None = page
+        depth = 0
+        while current is not None and depth < 32:
+            value = _pdf_dict_value(current.dictionary, b"Resources")
+            if value:
+                return self.resolve_dict(value)
+            current = self.get(_pdf_ref(_pdf_dict_value(current.dictionary, b"Parent")))
+            depth += 1
+        return b""

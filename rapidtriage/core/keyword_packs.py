@@ -136,6 +136,37 @@ def resolve_keyword_packs(
     return output
 
 
+def _pack_review_evidence(
+    manifest: Mapping[str, object],
+    *,
+    plan_context: str,
+    pack_count: int,
+    keyword_count: int,
+    custom_file_count: int,
+    provenance_refs: Sequence[str],
+    gate_provenance_refs: Sequence[str],
+    trusted_diff: Mapping[str, object] | None = None,
+) -> tuple[dict[str, object], list[dict[str, object]], dict[str, object]]:
+    """``(validation plan, accuracy gates, uplift evidence)`` of one pack manifest."""
+    counts = {
+        "pack_count": pack_count,
+        "keyword_count": keyword_count,
+        "custom_file_count": custom_file_count,
+        "manifest_hash": manifest["manifest_hash"],
+        "keyword_row_hash_count": int(manifest.get("keyword_row_hash_count") or 0),
+    }
+    validation_plan = build_keyword_pack_report_grade_validation_plan(
+        plan_context=plan_context, provenance_refs=provenance_refs, trusted_diff=trusted_diff, **counts
+    )
+    gates = keyword_pack_core_accuracy_gates(
+        provenance_refs=gate_provenance_refs, trusted_diff=trusted_diff, validation_plan=validation_plan, **counts
+    )
+    uplift = keyword_pack_commercial_uplift_evidence(
+        provenance_refs=provenance_refs, core_accuracy_gates=gates, validation_plan=validation_plan, **counts
+    )
+    return validation_plan, gates, uplift
+
+
 def list_keyword_packs() -> list[dict[str, object]]:
     rows = []
     for name, keywords in sorted(BUILTIN_KEYWORD_PACKS.items()):
@@ -145,24 +176,14 @@ def list_keyword_packs() -> list[dict[str, object]]:
             provenance_ref=f"builtin_pack:{name}",
             library_scope="built-in-triage-starter-pack",
         )
-        validation_plan = build_keyword_pack_report_grade_validation_plan(
+        validation_plan, gates, uplift_evidence = _pack_review_evidence(
+            manifest,
             plan_context="builtin-pack",
             pack_count=1,
             keyword_count=len(keywords),
             custom_file_count=0,
             provenance_refs=[f"builtin_pack:{name}", f"keyword_pack_manifest_hash:{manifest['manifest_hash']}"],
-            manifest_hash=manifest["manifest_hash"],
-            keyword_row_hash_count=int(manifest.get("keyword_row_hash_count") or 0),
-            trusted_diff=None,
-        )
-        gates = keyword_pack_core_accuracy_gates(
-            pack_count=1,
-            keyword_count=len(keywords),
-            custom_file_count=0,
-            provenance_refs=[f"builtin_pack:{name}"],
-            manifest_hash=str(manifest.get("manifest_hash") or ""),
-            keyword_row_hash_count=int(manifest.get("keyword_row_hash_count") or 0),
-            validation_plan=validation_plan,
+            gate_provenance_refs=[f"builtin_pack:{name}"],
         )
         rows.append(
             {
@@ -179,16 +200,7 @@ def list_keyword_packs() -> list[dict[str, object]]:
                 "library_scope": "built-in-triage-starter-pack",
                 "ready_for_court_report": False,
                 "core_accuracy_gates": gates,
-                "commercial_uplift_evidence": keyword_pack_commercial_uplift_evidence(
-                    pack_count=1,
-                    keyword_count=len(keywords),
-                    custom_file_count=0,
-                    provenance_refs=[f"builtin_pack:{name}", f"keyword_pack_manifest_hash:{manifest['manifest_hash']}"],
-                    core_accuracy_gates=gates,
-                    manifest_hash=manifest["manifest_hash"],
-                    keyword_row_hash_count=int(manifest.get("keyword_row_hash_count") or 0),
-                    validation_plan=validation_plan,
-                ),
+                "commercial_uplift_evidence": uplift_evidence,
             }
         )
     return rows
@@ -196,24 +208,15 @@ def list_keyword_packs() -> list[dict[str, object]]:
 
 def keyword_pack_library_assessment() -> dict[str, object]:
     library_manifest = build_keyword_pack_library_manifest()
-    validation_plan = build_keyword_pack_report_grade_validation_plan(
+    provenance_refs = ["builtin_pack_library", f"keyword_pack_library_manifest_hash:{library_manifest['manifest_hash']}"]
+    validation_plan, gates, uplift_evidence = _pack_review_evidence(
+        library_manifest,
         plan_context="library",
         pack_count=len(BUILTIN_KEYWORD_PACKS),
         keyword_count=sum(len(values) for values in BUILTIN_KEYWORD_PACKS.values()),
         custom_file_count=0,
-        provenance_refs=["builtin_pack_library", f"keyword_pack_library_manifest_hash:{library_manifest['manifest_hash']}"],
-        manifest_hash=library_manifest["manifest_hash"],
-        keyword_row_hash_count=int(library_manifest.get("keyword_row_hash_count") or 0),
-        trusted_diff=None,
-    )
-    gates = keyword_pack_core_accuracy_gates(
-        pack_count=len(BUILTIN_KEYWORD_PACKS),
-        keyword_count=sum(len(values) for values in BUILTIN_KEYWORD_PACKS.values()),
-        custom_file_count=0,
-        provenance_refs=["builtin_pack_library", f"keyword_pack_library_manifest_hash:{library_manifest['manifest_hash']}"],
-        manifest_hash=library_manifest["manifest_hash"],
-        keyword_row_hash_count=int(library_manifest.get("keyword_row_hash_count") or 0),
-        validation_plan=validation_plan,
+        provenance_refs=provenance_refs,
+        gate_provenance_refs=provenance_refs,
     )
     return {
         "component": "saved-keyword-pack-library",
@@ -233,16 +236,7 @@ def keyword_pack_library_assessment() -> dict[str, object]:
             "Review false positives/negatives and add case-specific terms before report reliance.",
         ],
         "core_accuracy_gates": gates,
-        "commercial_uplift_evidence": keyword_pack_commercial_uplift_evidence(
-            pack_count=len(BUILTIN_KEYWORD_PACKS),
-            keyword_count=sum(len(values) for values in BUILTIN_KEYWORD_PACKS.values()),
-            custom_file_count=0,
-            provenance_refs=["builtin_pack_library", f"keyword_pack_library_manifest_hash:{library_manifest['manifest_hash']}"],
-            core_accuracy_gates=gates,
-            manifest_hash=library_manifest["manifest_hash"],
-            keyword_row_hash_count=int(library_manifest.get("keyword_row_hash_count") or 0),
-            validation_plan=validation_plan,
-        ),
+        "commercial_uplift_evidence": uplift_evidence,
     }
 
 
@@ -263,25 +257,16 @@ def keyword_pack_selection_profile(
         custom_file_count=custom_file_count,
         provenance_refs=provenance_refs,
     )
-    validation_plan = build_keyword_pack_report_grade_validation_plan(
+    manifest_refs = [*provenance_refs, f"keyword_pack_selection_manifest_hash:{selection_manifest['manifest_hash']}"]
+    validation_plan, gates, uplift_evidence = _pack_review_evidence(
+        selection_manifest,
         plan_context="selection",
         pack_count=len(normalized_pack_names),
         keyword_count=keyword_count,
         custom_file_count=custom_file_count,
-        provenance_refs=[*provenance_refs, f"keyword_pack_selection_manifest_hash:{selection_manifest['manifest_hash']}"],
-        manifest_hash=selection_manifest["manifest_hash"],
-        keyword_row_hash_count=int(selection_manifest.get("keyword_row_hash_count") or 0),
+        provenance_refs=manifest_refs,
+        gate_provenance_refs=manifest_refs,
         trusted_diff=trusted_diff,
-    )
-    gates = keyword_pack_core_accuracy_gates(
-        pack_count=len(normalized_pack_names),
-        keyword_count=keyword_count,
-        custom_file_count=custom_file_count,
-        provenance_refs=[*provenance_refs, f"keyword_pack_selection_manifest_hash:{selection_manifest['manifest_hash']}"],
-        trusted_diff=trusted_diff,
-        manifest_hash=selection_manifest["manifest_hash"],
-        keyword_row_hash_count=int(selection_manifest.get("keyword_row_hash_count") or 0),
-        validation_plan=validation_plan,
     )
     return {
         "profile_version": "keyword-pack-selection-profile-v1",
@@ -304,16 +289,7 @@ def keyword_pack_selection_profile(
         "case_pack_editor": False,
         "ready_for_court_report": False,
         "core_accuracy_gates": gates,
-        "commercial_uplift_evidence": keyword_pack_commercial_uplift_evidence(
-            pack_count=len(normalized_pack_names),
-            keyword_count=keyword_count,
-            custom_file_count=custom_file_count,
-            provenance_refs=[*provenance_refs, f"keyword_pack_selection_manifest_hash:{selection_manifest['manifest_hash']}"],
-            core_accuracy_gates=gates,
-            manifest_hash=selection_manifest["manifest_hash"],
-            keyword_row_hash_count=int(selection_manifest.get("keyword_row_hash_count") or 0),
-            validation_plan=validation_plan,
-        ),
+        "commercial_uplift_evidence": uplift_evidence,
         "report_use_warning": "Record selected pack names, added case-specific terms, and false-positive review before citing keyword-pack hits.",
     }
 

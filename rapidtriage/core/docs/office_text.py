@@ -1,0 +1,492 @@
+"""Text of OOXML and OpenDocument files."""
+
+from __future__ import annotations
+
+import posixpath
+import re
+import zipfile
+from collections.abc import Iterator
+from pathlib import Path
+from typing import NamedTuple
+from xml.etree import ElementTree as ET
+
+from ...artifacts.windows.system_extras import is_secret_store_path
+from .. import collection_index
+from ..safe_xml import safe_xml_fromstring
+from .formats import (
+    MAX_EXTRACT_TEXT_BYTES,
+    MAX_ZIP_TEXT_MEMBER_BYTES,
+    MAX_ZIP_TEXT_MEMBER_COUNT,
+    MAX_ZIP_TEXT_TOTAL_BYTES,
+    TextExtractionTooLarge,
+)
+from .redaction import redact_document_text
+
+
+def _check_zip_member_limits(
+    archive: zipfile.ZipFile,
+    names: list[str],
+    *,
+    max_member_bytes: int,
+    max_total_bytes: int,
+    max_member_count: int,
+) -> None:
+    if max_member_count > 0 and len(names) > max_member_count:
+        raise TextExtractionTooLarge("archive contains too many text extraction members")
+    total = 0
+    for name in names:
+        info = archive.getinfo(name)
+        if max_member_bytes > 0 and info.file_size > max_member_bytes:
+            raise TextExtractionTooLarge(f"archive member exceeds text extraction size limit: {name}")
+        total += info.file_size
+        if max_total_bytes > 0 and total > max_total_bytes:
+            raise TextExtractionTooLarge("archive expands beyond text extraction size limit")
+
+
+OFFICE_SECRET_NOTICE = "비밀값이 있어 추적 삭제·셀 위치를 구분해 표시하지 않습니다(삭제된 텍스트 포함)"
+OFFICE_UNMASKED_SECRET_NOTICE = (
+    "비밀값으로 보이는 값이 있어 추적 삭제·셀 위치를 구분해 표시하지 않습니다(삭제된 텍스트 포함). 그 값이 가려지지 않았을 수 있습니다"
+)
+# WHY: carved or partly recovered Office evidence often holds a ZIP member that only the labelled layout reads (the
+# XLSX workbook index, a worksheet part without the ``sheet`` prefix) and that cannot be read in some way: malformed
+# or DTD XML, an unknown encoding, a bad CRC or compressed stream, an unsupported compression method, an encryption
+# flag, or a damaged central directory that overstates its size or adds members past the count limit. Main's flat
+# extraction never reads such a member, so the document keeps main's flat text. The extraction still fails on what
+# the parts main reads cause by themselves (their size limits, the preview's expansion guard) and on a file changing
+# during collection.
+OFFICE_FLAT_TEXT_PARTS = {
+    "docx": ("word/document.xml",),
+    "pptx": ("ppt/slides/slide",),
+    "xlsx": ("xl/sharedStrings.xml", "xl/worksheets/sheet"),
+}
+
+
+class _OfficeText(NamedTuple):
+    """One Office document's labelled preview, its search text, and the other texts read for secrets."""
+
+    preview: str
+    search: str
+    readings: list[str]
+
+
+def _extract_office_open_xml_text(
+    path: Path,
+    kind: str,
+    *,
+    max_member_bytes: int = MAX_ZIP_TEXT_MEMBER_BYTES,
+    max_total_bytes: int = MAX_ZIP_TEXT_TOTAL_BYTES,
+    max_member_count: int = MAX_ZIP_TEXT_MEMBER_COUNT,
+    include_layout: bool = False,
+) -> tuple[str, bool]:
+    """``(text, masked)``: the preview with part, cell and revision labels (``include_layout``) or the search text.
+
+    When the redactor finds a secret in any reading of the document, both are main's flat text instead (every
+    XML text node space-joined, as the extraction before these labels), redacted the same way, and ``masked``
+    says whether that redaction changed it, as it did there.
+    """
+    limits = {"max_member_bytes": max_member_bytes, "max_total_bytes": max_total_bytes, "max_member_count": max_member_count}
+    with collection_index.open_content(path) as stream, zipfile.ZipFile(stream) as archive:
+        flat = _office_flat_text(archive, kind, **limits)
+        try:
+            office: _OfficeText | None = _office_layout(archive, kind, include_layout=include_layout, **limits)
+        except collection_index.ChangedDuringCollectionError:
+            raise
+        except Exception:
+            office = None
+        if office is None:
+            # WHY: rerunning the layout over the ZIP parts main reads raises only what those parts cause by themselves;
+            # it runs after the handler so the failed layout's parsed parts are freed first.
+            _office_layout(archive, kind, include_layout=include_layout, main_parts_only=True, **limits)
+            office = _OfficeText(flat, flat, [])
+    readings = (flat, *office.readings)
+    if not is_secret_store_path(path) and any(_reveals_secret(path, text) for text in readings):
+        # WHY: run boundaries split or glue secret evidence differently in each reading order, so a document
+        # holding a secret in any of them is shown as the flat text, redacted exactly as before the labels.
+        masked = redact_document_text(path, flat)
+        if not include_layout:
+            return masked, masked != flat
+        # WHY: when only another reading order shows the secret, the flat redaction may leave that evidence visible.
+        notice = OFFICE_SECRET_NOTICE if masked != flat else OFFICE_UNMASKED_SECRET_NOTICE
+        return f"{notice}\n\n{masked}", masked != flat
+    return (office.preview if include_layout else office.search), False
+
+
+def _reveals_secret(path: Path, text: str) -> bool:
+    """The redactor changes ``text`` or its whitespace-collapsed form."""
+    return any(candidate and redact_document_text(path, candidate) != candidate for candidate in (text, " ".join(text.split())))
+
+
+def _office_flat_text(archive: zipfile.ZipFile, kind: str, *, max_member_bytes: int, max_total_bytes: int, max_member_count: int) -> str:
+    """Every non-blank XML text node of the document parts, stripped and space-joined in archive order."""
+    names = [name for name in archive.namelist() if name.endswith(".xml") and name.startswith(OFFICE_FLAT_TEXT_PARTS[kind])]
+    _check_zip_member_limits(
+        archive, names, max_member_bytes=max_member_bytes, max_total_bytes=max_total_bytes, max_member_count=max_member_count,
+    )
+    return " ".join(text for name in names for text in _extract_xml_text(archive.read(name)))
+
+
+def _office_layout(
+    archive: zipfile.ZipFile,
+    kind: str,
+    *,
+    include_layout: bool,
+    max_member_bytes: int,
+    max_total_bytes: int,
+    max_member_count: int,
+    main_parts_only: bool = False,
+) -> _OfficeText:
+    """The labelled preview and search text. ``main_parts_only`` reads, once each and labelled by part name, only
+    the worksheets both main's flat extraction and the layout read, without the workbook index, so it charges the
+    preview's expansion guard no more than the intact layout does."""
+    members = set(archive.namelist())
+    if kind == "xlsx" and main_parts_only:
+        sheets = [(name, name) for name in sorted(members, key=_part_order) if re.fullmatch(r"xl/worksheets/sheet[^/]*\.xml", name)]
+    elif kind == "xlsx":
+        sheets = _xlsx_sheet_parts(
+            archive, members, max_member_bytes=max_member_bytes, max_total_bytes=max_total_bytes, max_member_count=max_member_count,
+        )
+    else:
+        part_pattern = r"word/document\.xml" if kind == "docx" else r"ppt/slides/slide[^/]*\.xml"
+        sheets = [(name, name) for name in sorted(members, key=_part_order) if re.fullmatch(part_pattern, name)]
+    # WHY: like main's extraction, the count and total limits cover the ZIP text parts; the workbook index is checked alone.
+    names = [part for _, part in sheets]
+    has_shared = kind == "xlsx" and XLSX_SHARED_STRINGS in members
+    if has_shared:
+        names.append(XLSX_SHARED_STRINGS)
+    _check_zip_member_limits(
+        archive, names, max_member_bytes=max_member_bytes, max_total_bytes=max_total_bytes, max_member_count=max_member_count,
+    )
+    if kind == "docx":
+        return _docx_text(safe_xml_fromstring(archive.read(sheets[0][1]))) if sheets else _OfficeText("", "", [])
+    shared: list[tuple[str, ...]] = []
+    phonetics: list[str] = []
+    if has_shared:
+        strings = safe_xml_fromstring(archive.read(XLSX_SHARED_STRINGS))
+        shared = [_xlsx_nodes(item) for item in strings.findall("{*}si")]
+        phonetics.extend(_xlsx_phonetics(strings))
+    used_shared: set[int] = set()
+    sections: list[str] = []
+    layouts: list[str] = []
+    display: list[str] | None = []
+    alone: list[str] = []
+    nodes: list[str] = []
+    remaining = display_budget = max_total_bytes or MAX_EXTRACT_TEXT_BYTES
+    for label, name in sheets:
+        root = safe_xml_fromstring(archive.read(name))
+        if kind == "pptx":
+            paragraphs = [[run.text for run in _office_runs(paragraph)] for paragraph in root.iterfind(".//{*}p")]
+            body = "\n".join(text for runs in paragraphs if (text := "".join(runs)).strip())
+            if body:
+                sections.append(body)
+                layouts.append(f"{name.rsplit('/', 1)[-1]}\n{body}")
+            nodes.extend(run for runs in paragraphs for run in runs)
+            continue
+        heading = name if label == name else f"{label} ({name})"
+        # WHY: search text carries no headings, so charging them would make the guard depend on the ZIP part order.
+        charge = len(heading) + 2 if include_layout else 0
+        rows, sheet_budget = _xlsx_rows(root, shared, used_shared, max_chars=remaining - charge, include_layout=include_layout)
+        phonetics.extend(_xlsx_phonetics(root))
+        cells = [cell for row in rows for cell in row]
+        values = [
+            value
+            for cell in cells
+            for value in ([cell.cached_formula] if cell.cached_formula else []) + ([] if cell.repeated else [cell.value.strip()])
+        ]
+        if cells if include_layout else values:
+            remaining = sheet_budget
+        if values:
+            sections.append(" ".join(values))
+        if cells and include_layout:
+            lines = ("\t".join(f"{cell.address}: {cell.value}" if cell.address else cell.value for cell in row) for row in rows)
+            layouts.append("\n".join([heading, *lines]))
+        if display is not None and cells:
+            display_budget -= sum(len(cell.value) + 1 for cell in cells)
+            # WHY: the display order repeats every shared-string reference of the evidence, which the search
+            # text's byte budget does not bound; past that budget it is not read for secrets.
+            display = [*display, " ".join(cell.value.strip() for cell in cells)] if display_budget >= 0 else None
+        alone.extend(cell.value.strip() for cell in cells if not cell.repeated)
+        nodes.extend(node for cell in cells if not cell.repeated for node in cell.nodes)
+    # WHY: Unreferenced shared strings can retain evidence of earlier edits or text
+    # from unreadable sheets, so keep them searchable after the sheet contents.
+    unused = [(text, runs) for index, runs in enumerate(shared) if index not in used_shared and (text := "".join(runs).strip())]
+    tails: list[str] = []
+    if unused:
+        tails.append(" ".join(text for text, _ in unused))
+        layouts.append("\n".join([f"{XLSX_SHARED_STRINGS} (셀이 참조하지 않는 공유 문자열)", *(text for text, _ in unused)]))
+        alone.extend(text for text, _ in unused)
+        nodes.extend(run for _, runs in unused for run in runs)
+    if phonetics:
+        tails.append(" ".join(phonetics))
+        layouts.append("\n".join(["발음 주석 (셀 값 아님)", *phonetics]))
+        alone.extend(phonetics)
+    search = "\n\n".join([*sections, *tails])
+    readings = [search, "\n\n".join(alone), "\n\n".join(nodes)]
+    if display is not None:
+        readings.append("\n\n".join([*display, *tails]))
+    return _OfficeText("\n\n".join(layouts) if layouts else search, search, readings)
+
+
+class _OfficeRun(NamedTuple):
+    text: str
+    deleted: bool
+    """A ``w:delText`` run: labelled as a tracked deletion in the preview."""
+    group: int | None
+    """Search-text deletion span within the paragraph (a ``w:del`` element or a stray ``w:delText``); ``None``: live text."""
+
+
+def _office_runs(node: ET.Element) -> list[_OfficeRun]:
+    """The paragraph's text runs in source order, without inventing spaces between formatting changes."""
+    runs: list[_OfficeRun] = []
+    groups = 0
+    stack: list[tuple[ET.Element, int | None]] = [(child, None) for child in reversed(node)]
+    while stack:
+        child, group = stack.pop()
+        tag = child.tag.rsplit("}", 1)[-1]
+        if tag == "p":
+            continue  # WHY: A nested paragraph supplies its own evidence text, not its anchor's.
+        if group is None and tag in {"del", "delText"}:
+            # WHY: Keep deleted evidence separate for search, without splitting its formatting runs.
+            group = groups
+            groups += 1
+        stack.extend((item, group) for item in reversed(child))
+        match tag:
+            case "t" | "delText":
+                text = child.text or ""
+            case "tab":
+                text = "\t"
+            case "br" | "cr":
+                text = "\n"
+            case _:
+                continue
+        if text:
+            runs.append(_OfficeRun(text, tag == "delText", group))
+    return runs
+
+
+def _docx_text(root: ET.Element) -> _OfficeText:
+    """``word/document.xml``: preview with deletions labelled in place; search text with the live text, then
+    each tracked deletion and field code as its own span."""
+    paragraphs: list[list[_OfficeRun]] = []
+    deletions: dict[tuple[int, int], list[str]] = {}
+    for number, paragraph in enumerate(root.iterfind(".//{*}p")):
+        paragraphs.append(_office_runs(paragraph))
+        for run in paragraphs[-1]:
+            if run.group is not None:
+                deletions.setdefault((number, run.group), []).append(run.text)
+    instructions = list(_docx_field_instructions(root))
+    source = "\n".join(text for paragraph in paragraphs if (text := "".join(run.text for run in paragraph)).strip())
+    body = "\n".join(
+        text for paragraph in paragraphs if (text := "".join(run.text for run in paragraph if run.group is None)).strip()
+    )
+    deleted = [text for pieces in deletions.values() if (text := "".join(pieces)).strip()]
+    search = "\n\n".join([*([body] if body else []), *deleted, *instructions])
+    readings = [source, search, "\n\n".join([*(run.text for paragraph in paragraphs for run in paragraph), *instructions])]
+    if not deleted:
+        return _OfficeText(body, search, readings)
+    lines: list[str] = []
+    for paragraph in paragraphs:
+        pieces: list[str] = []
+        in_deletion = False
+        for run in paragraph:
+            if run.deleted != in_deletion:
+                in_deletion = run.deleted
+                pieces.append("[추적 삭제: " if in_deletion else "]")
+            pieces.append(run.text)
+        if in_deletion:
+            pieces.append("]")
+        if (line := "".join(pieces)).strip():
+            lines.append(line)
+    return _OfficeText("\n".join(lines), search, readings)
+
+
+def _docx_field_instructions(root: ET.Element) -> Iterator[str]:
+    """Read field codes for search only; join formatting runs within one instruction."""
+    parts: list[str] = []
+    previous = ""
+    for node in root.iter():
+        tag = node.tag.rsplit("}", 1)[-1]
+        instruction = tag in {"instrText", "delInstrText"}
+        # WHY: active and tracked-deleted field codes are separate evidence spans.
+        if parts and (tag in {"fldChar", "del", "p", "t", "delText", "tab", "br", "cr"} or (instruction and tag != previous)):
+            yield "".join(parts)
+            parts.clear()
+        if instruction and node.text:
+            parts.append(node.text)
+            previous = tag
+    if parts:
+        yield "".join(parts)
+
+
+def _xlsx_nodes(node: ET.Element | None) -> tuple[str, ...]:
+    """Base or formatted cell text, one string per text run; phonetic runs are annotations, not the value."""
+    if node is None:
+        return ("",)
+    pieces: list[str] = []
+    for child in node:
+        match child.tag.rsplit("}", 1)[-1]:
+            case "t":
+                pieces.append(child.text or "")
+            case "r":
+                pieces.append(child.findtext("{*}t") or "")
+    return tuple(pieces) or ("",)
+
+
+def _xlsx_phonetics(node: ET.Element) -> list[str]:
+    return [text for item in node.iterfind(".//{*}rPh/{*}t") if (text := (item.text or "").strip())]
+
+
+class _XlsxCell(NamedTuple):
+    address: str | None
+    value: str
+    nodes: tuple[str, ...]
+    """The value, one string per text run."""
+    cached_formula: str
+    """The formula of a cell that also has a cached value (search text only)."""
+    repeated: bool
+    """A shared string an earlier cell already referenced (left out of the search text)."""
+
+
+def _xlsx_rows(
+    sheet: ET.Element, shared: list[tuple[str, ...]], used_shared: set[int], *, max_chars: int, include_layout: bool,
+) -> tuple[list[list[_XlsxCell]], int]:
+    """``(rows of cells with a value, remaining budget)``; the budget is charged for the text ``include_layout`` renders."""
+    rows: list[list[_XlsxCell]] = []
+    for row in sheet.iterfind("./{*}sheetData/{*}row"):
+        cells: list[_XlsxCell] = []
+        for cell in row.findall("{*}c"):
+            value = cell.findtext("{*}v") or ""
+            nodes: tuple[str, ...] = (value,)
+            repeated = False
+            match cell.get("t"):
+                case "s":
+                    if not re.fullmatch(r"[0-9]{1,12}", value):
+                        continue
+                    index = int(value)
+                    if index >= len(shared):
+                        continue
+                    repeated = index in used_shared
+                    used_shared.add(index)
+                    nodes = shared[index]
+                    value = "".join(nodes)
+                case "inlineStr":
+                    nodes = _xlsx_nodes(cell.find("{*}is"))
+                    value = "".join(nodes)
+            formula = cell.findtext("{*}f") or ""
+            cached_formula = formula.strip() if value else ""
+            if not value and formula:
+                value, nodes = f"={formula}", (formula,)
+            if not value:
+                continue
+            address = cell.get("r")
+            if include_layout:
+                max_chars -= len(value) + (len(address) + 2 if address else 0) + 1
+            else:
+                # WHY: Repeated shared strings can crowd unique evidence out of bounded search text.
+                max_chars -= (0 if repeated else len(value) + 1) + (len(cached_formula) + 1 if cached_formula else 0)
+            if max_chars < 0:
+                raise TextExtractionTooLarge("spreadsheet text exceeds extraction size limit")
+            cells.append(_XlsxCell(address, value, nodes, cached_formula, repeated))
+        if cells:
+            rows.append(cells)
+    return rows, max_chars
+
+
+XLSX_SHARED_STRINGS = "xl/sharedStrings.xml"
+XLSX_WORKBOOK = "xl/workbook.xml"
+XLSX_WORKBOOK_RELS = "xl/_rels/workbook.xml.rels"
+XLSX_INDEX_PARTS = (XLSX_WORKBOOK, XLSX_WORKBOOK_RELS)
+
+
+def _part_order(name: str) -> tuple[int, str]:
+    """``sheet2.xml`` before ``sheet10.xml``."""
+    match = re.search(r"([0-9]{1,12})\.xml$", name)
+    return (int(match[1]) if match else 0, name)
+
+
+def _xlsx_sheet_parts(
+    archive: zipfile.ZipFile,
+    members: set[str],
+    *,
+    max_member_bytes: int,
+    max_total_bytes: int,
+    max_member_count: int,
+) -> list[tuple[str, str]]:
+    """``(sheet name, part)`` in workbook order, resolved through ``workbook.xml.rels``.
+
+    OOXML worksheet part names are arbitrary (Excel writes ``sheetN.xml``, other producers do
+    not). Worksheet parts the workbook does not list follow, labelled by part name.
+    """
+    sheets: list[tuple[str, str]] = []
+    if XLSX_WORKBOOK in members and XLSX_WORKBOOK_RELS in members:
+        try:
+            _check_zip_member_limits(
+                archive,
+                list(XLSX_INDEX_PARTS),
+                max_member_bytes=max_member_bytes,
+                max_total_bytes=max_total_bytes,
+                max_member_count=max_member_count,
+            )
+            sheets = _xlsx_listed_sheets(archive, members)
+        except collection_index.ChangedDuringCollectionError:
+            raise
+        except Exception:
+            # WHY: a workbook index damaged in recovered evidence in any way, its size limit included, loses only
+            # sheet names and order; worksheets follow by part name.
+            sheets = []
+    listed = {part for _, part in sheets}
+    extra = sorted(
+        (name for name in members if re.fullmatch(r"xl/worksheets/[^/]+\.xml", name) and name not in listed),
+        key=_part_order,
+    )
+    return [*sheets, *((name, name) for name in extra)]
+
+
+def _xlsx_listed_sheets(archive: zipfile.ZipFile, members: set[str]) -> list[tuple[str, str]]:
+    """``(sheet name, part)`` for each workbook sheet whose relationship names a part in the archive."""
+    targets: dict[str, str] = {}
+    for rel in safe_xml_fromstring(archive.read(XLSX_WORKBOOK_RELS)).iterfind("{*}Relationship"):
+        target = rel.get("Target") or ""
+        if rel.get("TargetMode") == "External" or not (rel.get("Type") or "").endswith("/worksheet") or not target:
+            continue
+        # WHY: The workbook format resolves relative worksheet targets from xl/ and absolute ones from the ZIP root.
+        part = posixpath.normpath(target[1:] if target.startswith("/") else posixpath.join("xl", target))
+        targets[rel.get("Id") or ""] = part
+    sheets: list[tuple[str, str]] = []
+    listed: set[str] = set()
+    for sheet in safe_xml_fromstring(archive.read(XLSX_WORKBOOK)).iterfind("./{*}sheets/{*}sheet"):
+        rel_id = next((value for key, value in sheet.attrib.items() if key.startswith("{") and key.endswith("}id")), "")
+        part = targets.get(rel_id, "")
+        if part in members and part not in listed:
+            sheets.append((sheet.get("name") or part, part))
+            listed.add(part)
+    return sheets
+
+
+def _extract_open_document_text(
+    path: Path,
+    *,
+    max_member_bytes: int = MAX_ZIP_TEXT_MEMBER_BYTES,
+    max_total_bytes: int = MAX_ZIP_TEXT_TOTAL_BYTES,
+    max_member_count: int = MAX_ZIP_TEXT_MEMBER_COUNT,
+) -> str:
+    with collection_index.open_content(path) as stream, zipfile.ZipFile(stream) as archive:
+        if "content.xml" not in archive.namelist():
+            return ""
+        _check_zip_member_limits(
+            archive,
+            ["content.xml"],
+            max_member_bytes=max_member_bytes,
+            max_total_bytes=max_total_bytes,
+            max_member_count=max_member_count,
+        )
+        with archive.open("content.xml") as handle:
+            return " ".join(_extract_xml_text(handle.read()))
+
+
+def _extract_xml_text(xml_data: bytes) -> list[str]:
+    root = safe_xml_fromstring(xml_data)
+    texts = []
+    for node in root.iter():
+        if node.text and node.text.strip():
+            texts.append(node.text.strip())
+    return texts

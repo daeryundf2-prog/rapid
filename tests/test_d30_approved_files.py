@@ -34,7 +34,7 @@ class ApprovedFileTests(unittest.TestCase):
         replacement.write_bytes(path.read_bytes())
         replacement.replace(path)
         store = RunJobStore(state_path=self.root / "jobs.json")
-        with patch("rapidtriage.core.jobs.run_triage_mode") as run:
+        with patch("rapidtriage.core.jobs.execution.run_triage_mode") as run:
             job = store.submit(request)
             with self.assertRaisesRegex(OSError, "changed"):
                 store.completion_future(job.run_id).result(timeout=10)

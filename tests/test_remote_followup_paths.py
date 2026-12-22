@@ -300,7 +300,7 @@ class ImportRunOutputConfinementTests(_Sandbox):
         folder.mkdir()
         big = folder / "rapidtriage-run-summary.json"
         big.write_text('{"outputs": {}, "pad": "' + "x" * 64 + '"}', encoding="utf-8")
-        with mock.patch.object(search_module, "RUN_SUMMARY_MAX_BYTES", 32):
+        with mock.patch.object(search_module.outputs, "RUN_SUMMARY_MAX_BYTES", 32):
             with self.assertRaises(search_module.SearchError):
                 search_module.load_run_summary(folder)
         self.assertEqual(search_module.load_run_summary(folder)["outputs"], {})

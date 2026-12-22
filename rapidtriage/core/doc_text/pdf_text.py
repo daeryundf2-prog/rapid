@@ -1,0 +1,220 @@
+"""Text shown by PDF pages and form fields."""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Mapping
+from dataclasses import replace
+from pathlib import Path
+
+from .decoding import DocumentText, clean_extracted_text, finalize
+from .inflate import MAX_DECOMPRESSED_STREAM_BYTES
+from .ole import read_document_bytes
+from .pdf_document import _PdfDocument
+from .pdf_fonts import _UNKNOWN_FONT, _pdf_font_map, _pdf_global_font_map, _PdfFont
+from .pdf_syntax import _PDF_REF_RE, _pdf_dict_value, _pdf_number, _pdf_string_bytes
+
+_PDF_TOKEN_RE = re.compile(
+    rb"\((?:\\.|[^\\()]|\((?:\\.|[^\\()])*\))*\)|<[0-9A-Fa-f\s]*>|\[|\]|/[^\s/<>\[\]()%]+|[-+]?\d*\.?\d+|[A-Za-z'\"*]+|%[^\r\n]*",
+    re.DOTALL,
+)
+
+
+class _TextLayout:
+    """Places decoded strings using the text position (BT/Td/TD/Tm/T*).
+
+    A line break is emitted when the baseline moves, a space when the next
+    string starts clearly after the estimated end of the previous one --
+    writers that position every glyph separately (BT ... Td <glyph> Tj ET)
+    then still produce words instead of one glyph per line.
+    """
+
+    def __init__(self) -> None:
+        self.out: list[str] = []
+        self.line_x = 0.0
+        self.line_y = 0.0
+        self.scale = 1.0
+        self.font_size = 1.0
+        self.last_y: float | None = None
+        self.last_end_x: float | None = None
+
+    @property
+    def size(self) -> float:
+        return max(0.1, abs(self.font_size * self.scale))
+
+    def begin_text(self) -> None:
+        self.line_x = self.line_y = 0.0
+        self.scale = 1.0
+
+    def move(self, tx: float, ty: float) -> None:
+        self.line_x += tx * self.scale
+        self.line_y += ty * self.scale
+
+    def set_matrix(self, a: float, e: float, f: float) -> None:
+        self.scale = abs(a) or 1.0
+        self.line_x, self.line_y = e, f
+
+    def newline(self) -> None:
+        self.out.append("\n")
+        self.last_y = None
+        self.last_end_x = None
+
+    def show(self, text: str) -> None:
+        if not text:
+            return
+        if self.last_y is not None:
+            if abs(self.line_y - self.last_y) > max(1.0, self.size * 0.5):
+                self.out.append("\n")
+            elif self.last_end_x is not None and self.line_x - self.last_end_x > self.size * 0.6:
+                self.out.append(" ")
+        self.out.append(text)
+        self.last_y = self.line_y
+        self.last_end_x = self.line_x + len(text) * self.size * 0.5
+        self.line_x = self.last_end_x
+
+
+def _pdf_content_text(content: bytes, fonts: Mapping[bytes, _PdfFont], default_font: _PdfFont) -> str:
+    layout = _TextLayout()
+    font: object = default_font
+    operands: list[bytes] = []
+    for match in _PDF_TOKEN_RE.finditer(content):
+        token = match.group(0)
+        first = token[:1]
+        if first == b"%":
+            continue
+        if first in (b"(", b"<", b"[", b"]", b"/") or first.isdigit() or first in (b"-", b"+", b"."):
+            operands.append(token)
+            continue
+        operator = token
+        numbers = [_pdf_number(item) for item in operands]
+        if operator == b"BT":
+            layout.begin_text()
+        elif operator == b"Tf" and len(operands) >= 2:
+            # A resource-less page (minimal writers) uses a simple font; an
+            # unknown name among known fonts is undecodable (likely CID).
+            font = fonts.get(operands[-2].lstrip(b"/")) or (_UNKNOWN_FONT if fonts else default_font)
+            layout.font_size = numbers[-1] or 1.0
+        elif operator in (b"Td", b"TD") and len(numbers) >= 2 and None not in numbers[-2:]:
+            layout.move(float(numbers[-2]), float(numbers[-1]))  # type: ignore[arg-type]
+        elif operator == b"Tm" and len(numbers) >= 6 and None not in numbers[-6:]:
+            layout.set_matrix(float(numbers[-6]), float(numbers[-2]), float(numbers[-1]))  # type: ignore[arg-type]
+        elif operator == b"T*":
+            layout.newline()
+        elif operator in (b"Tj", b"'", b'"'):
+            if operator != b"Tj":
+                layout.newline()
+            strings = [item for item in operands if item[:1] in (b"(", b"<")]
+            if strings:
+                layout.show(font.decode(_pdf_string_bytes(strings[-1])))  # type: ignore[attr-defined]
+        elif operator == b"TJ":
+            parts: list[str] = []
+            for item in operands:
+                if item[:1] in (b"(", b"<"):
+                    parts.append(font.decode(_pdf_string_bytes(item)))  # type: ignore[attr-defined]
+                else:
+                    value = _pdf_number(item)
+                    if value is not None and value < -200:
+                        parts.append(" ")
+            layout.show("".join(parts))
+        operands = []
+    return "".join(layout.out)
+
+
+_PDF_NAMED_REF_RE = re.compile(rb"/([^\s/<>\[\]()]+)\s+(\d+)\s+\d+\s+R")
+
+
+def _pdf_form_texts(
+    doc: _PdfDocument,
+    resources: bytes,
+    fonts: Mapping[bytes, _PdfFont],
+    default_font: _PdfFont,
+    *,
+    depth: int,
+) -> list[str]:
+    """Text of Form XObjects drawn by a page, with their own font resources."""
+    if depth > 4:
+        return []
+    texts: list[str] = []
+    xobjects = doc.resolve_dict(_pdf_dict_value(resources, b"XObject"))
+    for _name, number in _PDF_NAMED_REF_RE.findall(xobjects):
+        obj = doc.get(int(number))
+        if obj is None or not re.search(rb"/Subtype\s*/Form", obj.dictionary):
+            continue
+        form_resources = doc.resolve_dict(_pdf_dict_value(obj.dictionary, b"Resources"))
+        form_fonts = {**fonts, **_pdf_font_map(doc, form_resources)}
+        content = doc.stream_bytes(obj)
+        if content and b"BT" in content:
+            texts.append(_pdf_content_text(content, form_fonts, default_font))
+        if form_resources:
+            texts.extend(_pdf_form_texts(doc, form_resources, form_fonts, default_font, depth=depth + 1))
+    return texts
+
+
+def extract_pdf_document_text(path: Path, *, max_stream_bytes: int = MAX_DECOMPRESSED_STREAM_BYTES) -> DocumentText:
+    data = read_document_bytes(path)
+    if not data.lstrip()[:5].startswith(b"%PDF"):
+        return DocumentText("", status="unsupported", method="pdf-native", reason="PDF 헤더 없음")
+    doc = _PdfDocument(data, max_stream_bytes=max_stream_bytes)
+    if not doc.readable():
+        return finalize(
+            "",
+            method="pdf-native",
+            encrypted=True,
+            empty_reason=f"암호화된 PDF(/Encrypt): {doc.security_reason or '본문 복호화 미지원'}",
+        )
+    if doc.encrypted():
+        # Owner-password-only (permissions) PDF: opened with the empty user password.
+        doc.warnings.insert(0, "소유자 암호만 설정된 PDF: 빈 사용자 암호로 복호화해 본문을 추출함")
+    default_font = _PdfFont(doc, b"")
+    global_fonts = _pdf_global_font_map(doc)
+    texts: list[str] = []
+    pages = doc.pages()
+    image_only_pages = 0
+    for page in pages:
+        resources = doc.page_resources(page)
+        fonts = {**global_fonts, **_pdf_font_map(doc, resources)}
+        contents = _pdf_dict_value(page.dictionary, b"Contents") or b""
+        refs = [int(number) for number, _gen in _PDF_REF_RE.findall(contents)]
+        page_text: list[str] = []
+        for ref in refs:
+            obj = doc.get(ref)
+            if obj is None:
+                continue
+            content = doc.stream_bytes(obj)
+            if content and b"BT" in content:
+                page_text.append(_pdf_content_text(content, fonts, default_font))
+        page_text.extend(_pdf_form_texts(doc, resources, fonts, default_font, depth=0))
+        text = "".join(page_text)
+        if not text.strip() and b"/XObject" in resources:
+            image_only_pages += 1
+        texts.append(text)
+    if not pages:
+        # Malformed/linearized-only PDFs: scan every non-image stream with text objects.
+        for obj in doc.objects.values():
+            if obj.stream is None or re.search(rb"/Subtype\s*/Image|/Length1|/FontFile|/Type\s*/(XRef|ObjStm|Metadata)", obj.dictionary):
+                continue
+            content = doc.stream_bytes(obj)
+            if content and b"BT" in content:
+                texts.append(_pdf_content_text(content, _pdf_font_map(doc, b""), default_font))
+    body = "\n".join(item for item in texts if item)
+    glyph_only = sum(font.glyph_only for font in doc.fonts.values())
+    glyph_note = (
+        f"glyph-only: 유니코드 대응(ToUnicode·Adobe 문자 모음·내장 글꼴 cmap/글리프 이름)이 없는 CID 글꼴 글리프 "
+        f"{glyph_only:,}개는 텍스트로 복원하지 않음(검색되지 않음)"
+        if glyph_only
+        else ""
+    )
+    reason = ""
+    if not clean_extracted_text(body):
+        reason = glyph_note or (
+            f"텍스트 레이어 없음(이미지 전용 페이지 {image_only_pages}/{len(pages)}): OCR 필요"
+            if image_only_pages
+            else "텍스트 객체 없음 또는 ToUnicode 없는 CID 글꼴"
+        )
+    warnings = doc.warnings[:5] + ([glyph_note] if glyph_note else [])
+    result = finalize(body, method="pdf-native", empty_reason=reason, warnings=warnings)
+    if glyph_note and result.status == "ok":
+        # WHY: the glyph-only reason travels with the PDF document row (docs collection, search
+        # index) so a search miss is not read as the text's absence.
+        result = replace(result, reason=glyph_note)
+    return result
