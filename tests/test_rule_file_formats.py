@@ -177,6 +177,15 @@ class DomainRuleTests(RuleFileCase):
             with self.subTest(text=text):
                 self.assertEqual(self.matched(rules, text), ["a"] if expected else [])
 
+    def test_a_domain_term_without_a_dot_is_one_whole_label(self) -> None:
+        rules = self.load("r.yaml", "- id: a\n  domain: naver\n")
+        for text, expected in (
+            ("https://naver.com/", True), ("https://mail.naver.com/x", True), ("mail.NAVER.com", True), ("naver.com\uc5d0\uc11c", True),
+            ("https://navercorp.com/", False), ("https://my-naver.com/", False), ("mynaver.com", False),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(self.matched(rules, text), ["a"] if expected else [])
+
 
 class YamlRuleTests(RuleFileCase):
     def test_nested_rule_file(self) -> None:

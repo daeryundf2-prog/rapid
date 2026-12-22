@@ -181,18 +181,28 @@ def match_hashes(needles: Sequence[str], file_hash: str | None) -> list[str]:
 
 @functools.lru_cache(maxsize=1024)
 def _domain_pattern(folded: str) -> re.Pattern[str]:
-    """``folded`` as a whole domain name or the end of one: ``t.co`` in ``a.t.co/x``, not in ``microsoft.com``."""
+    """``folded`` as a whole domain name or the end of one: ``t.co`` in ``a.t.co/x``, not in ``microsoft.com``.
+
+    A term without a dot is one label anywhere in a name: ``naver`` in ``mail.naver.com``, not in ``navercorp.com``.
+    """
     # WHY: RFC 1034 3.5 labels are ASCII letters, digits and hyphens; Korean text joins particles directly to a domain.
     before = "(?<![a-z0-9_-])" if folded[:1].isalnum() else ""
-    after = r"(?![a-z0-9-]|\.[a-z0-9])" if folded[-1:].isalnum() else ""
+    after = ""
+    if folded[-1:].isalnum():
+        after = r"(?![a-z0-9-]|\.[a-z0-9])" if "." in folded else "(?![a-z0-9-])"
     return re.compile(before + re.escape(folded) + after)
+
+
+def domain_term_matches(term: str, domain: str) -> bool:
+    """Whether ``domain`` is ``term`` or below it, or has a term without a dot as one of its labels."""
+    return domain == term or domain.endswith(f".{term}") or ("." not in term and term in domain.split("."))
 
 
 def match_domains(needles: Sequence[str], domains: Sequence[str], urls: Sequence[str], texts: Sequence[str]) -> list[str]:
     matched: list[str] = []
     for needle in needles:
         folded = normalize_search_term(needle)
-        if any(domain == folded or domain.endswith(f".{folded}") for domain in domains):
+        if any(domain_term_matches(folded, domain) for domain in domains):
             matched.append(needle)
             continue
         if any(folded in value and _domain_pattern(folded).search(value) for value in (*urls, *texts)):

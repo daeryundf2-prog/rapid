@@ -10,7 +10,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 
 from ..indicator_kernel import WORKER_ENV, IndicatorBatch, Span
-from ..rules import RuleSet
+from ..rules import RuleSet, domain_term_matches
 from .extraction import (
     collect_indicators_from_artifact_records,
     collect_indicators_from_stream,
@@ -382,7 +382,7 @@ def match_indicator_rules(indicator: Mapping[str, object], rule_set: RuleSet | N
             # WHY: one indicator value is no evidence that every string of the rule is present.
             continue
         if (
-            (indicator_type == "domain" and any(value == item or value.endswith(f".{item}") for item in rule.domains))
+            (indicator_type == "domain" and any(domain_term_matches(item, value) for item in rule.domains))
             or (indicator_type == "url" and any(item.lower() in value for item in rule.urls))
             or (indicator_type in {"md5", "sha1", "sha256"} and value in rule.hashes)
         ):

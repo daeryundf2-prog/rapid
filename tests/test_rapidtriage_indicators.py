@@ -47,6 +47,16 @@ class RapidTriageIndicatorsTests(unittest.TestCase):
                 (domain,) = [row for row in result["indicators"] if row["type"] == "domain"]
                 self.assertEqual(domain.get("matched_rules") or None, expected)
 
+    def test_a_domain_rule_without_a_dot_marks_hosts_with_that_label(self) -> None:
+        rules = parse_rule_set(Path("r.json"), '[{"id": "R", "domain": "naver"}]')
+        payload = {"artifacts": [{"details": {"message": "https://mail.naver.com/x https://navercorp.com/x"}}]}
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            path = Path(tmp_dir) / "messages.json"
+            path.write_text(json.dumps(payload), encoding="utf-8")
+            result = build_indicator_summary({"outputs": {"artifacts_messages": str(path)}}, rule_set=rules)
+        matched = {row["value"]: row.get("matched_rules") or [] for row in result["indicators"] if row["type"] == "domain"}
+        self.assertEqual(matched, {"mail.naver.com": ["R"], "navercorp.com": []})
+
     def test_parser_exposes_indicators_command(self) -> None:
         parser = build_parser()
         commands = parser._subparsers._group_actions[0].choices
