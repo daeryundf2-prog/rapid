@@ -34,7 +34,7 @@ class ExtractPublicationTests(unittest.TestCase):
                 raise KeyboardInterrupt
             return scan(path, **kwargs)
 
-        with patch.object(carving, "_scan_source", side_effect=stop), self.assertRaises(KeyboardInterrupt):
+        with patch.object(carving.run, "_scan_source", side_effect=stop), self.assertRaises(KeyboardInterrupt):
             self.run_carve()
 
     def snapshot(self):
@@ -51,7 +51,7 @@ class ExtractPublicationTests(unittest.TestCase):
             self.b.write_bytes(self.b.read_bytes() + b"!")
             return result
 
-        with patch.object(carving, "_build_candidate_entry", side_effect=change):
+        with patch.object(carving.scan, "_build_candidate_entry", side_effect=change):
             with self.assertRaisesRegex(carving.CarvingError, "cannot resume"):
                 self.run_carve(resume=True)
         self.assertEqual(self.snapshot(), before)
@@ -91,7 +91,7 @@ class ExtractPublicationTests(unittest.TestCase):
             Path(result["extracted_path"]).write_bytes(b"synthetic truncation")
             return result
 
-        with patch.object(carving, "_build_candidate_entry", side_effect=corrupt):
+        with patch.object(carving.scan, "_build_candidate_entry", side_effect=corrupt):
             partial = self.run_carve(resume=True)
             self.assertEqual(partial["status"], "partial")
             self.assertEqual([row["path"] for row in partial["skipped"]], [str(self.b)])

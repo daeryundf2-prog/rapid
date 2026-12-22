@@ -145,7 +145,7 @@ class RapidTriageCarvingTests(unittest.TestCase):
             root.mkdir()
             blob = b"".join(b"\x00" * 100 + jpeg + b"\x00" * (chunk - 100 - len(jpeg)) for _ in range(6))
             (root / "multi.bin").write_bytes(blob)
-            with patch.object(carving, "SCAN_CHUNK_BYTES", chunk):
+            with patch.object(carving.scan, "SCAN_CHUNK_BYTES", chunk):
                 payload = run_bounded_carving(root, Path(tmp_dir) / "carve", max_candidates=50)
             offsets = [entry["offset"] for entry in payload["entries"]]
             self.assertEqual(offsets, [index * chunk + 100 for index in range(6)])

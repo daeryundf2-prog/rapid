@@ -1,0 +1,173 @@
+"""Source enumeration, identity stamps, and guarded reads."""
+
+from __future__ import annotations
+
+import hashlib
+import os
+import stat
+import unicodedata
+from collections.abc import Callable, Iterable
+from contextlib import contextmanager
+from pathlib import Path
+from typing import TypedDict
+
+from .signatures import CarvingError
+
+# Source files are scanned in bounded windows so multi-GB inputs do not
+# load into memory. The overlap carries incomplete headers across chunk
+# boundaries; candidates found in the overlap are emitted once by the
+# deferral rule in _scan_source.
+SCAN_CHUNK_BYTES = 8 * 1024 * 1024
+
+
+@contextmanager
+def _open_source(path: Path, stamp: _SourceStamp | None):
+    with path.open("rb") as handle:
+        if stamp is not None and _source_stamp(os.fstat(handle.fileno()), path) != stamp:
+            raise CarvingError(f"input source changed before scan: {path}")
+        yield handle
+        if stamp is not None and (
+            _source_stamp(os.fstat(handle.fileno()), path) != stamp or _source_stamp(path.stat(), path) != stamp
+        ):
+            raise CarvingError(f"input source changed during scan: {path}")
+
+
+def _hash_window(handle, remaining: int, *, copy_to=None) -> str:
+    digest = hashlib.sha256()
+    while remaining:
+        chunk = handle.read(min(SCAN_CHUNK_BYTES, remaining))
+        if not chunk:
+            raise OSError("short read in carving input window")
+        digest.update(chunk)
+        if copy_to is not None and copy_to.write(chunk) != len(chunk):
+            raise OSError("short write in carving verification spool")
+        remaining -= len(chunk)
+    return digest.hexdigest()
+
+
+def iter_carving_sources(
+    root: Path, *, on_error: Callable[[OSError], None] | None = None,
+    visited: set[Path] | None = None, exclude_dir: Path | None = None,
+) -> Iterable[Path]:
+    for path, _ in _iter_carving_entries(root, on_error=on_error, visited=visited, exclude_dir=exclude_dir):
+        yield path
+
+
+def _iter_carving_entries(
+    root: Path, *, on_error: Callable[[OSError], None] | None,
+    visited: set[Path] | None, exclude_dir: Path | None, include_directory_links: bool = False,
+) -> Iterable[tuple[Path, os.DirEntry | None]]:
+    if root.is_file():
+        yield root, None
+        return
+    directories = [root]
+    while directories:
+        parent = directories.pop()
+        if os.path.islink(parent):
+            continue
+        try:
+            with os.scandir(parent) as listing:
+                entries = list(listing)
+        except OSError as exc:
+            if on_error:
+                on_error(exc)
+            continue
+        if visited is not None:
+            visited.add(parent)
+        children = []
+        for entry in entries:
+            path = parent / entry.name
+            try:
+                is_dir = entry.is_dir(follow_symlinks=not include_directory_links)
+            except OSError:
+                is_dir = False
+            if is_dir:
+                if path != exclude_dir:
+                    children.append(path)
+            else:
+                yield path, entry
+        directories.extend(reversed(children))
+
+
+def _entry_identity(path: Path, entry: os.DirEntry | None = None) -> dict[str, int] | None:
+    try:
+        if entry is None:
+            info = path.lstat()
+            device, inode = info.st_dev, info.st_ino
+        else:
+            device, inode = path.parent.stat().st_dev, entry.inode()
+    except OSError:
+        return None
+    return {"device": device, "inode": inode} if inode else None
+
+
+def _directory_identity(path: Path) -> dict[str, int] | None:
+    try:
+        info = path.lstat()
+    except OSError:
+        return None
+    if not stat.S_ISDIR(info.st_mode) or not info.st_ino:
+        return None
+    return {"device": info.st_dev, "inode": info.st_ino}
+
+
+def _source_key(path: Path, source_root: Path) -> str:
+    try:
+        return str(path.relative_to(source_root))
+    except ValueError:
+        return str(path)
+
+
+def _directory_entry_path(path: Path, *, allow_unlisted_parent: bool = False) -> Path:
+    """Recover the stored spelling when the filesystem accepts a case alias."""
+    folded = unicodedata.normalize("NFC", path.name).casefold()
+    candidates = []
+    try:
+        siblings = os.scandir(path.parent)
+    except PermissionError:
+        if allow_unlisted_parent:
+            return path
+        raise
+    with siblings:
+        for sibling in siblings:
+            if sibling.name == path.name:
+                return path
+            if unicodedata.normalize("NFC", sibling.name).casefold() == folded:
+                candidates.append(Path(sibling.path))
+    # WHY: Two case-sensitive hard links can share an inode, so only the exact name preserves path provenance.
+    identity = path.lstat()
+    return next((p for p in candidates if os.path.samestat(p.lstat(), identity)), path)
+
+
+def _nested_output_path(root: Path, output: Path) -> Path:
+    """Use the spelling source enumeration will see for a nested destination."""
+    if root.is_dir():
+        for parent in (output, *output.parents):
+            if parent == root or (parent.is_dir() and parent.samefile(root)):
+                nested = root
+                for name in output.relative_to(parent).parts:
+                    nested = nested / name
+                    if nested.exists():
+                        nested = _directory_entry_path(nested)
+                return nested
+    return output
+
+
+class _LinkStamp(TypedDict, total=False):
+    link_target: str
+
+
+class _SourceStamp(_LinkStamp):
+    size: int
+    mtime_ns: int
+    device: int
+    inode: int
+
+
+def _source_stamp(info: os.stat_result, path: Path) -> _SourceStamp:
+    stamp: _SourceStamp = {
+        "size": info.st_size, "mtime_ns": info.st_mtime_ns, "device": info.st_dev, "inode": info.st_ino,
+    }
+    if path.is_symlink():
+        stamp["link_target"] = os.readlink(path)
+    return stamp

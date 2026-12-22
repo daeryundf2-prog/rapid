@@ -42,7 +42,7 @@ class CarveSpoolRetryTests(unittest.TestCase):
                 self.assertEqual(state["completed_sources"], [first.name])
                 self.assertEqual(state["skipped"], partial["skipped"])
 
-            with patch.object(carving, "_scan_source", wraps=carving._scan_source) as scans:
+            with patch.object(carving.run, "_scan_source", wraps=carving._scan_source) as scans:
                 with contextlib.redirect_stdout(io.StringIO()) as stdout:
                     self.assertEqual(main([*args, "--resume"]), 0)
             complete = json.loads(stdout.getvalue())
