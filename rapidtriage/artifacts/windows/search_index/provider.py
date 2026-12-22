@@ -19,12 +19,7 @@ from .constants import (
     SUPPORTED_EXPORT_SUFFIXES,
     WINDOWS_SEARCH_EDB_BLOCKERS,
 )
-from .edb_candidates import (
-    build_edb_page_candidate_records,
-    build_edb_pivot_records,
-    build_edb_row_candidate_records,
-    build_edb_table_candidate_records,
-)
+from .edb_candidates import build_edb_candidate_records
 from .exports import build_search_index_entry, iter_csv_rows, iter_json_rows
 from .inventory import build_edb_inventory_record, build_windows_db_inventory_record
 
@@ -45,10 +40,7 @@ class WindowsSearchIndexProvider:
         if edb_path.is_file():
             inventory = build_edb_inventory_record(edb_path)
             records.append(inventory)
-            records.extend(build_edb_pivot_records(edb_path, inventory.details))
-            records.extend(build_edb_page_candidate_records(edb_path, inventory.details))
-            records.extend(build_edb_table_candidate_records(edb_path, inventory.details))
-            records.extend(build_edb_row_candidate_records(edb_path, inventory.details))
+            records.extend(build_edb_candidate_records(edb_path, inventory.details))
             seen.add(edb_path.resolve())
 
         db_path = root.joinpath(*SEARCH_DB_PATH)
@@ -68,10 +60,7 @@ class WindowsSearchIndexProvider:
             if path.name.lower() == "windows.edb":
                 inventory = build_edb_inventory_record(path)
                 records.append(inventory)
-                records.extend(build_edb_pivot_records(path, inventory.details))
-                records.extend(build_edb_page_candidate_records(path, inventory.details))
-                records.extend(build_edb_table_candidate_records(path, inventory.details))
-                records.extend(build_edb_row_candidate_records(path, inventory.details))
+                records.extend(build_edb_candidate_records(path, inventory.details))
                 seen.add(resolved)
                 continue
             if path.name.lower() == "windows.db":
@@ -141,55 +130,31 @@ def build_search_index_summary(root: Path, records: Sequence[ArtifactRecord]) ->
     edb_page_candidates = [record for record in records if record.artifact_type == "windows-search-edb-page-candidate"]
     edb_table_candidates = [record for record in records if record.artifact_type == "windows-search-edb-table-candidate"]
     edb_row_candidates = [record for record in records if record.artifact_type == "windows-search-edb-row-candidate"]
-    if (
-        not entries
-        and not edb_files
-        and not edb_pivots
-        and not edb_page_candidates
-        and not edb_table_candidates
-        and not edb_row_candidates
-    ):
+    evidence_groups = (entries, edb_files, edb_pivots, edb_page_candidates, edb_table_candidates, edb_row_candidates)
+    if not any(evidence_groups):
         return None
     extension_counts: Counter[str] = Counter()
-    source_files: set[str] = set()
+    source_files = {
+        str(record.details.get("source_path") or record.path) for group in evidence_groups for record in group
+    }
     for record in entries:
-        details = record.details
-        extension = str(details.get("extension") or "")
+        extension = str(record.details.get("extension") or "")
         if extension:
             extension_counts[extension] += 1
-        source_path = str(details.get("source_path") or record.path)
-        source_files.add(source_path)
-    for record in edb_pivots:
-        details = record.details
-        source_path = str(details.get("source_path") or record.path)
-        source_files.add(source_path)
-    for record in edb_row_candidates:
-        details = record.details
-        source_path = str(details.get("source_path") or record.path)
-        source_files.add(source_path)
-    for record in edb_page_candidates:
-        details = record.details
-        source_path = str(details.get("source_path") or record.path)
-        source_files.add(source_path)
     table_family_counts: Counter[str] = Counter()
     for record in edb_table_candidates:
-        details = record.details
-        source_path = str(details.get("source_path") or record.path)
-        source_files.add(source_path)
-        table_family = str(details.get("table_family") or "")
+        table_family = str(record.details.get("table_family") or "")
         if table_family:
             table_family_counts[table_family] += 1
     edb_inventory = []
     edb_string_hit_count = 0
     for record in edb_files:
         details = record.details
-        source_path = str(details.get("source_path") or record.path)
-        source_files.add(source_path)
         hit_count = int(details.get("extracted_string_count") or 0)
         edb_string_hit_count += hit_count
         edb_inventory.append(
             {
-                "source_path": source_path,
+                "source_path": str(details.get("source_path") or record.path),
                 "signature_valid": bool(dict(details.get("ese_header") or {}).get("signature_valid")),
                 "extracted_string_count": hit_count,
                 "native_candidate_metadata": dict(details.get("native_candidate_metadata") or {}),

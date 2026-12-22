@@ -49,6 +49,94 @@ def windows_edb_trusted_diff_contract(artifact_scope: str) -> dict[str, object]:
     }
 
 
+def windows_edb_citation_refs(
+    row_identity: Mapping[str, object],
+    *,
+    source_path: str,
+    source_sha256: str,
+    content_present: bool,
+    row_cluster_evidence: Mapping[str, object],
+) -> list[dict[str, object]]:
+    """Source, field, table-state, timestamp, page and row-cluster references of one row."""
+    artifact_scope = row_identity["artifact_scope"]
+    page_locator = row_identity["page_locator"]
+    citation_refs: list[dict[str, object]] = [
+        {
+            "kind": "windows-edb-source",
+            "ref_id": "windows-edb-source",
+            "source_path": source_path,
+            "source_sha256": source_sha256,
+            "source_format": row_identity["source_format"],
+            "source_viewer_locator": {
+                "viewer": "table-row" if artifact_scope == "source-tool-export" else "source-hex",
+                "source_index": row_identity["source_index"],
+                "page_offset": page_locator.get("page_offset", ""),
+            },
+        },
+        {
+            "kind": "windows-edb-path-url-content",
+            "ref_id": "windows-edb-path-url-content",
+            "normalized_path_sha256": stable_search_json_sha256(row_identity["normalized_path"]),
+            "url": row_identity["url"],
+            "content_hash": row_identity["content_hash"],
+            "field_status": {
+                "path_present": bool(row_identity["item_path"]),
+                "url_present": bool(row_identity["url"]),
+                "content_present": content_present,
+            },
+        },
+        {
+            "kind": "windows-edb-table-state",
+            "ref_id": "windows-edb-table-state",
+            "table_family": row_identity["table_family"],
+            "deleted_state": row_identity["deleted_state"],
+            "deleted_state_semantics": row_identity["deleted_state_semantics"],
+            "native_row_decoded": False,
+        },
+    ]
+    if row_identity["timestamp"]:
+        citation_refs.append(
+            {
+                "kind": "windows-edb-timestamp",
+                "ref_id": "windows-edb-timestamp",
+                "timestamp": row_identity["timestamp"],
+                "timestamp_semantics": row_identity["timestamp_semantics"],
+            }
+        )
+    if page_locator:
+        citation_refs.append(
+            {
+                "kind": "windows-edb-page-locator",
+                "ref_id": "windows-edb-page-locator",
+                "page_index": page_locator.get("page_index", ""),
+                "page_offset": page_locator.get("page_offset", ""),
+                "page_size": page_locator.get("page_size", ""),
+                "page_sha256": page_locator.get("page_sha256", ""),
+                "source_viewer_locator": {
+                    "viewer": "source-hex",
+                    "source_offset": page_locator.get("page_offset", 0) or 0,
+                    "length": page_locator.get("page_size", 0) or 0,
+                },
+            }
+        )
+    if row_cluster_evidence:
+        citation_refs.append(
+            {
+                "kind": "windows-edb-row-cluster",
+                "ref_id": "windows-edb-row-cluster",
+                "field_presence_profile": dict(row_cluster_evidence.get("field_presence_profile") or {}),
+                "page_table_marker_hits": dict(row_cluster_evidence.get("page_table_marker_hits") or {}),
+                "candidate_basis": row_cluster_evidence.get("candidate_basis", ""),
+                "summary": {
+                    key: value
+                    for key, value in row_cluster_evidence.items()
+                    if key not in {"field_presence_profile", "page_table_marker_hits"}
+                },
+            }
+        )
+    return citation_refs
+
+
 def windows_edb_report_citation_manifest(
     *,
     source_path: str,
@@ -96,80 +184,14 @@ def windows_edb_report_citation_manifest(
         "page_table_marker_hits": page_table_marker_hits,
         "edb_semantics_warning": semantics_warning,
     }
-    citation_refs: list[dict[str, object]] = [
-        {
-            "kind": "windows-edb-source",
-            "ref_id": "windows-edb-source",
-            "source_path": source_path,
-            "source_sha256": source_hashes.get("sha256", ""),
-            "source_format": source_format,
-            "source_viewer_locator": {
-                "viewer": "table-row" if artifact_scope == "source-tool-export" else "source-hex",
-                "source_index": source_index,
-                "page_offset": page_locator.get("page_offset", ""),
-            },
-        },
-        {
-            "kind": "windows-edb-path-url-content",
-            "ref_id": "windows-edb-path-url-content",
-            "normalized_path_sha256": stable_search_json_sha256(normalized_path),
-            "url": url,
-            "content_hash": row_identity["content_hash"],
-            "field_status": {
-                "path_present": bool(item_path),
-                "url_present": bool(url),
-                "content_present": bool(content_snippet),
-            },
-        },
-        {
-            "kind": "windows-edb-table-state",
-            "ref_id": "windows-edb-table-state",
-            "table_family": table_family,
-            "deleted_state": deleted_state,
-            "deleted_state_semantics": row_identity["deleted_state_semantics"],
-            "native_row_decoded": False,
-        },
-    ]
-    if timestamp:
-        citation_refs.append(
-            {
-                "kind": "windows-edb-timestamp",
-                "ref_id": "windows-edb-timestamp",
-                "timestamp": timestamp,
-                "timestamp_semantics": row_identity["timestamp_semantics"],
-            }
-        )
-    if page_locator:
-        citation_refs.append(
-            {
-                "kind": "windows-edb-page-locator",
-                "ref_id": "windows-edb-page-locator",
-                "page_index": page_locator.get("page_index", ""),
-                "page_offset": page_locator.get("page_offset", ""),
-                "page_size": page_locator.get("page_size", ""),
-                "page_sha256": page_locator.get("page_sha256", ""),
-                "source_viewer_locator": {
-                    "viewer": "source-hex",
-                    "source_offset": page_locator.get("page_offset", 0) or 0,
-                    "length": page_locator.get("page_size", 0) or 0,
-                },
-            }
-        )
-    if row_cluster_evidence:
-        citation_refs.append(
-            {
-                "kind": "windows-edb-row-cluster",
-                "ref_id": "windows-edb-row-cluster",
-                "field_presence_profile": dict(row_cluster_evidence.get("field_presence_profile") or {}),
-                "page_table_marker_hits": dict(row_cluster_evidence.get("page_table_marker_hits") or {}),
-                "candidate_basis": row_cluster_evidence.get("candidate_basis", ""),
-                "summary": {
-                    key: value
-                    for key, value in row_cluster_evidence.items()
-                    if key not in {"field_presence_profile", "page_table_marker_hits"}
-                },
-            }
-        )
+    source_sha256 = source_hashes.get("sha256", "")
+    citation_refs = windows_edb_citation_refs(
+        row_identity,
+        source_path=source_path,
+        source_sha256=source_sha256,
+        content_present=bool(content_snippet),
+        row_cluster_evidence=row_cluster_evidence,
+    )
     manifest: dict[str, object] = {
         "manifest_version": "windows-edb-report-citation-manifest-v1",
         "parser_version": PARSER_VERSION,
@@ -207,7 +229,7 @@ def windows_edb_report_citation_manifest(
         },
         "source": {
             "path": source_path,
-            "sha256": source_hashes.get("sha256", ""),
+            "sha256": source_sha256,
             "format": source_format,
         },
         "row_identity": row_identity,
@@ -235,7 +257,5 @@ def windows_edb_report_citation_manifest(
             ),
         },
     }
-    manifest["manifest_sha256"] = stable_search_json_sha256(
-        {key: value for key, value in manifest.items() if key != "manifest_sha256"}
-    )
+    manifest["manifest_sha256"] = stable_search_json_sha256(manifest)
     return manifest

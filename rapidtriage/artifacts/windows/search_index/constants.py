@@ -43,6 +43,7 @@ WINDOWS_SEARCH_CAPABILITIES = {
     "windows_db_sqlite_inventory": True,
     "windows_db_row_samples": True,
 }
+SUSPICIOUS_TERMS = ("powershell", "cmd.exe", "rundll32", "regsvr32", "wmic", "certutil")
 WINDOWS_SEARCH_DB_BLOCKERS = [
     "windows-db-table-semantic-mapping-required",
     "windows-db-property-store-decoding-required",

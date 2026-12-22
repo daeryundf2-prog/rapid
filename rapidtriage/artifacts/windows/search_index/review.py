@@ -12,25 +12,22 @@ from .constants import (
     WINDOWS_SEARCH_ANALYST_REVIEW_CATALOG,
     WINDOWS_SEARCH_EDB_BLOCKERS,
 )
+from .values import mapping_field
 
 
 def finalize_windows_search_details(artifact_type: str, details: Mapping[str, object]) -> dict[str, object]:
+    """Attach manifest-derived fields, then fill the ``core_accuracy_gates`` and
+    ``commercial_uplift_evidence`` placeholders of the row from its finished details."""
     finalized = dict(details)
     finalized.setdefault("artifact_type", artifact_type)
-    manifest = (
-        finalized.get("windows_edb_report_citation_manifest")
-        if isinstance(finalized.get("windows_edb_report_citation_manifest"), Mapping)
-        else {}
-    )
+    manifest = mapping_field(finalized, "windows_edb_report_citation_manifest")
     if manifest:
         manifest_hash = str(manifest.get("manifest_sha256") or "")
         if manifest_hash:
             finalized["windows_edb_report_citation_manifest_hash"] = manifest_hash
-        row_identity = manifest.get("row_identity") if isinstance(manifest.get("row_identity"), Mapping) else {}
-        reportability = manifest.get("reportability") if isinstance(manifest.get("reportability"), Mapping) else {}
-        trusted_contract = (
-            manifest.get("trusted_diff_contract") if isinstance(manifest.get("trusted_diff_contract"), Mapping) else {}
-        )
+        row_identity = mapping_field(manifest, "row_identity")
+        reportability = mapping_field(manifest, "reportability")
+        trusted_contract = mapping_field(manifest, "trusted_diff_contract")
         warning = str(row_identity.get("edb_semantics_warning") or reportability.get("semantics_warning") or "")
         if warning:
             finalized["edb_semantics_warning"] = warning
@@ -186,13 +183,9 @@ def windows_search_commercial_uplift_evidence(details: Mapping[str, object]) -> 
         if isinstance(details.get("search_index_validation_matrix"), Sequence)
         else []
     )
-    report_grade = (
-        details.get("search_index_report_grade_assessment")
-        if isinstance(details.get("search_index_report_grade_assessment"), Mapping)
-        else {}
-    )
-    hashes = details.get("source_hashes") if isinstance(details.get("source_hashes"), Mapping) else {}
-    metadata = details.get("native_candidate_metadata") if isinstance(details.get("native_candidate_metadata"), Mapping) else {}
+    report_grade = mapping_field(details, "search_index_report_grade_assessment")
+    hashes = mapping_field(details, "source_hashes")
+    metadata = mapping_field(details, "native_candidate_metadata")
     trusted_diff = (
         details.get("windows_edb_trusted_diff")
         if isinstance(details.get("windows_edb_trusted_diff"), Mapping)
@@ -266,13 +259,9 @@ def windows_search_reportability_decision(
 def windows_search_core_accuracy_gates(artifact_type: str, details: Mapping[str, object]) -> list[dict[str, object]]:
     if not artifact_type.startswith("windows-search"):
         return []
-    checks = details.get("validation_checks") if isinstance(details.get("validation_checks"), Mapping) else {}
-    hashes = details.get("source_hashes") if isinstance(details.get("source_hashes"), Mapping) else {}
-    trusted_diff = (
-        details.get("windows_edb_trusted_diff")
-        if isinstance(details.get("windows_edb_trusted_diff"), Mapping)
-        else {}
-    )
+    checks = mapping_field(details, "validation_checks")
+    hashes = mapping_field(details, "source_hashes")
+    trusted_diff = mapping_field(details, "windows_edb_trusted_diff")
     evidence_refs = [
         f"source_path:{details.get('source_path', '')}",
         f"source_index:{details.get('source_index', '')}",

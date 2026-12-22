@@ -7,12 +7,12 @@ from collections.abc import Mapping
 from pathlib import Path
 
 from ....core.models import ArtifactRecord
-from ..._shared import file_hashes
 from ..common import build_forensic_review
 from .citation import windows_edb_report_citation_manifest
 from .constants import (
     PARSER_VERSION,
     PROVIDER_NAME,
+    SUSPICIOUS_TERMS,
     WINDOWS_SEARCH_CAPABILITIES,
     WINDOWS_SEARCH_EDB_BLOCKERS,
     WINDOWS_SEARCH_TABLE_MARKERS,
@@ -22,8 +22,6 @@ from .review import (
     search_index_report_grade_assessment,
     search_index_validation_matrix,
     windows_search_analyst_review_profile,
-    windows_search_commercial_uplift_evidence,
-    windows_search_core_accuracy_gates,
 )
 from .row_candidates import (
     build_search_row_candidates,
@@ -33,8 +31,19 @@ from .row_candidates import (
 from .values import extension_from_name, filename_from_path, first_url
 
 
+def build_edb_candidate_records(path: Path, inventory_details: Mapping[str, object]) -> list[ArtifactRecord]:
+    """Every candidate row of one Windows.edb: string pivots, pages, table families, then rows."""
+    return [
+        *build_edb_pivot_records(path, inventory_details),
+        *build_edb_page_candidate_records(path, inventory_details),
+        *build_edb_table_candidate_records(path, inventory_details),
+        *build_edb_row_candidate_records(path, inventory_details),
+    ]
+
+
 def build_edb_pivot_records(path: Path, inventory_details: Mapping[str, object]) -> list[ArtifactRecord]:
-    source_hashes = file_hashes(path)
+    source_hashes = inventory_details["source_hashes"]
+    source_path = str(path.resolve())
     candidates: list[tuple[str, str]] = []
     for value in inventory_details.get("path_candidates") or []:
         candidates.append(("path", str(value)))
@@ -60,7 +69,7 @@ def build_edb_pivot_records(path: Path, inventory_details: Mapping[str, object])
             risk_flags.append("search-index-url-pivot")
         if candidate_kind == "content":
             risk_flags.append("search-index-content-pivot")
-        if any(term in candidate_value.lower() for term in ("powershell", "cmd.exe", "rundll32", "regsvr32", "wmic", "certutil")):
+        if any(term in candidate_value.lower() for term in SUSPICIOUS_TERMS):
             risk_flags.append("search-index-suspicious-text-pivot")
         validation_checks = {
             "candidate_kind": candidate_kind,
@@ -69,8 +78,9 @@ def build_edb_pivot_records(path: Path, inventory_details: Mapping[str, object])
             "row_level_decoding_available": False,
             "requires_windows_search_parser": True,
         }
+        validation_matrix = search_index_validation_matrix(validation_checks)
         report_grade = search_index_report_grade_assessment(
-            search_index_validation_matrix(validation_checks),
+            validation_matrix,
             validation_required=True,
             extra_blockers=WINDOWS_SEARCH_EDB_BLOCKERS,
         )
@@ -78,7 +88,7 @@ def build_edb_pivot_records(path: Path, inventory_details: Mapping[str, object])
             ArtifactRecord(
                 provider=PROVIDER_NAME,
                 artifact_type="windows-search-edb-pivot",
-                path=str(path.resolve()),
+                path=source_path,
                 supported=True,
                 details=finalize_windows_search_details(
                     "windows-search-edb-pivot",
@@ -87,7 +97,7 @@ def build_edb_pivot_records(path: Path, inventory_details: Mapping[str, object])
                     "parser_version": PARSER_VERSION,
                     "coverage_status": "native-ese-string-pivot",
                     "reportability": "triage",
-                    "source_path": str(path.resolve()),
+                    "source_path": source_path,
                     "source_format": "ese-edb",
                     "source_hashes": source_hashes,
                     "source_index": index,
@@ -100,7 +110,7 @@ def build_edb_pivot_records(path: Path, inventory_details: Mapping[str, object])
                     "title": "",
                     "content_snippet": candidate_value[:1000],
                     "windows_edb_report_citation_manifest": windows_edb_report_citation_manifest(
-                        source_path=str(path.resolve()),
+                        source_path=source_path,
                         source_hashes=source_hashes,
                         artifact_type="windows-search-edb-pivot",
                         artifact_scope="string-pivot",
@@ -121,21 +131,8 @@ def build_edb_pivot_records(path: Path, inventory_details: Mapping[str, object])
                     "validation_required": True,
                     "validation_guidance": "Windows.edb native string pivots identify indexed paths/URLs/text present in the database; validate full table fields and timestamps with a dedicated Windows Search EDB parser.",
                     "validation_checks": validation_checks,
-                    "core_accuracy_gates": windows_search_core_accuracy_gates(
-                        "windows-search-edb-pivot",
-                        {
-                            "source_path": str(path.resolve()),
-                            "source_hashes": source_hashes,
-                            "source_index": index,
-                            "candidate_kind": candidate_kind,
-                            "candidate_value": candidate_value,
-                            "item_path": item_path,
-                            "url": url,
-                            "content_snippet": candidate_value[:1000],
-                            "validation_checks": validation_checks,
-                        },
-                    ),
-                    "search_index_validation_matrix": search_index_validation_matrix(validation_checks),
+                    "core_accuracy_gates": [],
+                    "search_index_validation_matrix": validation_matrix,
                     "search_index_report_grade_assessment": report_grade,
                     "search_index_native_capabilities": WINDOWS_SEARCH_CAPABILITIES,
                     "windows_search_analyst_review_profile": windows_search_analyst_review_profile(
@@ -151,16 +148,7 @@ def build_edb_pivot_records(path: Path, inventory_details: Mapping[str, object])
                             "candidate_value": candidate_value[:1000],
                         },
                     ),
-                    "commercial_uplift_evidence": windows_search_commercial_uplift_evidence(
-                        {
-                            "source_path": str(path.resolve()),
-                            "source_hashes": source_hashes,
-                            "source_index": index,
-                            "artifact_type": "windows-search-edb-pivot",
-                            "search_index_validation_matrix": search_index_validation_matrix(validation_checks),
-                            "search_index_report_grade_assessment": report_grade,
-                        }
-                    ),
+                    "commercial_uplift_evidence": {},
                     "forensic_review": build_forensic_review(
                         gap_id="#11",
                         artifact_goal="Windows.edb native string pivot",
@@ -192,9 +180,14 @@ def build_edb_page_candidate_records(path: Path, inventory_details: Mapping[str,
     if not page_samples:
         return []
 
-    source_hashes = file_hashes(path)
+    source_hashes = inventory_details["source_hashes"]
+    source_path = str(path.resolve())
     records: list[ArtifactRecord] = []
     for index, sample in enumerate(page_samples):
+        page_index = int(sample.get("page_index") or 0)
+        page_offset = int(sample.get("page_offset") or 0)
+        page_size = int(sample.get("page_size") or 0)
+        page_sha256 = str(sample.get("page_sha256") or "")
         path_candidates = [str(value) for value in sample.get("path_candidates") or [] if str(value)]
         url_candidates = [str(value) for value in sample.get("url_candidates") or [] if str(value)]
         content_candidates = [str(value) for value in sample.get("content_candidates") or [] if str(value)]
@@ -214,8 +207,9 @@ def build_edb_page_candidate_records(path: Path, inventory_details: Mapping[str,
             "deleted_state_decoded_from_native_rows": False,
             "requires_windows_search_parser": True,
         }
+        validation_matrix = search_index_validation_matrix(validation_checks)
         report_grade = search_index_report_grade_assessment(
-            search_index_validation_matrix(validation_checks),
+            validation_matrix,
             validation_required=True,
             extra_blockers=WINDOWS_SEARCH_EDB_BLOCKERS,
         )
@@ -230,7 +224,7 @@ def build_edb_page_candidate_records(path: Path, inventory_details: Mapping[str,
             ArtifactRecord(
                 provider=PROVIDER_NAME,
                 artifact_type="windows-search-edb-page-candidate",
-                path=str(path.resolve()),
+                path=source_path,
                 supported=True,
                 details=finalize_windows_search_details(
                     "windows-search-edb-page-candidate",
@@ -239,14 +233,14 @@ def build_edb_page_candidate_records(path: Path, inventory_details: Mapping[str,
                     "parser_version": PARSER_VERSION,
                     "coverage_status": "native-ese-page-map-candidate",
                     "reportability": "triage",
-                    "source_path": str(path.resolve()),
+                    "source_path": source_path,
                     "source_format": "ese-edb",
                     "source_hashes": source_hashes,
                     "source_index": index,
-                    "page_index": int(sample.get("page_index") or 0),
-                    "page_offset": int(sample.get("page_offset") or 0),
-                    "page_size": int(sample.get("page_size") or 0),
-                    "page_sha256": str(sample.get("page_sha256") or ""),
+                    "page_index": page_index,
+                    "page_offset": page_offset,
+                    "page_size": page_size,
+                    "page_sha256": page_sha256,
                     "page_evidence_density": int(sample.get("evidence_density") or 0),
                     "printable_string_count": int(sample.get("printable_string_count") or 0),
                     "path_candidates": path_candidates,
@@ -261,7 +255,7 @@ def build_edb_page_candidate_records(path: Path, inventory_details: Mapping[str,
                         "page_offset_preserved": True,
                     },
                     "windows_edb_report_citation_manifest": windows_edb_report_citation_manifest(
-                        source_path=str(path.resolve()),
+                        source_path=source_path,
                         source_hashes=source_hashes,
                         artifact_type="windows-search-edb-page-candidate",
                         artifact_scope="page-candidate",
@@ -274,10 +268,10 @@ def build_edb_page_candidate_records(path: Path, inventory_details: Mapping[str,
                         timestamp="",
                         deleted_state="candidate-marker-present" if "deleted-state" in table_marker_hits else "not-decoded",
                         page_locator={
-                            "page_index": int(sample.get("page_index") or 0),
-                            "page_offset": int(sample.get("page_offset") or 0),
-                            "page_size": int(sample.get("page_size") or 0),
-                            "page_sha256": str(sample.get("page_sha256") or ""),
+                            "page_index": page_index,
+                            "page_offset": page_offset,
+                            "page_size": page_size,
+                            "page_sha256": page_sha256,
                         },
                         row_cluster_evidence={
                             "path_candidate_count": len(path_candidates),
@@ -292,23 +286,8 @@ def build_edb_page_candidate_records(path: Path, inventory_details: Mapping[str,
                     "validation_required": True,
                     "validation_guidance": "This candidate groups strings found on the same ESE page and preserves page offset/hash for review. It is not a decoded Windows Search row; validate with a full ESE catalog/table decoder before report use.",
                     "validation_checks": validation_checks,
-                    "core_accuracy_gates": windows_search_core_accuracy_gates(
-                        "windows-search-edb-page-candidate",
-                        {
-                            "source_path": str(path.resolve()),
-                            "source_hashes": source_hashes,
-                            "source_index": index,
-                            "page_index": int(sample.get("page_index") or 0),
-                            "page_offset": int(sample.get("page_offset") or 0),
-                            "page_sha256": str(sample.get("page_sha256") or ""),
-                            "path_candidates": path_candidates,
-                            "url_candidates": url_candidates,
-                            "content_candidates": content_candidates,
-                            "table_marker_hits": table_marker_hits,
-                            "validation_checks": validation_checks,
-                        },
-                    ),
-                    "search_index_validation_matrix": search_index_validation_matrix(validation_checks),
+                    "core_accuracy_gates": [],
+                    "search_index_validation_matrix": validation_matrix,
                     "search_index_report_grade_assessment": report_grade,
                     "search_index_native_capabilities": WINDOWS_SEARCH_CAPABILITIES,
                     "windows_search_analyst_review_profile": windows_search_analyst_review_profile(
@@ -323,27 +302,13 @@ def build_edb_page_candidate_records(path: Path, inventory_details: Mapping[str,
                             "content_snippet": content_candidates[0][:1000] if content_candidates else "",
                         },
                     ),
-                    "commercial_uplift_evidence": windows_search_commercial_uplift_evidence(
-                        {
-                            "source_path": str(path.resolve()),
-                            "source_hashes": source_hashes,
-                            "source_index": index,
-                            "artifact_type": "windows-search-edb-page-candidate",
-                            "search_index_validation_matrix": search_index_validation_matrix(validation_checks),
-                            "search_index_report_grade_assessment": report_grade,
-                            "native_candidate_metadata": {
-                                "page_index": int(sample.get("page_index") or 0),
-                                "page_offset": int(sample.get("page_offset") or 0),
-                                "page_size": int(sample.get("page_size") or 0),
-                            },
-                        }
-                    ),
+                    "commercial_uplift_evidence": {},
                     "forensic_review": build_forensic_review(
                         gap_id="#11",
                         artifact_goal="Windows.edb ESE page-level candidate",
                         primary_evidence=[
-                            f"page={int(sample.get('page_index') or 0)}",
-                            f"offset={int(sample.get('page_offset') or 0)}",
+                            f"page={page_index}",
+                            f"offset={page_offset}",
                             f"paths={len(path_candidates)}",
                             f"urls={len(url_candidates)}",
                             f"tables={len(table_marker_hits)}",
@@ -368,7 +333,8 @@ def build_edb_page_candidate_records(path: Path, inventory_details: Mapping[str,
 def build_edb_table_candidate_records(path: Path, inventory_details: Mapping[str, object]) -> list[ArtifactRecord]:
     strings = [str(value) for value in inventory_details.get("extracted_strings") or []]
     lowered_blob = "\n".join(strings).lower()
-    source_hashes = file_hashes(path)
+    source_hashes = inventory_details["source_hashes"]
+    source_path = str(path.resolve())
     records: list[ArtifactRecord] = []
     ese_header = dict(inventory_details.get("ese_header") or {})
     native_metadata = dict(inventory_details.get("native_candidate_metadata") or {})
@@ -386,8 +352,9 @@ def build_edb_table_candidate_records(path: Path, inventory_details: Mapping[str
             "deleted_state_decoded_from_native_rows": False,
             "requires_windows_search_parser": True,
         }
+        validation_matrix = search_index_validation_matrix(validation_checks)
         report_grade = search_index_report_grade_assessment(
-            search_index_validation_matrix(validation_checks),
+            validation_matrix,
             validation_required=True,
             extra_blockers=WINDOWS_SEARCH_EDB_BLOCKERS,
         )
@@ -395,7 +362,7 @@ def build_edb_table_candidate_records(path: Path, inventory_details: Mapping[str
             ArtifactRecord(
                 provider=PROVIDER_NAME,
                 artifact_type="windows-search-edb-table-candidate",
-                path=str(path.resolve()),
+                path=source_path,
                 supported=True,
                 details=finalize_windows_search_details(
                     "windows-search-edb-table-candidate",
@@ -404,7 +371,7 @@ def build_edb_table_candidate_records(path: Path, inventory_details: Mapping[str
                     "parser_version": PARSER_VERSION,
                     "coverage_status": "native-ese-table-string-candidate",
                     "reportability": "triage",
-                    "source_path": str(path.resolve()),
+                    "source_path": source_path,
                     "source_format": "ese-edb",
                     "source_hashes": source_hashes,
                     "source_index": index,
@@ -413,7 +380,7 @@ def build_edb_table_candidate_records(path: Path, inventory_details: Mapping[str
                     "matched_marker_count": len(matched),
                     "candidate_metadata": native_metadata,
                     "windows_edb_report_citation_manifest": windows_edb_report_citation_manifest(
-                        source_path=str(path.resolve()),
+                        source_path=source_path,
                         source_hashes=source_hashes,
                         artifact_type="windows-search-edb-table-candidate",
                         artifact_scope="table-candidate",
@@ -434,18 +401,8 @@ def build_edb_table_candidate_records(path: Path, inventory_details: Mapping[str
                     "validation_required": True,
                     "validation_guidance": "This row identifies likely Windows Search table families from native ESE strings only; validate rows, paths, content, timestamps, and deleted/index state with a full Windows Search EDB parser.",
                     "validation_checks": validation_checks,
-                    "core_accuracy_gates": windows_search_core_accuracy_gates(
-                        "windows-search-edb-table-candidate",
-                        {
-                            "source_path": str(path.resolve()),
-                            "source_hashes": source_hashes,
-                            "source_index": index,
-                            "table_family": table_family,
-                            "matched_markers": matched,
-                            "validation_checks": validation_checks,
-                        },
-                    ),
-                    "search_index_validation_matrix": search_index_validation_matrix(validation_checks),
+                    "core_accuracy_gates": [],
+                    "search_index_validation_matrix": validation_matrix,
                     "search_index_report_grade_assessment": report_grade,
                     "search_index_native_capabilities": WINDOWS_SEARCH_CAPABILITIES,
                     "windows_search_analyst_review_profile": windows_search_analyst_review_profile(
@@ -457,17 +414,7 @@ def build_edb_table_candidate_records(path: Path, inventory_details: Mapping[str
                             "content_snippet": " ".join(matched)[:1000],
                         },
                     ),
-                    "commercial_uplift_evidence": windows_search_commercial_uplift_evidence(
-                        {
-                            "source_path": str(path.resolve()),
-                            "source_hashes": source_hashes,
-                            "source_index": index,
-                            "artifact_type": "windows-search-edb-table-candidate",
-                            "table_family": table_family,
-                            "search_index_validation_matrix": search_index_validation_matrix(validation_checks),
-                            "search_index_report_grade_assessment": report_grade,
-                        }
-                    ),
+                    "commercial_uplift_evidence": {},
                     "forensic_review": build_forensic_review(
                         gap_id="#11",
                         artifact_goal="Windows.edb native table-family candidate",
@@ -493,10 +440,11 @@ def build_edb_table_candidate_records(path: Path, inventory_details: Mapping[str
 
 
 def build_edb_row_candidate_records(path: Path, inventory_details: Mapping[str, object]) -> list[ArtifactRecord]:
-    source_hashes = file_hashes(path)
+    source_hashes = inventory_details["source_hashes"]
+    source_path = str(path.resolve())
     row_candidates = build_search_row_candidates(inventory_details)
     table_families = list(dict.fromkeys(str(value) for value in detect_search_table_families(inventory_details)))
-    has_deleted_markers = "deleted-state" in table_families
+    deleted_state = "candidate-marker-present" if "deleted-state" in table_families else "not-decoded"
     records: list[ArtifactRecord] = []
     for index, candidate in enumerate(row_candidates):
         item_path = str(candidate.get("item_path") or "")
@@ -516,14 +464,15 @@ def build_edb_row_candidate_records(path: Path, inventory_details: Mapping[str, 
             "deleted_state_decoded_from_native_rows": False,
             "requires_windows_search_parser": True,
         }
+        validation_matrix = search_index_validation_matrix(validation_checks)
         report_grade = search_index_report_grade_assessment(
-            search_index_validation_matrix(validation_checks),
+            validation_matrix,
             validation_required=True,
             extra_blockers=WINDOWS_SEARCH_EDB_BLOCKERS,
         )
         risk_flags = ["windows-search-row-candidate"]
         lowered = " ".join([item_path, url, content_snippet]).lower()
-        if any(term in lowered for term in ("powershell", "cmd.exe", "rundll32", "regsvr32", "wmic", "certutil")):
+        if any(term in lowered for term in SUSPICIOUS_TERMS):
             risk_flags.append("search-index-suspicious-row-text")
         if url:
             risk_flags.append("search-index-url-row")
@@ -531,7 +480,7 @@ def build_edb_row_candidate_records(path: Path, inventory_details: Mapping[str, 
             ArtifactRecord(
                 provider=PROVIDER_NAME,
                 artifact_type="windows-search-edb-row-candidate",
-                path=str(path.resolve()),
+                path=source_path,
                 supported=True,
                 details=finalize_windows_search_details(
                     "windows-search-edb-row-candidate",
@@ -540,7 +489,7 @@ def build_edb_row_candidate_records(path: Path, inventory_details: Mapping[str, 
                     "parser_version": PARSER_VERSION,
                     "coverage_status": "native-ese-correlated-string-row-candidate",
                     "reportability": "triage",
-                    "source_path": str(path.resolve()),
+                    "source_path": source_path,
                     "source_format": "ese-edb",
                     "source_hashes": source_hashes,
                     "source_index": index,
@@ -557,7 +506,7 @@ def build_edb_row_candidate_records(path: Path, inventory_details: Mapping[str, 
                     "table_family_candidates": table_families,
                     "page_table_marker_hits": dict(candidate.get("page_table_marker_hits") or {}),
                     "field_presence_profile": dict(candidate.get("field_presence_profile") or {}),
-                    "deleted_state": "candidate-marker-present" if has_deleted_markers else "not-decoded",
+                    "deleted_state": deleted_state,
                     "timestamp": "",
                     "timestamp_source": "not-decoded-native-edb",
                     "candidate_basis": {
@@ -567,7 +516,7 @@ def build_edb_row_candidate_records(path: Path, inventory_details: Mapping[str, 
                         "correlation_method": candidate.get("correlation_method", ""),
                     },
                     "windows_edb_report_citation_manifest": windows_edb_report_citation_manifest(
-                        source_path=str(path.resolve()),
+                        source_path=source_path,
                         source_hashes=source_hashes,
                         artifact_type="windows-search-edb-row-candidate",
                         artifact_scope="row-candidate",
@@ -578,7 +527,7 @@ def build_edb_row_candidate_records(path: Path, inventory_details: Mapping[str, 
                         content_snippet=content_snippet[:1000],
                         table_family=",".join(table_families) if table_families else "unknown",
                         timestamp="",
-                        deleted_state="candidate-marker-present" if has_deleted_markers else "not-decoded",
+                        deleted_state=deleted_state,
                         page_locator={
                             "page_index": candidate.get("page_index", ""),
                             "page_offset": candidate.get("page_offset", ""),
@@ -596,26 +545,8 @@ def build_edb_row_candidate_records(path: Path, inventory_details: Mapping[str, 
                     "validation_required": True,
                     "validation_guidance": "This row correlates native Windows.edb path, URL, and content strings for triage search/review. It is not a decoded ESE row; validate timestamps, deleted state, and table columns with a dedicated Windows Search EDB parser.",
                     "validation_checks": validation_checks,
-                    "core_accuracy_gates": windows_search_core_accuracy_gates(
-                        "windows-search-edb-row-candidate",
-                        {
-                            "source_path": str(path.resolve()),
-                            "source_hashes": source_hashes,
-                            "source_index": index,
-                            "page_offset": candidate.get("page_offset", ""),
-                            "page_sha256": candidate.get("page_sha256", ""),
-                            "item_path": item_path,
-                            "url": url,
-                            "content_snippet": content_snippet,
-                            "table_family_candidates": table_families,
-                            "field_presence_profile": dict(candidate.get("field_presence_profile") or {}),
-                            "page_table_marker_hits": dict(candidate.get("page_table_marker_hits") or {}),
-                            "deleted_state": "candidate-marker-present" if has_deleted_markers else "not-decoded",
-                            "candidate_basis": candidate.get("correlation_method", ""),
-                            "validation_checks": validation_checks,
-                        },
-                    ),
-                    "search_index_validation_matrix": search_index_validation_matrix(validation_checks),
+                    "core_accuracy_gates": [],
+                    "search_index_validation_matrix": validation_matrix,
                     "search_index_report_grade_assessment": report_grade,
                     "search_index_native_capabilities": WINDOWS_SEARCH_CAPABILITIES,
                     "windows_search_analyst_review_profile": windows_search_analyst_review_profile(
@@ -630,23 +561,10 @@ def build_edb_row_candidate_records(path: Path, inventory_details: Mapping[str, 
                             "url": url,
                             "content_snippet": content_snippet[:1000],
                             "page_offset": candidate.get("page_offset", ""),
-                            "deleted_state": "candidate-marker-present" if has_deleted_markers else "not-decoded",
+                            "deleted_state": deleted_state,
                         },
                     ),
-                    "commercial_uplift_evidence": windows_search_commercial_uplift_evidence(
-                        {
-                            "source_path": str(path.resolve()),
-                            "source_hashes": source_hashes,
-                            "source_index": index,
-                            "artifact_type": "windows-search-edb-row-candidate",
-                            "item_path": item_path,
-                            "url": url,
-                            "page_offset": candidate.get("page_offset", ""),
-                            "page_sha256": candidate.get("page_sha256", ""),
-                            "search_index_validation_matrix": search_index_validation_matrix(validation_checks),
-                            "search_index_report_grade_assessment": report_grade,
-                        }
-                    ),
+                    "commercial_uplift_evidence": {},
                     "forensic_review": build_forensic_review(
                         gap_id="#11",
                         artifact_goal="Windows.edb correlated row candidate",

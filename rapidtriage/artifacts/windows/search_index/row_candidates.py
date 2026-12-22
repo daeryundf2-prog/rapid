@@ -6,7 +6,11 @@ import re
 from collections.abc import Mapping, Sequence
 
 from .constants import WINDOWS_SEARCH_TABLE_MARKERS
-from .values import filename_from_path, first_url
+from .values import (
+    filename_from_path,
+    first_url,
+    mapping_field,
+)
 
 
 def build_search_content_candidates(pivots: Mapping[str, object], *, limit: int = 50) -> list[str]:
@@ -48,13 +52,12 @@ def build_search_row_candidates(pivots: Mapping[str, object], *, limit: int = 50
     }
     if page_rows or len(rows) >= limit:
         return rows[:limit]
-    if paths:
-        for index, item_path in enumerate(paths[:limit]):
-            content = contents[index] if index < len(contents) else (contents[0] if contents else "")
-            url = urls[index] if index < len(urls) else ""
-            add_search_row_candidate(rows, seen, item_path, url, content, "path-content-url-position-correlation")
-            if len(rows) >= limit:
-                return rows
+    for index, item_path in enumerate(paths[:limit]):
+        content = contents[index] if index < len(contents) else (contents[0] if contents else "")
+        url = urls[index] if index < len(urls) else ""
+        add_search_row_candidate(rows, seen, item_path, url, content, "path-content-url-position-correlation")
+        if len(rows) >= limit:
+            return rows
     for index, url in enumerate(urls[:limit]):
         content = contents[index] if index < len(contents) else (contents[0] if contents else "")
         add_search_row_candidate(rows, seen, "", url, content, "url-content-position-correlation")
@@ -68,7 +71,7 @@ def build_search_row_candidates(pivots: Mapping[str, object], *, limit: int = 50
 
 
 def build_page_local_search_row_candidates(pivots: Mapping[str, object], *, limit: int) -> list[dict[str, object]]:
-    page_map = pivots.get("ese_page_map") if isinstance(pivots.get("ese_page_map"), Mapping) else {}
+    page_map = mapping_field(pivots, "ese_page_map")
     page_samples = [sample for sample in page_map.get("page_samples") or [] if isinstance(sample, Mapping)]
     rows: list[dict[str, object]] = []
     seen: set[tuple[str, str, str, int]] = set()

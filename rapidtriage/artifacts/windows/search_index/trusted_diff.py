@@ -10,7 +10,10 @@ from .constants import (
     WINDOWS_EDB_TRUSTED_DIFF_REQUIRED_FIELDS,
     WINDOWS_SEARCH_TRUSTED_TOOLS,
 )
-from .values import normalize_key
+from .values import (
+    mapping_field,
+    normalize_key,
+)
 
 
 def build_windows_edb_trusted_diff(
@@ -68,24 +71,20 @@ def index_search_rows(rows: Sequence[Mapping[str, object]]) -> dict[str, dict[st
 
 
 def search_diff_row_payload(row: Mapping[str, object]) -> Mapping[str, object]:
-    details = row.get("details") if isinstance(row.get("details"), Mapping) else {}
+    details = mapping_field(row, "details")
     if not details:
         return row
     payload = dict(details)
-    manifest = (
-        payload.get("windows_edb_report_citation_manifest")
-        if isinstance(payload.get("windows_edb_report_citation_manifest"), Mapping)
-        else {}
-    )
+    manifest = mapping_field(payload, "windows_edb_report_citation_manifest")
     if manifest:
-        row_identity = manifest.get("row_identity") if isinstance(manifest.get("row_identity"), Mapping) else {}
+        row_identity = mapping_field(manifest, "row_identity")
         for key, value in row_identity.items():
             if key == "page_locator" and isinstance(value, Mapping):
                 for locator_key, locator_value in value.items():
                     payload.setdefault(str(locator_key), locator_value)
                 continue
             payload.setdefault(str(key), value)
-        reportability = manifest.get("reportability") if isinstance(manifest.get("reportability"), Mapping) else {}
+        reportability = mapping_field(manifest, "reportability")
         if reportability.get("semantics_warning"):
             payload.setdefault("edb_semantics_warning", reportability.get("semantics_warning"))
     for key, value in row.items():

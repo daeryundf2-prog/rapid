@@ -15,6 +15,7 @@ from .citation import windows_edb_report_citation_manifest
 from .constants import (
     PARSER_VERSION,
     PROVIDER_NAME,
+    SUSPICIOUS_TERMS,
     WINDOWS_SEARCH_CAPABILITIES,
     WINDOWS_SEARCH_DB_BLOCKERS,
     WINDOWS_SEARCH_EDB_BLOCKERS,
@@ -25,8 +26,6 @@ from .review import (
     search_index_report_grade_assessment,
     search_index_validation_matrix,
     windows_search_analyst_review_profile,
-    windows_search_commercial_uplift_evidence,
-    windows_search_core_accuracy_gates,
 )
 from .row_candidates import (
     build_search_content_candidates,
@@ -83,6 +82,8 @@ def probe_edb_native_catalog(path: Path, *, max_bytes: int = 256 * 1024 * 1024) 
 
 def build_edb_inventory_record(path: Path) -> ArtifactRecord:
     stat_result = path.stat()
+    source_path = str(path.resolve())
+    source_hashes = file_hashes(path)
     ese_header = probe_ese_database(path)
     native_catalog = probe_edb_native_catalog(path)
     pivots = build_ese_string_pivots(path)
@@ -107,15 +108,16 @@ def build_edb_inventory_record(path: Path) -> ArtifactRecord:
         "deleted_state_decoded_from_native_rows": False,
         "requires_windows_search_parser": True,
     }
+    validation_matrix = search_index_validation_matrix(validation_checks)
     report_grade = search_index_report_grade_assessment(
-        search_index_validation_matrix(validation_checks),
+        validation_matrix,
         validation_required=True,
         extra_blockers=WINDOWS_SEARCH_EDB_BLOCKERS,
     )
     return ArtifactRecord(
         provider=PROVIDER_NAME,
         artifact_type="windows-search-edb-file",
-        path=str(path.resolve()),
+        path=source_path,
         supported=False,
         details=finalize_windows_search_details(
             "windows-search-edb-file",
@@ -124,9 +126,9 @@ def build_edb_inventory_record(path: Path) -> ArtifactRecord:
             "parser_version": PARSER_VERSION,
             "coverage_status": coverage_status,
             "reportability": "inventory-only",
-            "source_path": str(path.resolve()),
+            "source_path": source_path,
             "source_format": "ese-edb",
-            "source_hashes": file_hashes(path),
+            "source_hashes": source_hashes,
             "size": stat_result.st_size,
             "modified_at": stat_result.st_mtime,
             "ese_header": ese_header,
@@ -177,8 +179,8 @@ def build_edb_inventory_record(path: Path) -> ArtifactRecord:
                 "deleted_state_decoded_from_native_rows": False,
             },
             "windows_edb_report_citation_manifest": windows_edb_report_citation_manifest(
-                source_path=str(path.resolve()),
-                source_hashes=file_hashes(path),
+                source_path=source_path,
+                source_hashes=source_hashes,
                 artifact_type="windows-search-edb-file",
                 artifact_scope="database",
                 source_format="ese-edb",
@@ -205,19 +207,8 @@ def build_edb_inventory_record(path: Path) -> ArtifactRecord:
             ),
             "validation_required": True,
             "validation_checks": validation_checks,
-            "core_accuracy_gates": windows_search_core_accuracy_gates(
-                "windows-search-edb-file",
-                {
-                    "source_path": str(path.resolve()),
-                    "source_hashes": file_hashes(path),
-                    "ese_page_map": page_map,
-                    "table_families": table_families,
-                    "row_candidates": row_candidates,
-                    "content_candidates": content_candidates,
-                    "validation_checks": validation_checks,
-                },
-            ),
-            "search_index_validation_matrix": search_index_validation_matrix(validation_checks),
+            "core_accuracy_gates": [],
+            "search_index_validation_matrix": validation_matrix,
             "search_index_report_grade_assessment": report_grade,
             "search_index_native_capabilities": WINDOWS_SEARCH_CAPABILITIES,
             "windows_search_analyst_review_profile": windows_search_analyst_review_profile(
@@ -227,7 +218,7 @@ def build_edb_inventory_record(path: Path) -> ArtifactRecord:
                 report_grade=report_grade,
                 risk_flags=[
                     f"ese-string:{value}"
-                    for value in ("powershell", "cmd.exe", "rundll32", "regsvr32", "wmic", "certutil")
+                    for value in SUSPICIOUS_TERMS
                     if any(value in str(candidate).lower() for candidate in pivots.get("suspicious_strings") or [])
                 ],
                 evidence_fields={
@@ -238,21 +229,7 @@ def build_edb_inventory_record(path: Path) -> ArtifactRecord:
                     "page_count_scanned": int(page_map.get("page_count_scanned") or 0),
                 },
             ),
-            "commercial_uplift_evidence": windows_search_commercial_uplift_evidence(
-                {
-                    "source_path": str(path.resolve()),
-                    "source_hashes": file_hashes(path),
-                    "artifact_type": "windows-search-edb-file",
-                    "search_index_validation_matrix": search_index_validation_matrix(validation_checks),
-                    "search_index_report_grade_assessment": report_grade,
-                    "native_candidate_metadata": {
-                        "page_count_scanned": int(page_map.get("page_count_scanned") or 0),
-                        "row_candidate_count": len(row_candidates),
-                        "table_candidate_count": len(table_families),
-                        "string_scan_bytes": int(pivots.get("string_scan_bytes") or 0),
-                    },
-                }
-            ),
+            "commercial_uplift_evidence": {},
             "forensic_review": build_forensic_review(
                 gap_id="#11",
                 artifact_goal="Windows.edb native ESE search-index evidence",
@@ -279,20 +256,21 @@ def build_edb_inventory_record(path: Path) -> ArtifactRecord:
 
 def build_windows_db_inventory_record(path: Path, *, root: Path | None = None) -> ArtifactRecord:
     stat_result = path.stat()
+    source_path = str(path.resolve())
     schema_inventory = sqlite_schema_inventory(path)
     profile_attribution = windows_user_profile_attribution(path, root=root)
     opened = bool(schema_inventory.get("opened_readonly"))
     return ArtifactRecord(
         provider=PROVIDER_NAME,
         artifact_type="windows-search-db",
-        path=str(path.resolve()),
+        path=source_path,
         supported=opened,
         details={
             "parser": "windows-search-index-import",
             "parser_version": PARSER_VERSION,
             "coverage_status": "sqlite-schema-inventory" if opened else "database-file-inventory",
             "reportability": "triage",
-            "source_path": str(path.resolve()),
+            "source_path": source_path,
             "source_format": "windows-search-sqlite-db",
             "source_hashes": file_hashes(path),
             "size": stat_result.st_size,

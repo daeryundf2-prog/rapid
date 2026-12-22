@@ -9,6 +9,12 @@ from collections.abc import Mapping
 from pathlib import PureWindowsPath
 
 
+def mapping_field(row: Mapping[str, object], key: str) -> Mapping[str, object]:
+    """``row[key]`` when it holds a mapping, else an empty dict."""
+    value = row.get(key)
+    return value if isinstance(value, Mapping) else {}
+
+
 def stable_search_json_sha256(value: object) -> str:
     return hashlib.sha256(
         json.dumps(value, ensure_ascii=False, sort_keys=True, default=str, separators=(",", ":")).encode(
