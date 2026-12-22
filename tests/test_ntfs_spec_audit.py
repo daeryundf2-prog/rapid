@@ -16,6 +16,7 @@ from pathlib import Path
 
 from rapidtriage.artifacts.windows import filesystem
 from rapidtriage.core import ntfs_unalloc, ntfs_volume
+from rapidtriage.core.files import classify_file_categories
 from rapidtriage.core.ntfs_logfile import LogFileScan, iter_logfile_rows
 from tests import ntfs_r3_fixtures as log
 from tests import ntfs_synthetic as synth
@@ -861,6 +862,15 @@ class ContentSignatureTests(unittest.TestCase):
     def test_text_stream_is_not_an_executable_stream(self) -> None:
         stream = filesystem.ads.ads_risk_flags("note", "MZ세대 메모".encode(), filesystem.ads.detect_file_signature("MZ세대 메모".encode()), {}, True)
         self.assertEqual(stream, ["alternate-data-stream-candidate"])
+
+    def test_logfile_is_not_a_hibernation_file(self) -> None:
+        """libfsntfs, "$LogFile": the restart page header begins with "RSTR" and the fix-up values offset (30)."""
+        with tempfile.TemporaryDirectory() as tmp:
+            journal, resumed = Path(tmp, "$LogFile"), Path(tmp, "hiber")
+            journal.write_bytes(log.logfile())
+            resumed.write_bytes(b"RSTR" + bytes(4092))
+            found = [classify_file_categories(path, root=Path(tmp))[0] for path in (journal, resumed)]
+        self.assertEqual(found, [["other"], ["memory-dumps"]])
 
 if __name__ == "__main__":
     unittest.main()
