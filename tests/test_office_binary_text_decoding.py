@@ -10,6 +10,7 @@ import zlib
 from collections.abc import Callable, Sequence
 from pathlib import Path
 
+from rapidtriage.artifacts.generic.ole import ole_document_profile
 from rapidtriage.core.doc_text import DocumentText
 from rapidtriage.core.doc_text.hwp import (
     extract_hwp_text,
@@ -269,6 +270,42 @@ class PowerPointTests(unittest.TestCase):
         self.assertEqual(read(extract_ppt_text, build_ole({"PowerPoint Document": data[:-2]})).text, "caf\u00e9\n발표자 노")
         self.assertEqual(read(extract_ppt_text, build_ole({"PowerPoint Document": data, "EncryptedSummary": b"x"})).status, "encrypted")
         self.assertEqual(read(extract_ppt_text, build_ole({"Current User": b"x"})).status, "unsupported")
+
+    def test_encrypted_presentation_without_an_encrypted_summary(self) -> None:
+        """[MS-PPT] 2.3.7: with fDocProps the summary streams stay plain, so only the session container, or the token
+        0xF3D1C4DF of the CurrentUserAtom, tells. PowerPoint 2002 writes the token of a plain file (note 11)."""
+        bare = struct.pack("<HHI", 0xF, 0x2F14, 60) + b"\x9b" * 60
+        plain = struct.pack("<HHI", 0, 0x0FA8, 4) + b"text"
+        for name, streams, status in (
+            ("token", encrypted_ppt(), "encrypted"),
+            ("PowerPoint 2002", encrypted_ppt(token=0xE391C05F), "encrypted"),
+            ("no current user", {"PowerPoint Document": bare}, "encrypted"),
+            ("text read before the container", {"PowerPoint Document": plain + bare}, "encrypted"),
+            ("plain file with a session field", encrypted_ppt(token=0xE391C05F, session=0x03E8, text=b"text"), "ok"),
+            ("cut current user", {"PowerPoint Document": plain, "Current User": b"\x00" * 12}, "ok"),
+            ("edit offset behind the end", {"PowerPoint Document": plain, "Current User": struct.pack("<HHIIII", 0, 0x0FF6, 24, 0x14, 0xE391C05F, 0xFFFFFFF0)}, "ok"),
+        ):
+            with self.subTest(name=name):
+                data = build_ole(streams)
+                found = read(extract_ppt_text, data)
+                self.assertEqual((found.status, found.encrypted, bool(found.text)), (status, status == "encrypted", status == "ok"))
+                if name in ("token", "PowerPoint 2002", "plain file with a session field"):
+                    with tempfile.TemporaryDirectory() as tmp:
+                        path = Path(tmp) / "a.ppt"
+                        path.write_bytes(build_cfb(streams))
+                        self.assertEqual(ole_document_profile(path, ".ppt")["encryption"]["encrypted"], status == "encrypted")
+
+
+def encrypted_ppt(*, token: int = 0xF3D1C4DF, session: int = 0x2F14, text: bytes = b"\x9b\x07\xa1\x42") -> dict[str, bytes]:
+    """[MS-PPT] 2.3.2 CurrentUserAtom, 2.3.3 UserEditAtom with encryptSessionPersistIdRef, 2.3.4 PersistDirectoryAtom:
+    an encrypted object, the encryption session (persist object 2, its header in the clear) and the unencrypted edit."""
+    hidden = struct.pack("<HHI", 0, 0x0FA8, 4) + text
+    container = struct.pack("<HHI", 0xF, session, 24) + struct.pack("<HHI", 0, 0, 16) + b"\x33" * 16
+    directory = struct.pack("<HHI", 0, 0x1772, 12) + struct.pack("<III", 1 | 2 << 20, 0, len(hidden))
+    at = len(hidden) + len(container)
+    edit = struct.pack("<HHI", 0, 0x0FF5, 0x20) + struct.pack("<IIIIIIHHI", 0, 0, 0, at, 1, 2, 0, 0, 2)[:32]
+    user = struct.pack("<HHI", 0, 0x0FF6, 24) + struct.pack("<IIIHHI", 0x14, token, at + len(directory), 0, 0x03F4, 3) + bytes(4)
+    return {"PowerPoint Document": hidden + container + directory + edit, "Current User": user}
 
 
 def directory_entry(name: str, kind: int, start: int, size: int, *, child: int = FREE, right: int = FREE) -> bytes:

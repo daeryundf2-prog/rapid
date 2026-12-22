@@ -218,6 +218,41 @@ def extract_xls_text(path: Path) -> DocumentText:
 # --- PowerPoint .ppt -------------------------------------------------------------------
 
 
+_PPT_CRYPT_SESSION = 0x2F14
+
+
+def ppt_is_encrypted(document: bytes, current_user: bytes) -> bool:
+    """Whether the ``PowerPoint Document`` stream is encrypted ([MS-PPT] 2.3.7).
+
+    The CurrentUserAtom says so by its headerToken (2.3.2); PowerPoint 2002 leaves the token of a plain file, so
+    the persist object that the current UserEditAtom names as encryption session (2.3.3 to 2.3.5) is looked up too."""
+    if len(current_user) < 20:
+        return False
+    token, edit = struct.unpack_from("<II", current_user, 12)
+    if token == 0xF3D1C4DF:
+        return True
+    try:
+        _version, edit_type, edit_length = struct.unpack_from("<HHI", document, edit)
+        if edit_type != 0x0FF5 or edit_length < 0x20:
+            return False
+        directory = struct.unpack_from("<I", document, edit + 20)[0]
+        session = struct.unpack_from("<I", document, edit + 36)[0]
+        _version, directory_type, length = struct.unpack_from("<HHI", document, directory)
+        if directory_type != 0x1772:
+            return False
+        position, end = directory + 8, directory + 8 + length
+        while position < end:
+            entry = struct.unpack_from("<I", document, position)[0]
+            first, count = entry & 0xFFFFF, entry >> 20
+            if first <= session < first + count:
+                offset = struct.unpack_from("<I", document, position + 4 + 4 * (session - first))[0]
+                return struct.unpack_from("<H", document, offset + 2)[0] == _PPT_CRYPT_SESSION
+            position += 4 + 4 * count
+    except struct.error:
+        return False
+    return False
+
+
 def extract_ppt_text(path: Path) -> DocumentText:
     try:
         ole = open_ole(path)
@@ -225,14 +260,17 @@ def extract_ppt_text(path: Path) -> DocumentText:
         return DocumentText("", status="unsupported", method="ppt-records", reason=f"OLE2 문서 아님: {exc}")
     if not ole.exists("PowerPoint Document"):
         return DocumentText("", status="unsupported", method="ppt-records", reason="PowerPoint Document 스트림 없음")
-    if ole.exists("EncryptedSummary"):
-        return finalize("", method="ppt-records", encrypted=True, empty_reason="암호 설정 PowerPoint 문서")
     data = ole.read("PowerPoint Document")
+    current_user = ole.read("Current User") if ole.exists("Current User") else b""
+    if ole.exists("EncryptedSummary") or ppt_is_encrypted(data, current_user):
+        return finalize("", method="ppt-records", encrypted=True, empty_reason="암호 설정 PowerPoint 문서")
     texts: list[str] = []
     offset = 0
-    encrypted = False
     while offset + 8 <= len(data):
         ver_inst, record_type, length = struct.unpack_from("<HHI", data, offset)
+        if record_type == _PPT_CRYPT_SESSION:
+            # WHY: the [MS-PPT] format encrypts all other records of a file with this container, so nothing read so far is text.
+            return finalize("", method="ppt-records", encrypted=True, empty_reason="암호 설정 PowerPoint 문서")
         if (ver_inst & 0x0F) == 0x0F:  # container: descend
             offset += 8
             continue
@@ -241,7 +279,5 @@ def extract_ppt_text(path: Path) -> DocumentText:
             texts.append(payload.decode("utf-16le", errors="replace"))
         elif record_type == 0x0FA8:  # TextBytesAtom
             texts.append(payload.decode("latin-1", errors="replace"))
-        elif record_type == 0x2F14:  # CryptSession10Container
-            encrypted = True
         offset += 8 + length
-    return finalize("\n".join(texts), method="ppt-records", encrypted=encrypted)
+    return finalize("\n".join(texts), method="ppt-records")
