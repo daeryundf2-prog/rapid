@@ -82,7 +82,7 @@ class WindowsFilesystemProgressTests(unittest.TestCase):
 class DocsProgressTests(unittest.TestCase):
     def test_docs_search_reports_walk_extraction_and_index_phases(self) -> None:
         calls: list[tuple[int, str]] = []
-        with tempfile.TemporaryDirectory() as tmp_dir, mock.patch.object(docs_module, "PROVIDER_SCAN_REPORT_EVERY", 1):
+        with tempfile.TemporaryDirectory() as tmp_dir, mock.patch.object(docs_module.document_search, "PROVIDER_SCAN_REPORT_EVERY", 1):
             root = Path(tmp_dir) / "evidence"
             root.mkdir()
             for index in range(3):

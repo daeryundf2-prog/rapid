@@ -1199,7 +1199,7 @@ class RapidTriageDocsTests(unittest.TestCase):
         }
         with tempfile.TemporaryDirectory() as tmp_dir:
             target = Path(tmp_dir) / "nested" / "index.json"
-            with patch("rapidtriage.core.docs.json.dumps", side_effect=AssertionError("monolithic dumps")):
+            with patch("rapidtriage.core.docs.result_writer.json.dumps", side_effect=AssertionError("monolithic dumps")):
                 write_result(payload, target)
             self.assertEqual(
                 target.read_text(encoding="utf-8"),
