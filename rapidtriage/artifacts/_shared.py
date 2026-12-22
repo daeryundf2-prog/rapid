@@ -446,6 +446,16 @@ def local_name(tag: str) -> str:
 LINE_APP_NAME_RE = re.compile(r"(?<![a-z])line(?:corp)?(?![a-z])")
 
 
+def portable_iso_text(text: str) -> str:
+    """ISO time text in the form ``datetime.fromisoformat`` reads on every supported Python.
+
+    Python 3.10 reads only 3 or 6 fraction digits and only ``+HH:MM`` offsets, so ``.1Z`` and ``+0900`` were
+    no times there; digits past the microsecond are dropped.
+    """
+    text = re.sub(r"[.,](\d{1,6})\d*", lambda match: f".{match[1]:0<6}", text, count=1)
+    return re.sub(r"(:\d{2}(?:\.\d{6})?[+-]\d{2})(\d{2})?$", lambda match: f"{match[1]}:{match[2] or '00'}", text)
+
+
 def iter_csv_rows(path: Path) -> Iterable[Mapping[str, object]]:
     try:
         with path.open("r", encoding="utf-8-sig", newline="") as handle:

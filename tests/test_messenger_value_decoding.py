@@ -13,12 +13,16 @@ import datetime as dt
 import gzip
 import json
 import os
+import re
 import struct
 import tempfile
 import unittest
 import zlib
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
 
+from rapidtriage.artifacts.mobile import helpers
 from rapidtriage.artifacts.windows.messenger import carving, classify, files, zoom
 from rapidtriage.artifacts.windows.messenger.app_run import AppRun
 from rapidtriage.artifacts.windows.messenger.apps import APPS, MessengerLimits
@@ -114,6 +118,30 @@ class ChatTimeTests(unittest.TestCase):
         ):
             with self.subTest(raw=raw):
                 self.assertEqual(classify.parse_chat_time(raw), (expected, str(raw)))
+
+    def test_iso_forms_that_python_3_10_does_not_read(self) -> None:
+        """Python 3.10 ``datetime.fromisoformat`` reads only what ``isoformat`` writes: 3 or 6 fraction digits and a
+        ``+HH:MM`` offset. The stub enforces that rule on every Python."""
+        class Python310(dt.datetime):
+            @classmethod
+            def fromisoformat(cls, text: str) -> dt.datetime:
+                if not re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d{3}(\d{3})?)?([+-]\d\d:\d\d)?", text):
+                    raise ValueError(text)
+                return dt.datetime.fromisoformat(text)
+
+        for raw, expected in (
+            ("2023-11-14T22:13:20.5Z", "2023-11-14T22:13:20.500000+00:00"),
+            ("2023-11-14T22:13:20.12Z", "2023-11-14T22:13:20.120000+00:00"),
+            ("2023-11-14T22:13:20.1234567Z", "2023-11-14T22:13:20.123456+00:00"),
+            ("2023-11-15T07:13:20+0900", INSTANT),
+            ("2023-11-14T13:13:20.000-09", INSTANT),
+            ("2023-11-14T22:13:20Z", INSTANT),
+        ):
+            with self.subTest(raw=raw), patch.object(classify, "dt", SimpleNamespace(datetime=Python310, timezone=dt.timezone)):
+                self.assertEqual(classify.parse_chat_time(raw), (expected, raw))
+            with self.subTest(mobile=raw), patch.object(helpers, "dt", SimpleNamespace(datetime=Python310, timezone=dt.timezone)):
+                parsed = dt.datetime.fromisoformat(helpers.normalize_timestamp(raw))
+                self.assertEqual(parsed.astimezone(dt.timezone.utc).isoformat(), expected)
 
     def test_other_numbers_are_not_times(self) -> None:
         """A FILETIME, a value in ns, a year before the apps existed, a flag and a plain number keep only the raw text."""

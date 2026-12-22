@@ -9,7 +9,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 
 from ..._markup import strip_certain_tags
-from ..._shared import sha256_text
+from ..._shared import portable_iso_text, sha256_text
 from .carving import _maybe_json
 from .vocabulary import (
     _KNOWN_KEYS,
@@ -69,9 +69,8 @@ def parse_chat_time(value: object) -> tuple[str, str]:
             return "", raw
         return dt.datetime.fromtimestamp(number, dt.timezone.utc).isoformat(), raw
     text = raw.replace("Z", "+00:00").replace(" ", "T", 1) if raw else ""
-    text = re.sub(r"(\.\d{6})\d+", r"\1", text)
     try:
-        moment = dt.datetime.fromisoformat(text)
+        moment = dt.datetime.fromisoformat(portable_iso_text(text))
     except ValueError:
         return "", raw
     if moment.tzinfo is None:

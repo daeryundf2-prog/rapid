@@ -90,6 +90,24 @@ class NormalizerTests(unittest.TestCase):
         self.assertEqual(helpers.normalize_timestamp("yesterday"), "yesterday")
         self.assertEqual(helpers.normalize_timestamp(None), "")
 
+    def test_microseconds_since_1601(self) -> None:
+        """Chromium ``base::Time`` (History ``urls.last_visit_time``, also on Android): microseconds since
+        1601-01-01 UTC, 11644473600 s before 1970. Larger counts (FILETIME 100 ns, Cocoa ns) stay verbatim."""
+        self.assertEqual(helpers.normalize_timestamp(13_344_473_600_000_000), INSTANT)
+        self.assertEqual(helpers.normalize_timestamp("13344473600123456"), "2023-11-14T22:13:20.123456+00:00")
+        for raw in ("133444736000000000", "721692800000000000"):
+            with self.subTest(raw=raw):
+                self.assertEqual(helpers.normalize_timestamp(raw), raw)
+
+    def test_compact_dates_are_no_epoch(self) -> None:
+        self.assertEqual(helpers.normalize_timestamp("20231114"), "2023-11-14T00:00:00")
+        self.assertEqual(helpers.normalize_timestamp("2023-11-14"), "2023-11-14T00:00:00")
+        self.assertEqual(helpers.normalize_timestamp("20231114221320"), "2023-11-14T22:13:20")
+        for raw in ("20231314", "20230230", "20231114256199"):
+            with self.subTest(raw=raw):
+                self.assertEqual(helpers.normalize_timestamp(raw), raw)
+        self.assertEqual(helpers.normalize_timestamp("12345678"), "1970-05-23T21:21:18+00:00")
+
     def test_app_names_that_contain_tor(self) -> None:
         for name, package, expected in (
             ("Tor Browser", "org.torproject.torbrowser", ["privacy-or-evasion-app"]),
