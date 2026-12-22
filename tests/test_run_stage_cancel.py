@@ -18,7 +18,7 @@ from collections.abc import Callable
 from pathlib import Path
 from unittest import mock
 
-from rapidtriage.core import hash_cache, provider_progress
+from rapidtriage.core import hash_cache, provider_progress, read_ahead
 from rapidtriage.core.docs import document_search
 from rapidtriage.core.files import duplicate_groups, scan
 from rapidtriage.core.provider_progress import (
@@ -116,14 +116,18 @@ class StageCancelRunTests(unittest.TestCase):
         self.assertNotIn("unread_document_count", self.output("docs")["summary"])
 
     def test_files_cancel_keeps_listed_files(self) -> None:
+        read_ahead_files = 1
         visit = self.cancel_after(4, scan._CandidateWalk._visit_file, self.cancel_task("files"))
-        with mock.patch.object(scan._CandidateWalk, "_visit_file", lambda walk, *args: visit(walk, *args)):
+        with (
+            mock.patch.object(scan._CandidateWalk, "_visit_file", lambda walk, *args: visit(walk, *args)),
+            mock.patch.multiple(read_ahead, BATCH_ROWS=1, BATCHES_AHEAD=read_ahead_files),
+        ):
             summary = self.run_mode()
         files = self.output("files")
         validate(files, load_schema("files.schema.json"))
         self.assertEqual(files["plan_status"], "partial")
         kept = len(files["candidates"]) + len(files.get("inventory") or [])
-        self.assertEqual(files["summary"]["scanned_file_count"], 4)
+        self.assertEqual(files["summary"]["scanned_file_count"], 4 + read_ahead_files)
         self.assert_task_partial(summary, "files", kept)
         self.assert_resume_completes("files")
         self.assertGreater(self.output("files")["summary"]["scanned_file_count"], 10)

@@ -5,7 +5,7 @@ from __future__ import annotations
 import datetime as dt
 import os
 from collections import Counter
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from functools import partial
 from pathlib import Path
 from typing import NamedTuple
@@ -25,9 +25,10 @@ from ..hash_cache import (
     hash_cache_assessment,
 )
 from ..input_root import InputRoot, resolve_input_root
-from ..json_stream import RowSpool, update_each_row
+from ..json_stream import RowSpool, update_rows
 from ..models import FileCandidate
 from ..provider_progress import stage_tick
+from ..read_ahead import read_ahead
 from ..recovery import count_candidate_kinds
 from ..rules import RuleSet, annotate_files_payload
 from .candidates import (
@@ -409,22 +410,22 @@ def _mark_changed_rows(candidates: list[dict[str, object]], inventory: list[dict
     checked = 0
     complete = True
 
-    def check(row: dict[str, object]) -> None:
+    def check(rows: Iterable[dict[str, object]]) -> Iterator[dict[str, object]]:
         nonlocal checked, complete
-        if not complete or stage_tick("변경된 파일 확인 중 · 파일", checked):
-            complete = False
-            return
-        checked += 1
-        reason = collection_index.collection_error_for(Path(row["path"]))
-        if reason:
-            row["collection_error"] = reason
-            row["file_signature"] = {"status": "read-error", "error": "changed during collection"}
-            row.pop("hashes", None)
-            row.pop("hash_scope", None)
+        for row in rows:
+            complete = complete and not stage_tick("변경된 파일 확인 중 · 파일", checked)
+            reason = collection_index.collection_error_for(Path(row["path"])) if complete else None
+            checked += 1
+            if reason:
+                row["collection_error"] = reason
+                row["file_signature"] = {"status": "read-error", "error": "changed during collection"}
+                row.pop("hashes", None)
+                row.pop("hash_scope", None)
+            yield row
 
-    update_each_row(candidates, check)
+    update_rows(candidates, check)
     if inventory is not None:
-        update_each_row(inventory, check)
+        update_rows(inventory, check)
     return complete
 
 
@@ -507,6 +508,12 @@ def scan_file_candidates(
     return walk.candidates, walk.scanned_files
 
 
+class _ListedFile(NamedTuple):
+    path: Path
+    stat: os.stat_result
+    relative_key: str
+
+
 class _CandidateWalk:
     """One walk of the scan root: its candidates and the count of every file left out."""
 
@@ -554,6 +561,16 @@ class _CandidateWalk:
 
     def scan_tree(self) -> None:
         """Visit every file below the root, skipping the tool's own output folders."""
+        # WHY: past the limit a file is only counted; evidence bytes read ahead of it would be read for nothing.
+        classified = (
+            read_ahead(self._tree_files(), self._classify)
+            if self.signature_sink is not None and not self.limit
+            else ((file, None) for file in self._tree_files())
+        )
+        for file, classification in classified:
+            self._visit_file(file, classification)
+
+    def _tree_files(self) -> Iterator[_ListedFile]:
         root_text = str(self.root)
         pending = [self.root]
         while pending:
@@ -581,7 +598,7 @@ class _CandidateWalk:
                         if self.on_disk_keys is not None:
                             relative_key = normalize_relative_key(entry.path[len(root_text) :])
                             self.on_disk_keys.add(relative_key)
-                        self._visit_file(Path(entry.path), entry_stat, relative_key)
+                        yield _ListedFile(Path(entry.path), entry_stat, relative_key)
             except (FileNotFoundError, NotADirectoryError, PermissionError):
                 self.reason_counts["directory-unreadable"] += 1
                 continue
@@ -638,14 +655,17 @@ class _CandidateWalk:
             "limit_text_file_count": self.limit_text_file_count,
         }
 
-    def _visit_file(self, path: Path, entry_stat: os.stat_result, relative_key: str) -> None:
+    def _visit_file(
+        self, file: _ListedFile, classified: tuple[FileClassification, SignatureScan | None] | None
+    ) -> None:
+        path, entry_stat, relative_key = file
         if self.limit_reached:
             self._count_limit_exclusion(
                 path, entry_stat.st_size,
                 partial(build_file_candidate, path, entry_stat, self.categories, root=self.root, time_origin=self.time_origin),
             )
             return
-        classification, scan = self._classify(path)
+        classification, scan = classified or self._classify(file)
         candidate = build_file_candidate(
             path,
             entry_stat,
@@ -677,8 +697,9 @@ class _CandidateWalk:
                     apply_listing_times(candidate, listing)
         self._add_candidate(candidate)
 
-    def _classify(self, path: Path) -> tuple[FileClassification, SignatureScan | None]:
+    def _classify(self, file: _ListedFile) -> tuple[FileClassification, SignatureScan | None]:
         """The file's categories, and its signature outcome when its head was read for them."""
+        path = file.path
         if self.signature_sink is not None:
             extension = path.suffix.lower()
             # WHY: the walk reads a head only where the category probe needs one. A known

@@ -22,8 +22,10 @@ import contextlib
 import threading
 import time
 from collections.abc import Callable, Iterator
+from typing import TypeVar
 
 ProviderMessageSink = Callable[[str], None]
+Result = TypeVar("Result")
 
 # Files between two scan messages of a provider's tree walk.
 PROVIDER_SCAN_REPORT_EVERY = 2_000
@@ -106,6 +108,21 @@ def stage_control(check_cancel: Callable[[], bool], on_message: ProviderMessageS
     _state.stage = control
     try:
         yield control
+    finally:
+        _state.stage = previous
+
+
+def current_stage() -> StageControl | None:
+    """The run stage of this thread, for :func:`adopt_stage`."""
+    return getattr(_state, "stage", None)
+
+
+def adopt_stage(stage: StageControl | None, function: Callable[..., Result], *args: object) -> Result:
+    """``function(*args)`` on a helper thread of ``stage``: a cancel of the stage reaches it too."""
+    previous = getattr(_state, "stage", None)
+    _state.stage = stage
+    try:
+        return function(*args)
     finally:
         _state.stage = previous
 

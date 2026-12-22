@@ -29,7 +29,7 @@ import itertools
 import json
 import os
 import re
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
@@ -48,7 +48,7 @@ __all__ = [
     "open_json",
     "parse_jsonl_line",
     "read_member",
-    "update_each_row",
+    "update_rows",
 ]
 
 _WS = " \t\r\n"
@@ -419,11 +419,10 @@ class RowSpool:
         with self.path.open("r", encoding="ascii", buffering=_SPOOL_BUFFER_BYTES) as lines:
             yield from map(json.loads, lines)
 
-    def update_each(self, change: Callable[[dict[str, Any]], object]) -> None:
-        """Apply ``change`` to every row and keep the changed rows."""
+    def rewrite(self, rows: Iterable[dict[str, Any]]) -> None:
+        """Keep ``rows``, made from the present ones, instead of them."""
         with self._rewritten.open("w", encoding="ascii", newline="\n", buffering=_SPOOL_BUFFER_BYTES) as output:
-            for row in self:
-                change(row)
+            for row in rows:
                 output.write(_encode_row(row) + "\n")
         self._writer.close()
         os.replace(self._rewritten, self.path)
@@ -434,12 +433,16 @@ ARRAY_TYPES = (list, StoredArray, RowSpool)
 """What an array of a run payload can be: a list, or rows left in a file."""
 
 
-def update_each_row(rows: list[dict[str, Any]] | RowSpool, change: Callable[[dict[str, Any]], object]) -> None:
+def update_rows(
+    rows: list[dict[str, Any]] | RowSpool,
+    changed: Callable[[Iterable[dict[str, Any]]], Iterator[dict[str, Any]]],
+) -> None:
+    """Run every row through ``changed``, which edits and yields the rows it is given, in order."""
     if isinstance(rows, RowSpool):
-        rows.update_each(change)
+        rows.rewrite(changed(rows))
         return
-    for row in rows:
-        change(row)
+    for _row in changed(rows):
+        pass
 
 
 def iter_jsonl_items(

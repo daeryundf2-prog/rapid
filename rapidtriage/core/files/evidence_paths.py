@@ -495,9 +495,11 @@ def _walk_lock(scope: CollectionScope, listing: str, root_key: str) -> threading
 
 
 def _walk_snapshot(root: Path, root_key: str, scope: CollectionScope) -> tuple[_EvidencePathSnapshot, str] | None:
-    """List ``root`` for the rest of the run; ``None`` when the run ended meanwhile."""
-    # The walk's lstat results join the memo only with its snapshot: a walk of a parent folder that
-    # was published meanwhile must not end up with this walk's attributes.
+    """List ``root`` for the rest of the run; ``None`` when the run ended meanwhile.
+
+    The walk's ``lstat`` results join the memo only with its snapshot: a walk of a parent
+    folder published meanwhile must not end up with this walk's attributes.
+    """
     lstats: dict[str, os.stat_result] = {}
     entries = [
         (_SnapshotPath(path), str(relative))

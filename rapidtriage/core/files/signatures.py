@@ -6,14 +6,15 @@ import hashlib
 import json
 import os
 from collections import Counter
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from pathlib import Path
 from typing import NamedTuple
 
 from .. import collection_index, hash_cache
-from ..json_stream import RowSpool, update_each_row
+from ..json_stream import RowSpool, update_rows
 from ..models import FileCandidate
 from ..provider_progress import StageCancelled, stage_tick
+from ..read_ahead import read_ahead
 from .categories import (
     _KNOWN_CATEGORY_EXTENSIONS,
     CATEGORY_MAGIC_HEADER_BYTES,
@@ -213,7 +214,9 @@ def apply_file_signature_profile(
     direction_counts: Counter[str] = Counter()
     mismatch_candidates: list[dict[str, object]] = []
 
-    def scan(path_text: str, name: str, extension: str) -> SignatureScan:
+    def scan(target: tuple[str, str, str]) -> SignatureScan | None:
+        """The outcome of one ``(path, name, extension)``; ``None`` when the stage was cancelled."""
+        path_text, name, extension = target
         hash_target = hash_targets is not None and path_text in hash_targets
         if precomputed is not None and not hash_target:
             outcome = precomputed.get(path_text)
@@ -235,18 +238,18 @@ def apply_file_signature_profile(
                 header = collection_index.read_current_head(Path(path_text), head_bytes)
         except OSError as exc:
             return signature_scan_from_head(name, extension, b"", read_error=exc.__class__.__name__)
+        except StageCancelled:
+            return None
         return signature_scan_from_head(name, extension, header)
 
     inventory_count = 0 if inventory is None else len(inventory)
     population = len(candidate_payloads) + inventory_count
 
-    def check(path_text: str, name: str, extension: str) -> dict[str, object]:
+    def tally(outcome: SignatureScan | None, extension: str) -> dict[str, object]:
         if stage_tick("파일 서명 검사 중 · 파일", counts["visited"], population):
             return cancelled_signature(extension)
         counts["visited"] += 1
-        try:
-            outcome = scan(path_text, name, extension)
-        except StageCancelled:
+        if outcome is None:
             return cancelled_signature(extension)
         if outcome.skipped:
             skip_counts[outcome.skipped] += 1
@@ -288,25 +291,31 @@ def apply_file_signature_profile(
             }
         )
 
-    for candidate, payload in zip(candidates, candidate_payloads):
-        signature = check(candidate.path, candidate.name, candidate.extension)
+    targets = ((candidate.path, candidate.name, candidate.extension) for candidate in candidates)
+    for candidate, payload, (_target, outcome) in zip(candidates, candidate_payloads, read_ahead(targets, scan)):
+        signature = tally(outcome, candidate.extension)
         payload["file_signature"] = signature
         if signature and signature.get("mismatch"):
             record_mismatch(candidate.path, candidate.name, candidate.extension, candidate.size, candidate.modified_at, signature)
 
-    def check_inventory_row(record: dict[str, object]) -> None:
+    def inventory_target(record: Mapping[str, object]) -> tuple[str, str, str]:
         path_text = str(record.get("path") or "")
         name = str(record.get("name") or Path(path_text).name)
-        extension = str(record.get("extension") or Path(path_text).suffix.lower())
-        signature = check(path_text, name, extension)
-        if signature and signature.get("status") not in ("not-applicable",):
-            record["file_signature"] = signature
-        if signature and signature.get("mismatch"):
-            counts["inventory_mismatch"] += 1
-            record_mismatch(path_text, name, extension, record.get("size"), record.get("source_file_mtime") or record.get("fs_modified_at"), signature)
+        return path_text, name, str(record.get("extension") or Path(path_text).suffix.lower())
+
+    def check_inventory(records: Iterable[dict[str, object]]) -> Iterator[dict[str, object]]:
+        for record, outcome in read_ahead(records, lambda record: scan(inventory_target(record))):
+            path_text, name, extension = inventory_target(record)
+            signature = tally(outcome, extension)
+            if signature and signature.get("status") not in ("not-applicable",):
+                record["file_signature"] = signature
+            if signature and signature.get("mismatch"):
+                counts["inventory_mismatch"] += 1
+                record_mismatch(path_text, name, extension, record.get("size"), record.get("source_file_mtime") or record.get("fs_modified_at"), signature)
+            yield record
 
     if inventory is not None:
-        update_each_row(inventory, check_inventory_row)
+        update_rows(inventory, check_inventory)
 
     profile_core = {
         "profile": "file-signature-mismatch-v1",
