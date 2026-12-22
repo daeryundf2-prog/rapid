@@ -49,7 +49,7 @@ details: {
 }[]
 }[]
 /**
- * Run stage reuse binding a --resume run must match: evidence identity digest, input fingerprint, stage options digest
+ * Run stage reuse binding a --resume run must match: evidence identity digest, input fingerprint, stage options digest, producing build (package_source_sha256, python_version)
  */
 stage_reuse?: {
 [k: string]: string | undefined

@@ -130,6 +130,12 @@ def package_source_identity() -> dict[str, object]:
     }
 
 
+def running_build() -> dict[str, str]:
+    """The Python side of the running build, as outputs that a later run may reuse record it."""
+    identity = package_source_identity()
+    return {key: str(identity[key]) for key in ("package_source_sha256", "python_version")}
+
+
 def loaded_build_sha256(module: ModuleType | None) -> str | None:
     """Digest captured when these module bytes were loaded, when available."""
     return _loaded_sha256.get(module) if isinstance(module, ModuleType) else None

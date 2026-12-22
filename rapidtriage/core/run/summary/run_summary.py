@@ -9,9 +9,11 @@ from pathlib import Path
 from ...rules import RuleSet, rule_set_record, summarize_payload_annotations
 from ...run_workflow import build_run_workflow_contract
 from ...silent_failure import build_silent_failure_report
+from ..incremental_indexing import other_build_producer
 from ..planned_out import apply_plan_to_steps, plan_step_rows, stage_timing_step_rows
 from ..profiles import RunProfile
 from ..steps import (
+    apply_other_build_warnings,
     apply_silent_failure_verdicts,
     apply_skipped_rules_warning,
     build_silent_failure_step,
@@ -93,6 +95,16 @@ def build_run_summary(
         reused_outputs=reused_outputs,
     )
     apply_skipped_rules_warning(step_rows, rule_set)
+    other_builds = {
+        name: [producer]
+        for name, payload in (
+            *((f"artifacts-{kind}", payload) for kind, payload in artifact_payloads.items()),
+            ("docs-extract", docs_extract_payload),
+            ("files-extract", files_extract_payload),
+        )
+        if (producer := other_build_producer(payload)) is not None
+    }
+    apply_other_build_warnings(step_rows, other_builds)
     # Steps that run after the outputs exist (e.g. ``triage-flags``), already shaped as step rows.
     step_rows.extend(dict(step) for step in extra_steps)
     # Run plan (P2 U-P2-6): skipped/cancelled/partial tasks carry their status,
@@ -156,14 +168,18 @@ def build_run_summary(
         # Every step warning (caps/truncations, silent-failure verdicts,
         # skipped providers) in one list for the report and the issues node.
         "warnings": list(processing_summary.get("warnings") or []),
-        "disclosures": build_run_disclosures(
-            files_payload=files_payload,
-            docs_payload=docs_payload,
-            timeline_payload=timeline_payload,
-            indicators_payload=indicators_payload,
-            artifact_payloads=artifact_payloads,
-            steps=step_rows,
-        ),
+        "disclosures": {
+            **build_run_disclosures(
+                files_payload=files_payload,
+                docs_payload=docs_payload,
+                timeline_payload=timeline_payload,
+                indicators_payload=indicators_payload,
+                artifact_payloads=artifact_payloads,
+                steps=step_rows,
+            ),
+            # WHY: provenance of reused outputs that another build wrote (empty values: not recorded).
+            "reused_from_other_builds": other_builds,
+        },
         "silent_failure_detection": silent_failure,
         "summary": {
             "document_candidate_count": int(docs_payload.get("summary", {}).get("candidate_count", 0)),

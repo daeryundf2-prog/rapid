@@ -544,6 +544,9 @@ def _run_extract_stage(
             expected_command="extract",
             required_keys=("summary", "entries", "skipped"),
             reuse_binding=reuse.bindings[stage],
+            # WHY: a second copy over existing files is skipped, which would lose the recorded digests of the evidence
+            # copies; the run summary names the build that selected them.
+            same_producer=False,
             producer=lambda: run_extract(
                 source,
                 directory,
