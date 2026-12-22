@@ -19,10 +19,18 @@ else:
 
 from ..core.sqlite_snapshot import open_sqlite_snapshot, sqlite_snapshot_reference
 from .ai_agent_editor import DB_BYTES, VALUE_BYTES, database_bytes
-from .ai_agent_records import TEXT_LIMIT, clean, items, mapping, reference, utc
+from .ai_agent_records import (
+    TEXT_LIMIT,
+    executable,
+    items,
+    listed,
+    mapping,
+    ms,
+    reference,
+    stamped,
+)
 
 DOCUMENT_BYTES = 8 << 20
-LIST_LIMIT = 64
 # Bytes read from a text column: TEXT_LIMIT + 1 characters of 4 bytes, the most UTF-8 or UTF-16 spends on one.
 TEXT_WINDOW_BYTES = 4 * (TEXT_LIMIT + 1)
 # Sections of ``config.toml`` (docs/config.md); a ``cataly/config.toml`` with none of them is not Cataly's.
@@ -90,39 +98,11 @@ def identify_cataly(parts: tuple[str, ...]) -> tuple[str, str] | None:
     return None
 
 
-def ms(value):
-    return utc(value, "ms") if type(value) is int else None
-
-
 def number(value) -> str:
     if type(value) is float and value.is_integer():
         # Cataly writes counts as JSON floats (``spend`` is ``(f64, f64)``): ``12000.0`` reads as ``12000``.
         value = int(value)
     return str(value) if type(value) in (int, float) and not isinstance(value, bool) else ""
-
-
-def listed(row, key, values):
-    """A list field: string entries only, each redacted, at most ``LIST_LIMIT``."""
-    values = items(values)
-    row.details[key] = [clean(v) for v in values[:LIST_LIMIT] if isinstance(v, str)]
-    if len(values) > LIST_LIMIT:
-        row.details["flags"].append("list-length-limit")
-    return row
-
-
-def stamped(row, **times):
-    """Extra event times as ISO UTC; an absent time leaves no field."""
-    for key, value in times.items():
-        if value:
-            row.details[key] = value
-    return row
-
-
-def executable(argv) -> str:
-    """The program only, as ``agent-mcp`` does: arguments can hold unlabelled credentials (bot tokens in URLs,
-    positional keys)."""
-    values = items(argv)
-    return values[0] if values and isinstance(values[0], str) else ""
 
 
 def cataly(src, path: Path, mode: str, line_records):
@@ -279,7 +259,8 @@ def event(src, doc):
                   dry=str(doc.get("dry", "")).lower())
 
 
-def column_sql(name, kind, present):
+def column_sql(name, kind, present, *, oversize="''"):
+    """How a column of ``kind`` is read; a JSON value over the per-value cap reads as the SQL literal ``oversize``."""
     if name not in present:
         return "NULL"
     if kind == "text":
@@ -289,7 +270,7 @@ def column_sql(name, kind, present):
         return (f"""CASE typeof("{name}") WHEN 'blob' THEN NULL """
                 f"""ELSE substr(CAST("{name}" AS BLOB), 1, {TEXT_WINDOW_BYTES}) END""")
     if kind == "json":
-        return f"""CASE WHEN length(CAST("{name}" AS BLOB)) > {VALUE_BYTES} THEN '' ELSE "{name}" END"""
+        return f"""CASE WHEN length(CAST("{name}" AS BLOB)) > {VALUE_BYTES} THEN {oversize} ELSE "{name}" END"""
     return f'"{name}"'
 
 

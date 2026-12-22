@@ -21,13 +21,25 @@ from dataclasses import replace
 from pathlib import Path
 from xml.parsers.expat import ExpatError
 
-from .ai_agent_records import PRIVATE_ROOM, clean, items, mapping, reference, utc
+from .ai_agent_records import (
+    PRIVATE_ROOM,
+    clean,
+    executable,
+    flag,
+    items,
+    listed,
+    mapping,
+    ms,
+    number,
+    reference,
+    stamped,
+    utc,
+)
 
 KIND = "dori-state"
 DOCUMENT_BYTES = 8 << 20
 BRIEF_BYTES = 64 << 10
 OFFSET_BYTES = 64
-LIST_LIMIT = 64
 # A user LaunchAgent whose label has a ``dori`` component (``com.<user>.dori-backup.plist``). dori installs none;
 # these come from the operator's own tooling, as do the plists parked in ``~/.dori/disabled-launchd``.
 LAUNCHD_NAME = re.compile(r"(?:^|\.)dori[-.]")
@@ -97,42 +109,13 @@ def dori_mode(tail: tuple[str, ...]) -> str | None:
     return None
 
 
-def ms(value):
-    return utc(value, "ms") if type(value) is int else None
-
-
 def iso(value):
     return utc(value, "") if isinstance(value, str) else None
-
-
-def number(value) -> str:
-    return str(value) if type(value) in (int, float) else ""
-
-
-def flag(value) -> str:
-    return str(value).lower() if isinstance(value, bool) else ""
-
-
-def listed(row, key, values):
-    """A list field: string entries only, each redacted, at most ``LIST_LIMIT``."""
-    values = items(values)
-    row.details[key] = [clean(v) for v in values[:LIST_LIMIT] if isinstance(v, str)]
-    if len(values) > LIST_LIMIT:
-        row.details["flags"].append("list-length-limit")
-    return row
 
 
 def public(values) -> list:
     """List entries other than references to a private chat."""
     return [value for value in items(values) if reference(value)]
-
-
-def stamped(row, **times):
-    """Extra event times as ISO UTC; an absent time leaves no field."""
-    for key, value in times.items():
-        if value:
-            row.details[key] = value
-    return row
 
 
 def ref_text(ref, pane=None) -> str:
@@ -151,13 +134,6 @@ def slack_time(value):
     seconds, micros = value.split(".")
     instant = dt.datetime.fromtimestamp(int(seconds), dt.timezone.utc).replace(microsecond=int(micros))
     return instant.isoformat()
-
-
-def executable(argv) -> str:
-    """The program only, as ``agent-mcp`` does: arguments can hold unlabelled credentials (bot tokens in URLs,
-    positional keys, owner IDs)."""
-    values = items(argv)
-    return values[0] if values and isinstance(values[0], str) else ""
 
 
 def dori(src, path: Path, mode: str, line_records):

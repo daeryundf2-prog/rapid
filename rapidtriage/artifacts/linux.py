@@ -104,6 +104,34 @@ def looks_like_linux_evidence(root: Path) -> bool:
     )
 
 
+def source_record(
+    artifact_type: str,
+    parser: str,
+    path: Path,
+    source_hashes: dict[str, str],
+    fields: dict[str, object],
+    *,
+    coverage: str = "parsed",
+) -> ArtifactRecord:
+    """One row of a hashed source file: the shared provenance keys, then the parser's ``fields``."""
+    resolved = str(path.resolve())
+    return ArtifactRecord(
+        provider=LinuxSystemArtifactsProvider.name,
+        artifact_type=artifact_type,
+        path=resolved,
+        supported=True,
+        details={
+            "parser": parser,
+            "parser_version": PARSER_VERSION,
+            "coverage_status": coverage,
+            "reportability": "triage",
+            "source_path": resolved,
+            "source_hashes": source_hashes,
+            **fields,
+        },
+    )
+
+
 def collect_linux_users(root: Path) -> Iterable[ArtifactRecord]:
     passwd_path = root / "etc" / "passwd"
     if not passwd_path.is_file():
@@ -203,18 +231,12 @@ def collect_shell_history(user_root: Path) -> Iterable[ArtifactRecord]:
             if not command:
                 continue
             flags = command_risk_flags(command)
-            yield ArtifactRecord(
-                provider=LinuxSystemArtifactsProvider.name,
-                artifact_type="linux-shell-history",
-                path=str(path.resolve()),
-                supported=True,
-                details={
-                    "parser": "linux-shell-history",
-                    "parser_version": PARSER_VERSION,
-                    "coverage_status": "parsed",
-                    "reportability": "triage",
-                    "source_path": str(path.resolve()),
-                    "source_hashes": source_hashes,
+            yield source_record(
+                "linux-shell-history",
+                "linux-shell-history",
+                path,
+                source_hashes,
+                {
                     "source_index": index,
                     "user": user_root.name,
                     "shell_history": name,
@@ -244,18 +266,12 @@ def collect_ssh_artifacts(user_root: Path) -> Iterable[ArtifactRecord]:
             if not line or line.startswith("#"):
                 continue
             parsed = parse_authorized_key(line)
-            yield ArtifactRecord(
-                provider=LinuxSystemArtifactsProvider.name,
-                artifact_type="linux-ssh-authorized-key",
-                path=str(authorized.resolve()),
-                supported=True,
-                details={
-                    "parser": "linux-ssh-authorized-keys",
-                    "parser_version": PARSER_VERSION,
-                    "coverage_status": "parsed",
-                    "reportability": "triage",
-                    "source_path": str(authorized.resolve()),
-                    "source_hashes": source_hashes,
+            yield source_record(
+                "linux-ssh-authorized-key",
+                "linux-ssh-authorized-keys",
+                authorized,
+                source_hashes,
+                {
                     "source_index": index,
                     "user": user_root.name,
                     **parsed,
@@ -268,18 +284,12 @@ def collect_ssh_artifacts(user_root: Path) -> Iterable[ArtifactRecord]:
         for index, line in enumerate(lines):
             if not line or line.startswith("#"):
                 continue
-            yield ArtifactRecord(
-                provider=LinuxSystemArtifactsProvider.name,
-                artifact_type="linux-ssh-known-host",
-                path=str(known_hosts.resolve()),
-                supported=True,
-                details={
-                    "parser": "linux-ssh-known-hosts",
-                    "parser_version": PARSER_VERSION,
-                    "coverage_status": "parsed",
-                    "reportability": "triage",
-                    "source_path": str(known_hosts.resolve()),
-                    "source_hashes": source_hashes,
+            yield source_record(
+                "linux-ssh-known-host",
+                "linux-ssh-known-hosts",
+                known_hosts,
+                source_hashes,
+                {
                     "source_index": index,
                     "user": user_root.name,
                     "host_pattern": line.split()[0] if line.split() else "",
@@ -327,18 +337,12 @@ def collect_auth_logs(root: Path) -> Iterable[ArtifactRecord]:
             if not parsed:
                 continue
             flags = auth_log_risk_flags(parsed)
-            yield ArtifactRecord(
-                provider=LinuxSystemArtifactsProvider.name,
-                artifact_type="linux-auth-log-event",
-                path=str(path.resolve()),
-                supported=True,
-                details={
-                    "parser": "linux-auth-log",
-                    "parser_version": PARSER_VERSION,
-                    "coverage_status": "parsed",
-                    "reportability": "triage",
-                    "source_path": str(path.resolve()),
-                    "source_hashes": source_hashes,
+            yield source_record(
+                "linux-auth-log-event",
+                "linux-auth-log",
+                path,
+                source_hashes,
+                {
                     "source_index": index,
                     **parsed,
                     "risk_flags": flags,
@@ -358,18 +362,12 @@ def collect_auditd_logs(root: Path) -> Iterable[ArtifactRecord]:
             if not parsed:
                 continue
             flags = auditd_risk_flags(parsed)
-            yield ArtifactRecord(
-                provider=LinuxSystemArtifactsProvider.name,
-                artifact_type="linux-auditd-event",
-                path=str(path.resolve()),
-                supported=True,
-                details={
-                    "parser": "linux-auditd-log",
-                    "parser_version": PARSER_VERSION,
-                    "coverage_status": "parsed",
-                    "reportability": "triage",
-                    "source_path": str(path.resolve()),
-                    "source_hashes": source_hashes,
+            yield source_record(
+                "linux-auditd-event",
+                "linux-auditd-log",
+                path,
+                source_hashes,
+                {
                     "source_index": index,
                     **parsed,
                     "risk_flags": flags,
@@ -430,18 +428,12 @@ def collect_package_artifacts(root: Path) -> Iterable[ArtifactRecord]:
     if status_path.is_file():
         source_hashes, lines = yield from hashed_text_lines(status_path, max_lines=MAX_LOG_LINES * 4)
         for index, package in enumerate(parse_dpkg_status(lines)):
-            yield ArtifactRecord(
-                provider=LinuxSystemArtifactsProvider.name,
-                artifact_type="linux-package",
-                path=str(status_path.resolve()),
-                supported=True,
-                details={
-                    "parser": "linux-dpkg-status",
-                    "parser_version": PARSER_VERSION,
-                    "coverage_status": "parsed",
-                    "reportability": "triage",
-                    "source_path": str(status_path.resolve()),
-                    "source_hashes": source_hashes,
+            yield source_record(
+                "linux-package",
+                "linux-dpkg-status",
+                status_path,
+                source_hashes,
+                {
                     "source_index": index,
                     **package,
                 },
@@ -452,18 +444,12 @@ def collect_package_artifacts(root: Path) -> Iterable[ArtifactRecord]:
             continue
         source_hashes, lines = yield from hashed_text_lines(path, max_lines=MAX_LOG_LINES)
         for row in parse_dpkg_log(lines):
-            yield ArtifactRecord(
-                provider=LinuxSystemArtifactsProvider.name,
-                artifact_type="linux-package-event",
-                path=str(path.resolve()),
-                supported=True,
-                details={
-                    "parser": "linux-dpkg-log",
-                    "parser_version": PARSER_VERSION,
-                    "coverage_status": "parsed",
-                    "reportability": "triage",
-                    "source_path": str(path.resolve()),
-                    "source_hashes": source_hashes,
+            yield source_record(
+                "linux-package-event",
+                "linux-dpkg-log",
+                path,
+                source_hashes,
+                {
                     **row,
                 },
             )
@@ -532,22 +518,17 @@ def collect_container_artifacts(root: Path) -> Iterable[ArtifactRecord]:
         source_hashes = source.hashes
         details = parse_docker_container_config(config_path, source.read())
         flags = container_risk_flags(details)
-        yield ArtifactRecord(
-            provider=LinuxSystemArtifactsProvider.name,
-            artifact_type="linux-container-config",
-            path=str(config_path.resolve()),
-            supported=True,
-            details={
-                "parser": "linux-docker-container-config",
-                "parser_version": PARSER_VERSION,
-                "coverage_status": "parsed" if details else "inventory",
-                "reportability": "triage",
-                "source_path": str(config_path.resolve()),
-                "source_hashes": source_hashes,
+        yield source_record(
+            "linux-container-config",
+            "linux-docker-container-config",
+            config_path,
+            source_hashes,
+            {
                 **details,
                 "risk_flags": flags,
                 "risk_score": command_risk_score(flags),
             },
+            coverage="parsed" if details else "inventory",
         )
 
 
@@ -653,18 +634,12 @@ def collect_cron_file(path: Path, *, owner: str, has_user_field: bool) -> Iterab
             continue
         command = str(parsed.get("command") or "")
         flags = ["scheduled-command", *command_risk_flags(command)]
-        yield ArtifactRecord(
-            provider=LinuxSystemArtifactsProvider.name,
-            artifact_type="linux-cron-entry",
-            path=str(path.resolve()),
-            supported=True,
-            details={
-                "parser": "linux-cron",
-                "parser_version": PARSER_VERSION,
-                "coverage_status": "parsed",
-                "reportability": "triage",
-                "source_path": str(path.resolve()),
-                "source_hashes": source_hashes,
+        yield source_record(
+            "linux-cron-entry",
+            "linux-cron",
+            path,
+            source_hashes,
+            {
                 "source_index": index,
                 "owner": owner,
                 **parsed,
@@ -707,18 +682,12 @@ def collect_systemd_units(root: Path) -> Iterable[ArtifactRecord]:
                 continue
             command = " ".join(details.get("exec_start", []))
             flags = systemd_risk_flags(details, unit_path)
-            yield ArtifactRecord(
-                provider=LinuxSystemArtifactsProvider.name,
-                artifact_type="linux-systemd-service",
-                path=str(unit_path.resolve()),
-                supported=True,
-                details={
-                    "parser": "linux-systemd-service",
-                    "parser_version": PARSER_VERSION,
-                    "coverage_status": "parsed",
-                    "reportability": "triage",
-                    "source_path": str(unit_path.resolve()),
-                    "source_hashes": source_hashes,
+            yield source_record(
+                "linux-systemd-service",
+                "linux-systemd-service",
+                unit_path,
+                source_hashes,
+                {
                     "unit_name": unit_path.name,
                     **details,
                     "risk_flags": flags,

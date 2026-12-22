@@ -1,0 +1,115 @@
+"""Read-only table inventory of messenger SQLite databases."""
+
+from __future__ import annotations
+
+import sqlite3
+from pathlib import Path
+
+from ....core.models import ArtifactRecord
+from ....core.sqlite_snapshot import open_sqlite_snapshot
+from ....core.submission import compute_hashes
+from ..constants import MAX_SQLITE_TABLES
+from ..detect import chat_profile_message_tables, detect_chat_service, service_family
+from ..helpers import (
+    chat_app_blockers,
+    chat_app_gap_ids,
+    chat_table_is_message_candidate,
+    sqlite_columns,
+    sqlite_row_count,
+    sqlite_table_names,
+)
+from ..messengers import (
+    chat_app_issue_matrix,
+    chat_app_native_capabilities,
+    chat_app_report_grade_assessment,
+    chat_app_scope_profile,
+    extended_messenger_database_review_payload,
+    kakaotalk_compatibility_payload,
+    kakaotalk_database_review_payload,
+    signal_database_review_payload,
+    telegram_database_review_payload,
+    whatsapp_database_review_payload,
+)
+from .records import build_record
+
+
+def collect_chat_app_database_inventory(path: Path, *, hint: Path | None = None) -> ArtifactRecord:
+    service = detect_chat_service({}, hint if hint is not None else Path(path.name)) or "Mobile chat app"
+    source_hashes = compute_hashes(path)
+    table_summaries: list[dict[str, object]] = []
+    validation: dict[str, object] = {
+        "chat_database_candidate": True,
+        "opened_readonly": False,
+        "message_table_candidate_count": 0,
+        "sample_values_redacted": True,
+        "decryption_attempted": False,
+        "app_schema_validated": False,
+    }
+    snapshot_provenance: dict[str, object] = {}
+    try:
+        # Private working copy: evidence is never opened in place (no -wal/-shm).
+        with open_sqlite_snapshot(path, provenance=snapshot_provenance) as connection:
+            validation["opened_readonly"] = True
+            profile_tables = chat_profile_message_tables(service)
+            for table_name in sqlite_table_names(connection)[:MAX_SQLITE_TABLES]:
+                columns = sqlite_columns(connection, table_name)
+                is_message_candidate = chat_table_is_message_candidate(table_name, columns, profile_tables)
+                if is_message_candidate:
+                    validation["message_table_candidate_count"] = int(validation["message_table_candidate_count"]) + 1
+                table_summaries.append(
+                    {
+                        "table": table_name,
+                        "row_count": sqlite_row_count(connection, table_name),
+                        "columns": columns[:50],
+                        "message_table_candidate": is_message_candidate,
+                        "timestamp_column_candidates": [column for column in columns if "time" in column.lower() or "date" in column.lower()][:10],
+                        "participant_column_candidates": [
+                            column
+                            for column in columns
+                            if any(token in column.lower() for token in ("sender", "author", "from", "user", "contact", "jid"))
+                        ][:10],
+                        "media_column_candidates": [
+                            column
+                            for column in columns
+                            if any(token in column.lower() for token in ("media", "attach", "file", "path", "thumb"))
+                        ][:10],
+                    }
+                )
+    except sqlite3.Error as error:
+        validation["sqlite_error"] = str(error)[:240]
+    return build_record(
+        path,
+        artifact_type="mobile-chat-database",
+        source_index=0,
+        source_hashes=source_hashes,
+        source_format="sqlite-chat-database",
+        source_tool="authorized-app-backup",
+        details={
+            "event_type": "mobile-chat-database",
+            "timestamp": "",
+            "service": service,
+            "service_family": service_family(service),
+            "database_name": path.name,
+            "sqlite_snapshot_provenance": snapshot_provenance,
+            "table_summaries": table_summaries,
+            **kakaotalk_database_review_payload(service, table_summaries),
+            **whatsapp_database_review_payload(service, table_summaries),
+            **telegram_database_review_payload(service, table_summaries),
+            **signal_database_review_payload(service, table_summaries),
+            **extended_messenger_database_review_payload(service, table_summaries),
+            "validation_checks": validation,
+            "chat_app_gap_ids": chat_app_gap_ids(service),
+            "chat_app_report_grade_assessment": chat_app_report_grade_assessment(service),
+            "chat_app_native_capabilities": chat_app_native_capabilities(service),
+            "chat_app_scope_profile": chat_app_scope_profile(service),
+            "chat_app_issue_matrix": chat_app_issue_matrix(service, artifact_type="mobile-chat-database", app_version=""),
+            **kakaotalk_compatibility_payload(service, ""),
+            "commercial_grade_blockers": chat_app_blockers(service),
+            "legal_warning": (
+                "Authorized export/backup inventory only. RapidTriage does not bypass app encryption, decrypt protected stores, "
+                "or expose secret material from chat databases."
+            ),
+            "risk_flags": ["mobile-chat-database", f"{service_family(service)}-candidate"],
+            "reporting_guidance": "Use this row to decide which authorized export/database needs app-specific validation before report-grade conclusions.",
+        },
+    )
