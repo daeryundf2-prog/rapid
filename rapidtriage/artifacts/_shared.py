@@ -265,6 +265,22 @@ def unreadable_source_record(provider: str, path: Path, exc: OSError) -> Artifac
     )
 
 
+def collection_error_record(provider: str, path: Path, error: str, **fields: object) -> ArtifactRecord:
+    """Row for evidence below ``path`` that is missing from the results; ``fields`` holds at least the ``reason``."""
+    name = str(path.absolute())
+    details = {"source_path": name, "parser_error": True, "error": error, "collection_status": "unreadable-partial", **fields}
+    return ArtifactRecord(provider=provider, artifact_type="collection-error", path=name, supported=True, details=details)
+
+
+def guarded_records(provider: str, path: Path, records: Iterable[ArtifactRecord], **fields: object) -> Iterator[ArtifactRecord]:
+    """``records`` of one user or source; when it fails, a ``collector-stopped`` row in place of the rest."""
+    try:
+        yield from records
+    except Exception as exc:
+        # WHY: evidence completeness: one denied or damaged source is reported and the others are still read.
+        yield collection_error_record(provider, path, f"{type(exc).__name__}: {exc}"[:500], reason="collector-stopped", **fields)
+
+
 def read_prefix(path: Path, limit: int) -> bytes:
     try:
         with path.open("rb") as handle:

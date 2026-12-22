@@ -8,13 +8,12 @@ from collections.abc import Iterable, Mapping
 from pathlib import Path
 
 from ....core.models import ArtifactRecord
-from ..._shared import read_prefix
+from ..._shared import guarded_records, read_prefix
 from ..._walk import iter_evidence_paths
 from ..common import isoformat_from_timestamp, iter_windows_user_homes
 from .values import (
     APPDATA_LOCAL,
     APPDATA_ROAMING,
-    MAX_DIR_FILES,
     MAX_JSON_BYTES,
     base_details,
     file_mtime,
@@ -88,9 +87,7 @@ def _wallet_details(path: Path, root: Path, *, product: str, product_label: str,
 
 def _dir_summary(path: Path) -> dict[str, object]:
     files = []
-    for index, item in enumerate(iter_evidence_paths(path, "*")):
-        if index >= MAX_DIR_FILES:
-            break
+    for item in iter_evidence_paths(path, "*"):
         if item.is_file():
             files.append(item)
     times = []
@@ -196,42 +193,46 @@ def electrum_public_addresses(document: Mapping[str, object]) -> list[str]:
 
 def collect_wallets_in_homes(root: Path, provider: str, handled: set[str]) -> Iterable[ArtifactRecord]:
     for home in iter_windows_user_homes(root):
-        roaming_bitcoin = home.joinpath(*APPDATA_ROAMING, "Bitcoin", "wallet.dat")
-        if roaming_bitcoin.is_file():
-            handled.add(str(roaming_bitcoin.resolve()).casefold())
-            record = wallet_dat_record(roaming_bitcoin, provider, root, product=("bitcoin-core", "Bitcoin Core"))
-            if record is not None:
-                yield record
-        for product, label, parts, entry in DESKTOP_WALLETS:
-            target = home.joinpath(*parts)
-            if entry == "file":
-                if target.is_file():
-                    details = _wallet_details(target, root, product=product, product_label=label, wallet_kind="desktop")
-                    details.update({"file_count": 1, "total_size": file_size(target), "source_file_mtime": file_mtime(target), "raw_preview": f"{label} {target.name}"})
-                    yield make_record(provider, "crypto-wallet-presence", target, details)
-                continue
-            if not target.is_dir():
-                continue
-            if entry == "electrum-dir":
-                for path in folder_entries(target):
-                    if path.is_file():
-                        yield electrum_wallet_record(path, provider, root, (product, label))
-            elif product == "bitcoin-core":
-                for path in sorted(target.rglob("wallet.dat"), key=lambda item: str(item).lower())[:MAX_DIR_FILES]:
-                    handled.add(str(path.resolve()).casefold())
-                    record = wallet_dat_record(path, provider, root, product=(product, f"{label}({path.parent.name})"))
-                    if record is not None:
-                        yield record
-            else:
+        yield from guarded_records(provider, home, _home_wallets(home, root, provider, handled))
+
+
+def _home_wallets(home: Path, root: Path, provider: str, handled: set[str]) -> Iterable[ArtifactRecord]:
+    roaming_bitcoin = home.joinpath(*APPDATA_ROAMING, "Bitcoin", "wallet.dat")
+    if roaming_bitcoin.is_file():
+        handled.add(str(roaming_bitcoin.resolve()).casefold())
+        record = wallet_dat_record(roaming_bitcoin, provider, root, product=("bitcoin-core", "Bitcoin Core"))
+        if record is not None:
+            yield record
+    for product, label, parts, entry in DESKTOP_WALLETS:
+        target = home.joinpath(*parts)
+        if entry == "file":
+            if target.is_file():
                 details = _wallet_details(target, root, product=product, product_label=label, wallet_kind="desktop")
-                summary = _dir_summary(target)
-                if entry == "keystore-dir":
-                    details["public_addresses"] = sorted(
-                        {"0x" + match.group("address").lower() for name in summary["file_names"] if (match := ETH_KEYSTORE_ADDRESS.search(str(name)))}  # type: ignore[union-attr]
-                    )[:MAX_PUBLIC_ADDRESSES]
-                    details["public_address_count"] = len(details["public_addresses"])  # type: ignore[arg-type]
-                details.update({**summary, "raw_preview": f"{label} {target.name} 파일 {summary['file_count']}개"})
+                details.update({"file_count": 1, "total_size": file_size(target), "source_file_mtime": file_mtime(target), "raw_preview": f"{label} {target.name}"})
                 yield make_record(provider, "crypto-wallet-presence", target, details)
+            continue
+        if not target.is_dir():
+            continue
+        if entry == "electrum-dir":
+            for path in folder_entries(target):
+                if path.is_file():
+                    yield electrum_wallet_record(path, provider, root, (product, label))
+        elif product == "bitcoin-core":
+            for path in sorted(target.rglob("wallet.dat"), key=lambda item: str(item).lower()):
+                handled.add(str(path.resolve()).casefold())
+                record = wallet_dat_record(path, provider, root, product=(product, f"{label}({path.parent.name})"))
+                if record is not None:
+                    yield record
+        else:
+            details = _wallet_details(target, root, product=product, product_label=label, wallet_kind="desktop")
+            summary = _dir_summary(target)
+            if entry == "keystore-dir":
+                names = (item.name for item in iter_evidence_paths(target, "*"))
+                addresses = sorted({"0x" + match.group("address").lower() for name in names if (match := ETH_KEYSTORE_ADDRESS.search(name))})
+                details["public_addresses"] = addresses[:MAX_PUBLIC_ADDRESSES]
+                details["public_address_count"] = len(addresses)
+            details.update({**summary, "raw_preview": f"{label} {target.name} 파일 {summary['file_count']}개"})
+            yield make_record(provider, "crypto-wallet-presence", target, details)
 
 
 def wallet_extension_record(

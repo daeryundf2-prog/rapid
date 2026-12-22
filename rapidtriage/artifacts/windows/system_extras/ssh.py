@@ -12,7 +12,7 @@ from pathlib import Path
 from urllib.parse import unquote_to_bytes
 
 from ....core.models import ArtifactRecord
-from ..._shared import read_prefix
+from ..._shared import guarded_records, read_prefix
 from ..common import iter_windows_user_homes
 from .values import (
     APPDATA_ROAMING,
@@ -135,18 +135,20 @@ def parse_public_key_line(line: str) -> dict[str, object]:
 def collect_ssh_files(root: Path, provider: str) -> Iterable[ArtifactRecord]:
     for home in iter_windows_user_homes(root):
         ssh_dir = home / ".ssh"
-        if ssh_dir.is_dir():
-            yield from _ssh_directory(ssh_dir, provider, user=home.name, scope="user")
+        yield from guarded_records(provider, ssh_dir, _ssh_directory(ssh_dir, provider, user=home.name, scope="user"))
         ini = home.joinpath(*APPDATA_ROAMING, "WinSCP.ini")
-        if ini.is_file():
-            yield from parse_winscp_ini(ini, provider, user=home.name)
+        yield from guarded_records(provider, ini, _home_winscp(ini, provider, user=home.name))
     program_ssh = root / "ProgramData" / "ssh"
-    if program_ssh.is_dir():
-        yield from _ssh_directory(program_ssh, provider, user="", scope="machine")
+    yield from guarded_records(provider, program_ssh, _ssh_directory(program_ssh, provider, user="", scope="machine"))
+
+
+def _home_winscp(ini: Path, provider: str, *, user: str) -> Iterable[ArtifactRecord]:
+    if ini.is_file():
+        yield from parse_winscp_ini(ini, provider, user=user)
 
 
 def _ssh_directory(directory: Path, provider: str, *, user: str, scope: str) -> Iterable[ArtifactRecord]:
-    for path in folder_entries(directory):
+    for path in folder_entries(directory) if directory.is_dir() else ():
         if not path.is_file():
             continue
         name = path.name.lower()
@@ -269,7 +271,11 @@ def parse_ssh_config(path: Path, provider: str, *, user: str) -> Iterable[Artifa
         if key in {"host", "match"}:
             current = (number, f"{'Match ' if key == 'match' else ''}{value}", {})
             blocks.append(current)
-        elif current is not None and key in SSH_CONFIG_KEYS:
+        elif key in SSH_CONFIG_KEYS:
+            if current is None:
+                # WHY: format rule (ssh_config(5)): a setting before the first Host or Match line applies to every host.
+                current = (number, "*", {})
+                blocks.append(current)
             current[2].setdefault(SSH_CONFIG_KEYS[key], value[:500])
     for number, alias, values in blocks:
         port = values.get("port", "")

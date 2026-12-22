@@ -6,7 +6,7 @@ from collections.abc import Iterable
 from pathlib import Path
 
 from ....core.models import ArtifactRecord
-from ..._shared import read_prefix
+from ..._shared import guarded_records, read_prefix
 from ..common import iter_windows_user_homes
 from .values import (
     APPDATA_ROAMING,
@@ -56,9 +56,12 @@ def _jpeg_size(data: bytes) -> tuple[int | None, int | None]:
 
 def collect_wallpaper_files(root: Path, provider: str) -> Iterable[ArtifactRecord]:
     for home in iter_windows_user_homes(root):
-        themes = home.joinpath(*THEMES)
-        if not themes.is_dir():
-            continue
+        yield from guarded_records(provider, home, _home_wallpapers(home, provider))
+
+
+def _home_wallpapers(home: Path, provider: str) -> Iterable[ArtifactRecord]:
+    themes = home.joinpath(*THEMES)
+    if themes.is_dir():
         candidates = [themes / "TranscodedWallpaper", themes / "TranscodedWallpaper.jpg"]
         cached = themes / "CachedFiles"
         if cached.is_dir():

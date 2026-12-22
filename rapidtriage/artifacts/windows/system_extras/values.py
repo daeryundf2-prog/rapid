@@ -19,7 +19,6 @@ MAX_KEY_FILE_BYTES = 1024 * 1024
 MAX_CONFIG_BYTES = 4 * 1024 * 1024
 MAX_JSON_BYTES = 16 * 1024 * 1024
 MAX_HASH_BYTES = 256 * 1024 * 1024
-MAX_DIR_FILES = 2_000
 
 APPDATA_ROAMING = ("AppData", "Roaming")
 APPDATA_LOCAL = ("AppData", "Local")
@@ -27,8 +26,8 @@ APPDATA_LOCAL = ("AppData", "Local")
 
 
 def folder_entries(folder: Path) -> list[Path]:
-    """Direct children of ``folder`` in case-insensitive name order, at most ``MAX_DIR_FILES``."""
-    return sorted(folder.iterdir(), key=lambda item: item.name.lower())[:MAX_DIR_FILES]
+    """Direct children of ``folder`` in case-insensitive name order; the row limit per type bounds the output."""
+    return sorted(folder.iterdir(), key=lambda item: item.name.lower())
 
 
 def file_size(path: Path) -> int | None:
