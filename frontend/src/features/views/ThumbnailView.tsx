@@ -41,10 +41,9 @@ import {
   NO_ACTIVE_IMAGE_REASON,
 } from "../explorers/MediaExplorerPanel";
 import { useRoute, useSelection, useViewerTarget } from "../grid/adapter";
-import { buildViewerTarget, rowFocusTarget } from "../grid/gridCommands";
+import { buildViewerTarget } from "../grid/gridCommands";
 import { PAGE_SIZE, useCollectionQuery } from "../grid/useCollectionQuery";
 import { MediaBlurToggle, RelatedMediaBadge } from "../review/MediaTools";
-import { registerRowSource } from "../review/rowSource";
 import { THUMB_SIZES, type ThumbSizeName, useViewPrefs } from "../review/viewPrefs";
 import { errorText } from "../viewer/useAsync";
 import { isFolded, mergeImageRows, narrowedActiveIndex, narrowRows, tileIndexForPath } from "./mediaRows";
@@ -52,6 +51,7 @@ import { SelectionBar } from "./SelectionBar";
 import { Tile } from "./ThumbTile";
 import { useThumbsOff } from "./thumbnailBlobs";
 import { gridMove, isTileRow, sortThumbs, THUMB_SORT_LABELS, type ThumbSort } from "./thumbnails";
+import { useThumbRowSource } from "./useThumbRowSource";
 import { useThumbScan } from "./useThumbScan";
 import { useElementWidth, useViewRows } from "./useViewRows";
 import { EmptyState, ErrorState, LoadingCard } from "./ViewState";
@@ -211,16 +211,7 @@ export function ThumbnailView() {
   // Shell review tools (같은 해시 행에 태그 전파, digit tag keys) act on this selection too, and
   // J / K from the viewer walk the gallery: with a picture open big, the next key is the next
   // picture. Without moveFocus those keys were disabled here ("행 목록이 열려 있지 않습니다").
-  const sourceRef = useRef({
-    selectedRows,
-    cq,
-    sorted,
-    activeIndex,
-    canLoadMore: false,
-    select,
-    moveTo: (_: number, __: boolean) => {},
-  });
-  sourceRef.current = {
+  useThumbRowSource({
     selectedRows,
     cq,
     sorted,
@@ -234,30 +225,7 @@ export function ThumbnailView() {
       virtualizer.scrollToIndex(Math.floor(index / columns), { align: "auto" });
       publish(sorted[index]);
     },
-  };
-  useEffect(
-    () =>
-      registerRowSource({
-        getSelectedRows: () => sourceRef.current.selectedRows,
-        getFocusedRow: () => sourceRef.current.sorted[sourceRef.current.activeIndex],
-        patchRows: (keys, patch) => sourceRef.current.cq.patchRows(keys, patch),
-        refetch: () => sourceRef.current.cq.refetch(),
-        moveFocus: (request) => {
-          const { sorted: rows, activeIndex: from, moveTo, canLoadMore } = sourceRef.current;
-          const target = rowFocusTarget(request, from, rows.length, (i) => rows[i]);
-          if (target === "end") return canLoadMore ? "unloaded" : "end";
-          if (target === "unloaded") return target;
-          moveTo(target, request.domFocus);
-          return "moved";
-        },
-        // A judged selection is done: the verdict flow clears (or trims) it before moving on, so
-        // the next R / X acts on the picture on screen, not the batch just judged.
-        clearSelection: () => sourceRef.current.select([]),
-        setSelection: (keys) => sourceRef.current.select(keys),
-        isShown: (key) => sourceRef.current.sorted.some((row) => row.rowKey === key),
-      }),
-    [],
-  );
+  });
   // Examiner protection (AXIOM E3): blurred thumbnails, Shift+B / toolbar toggle, kept across reloads.
   const mediaBlur = useViewPrefs((s) => s.mediaBlur);
   const thumbsOff = useThumbsOff((s) => s.reason);
