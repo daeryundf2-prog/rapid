@@ -1501,7 +1501,7 @@ class AnalysisApiTests(unittest.TestCase):
             return real_write(context, *args, **kwargs)
 
         journal = b"".join(usn_record(f"f{n}.txt", parent=64, entry=65, usn=n) for n in range(8))
-        with patch.object(analyses.AnalysisContext, "write_state", recording), patch.object(analyses, "PROGRESS_WRITE_INTERVAL_SECONDS", 0):
+        with patch.object(analyses.AnalysisContext, "write_state", recording), patch.object(analyses.context, "PROGRESS_WRITE_INTERVAL_SECONDS", 0):
             with patch.object(analysis_kinds.ntfs_parse, "USN_WINDOW_BYTES", 160), patch.object(analysis_kinds.ntfs_parse, "USN_WINDOW_OVERLAP", 160):
                 state = self.run_ntfs(usn=journal)
         self.assertEqual(state["status"], "completed")
@@ -1731,7 +1731,7 @@ class AnalysisApiTests(unittest.TestCase):
 
         with (
             patch.object(analysis_kinds.carve, "_scan_source", slow_scan),
-            patch.object(analyses, "PROGRESS_WRITE_INTERVAL_SECONDS", 3600),
+            patch.object(analyses.context, "PROGRESS_WRITE_INTERVAL_SECONDS", 3600),
             patch.object(analyses.AnalysisContext, "write_state", write_state_except_heartbeat),
         ):
             created = self.submit("carve", {"ext": ".bin"})
@@ -2131,14 +2131,14 @@ class AnalysisApiTests(unittest.TestCase):
                     if operation == "flush":
                         context.write_state()
 
-                with patch.object(analyses, "get_spec", return_value=replace(real_spec, run=produce_rows)):
+                with patch.object(analyses.runner, "get_spec", return_value=replace(real_spec, run=produce_rows)):
                     created = runner.submit(scope, "carve", {"ext": ".bin"})
                 pool = runner._get_pool()
                 drained = threading.Event()
                 pool.submit(drained.set)
                 self.assertTrue(drained.wait(10))
                 analysis_id = str(created["analysis_id"])
-                with patch.object(analyses, "ANALYSIS_RUNNER", runner):
+                with patch.object(analyses.runner, "ANALYSIS_RUNNER", runner):
                     state, rows = analyses.read_analysis_rows(self.run_dir, analysis_id, [0, 1])
                 self.assertEqual(state["status"], "failed", state)
                 self.assertIn(f"synthetic {operation} failure", state["error"])
@@ -2178,9 +2178,9 @@ class AnalysisApiTests(unittest.TestCase):
             context.write_row({"details": {"name": "flushed after the last state checkpoint"}})
 
         with (
-            patch.object(analyses, "get_spec", return_value=replace(spec, run=produce_rows)),
+            patch.object(analyses.runner, "get_spec", return_value=replace(spec, run=produce_rows)),
             patch.object(Path, "write_text", leave_partial_terminal_write),
-            patch.object(analyses, "TERMINAL_HOOKS", [lambda context: completed.append(context.snapshot())]),
+            patch.object(analyses.runner, "TERMINAL_HOOKS", [lambda context: completed.append(context.snapshot())]),
         ):
             created = runner.submit(scope, "carve", {"ext": ".bin"})
             drained = threading.Event()
@@ -2188,7 +2188,7 @@ class AnalysisApiTests(unittest.TestCase):
             self.assertTrue(drained.wait(10))
 
         fresh = analyses.AnalysisRunner()
-        with patch.object(analyses, "ANALYSIS_RUNNER", fresh):
+        with patch.object(analyses.runner, "ANALYSIS_RUNNER", fresh):
             state, rows = analyses.read_analysis_rows(self.run_dir, str(created["analysis_id"]), [0, 1])
         self.assertIsNotNone(state)
         self.assertEqual((state["status"], state["row_count"]), ("failed", 1))
@@ -2218,9 +2218,9 @@ class AnalysisApiTests(unittest.TestCase):
             published.append(runner.load_state(self.run_dir, str(context.state["analysis_id"]))["row_count"])
 
         with (
-            patch.object(analyses, "get_spec", return_value=replace(spec, run=produce_rows)),
+            patch.object(analyses.runner, "get_spec", return_value=replace(spec, run=produce_rows)),
             patch.object(analyses.os, "replace", reject_replacement),
-            patch.object(analyses, "TERMINAL_REPLACE_ATTEMPTS", 1),
+            patch.object(analyses.state, "TERMINAL_REPLACE_ATTEMPTS", 1),
         ):
             created = runner.submit(scope, "carve", {"ext": ".bin"})
             drained = threading.Event()
@@ -2229,7 +2229,7 @@ class AnalysisApiTests(unittest.TestCase):
 
         self.assertEqual(published, [1])
         fresh = analyses.AnalysisRunner()
-        with patch.object(analyses, "ANALYSIS_RUNNER", fresh):
+        with patch.object(analyses.runner, "ANALYSIS_RUNNER", fresh):
             state, rows = analyses.read_analysis_rows(self.run_dir, str(created["analysis_id"]), [0])
         self.assertEqual((state["status"], state["row_count"]), ("completed", 1))
         self.assertEqual(rows, {0: {"details": {"name": "published under sharing lock"}}})
@@ -2394,7 +2394,7 @@ class AnalysisApiTests(unittest.TestCase):
             def fake_target(path, target=target):
                 return target if Path(path).name == "netlink" else None
 
-            with patch.object(analyses, "_link_target", fake_target), patch.object(Path, "resolve", resolve):
+            with patch.object(analyses.path_policy, "_link_target", fake_target), patch.object(Path, "resolve", resolve):
                 response = self.client.post(
                     f"/api/runs/{self.run_id}/analyses",
                     json={"kind": "memory-import", "options": {"volatility_output_dir": str(self.evidence / "netlink" / "sub")}},
