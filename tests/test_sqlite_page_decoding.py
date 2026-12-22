@@ -11,6 +11,7 @@ import unittest
 from pathlib import Path
 from typing import ClassVar
 
+from rapidtriage.api.app.sqlite.database import sqlite_wal_sidecar_info
 from rapidtriage.core.sqlite_wal.btree import (
     read_sqlite_varint,
     sqlite_page_profile,
@@ -56,6 +57,16 @@ def values_of(record: dict) -> list[object]:
 
 def write_wal_header(page_size: int = PAGE, magic: int = 0x377F0682) -> bytes:
     return struct.pack(">IIIIIIII", magic, 3007000, page_size, 7, 0x11111111, 0x22222222, 0, 0)
+
+
+def wal_checksum(data: bytes, order: str, seed: tuple[int, int] = (0, 0)) -> tuple[int, int]:
+    """File format 4.2: the running sums over pairs of 32-bit words."""
+    s0, s1 = seed
+    words = struct.unpack(f"{order}{len(data) // 4}I", data)
+    for first, second in zip(words[::2], words[1::2]):
+        s0 = (s0 + first + s1) & 0xFFFFFFFF
+        s1 = (s1 + second + s0) & 0xFFFFFFFF
+    return s0, s1
 
 
 class DatabaseCase(unittest.TestCase):
@@ -442,6 +453,32 @@ class WalFrameTests(DatabaseCase):
         ]
         self.assertEqual(history, [[], [(5, None, "first")], [(5, None, "second")]])
         self.assertEqual(frames[-1]["commit_db_size_pages"], 2)
+
+    def wal_of_a_database(self) -> bytes:
+        with contextlib.closing(open_database(self.path)) as connection:
+            if connection.execute("PRAGMA journal_mode=WAL").fetchone()[0] != "wal":
+                self.skipTest("no WAL support on this file system")
+            connection.execute("PRAGMA wal_autocheckpoint=0")
+            connection.execute("CREATE TABLE t(id INTEGER PRIMARY KEY, a TEXT)")
+            connection.execute("INSERT INTO t VALUES(5, 'first')")
+            return Path(f"{self.path}-wal").read_bytes()
+
+    def test_magic_names_the_byte_order_of_the_checksums(self) -> None:
+        """4.2: 0x377f0683 means big-endian checksum words, 0x377f0682 little-endian."""
+        data = self.wal_of_a_database()
+        magic, stored = int.from_bytes(data[:4], "big"), struct.unpack(">II", data[24:32])
+        orders = {
+            name for name, code in (("little-endian", "<"), ("big-endian", ">")) if wal_checksum(data[:24], code) == stored
+        }
+        self.assertEqual(len(orders), 1)
+        wal = self.root / "x-wal"
+        wal.write_bytes(data)
+        order = orders.pop()
+        self.assertEqual(parse_sqlite_wal_file(wal, max_frames=1)["header"]["endianness"], order)
+        self.assertEqual(sqlite_wal_sidecar_info(wal)["header"]["endian"], order)
+        wal.write_bytes((magic ^ 1).to_bytes(4, "big") + data[4:])
+        other = {"little-endian": "big-endian", "big-endian": "little-endian"}[order]
+        self.assertEqual(parse_sqlite_wal_file(wal, max_frames=1)["header"]["endianness"], other)
 
     def test_text_uses_the_encoding_of_the_database_header(self) -> None:
         """1.3.13: the header field at offset 56 is 1 for UTF-8, 2 for UTF-16le and 3 for UTF-16be."""
