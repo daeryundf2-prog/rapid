@@ -163,6 +163,9 @@ class EseRecordData:
 
     def _tagged(self, column: EseColumn) -> tuple[EseTagField | None, bytes | None, list[str]]:
         markers: list[str] = []
+        if not self.new_record_format and self.variable_offset_start <= self.tagged_data_start < len(self.data):
+            # WHY: the older tagged column format is not decoded: neither "absent" nor the default is what the record says.
+            return None, None, ["old-record-format-tagged-columns-not-decoded"]
         index = next(
             (i for i, item in enumerate(self.tagged_fields) if item.identifier == column.identifier),
             None,

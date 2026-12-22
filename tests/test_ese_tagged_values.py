@@ -120,6 +120,15 @@ class TaggedColumnTests(unittest.TestCase):
         value, markers, _ = read(bytes(raw), EseColumn(256, "A", LONG_TEXT, codepage=ASCII))
         self.assertEqual((value, markers), (None, ["tagged-bounds-invalid"]))
 
+    def test_older_tagged_format_is_reported_not_replaced_by_the_default(self) -> None:
+        """Without fPageNewRecordFormat (cpage.hxx, 0x800) tagged data is u16 id, u16 size, u8 flags, value (libesedb, revision 2)."""
+        raw = b"\x00\x7f\x04\x00" + struct.pack("<HHB", 256, 7, 0) + b"stored"
+        column = EseColumn(256, "State", LONG_TEXT, codepage=ASCII)
+        column.default = b"default"
+        decoded = EseRecordData(raw, new_record_format=False, is_small_page=True)
+        self.assertEqual(decoded.value(column), (None, ["old-record-format-tagged-columns-not-decoded"]))
+        self.assertEqual(EseRecordData(raw[:4], new_record_format=False, is_small_page=True).value(column), ("default", []))
+
     def test_truncated_multi_value_array_is_a_structure_error(self) -> None:
         """An odd offset array cannot be read as instances; callers contain it per record (RECORD_DECODE_ERRORS)."""
         raw = record([(256, MULTI_VALUES, b"\x05\x00abc")])
