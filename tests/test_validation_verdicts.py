@@ -13,6 +13,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from rapidtriage.validation.evidence_bundle import build_bundle_manifest
+from rapidtriage.validation.known_answer_files import run_file_checks
 from rapidtriage.validation.normalizers import NormalizerResult, normalize_export
 from rapidtriage.validation.observed_results import load_observed_results
 from rapidtriage.validation.trusted_diff import compare
@@ -100,6 +101,28 @@ class TrustedDiffVerdictTests(_TempCase):
         for name, change, category in self.ONE_SIDED:
             with self.subTest(name):
                 self.assert_verdict(self.diff(trusted=change), "FAIL", category)
+
+    def test_hash_case_is_not_a_difference(self) -> None:
+        """The schemas accept ``[A-Fa-f0-9]{64}``: upper and lower case digits are one digest."""
+
+        def upper(item: dict) -> None:
+            item["sha256"] = item["sha256"].upper()
+
+        partial = _set(observed_status="partial")
+
+        def upper_partial(item: dict) -> None:
+            partial(item)
+            upper(item)
+
+        for name, change in (
+            ("trusted", {"trusted": upper}),
+            ("rapid", {"rapid": upper}),
+            ("manifest", {"expected": upper}),
+            ("tools only", {"expected": self.PARTIAL_TRUTH, "rapid": partial, "trusted": upper_partial}),
+        ):
+            with self.subTest(name):
+                result = self.diff(**change)
+                self.assertEqual((result.status, result.document["counts"]["match"]), ("PASS", ITEM_COUNT))
 
     def test_a_path_only_one_tool_lists_fails_and_names_the_tool(self) -> None:
         """RAPID_ONLY is a possible false positive, TRUSTED_ONLY a possible false negative; both block."""
@@ -222,6 +245,17 @@ class TruthDocumentTests(_TempCase):
         self.assertEqual(self.manifest_errors(no_path), ["expected item has no comparable path"])
         (message,) = self.manifest_errors(same_path)
         self.assertIn("duplicate expected path", message)
+
+    def test_fixture_file_check_reads_the_hash_in_either_case(self) -> None:
+        (self.dir / "abc.txt").write_bytes(b"abc")
+        item = {
+            "item_id": "abc", "normalized_path": "abc.txt", "expected_status": "allocated",
+            "expected_recovery": "must_recover_byte_exact", "expected_recovery_mode": "filesystem",
+        }
+        for digest, status in ((ABC_SHA256, "PASS"), (ABC_SHA256.upper(), "PASS"), ("f" * 64, "FAIL")):
+            with self.subTest(digest[:4]):
+                manifest = {"expected_items": [{**item, "size_bytes": 3, "sha256": digest}]}
+                self.assertEqual([check.status for check in run_file_checks(manifest, self.dir).checks], [status])
 
     def test_byte_exact_item_without_a_hash_is_refused(self) -> None:
         """Verification Rules: every complete recoverable file must include SHA256."""
