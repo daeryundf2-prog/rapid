@@ -26,28 +26,31 @@ RECALL_PATH_MARKERS = ("coreaiplatform.00/ukp", "windows/recall", "microsoft/win
 def collect_windows_recall_artifacts(root: Path) -> Iterable[ArtifactRecord]:
     attributions = ProfileAttributions(root)
     for path in sorted_evidence_files(root):
-        role = windows_recall_path_role(path)
+        role = windows_recall_path_role(path, root)
         if role == "database":
             yield build_windows_recall_database_record(path, attributions.of(path))
         elif role:
             yield build_windows_recall_snapshot_record(path, attributions.of(path))
 
 
-def windows_recall_path_role(path: Path) -> str:
-    normalized = str(path).lower().replace("\\", "/")
+def windows_recall_path_role(path: Path, root: Path) -> str:
+    normalized = "/" + str(path.relative_to(root)).lower().replace("\\", "/")
     name = path.name.lower()
     suffix = path.suffix.lower()
     has_known_marker = any(marker in normalized for marker in RECALL_PATH_MARKERS)
     has_coreai_store = "coreaiplatform.00" in normalized and (
         "/ukp/" in normalized or "/imagestore/" in normalized or "/images/" in normalized
     )
-    has_recall_label = "recall" in normalized or "screenray" in normalized
+    has_recall_label = "/recall/" in normalized or "screenray" in normalized
 
     if name in RECALL_DB_NAMES or (
         suffix in RECALL_DB_SUFFIXES and (has_known_marker or has_coreai_store or has_recall_label)
     ):
         return "database"
-    if suffix in RECALL_SNAPSHOT_SUFFIXES and (has_coreai_store or has_known_marker or has_recall_label):
+    # WHY: format of the store: Recall writes the JPEG files of ImageStore without a file name extension.
+    if (suffix in RECALL_SNAPSHOT_SUFFIXES and (has_coreai_store or has_known_marker or has_recall_label)) or (
+        not suffix and has_coreai_store and "/imagestore/" in normalized
+    ):
         return "snapshot"
     return ""
 

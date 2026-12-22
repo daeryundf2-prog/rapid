@@ -934,6 +934,18 @@ class CollectorLimitTests(CollectorTestCase):
         rows = list(collect_windows_recall_artifacts(self.root))
         self.assertEqual((len(rows), rows[-1].artifact_type), (2_002, "windows-recall-database"))
 
+    def test_recall_snapshots_have_no_extension_and_other_pictures_are_not_recall(self) -> None:
+        """TotalRecall (totalrecall_original_2024/totalrecall.py) renames each file of ImageStore to add ``.jpg``."""
+        from rapidtriage.artifacts.windows.system.recall import windows_recall_path_role
+
+        root = Path("cases/recall")
+        expected = {
+            "Users/kim/AppData/Local/CoreAIPlatform.00/UKP/{1}/ImageStore/1b2c": "snapshot",
+            "Users/kim/Pictures/product-recall.png": "",
+            "Users/kim/Pictures/a.png": "",
+        }
+        self.assertEqual({name: windows_recall_path_role(root / name, root) for name in expected}, expected)
+
 
 if __name__ == "__main__":
     unittest.main()
