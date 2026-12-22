@@ -241,6 +241,45 @@ class RowReadingTests(DatasetCase):
                         dataset = self.load(name, text)
                         self.assertEqual((dataset["row_count"], dataset["truncated"]), (5, truncated))
 
+    def test_blank_lines_do_not_count_as_rows(self) -> None:
+        # WHY: the JSON Lines format has one value per line, and a blank line has none; counted as evidence rows they hid the cap.
+        rows = [{"path": f"/f{n}"} for n in range(6)]
+        with mock.patch.object(datasets, "MAX_ROWS_PER_TOOL", 4):
+            dataset = self.load("a.jsonl", "".join(json.dumps(row) + "\n\n" for row in rows))
+        self.assertEqual((dataset["row_count"], dataset["truncated"]), (4, True))
+
+    def test_json_lines_give_the_nested_rows_that_json_gives(self) -> None:
+        item = {"details": {"browser": "E", "profile": "P", "unified_timeline": [{"timeline_type": "visit", "url": "u", "timestamp": t} for t in ("1", "2")]}}
+        whole = self.load("a.json", json.dumps([item, item]))
+        self.assertEqual(whole["row_count"], 6)
+        for cap, truncated in ((6, False), (5, True)):
+            with self.subTest(cap=cap), mock.patch.object(datasets, "MAX_ROWS_PER_TOOL", cap):
+                lines = self.load("b.jsonl", json.dumps(item) + "\n" + json.dumps(item) + "\n")
+                self.assertEqual((lines["row_count"], lines["truncated"]), (cap, truncated))
+                self.assertEqual(lines["browser_timeline_field_index"], whole["browser_timeline_field_index"])
+
+    def test_an_empty_list_does_not_hide_the_filled_one(self) -> None:
+        rows = [{"path": "/a"}, {"path": "/b"}]
+        self.assertEqual(list(datasets.rows_from_json({"artifacts": [], "events": rows}, max_rows=9)), rows)
+        self.assertEqual(list(datasets.rows_from_json({"artifacts": rows[:1], "events": rows}, max_rows=9)), rows[:1])
+        self.assertEqual(list(datasets.rows_from_json({"path": "/one"}, max_rows=9)), [{"path": "/one"}])
+        self.assertEqual(list(datasets.rows_from_json({"command": "x", "artifacts": [], "events": []}, max_rows=9)), [])
+
+    def test_nothing_to_compare_with_is_not_a_pass(self) -> None:
+        full = '[{"path": "/a"}]'
+        for name, rapid, reference, blockers in (
+            ("reference empty", full, "[]", ["reference-output-no-rows"]),
+            ("reference without a row in its list", full, '{"artifacts": []}', ["reference-output-no-rows"]),
+            ("rapid empty", "[]", full, ["rapid-output-no-rows"]),
+            ("both empty", '{"artifacts": []}', '{"artifacts": []}', ["rapid-output-no-rows", "reference-output-no-rows"]),
+            ("nothing in common", full, '[{"path": "/b"}]', []),
+        ):
+            with self.subTest(name=name):
+                result = compare_datasets(self.load("rapid.json", rapid), self.load("reference.json", reference), min_overlap=0.0)
+                self.assertEqual((result["status"], result["input_quality"]["blockers"]), ("failed", blockers))
+        header_only = compare_datasets(self.load("rapid.json", full), self.load("reference.csv", "path\n"), min_overlap=0.8)
+        self.assertEqual(header_only["status"], "failed")
+
     def test_cut_or_unknown_exports_are_errors(self) -> None:
         # WHY: read as "no rows", a cut artifact export would leave nothing to disagree with.
         for name, text in (("cut.json", '[{"path": "/a"}, {"pa'), ("cut.jsonl", '{"path": "/a"}\n{"pa'), ("report.xlsx", "x")):
