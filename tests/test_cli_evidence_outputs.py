@@ -22,7 +22,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from unittest import mock
 
-from rapidtriage.cli import main
+from rapidtriage.cli import build_parser, main
 from rapidtriage.core import telemetry
 from rapidtriage.core.ntfs_metadata import extract_ntfs_metadata
 from rapidtriage.core.recovery import (
@@ -46,6 +46,10 @@ Units are in 512-byte sectors
 """
 
 
+# One parser serves every call of the module: building it takes most of a command's time.
+_PARSER = functools.cache(build_parser)
+
+
 def _sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
@@ -55,6 +59,9 @@ class _CliCase(unittest.TestCase):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.dir = Path(temp.name).resolve()
+        parser = mock.patch("rapidtriage.cli.build_parser", _PARSER)
+        parser.start()
+        self.addCleanup(parser.stop)
 
     def run_cli(self, *args: object) -> tuple[int, str, str]:
         """``(exit code, stdout, stderr)``."""

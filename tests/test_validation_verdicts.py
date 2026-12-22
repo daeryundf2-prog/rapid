@@ -83,17 +83,22 @@ class TrustedDiffVerdictTests(_TempCase):
             with self.subTest(name):
                 self.assert_verdict(self.diff(rapid=change, trusted=change), "FAIL", category)
 
-    def test_one_wrong_side_is_a_failure_whichever_side_it_is(self) -> None:
-        for name, change, category in (
-            ("sha256", _set(sha256="f" * 64), "HASH_MISMATCH"),
-            ("size", _set(size_bytes=1), "METADATA_MISMATCH"),
-            ("mode", _set(recovery_mode="carve"), "METADATA_MISMATCH"),
-            ("status", _set(observed_status="error"), "METADATA_MISMATCH"),
-            ("item", _set(item_id="other"), "METADATA_MISMATCH"),
-        ):
-            with self.subTest(name, side="rapid"):
+    ONE_SIDED = (
+        ("sha256", _set(sha256="f" * 64), "HASH_MISMATCH"),
+        ("size", _set(size_bytes=1), "METADATA_MISMATCH"),
+        ("mode", _set(recovery_mode="carve"), "METADATA_MISMATCH"),
+        ("status", _set(observed_status="error"), "METADATA_MISMATCH"),
+        ("item", _set(item_id="other"), "METADATA_MISMATCH"),
+    )
+
+    def test_a_wrong_rapid_value_is_a_failure(self) -> None:
+        for name, change, category in self.ONE_SIDED:
+            with self.subTest(name):
                 self.assert_verdict(self.diff(rapid=change), "FAIL", category)
-            with self.subTest(name, side="trusted"):
+
+    def test_a_reference_that_misses_the_truth_is_a_failure(self) -> None:
+        for name, change, category in self.ONE_SIDED:
+            with self.subTest(name):
                 self.assert_verdict(self.diff(trusted=change), "FAIL", category)
 
     def test_a_path_only_one_tool_lists_fails_and_names_the_tool(self) -> None:
@@ -133,19 +138,25 @@ class TrustedDiffVerdictTests(_TempCase):
             with self.subTest(recovery, case="reference recovered it"):
                 self.assertEqual(self.diff(expected=truth, rapid=honest).status, "FAIL")
 
-    def test_items_without_byte_exact_truth_still_compare_the_two_tools(self) -> None:
-        truth = _set(expected_recovery="may_recover_partial", expected_status="partially_overwritten", expected_failure_reason="r")
-        partial = _set(observed_status="partial")
-        for name, change, category in (
-            ("sha256", _set(observed_status="partial", sha256="f" * 64), "HASH_MISMATCH"),
-            ("missing sha256", _set(observed_status="partial", sha256=None), "HASH_MISMATCH"),
-            ("size", _set(observed_status="partial", size_bytes=1), "METADATA_MISMATCH"),
-            ("status", _set(observed_status="recovered"), "METADATA_MISMATCH"),
-            ("inconclusive", _set(observed_status="inconclusive"), "INCONCLUSIVE"),
-        ):
+    PARTIAL_TRUTH = staticmethod(_set(expected_recovery="may_recover_partial", expected_status="partially_overwritten", expected_failure_reason="r"))
+    PARTIAL = staticmethod(_set(observed_status="partial"))
+    PARTIAL_CHANGES = (
+        ("sha256", _set(observed_status="partial", sha256="f" * 64), "HASH_MISMATCH"),
+        ("missing sha256", _set(observed_status="partial", sha256=None), "HASH_MISMATCH"),
+        ("size", _set(observed_status="partial", size_bytes=1), "METADATA_MISMATCH"),
+        ("status", _set(observed_status="recovered"), "METADATA_MISMATCH"),
+        ("inconclusive", _set(observed_status="inconclusive"), "INCONCLUSIVE"),
+    )
+
+    def test_a_partial_item_still_compares_rapid_with_the_reference(self) -> None:
+        for name, change, category in self.PARTIAL_CHANGES:
             with self.subTest(name):
-                self.assert_verdict(self.diff(expected=truth, rapid=change, trusted=partial), "FAIL", category)
-                self.assert_verdict(self.diff(expected=truth, rapid=partial, trusted=change), "FAIL", category)
+                self.assert_verdict(self.diff(expected=self.PARTIAL_TRUTH, rapid=change, trusted=self.PARTIAL), "FAIL", category)
+
+    def test_a_partial_item_still_compares_the_reference_with_rapid(self) -> None:
+        for name, change, category in self.PARTIAL_CHANGES:
+            with self.subTest(name):
+                self.assert_verdict(self.diff(expected=self.PARTIAL_TRUTH, rapid=self.PARTIAL, trusted=change), "FAIL", category)
 
     def test_missing_or_damaged_input_is_an_error_never_a_pass(self) -> None:
         """Pass/Fail Rule: any missing required output is blocked, not pass."""

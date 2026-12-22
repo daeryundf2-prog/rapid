@@ -89,7 +89,6 @@ class ReportDownloadTests(unittest.TestCase):
             ("no size", {"sha256": good["sha256"]}),
             ("wrong size", {**good, "size": len(HTML) + 1}),
             ("text size", {**good, "size": str(len(HTML))}),
-            ("boolean size", {**good, "size": True}),
             ("no digest", {"size": good["size"]}),
             ("other digest", {**good, "sha256": "0" * 64}),
         ):
@@ -97,6 +96,13 @@ class ReportDownloadTests(unittest.TestCase):
                 self.files["html"] = record
                 self.write_manifest()
                 self.assert_conflict()
+
+    def test_true_is_not_the_size_of_a_one_byte_report(self) -> None:
+        """JSON ``true`` is no number (RFC 8259 section 3), though Python's ``True == 1``."""
+        self.paths["html"].write_bytes(b"x")
+        self.files["html"] = {**_record(b"x"), "size": True}
+        self.write_manifest()
+        self.assert_conflict()
 
     def test_damaged_missing_or_foreign_manifest_blesses_nothing(self) -> None:
         raw = self.paths["manifest"].read_bytes()
@@ -126,6 +132,13 @@ class ReportDownloadTests(unittest.TestCase):
         self.assertEqual(self.paths["html"].read_bytes(), rendered)
 
         self.paths["html"].unlink()
+        self.files["html"] = _record(rendered + b" ")
+        self.write_manifest()
+        self.assert_conflict()
+        self.assertFalse(self.paths["html"].exists())
+
+        self.files["html"] = _record(rendered)
+        self.write_manifest()
         self.paths["md"].write_bytes(MARKDOWN.replace(b"3", b"4"))
         self.assert_conflict()
         self.assertFalse(self.paths["html"].exists())

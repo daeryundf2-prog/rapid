@@ -20,6 +20,7 @@ try:
         filter_across_kinds,
         filter_artifact_page,
         filter_files_by_category,
+        kind_matches,
         parse_field_filters,
     )
     from rapidtriage.api.app.artifact_sort import (
@@ -160,6 +161,16 @@ class FilterPageTests(_RecordsCase):
         self.assertEqual(len(filter_artifact_page(payload, **request)["artifacts"]), 4)
         self.records("kind", [{"path": "new.exe"}, *ROWS[1:3]])
         self.assertEqual([row["path"] for row in filter_artifact_page(payload, **request)["artifacts"]], ["new.exe"])
+
+    def test_offsets_of_the_old_file_are_never_read_from_the_new_one(self) -> None:
+        """The kind can be replaced between its scan and the page read."""
+        payload, _ = self.records("kind", ROWS)
+        path = Path(str(payload["records_path"]))
+        found = kind_matches(("k",), path, None, lambda row: str(row["path"]).endswith("exe"), 100)
+        self.assertEqual([row["details"]["event_id"] for row in found.read(path, range(1, 3))], [3, 6])
+        # Same line lengths: every old offset still starts a readable, but different, record.
+        self.records("kind", [{**row, "path": str(row["path"]).replace("증거", "다른")} for row in ROWS] + ROWS)
+        self.assertIsNone(found.read(path, range(1, 3)))
 
     def test_all_kinds_pager_returns_every_match_once_within_its_scan_budget(self) -> None:
         kinds = {"a": ROWS[:5], "b": [{"path": "none", "details": {}}], "c": ROWS[5:]}

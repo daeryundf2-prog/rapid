@@ -196,7 +196,7 @@ class WalSidecarTests(_DatabaseCase):
                     connection.execute(f"PRAGMA page_size = {page_size}")
                     connection.execute("PRAGMA journal_mode = WAL")
                     connection.execute("CREATE TABLE t (v)")
-                    connection.execute("INSERT INTO t VALUES (1)")
+                    connection.execute(f"INSERT INTO t VALUES (zeroblob({min(page_size, 4096) * 200}))")
                     connection.commit()
                     frames = connection.execute("PRAGMA wal_checkpoint(PASSIVE)").fetchone()[1]
                     wal = Path(f"{database}-wal")
