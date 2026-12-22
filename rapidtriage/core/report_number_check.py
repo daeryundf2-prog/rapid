@@ -20,7 +20,7 @@ Two kinds of numbers:
 
 Skipped as record identifiers rather than claims: code spans (paths, hashes,
 times, IDs are written there verbatim from the records), dates and clock
-times, long hex runs, names with a number (``SHA-256``, ``CVE-2024-1``),
+times, long hex runs, names with a number (``SHA-256``, ``CVE-2024-1``, ``ISO 8601``),
 section references (``제5장``, ``제2조``), heading and list numbering, bare
 years, and bare single digits without a unit (``3건`` and ``7%`` are checked;
 ``3`` alone is not).
@@ -54,6 +54,7 @@ _SKIPS = (
     re.compile(r"\b\d{1,2}:\d{2}(?::\d{2})?\b"),
     re.compile(r"\b[0-9a-fA-F]{16,}\b"),
     re.compile(r"[A-Za-z]+-\d+(?:[.-]\d+)*"),
+    re.compile(r"\bISO \d+"),
     re.compile(r"제\s*\d+(?:\.\d+)*\s*(?:장|절|조|항|호|부)"),
 )
 _LINE_PREFIX = re.compile(r"^\s*(?:#{1,6}\s+(?:\d+\.)*\d*\.?\s*|\d+\.\s+|[-*+]\s+|>\s*)")

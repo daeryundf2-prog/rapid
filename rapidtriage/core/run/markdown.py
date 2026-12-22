@@ -6,6 +6,7 @@ import json
 import re
 from collections.abc import Mapping
 
+from ..report_markdown import table_cell
 from ..reporting import (
     build_run_report_context,
     render_run_markdown_report,
@@ -145,7 +146,7 @@ def build_plan_section(plan: object) -> str:
             rows_text = f"{int(task.get('artifact_count') or 0):,}" if status == "partial" else "-"
             rows.append(
                 f"| {group.get('label')} | {task.get('label')} | {PLAN_STATUS_TEXT[status]} | {rows_text} |"
-                f" {task.get('reason') or ''} | {who} |"
+                f" {table_cell(str(task.get('reason') or ''))} | {table_cell(who)} |"
             )
     counts = plan.get("counts") if isinstance(plan.get("counts"), Mapping) else {}
     tasks = counts.get("tasks") if isinstance(counts.get("tasks"), Mapping) else {}
@@ -203,15 +204,21 @@ def build_disclosure_section(disclosures: Mapping[str, object]) -> str:
             lines.append(f"- {label}: `{registry.get(key)}`")
     tools = disclosures.get("missing_tools") if isinstance(disclosures.get("missing_tools"), Mapping) else {}
     missing = [f"{name} — {info.get('note')}" for name, info in tools.items() if isinstance(info, Mapping) and not info.get("available")]
-    lines.append("- 누락 도구: " + ("; ".join(missing) if missing else "없음"))
+    if "missing_tools" in disclosures:
+        lines.append("- 누락 도구: " + ("; ".join(missing) if missing else "없음"))
+    else:
+        lines.append("- 누락 도구: 알 수 없음(기록 없음)")
     caps = disclosures.get("caps") if isinstance(disclosures.get("caps"), Mapping) else {}
     if caps:
         lines.append("- 상한/절단 적용 단계 (결과가 전수가 아님):")
         for step, flags in caps.items():
             shown = ", ".join(str(item) for item in list(flags)[:8])
-            lines.append(f"  - `{step}`: {shown}")
-    else:
+            more = f" 외 {len(flags) - 8}개" if len(flags) > 8 else ""
+            lines.append(f"  - `{step}`: {shown}{more}")
+    elif "caps" in disclosures:
         lines.append("- 상한/절단 적용 단계: 없음")
+    else:
+        lines.append("- 상한/절단 적용 단계: 알 수 없음(기록 없음)")
     excluded = disclosures.get("timeline_excluded") if isinstance(disclosures.get("timeline_excluded"), Mapping) else {}
     if excluded:
         lines.append(

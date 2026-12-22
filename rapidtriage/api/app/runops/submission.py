@@ -15,6 +15,7 @@ from ....core.case_db.case_memory import case_memory_markdown, case_memory_repor
 from ....core.case_db.run_locator import canonical_run_case
 from ....core.case_report import build_case_report_markdown, case_report_export_paths
 from ....core.jobs import RunJobStore
+from ....core.report_run_record import load_run_audit
 from ....core.review_submission import review_mark_bookmarks, with_review_marks
 from ....core.submission import build_submission_manifest, missing_submission_message
 from ..dashboard import apply_case_notes_to_report_metadata
@@ -128,6 +129,7 @@ def build_run_case_report(
         case_payload=case_payload,
         submission_manifest=manifest,
         metadata=metadata,
+        run_audit=load_run_audit(served_run_output_dir(job)),
     )
     if request.include_case_memory:
         markdown = markdown.rstrip("\n") + "\n\n" + run_case_memory_appendix(store, run_id, job.summary) + "\n"
