@@ -69,6 +69,31 @@ class UnifiedSearchReferenceTests(unittest.TestCase):
             with self.subTest(keyword=keyword):
                 self.assertEqual(self.found(summary, keyword), expected)
 
+    def test_a_character_with_a_longer_caseless_form_is_found(self) -> None:
+        texts = ["Hauptstraße 7", "HAUPTSTRASSE 7", "secret ﬁle.txt", "무관"]
+        summary = self.indexed_run(texts)
+        for keyword, expected in (("straße", {0, 1}), ("strasse", {0, 1}), ("straße 7", {0, 1}), ("secret file", {2}), ("file", {2})):
+            with self.subTest(keyword=keyword):
+                self.assertEqual(self.found(summary, keyword), expected)
+
+    def test_text_past_the_fts5_token_size_is_found(self) -> None:
+        texts = ["가" * 11000 + "끝단어", "ab" * 17000 + "zq77", "무관"]
+        summary = self.indexed_run(texts)
+        self.assertEqual(self.found(summary, "끝단어"), {0})
+        self.assertEqual(self.found(summary, "zq77"), {1})
+
+    def test_the_index_finds_every_row_the_reference_finds(self) -> None:
+        source = random.Random(20261223)
+        texts = [generated_text(source) for _ in range(60)]
+        summary = self.indexed_run(texts)
+        for _ in range(120):
+            keyword = generated_keyword(source, texts)
+            if not keyword:
+                continue
+            expected = {index for index, text in enumerate(texts) if reference(keyword) in reference(text)}
+            with self.subTest(keyword=keyword):
+                self.assertEqual(expected - self.found(summary, keyword), set())
+
 
 if __name__ == "__main__":
     unittest.main()

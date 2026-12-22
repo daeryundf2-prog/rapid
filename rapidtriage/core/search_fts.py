@@ -29,6 +29,7 @@ import json
 import re
 import sqlite3
 import threading
+import unicodedata
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from pathlib import Path
 
@@ -57,7 +58,9 @@ _REGEX_QUANTIFIER_CHARS = "?*{"
 # WHY: an FTS5 query ORing more vocabulary terms than this costs more than walking the SQLite rows in order.
 MAX_EXPANDED_TERMS = 1024
 MAX_CACHED_VOCABULARY_CHARS = 32 * 1024 * 1024
-_VOCABULARY_CACHE: dict[tuple[str, str], tuple[tuple[object, ...], str | None]] = {}
+# WHY: FTS5_MAX_TOKEN_SIZE: FTS5 indexes only the first 32768 UTF-8 bytes of a token.
+FTS5_MAX_TOKEN_BYTES = 32768
+_VOCABULARY_CACHE: dict[tuple[str, str], tuple[tuple[object, ...], str | None, dict[str, str | None]]] = {}
 _VOCABULARY_LOCK = threading.Lock()
 
 
@@ -212,8 +215,33 @@ def _edge_probe(needle: str) -> str:
     return f"q{needle[:1]}q"
 
 
+def _caseless_key(text: str) -> str:
+    """``text`` caseless and without combining marks: equal for a word and its unicode61 token."""
+    return "".join(
+        char for char in unicodedata.normalize("NFD", normalize_search_text(text)) if not unicodedata.combining(char)
+    )
+
+
+def _irregular_term(term: str) -> dict[str, str | None]:
+    """``{term: caseless key}`` of a term the scan reads differently than unicode61 stored it, else ``{}``.
+
+    unicode61 keeps ``ß`` and ``ﬁ`` (the scan folds them to ``ss`` / ``fi``) and has no case
+    pairs newer than Unicode 6.1. ``None``: the term was cut at ``FTS5_MAX_TOKEN_BYTES``.
+    """
+    if len(term.encode("utf-8")) > FTS5_MAX_TOKEN_BYTES - 4:
+        return {term: None}
+    return {} if term.casefold() == term else {term: _caseless_key(term)}
+
+
 def table_vocabulary(connection: sqlite3.Connection, db_path: Path, fts_table: str) -> str | None:
-    """Every index term of ``fts_table``, ``\\n``-delimited (``\\n`` first and last).
+    """The terms of :func:`_read_vocabulary`."""
+    return _read_vocabulary(connection, db_path, fts_table)[0]
+
+
+def _read_vocabulary(
+    connection: sqlite3.Connection, db_path: Path, fts_table: str
+) -> tuple[str | None, dict[str, str | None]]:
+    """Every index term of ``fts_table``, ``\\n``-delimited (``\\n`` first and last), and its irregular terms.
 
     Reading ``fts5vocab`` decodes the whole index, so the result is cached
     (one DB at a time) per DB file identity and FTS5 structure record, which
@@ -233,18 +261,22 @@ def table_vocabulary(connection: sqlite3.Connection, db_path: Path, fts_table: s
     with _VOCABULARY_LOCK:
         cached = _VOCABULARY_CACHE.get(key) if key else None
     if cached is not None and cached[0] == identity:
-        return cached[1]
+        return cached[1], cached[2]
     vocab = f"rt_vocab_{fts_table}"
     connection.execute(f"CREATE VIRTUAL TABLE IF NOT EXISTS temp.{vocab} USING fts5vocab(main, {fts_table}, row)")
     parts = [""]
     size = 0
     terms: str | None = None
-    for (term,) in connection.execute(f"SELECT term FROM temp.{vocab}"):
-        text = str(term)
+    irregular: dict[str, str | None] = {}
+    # WHY: FTS5 cuts a long token at a byte count, which can split a UTF-8 character of the evidence text.
+    for (term,) in connection.execute(f"SELECT CAST(term AS BLOB) FROM temp.{vocab}"):
+        text = term.decode("utf-8", "ignore")
         size += len(text) + 1
         if size > MAX_CACHED_VOCABULARY_CHARS:
             break
         parts.append(text)
+        if len(text) * 4 >= FTS5_MAX_TOKEN_BYTES or not text.isascii():
+            irregular.update(_irregular_term(text))
     else:
         parts.append("")
         terms = "\n".join(parts)
@@ -252,8 +284,8 @@ def table_vocabulary(connection: sqlite3.Connection, db_path: Path, fts_table: s
         with _VOCABULARY_LOCK:
             for stale in [cached_key for cached_key in _VOCABULARY_CACHE if cached_key[0] != key[0]]:
                 _VOCABULARY_CACHE.pop(stale, None)
-            _VOCABULARY_CACHE[key] = (identity, terms)
-    return terms
+            _VOCABULARY_CACHE[key] = (identity, terms, irregular)
+    return terms, irregular
 
 
 def _terms_containing(vocabulary: str, token: str) -> list[str] | None:
@@ -282,7 +314,8 @@ def build_candidate_query(
     Within a needle, every token after a separator starts an index token, so
     those tokens form a phrase whose last token is a prefix. A needle that is
     one token opening inside a word expands to the vocabulary terms that
-    contain it. ``""`` means no row can match; ``None`` means the table must
+    contain it. An irregular term that may hold part of a needle is added as it
+    is. ``""`` means no row can match; ``None`` means the table must
     be walked (custom tokenizer, untokenizable needle, control character, or more than
     ``MAX_EXPANDED_TERMS`` terms).
     """
@@ -291,7 +324,7 @@ def build_candidate_query(
     ).fetchone()
     if table_sql is None or "tokenize" in str(table_sql[0] or "").lower():
         return None
-    vocabulary: str | None = None
+    vocabulary, irregular = _read_vocabulary(connection, db_path, fts_table)
     expressions = []
     total = 0
     for needle in (needle for keyword in needles for needle in keyword):
@@ -299,14 +332,19 @@ def build_candidate_query(
         # WHY: artifact_fts indexes JSON text, where a tab before "kim" is the two characters \\t and the token is "tkim".
         if not tokens or any(char < " " for char in needle):
             return None
+        keys = [_caseless_key(token) for token in tokens]
+        for term, term_key in irregular.items():
+            if term_key is None or any(key in term_key for key in keys):
+                expressions.append(_fts_string(term) + "*")
+                total += 1
+        if total > MAX_EXPANDED_TERMS:
+            return None
         anchored = tokens[1:] if len(needle_tokens.get(_edge_probe(needle)) or []) == 1 else tokens
         if anchored:
             expressions.append('"' + " ".join(token.replace('"', '""') for token in anchored) + '"*')
             continue
         if vocabulary is None:
-            vocabulary = table_vocabulary(connection, db_path, fts_table)
-            if vocabulary is None:
-                return None
+            return None
         terms = _terms_containing(vocabulary, tokens[0])
         total += len(terms) if terms is not None else MAX_EXPANDED_TERMS + 1
         if total > MAX_EXPANDED_TERMS:
