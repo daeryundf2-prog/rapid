@@ -646,24 +646,18 @@ def hour_of(moment: dt.datetime, offset_hours: float = 0.0) -> int:
 def window_groups(
     items: list[tuple[dt.datetime, RowRef]], window: dt.timedelta, minimum: int
 ) -> list[list[tuple[dt.datetime, RowRef]]]:
-    """Maximal runs where at least ``minimum`` items fall within ``window`` (items sorted in place)."""
+    """Runs where at least ``minimum`` items fall within ``window``, windows sharing an item joined
+    (items sorted in place)."""
     items.sort(key=lambda item: item[0])
-    flagged: set[int] = set()
+    runs: list[list[int]] = []
     start = 0
     for end in range(len(items)):
         while items[end][0] - items[start][0] > window:
             start += 1
-        if end - start + 1 >= minimum:
-            flagged.update(range(start, end + 1))
-    groups: list[list[tuple[dt.datetime, RowRef]]] = []
-    current: list[tuple[dt.datetime, RowRef]] = []
-    last = -2
-    for position in sorted(flagged):
-        if position != last + 1 and current:
-            groups.append(current)
-            current = []
-        current.append(items[position])
-        last = position
-    if current:
-        groups.append(current)
-    return groups
+        if end - start + 1 < minimum:
+            continue
+        if runs and start <= runs[-1][1]:
+            runs[-1][1] = end
+        else:
+            runs.append([start, end])
+    return [items[first : last + 1] for first, last in runs]

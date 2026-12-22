@@ -72,6 +72,11 @@ def failed_logon(record_id: int, seconds: float, *, ip: str = "203.0.113.9", use
     return event_xml(4625, record_id, seconds, data, computer=computer)
 
 
+def logon(record_id: int, seconds: float, *, ip: str = "203.0.113.9", user: str = "kim", logon_type: str = "10", computer: str = "WS01") -> str:
+    data = [("SubjectUserName", "-"), ("TargetUserName", user), ("LogonType", logon_type), ("IpAddress", ip)]
+    return event_xml(4624, record_id, seconds, data, computer=computer)
+
+
 class LogonBurstTests(unittest.TestCase):
     def test_built_in_detection_row_is_not_a_second_failed_logon(self) -> None:
         """MS event 4625: one record per failed attempt; RT-EVTX-FAILED-LOGON adds a row, not an attempt."""
@@ -79,6 +84,19 @@ class LogonBurstTests(unittest.TestCase):
         self.assertNotIn("eventlog.failed_logon_burst", flags)
         flags, _ = run_rows({"eventlog": collect_events([failed_logon(100 + i, i) for i in range(10)])})
         self.assertEqual({flag["evidence"]["burst_count"] for flag in flags["eventlog.failed_logon_burst"]}, {10})
+
+    def test_two_bursts_without_an_event_between_them_stay_two(self) -> None:
+        """Catalogue eventlog.failed_logon_burst: >= 10 failures within 5 minutes; 23 hours apart is not one burst."""
+        day = 23 * 3600
+        times = [*range(10), *(day + i for i in range(10))]
+        rows = collect_events([*(failed_logon(100 + n, s) for n, s in enumerate(times)), logon(200, 12 * 3600)])
+        flags, _ = run_rows({"eventlog": rows})
+        bursts = {
+            (flag["evidence"]["burst_count"], flag["evidence"]["burst_start"][11:19], flag["evidence"]["burst_end"][11:19])
+            for flag in flags["eventlog.failed_logon_burst"]
+        }
+        self.assertEqual(bursts, {(10, "10:00:00", "10:00:09"), (10, "09:00:00", "09:00:09")})
+        self.assertNotIn("eventlog.burst_then_success", flags)
 
     def test_policy_source_count_is_the_number_of_records(self) -> None:
         """MS event 4688: the audit policy count names records, so a detection row beside one must not add to it."""
