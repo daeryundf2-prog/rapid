@@ -25,17 +25,25 @@ def build_ioc_router(store: RunJobStore) -> APIRouter:
             if requested and job.run_id not in requested:
                 continue
             label = getattr(job.request, "root", "") or job.run_id
+            indicators: object = None
+            # WHY: a cut, non-UTF-8 or misplaced evidence output is "unreadable"; the other runs are still compared.
+            status = "unreadable"
             try:
                 payload = store.read_output(job.run_id, "indicators")
-            except (KeyError, RuntimeError, PermissionError, FileNotFoundError):
-                payload = {}
-            indicators = payload.get("indicators") if isinstance(payload, dict) else []
+                indicators = payload.get("indicators") if isinstance(payload, dict) else None
+            except (KeyError, RuntimeError, FileNotFoundError):
+                status = "missing"
+            except (OSError, ValueError):
+                pass
+            if isinstance(indicators, list):
+                status = "read"
             entries.append(
                 {
                     "run_id": job.run_id,
                     "label": str(label),
                     "root": str(label),
-                    "indicators": indicators or [],
+                    "indicators": indicators if status == "read" else [],
+                    "indicators_status": status,
                 }
             )
         return build_cross_device_ioc_package(

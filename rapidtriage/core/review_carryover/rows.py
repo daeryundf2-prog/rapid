@@ -113,7 +113,7 @@ class _Rows:
         payload = self.payload(path)
         if payload.get("command") == "artifacts" and payload.get("records_path"):
             records = resolve_records_path(payload)
-            # WHY: iteration skips JSONL records that are not rows, but the resolver counts them.
+            # WHY: a JSONL file with records that are not rows is damaged; its rows are compared one by one instead.
             if records is None or rows != sum(1 for _, line in iter_jsonl_lines(records) if line.strip()):
                 return None
         return index

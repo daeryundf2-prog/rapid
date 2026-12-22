@@ -8,7 +8,8 @@ SQLITE_WAL_PREVIEW_VERSION = "sqlite-wal-recovery-mvp-preview-v1"
 SQLITE_WAL_HEADER_SIZE = 32
 SQLITE_WAL_FRAME_HEADER_SIZE = 24
 SQLITE_DATABASE_HEADER_SIZE = 100
-SQLITE_WAL_MAGIC_VALUES = {0x377F0682: "big-endian", 0x377F0683: "little-endian"}
+# WHY: the magic names the byte order of the checksum words, https://www.sqlite.org/fileformat2.html#walformat (4.1, 4.2).
+SQLITE_WAL_MAGIC_VALUES = {0x377F0682: "little-endian", 0x377F0683: "big-endian"}
 SQLITE_BTREE_PAGE_TYPES = {
     0x02: "interior-index-btree-page",
     0x05: "interior-table-btree-page",

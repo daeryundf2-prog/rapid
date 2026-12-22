@@ -227,6 +227,11 @@ def build_search_index(
     if mode != "full":
         raise ValueError(f"unknown search index build mode: {mode}")
     outputs = run_outputs(summary)
+    run_dir = output_dir.expanduser().resolve()
+    for name, path in outputs.items():
+        # WHY: an imported copy of a run still names the original's outputs; indexing them would attribute another evidence run's rows to this one.
+        if not path.expanduser().resolve().is_relative_to(run_dir):
+            raise ValueError(f"처리 작업 출력 {name}이(가) 처리 작업 폴더 밖에 있어 색인하지 않았습니다: {path}")
     tokenizer = detect_tokenizer()
     building = target.with_name(target.name + BUILDING_SUFFIX)
     target.parent.mkdir(parents=True, exist_ok=True)

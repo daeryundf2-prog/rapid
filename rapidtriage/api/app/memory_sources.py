@@ -14,7 +14,7 @@ from pathlib import Path
 
 from fastapi import HTTPException
 
-from ...core.artifact_profiles import iter_payload_records
+from ...core.artifact_profiles import read_payload_record
 from ...core.case import (
     PATH_KEYS,
     TIMESTAMP_KEYS,
@@ -70,8 +70,7 @@ class RunRows:
         path = self.store.output_path(self.run_id, output_name)
         if output_name.startswith("artifacts_"):
             payload = self._outputs.read(path)
-            row = next(iter_payload_records(payload, payload_path=path, offset=index, limit=1), None)
-            return row if isinstance(row, Mapping) else None
+            return read_payload_record(payload, index, payload_path=path)
         large = large_output_index(path)
         if large is not None and large.count(member) is not None:
             rows: object = large.rows(member, index, index + 1)

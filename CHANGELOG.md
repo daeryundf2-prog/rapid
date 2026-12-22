@@ -707,6 +707,34 @@
 
 ### Fixed
 
+- Validation helpers no longer pass wrong results. **Checks that passed before can fail now.**
+  - `trusted-diff`: two tools that agree on a result the manifest rules out (a recovered `must_not_recover`
+    item, an `error` for `must_list_metadata`) fail. Sizes written as `100.0` are compared; they were read
+    as missing. The same SHA-256 in upper case is no longer a mismatch.
+  - `build-evidence-bundle`: later segments of a split image (`.E02`, `.Ex02`, `.002`) block like the first
+    one; schema copies are typed `schema`.
+  - `normalize-trusted-export`: a path that starts with a quote no longer swallows the rows behind it, a
+    blank status is counted, and a file that is not UTF-8 is an error result, not a traceback.
+  - `forensic-validation-batches-assess`: a pack without datasets is not ready.
+  - `image-workflow-validate`: rows behind the 50,000 row cap were dropped without notice; such a comparison
+    now has the status `incomplete-row-cap-reached`.
+- SQLite search in the source viewer and `source-search` finds text in columns of any declared type
+  (`LONGVARCHAR`, `VARCHAR(255)`, `INTEGER`, `BLOB`, ...) and in every column of a wide table. It missed them
+  and reported a full scan. One text value that is not UTF-8 no longer ends the search.
+  `source-search` reports `truncated` when its row limit left rows unread.
+- A resumed SQLite search returns every hit once. With several tables cut at the row limit, or two hits in
+  one row, hits were lost. **An older `sqlite_resume_token` is refused with 400; repeat the search.**
+- Search offsets and snippets are right in text that contains `İ` (U+0130).
+- The two SQLite WAL byte orders were swapped in `sqlite-wal-preview` and the source viewer.
+- Case notes, bookmarks and carried review marks cite the row the grid shows when the records file holds a
+  damaged line; they could cite and hash the row next to it.
+- A sorted, filtered artifact page past the 2,000,000 row cap reports its total as unknown and `truncated`; it
+  showed the partial count as exact. The console toolbar shows "n건 이상".
+- The cross-device indicator comparison works when one run's indicators file is damaged, and
+  `devices[].indicators_status` tells a missing or unreadable file from a run without indicators.
+- Commands given a copied or moved run folder read and write that folder. They read the original run's files,
+  and `search-index` and `run-attach-validation-diff` wrote into it. The search index of an imported copy is no
+  longer built from the original's outputs.
 - Event logs no longer crash the program on Python 3.11.0–3.11.4. `mmap.find` in those releases
   reads one byte past the searched range (CPython gh-105235), which killed the process on an
   undamaged EVTX whose last 64 KiB chunk was preallocated and empty, on records whose declared

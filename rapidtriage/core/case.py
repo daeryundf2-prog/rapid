@@ -8,7 +8,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
-from .artifact_profiles import iter_payload_records
+from .artifact_profiles import read_payload_record, resolve_records_path
 from .docs import write_result
 from .schema_validation import SchemaValidationError, load_schema, validate
 
@@ -199,6 +199,8 @@ def load_source_payload(path: Path) -> dict[str, object]:
         validate(payload, load_schema(schema_name))
     except SchemaValidationError as exc:
         raise CaseBookmarkError(schema_failure_message(command, resolved, str(exc))) from exc
+    if payload.get("records_path"):
+        payload["records_path"] = str(resolve_records_path(payload, resolved))
     return payload
 
 
@@ -551,7 +553,8 @@ def resolve_case_source_row(
 
     if source_command == "artifacts" and payload.get("records_path") and index >= 0:
         # JSONL-backed run output: the inline array is only a preview.
-        collection = list(iter_payload_records(payload, offset=index, limit=1))
+        record = read_payload_record(payload, index)
+        collection = [record] if record is not None else []
         index = 0
     try:
         item = collection[index]

@@ -6,7 +6,7 @@ import os
 from collections.abc import Iterator, Mapping, Sequence
 from pathlib import Path
 
-from .artifact_profiles import iter_payload_records
+from .artifact_profiles import iter_payload_records, resolve_records_path
 from .filetime import unix_ns_to_iso
 from .hash_cache import compute_hashes_cached, hash_stream
 
@@ -187,6 +187,8 @@ def load_reference_document(raw_file: str, cache: dict[str, object]) -> Mapping[
     if raw_file not in cache:
         try:
             loaded = json.loads(Path(raw_file).expanduser().read_text(encoding="utf-8"))
+            if isinstance(loaded, dict) and loaded.get("records_path"):
+                loaded["records_path"] = str(resolve_records_path(loaded, Path(raw_file)))
         except (OSError, ValueError):
             loaded = None
         cache[raw_file] = loaded if isinstance(loaded, Mapping) else None
