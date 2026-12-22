@@ -59,7 +59,7 @@ class AdminAdded(Rule):
     selector = EVENTLOG
 
     def apply(self, row: RowView, ctx: FlagContext) -> RuleResult | None:
-        if row.event_id() not in {"4732", "4728", "4756"}:
+        if row.event_id() not in {"4732", "4728", "4756"} or row.is_duplicate():
             return None
         group_sid = row.ev_text("TargetSid").upper()
         group = (row.ev_text("TargetUserName") or target_user(row)).lower()

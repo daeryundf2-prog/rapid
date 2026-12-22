@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import re
 from collections import defaultdict
 from collections.abc import Iterator
 
@@ -45,6 +46,11 @@ TRACE_SOURCES = {
 SUPERFETCH_PATH = "superfetch-path-candidate"
 RUNNABLE_EXTENSIONS = frozenset({"exe", "com", "scr", "bat", "cmd", "ps1", "msi"})
 TRACES = select(types=TRACE_SOURCES, kinds={"windows-prefetch", "windows-execution", "windows-registry"})
+# WHY: Amcache and ShimCache artifacts record files Windows has seen, a SuperFetch path is a string of an undocumented
+# format without a time or a count; the other sources record runs.
+PRESENCE_SOURCES = frozenset({"amcache", "shimcache"})
+RUN_TRACES = select(types=[name for name, source in TRACE_SOURCES.items() if source not in PRESENCE_SOURCES], kinds=TRACES.kinds)
+PRESENCE_TRACES = select(types=[name for name, source in TRACE_SOURCES.items() if source in PRESENCE_SOURCES] + [SUPERFETCH_PATH], kinds=TRACES.kinds)
 SUSPICIOUS_EXEC_MARKERS = (
     "\\temp\\",
     "\\tmp\\",
@@ -111,32 +117,82 @@ def source_label(row: RowView) -> str:
     return TRACE_SOURCES.get(row.type, row.type)
 
 
+def suspicious_location(rule: Rule, path: str, ctx: FlagContext) -> str:
+    """Why the place of ``path`` is suspicious (``""``: it is not, or the catalogue excludes it)."""
+    lowered = "\\" + split_windows_path(path)[1]
+    if not path or any(str(prefix).lower() in lowered for prefix in rule.param("exclude_markers", [])):
+        return ""
+    return user_writable_marker(path, SUSPICIOUS_EXEC_MARKERS) or removable_or_network(path, removable_letters(ctx))
+
+
 @register("execution.suspicious_path")
 class SuspiciousPath(Rule):
     """Executed from Temp/Downloads/AppData/Public/Recycle Bin or a removable drive."""
 
-    selector = select(types={*TRACE_SOURCES, SUPERFETCH_PATH}, kinds=TRACES.kinds)
+    selector = RUN_TRACES
 
     def apply(self, row: RowView, ctx: FlagContext) -> RuleResult | None:
         path = trace_path(row)
-        if not path or (row.type == SUPERFETCH_PATH and extension(path) not in RUNNABLE_EXTENSIONS):
-            return None
-        lowered = "\\" + split_windows_path(path)[1]
-        if any(str(prefix).lower() in lowered for prefix in self.param("exclude_markers", [])):
-            return None
-        reason = user_writable_marker(path, SUSPICIOUS_EXEC_MARKERS) or removable_or_network(path, removable_letters(ctx))
+        reason = suspicious_location(self, path, ctx)
         if not reason:
             return None
+        return RuleResult(evidence(source=source_label(row), path=path, reason=reason, last_run_at=row.text("last_run_at", "timestamp")))
+
+
+# WHY: an installer or Windows servicing unpacks its parts into a folder it names itself directly below Temp, in the
+# format of a GUID (dismhost.exe) or of GetTempFileName ("GUMA150.tmp"); nobody chose that place for the file.
+UNPACK_FOLDER = re.compile(r"\\te?mp\\(?:[^\\]*[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\}?|[^\\]+\.tmp)\\")
+SERVICING_DIRS = ("windows\\winsxs\\", "windows\\assembly\\")
+
+
+def unpacked_by_a_program(path: str) -> bool:
+    """The file lies in a generated folder directly below Temp, or in a component store of Windows."""
+    rest = split_windows_path(path)[1]
+    return rest.startswith(SERVICING_DIRS) or UNPACK_FOLDER.search("\\" + rest) is not None
+
+
+class PresenceRule(Rule):
+    """Reports a file once per source, whatever number of control sets, hive backups or Ag*.db files list it."""
+
+    def __init__(self, params=None) -> None:
+        super().__init__(params)
+        self.found: dict[tuple[str, str, str], tuple[RowRef, dict[str, object], bool]] = {}
+
+    def keep(self, row: RowView, path: str, facts: dict[str, object]) -> None:
+        hive = row.path().replace("/", "\\").casefold()
         if row.type == SUPERFETCH_PATH:
-            return RuleResult(evidence(source="superfetch", path=path, reason=reason), note="SuperFetch 문자열 후보: 실행 시각과 횟수가 없음")
-        source = source_label(row)
-        if source in {"amcache", "shimcache"}:
-            # WHY: their timestamp is the key's last write or the file's modification, and neither proves a run.
-            return RuleResult(
-                evidence(source=source, path=path, reason=reason, timestamp=row.text("timestamp"), timestamp_label=row.text("timestamp_label")),
-                note="Amcache·ShimCache는 존재 흔적: 실행 증거가 아님",
-            )
-        return RuleResult(evidence(source=source, path=path, reason=reason, last_run_at=row.text("last_run_at", "timestamp")))
+            hive = hive.rpartition("\\")[0]
+        current = hive.replace("\\regback\\", "\\")
+        key = (source_label(row), current, path.casefold())
+        known = self.found.get(key)
+        # WHY: the hive in use is better evidence than its RegBack copy, whichever was read first.
+        if known is None or (known[2] and hive == current):
+            self.found[key] = (row.ref, facts, hive != current)
+
+
+@register("execution.presence_suspicious_path")
+class PresenceSuspiciousPath(PresenceRule):
+    """A program file that was once in Temp/Downloads/AppData/Public/Recycle Bin or on a removable drive."""
+
+    selector = PRESENCE_TRACES
+
+    def apply(self, row: RowView, ctx: FlagContext) -> RuleResult | None:
+        path = trace_path(row)
+        if row.type == SUPERFETCH_PATH and extension(path) not in RUNNABLE_EXTENSIONS:
+            return None
+        reason = suspicious_location(self, path, ctx)
+        if reason and not unpacked_by_a_program(path):
+            # WHY: the timestamp is the key's last write or the file's modification, and neither proves a run.
+            times = {"timestamp": row.text("timestamp"), "timestamp_label": row.text("timestamp_label")}
+            source = "superfetch" if row.type == SUPERFETCH_PATH else source_label(row)
+            self.keep(row, path, evidence(source=source, path=path, reason=reason, **times))
+        return None
+
+    def finalize(self, ctx: FlagContext) -> Iterator[tuple[RowRef, RuleResult]]:
+        for ref, facts, _backup in self.found.values():
+            superfetch = facts["source"] == "superfetch"
+            note = "SuperFetch 문자열 후보: 실행 시각과 횟수가 없음" if superfetch else "Amcache·ShimCache는 존재 흔적: 실행 증거가 아님"
+            yield ref, RuleResult(facts, note=note)
 
 
 @register("execution.runcount_spike")
@@ -195,7 +251,7 @@ class DeletedExecutable(Rule):
 
 
 @register("execution.cross_mismatch")
-class CrossMismatch(Rule):
+class CrossMismatch(PresenceRule):
     """ShimCache executable outside Windows/Program Files with no Prefetch or Amcache entry of that name."""
 
     selector = TRACES
@@ -203,14 +259,13 @@ class CrossMismatch(Rule):
     def __init__(self, params=None) -> None:
         super().__init__(params)
         self.seen: set[str] = set()
-        self.shim: list[tuple[RowRef, str]] = []
 
     def apply(self, row: RowView, ctx: FlagContext) -> RuleResult | None:
         source = source_label(row)
         if source == "shimcache":
             path = trace_path(row)
-            if path.lower().endswith(".exe") and not under_system_dir(path):
-                self.shim.append((row.ref, path))
+            if path.lower().endswith(".exe") and not under_system_dir(path) and not unpacked_by_a_program(path):
+                self.keep(row, path, evidence(path=path))
         elif source in {"prefetch", "amcache"}:
             name = trace_name(row)
             if name:
@@ -220,10 +275,10 @@ class CrossMismatch(Rule):
     def finalize(self, ctx: FlagContext) -> Iterator[tuple[RowRef, RuleResult]]:
         if not self.seen:
             return  # no Prefetch/Amcache at all (e.g. disabled on servers): nothing to compare
-        for ref, path in self.shim:
+        for (_source, _hive, path), (ref, facts, _backup) in self.found.items():
             name = base_name(path)
             if name not in self.seen and name[:PREFETCH_NAME_LENGTH] not in self.seen:
-                yield ref, RuleResult(evidence(path=path), note="ShimCache에만 있음(Prefetch/Amcache 없음)")
+                yield ref, RuleResult(facts, note="ShimCache에만 있음(Prefetch/Amcache 없음)")
 
 
 @register("execution.srum_bulk_upload")

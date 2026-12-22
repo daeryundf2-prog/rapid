@@ -314,7 +314,7 @@ class ContainerRunTests(unittest.TestCase):
     def test_tool_failure_without_output_gives_exit_code_and_message(self) -> None:
         rows = self.collect(lambda command, **_kwargs: subprocess.CompletedProcess(command, 3, "", "file is damaged"))
         inventory = rows.of("email-container-inventory")[0]
-        self.assertEqual((inventory["status"], inventory["message_count"]), ("failed", 0))
+        self.assertEqual((inventory["status"], inventory["message_count"]), ("failed", None))
         self.assertIn("3", inventory["reason"])
         self.assertIn("file is damaged", inventory["reason"])
 
