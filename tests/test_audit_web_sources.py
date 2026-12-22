@@ -123,6 +123,11 @@ class IisSiteTests(WebSourceTestCase):
                 (match,) = self.site_of("web/page.aspx", applications, defaults)["matches"]
                 self.assertEqual(match["application_pool"], expected)
 
+    def test_a_nested_application_is_named_first(self) -> None:
+        applications = self.application("/", r"C:\web", "RootPool") + self.application("/admin", r"C:\web\admin", "AdminPool")
+        matches = self.site_of("web/admin/page.aspx", applications)["matches"]
+        self.assertEqual([match["application_path"] for match in matches], ["/admin", "/"])
+
     def test_paths_of_the_configuration_stay_inside_the_evidence(self) -> None:
         """``physicalPath`` may be a UNC path; opening it would send the examiner's machine to a server the evidence names."""
         self.assertIsNone(resolve_iis_physical_path(self.root, r"\\server\share"))

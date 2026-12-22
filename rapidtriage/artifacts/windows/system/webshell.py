@@ -429,6 +429,8 @@ def correlate_webshell_to_iis_config(root: Path, path: Path) -> dict[str, object
                         "validation_required": True,
                     }
                 )
+    # WHY: IIS serves a file of a nested application from the deepest folder, and the first match is the evidence cited.
+    matches.sort(key=lambda match: len(str(match["relative_webshell_path"])))
     return {
         "profile_version": "iis-webshell-site-correlation-v1",
         "status": "matched" if matches else ("no-match" if config_profiles else "applicationhost-config-not-found"),
