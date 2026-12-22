@@ -9,7 +9,6 @@ import { draftColumns, draftCsv, draftSelection } from "./reportDraft";
 import type { ColumnSpec } from "./types";
 import type { CollectionQueryResult } from "./useCollectionQuery";
 
-/** 보고서용 보기: whether this list offers it, whether it is on, and its CSV columns. */
 export function useReportColumns(
   runId: string | null,
   ref: CollectionRef,
@@ -33,7 +32,6 @@ export function useReportColumns(
   return { reportable, reporting, reportColumns, draftContext };
 }
 
-/** The draft of the selected rows, why it cannot be saved yet, and its CSV download. */
 export function useDraftExport({
   cq,
   runId,
@@ -51,10 +49,8 @@ export function useDraftExport({
   ref: CollectionRef;
   reporting: boolean;
   reportColumns: ColumnSpec[];
-  /** The export-context query the columns come from. */
   draftContext: { isFetching: boolean };
   sortBuilding: boolean;
-  /** Rows on screen (compact list) or every loaded row. */
   rows: GridRow[];
   selectedKeys: ReadonlySet<string>;
   pendingRange: RefObject<{ complete: boolean } | null>;

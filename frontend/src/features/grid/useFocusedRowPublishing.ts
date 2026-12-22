@@ -6,7 +6,6 @@ import { useGridLocalStore } from "./adapter";
 import { buildViewerTarget } from "./gridCommands";
 import type { CollectionQueryResult } from "./useCollectionQuery";
 
-/** Publishes the focused row (store, viewer, URL) and its position in the list; returns the immediate publish. */
 export function useFocusedRowPublishing({
   cq,
   runId,
@@ -25,7 +24,6 @@ export function useFocusedRowPublishing({
   clampedFocus: number;
   displayCount: number;
   compactMode: boolean;
-  /** The analyst moved the cursor: only then does the URL follow it. */
   userNavigated: RefObject<boolean>;
   setFocused: (key: string | null) => void;
   publishFocusedRow: (row: GridRow | null, target: ViewerTarget | null) => void;

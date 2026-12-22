@@ -4,7 +4,6 @@ import { SELECT_COL_WIDTH } from "./gridMetrics";
 
 interface RowEventContext {
   displayCount: number;
-  /** Rows a PageUp / PageDown moves. */
   pageRows: number;
   clampedFocus: number;
   selectedKeys: ReadonlySet<string>;
@@ -22,7 +21,6 @@ interface RowEventContext {
   openMenu: (index: number, anchor: { x: number; y: number }) => void;
 }
 
-/** Keyboard, click and context-menu handlers of the rows (delegated from the scroll area). */
 export function gridRowEvents({
   displayCount,
   pageRows,

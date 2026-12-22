@@ -1,7 +1,6 @@
 import { formatBytes, str } from "../common";
 import { type ArtifactSummary, clip, count, type Details, dot, firstStr } from "./values";
 
-/** Notes, local LLM / desktop AI, document locks and archives. */
 export function documentSummary(type: string, details: Details, name: string): ArtifactSummary | undefined {
   // 문서·메모·로컬 LLM — generic.py L1963-1995(스티커 메모)·L1997-2033(복구 후보)·
   // L2308-2330 / L2410-2430(로컬 LLM 프롬프트)·L2562-2590(데스크톱 AI 대화)·L1760-1795(문서 잠금):

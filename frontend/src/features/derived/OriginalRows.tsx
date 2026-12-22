@@ -12,7 +12,6 @@ import { DerivedGraph } from "./DerivedGraph";
 import { useDerivedStore } from "./store";
 import { sampleLabel } from "./tables";
 
-/** The chosen value's original rows, or its connection graph. */
 export function OriginalRows({
   panelRef,
   headingId,

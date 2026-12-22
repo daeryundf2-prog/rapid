@@ -1,7 +1,6 @@
 import { formatBytes, isRecord, str } from "../common";
 import { type ArtifactSummary, clip, count, type Details, dot, firstStr } from "./values";
 
-/** Cloud sync, Android and KakaoTalk (macOS) rows. */
 export function cloudMobileSummary(
   type: string,
   details: Details,

@@ -1,7 +1,6 @@
 import { str } from "../common";
 import { type ArtifactSummary, clip, count, type Details, dot, firstStr } from "./values";
 
-/** Cloud messages, mail, contacts and mail-client rows. */
 export function mailSummary(type: string, details: Details, name: string): ArtifactSummary | undefined {
   if (type === "cloud-message") {
     const text = firstStr(details, ["message_text_preview", "message_text"]);

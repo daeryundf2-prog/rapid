@@ -1,7 +1,6 @@
 import { baseName, formatBytes, str } from "../common";
 import { type ArtifactSummary, clip, count, type Details, dot, firstStr, num } from "./values";
 
-/** macOS quarantine, TCC, launch agents, native inventory and the unified log. */
 export function macosSummary(type: string, details: Details, name: string): ArtifactSummary | undefined {
   // macOS 시스템 — macos.py: 격리 이벤트는 QuarantineEventsV2 하나(L299), TCC 권한은 TCC.db
   // 하나(L358)에서 전부 나온다. 받은 주소 / 권한을 요구한 앱이 행을 가른다.

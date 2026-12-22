@@ -8,7 +8,6 @@ import {
 } from "./columns/fieldColumns";
 import type { VisibilityState } from "./gridMetrics";
 
-/** Keeps the promoted record-field columns in the URL and the kind's stored set; returns the toggle. */
 export function useFieldColumnRoute({
   artifactKind,
   fieldScope,

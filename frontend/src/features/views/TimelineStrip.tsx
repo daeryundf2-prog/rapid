@@ -25,7 +25,6 @@ import { clipToPlot, extentOf, rangeFromBounds, stripBars } from "./timelineRang
 /** Room one axis label needs ("10-18", "06시" plus spacing). */
 const AXIS_LABEL_PX = 64;
 
-/** Axis width → how many day / hour labels fit (one per AXIS_LABEL_PX). */
 function useAxisWidth() {
   const [axisWidth, setAxisWidth] = useState(960);
   const axisObserver = useRef<ResizeObserver | null>(null);

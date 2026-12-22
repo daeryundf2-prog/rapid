@@ -1,7 +1,6 @@
 import { formatBytes, str } from "../common";
 import { type ArtifactSummary, clip, count, type Details, dot, firstStr, num } from "./values";
 
-/** P2P / torrent and remote-access rows. */
 export function p2pRemoteSummary(type: string, details: Details, name: string): ArtifactSummary | undefined {
   // P2P·토렌트 — p2p.py L334-349 (_record 공통): AC_SearchStrings.dat 한 파일의 검색어 수백 건,
   // resume.dat 한 파일의 전송 수백 건이 전부 같은 파일 이름이었다.

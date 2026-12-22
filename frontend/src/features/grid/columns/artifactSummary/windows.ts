@@ -15,7 +15,6 @@ export function registryCellKindLabel(value: unknown): string {
   return "기타";
 }
 
-/** Event logs, agent turns, Prefetch, hive cells, WER, SAM and signature rows. */
 export function windowsSummary(type: string, details: Details, name: string): ArtifactSummary | undefined {
   if (type === "eventlog-event") {
     const eventId = str(details.event_id);

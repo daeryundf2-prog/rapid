@@ -22,7 +22,6 @@ interface RowValueReader {
   original: GridRow;
 }
 
-/** The table model over the shown columns: header notes, fitted widths and the sticky offsets. */
 export function useGridTable({
   columns,
   orderedColumns,
@@ -47,7 +46,6 @@ export function useGridTable({
   setSorting: Dispatch<SetStateAction<SortingState>>;
   columnSizing: ColumnSizingState;
   setColumnSizing: Dispatch<SetStateAction<ColumnSizingState>>;
-  /** Rows the client filters / sorts; empty while the server pages answer directly. */
   data: GridRow[];
   loadedRows: GridRow[];
   paneWidth: number;

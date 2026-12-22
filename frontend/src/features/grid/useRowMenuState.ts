@@ -2,7 +2,6 @@ import { type Dispatch, type SetStateAction, useCallback, useId, useRef, useStat
 
 type Anchor = { x: number; y: number } | null;
 
-/** Which row's menu is open and where; its ⋯ button toggles it. */
 export function useRowMenuState(setFocusIdx: Dispatch<SetStateAction<number>>) {
   const [menuAnchor, setMenuAnchor] = useState<Anchor>(null);
   /** Row index whose menu is open (trigger aria-expanded / aria-controls). */

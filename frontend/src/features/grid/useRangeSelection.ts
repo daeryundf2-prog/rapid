@@ -9,11 +9,8 @@ import type { CollectionQueryResult } from "./useCollectionQuery";
 /** Rows a Shift range loads by itself before it stops and says so. */
 const RANGE_LOAD_CAP_ROWS = 5000;
 
-/**
- * A Shift range that spans unloaded pages, filled in as its pages arrive. `applied` is the
- * selection it last wrote: any other change to the selection (Escape, a click, another listing,
- * a batch command) means the analyst moved on, and the late pages must not overwrite it.
- */
+/* WHY: `applied` is the evidence-row selection this range last wrote. Any other change to the selection (Escape, a click,
+ * another listing, a batch command) means the analyst moved on, so late pages must not overwrite it. */
 interface PendingRange {
   anchor: number;
   target: number;
@@ -32,7 +29,6 @@ export function usePendingRange() {
   return { pendingRange, cancelRange };
 }
 
-/** Selection writes of the grid: single toggles, and Shift ranges that load the pages they span. */
 export function useRangeSelection({
   cq,
   selectRaw,

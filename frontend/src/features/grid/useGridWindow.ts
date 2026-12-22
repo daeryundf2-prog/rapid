@@ -4,7 +4,6 @@ import type { GridRow } from "../../contracts/collection";
 import { followFocusKey } from "./gridCommands";
 import type { CollectionQueryResult } from "./useCollectionQuery";
 
-/** The roving cursor and the virtualized row window around it; asks for the pages the window covers. */
 export function useGridWindow({
   cq,
   compactMode,

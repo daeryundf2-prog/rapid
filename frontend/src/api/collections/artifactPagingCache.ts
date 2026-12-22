@@ -46,7 +46,6 @@ export function resetArtifactCountsCache(runId?: string): void {
   else artifactPagingCaches.delete(runId);
 }
 
-/** The cursors of one filtered listing (LRU per run), created on first use. */
 export function listingCursors(runId: string, key: string): Map<number, string> {
   const listings = artifactPagingCache(runId).cursors;
   const existing = listings.get(key);

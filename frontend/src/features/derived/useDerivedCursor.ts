@@ -13,7 +13,6 @@ import { observeScrollRect } from "./virtualRect";
 const PAGE_JUMP = 10;
 const DERIVED_ROW_HEIGHT = 28;
 
-/** The virtualized value rows and the keyboard cursor over them. */
 export function useDerivedCursor({
   rowCount,
   clampedFocus,
@@ -29,7 +28,6 @@ export function useDerivedCursor({
   setFocusIdx: Dispatch<SetStateAction<number>>;
   scrollRef: RefObject<HTMLDivElement | null>;
   gridRef: RefObject<HTMLDivElement | null>;
-  /** Enter on a value: focus moves to its original rows once they load. */
   pendingPanelFocus: RefObject<boolean>;
   chooseRow: (index: number) => void;
   loadMore: () => void;

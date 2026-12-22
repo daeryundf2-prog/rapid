@@ -2,7 +2,6 @@ import { artifactTypeLabel } from "../../../filters/typeLabels";
 import { baseName, str } from "../common";
 import { type ArtifactSummary, clip, type Details, firstInList, firstStr, num } from "./values";
 
-/** Linux logs, KnowledgeC, the Windows Search index, KakaoTalk memory residue and execution entries. */
 export function systemLogSummary(type: string, details: Details, name: string): ArtifactSummary | undefined {
   // Linux rows: one file yields thousands of them (.bash_history, auth.log, audit.log), so the
   // title has to be the line itself. The generic branch below finds none of these keys and falls

@@ -1,5 +1,3 @@
-/** Review verdict writes of the grid and viewer: marks, row addresses, the case-DB store, apply and undo. */
-
 export {
   type ApplyOptions,
   applyNote,

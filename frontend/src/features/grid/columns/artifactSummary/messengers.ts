@@ -1,7 +1,6 @@
 import { formatBytes, str } from "../common";
 import { type ArtifactSummary, clip, count, type Details, dot, firstStr, num } from "./values";
 
-/** Desktop messenger and Phone Link rows. */
 export function messengerSummary(type: string, details: Details, name: string): ArtifactSummary | undefined {
   // 데스크톱 메신저 — windows/messenger.py L900-925(메시지)·L972-979(연락처)·L1820(앱 인벤토리):
   // 본문 키가 message_text_preview 라 아래 generic 의 message 에 걸리지 않아 .db 이름만 보였다.

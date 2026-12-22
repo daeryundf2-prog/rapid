@@ -10,7 +10,6 @@ export const SORT_COLUMN_REASON = "이 열은 전체 정렬을 지원하지 않�
 export const SORT_KIND_REASON = "유형을 하나 선택하면 전체 정렬할 수 있습니다";
 export const SORT_ANALYSIS_REASON = "분석 결과를 선택하면 전체 정렬할 수 있습니다";
 
-/** Header-sort state and actions of the columns: the server's whole-list sort, else the loaded rows. */
 export function headerSorting({
   cq,
   runId,

@@ -1,7 +1,6 @@
 import { formatBytes, str } from "../common";
 import { type ArtifactSummary, clip, type Details, dot } from "./values";
 
-/** Volatility output and memory-dump rows. */
 export function memorySummary(type: string, details: Details, name: string): ArtifactSummary | undefined {
   // 메모리 — memory.py L165-190(Volatility 출력 한 행)·L331-340(플러그인별 artifact_type):
   // pslist.json 한 파일이 프로세스 수백 건을 내는데 전부 그 파일 이름만 보였다.

@@ -71,7 +71,6 @@ export function flagQueryString(filter: FlagFilter | undefined): string {
   return text ? `&${text}` : "";
 }
 
-/** `&q=…&<key>=…` of a listing: the text filter and repeated exact values ("" when neither is set). */
 export function textAndValuesQuery(
   textQuery: string | undefined,
   key: string,

@@ -13,7 +13,6 @@ interface OverlayEntry {
 
 const EMPTY_OVERLAY: ReadonlyMap<string, (row: GridRow) => GridRow> = new Map();
 
-/** An optimistic patch lasts until the run or the stored review state (on the board: any page) changes. */
 function stillApplies(
   entry: OverlayEntry,
   runId: string | null,
@@ -28,12 +27,10 @@ function stillApplies(
   );
 }
 
-/** Optimistic row patches (review marks) laid over the loaded rows. */
 export function useRowOverlay(
   runId: string | null,
   reviewMap: ReviewMap | undefined,
   collectionId: CollectionId,
-  /** Tracks every page update of the listing. */
   signature: string,
 ) {
   const [overlayEntries, setOverlayEntries] = useState<OverlayEntry[]>([]);

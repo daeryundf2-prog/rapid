@@ -6,7 +6,6 @@ import { isRecord } from "./columns/common";
 import { listKeysIn, promotedColumn } from "./columns/fieldColumns";
 import type { CollectionDef } from "./types";
 
-/** The grid's columns: the family layout the rows and filters pick, sort keys resolved, promoted fields last. */
 export function useGridColumnModel({
   def,
   ref,

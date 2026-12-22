@@ -138,7 +138,6 @@ export const RowView = memo(function RowView(props: RowViewProps) {
 /** Skeleton rows while the first page loads (review #11). */
 const SKELETON_ROWS = [1, 2, 3, 4, 5, 6, 7, 8];
 
-/** First-page loading: skeleton rows under the header. */
 export function GridSkeletonRows({
   specs,
   widths,

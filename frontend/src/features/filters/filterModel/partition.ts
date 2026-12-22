@@ -128,7 +128,6 @@ export function typeMatches(text: string, knownTypes: readonly string[]): string
   return hits.length ? [...hits].sort() : [value];
 }
 
-/** Column header filters: folded into `server` where the API has the exact filter, else left to the client. */
 function placeColumnFilters(
   ref: CollectionRef,
   filters: FilterState,

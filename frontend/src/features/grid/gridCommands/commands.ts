@@ -52,7 +52,6 @@ export function batchCommandId(action: BatchAction): string {
 /** Verdicts the batch bar shows: the same commands as R / I / X / B (one scope, one write path). */
 const VERDICT_ACTIONS: ReadonlySet<BatchAction> = new Set(ROW_MARK_ACTIONS);
 
-/** A batch-bar command over the ticked rows. */
 function batchCommand(action: BatchAction, host: () => GridCommandHost): Command {
   const verdict = VERDICT_ACTIONS.has(action);
   return {

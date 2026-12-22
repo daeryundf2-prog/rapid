@@ -51,7 +51,6 @@ function read(relative: string): string {
   return readFileSync(join(REPO_ROOT, relative), "utf8");
 }
 
-/** Source of a Python parser: one module file, or every module of the package it was split into. */
 function readParser(name: string): string {
   const folder = join(REPO_ROOT, name);
   if (!existsSync(folder)) return read(`${name}.py`);

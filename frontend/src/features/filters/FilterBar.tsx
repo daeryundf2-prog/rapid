@@ -69,7 +69,6 @@ interface RowChip {
   remove: () => void;
 }
 
-/** Mount count of the panel command, the remembered time range and the focus hand-back on close. */
 function usePanelLifecycle(popoverOpen: boolean, triggerRef: RefObject<HTMLButtonElement | null>): void {
   // The command (key F) needs a mounted 조건 줄; the panel starts closed on every grid.
   useEffect(() => {
@@ -91,7 +90,6 @@ function usePanelLifecycle(popoverOpen: boolean, triggerRef: RefObject<HTMLButto
   }, [popoverOpen, triggerRef]);
 }
 
-/** The search box text, committed to `onQuery` on a debounce; follows external query changes. */
 function useCommittedText(query: string, onQuery: (q: string) => void) {
   const [text, setText] = useState(query);
   const lastCommitted = useRef(query);

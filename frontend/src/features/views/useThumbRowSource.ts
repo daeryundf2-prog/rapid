@@ -14,7 +14,6 @@ interface ThumbRowSource {
   moveTo: (index: number, domFocus: boolean) => void;
 }
 
-/** Registers the gallery as the shell's row source; the commands always read the latest render. */
 export function useThumbRowSource(source: ThumbRowSource): void {
   const sourceRef = useRef(source);
   sourceRef.current = source;

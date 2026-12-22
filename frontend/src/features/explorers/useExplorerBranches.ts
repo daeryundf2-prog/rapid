@@ -5,7 +5,6 @@ import type { Branch, ExplorerChildPage, ExplorerTreeItem } from "./explorerTree
 /** Pages loaded on their own to reveal a deep-linked item (then "더 보기" is left to the user). */
 export const MAX_AUTO_PAGES = 5;
 
-/** Branch state of the tree: which items are open, their pages, and the auto-paging to a deep link. */
 export function useExplorerBranches({
   roots,
   loadChildren,

@@ -130,7 +130,6 @@ export function histogramCounts(data: TimelineHistogramPayload, basis: string) {
   return counts.join(" · ");
 }
 
-/** A server that cannot apply the 계열 condition counts every family: say so, and which scope a bar opens. */
 export function familyFallback(
   conditions: ServerConditionParams | undefined,
   data: TimelineHistogramPayload | undefined,

@@ -9,7 +9,6 @@ import { type CollectionQueryResult, SORT_POLL_MS } from "./useCollectionQuery";
 /** A sorted deep link re-asks for the row's position while the index builds (1 s apart). */
 const LOCATE_MAX_TRIES = 60;
 
-/** Restores a deep link's `row=` once: finds its display position (server sort included), focuses and scrolls to it. */
 export function useRowRestore({
   cq,
   def,
@@ -33,7 +32,6 @@ export function useRowRestore({
   artifactKind: string | undefined;
   rowKindOfGrid: string | undefined;
   routeSort: ServerSort | undefined;
-  /** The path filter the server applied to its sorted / paged rows. */
   serverPath: string | undefined;
   compactMode: boolean;
   restoredRow: RefObject<boolean>;

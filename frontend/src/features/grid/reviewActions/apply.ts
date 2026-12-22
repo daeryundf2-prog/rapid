@@ -33,7 +33,6 @@ export function storeNotice(result: ApplyResult): string {
   return result.store === "bookmarks" ? ` (${BOOKMARK_FALLBACK_NOTICE})` : "";
 }
 
-/** Source files of the rows, once each; review rows also name the records asked for. */
 function extractSources(rows: readonly GridRow[]): RunExtractBody["rows"] {
   const files = new Map<string, RunExtractBody["rows"][number]>();
   for (const row of rows) {

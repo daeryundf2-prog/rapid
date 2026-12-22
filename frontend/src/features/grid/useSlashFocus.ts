@@ -1,6 +1,5 @@
 import { type RefObject, useEffect } from "react";
 
-/** `/` focuses the filter (not while typing somewhere else). */
 export function useSlashFocus(filterRef: RefObject<HTMLInputElement | null>): void {
   useEffect(() => {
     const onDocKey = (event: KeyboardEvent) => {

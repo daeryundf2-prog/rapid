@@ -16,7 +16,6 @@ import {
 } from "./gridUtils";
 import type { CollectionDef, ColumnSpec, GridPreset } from "./types";
 
-/** Column order of the preset, and which default columns hide by themselves (empty, uniform, too narrow). */
 export function useAutoHiddenColumns({
   def,
   ref,

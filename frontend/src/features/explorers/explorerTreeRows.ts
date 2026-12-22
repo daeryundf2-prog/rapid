@@ -45,7 +45,6 @@ export const MORE_PREFIX = "more:";
 /** Note under a level when a deep-linked item was not found in it. */
 const DEEP_LINK_NOT_FOUND = "위치를 찾지 못했습니다";
 
-/** The visible rows of the tree: items with their expanded children, "더 보기" and status lines. */
 export function explorerTreeRows(
   roots: ExplorerTreeItem[],
   branches: ReadonlyMap<string, Branch>,

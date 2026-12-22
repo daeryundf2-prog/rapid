@@ -1,5 +1,3 @@
-/** The artifacts collection: row mapping, column layouts per kind / type family, width priorities. */
-
 export { artifactsCollection } from "./collection";
 export { type KindColumnDef, kindColumn, SORT_LIST_REASON } from "./kindColumn";
 export { KIND_COLUMNS, MESSENGER_DIRECTION_KO } from "./kindTables";

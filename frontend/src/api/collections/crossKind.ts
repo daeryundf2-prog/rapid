@@ -45,7 +45,6 @@ function cursorPosition(after: string): number | null {
   return /^\d+$/.test(tail) ? Number(tail) : null;
 }
 
-/** Rows of a window by kind and JSONL record index (`cross_kind.order` names them that way). */
 function rowsByRecordIndex(window: Record<string, ArtifactKindPage>): Map<string, Map<number, RawRow>> {
   const byKind = new Map<string, Map<number, RawRow>>();
   for (const [k, page] of Object.entries(window)) {

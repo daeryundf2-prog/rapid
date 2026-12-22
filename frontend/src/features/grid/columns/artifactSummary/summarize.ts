@@ -11,7 +11,7 @@ import { traceSummary } from "./traces";
 import { type ArtifactSummary, type Details, firstStr } from "./values";
 import { windowsSummary } from "./windows";
 
-/** First match wins: exact types come before the prefix rules of the later groups. */
+// WHY: first match wins; exact artifact types come before the prefix rules of the later groups.
 const SUMMARIZERS = [
   windowsSummary,
   mailSummary,

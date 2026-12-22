@@ -10,7 +10,6 @@ import {
 } from "./api";
 import { useDerivedStore } from "./store";
 
-/** The table's summary and its loaded value pages; announces each finished query and serves the load-more command. */
 export function useDerivedPages({
   runId,
   table,

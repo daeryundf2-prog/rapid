@@ -1,5 +1,3 @@
-/** Grid commands: the host contract, row targets and citations, the grid / batch / row-menu commands and their runners. */
-
 export {
   BATCH_ACTIONS,
   BATCH_NEEDS_TWO,

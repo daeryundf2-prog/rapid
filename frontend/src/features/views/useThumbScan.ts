@@ -14,7 +14,6 @@ export const THUMB_AUTOLOAD_ROWS = THUMB_AUTOLOAD_PAGES * PAGE_SIZE;
 /** Pages one "더 불러오기" click pulls (a click per 250 rows was dozens of clicks for 10,000). */
 const THUMB_LOAD_MORE_PAGES = 8;
 
-/** The automatic scan for images over the route's rows (and the media-image artifacts), with its ceiling. */
 export function useThumbScan(
   cq: CollectionQueryResult,
   media: CollectionQueryResult,

@@ -1,6 +1,5 @@
 import { ErrorState } from "../views/ViewState";
 
-/** Lines between the toolbar and the table: server sort, filter / join status, 특이사항 and review-map notices. */
 export function GridNotices({
   sortStatus,
   statusLines,
@@ -8,7 +7,6 @@ export function GridNotices({
   reviewMapError,
   onRetryReviewMap,
 }: {
-  /** Server-sorted lists only; `progress` while the sort index builds. */
   sortStatus: { text: string; progress: number | undefined } | undefined;
   statusLines: { id: string; text: string }[];
   flagNotices: { id: string; text: string }[];

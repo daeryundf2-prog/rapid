@@ -1,7 +1,6 @@
 import { baseName, str, strOrNull } from "../common";
 import { type ArtifactSummary, type Details, firstStr, num } from "./values";
 
-/** Shell and usage traces: recent apps, Superfetch, registry, shellbags, shortcuts, media, file records. */
 export function traceSummary(type: string, details: Details, name: string): ArtifactSummary | undefined {
   if (type === "registry-taskband-pin" || type === "execution-feature-usage") {
     return {

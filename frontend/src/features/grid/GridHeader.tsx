@@ -14,14 +14,11 @@ interface GridHeaderProps
   extends Pick<GridTable, "visibleColumns" | "specs" | "widths" | "lefts" | "headerNotes">,
     ReturnType<typeof headerSorting> {
   timeHeaderZone: string;
-  /** Empty NTFS columns explain which analysis fills them. */
   hintsActive: boolean;
-  /** Id prefix of the hidden sort-key hints. */
   hintPrefix: string;
   setColumnSizing: Dispatch<SetStateAction<ColumnSizingState>>;
 }
 
-/** The sticky header row: sort buttons, hints and column resizers. */
 export function GridHeader({
   visibleColumns,
   specs,

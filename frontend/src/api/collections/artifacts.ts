@@ -140,7 +140,6 @@ export async function fetchArtifactsPage(
   return { rows, total, offset, backend: "file", truncated: false, elapsedMs: Math.round(now() - started) };
 }
 
-/** The first window of a path filter over several kinds: every match it holds, kind by kind. */
 async function firstFilteredWindow(
   runId: string,
   kinds: string[] | undefined,

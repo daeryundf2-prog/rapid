@@ -4,7 +4,6 @@ import type { CollectionRef } from "../../contracts/collection";
 import { useFilterStore } from "../filters/filterStore";
 import { flagsPartialNotice, flagsUnavailableReason, mergedKindNode, policyAbsences } from "../tree/model";
 
-/** What the run tree adds to an artifacts grid: 특이사항 / policy notices and the channel group labels. */
 export function useRunTreeNotices(ref: CollectionRef, tree: RunTree | undefined) {
   // 특이사항 notices (U-F4): a flag filter on a run without a flag set says so (never an empty
   // grid without a reason); policy-dependent sources with no records read "부재 ≠ 미발생".

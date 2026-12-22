@@ -41,7 +41,6 @@ export const NO_SELECTION = "선택된 행이 없습니다.";
 
 export const NO_PATH = "원본 경로가 없는 행입니다.";
 
-/** Rows a row-menu entry acts on: the right-clicked row, or every ticked row when it is one of them. */
 export function rowMenuTargets(host: GridCommandHost): GridRow[] {
   const row = host.getFocusedRow();
   if (!row) return [];
@@ -49,7 +48,6 @@ export function rowMenuTargets(host: GridCommandHost): GridRow[] {
   return ticked.some((r) => r.rowKey === row.rowKey) ? ticked : [row];
 }
 
-/** Why the rows' source files cannot be extracted (undefined = they can). */
 export function extractDisabledReason(host: GridCommandHost, rows: readonly GridRow[]): string | undefined {
   if (host.exportIssue) return host.exportIssue;
   const paths = new Set(rows.map((r) => r.sourcePath).filter(Boolean));

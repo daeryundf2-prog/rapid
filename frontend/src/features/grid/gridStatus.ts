@@ -8,7 +8,6 @@ import { type AutoHideReason, formatCount } from "./gridUtils";
 import type { ColumnSpec } from "./types";
 import type { CollectionQueryResult } from "./useCollectionQuery";
 
-/** What the auto-hidden uniform / empty columns said (the column note above the table). */
 export function hiddenColumnNotes(
   autoHidden: ReadonlyMap<string, AutoHideReason>,
   specById: ReadonlyMap<string, ColumnSpec>,
@@ -28,7 +27,6 @@ export function hiddenColumnNotes(
   return columnNotes;
 }
 
-/** Status lines over the table: column-filter counts and the NTFS join of the page. */
 export function gridStatusLines(
   cq: CollectionQueryResult,
   ntfsJoin: ReturnType<typeof ntfsJoinOf>,
@@ -62,7 +60,6 @@ export function gridStatusLines(
   return statusLines;
 }
 
-/** Why the grid shows no rows, and the next action. */
 export function gridEmptyState({
   runId,
   ref,
@@ -75,7 +72,6 @@ export function gridEmptyState({
 }: {
   runId: string | null;
   ref: CollectionRef;
-  /** The search route carries keywords. */
   hasKeywords: boolean;
   sortBuilding: boolean;
   filteredListing: boolean;

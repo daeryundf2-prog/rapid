@@ -40,7 +40,6 @@ export function crossCaseChoice(run: {
   return { eligible: true };
 }
 
-/** Checkbox list of an analysis option, or of the runs a cross-case comparison takes. */
 export function ChoiceListField({
   field,
   value,
