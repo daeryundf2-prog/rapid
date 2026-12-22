@@ -64,15 +64,29 @@ def extract_mapping_rows(value: object) -> Iterable[Mapping[str, object]]:
             yield flatten_mapping(value)
         for child in value.values():
             if isinstance(child, (list, tuple)):
-                for item in child:
-                    if isinstance(item, Mapping):
-                        yield flatten_mapping(item)
+                yield from _listed_rows(child)
             elif isinstance(child, Mapping):
                 yield from extract_mapping_rows(child)
     elif isinstance(value, list):
-        for item in value:
-            if isinstance(item, Mapping):
-                yield flatten_mapping(item)
+        yield from _listed_rows(value)
+
+
+def _listed_rows(items: Iterable[object]) -> Iterable[Mapping[str, object]]:
+    """A row per object, and a row per message of an object that is a conversation with its own ``messages`` list.
+
+    A full Telegram Desktop export lists its conversations in ``chats.list`` (and ``left_chats.list``). Message ids
+    repeat between conversations, so each message row also names its conversation as ``chat.id`` / ``chat.name``.
+    """
+    for item in items:
+        if not isinstance(item, Mapping):
+            continue
+        yield flatten_mapping(item)
+        messages = item.get("messages")
+        if isinstance(messages, list):
+            chat = {f"chat.{key}": item[key] for key in ("id", "name", "type") if isinstance(item.get(key), (str, int))}
+            for message in messages:
+                if isinstance(message, Mapping):
+                    yield {**chat, **flatten_mapping(message)}
 
 
 def flatten_mapping(value: Mapping[str, object], *, prefix: str = "") -> dict[str, object]:

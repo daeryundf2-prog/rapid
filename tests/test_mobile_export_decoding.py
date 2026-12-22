@@ -224,6 +224,19 @@ class ExportLoadingTests(_Temp):
         self.assertEqual(source["coverage_status"], "partial")
         self.assertEqual(len(source["source_read_errors"]), 1)
 
+    def test_full_telegram_export_has_a_row_per_message(self) -> None:
+        """Telegram Desktop "Export Telegram data" (result.json): ``chats.list[]`` and ``left_chats.list[]`` are chats
+        with ``name``, ``type``, ``id`` and ``messages``. Message ids start at 1 in every chat."""
+        def chat(number: int, *texts: str) -> dict:
+            return {"name": f"Chat {number}", "type": "personal_chat", "id": number, "messages": [
+                {"id": n, "type": "message", "date": "2023-11-14T22:13:20", "from": "Kim", "text": text, "text_entities": [{"type": "plain", "text": text}]}
+                for n, text in enumerate(texts, 1)]}
+
+        payload = {"about": "x", "chats": {"about": "y", "list": [chat(7, "hi", "yo"), chat(8, "안녕")]}, "left_chats": {"list": [chat(9, "bye"), "noise"]}}
+        rows = [r.details for r in collect_mobile_export(self.write("result.json", json.dumps(payload))) if r.artifact_type == "mobile-message"]
+        self.assertEqual([(r["conversation_id"], r["conversation_title"], r["message_id"], r["message_text"]) for r in rows],
+                         [("7", "Chat 7", "1", "hi"), ("7", "Chat 7", "2", "yo"), ("8", "Chat 8", "1", "안녕"), ("9", "Chat 9", "1", "bye")])
+
     def test_call_rows_from_the_file_name(self) -> None:
         """A call log without a call column is recognised by its file name; the same row in any other file is not a call."""
         body = "number,date,duration\n+8210,1700000000,61\n"
