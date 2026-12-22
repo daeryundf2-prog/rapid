@@ -719,6 +719,25 @@ class HostsFileTests(CollectorTestCase):
         self.assertEqual((entry["line_number"], entry["host_name"]), (12001, "bank.example"))
         self.assertEqual((summary["entry_count"], summary["scan_truncated"]), (1, False))
 
+    def test_address_kinds(self) -> None:
+        """127.0.0.0/8 and ::1 are loopback (RFC 1122, RFC 4291), fc00::/7 is private (RFC 4193), fe80::/10 link-local."""
+        kinds = {
+            "127.0.0.2": "loopback-or-null",
+            "::": "loopback-or-null",
+            "0.0.0.0": "loopback-or-null",
+            "172.31.0.1": "private-address",
+            "172.32.0.1": "routable-address",
+            "fd12::1": "private-address",
+            "fe80::1": "private-address",
+            "2001:db8::1": "routable-address",
+            "not-an-address": "unrecognized-address",
+        }
+        rows = self.rows("".join(f"{address} name{index}\r\n" for index, address in enumerate(kinds)))
+        self.assertEqual({row["address"]: row["redirect_kind"] for row in rows[:-1]}, kinds)
+        flagged = {row["address"] for row in rows[:-1] if "hosts-redirects-to-routable-address" in row["risk_flags"]}
+        self.assertEqual(flagged, {"172.32.0.1", "2001:db8::1"})
+
+
 class FirewallLogTests(CollectorTestCase):
     def test_every_entry_is_counted(self) -> None:
         """pfirewall.log grows to its configured size (4,096 KB by default), far beyond 500 lines."""

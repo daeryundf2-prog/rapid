@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ipaddress
 import xml.etree.ElementTree as ET
 from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
@@ -43,6 +44,11 @@ HOSTS_FILE_PATHS = (
 HOSTS_MAX_BYTES = 4 * 1024 * 1024
 HOSTS_MAX_ENTRIES = 1000
 HOSTS_MAX_NAMES_PER_LINE = 20
+# WHY: RFC 1918, RFC 3927, RFC 4193 and RFC 4291; is_private would also take documentation and other special ranges.
+HOSTS_PRIVATE_NETWORKS = tuple(
+    ipaddress.ip_network(network)
+    for network in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16", "fc00::/7", "fe80::/10")
+)
 
 
 def collect_hosts_file(root: Path) -> Iterable[ArtifactRecord]:
@@ -164,12 +170,13 @@ def parse_hosts_lines(lines: Sequence[str]) -> tuple[list[dict[str, object]], in
 
 def hosts_redirect_kind(address: str) -> str:
     """항목이 어디로 보내는지 — 차단인지 다른 호스트로 돌리는지."""
-    value = address.strip().lower()
-    if value in {"127.0.0.1", "::1", "0.0.0.0", "0:0:0:0:0:0:0:1"}:
+    try:
+        parsed = ipaddress.ip_address(address.strip().partition("%")[0])
+    except ValueError:
+        return "unrecognized-address"
+    if parsed.is_loopback or parsed.is_unspecified:
         return "loopback-or-null"
-    if value.startswith(("10.", "192.168.", "169.254.")) or any(
-        value.startswith(f"172.{octet}.") for octet in range(16, 32)
-    ):
+    if any(parsed in network for network in HOSTS_PRIVATE_NETWORKS):
         return "private-address"
     return "routable-address"
 
