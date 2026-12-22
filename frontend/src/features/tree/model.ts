@@ -114,7 +114,7 @@ export function buildTreeModel(input: TreeModelInput): TreeModelNode[] {
       "이 처리 작업에는 타임라인 산출물이 없습니다",
       loaded,
     ),
-    dataNode("docs", "문서/메일", docsCount(input), "docs-index 산출물이 없는 처리 작업입니다", loaded),
+    dataNode("docs", "문서/메일", docsCount(input), "이 처리 작업에는 문서 목록이 없습니다", loaded),
     dataNode(
       "indicators",
       indicatorsLabel(input.tree, "IOC/위험"),

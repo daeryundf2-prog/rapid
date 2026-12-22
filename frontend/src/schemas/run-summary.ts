@@ -88,6 +88,7 @@ safety: {
 dry_run: boolean
 read_only: boolean
 extract?: boolean
+docs_index?: boolean
 max_extract_size_bytes: number
 max_file_count: number
 memory_cap_bytes: number
