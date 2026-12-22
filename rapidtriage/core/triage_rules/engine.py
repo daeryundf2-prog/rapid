@@ -664,7 +664,7 @@ def _write_outputs(
         "rows_scanned": dict(scanned),
         "skipped_sources": skipped,
         "suppressed": dict(collector.suppressed),
-        # Rules that left rows out of their comparison, with the number of rows.
+        # WHY: evidence rows a rule left out of its comparison are stated, not hidden.
         "rule_limits": dict(ctx.shared.get("rule_limits") or {}),
         "rule_errors": dict(errors),
         "incident_window": {"start": ctx.incident_start.isoformat() if ctx.incident_start else None, "end": ctx.incident_end.isoformat() if ctx.incident_end else None},

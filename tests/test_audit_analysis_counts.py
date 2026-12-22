@@ -10,6 +10,8 @@ from rapidtriage.core.analysis.correlated_timeline import build_correlated_timel
 from rapidtriage.core.analysis.entities import build_entity_view
 from rapidtriage.core.case_db.time_analysis import build_clock_skew_analysis
 from rapidtriage.core.case_report import build_case_report_markdown
+from rapidtriage.core.derived.engine import iter_items
+from rapidtriage.core.derived.normalize import person_key
 from rapidtriage.core.reporting import append_extract_section, append_hit_sections
 from rapidtriage.core.run.summary.disclosures import summarize_input_row_truncation
 from rapidtriage.core.timeline.stats import TimelineStats
@@ -147,6 +149,17 @@ class TimelineCountTests(unittest.TestCase):
         matrix = result["clock_skew_baseline_manifest"]["clock_skew_range_matrix"]
         self.assertEqual(matrix["warning_type_counts"], {"timestamp-before-1980": 100, "timestamp-in-future": 1})
         self.assertEqual((matrix["warning_count"], result["summary"]["warning_count"], len(result["warnings"])), (101, 101, 100))
+
+class PeopleTests(unittest.TestCase):
+    def test_every_recipient_counts_when_a_display_name_has_a_comma(self) -> None:
+        """RFC 5322 3.4 mailbox-list; Outlook writes "Surname, Name" as the display name."""
+        for header, expected in (
+            ('"Kim, Min" <kim@a.example>, lee@b.example', ["kim@a.example", "lee@b.example"]),
+            ('Kim, Min <kim@a.example>; "park@c.example" <park@c.example>', ["kim@a.example", "park@c.example"]),
+            ('"Kim, Min" <kim@a.example>', ["kim@a.example"]),
+            ("kim@a.example, lee@b.example", ["kim@a.example", "lee@b.example"]),
+        ):
+            self.assertEqual([person_key(str(item)) for item in iter_items(header, "person_recipient")], expected, header)
 
 
 if __name__ == "__main__":
