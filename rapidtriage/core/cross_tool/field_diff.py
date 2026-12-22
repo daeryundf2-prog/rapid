@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+import itertools
 from collections import deque
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 
 from .limits import MAX_FIELD_MISMATCH_SAMPLES
 
@@ -69,9 +70,10 @@ def common_record_pairs(
 ) -> tuple[list[str], list[RecordPair]]:
     """Return all shared key variants and one ``(key, rapid fields, reference fields)`` per shared record.
 
-    A key that names one row on each side joins these two rows. A key that several rows share (a record number used by
-    two channels, a registry key with many values) joins only rows that are still alone: rows that agree first, then
-    rows with the same ``identity_fields``, then rows of which one side has no identity, in row order.
+    Rows that are equal in every field are joined first, then the two rows of a key that names one row on each side. A
+    key that several rows share (a record number used by two channels, a registry key with many values) joins only rows
+    that are still alone: rows that agree in the common fields, then rows with the same ``identity_fields``, then, in
+    row order, rows whose filled identity fields do not contradict each other.
     """
     shared = sorted(set(rapid_index.rows) & set(reference_index.rows))
     pairs: list[RecordPair] = []
@@ -85,8 +87,20 @@ def common_record_pairs(
             used.update(pair)
             pairs.append((key, rapid_fields, reference_fields))
 
+    by_strength = sorted(shared, key=lambda item: (rapid_index.rows[item][0][0], item))
+    contents = {
+        id(fields): frozenset(fields.items()) for index in (rapid_index, reference_index) for key in shared for _, fields in index.rows[key]
+    }
+    for key in by_strength:
+        equal: dict[frozenset[tuple[str, str]], deque[dict[str, str]]] = {}
+        for _, fields in reference_index.rows[key]:
+            if id(fields) not in used:
+                equal.setdefault(contents[id(fields)], deque()).append(fields)
+        for _, fields in rapid_index.rows[key]:
+            if id(fields) not in used and equal.get(contents[id(fields)]):
+                join(key, fields, equal[contents[id(fields)]].popleft())
     ambiguous: list[str] = []
-    for key in sorted(shared, key=lambda item: (rapid_index.rows[item][0][0], item)):
+    for key in by_strength:
         rapid_rows, reference_rows = rapid_index.rows[key], reference_index.rows[key]
         if len(rapid_rows) == 1 and len(reference_rows) == 1:
             join(key, rapid_rows[0][1], reference_rows[0][1])
@@ -128,16 +142,31 @@ def _join_rows_of_one_key(
         taken = {id(fields) for _, fields in found}
         rapid_rows, reference_rows = rapid_left, [fields for fields in reference_rows if id(fields) not in taken]
 
-    named: deque[dict[str, str]] = deque()
-    nameless: deque[dict[str, str]] = deque()
+    by_value: dict[tuple[str, str], list[dict[str, str]]] = {}
+    by_filled: dict[frozenset[str], deque[dict[str, str]]] = {}
     for fields in reference_rows:
-        (named if any(fields.get(name) for name in identity) else nameless).append(fields)
+        filled = [name for name in identity if fields.get(name)]
+        by_filled.setdefault(frozenset(filled), deque()).append(fields)
+        for name in filled:
+            by_value.setdefault((name, fields[name]), []).append(fields)
+    taken = set()
     for fields in rapid_rows:
-        if nameless:
-            found.append((fields, nameless.popleft()))
-        elif named and not any(fields.get(name) for name in identity):
-            found.append((fields, named.popleft()))
+        filled = [name for name in identity if fields.get(name)]
+        same_value = (row for name in filled for row in by_value.get((name, fields[name]), ()))
+        nothing_shared = (row for names, rows in by_filled.items() if names.isdisjoint(filled) for row in _untaken(rows, taken))
+        for partner in itertools.chain(same_value, nothing_shared):
+            if id(partner) not in taken and all(partner.get(name, fields[name]) == fields[name] for name in filled):
+                taken.add(id(partner))
+                found.append((fields, partner))
+                break
     return found
+
+
+def _untaken(rows: deque[dict[str, str]], taken: set[int]) -> Iterator[dict[str, str]]:
+    while rows and id(rows[0]) in taken:
+        rows.popleft()
+    if rows:
+        yield rows[0]
 
 
 def diff_common_fields(

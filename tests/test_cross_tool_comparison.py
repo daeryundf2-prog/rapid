@@ -209,6 +209,18 @@ class RecordJoinTests(DatasetCase):
                 self.assertEqual((compared["mismatch_count"], compared["mismatch_samples"]), (0, []))
                 self.assertEqual(compared["common_record_count"], sum(row in rows for row in reference))
 
+    def test_equal_rows_are_joined_before_similar_ones(self) -> None:
+        timed = {"artifact_family": "bam", "executable_path": "/b", "user_sid": "S-1-5-18", "timestamp": "t2"}
+        plain = {key: value for key, value in timed.items() if key != "timestamp"}
+        compared = self.compare([timed, plain], [plain])["execution_artifact_field_comparison"]
+        self.assertEqual((compared["common_record_count"], compared["mismatch_count"], compared["missing_common_field_count"]), (1, 0, 0))
+
+    def test_a_row_without_one_identity_column_is_still_compared(self) -> None:
+        same = {"usn": 8, "record_cursor": 0, "file_name": "a", "reason": "create"}
+        rapid = [same, {"usn": 8, "file_name": "b", "reason": "create"}]
+        reference = [same, {"usn": 8, "record_cursor": 80, "file_name": "b", "reason": "delete"}]
+        self.assertEqual(self.mismatches(self.compare(rapid, reference), "usn_field_comparison"), {("reason", "create", "delete")})
+
     def test_rows_after_the_field_limit_are_not_passed_as_compared(self) -> None:
         rows = [self.event("Security", number, f"u{number}") for number in range(1, 6)]
         changed = [*rows[:4], self.event("Security", 5, "EVIL")]
