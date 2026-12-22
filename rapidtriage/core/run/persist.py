@@ -21,6 +21,7 @@ from collections.abc import Callable, Iterator, Mapping
 from pathlib import Path
 
 from ..case_db.database import CaseDatabase, iter_output_member
+from ..case_db.parallel_fts import parallel_index_workers
 from ..case_db.run_attribution import RUN_IMPORTED_ACTION, attributed_evidence_source_id
 from ..docs import extract_document_text
 
@@ -242,6 +243,7 @@ def build_run_case_db(
         "outputs": {key: str(value) for key, value in outputs.items()},
     }
     document_texts = None
+    document_text_bytes = docs_text_spool.stat().st_size if docs_text_spool and docs_text_spool.is_file() else 0
     # The import allocates millions of short-lived rows; in a run process
     # holding large live object graphs every cyclic-GC pass walks all of them
     # (refcounting still frees the rows), so the collector is paused for the
@@ -279,6 +281,7 @@ def build_run_case_db(
                 document_texts=document_texts,
                 hash_files=False,
                 input_fingerprint=input_fingerprint,
+                document_index_workers=parallel_index_workers(document_text_bytes),
                 on_progress=case_db_import_reporter(on_progress) if on_progress is not None else None,
             )
             if previous is not None:
