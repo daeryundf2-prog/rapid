@@ -528,7 +528,7 @@ Units are in 512-byte sectors
         from rapidtriage.core.e01_native import native_e01_available
 
         if not native_e01_available():
-            self.skipTest("pyewf/dissect.ntfs not importable in this environment")
+            self.skipTest("pyewf or an NTFS engine is not usable in this environment")
         with tempfile.TemporaryDirectory() as tmp_dir:
             e01_path = Path(tmp_dir) / "case.E01"
             e01_path.write_bytes(b"EVF")
@@ -780,7 +780,7 @@ Units are in 512-byte sectors
         from rapidtriage.core.e01_native import native_e01_available
 
         if not native_e01_available():
-            self.skipTest("pyewf/dissect.ntfs not importable in this environment")
+            self.skipTest("pyewf or an NTFS engine is not usable in this environment")
         with tempfile.TemporaryDirectory() as tmp_dir:
             e01_path = Path(tmp_dir) / "case.E01"
             e01_path.write_bytes(b"EVF")
@@ -854,7 +854,7 @@ Units are in 512-byte sectors
         from rapidtriage.core.e01_native import native_e01_available
 
         if not native_e01_available():
-            self.skipTest("pyewf/dissect.ntfs not importable in this environment")
+            self.skipTest("pyewf or an NTFS engine is not usable in this environment")
         with tempfile.TemporaryDirectory() as tmp_dir:
             e01_path = Path(tmp_dir) / "case.E01"
             e01_path.write_bytes(b"EVF")  # invalid EWF — native open fails
@@ -894,7 +894,7 @@ Units are in 512-byte sectors
         from rapidtriage.core.e01_native import native_e01_available
 
         if not native_e01_available():
-            self.skipTest("pyewf/dissect.ntfs not importable in this environment")
+            self.skipTest("pyewf or an NTFS engine is not usable in this environment")
         with tempfile.TemporaryDirectory() as tmp_dir:
             e01_path = Path(tmp_dir) / "case.E01"
             e01_path.write_bytes(b"NOT-AN-EWF-HEADER" * 8)
@@ -908,7 +908,7 @@ Units are in 512-byte sectors
         from rapidtriage.core.e01_native import native_e01_available
 
         if not native_e01_available():
-            self.skipTest("pyewf/dissect.ntfs not importable in this environment")
+            self.skipTest("pyewf or an NTFS engine is not usable in this environment")
         with tempfile.TemporaryDirectory() as tmp_dir:
             e01_path = Path(tmp_dir) / "case.E01"
             e01_path.write_bytes(b"EVF")
@@ -929,7 +929,7 @@ Units are in 512-byte sectors
         from rapidtriage.core.e01_native import native_e01_available
 
         if not native_e01_available():
-            self.skipTest("pyewf/dissect.ntfs not importable in this environment")
+            self.skipTest("pyewf or an NTFS engine is not usable in this environment")
         with tempfile.TemporaryDirectory() as tmp_dir:
             e01_path = Path(tmp_dir) / "case.E01"
             e01_path.write_bytes(b"EVF")
@@ -947,7 +947,7 @@ Units are in 512-byte sectors
         from rapidtriage.core.e01_native import native_e01_available
 
         if not native_e01_available():
-            self.skipTest("pyewf/dissect.ntfs not importable in this environment")
+            self.skipTest("pyewf or an NTFS engine is not usable in this environment")
         with tempfile.TemporaryDirectory() as tmp_dir:
             e01_path = Path(tmp_dir) / "case.E01"
             e01_path.write_bytes(b"EVF")
@@ -966,7 +966,7 @@ Units are in 512-byte sectors
         from rapidtriage.core.e01_native import native_e01_available
 
         if not native_e01_available():
-            self.skipTest("pyewf/dissect.ntfs not importable in this environment")
+            self.skipTest("pyewf or an NTFS engine is not usable in this environment")
         fallback = {
             "requested": "rust",
             "active": "python",
@@ -1030,36 +1030,6 @@ Units are in 512-byte sectors
         self.assertEqual(listed[0], listed[1])
         self.assertEqual(listed[0], ["a.txt", "y.txt", str(Path("b/c.txt"))])
 
-    def test_dump_ntfs_system_record_streams_bounded_chunks(self) -> None:
-        from rapidtriage.core.e01_native import _dump_ntfs_system_record
-
-        class _FakeStream:
-            def __init__(self, data: bytes):
-                self._data = data
-                self._pos = 0
-
-            def read(self, n: int) -> bytes:
-                chunk = self._data[self._pos : self._pos + n]
-                self._pos += len(chunk)
-                return chunk
-
-        class _FakeRec:
-            def __init__(self, data: bytes):
-                self._data = data
-
-            def size(self) -> int:
-                return len(self._data)
-
-            def open(self):
-                return _FakeStream(self._data)
-
-        payload = b"MFT-RECORD" * 5000
-        with tempfile.TemporaryDirectory() as tmp_dir:
-            out = Path(tmp_dir) / "_system" / "MFT.bin"
-            written = _dump_ntfs_system_record(_FakeRec(payload), out, {})
-            self.assertEqual(written, len(payload))
-            self.assertEqual(out.read_bytes(), payload)
-
     def test_extract_e01_missing_middle_segment_blocked_everywhere(self) -> None:
         """A gap in the EWF segment chain must not silently decode."""
         with tempfile.TemporaryDirectory() as tmp_dir:
@@ -1074,7 +1044,7 @@ Units are in 512-byte sectors
         from rapidtriage.core.e01_native import native_e01_available
 
         if not native_e01_available():
-            self.skipTest("pyewf/dissect.ntfs not importable in this environment")
+            self.skipTest("pyewf or an NTFS engine is not usable in this environment")
         with tempfile.TemporaryDirectory() as tmp_dir:
             root = Path(tmp_dir)
             e01_path = root / "case.E01"

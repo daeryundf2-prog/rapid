@@ -12,6 +12,7 @@ import errno
 import hashlib
 import io
 import json
+import mmap
 import re
 import shutil
 import sqlite3
@@ -290,6 +291,18 @@ def read_u64(blob: bytes, offset: int) -> int:
     if offset < 0 or offset + 8 > len(blob):
         return 0
     return int.from_bytes(blob[offset : offset + 8], "little", signed=False)
+
+
+def find_bytes(blob: bytes | mmap.mmap, needle: bytes, start: int = 0, end: int | None = None) -> int:
+    """``blob.find(needle, start, end)`` for ``start >= 0``, safe on a memory map that ends on a page boundary."""
+    # WHY: ``mmap.find`` of CPython 3.11.0-3.11.4 reads the byte after the range (gh-105235); past a page-aligned
+    # evidence file that byte is unmapped and the read kills the process, so the last byte is compared separately.
+    size = len(blob)
+    if end is None or end >= size:
+        hit = blob.find(needle, start, max(size - 1, 0))
+        last = size - len(needle)
+        return last if hit < 0 and last >= start and blob[last:] == needle else hit
+    return blob.find(needle, start, end)
 
 
 def decode_utf16le_string(blob: bytes) -> str:
