@@ -11,7 +11,7 @@
     1,
     "EXIF DateTime represents camera wall time; assigning the workstation zone invents evidence."
   ],
-  "DTZ001|rapidtriage/artifacts/windows/ese_native.py|parse_column_value|1972488823f817526ea1": [
+  "DTZ001|rapidtriage/artifacts/windows/ese_native/values.py|parse_column_value|1972488823f817526ea1": [
     1,
     "The ESE OLE Automation date uses a floating calendar epoch."
   ],
@@ -51,7 +51,7 @@
     1,
     "Compact export timestamps deliberately emit local-unknown for a missing source zone."
   ],
-  "DTZ007|rapidtriage/artifacts/windows/execution.py|amcache_us_datetime_iso|90948717be8beb5eb7f3": [
+  "DTZ007|rapidtriage/artifacts/windows/execution/amcache_rows.py|amcache_us_datetime_iso|90948717be8beb5eb7f3": [
     1,
     "Compatibility inventory text is decoded in its recorded wall time."
   ],
@@ -147,27 +147,27 @@
     1,
     "Legacy incremental reader needs a shared descriptor while retaining row caps and per-file errors."
   ],
-  "split-open|rapidtriage/artifacts/windows/execution.py|build_native_amcache_records|cbbeece60de47abc8502": [
-    1,
-    "Legacy incremental reader needs a shared descriptor while retaining row caps and per-file errors."
-  ],
-  "split-open|rapidtriage/artifacts/windows/execution.py|build_native_bam_dam_records|cbbeece60de47abc8502": [
-    1,
-    "Legacy incremental reader needs a shared descriptor while retaining row caps and per-file errors."
-  ],
-  "split-open|rapidtriage/artifacts/windows/execution.py|build_native_shimcache_records|cbbeece60de47abc8502": [
-    1,
-    "Legacy incremental reader needs a shared descriptor while retaining row caps and per-file errors."
-  ],
-  "split-open|rapidtriage/artifacts/windows/execution.py|collect_powershell_history|396ddce95447d54699c1": [
-    1,
-    "Legacy text sidecar decoding has its own error and newline semantics; migrate with parity cases."
-  ],
   "split-open|rapidtriage/artifacts/windows/execution.py|collect_srum_imports|c9ecaae0162a9f9f1614": [
     1,
     "Legacy incremental reader needs a shared descriptor while retaining row caps and per-file errors."
   ],
   "split-open|rapidtriage/artifacts/windows/execution.py|collect_srum_imports|cada5dae1022c400f64e": [
+    1,
+    "Legacy incremental reader needs a shared descriptor while retaining row caps and per-file errors."
+  ],
+  "split-open|rapidtriage/artifacts/windows/execution/amcache.py|build_native_amcache_records|cbbeece60de47abc8502": [
+    1,
+    "Legacy incremental reader needs a shared descriptor while retaining row caps and per-file errors."
+  ],
+  "split-open|rapidtriage/artifacts/windows/execution/bam_dam.py|build_native_bam_dam_records|cbbeece60de47abc8502": [
+    1,
+    "Legacy incremental reader needs a shared descriptor while retaining row caps and per-file errors."
+  ],
+  "split-open|rapidtriage/artifacts/windows/execution/powershell_history.py|collect_powershell_history|396ddce95447d54699c1": [
+    1,
+    "Legacy text sidecar decoding has its own error and newline semantics; migrate with parity cases."
+  ],
+  "split-open|rapidtriage/artifacts/windows/execution/shimcache.py|build_native_shimcache_records|cbbeece60de47abc8502": [
     1,
     "Legacy incremental reader needs a shared descriptor while retaining row caps and per-file errors."
   ],
