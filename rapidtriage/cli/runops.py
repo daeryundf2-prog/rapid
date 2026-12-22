@@ -860,7 +860,7 @@ def handle_enterprise_policy(args: argparse.Namespace, parser: argparse.Argument
             print_json(payload)
         else:
             print("RapidTriage enterprise policy")
-            print(f"Telemetry enabled: {payload['telemetry']['enabled']}")
+            print(f"Local usage recording: {'on' if payload['telemetry']['enabled'] else 'off'} (nothing is uploaded)")
             print(f"License required: {payload['license_activation']['required']}")
             print(f"RBAC status: {payload['rbac']['status']}")
             print(f"Multi-user server: {payload['multi_user_case_server']['status']}")

@@ -443,7 +443,7 @@ Latest hardening: release manifests now include `linux-package-workflow-manifest
 
 61. Local-only enterprise policy.
 Acceptance: no telemetry, no hidden upload, localhost default, remote bind requires explicit auth token and warning.
-Current internal progress: enterprise policy output now emits item #61 functional profile with telemetry disabled, evidence/crash uploads disabled, localhost default, remote auth-token requirement, auth configured state, and explicit network-egress/local-only policy diff blockers. Remaining commercial blocker: independent local-only deployment review, network egress smoke evidence, and remote-bind auth test logs.
+Current internal progress: enterprise policy output now emits item #61 functional profile with the real local usage-recording state, telemetry uploads disabled, evidence/crash uploads disabled, localhost default, remote auth-token requirement, auth configured state, and explicit network-egress/local-only policy diff blockers. Remaining commercial blocker: independent local-only deployment review, network egress smoke evidence, and remote-bind auth test logs.
 Latest hardening: enterprise policy telemetry output now includes `local-only-deployment-manifest-v1` with stable hash, upload surface inventory, zero known outbound endpoint inventory, network bind/auth boundary, crash upload boundary, verification commands, egress/auth evidence slots, and explicit external network-smoke/deployment-policy blockers.
 
 62. Backup/restore/migration.

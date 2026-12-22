@@ -230,7 +230,7 @@ class RapidTriageOpsTests(unittest.TestCase):
         )
         self.assertEqual(payload["telemetry"]["functional_priority_profile"]["item_number"], 61)
         self.assertEqual(payload["telemetry"]["functional_priority_profile"]["batch_id"], "commercial-uplift-061-065")
-        self.assertTrue(payload["telemetry"]["functional_priority_profile"]["implemented_controls"]["telemetry_disabled"])
+        self.assertTrue(payload["telemetry"]["functional_priority_profile"]["implemented_controls"]["telemetry_uploads_disabled"])
         self.assertTrue(
             payload["telemetry"]["functional_priority_profile"]["implemented_controls"][
                 "upload_surface_inventory_emitted"
@@ -2030,7 +2030,7 @@ class RapidTriageOpsTests(unittest.TestCase):
                 "trusted-local-only-deployment-policy-and-network-egress-smoke",
                 enterprise_governance["required_outputs_before_commercial_claim"],
             )
-            self.assertEqual(enterprise_governance["evidence_chain"][0]["component"], "telemetry-free-local-only-mode")
+            self.assertEqual(enterprise_governance["evidence_chain"][0]["component"], "local-only-enterprise-mode")
             enterprise_by_number = {item["number"]: item for item in enterprise_governance["items"]}
             self.assertEqual(enterprise_by_number[106]["produces"], "enterprise-policy.telemetry")
             self.assertIn(

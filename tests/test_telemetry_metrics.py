@@ -242,6 +242,51 @@ class TelemetryApiTests(unittest.TestCase):
         metrics = self.client.get("/api/telemetry/metrics").json()
         self.assertEqual(metrics["event_count"], 2)
 
+    def test_settings_show_and_change_whether_this_pc_records(self) -> None:
+        state = self.client.get("/api/telemetry/settings").json()
+        self.assertEqual(set(state), {"recording", "reason", "locked"})
+        self.assertEqual((state["recording"], state["locked"]), (True, False))
+        off = self.client.put("/api/telemetry/settings", json={"enabled": False})
+        self.assertEqual(off.status_code, 200)
+        self.assertEqual((off.json()["recording"], off.json()["locked"]), (False, False))
+        self.assertIn("껐습니다", off.json()["reason"])
+        event = {"event": "review_tag_applied", "props": {"action": "tag", "row_count": 1}}
+        self.assertEqual(self.client.post("/api/telemetry/events", json=event).json(), {"recorded": False})
+        self.assertTrue(self.client.put("/api/telemetry/settings", json={"enabled": True}).json()["recording"])
+
+    def test_the_environment_variable_locks_the_setting(self) -> None:
+        with mock.patch.dict(os.environ, {DISABLE_ENV: "off"}):
+            state = self.client.get("/api/telemetry/settings").json()
+            refused = self.client.put("/api/telemetry/settings", json={"enabled": True})
+        self.assertEqual((state["recording"], state["locked"]), (False, True))
+        self.assertIn(DISABLE_ENV, state["reason"])
+        self.assertEqual((refused.status_code, refused.json()["detail"]), (409, state["reason"]))
+        self.assertFalse((self.dir / "settings.json").exists())
+
+    def test_an_unreadable_setting_stops_recording_until_it_is_saved_again(self) -> None:
+        self.dir.mkdir(parents=True, exist_ok=True)
+        (self.dir / "settings.json").write_bytes(b"\xff{")
+        state = self.client.get("/api/telemetry/settings").json()
+        self.assertEqual((state["recording"], state["locked"]), (False, False))
+        self.assertIn("읽을 수 없어", state["reason"])
+        self.assertTrue(self.client.put("/api/telemetry/settings", json={"enabled": True}).json()["recording"])
+
+    def test_settings_need_the_token_and_a_real_boolean(self) -> None:
+        anonymous = TestClient(self.client.app)
+        self.assertEqual(anonymous.get("/api/telemetry/settings").status_code, 401)
+        self.assertEqual(anonymous.put("/api/telemetry/settings", json={"enabled": False}).status_code, 401)
+        for body in ({"enabled": "no"}, {}, {"enabled": False, "upload": True}):
+            self.assertEqual(self.client.put("/api/telemetry/settings", json=body).status_code, 422)
+        self.assertTrue(self.client.get("/api/telemetry/settings").json()["recording"])
+
+    def test_enterprise_policy_states_the_real_recording_state(self) -> None:
+        policy = self.client.get("/api/enterprise/policy").json()["telemetry"]
+        self.assertEqual((policy["enabled"], policy["uploads_enabled"]), (True, False))
+        self.client.put("/api/telemetry/settings", json={"enabled": False})
+        policy = self.client.get("/api/enterprise/policy").json()["telemetry"]
+        self.assertFalse(policy["enabled"])
+        self.assertTrue(policy["disabled_reason"])
+
     def test_unknown_event_names_are_rejected(self) -> None:
         response = self.client.post("/api/telemetry/events", json={"event": "search_term_typed", "props": {}})
         self.assertEqual(response.status_code, 422)

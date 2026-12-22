@@ -1762,12 +1762,12 @@ CORE_FORENSIC_ACCURACY_ITEMS: tuple[dict[str, object], ...] = (
     },
     {
         "number": 106,
-        "title": "Telemetry-free/local-only enterprise mode",
-        "surface": "telemetry disabled state, crash/evidence upload policy, localhost bind default, and remote auth-token guard",
+        "title": "Local-only enterprise mode (no telemetry upload)",
+        "surface": "local telemetry recording state with no upload, crash/evidence upload policy, localhost bind default, and remote auth-token guard",
         "corpus": "Enterprise policy fixtures with default local-only mode and remote-auth environment variations",
         "oracle": "network policy checklist, enterprise deployment guide, and API bind/auth configuration evidence",
         "required_checks": (
-            "telemetry disabled recorded",
+            "local telemetry recording state recorded",
             "evidence/crash upload disabled recorded",
             "localhost default recorded",
             "remote auth token requirement recorded",

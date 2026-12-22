@@ -27,6 +27,7 @@ import secrets
 import sys
 import threading
 from collections.abc import Iterator, Mapping
+from dataclasses import dataclass
 from pathlib import Path
 
 from ... import __version__
@@ -70,9 +71,9 @@ def read_settings(directory: Path | None = None) -> dict[str, object]:
         payload = json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
         return {}
-    except (OSError, json.JSONDecodeError) as exc:
+    except (OSError, ValueError) as exc:
         LOGGER.warning("telemetry settings unreadable (%s); recording stays off", type(exc).__name__)
-        return {"enabled": False}
+        return {"enabled": False, "unreadable": True}
     return payload if isinstance(payload, dict) else {}
 
 
@@ -84,19 +85,52 @@ def write_settings(*, enabled: bool, directory: Path | None = None) -> Path:
     return path
 
 
+@dataclass(frozen=True)
+class RecordingState:
+    """Whether events are recorded now, and why not.
+
+    ``code`` is a fixed English value for the CLI and the metrics report (``None`` while
+    recording). ``reason`` is one Korean sentence for the examiner: the cause and what to do
+    next. ``locked`` means the environment variable decides and the stored setting has no effect.
+    """
+
+    recording: bool
+    code: str | None
+    reason: str
+    locked: bool = False
+
+
+def recording_state(directory: Path | None = None) -> RecordingState:
+    if os.environ.get(DISABLE_ENV, "").strip().lower() in _OFF_VALUES:
+        return RecordingState(
+            False,
+            f"{DISABLE_ENV}=off",
+            f"환경 변수 {DISABLE_ENV}가 사용 기록을 껐습니다. 다시 켜려면 이 변수를 지우고 Rapid를 다시 시작하세요.",
+            locked=True,
+        )
+    settings = read_settings(directory)
+    if settings.get("enabled") is False:
+        if settings.get("unreadable"):
+            reason = "사용 기록 설정 파일을 읽을 수 없어 기록하지 않습니다. 설정을 다시 저장하면 새 파일로 바뀝니다."
+        else:
+            reason = "설정에서 사용 기록을 껐습니다."
+        return RecordingState(False, "settings.json enabled=false", reason)
+    if os.environ.get(ACTIVE_ENV) != "1":
+        return RecordingState(
+            False,
+            "not started through the rapidtriage app entry points",
+            "Rapid 실행 명령으로 시작한 서버가 아니라서 기록하지 않습니다. 기록하려면 Rapid를 종료하고 실행 파일로 다시 시작하세요.",
+        )
+    return RecordingState(True, None, "사용 기록을 이 PC에만 저장합니다. 밖으로 보내지 않습니다.")
+
+
 def disabled_reason(directory: Path | None = None) -> str | None:
     """Why nothing is recorded now (``None`` when recording is on)."""
-    if os.environ.get(DISABLE_ENV, "").strip().lower() in _OFF_VALUES:
-        return f"{DISABLE_ENV}=off"
-    if read_settings(directory).get("enabled") is False:
-        return "settings.json enabled=false"
-    if os.environ.get(ACTIVE_ENV) != "1":
-        return "not started through the rapidtriage app entry points"
-    return None
+    return recording_state(directory).code
 
 
 def is_recording() -> bool:
-    return disabled_reason() is None
+    return recording_state().recording
 
 
 def _salt(directory: Path) -> bytes:
