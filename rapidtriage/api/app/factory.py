@@ -698,6 +698,3 @@ def create_app(
     _register_whoami(api, per_user_tokens=auth.user_tokens is not None)
     _mount_console(api)
     return api
-
-
-app = create_app()
