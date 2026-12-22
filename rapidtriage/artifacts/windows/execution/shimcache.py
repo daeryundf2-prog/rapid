@@ -327,12 +327,10 @@ def decode_shimcache_value_data(data: bytes) -> tuple[list[dict[str, object]], d
         if profile["format"] in {"win8", "win8.1"}:
             package_len = int.from_bytes(body[cursor : cursor + 2], "little") if cursor + 2 <= len(body) else 0
             cursor += 2 + package_len
-            if cursor + 20 <= len(body):
-                flags = read_u32(body, cursor)
-                low = read_u32(body, cursor + 12)
-                high = read_u32(body, cursor + 16)
-                entry["exec_flag"] = bool(flags & 0x2)
-                entry["last_mod_date"] = filetime_to_iso_ticks((high << 32) | low)
+            if cursor + 16 <= len(body):
+                # WHY: entry format: insertion flags, shim flags (4 bytes each), then the last modified FILETIME.
+                entry["exec_flag"] = bool(read_u32(body, cursor) & 0x2)
+                entry["last_mod_date"] = filetime_to_iso_ticks(int.from_bytes(body[cursor + 8 : cursor + 16], "little"))
         else:
             if cursor + 8 <= len(body):
                 low = read_u32(body, cursor)
