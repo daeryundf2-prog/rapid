@@ -9,6 +9,7 @@ import type { CanonicalCounts, RunTree } from "../../api/runs";
 import type { ReviewStatus } from "../../contracts/collection";
 import { formatSearchQuery } from "../case/searchState";
 import { type ArtifactCategory, groupByCategory } from "../tree/categories";
+import { reviewCount } from "../tree/model";
 import { artifactKindNodes } from "../tree/model/serverTree";
 
 // --- stages -----------------------------------------------------------------
@@ -70,11 +71,12 @@ export function stageRows(progress: ProgressLike | null | undefined, now = Date.
 export function formatDuration(value: number | null | undefined): string {
   if (typeof value !== "number" || !Number.isFinite(value)) return "—";
   if (value < 1000) return `${Math.round(value)}ms`;
-  const s = value / 1000;
-  if (s < 60) return `${s.toFixed(1)}초`;
-  const m = Math.floor(s / 60);
-  if (m < 60) return `${m}분 ${Math.round(s % 60)}초`;
-  return `${Math.floor(m / 60)}시간 ${m % 60}분`;
+  const tenths = Math.round(value / 100);
+  if (tenths < 600) return `${(tenths / 10).toFixed(1)}초`;
+  const seconds = Math.round(value / 1000);
+  if (seconds < 3600) return `${Math.floor(seconds / 60)}분 ${seconds % 60}초`;
+  const minutes = Math.round(value / 60_000);
+  return `${Math.floor(minutes / 60)}시간 ${minutes % 60}분`;
 }
 
 // --- artifact categories ----------------------------------------------------
@@ -136,7 +138,7 @@ export function reviewSummary(review: ReviewCounts | undefined): { rows: ReviewS
     if (review) {
       if (row.key === "include-in-report") count = review.report_candidates ?? 0;
       else if (row.key === "bookmark") count = review.case_json?.bookmarks ?? 0;
-      else count = review.by_status?.[row.key] ?? 0;
+      else count = reviewCount(review, row.key) ?? 0;
     }
     return { ...row, count };
   });

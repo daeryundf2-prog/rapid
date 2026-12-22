@@ -216,7 +216,12 @@ export function disclosureItems(summary: RunSummary | undefined): DisclosureItem
           text: missing.map(([name, info]) => (info.note ? info.note : name)).join("; "),
           tone: "warn",
         }
-      : { id: "missing-tools", label: "누락 도구", text: "없음", tone: "info" },
+      : {
+          id: "missing-tools",
+          label: "누락 도구",
+          text: d.missing_tools ? "없음" : "확인 기록 없음",
+          tone: "info",
+        },
   );
 
   const caps = Object.entries(d.caps ?? {}).filter(([, flags]) => Array.isArray(flags) && flags.length);
@@ -230,7 +235,7 @@ export function disclosureItems(summary: RunSummary | undefined): DisclosureItem
             .join("; ")})`,
           tone: "warn",
         }
-      : { id: "caps", label: "상한·절단", text: "적용된 단계 없음", tone: "info" },
+      : { id: "caps", label: "상한·절단", text: d.caps ? "적용된 단계 없음" : "기록 없음", tone: "info" },
   );
 
   const tz = d.timezone?.evidence_timezone;

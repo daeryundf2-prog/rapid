@@ -226,6 +226,14 @@ export function questionCards(model: readonly TreeModelNode[]): QuestionCard[] {
   });
 }
 
+/** Part of a whole in percent; a part that is neither nothing nor all never reads 0% or 100%. */
+export function shareText(part: number, total: number): string {
+  if (!total || !part) return "0%";
+  if (part === total) return "100%";
+  const percent = Math.round((part / total) * 100);
+  return percent < 1 ? "1% 미만" : percent > 99 ? "99% 초과" : `${percent}%`;
+}
+
 /** True when a completed run collected nothing at all (the numbers would read 0 0 0 0). */
 export function isEmptyRun(counts: CanonicalCounts | undefined): boolean {
   if (!counts) return false;
