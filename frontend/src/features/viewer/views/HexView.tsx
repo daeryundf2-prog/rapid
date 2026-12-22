@@ -63,6 +63,11 @@ export function HexView({ runId, path, size: declaredSize, highlight, staticRows
     const maxFirst = Math.max(1, rows - Math.ceil(FALLBACK_VIEWPORT / HEX_ROW_HEIGHT));
     return (Math.min(firstRow, maxFirst) / maxFirst) * (MAX_SCROLL_PX - FALLBACK_VIEWPORT);
   });
+  // WHY: past 4 MB of rows one scroll pixel spans many rows; the row of a byte offset is kept exactly.
+  const [placed, setPlaced] = useState(() => ({
+    top: scrollTop,
+    row: Math.max(0, Math.floor(initialCursor / BYTES_PER_ROW) - 2),
+  }));
   const [gotoText, setGotoText] = useState(formatOffset(initialCursor, size));
   const [gotoError, setGotoError] = useState<string | null>(null);
   /** The analyst moved the cursor: from then on its position is read out (F26). */
@@ -106,7 +111,10 @@ export function HexView({ runId, path, size: declaredSize, highlight, staticRows
     [scaled, contentHeight, viewport, maxFirstRow],
   );
 
-  const firstRow = firstRowFromScroll(scrollTop);
+  const firstRow =
+    scaled && Math.abs(scrollTop - placed.top) < 1
+      ? Math.min(maxFirstRow, placed.row)
+      : firstRowFromScroll(scrollTop);
 
   const scrollToFirstRow = useCallback(
     (row: number) => {
@@ -114,6 +122,7 @@ export function HexView({ runId, path, size: declaredSize, highlight, staticRows
       const top = scrollForRow(clamped);
       if (scrollRef.current) scrollRef.current.scrollTop = top;
       setScrollTop(top);
+      setPlaced({ top, row: clamped });
     },
     [maxFirstRow, scrollForRow],
   );

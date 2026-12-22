@@ -193,6 +193,28 @@ describe("main window host (U-F2)", () => {
     expect(useAppStore.getState().route.mode).toBe("hex");
   });
 
+  it("takes a new byte range on the same row from the window and keeps the row's fields", () => {
+    const bus = makeBus();
+    setChannelFactory(bus.factory);
+    vi.stubGlobal("BroadcastChannel", class {});
+    vi.spyOn(window, "open").mockReturnValue(fakePopup() as unknown as Window);
+    useAppStore.getState().setViewerTarget({ ...target, highlight: { offset: 20, length: 30 } }, { row });
+    openViewerPopout();
+    const other = bus.peer();
+    const received: unknown[] = [];
+    other.onmessage = (event) => received.push(event.data);
+    const wanted = { ...target, highlight: { offset: 37, length: 1 } };
+
+    other.postMessage({ type: "history", target: wanted, row: null });
+
+    expect(useAppStore.getState().viewerTarget).toEqual(wanted);
+    expect(useAppStore.getState().viewerRow).toBe(row);
+    expect(received).toContainEqual(expect.objectContaining({ type: "state", target: wanted, row }));
+    const count = received.length;
+    other.postMessage({ type: "history", target: wanted, row: null });
+    expect(received).toHaveLength(count);
+  });
+
   it("the popup closing (× or 되돌리기) brings the pane back; blocked popups say why", () => {
     const bus = makeBus();
     setChannelFactory(bus.factory);
@@ -319,6 +341,34 @@ describe("viewer window (PopoutApp)", () => {
     expect(screen.getByTestId("popout-status").textContent).toContain("메인 창의 선택을 따라갑니다");
     expect(window.location.href).not.toContain("t-123");
     expect(getViewerTarget()?.ref.locator).toBe("/files/1");
+    window.history.replaceState(null, "", "/");
+  });
+
+  it("sends the row's fields with a row the window went back to", async () => {
+    window.history.replaceState(null, "", "/?popout=viewer&host=h1");
+    installFetch({
+      "source-preview": () => preview({}),
+      "source-metadata": () => ({ path: "x", size: 1, hashes: {} }),
+    });
+    setAuthToken("t");
+    const bus = makeBus();
+    setChannelFactory(bus.factory);
+    vi.stubGlobal("opener", {} as Window);
+    const main = bus.peer("h1");
+    const fromPopout: unknown[] = [];
+    main.onmessage = (event) => fromPopout.push(event.data);
+    renderWithQuery(<PopoutApp />);
+    const second = {
+      ...target,
+      ref: { ...target.ref, locator: "/files/2" },
+      sourcePath: "C:/evidence/b.txt",
+    };
+    const state = { type: "state", tz: "utc", theme: null, runId: "r1" };
+    act(() => main.postMessage({ ...state, target, row }));
+    act(() => main.postMessage({ ...state, target: second, row: { ...row, rowKey: "2", ref: second.ref } }));
+    await waitFor(() => expect(getViewerTarget()?.ref.locator).toBe("/files/2"));
+    act(() => screen.getByRole("button", { name: "이전 대상 (Alt+←)" }).click());
+    expect(fromPopout).toContainEqual(expect.objectContaining({ type: "history", target, row }));
     window.history.replaceState(null, "", "/");
   });
 

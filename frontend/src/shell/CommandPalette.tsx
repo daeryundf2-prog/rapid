@@ -1,4 +1,5 @@
 import { type KeyboardEvent, useId, useMemo, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { announce, useEscape, useFocusTrap } from "../a11y";
 import { fuzzyMatchIndexes } from "../commands/fuzzy";
 import { focusGridWhenReady } from "../commands/paneFocus";
@@ -105,7 +106,8 @@ function PaletteDialog() {
       announce(`${item.label}: ${item.disabledReason}`);
       return;
     }
-    close();
+    // WHY: a focus trap that is still mounted pulls focus back from the evidence row the command chose.
+    flushSync(close);
     item.perform();
   };
 

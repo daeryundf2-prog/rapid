@@ -34,6 +34,7 @@ function show(fields: Record<string, unknown>) {
       row={row(fields)}
       sessionMarks={[]}
       onComputeHash={() => {}}
+      onOpenHex={() => undefined}
     />,
   );
 }
@@ -100,6 +101,7 @@ describe("MetaView file section", () => {
         row={folder}
         sessionMarks={[]}
         onComputeHash={() => {}}
+        onOpenHex={() => undefined}
       />,
     );
     expect(screen.getAllByText("C:/e/App").length).toBeGreaterThan(0);
@@ -169,6 +171,7 @@ describe("MetaView output rows (review nit)", () => {
         row={out}
         sessionMarks={[]}
         onComputeHash={() => {}}
+        onOpenHex={() => undefined}
       />,
     );
     const text = document.body.textContent ?? "";
@@ -221,6 +224,7 @@ describe("MetaView 증거 정보", () => {
         row={row({})}
         sessionMarks={[]}
         onComputeHash={() => {}}
+        onOpenHex={() => undefined}
       />,
     );
     expect(screen.getByTestId("source-missing").textContent).toContain("소스를 찾을 수 없습니다");
@@ -264,6 +268,7 @@ describe("MetaView long values and 열로 표시 (artifact-columns U-C1/U-C3)", 
         row={r}
         sessionMarks={[]}
         onComputeHash={() => {}}
+        onOpenHex={() => undefined}
       />,
     );
   };
@@ -381,6 +386,7 @@ describe("MetaView NTFS provenance (plan analysis-workbench-p1 U-P1-3)", () => {
         row={fileRow(fields)}
         sessionMarks={[]}
         onComputeHash={() => {}}
+        onOpenHex={() => undefined}
       />,
     );
 
@@ -440,6 +446,7 @@ describe("MetaView evidence-first record (viewer redesign)", () => {
         row={row}
         sessionMarks={[]}
         onComputeHash={() => {}}
+        onOpenHex={() => undefined}
       />,
     );
   };
@@ -640,6 +647,7 @@ describe("MetaView evidence-first record (viewer redesign)", () => {
         row={row}
         sessionMarks={[]}
         onComputeHash={() => {}}
+        onOpenHex={() => undefined}
       />,
     );
     const panel = screen.getByTestId("binary-panel");

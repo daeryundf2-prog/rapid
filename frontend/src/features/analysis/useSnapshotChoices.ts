@@ -15,10 +15,11 @@ export function useSnapshotChoices(runId: string, enabled: boolean) {
   const query = useQuery({
     queryKey: ["analysis-snapshots", runId, discover?.analysis_id ?? ""],
     queryFn: async ({ signal }) => {
+      // WHY: discovery stores its artifact rows best first; a server sort is empty while its index builds.
       const page = await fetchAnalysisRowsPage(
         runId,
         discover?.analysis_id as string,
-        { offset: 0, limit: 200, sort: { key: "details.score", order: "desc" } },
+        { offset: 0, limit: 200 },
         signal,
       );
       const roots: Array<{ root: string; score: string }> = [];

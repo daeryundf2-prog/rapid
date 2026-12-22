@@ -309,7 +309,7 @@ describe("RunDialog 처리 그룹", () => {
 });
 
 describe("CaseWizard step 3 처리 그룹", () => {
-  it("lists the groups for the run options and posts skip_groups with the case run", async () => {
+  it("keeps the chosen groups through a step back and posts them with the case run", async () => {
     const { calls } = mockFetch({
       "GET /api/run-plan/preview": previewRoute,
       "POST /api/cases": (call: RecordedCall) => ({
@@ -336,10 +336,15 @@ describe("CaseWizard step 3 처리 그룹", () => {
     await waitFor(() => expect(checkbox("메일").checked).toBe(false));
     fireEvent.click(checkbox("문서"));
     // The summary lists the choice exactly as the request carries it.
-    const summary = screen.getByTestId("wizard-summary");
-    await waitFor(() =>
-      expect(summary.querySelector('tr[data-key="skip_groups"]')?.textContent).toContain("email, docs"),
-    );
+    const skipped = () =>
+      screen.getByTestId("wizard-summary").querySelector('tr[data-key="skip_groups"]')?.textContent;
+    await waitFor(() => expect(skipped()).toContain("email, docs"));
+    fireEvent.click(screen.getByRole("button", { name: "이전" }));
+    fireEvent.click(await screen.findByTestId("wizard-next"));
+    await screen.findByTestId("wizard-step-options");
+    await screen.findByRole("checkbox", { name: /^문서/ });
+    expect(checkbox("문서").checked).toBe(false);
+    expect(skipped()).toContain("email, docs");
     fireEvent.click(screen.getByTestId("wizard-submit"));
     await waitFor(() => expect(onClose).toHaveBeenCalled());
     const run = calls.find((c) => c.url === "/api/cases/case-1/runs");

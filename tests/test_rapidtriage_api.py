@@ -5633,6 +5633,28 @@ class RapidTriageApiTests(unittest.TestCase):
         job = store.import_completed_run(run_dir)
         return run_dir, job.run_id, api_test_client(store)
 
+    def test_run_stopped_before_any_output_has_a_partial_tree(self) -> None:
+        for stored, expected in (("running", "interrupted"), ("cancelled", "cancelled")):
+            with self.subTest(status=stored), tempfile.TemporaryDirectory() as temp:
+                root = Path(temp) / "synthetic-evidence"
+                root.mkdir()
+                state = Path(temp) / "runs.json"
+                request = {"root": str(root), "mode": "fraud", "read_only": True}
+                state.write_text(
+                    json.dumps({"runs": [{"run_id": "stopped", "status": stored, "request": request}]}),
+                    encoding="utf-8",
+                )
+                with api_test_client(RunJobStore(state_path=state)) as client:
+                    response = client.get("/api/runs/stopped/tree")
+                    self.assertEqual(response.status_code, 200, response.text)
+                    tree = response.json()
+                    self.assertEqual(tree["live"]["run_status"], expected)
+                    self.assertTrue(tree["live"]["partial"])
+                    self.assertEqual(tree["live"]["available_kinds"], [])
+                    files = next(node for node in tree["nodes"] if node["id"] == "files")
+                    self.assertTrue(files["disabled"])
+                    self.assertEqual(client.get("/api/runs/stopped/summary").status_code, 409)
+
     def test_run_dashboard_reports_profile_evidence_source_and_exports(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
             run_dir, run_id, client = self._dashboard_run_fixture(temp)

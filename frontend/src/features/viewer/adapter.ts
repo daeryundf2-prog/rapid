@@ -111,6 +111,10 @@ function rowMatches(row: GridRow | null, target: ViewerTarget | null): boolean {
   );
 }
 
+export function getViewerRow(): GridRow | null {
+  return rowMatches(state.row, state.target) ? state.row : null;
+}
+
 /**
  * Publish the viewer target. `row` (the GridRow behind it) is optional: when
  * omitted, the current row context is kept if it still describes the target

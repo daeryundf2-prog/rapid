@@ -30,6 +30,7 @@ describe("error alerts, retry buttons, and loading states (review #33)", () => {
       sessionMarks: [],
       terms: [],
       onComputeHash: vi.fn(),
+      onOpenHex: vi.fn(),
       onOpenPath: vi.fn(),
       onCopy: vi.fn(),
       onOpenOriginal: vi.fn(),

@@ -44,6 +44,7 @@ export interface ViewerBodyProps {
   sessionMarks: string[];
   terms: string[];
   onComputeHash: () => void;
+  onOpenHex: (offset: number, length?: number) => void;
   onOpenPath: (path: string) => void;
   onCopy: (text: string, sentence: string) => void;
   /** Download the original (the viewer's 원본 열기 command): the way out of a view that cannot show the file. */
@@ -81,6 +82,7 @@ export function ViewerBody(props: ViewerBodyProps) {
         row={props.row}
         sessionMarks={props.sessionMarks}
         onComputeHash={props.onComputeHash}
+        onOpenHex={props.onOpenHex}
       />
     );
   }
