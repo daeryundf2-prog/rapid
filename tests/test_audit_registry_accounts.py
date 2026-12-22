@@ -522,5 +522,34 @@ class TransactionLogHeaderTests(CollectorTestCase):
         self.assertEqual((header["sequence_number"], header["hive_sequence_hint"], header["flags"]), (91, 0, 1))
 
 
+class LegacyLogDisclosureTests(CollectorTestCase):
+    def disclosure(self, sequence: tuple[int, int], log: bytes) -> tuple[object, object]:
+        path = "Windows/System32/config/SYSTEM"
+        write_hive(self.root, f"{path}.LOG1", log)
+        (row,) = self.hive_rows(path, HiveWriter(minor_version=3).build(Key("ROOT"), sequence=sequence))["registry-hive"]
+        return row["transaction_log_disclosure_status"], row["transaction_log_disclosure"]
+
+    @staticmethod
+    def dirt_log() -> bytes:
+        log = bytearray(1024 + 4096)
+        struct.pack_into("<4sII", log, 0, b"regf", 8, 8)
+        log[512:516] = b"DIRT"
+        return bytes(log)
+
+    def test_dirt_log_of_a_dirty_hive_is_not_called_older(self) -> None:
+        """regf "Old format": a DIRT log has no sequenced entries; it applies when the hive is dirty."""
+        status, message = self.disclosure((8, 7), self.dirt_log())
+        self.assertEqual(status, "dirty-hive-log-not-replayed")
+        self.assertNotIn("새로운 시퀀스는 없습니다", str(message))
+
+    def test_dirt_log_of_a_clean_hive_has_nothing_to_add(self) -> None:
+        self.assertEqual(self.disclosure((8, 8), self.dirt_log())[0], "present-not-replayed")
+
+    def test_unreadable_log_makes_no_claim_about_sequences(self) -> None:
+        status, message = self.disclosure((8, 8), b"\xff" * 1024)
+        self.assertEqual(status, "present-not-replayed")
+        self.assertNotIn("새로운 시퀀스는 없습니다", str(message))
+
+
 if __name__ == "__main__":
     unittest.main()

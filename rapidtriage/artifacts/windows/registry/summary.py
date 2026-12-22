@@ -301,7 +301,10 @@ def registry_native_summary_facts(records: Sequence[ArtifactRecord]) -> dict[str
                     "transaction_log_status": details.get("transaction_log_disclosure_status", ""),
                 }
             )
-            if details.get("transaction_log_disclosure_status") == "newer-sequence-not-replayed":
+            if details.get("transaction_log_disclosure_status") in {
+                "newer-sequence-not-replayed",
+                "dirty-hive-log-not-replayed",
+            }:
                 disclosures.append(
                     {
                         "hive_mount": details.get("hive_mount", ""),
