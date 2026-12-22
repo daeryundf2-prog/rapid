@@ -4807,7 +4807,7 @@ class RapidTriageWindowsArtifactsTests(unittest.TestCase):
             self.assertEqual(analysis["mismatches"][0]["direction"], "sia-later-than-fna")
 
     def test_windows_filesystem_collector_flags_backdated_standard_information(self) -> None:
-        """SI 가 FN 보다 이르면 누군가 시각을 과거로 돌린 것이다."""
+        """SI 가 FN 보다 이르면 프로그램이 시각을 써 넣은 것이다. $UsnJrnl 없이는 조작인지 알 수 없다."""
         with tempfile.TemporaryDirectory() as tmp_dir:
             root = Path(tmp_dir)
             mft = root / "$MFT"
@@ -4822,10 +4822,10 @@ class RapidTriageWindowsArtifactsTests(unittest.TestCase):
             artifact = next(item for item in payload["artifacts"] if item["artifact_type"] == "mft-record")
             analysis = artifact["details"]["timestamp_stomping_analysis"]
 
-            self.assertTrue(artifact["details"]["time_stomping_suspected"])
+            self.assertIsNone(artifact["details"]["time_stomping_suspected"])
             self.assertEqual(analysis["coverage_status"], "sia-fna-anomaly-detected")
             self.assertIn("created_at:sia-earlier-than-fna", analysis["anomaly_indicators"])
-            self.assertIn("mft-sia-fna-timestamp-anomaly", artifact["details"]["risk_flags"])
+            self.assertNotIn("time-stomping-suspected", artifact["details"]["risk_flags"])
             self.assertEqual(analysis["mismatches"][0]["field"], "created_at")
             self.assertEqual(analysis["mismatches"][0]["file_name_value"], "deleted.txt")
 

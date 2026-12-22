@@ -83,7 +83,7 @@ class TimestampMismatchTests(unittest.TestCase):
         assert row is not None
         self.assertEqual(row["source"], "timestamp-mismatch")
         self.assertEqual(row["reasons"], ["si_created_before_fn", "zero_subsecond"])
-        self.assertEqual(row["related_rules"], ["ntfs.si_before_fn", "ntfs.zero_subsecond"])
+        self.assertEqual(row["related_rules"], ["ntfs.zero_subsecond"])
         self.assertEqual(row["mft_row_index"], 12)
         for prefix in ("si", "fn"):
             for name in ("created_at", "modified_at", "accessed_at", "mft_modified_at"):
