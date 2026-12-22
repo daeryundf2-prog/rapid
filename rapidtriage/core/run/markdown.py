@@ -183,6 +183,7 @@ def build_disclosure_section(disclosures: Mapping[str, object]) -> str:
         )
     else:
         lines.append("- 증거 시스템 시간대: 레지스트리에서 확인되지 않음")
+    lines.extend(f"- 이미지 추출: {item}" for item in disclosures.get("image_extraction_notes") or ())
     note = str(disclosures.get("acquisition_copy_note") or "")
     if note:
         lines.append(f"- 취득 사본 시각: {note}")

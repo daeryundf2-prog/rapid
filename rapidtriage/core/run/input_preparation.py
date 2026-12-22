@@ -183,6 +183,7 @@ def prepare_run_input_root(
                 root_path,
                 output_dir / "_disk_image",
                 partition_start_sector=e01_partition_start_sector,
+                on_progress=on_extract_progress,
             )
         except DiskImageExtractionError as exc:
             raise RunModeError(str(exc)) from exc

@@ -1,0 +1,414 @@
+"""Recovers the files of one FAT12/16/32 or exFAT partition.
+
+The output tree, stats and collision report are those of native NTFS extraction: allocated files under
+their own paths, deleted ones as ``_deleted_mft/<entry>-<name>``. ``fat_entries.jsonl`` lists every
+file with the times exactly as stored, how a deleted file was recovered, and every skipped entry.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import datetime as dt
+import json
+import os
+from collections.abc import Iterable, Mapping
+from pathlib import Path
+from typing import Any, TextIO
+
+from .exfat_volume import ExfatVolume, parse_exfat_boot_sector
+from .fat_volume import (
+    BROKEN_CHAIN,
+    CHAIN_LOOP,
+    CROSS_LINKED,
+    INVALID_ENTRY,
+    OUT_OF_VOLUME,
+    SKIP_REASONS,
+    UNREADABLE,
+    ClusterMap,
+    FatEntryError,
+    FatFamilyVolume,
+    FatNode,
+    FatTime,
+    FatVolume,
+    parse_fat_boot_sector,
+)
+from .limits import (
+    NATIVE_MAX_EXTRACT_FILES_ENV,
+    NATIVE_MIN_FREE_GB_ENV,
+    ExtractSpaceGuard,
+    native_extract_file_limit,
+)
+from .ntfs_walk import ExtractProgress, _notify_progress
+from .output_names import _OutputEntry, _OutputNames, _safe_component
+
+FAT_FILESYSTEMS = frozenset({"fat12", "fat16", "fat32", "exfat"})
+FAT_ENTRY_LOG_NAME = "fat_entries.jsonl"
+FAT_REPORT_LIMIT = 1000
+_MAX_DEPTH = 64
+_FAT_COUNTERS = (
+    *SKIP_REASONS,
+    "deleted_partial_files",
+    "deleted_overwritten",
+    "deleted_start_doubtful",
+    "deleted_folders_incomplete",
+    "fat_zoneless_time_files",
+)
+_SKIP_TEXT_KO = {
+    CHAIN_LOOP: "클러스터 체인이 되돌아와 끝나지 않는 항목",
+    CROSS_LINKED: "다른 항목과 같은 클러스터를 가리키는 항목",
+    BROKEN_CHAIN: "클러스터 체인이 중간에 끊긴 항목",
+    OUT_OF_VOLUME: "크기나 위치가 볼륨을 벗어난 항목",
+    UNREADABLE: "이미지에서 읽지 못한 항목",
+    INVALID_ENTRY: "디렉터리 기록이 규격에 맞지 않는 항목",
+}
+_ASSUMPTION_KO = (
+    "삭제하면 클러스터 연결 정보가 지워지므로, 남은 시작 위치부터 내용이 연속해서 저장됐다고 가정하고 복구했습니다. "
+    "조각나 있었거나 덮어쓴 뒤 다시 지운 영역이면 다른 파일의 내용이 섞일 수 있습니다."
+)
+
+
+def fat_family_filesystem(boot: bytes) -> str:
+    """``fat12``/``fat16``/``fat32``/``exfat`` when ``boot`` is a usable boot sector of one, else empty."""
+    if parse_exfat_boot_sector(boot) is not None:
+        return "exfat"
+    geometry = parse_fat_boot_sector(boot)
+    return geometry.filesystem.lower() if geometry is not None else ""
+
+
+def open_fat_volume(handle: Any, base: int, size: int, filesystem: str) -> FatFamilyVolume:
+    return (ExfatVolume if filesystem == "exfat" else FatVolume)(handle, base, size)
+
+
+def _host_zone() -> str:
+    offset = dt.datetime.now(dt.timezone.utc).astimezone().strftime("%z")
+    return f"UTC{offset[:3]}:{offset[3:5]}"
+
+
+def _time_text(time: FatTime | None) -> str | None:
+    return None if time is None else time.text()
+
+
+class _FatWalk:
+    """Writes the files of one volume; every entry it leaves out is counted, logged and reported."""
+
+    def __init__(
+        self,
+        volume: FatFamilyVolume,
+        names: _OutputNames,
+        stats: dict[str, int],
+        *,
+        guard: ExtractSpaceGuard,
+        on_progress: ExtractProgress | None,
+        log: TextIO | None,
+    ) -> None:
+        self.volume = volume
+        self.names = names
+        self.stats = stats
+        self.guard = guard
+        self.on_progress = on_progress
+        self.log = log
+        self.claims = ClusterMap(volume.last_cluster)
+        self.deleted: list[tuple[FatNode, str]] = []
+        self.recovered: list[dict[str, object]] = []
+        self.skipped: list[dict[str, object]] = []
+
+    def _record(self, status: str, node: FatNode | None, source_path: str, **facts: object) -> dict[str, object]:
+        row: dict[str, object] = {"status": status, "source_path": source_path}
+        if node is not None:
+            row.update(
+                size=node.size,
+                first_cluster=node.first_cluster,
+                directory_entry_offset=node.entry_offset,
+                attributes=node.attributes,
+                created=_time_text(node.created),
+                modified=_time_text(node.modified),
+                accessed=_time_text(node.accessed),
+                time_zone_recorded=node.modified is not None and node.modified.utc_offset_minutes is not None,
+            )
+        row.update(facts)
+        if self.log is not None:
+            self.log.write(json.dumps(row, ensure_ascii=False) + "\n")
+        return row
+
+    def _skip(self, reason: str, source_path: str, node: FatNode | None = None) -> None:
+        self.stats["errors"] += 1
+        self.stats[reason] += 1
+        row = self._record("skipped", node, source_path, reason=reason, deleted=node is not None and node.deleted)
+        if len(self.skipped) < FAT_REPORT_LIMIT:
+            self.skipped.append(row)
+
+    def _remember_deleted(self, node: FatNode, parent: str) -> None:
+        if len(self.deleted) < self.stats["file_limit"]:
+            self.deleted.append((node, parent))
+        else:
+            self.stats["truncated"] += 1
+
+    def walk(self, directory: FatNode | None, out_dir: _OutputEntry, depth: int = 0) -> None:
+        """Write the allocated files below ``directory`` and queue its deleted entries."""
+        if depth > _MAX_DEPTH:
+            self.stats["depth_skips"] += 1
+            return
+        source = out_dir.source_path or ""
+        try:
+            for entry in self.volume.entries(directory, self.claims):
+                if isinstance(entry, FatEntryError):
+                    self._skip(entry.reason, source)
+                elif entry.deleted:
+                    self._remember_deleted(entry, source)
+                elif entry.is_dir:
+                    self.walk(entry, out_dir.child(_safe_component(entry.name), entry, entry.name), depth + 1)
+                else:
+                    self._live_file(entry, out_dir)
+                    _notify_progress(self.on_progress, self.stats)
+        except FatEntryError as exc:
+            self._skip(exc.reason, source, directory)
+
+    def _live_file(self, node: FatNode, out_dir: _OutputEntry) -> None:
+        if self.stats["files"] >= self.stats["file_limit"]:
+            self.stats["truncated"] += 1
+            return
+        target = out_dir.child(_safe_component(node.name), node, node.name)
+        source = target.source_path or node.name
+        if node.size > self.volume.heap_bytes:
+            self._skip(OUT_OF_VOLUME, source, node)
+        elif self._write(node, target, source, node.size, self.volume.read_file(node, self.claims)):
+            self._record("allocated", node, source, output_path=self._relative(target))
+
+    def _relative(self, target: _OutputEntry) -> str:
+        root = self.names.root.path
+        assert root is not None and target.path is not None
+        return target.path.relative_to(root).as_posix()
+
+    def _write(self, node: FatNode, target: _OutputEntry, source: str, size: int, content: Iterable[bytes]) -> bool:
+        """Write ``size`` bytes, zeros past the end of ``content``. A file that fails midway is removed."""
+        if not self.guard.allows(size):
+            self.stats["disk_space_skips"] += 1
+            return False
+        assert target.parent is not None
+        try:
+            parent = self.names.directory(target.parent)
+            fd = None if parent is None else self.names.create_file(target, parent)
+            if fd is None:
+                self.names.unresolved(target)
+                self.stats["errors"] += 1
+                return False
+            try:
+                with os.fdopen(fd, "wb") as out:
+                    for piece in content:
+                        out.write(piece)
+                    if out.tell() < size:
+                        out.truncate(size)
+            except BaseException:
+                self.names.discard(target)
+                raise
+        except FatEntryError as exc:
+            self._skip(exc.reason, source, node)
+            return False
+        except OSError as exc:
+            self.stats["errors"] += 1
+            self._record("write-failed", node, source, error=str(exc))
+            return False
+        assert target.path is not None
+        self._restore_times(node, target.path)
+        self.stats["files"] += 1
+        self.stats["bytes"] += size
+        return True
+
+    def _restore_times(self, node: FatNode, path: Path) -> None:
+        modified = node.modified
+        if modified is not None:
+            try:
+                os.utime(path, ns=((node.accessed or modified).unix_ns(), modified.unix_ns()))
+            except (OSError, OverflowError, ValueError):
+                pass
+            else:
+                self.stats["fat_zoneless_time_files"] += modified.utc_offset_minutes is None
+                return
+        self.stats["time_restore_skips"] += 1
+
+    def recover_deleted(self) -> None:
+        """Recover the queued deleted files; deleted directories add their own entries to the queue."""
+        listed = ClusterMap(self.volume.last_cluster)
+        stats = self.stats
+        for node, parent in self.deleted:
+            source = "/".join(filter(None, (parent, node.name)))
+            if node.is_dir:
+                self._list_deleted_directory(node, source, listed)
+            elif stats["deleted_files"] + stats["deleted_read_errors"] >= stats["file_limit"]:
+                stats["truncated"] += 1
+            else:
+                errors = stats["errors"]
+                self._deleted_file(node, source)
+                stats["deleted_read_errors"] += stats["errors"] != errors
+            _notify_progress(self.on_progress, stats)
+
+    def _list_deleted_directory(self, node: FatNode, source: str, listed: ClusterMap) -> None:
+        try:
+            entries, complete = self.volume.deleted_entries(node)
+            if node.first_cluster and not listed.claim(node.first_cluster, 1):
+                self._record("deleted-folder-already-listed", node, source)
+                return
+            if not complete:
+                self.stats["deleted_folders_incomplete"] += 1
+                self._record("deleted-folder-incomplete", node, source)
+            for entry in entries:
+                if isinstance(entry, FatEntryError):
+                    self._skip(entry.reason, source)
+                else:
+                    self._remember_deleted(entry, source)
+        except FatEntryError as exc:
+            self._skip(exc.reason, source, node)
+
+    def _deleted_file(self, node: FatNode, source: str) -> None:
+        runs, clusters, method = [], 0, "empty"
+        if node.size:
+            try:
+                runs, clusters, method = self.volume.recoverable_runs(node)
+            except FatEntryError as exc:
+                self._skip(exc.reason, source, node)
+                return
+        size = min(node.size, clusters * self.volume.cluster_size)
+        if node.size and not size:
+            self.stats["deleted_overwritten"] += 1
+            self._record("deleted-overwritten", node, source)
+            return
+        written = size if node.valid_size is None else min(size, node.valid_size)
+        target = self.names.deleted_dir.child(f"{node.segment}-{_safe_component(node.name)}", node, node.name)
+        if not self._write(node, target, source, size, self.volume.read_runs(runs, written)):
+            return
+        self.stats["deleted_files"] += 1
+        self.stats["deleted_partial_files"] += size < node.size
+        self.stats["deleted_start_doubtful"] += node.first_cluster_doubtful
+        row = self._record(
+            "deleted-assumed",
+            node,
+            source,
+            output_path=self._relative(target),
+            certainty="assumed",
+            method=method,
+            recovered_bytes=size,
+            start_cluster_doubtful=node.first_cluster_doubtful,
+        )
+        if len(self.recovered) < FAT_REPORT_LIMIT:
+            self.recovered.append(row)
+
+
+def extract_fat_partition(
+    volume: FatFamilyVolume,
+    extract_dir: Path,
+    stats: dict[str, int],
+    *,
+    guard: ExtractSpaceGuard,
+    include_deleted: bool,
+    on_progress: ExtractProgress | None,
+    system_dir: Path | None,
+) -> dict[str, Any]:
+    """Copy ``volume`` into ``extract_dir``; the facts, collision report and entry log of the run."""
+    # WHY: a FAT volume stores no file count; every file with content takes at least one cluster, which
+    # bounds the count the way the $MFT record count does for NTFS.
+    stats.update(dict.fromkeys(_FAT_COUNTERS, 0), file_limit=native_extract_file_limit(volume.last_cluster - 1))
+    names = _OutputNames(extract_dir, stats, reserve_deleted_dir=include_deleted, tag="fat")
+    log_path = None if system_dir is None else system_dir / FAT_ENTRY_LOG_NAME
+    with contextlib.ExitStack() as cleanup:
+        log = None
+        if log_path is not None:
+            log_path.parent.mkdir(parents=True, exist_ok=True)
+            log = cleanup.enter_context(log_path.open("w", encoding="utf-8", newline="\n"))
+        walk = _FatWalk(volume, names, stats, guard=guard, on_progress=on_progress, log=log)
+        walk.walk(None, names.root)
+        if include_deleted:
+            walk.recover_deleted()
+    facts: dict[str, object] = {
+        "profile_version": "fat-extraction-v1",
+        "filesystem": volume.filesystem,
+        "bitlocker_to_go": volume.bitlocker_to_go,
+        "volume_label": volume.volume_name,
+        "volume_serial": f"{volume.serial:08X}",
+        "cluster_size_bytes": volume.cluster_size,
+        "cluster_count": volume.last_cluster - 1,
+        "short_name_code_page": "cp949 (assumed; the volume does not record one)",
+        "time_basis": {
+            "stored_as": "local wall clock",
+            "zone": (
+                "UTC offset recorded per file where OffsetValid is set"
+                if volume.filesystem == "exFAT"
+                else "not recorded by the filesystem"
+            ),
+            "utc_verified": False,
+            "files_without_zone": stats["fat_zoneless_time_files"],
+            "output_file_times_read_as": _host_zone(),
+        },
+        "deleted_recovery": {"certainty": "assumed", "assumption_ko": _ASSUMPTION_KO, "files": walk.recovered},
+        "skipped_entries": walk.skipped,
+    }
+    return {
+        "fat_extraction": facts,
+        "output_name_collisions": names.report,
+        "system_artifacts": {} if log_path is None else {"fat_entries": str(log_path)},
+        "volume_name": volume.volume_name,
+        "serial": volume.serial,
+    }
+
+
+def fat_extraction_notes(facts: Mapping[str, Any], stats: Mapping[str, int]) -> list[str]:
+    """Korean statements on what the examiner must not read into the recovered tree."""
+    notes = []
+    if facts["bitlocker_to_go"]:
+        notes.append(
+            "이 파티션은 BitLocker To Go로 암호화되어 있습니다. 추출된 것은 암호화되지 않은 안내용 파일뿐이며 "
+            "사용자 파일은 들어 있지 않습니다. 적법한 권한으로 잠금을 해제해 내보낸 폴더나 이미지를 분석하십시오."
+        )
+    zone = facts["time_basis"]["output_file_times_read_as"]
+    if stats["fat_zoneless_time_files"]:
+        notes.append(
+            f"{facts['filesystem']} 파일 {stats['fat_zoneless_time_files']:,}개는 시각에 시간대 기록이 없습니다. "
+            f"추출한 사본의 파일 시각은 저장된 시각을 이 PC의 시간대({zone})로 읽은 값이며 UTC로 확인된 시각이 아닙니다. "
+            f"저장된 그대로의 시각은 {FAT_ENTRY_LOG_NAME}에 있습니다."
+        )
+    if stats["deleted_files"]:
+        text = f"삭제 파일 {stats['deleted_files']:,}개는 가정에 따른 복구이며 내용이 맞는지 확인되지 않았습니다. {_ASSUMPTION_KO}"
+        if stats["deleted_partial_files"]:
+            text += f" 이 가운데 {stats['deleted_partial_files']:,}개는 뒷부분을 다른 파일이 쓰고 있어 앞부분만 복구했습니다."
+        if stats["deleted_start_doubtful"]:
+            text += (
+                f" {stats['deleted_start_doubtful']:,}개는 시작 위치의 상위 값이 0입니다. "
+                "삭제하면서 이 값을 지우는 시스템이 있어 시작 위치 자체가 틀릴 수 있습니다."
+            )
+        notes.append(text)
+    if stats["deleted_overwritten"]:
+        notes.append(f"삭제 파일 {stats['deleted_overwritten']:,}개는 저장 위치를 다른 파일이 쓰고 있어 복구하지 않았습니다.")
+    if stats["deleted_folders_incomplete"]:
+        notes.append(
+            f"삭제 폴더 {stats['deleted_folders_incomplete']:,}개는 파일 목록의 일부나 전부를 읽지 못했습니다. "
+            f"그 안에 있던 삭제 파일이 결과에 빠졌을 수 있습니다. 목록은 {FAT_ENTRY_LOG_NAME}에 있습니다."
+        )
+    skipped = [f"{_SKIP_TEXT_KO[reason]} {stats[reason]:,}개" for reason in SKIP_REASONS if stats[reason]]
+    if skipped:
+        text = f"읽을 수 없어 건너뛴 항목이 있습니다: {', '.join(skipped)}. 나머지는 계속 추출했습니다. 목록은 {FAT_ENTRY_LOG_NAME}에 있습니다."
+        if stats[CROSS_LINKED]:
+            text += " 같은 클러스터를 가리킨 항목은 먼저 추출한 쪽의 내용도 틀릴 수 있습니다."
+        notes.append(text)
+    if stats["depth_skips"]:
+        notes.append(f"폴더 깊이가 {_MAX_DEPTH}단계를 넘어 {stats['depth_skips']:,}개 폴더를 추출하지 않았습니다.")
+    if stats["truncated"]:
+        notes.append(
+            f"추출 파일 수 상한({stats['file_limit']:,}개)에 걸려 {stats['truncated']:,}개 항목을 추출하지 않았습니다. "
+            f"모두 필요하면 {NATIVE_MAX_EXTRACT_FILES_ENV} 값을 올려 다시 실행하십시오."
+        )
+    if stats["disk_space_skips"]:
+        notes.append(
+            f"출력 드라이브 여유 공간이 예약치({stats['min_free_bytes'] / (1 << 30):.0f} GB)에 가까워 "
+            f"{stats['disk_space_skips']:,}개 항목을 추출하지 않았습니다. 공간을 비우거나 다른 드라이브를 고르거나 "
+            f"{NATIVE_MIN_FREE_GB_ENV} 값을 낮춰 다시 실행하십시오."
+        )
+    if stats["name_collision_renames"] or stats["name_collisions_unresolved"]:
+        notes.append(
+            f"출력 폴더에서 이름이 겹쳐 {stats['name_collision_renames']:,}개를 <이름>~fat<번호>로 바꿔 저장했고 "
+            f"{stats['name_collisions_unresolved']:,}개는 저장하지 못했습니다(native_output_name_collisions)."
+        )
+    if stats["time_restore_skips"]:
+        notes.append(f"{stats['time_restore_skips']:,}개 파일은 저장된 시각이 없거나 잘못되어 추출한 시각이 파일 시각으로 남았습니다.")
+    counted = sum(stats[reason] for reason in SKIP_REASONS) + stats["name_collisions_unresolved"]
+    if stats["errors"] > counted:
+        notes.append(f"{stats['errors'] - counted:,}개 파일은 출력 드라이브에 쓰지 못했습니다. 목록은 {FAT_ENTRY_LOG_NAME}에 있습니다.")
+    return notes
