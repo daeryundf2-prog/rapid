@@ -300,6 +300,29 @@ class CompoundFileTests(unittest.TestCase):
         with self.assertRaises(OleError):
             ole.read("Four")
 
+    def test_storages_that_contain_each_other(self) -> None:
+        """[MS-CFB] 4.1: a corrupted directory can hold cycles and several trees that name one entry. Twenty storages
+        whose child is the first of them are walked once; the streams keep their place at the root level."""
+        names = [f"S{index:02}" for index in range(20)]
+        image = bytearray(build_ole({**{f"{name}/x": b"in" for name in names}, "Data": self.PAYLOAD, "Last": b"last"}))
+        for index in range(20):
+            struct.pack_into("<I", image, image.find(utf16(names[index] + "\x00")) + 0x4C, 1 if index < 19 else 41)
+        ole = OleFile(bytes(image))
+        self.assertEqual(ole.list_streams(), ["data", "last"])
+        self.assertEqual((ole.read("Data"), ole.read("Last")), (self.PAYLOAD, b"last"))
+        self.assertEqual(len(ole.paths), 22)
+
+    def test_difat_sector_that_points_to_itself(self) -> None:
+        """[MS-CFB] 2.5.1: the last entry of a DIFAT sector is the next DIFAT sector; 4.1: a loop must not run on."""
+        size = 512
+        image = bytearray(header(version=3, shift=9, directory=2, fat=[1], difat=0))
+        struct.pack_into("<I", image, 0x48, 100_000)
+        fat = struct.pack("<3I", 0xFFFFFFFC, 0xFFFFFFFD, END).ljust(size, b"\xff")
+        directory = (directory_entry("Root Entry", 5, END, 0, child=1) + directory_entry("Data", 2, END, 0)).ljust(size, b"\x00")
+        struct.pack_into("<I", image, 0x2C, 0)
+        ole = OleFile(bytes(image) + struct.pack("<128I", *[FREE] * 126, 1, 0) + fat + directory)
+        self.assertEqual((len(ole.fat), ole.list_streams()), (2 * 128, ["data"]))
+
     def test_looping_and_cut_files(self) -> None:
         """[MS-CFB] 2.3: a chain whose third sector points back to the first ends there instead of running forever."""
         image = bytearray(build_ole({"Data": self.PAYLOAD}))
