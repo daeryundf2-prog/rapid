@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 
+from ..report_grade import as_mapping
 from .policy import COMPARE_GAP_ID, COMPARE_TRUSTED_DIFF_BLOCKER, stable_payload_sha256
 
 
@@ -23,11 +24,11 @@ def build_compare_review_profile(
         status = str(result.get("status") or "unknown")
         status_counts[status] = status_counts.get(status, 0) + 1
         fields = result.get("fields") if isinstance(result.get("fields"), Sequence) else []
-        diff = result.get("diff") if isinstance(result.get("diff"), Mapping) else {}
+        diff = as_mapping(result.get("diff"))
         if diff.get("included"):
             text_diff_count += 1
-        left = result.get("left") if isinstance(result.get("left"), Mapping) else {}
-        right = result.get("right") if isinstance(result.get("right"), Mapping) else {}
+        left = as_mapping(result.get("left"))
+        right = as_mapping(result.get("right"))
         review_queue.append(
             {
                 "comparison_id": str(result.get("comparison_id") or f"compare-{index + 1:04d}"),
@@ -56,7 +57,7 @@ def build_compare_review_profile(
             "label": str(record.get("label") or ""),
             "path": str(record.get("path") or ""),
             "size": record.get("size"),
-            "sha256": str((record.get("hashes") if isinstance(record.get("hashes"), Mapping) else {}).get("sha256") or ""),
+            "sha256": str(as_mapping(record.get("hashes")).get("sha256") or ""),
         }
         for record in input_records
     ]
@@ -103,9 +104,9 @@ def build_compare_citation_manifest(
     source_viewer_locator_count = 0
     diff_locator_count = 0
     for index, result in enumerate(results[:100]):
-        left = result.get("left") if isinstance(result.get("left"), Mapping) else {}
-        right = result.get("right") if isinstance(result.get("right"), Mapping) else {}
-        diff = result.get("diff") if isinstance(result.get("diff"), Mapping) else {}
+        left = as_mapping(result.get("left"))
+        right = as_mapping(result.get("right"))
+        diff = as_mapping(result.get("diff"))
         review_row = review_queue[index] if index < len(review_queue) and isinstance(review_queue[index], Mapping) else {}
         left_locator = compare_source_locator(left, side="baseline")
         right_locator = compare_source_locator(right, side="comparison")
@@ -164,7 +165,7 @@ def build_compare_citation_manifest(
 
 
 def compare_source_locator(record: Mapping[str, object], *, side: str) -> dict[str, object]:
-    hashes = record.get("hashes") if isinstance(record.get("hashes"), Mapping) else {}
+    hashes = as_mapping(record.get("hashes"))
     return {
         "viewer": "compare-source",
         "side": side,

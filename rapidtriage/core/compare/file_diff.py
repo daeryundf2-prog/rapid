@@ -8,6 +8,7 @@ import hashlib
 from collections.abc import Mapping
 from pathlib import Path
 
+from ..report_grade import as_mapping
 from .policy import CompareError
 
 HASH_ALGORITHMS = ("md5", "sha1", "sha256")
@@ -88,8 +89,8 @@ def build_field_differences(left: Mapping[str, object], right: Mapping[str, obje
                 "status": "same" if left_value == right_value else "different",
             }
         )
-    left_hashes = left.get("hashes") if isinstance(left.get("hashes"), Mapping) else {}
-    right_hashes = right.get("hashes") if isinstance(right.get("hashes"), Mapping) else {}
+    left_hashes = as_mapping(left.get("hashes"))
+    right_hashes = as_mapping(right.get("hashes"))
     for algorithm in HASH_ALGORITHMS:
         left_hash = left_hashes.get(algorithm)
         right_hash = right_hashes.get(algorithm)
@@ -112,8 +113,8 @@ def compare_status(left: Mapping[str, object], right: Mapping[str, object]) -> s
         return "only-in-right"
     if not right.get("exists"):
         return "only-in-left"
-    left_hashes = left.get("hashes") if isinstance(left.get("hashes"), Mapping) else {}
-    right_hashes = right.get("hashes") if isinstance(right.get("hashes"), Mapping) else {}
+    left_hashes = as_mapping(left.get("hashes"))
+    right_hashes = as_mapping(right.get("hashes"))
     left_sha256 = left_hashes.get("sha256")
     right_sha256 = right_hashes.get("sha256")
     if left_sha256 and right_sha256:

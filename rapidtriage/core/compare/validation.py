@@ -6,6 +6,12 @@ import hashlib
 from collections.abc import Mapping, Sequence
 
 from ..forensic_accuracy import build_accuracy_gate
+from ..report_grade import (
+    as_mapping,
+    validation_plan_fields,
+    validation_slot,
+    validation_slot_outcome,
+)
 from .policy import (
     COMPARE_GAP_ID,
     COMPARE_NATIVE_CAPABILITIES,
@@ -35,7 +41,7 @@ def compare_core_accuracy_gates(
         satisfied.append("bounded text diff")
     if results:
         satisfied.append("status counts")
-    review_profile = review_profile if isinstance(review_profile, Mapping) else {}
+    review_profile = as_mapping(review_profile)
     if review_profile:
         satisfied.append("compare review profile")
     if int(review_profile.get("review_queue_count") or 0) > 0:
@@ -44,19 +50,19 @@ def compare_core_accuracy_gates(
         satisfied.append("selection rationale captured")
     if int(review_profile.get("review_note_count") or 0) > 0:
         satisfied.append("bounded compare notes captured")
-    citation_manifest = citation_manifest if isinstance(citation_manifest, Mapping) else {}
+    citation_manifest = as_mapping(citation_manifest)
     if citation_manifest.get("manifest_hash"):
         satisfied.append("compare citation manifest hash")
     if int(citation_manifest.get("source_viewer_locator_count") or 0) > 0:
         satisfied.append("compare source viewer locators")
-    validation_plan = validation_plan if isinstance(validation_plan, Mapping) else {}
+    validation_plan = as_mapping(validation_plan)
     if validation_plan.get("validation_plan_sha256"):
         satisfied.append("compare report-grade validation plan")
     if int(validation_plan.get("ready_slot_count") or 0) >= 6:
         satisfied.append("compare report-grade ready slots")
     if not COMPARE_NATIVE_CAPABILITIES["binary_structure_aware_diff"]:
         satisfied.append("specialized diff limitation warning")
-    trusted_diff = trusted_diff if isinstance(trusted_diff, Mapping) else {}
+    trusted_diff = as_mapping(trusted_diff)
     if trusted_diff.get("status") == "pass":
         satisfied.append("trusted A/B/C comparison expected diff pass")
     evidence_refs = [
@@ -85,59 +91,40 @@ def build_compare_report_grade_validation_plan(
     citation_manifest: Mapping[str, object],
     trusted_diff: Mapping[str, object] | None = None,
 ) -> dict[str, object]:
-    trusted_diff = trusted_diff if isinstance(trusted_diff, Mapping) else {}
-    status_counts = review_profile.get("status_counts") if isinstance(review_profile.get("status_counts"), Mapping) else {}
-
-    def slot(
-        slot_id: str,
-        *,
-        ready: bool,
-        evidence: str,
-        blocker_id: str | None = None,
-        operator_action: str = "",
-    ) -> dict[str, object]:
-        row: dict[str, object] = {
-            "slot_id": slot_id,
-            "status": "complete" if ready else "external-required",
-            "evidence": evidence,
-        }
-        if blocker_id and not ready:
-            row["blocker_id"] = blocker_id
-        if operator_action:
-            row["operator_action"] = operator_action
-        return row
+    trusted_diff = as_mapping(trusted_diff)
+    status_counts = as_mapping(review_profile.get("status_counts"))
 
     hash_complete = all(result.get("left", {}).get("hashes") and result.get("right", {}).get("hashes") for result in results)
     validation_slots = [
-        slot(
+        validation_slot(
             "compare-baseline-pair-or-abc-results",
             ready=bool(results),
             evidence=f"mode={mode} result_count={len(results)}",
             blocker_id="compare-results-required",
             operator_action="Emit at least one baseline comparison row before review.",
         ),
-        slot(
+        validation_slot(
             "compare-file-hash-inventory",
             ready=hash_complete,
             evidence=f"hash_complete={hash_complete}",
             blocker_id="compare-file-hash-inventory-required",
             operator_action="Compute MD5/SHA1/SHA256 for every compared side.",
         ),
-        slot(
+        validation_slot(
             "compare-bounded-diff-or-status-counts",
             ready=bool(status_counts),
             evidence=f"status_counts={dict(status_counts)}",
             blocker_id="compare-status-counts-required",
             operator_action="Emit status counts and bounded text diff metadata.",
         ),
-        slot(
+        validation_slot(
             "compare-review-profile-and-queue",
             ready=int(review_profile.get("review_queue_count") or 0) == len(results) and bool(results),
             evidence=f"review_queue_count={review_profile.get('review_queue_count', 0)}",
             blocker_id="compare-review-profile-required",
             operator_action="Create a review queue row for each comparison.",
         ),
-        slot(
+        validation_slot(
             "compare-citation-source-and-diff-locators",
             ready=bool(citation_manifest.get("manifest_hash"))
             and int(citation_manifest.get("source_viewer_locator_count") or 0) >= len(results) * 2,
@@ -149,7 +136,7 @@ def build_compare_report_grade_validation_plan(
             blocker_id="compare-citation-locators-required",
             operator_action="Attach source-viewer and diff-viewer locators for every comparison.",
         ),
-        slot(
+        validation_slot(
             "compare-selection-rationale-and-notes",
             ready=bool(review_profile.get("selection_rationale")) and int(review_profile.get("review_note_count") or 0) > 0,
             evidence=(
@@ -159,42 +146,42 @@ def build_compare_report_grade_validation_plan(
             blocker_id="compare-selection-rationale-and-notes-required",
             operator_action="Record analyst selection rationale and bounded notes before report inclusion.",
         ),
-        slot(
+        validation_slot(
             "compare-web-three-pane-ui",
             ready=False,
             evidence="web_three_pane_compare_ui=false",
             blocker_id="web-three-pane-compare-ui-required",
             operator_action="Add web-side A/B/C panes with synchronized source, diff, and notes panels.",
         ),
-        slot(
+        validation_slot(
             "compare-semantic-binary-image-sqlite-mailbox-diff",
             ready=False,
             evidence="semantic_specialized_diff=false",
             blocker_id="semantic-binary-image-sqlite-mailbox-diff-required",
             operator_action="Add artifact-specific binary/hex, image, SQLite, mailbox, and timeline-aware diff viewers.",
         ),
-        slot(
+        validation_slot(
             "compare-persistent-case-db-notes",
             ready=False,
             evidence="persistent_case_db_compare_notes=false",
             blocker_id="persistent-case-db-compare-notes-required",
             operator_action="Persist comparison notes, review status, and report decisions in Case DB.",
         ),
-        slot(
+        validation_slot(
             "compare-timeline-aware-comparison",
             ready=False,
             evidence="timeline_aware_compare=false",
             blocker_id="timeline-aware-compare-not-implemented",
             operator_action="Add timeline-aware compare for ordered artifact sequences.",
         ),
-        slot(
+        validation_slot(
             "compare-reviewed-citation-signoff",
             ready=False,
             evidence="reviewed_citation_signoff=false",
             blocker_id="reviewed-comparison-citation-signoff-required",
             operator_action="Attach reviewer signoff to selected citations before court exhibit export.",
         ),
-        slot(
+        validation_slot(
             "compare-trusted-expected-diff",
             ready=trusted_diff.get("status") == "pass",
             evidence=f"trusted_diff_status={trusted_diff.get('status', 'missing')}",
@@ -202,12 +189,6 @@ def build_compare_report_grade_validation_plan(
             operator_action="Attach a passing trusted expected-diff manifest.",
         ),
     ]
-    blockers = sorted(
-        str(slot_row.get("blocker_id"))
-        for slot_row in validation_slots
-        if slot_row.get("status") != "complete" and slot_row.get("blocker_id")
-    )
-    ready_slot_count = sum(1 for slot_row in validation_slots if slot_row.get("status") == "complete")
     plan_core: dict[str, object] = {
         "profile_version": COMPARE_REPORT_GRADE_VALIDATION_PLAN_VERSION,
         "item_number": 52,
@@ -225,13 +206,7 @@ def build_compare_report_grade_validation_plan(
         "source_viewer_locator_count": int(citation_manifest.get("source_viewer_locator_count") or 0),
         "diff_locator_count": int(citation_manifest.get("diff_locator_count") or 0),
         "trusted_diff_status": str(trusted_diff.get("status") or "missing"),
-        "ready_slot_count": ready_slot_count,
-        "blocking_slot_count": len(blockers),
-        "validation_status": "report-validation-blocked",
-        "commercial_grade": False,
-        "commercial_grade_ready": False,
-        "validation_slots": validation_slots,
-        "blockers": blockers,
+        **validation_slot_outcome(validation_slots),
         "commercial_grade_blockers": list(COMPARE_REPORT_GRADE_BLOCKERS),
         "validation_commands": [
             "rapidtriage compare <baseline> <item-a> <item-b> --selection-rationale <why> --review-note <note> --json",
@@ -297,17 +272,17 @@ def _compare_diff_key(row: Mapping[str, object]) -> str:
     comparison_id = str(row.get("comparison_id") or "").strip()
     if comparison_id:
         return comparison_id
-    left = row.get("left") if isinstance(row.get("left"), Mapping) else {}
-    right = row.get("right") if isinstance(row.get("right"), Mapping) else {}
+    left = as_mapping(row.get("left"))
+    right = as_mapping(row.get("right"))
     return f"{left.get('label', '')}:{left.get('path', '')}->{right.get('label', '')}:{right.get('path', '')}"
 
 
 def _compare_diff_values(row: Mapping[str, object]) -> dict[str, object]:
-    left = row.get("left") if isinstance(row.get("left"), Mapping) else {}
-    right = row.get("right") if isinstance(row.get("right"), Mapping) else {}
-    left_hashes = left.get("hashes") if isinstance(left.get("hashes"), Mapping) else {}
-    right_hashes = right.get("hashes") if isinstance(right.get("hashes"), Mapping) else {}
-    diff = row.get("diff") if isinstance(row.get("diff"), Mapping) else {}
+    left = as_mapping(row.get("left"))
+    right = as_mapping(row.get("right"))
+    left_hashes = as_mapping(left.get("hashes"))
+    right_hashes = as_mapping(right.get("hashes"))
+    diff = as_mapping(row.get("diff"))
     preview = "\n".join(str(item) for item in diff.get("preview", []) if isinstance(item, str))
     fields = row.get("fields") if isinstance(row.get("fields"), Sequence) else []
     return {
@@ -320,7 +295,7 @@ def _compare_diff_values(row: Mapping[str, object]) -> dict[str, object]:
 
 
 def compare_report_grade_assessment(*, mode: str, validation_plan: Mapping[str, object] | None = None) -> dict[str, object]:
-    validation_plan = validation_plan if isinstance(validation_plan, Mapping) else {}
+    validation_plan = as_mapping(validation_plan)
     return {
         "status": "implemented-baseline-validation-required",
         "mode": mode,
@@ -360,9 +335,9 @@ def compare_commercial_uplift_evidence(
         "persistent-compare-notes",
         COMPARE_TRUSTED_DIFF_BLOCKER,
     ]
-    review_profile = review_profile if isinstance(review_profile, Mapping) else {}
-    citation_manifest = citation_manifest if isinstance(citation_manifest, Mapping) else {}
-    validation_plan = validation_plan if isinstance(validation_plan, Mapping) else {}
+    review_profile = as_mapping(review_profile)
+    citation_manifest = as_mapping(citation_manifest)
+    validation_plan = as_mapping(validation_plan)
     return {
         "batch_id": "commercial-uplift-051-055",
         "item_numbers": [52],
@@ -391,10 +366,9 @@ def compare_commercial_uplift_evidence(
             "bounded_text_diff": True,
             "compare_citation_manifest_present": bool(citation_manifest.get("manifest_hash")),
             "compare_citation_manifest_hash": str(citation_manifest.get("manifest_hash") or ""),
-            "compare_report_grade_validation_plan_present": bool(validation_plan.get("validation_plan_sha256")),
-            "compare_report_grade_validation_plan_hash": str(validation_plan.get("validation_plan_sha256") or ""),
-            "compare_report_grade_ready_slot_count": int(validation_plan.get("ready_slot_count") or 0),
-            "compare_report_grade_blocking_slot_count": int(validation_plan.get("blocking_slot_count") or 0),
+            **validation_plan_fields(
+                "compare", validation_plan, present=bool(validation_plan.get("validation_plan_sha256"))
+            ),
             "source_viewer_locator_count": int(citation_manifest.get("source_viewer_locator_count") or 0),
             "diff_locator_count": int(citation_manifest.get("diff_locator_count") or 0),
             "compare_review_profile_present": bool(review_profile),
@@ -417,7 +391,7 @@ def compare_reportability_decision(
     commercial_blockers: Sequence[str],
     validation_plan: Mapping[str, object] | None = None,
 ) -> dict[str, object]:
-    validation_plan = validation_plan if isinstance(validation_plan, Mapping) else {}
+    validation_plan = as_mapping(validation_plan)
     blockers = {str(item) for item in commercial_blockers if str(item)}
     blockers.update(f"check:{item}" for item in failed_validation_check_ids)
     return {
@@ -429,10 +403,9 @@ def compare_reportability_decision(
         "mode": mode,
         "result_count": len(results),
         "ready_for_court_report": False,
-        "compare_report_grade_validation_plan_present": bool(validation_plan.get("validation_plan_sha256")),
-        "compare_report_grade_validation_plan_hash": str(validation_plan.get("validation_plan_sha256") or ""),
-        "compare_report_grade_ready_slot_count": int(validation_plan.get("ready_slot_count") or 0),
-        "compare_report_grade_blocking_slot_count": int(validation_plan.get("blocking_slot_count") or 0),
+        **validation_plan_fields(
+            "compare", validation_plan, present=bool(validation_plan.get("validation_plan_sha256"))
+        ),
         "required_before_report": [
             "record analyst-selected comparison rationale and persistent compare notes",
             "run semantic binary, image, SQLite, mailbox, or timeline-aware viewers for specialized evidence",
