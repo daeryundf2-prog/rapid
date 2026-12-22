@@ -303,6 +303,32 @@ class IsoTests(unittest.TestCase):
         self.assertEqual([(entry["name"], entry["uncompressed_size"]) for entry in cut["entries"]], [("DISK.VHD", section), ("Z.TXT", 3)])
 
 
+    def test_unread_directories_make_the_listing_partial(self) -> None:
+        """An image cut before a directory, or a damaged record, hides files; the listing must say so."""
+        kept = dir_record(b"A.TXT;1", 5, 3, directory=False)
+        beyond = dir_record(b"PHOTOS", 60, 2048, directory=True)
+        listing = list_iso(self.iso_with_root(beyond, kept))
+        self.assertEqual([entry["name"] for entry in listing["entries"]], ["PHOTOS", "A.TXT"])
+        self.assertEqual((listing["analysis_status"], listing["notes"]), ("iso9660-partial", ["directory-extent-out-of-range:PHOTOS"]))
+
+        damaged = bytearray(dir_record(b"B.TXT;1", 6, 3, directory=False))
+        damaged[0] = 9
+        listing = list_iso(self.iso_with_root(kept, bytes(damaged)))
+        self.assertEqual([entry["name"] for entry in listing["entries"]], ["A.TXT"])
+        self.assertEqual((listing["analysis_status"], listing["notes"]), ("iso9660-partial", ["directory-record-damaged:/"]))
+
+    def test_records_after_a_damaged_sector_are_kept(self) -> None:
+        """ECMA-119 6.8.1.1: a record never crosses a logical sector, so the next sector starts with a record."""
+        image = bytearray(iso_image(joliet=False))
+        image[156 + 16 * 2048 : 190 + 16 * 2048] = dir_record(b"\x00", 34, 4096, directory=True)
+        first = dir_record(b"A.TXT;1", 5, 3, directory=False) + b"\x07garbage"
+        image[34 * 2048 : 35 * 2048] = first.ljust(2048, b"\x00")
+        image[35 * 2048 : 36 * 2048] = dir_record(b"C.TXT;1", 7, 3, directory=False).ljust(2048, b"\x00")
+        path = self.base / "damaged.iso"
+        path.write_bytes(bytes(image))
+        self.assertEqual([entry["name"] for entry in list_iso(path)["entries"]], ["A.TXT", "C.TXT"])
+
+
 class InventoryHookTests(unittest.TestCase):
     def test_archive_inventory_rows(self) -> None:
         with tempfile.TemporaryDirectory() as temp:

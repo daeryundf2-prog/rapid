@@ -89,25 +89,28 @@ def _name(raw: bytes, joliet: bool) -> str:
     return name.rstrip(".") if "." in name and name.endswith(".") else name
 
 
-def _records(data: bytes, block: int = SECTOR) -> list[tuple[int, int, int, str | None, bytes]]:
-    """``(extent, size, flags, time, name bytes)`` of the directory records of one extent."""
+def _records(data: bytes) -> tuple[list[tuple[int, int, int, str | None, bytes]], bool]:
+    """``(extent, size, flags, time, name bytes)`` of the directory records of one extent, and whether one is damaged."""
     out = []
+    damaged = False
     position = 0
     while position < len(data):
         length = data[position]
         if length == 0:
-            position = (position // block + 1) * block  # records never span logical blocks
+            position = (position // SECTOR + 1) * SECTOR  # records never cross a logical sector
             continue
         record = data[position : position + length]
-        if len(record) < 34 or length < 34:
-            break
+        if len(record) < 34 or len(record) < length or 33 + record[32] > length:
+            damaged = True
+            position = (position // SECTOR + 1) * SECTOR
+            continue
         extent = struct.unpack_from("<I", record, 2)[0]
         size = struct.unpack_from("<I", record, 10)[0]
         flags = record[25]
         name_length = record[32]
         out.append((extent, size, flags, _record_time(record[18:25]), record[33 : 33 + name_length]))
         position += length
-    return out
+    return out, damaged
 
 
 def list_iso(path: Path, *, check_cancel: Callable[[], None] | None = None) -> dict[str, object]:
@@ -190,7 +193,10 @@ def list_iso(path: Path, *, check_cancel: Callable[[], None] | None = None) -> d
             data = handle.read(size)
             open_sections: dict[str, object] | None = None
             open_name = b""
-            for child_extent, child_size, flags, recorded, raw_name in _records(data, block):
+            records, damaged = _records(data)
+            if damaged or len(data) < size:
+                notes.append(f"directory-record-damaged:{parent or '/'}"[:200])
+            for child_extent, child_size, flags, recorded, raw_name in records:
                 if raw_name in (b"\x00", b"\x01"):
                     continue
                 if open_sections is not None and raw_name == open_name:
@@ -234,7 +240,9 @@ def list_iso(path: Path, *, check_cancel: Callable[[], None] | None = None) -> d
                         notes.append("depth-cap-reached")
                     else:
                         queue.append((child_extent, child_size, full, depth + 1))
-    status = "iso9660-partial" if any(note.endswith("cap-reached") for note in notes) else "iso9660-parsed"
+    unread = ("directory-extent-out-of-range:", "directory-record-damaged:")
+    partial = any(note.endswith("cap-reached") or note.startswith(unread) for note in notes)
+    status = "iso9660-partial" if partial else "iso9660-parsed"
     return _profile(status, entries, sorted(set(notes)), volume, udf=udf)
 
 
