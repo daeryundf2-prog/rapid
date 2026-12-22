@@ -15134,8 +15134,8 @@
             "persistence_values": [
               {
                 "value_name": "SecurityUpdater",
-                "command": "C:\\\\Users\\\\alice\\\\AppData\\\\Roaming\\\\security-updater.exe",
-                "executable_hint": "C:\\\\Users\\\\alice\\\\AppData\\\\Roaming\\\\security-updater.exe",
+                "command": "C:\\Users\\alice\\AppData\\Roaming\\security-updater.exe",
+                "executable_hint": "C:\\Users\\alice\\AppData\\Roaming\\security-updater.exe",
                 "risk_flags": [
                   "suspicious-value:appdata"
                 ]
@@ -15295,8 +15295,8 @@
               {
                 "key": "HKEY_LOCAL_MACHINE\\Software\\Microsoft\\Windows\\CurrentVersion\\Run",
                 "value_name": "SecurityUpdater",
-                "command": "C:\\\\Users\\\\alice\\\\AppData\\\\Roaming\\\\security-updater.exe",
-                "executable_hint": "C:\\\\Users\\\\alice\\\\AppData\\\\Roaming\\\\security-updater.exe",
+                "command": "C:\\Users\\alice\\AppData\\Roaming\\security-updater.exe",
+                "executable_hint": "C:\\Users\\alice\\AppData\\Roaming\\security-updater.exe",
                 "risk_flags": [
                   "suspicious-value:appdata"
                 ]
@@ -15469,7 +15469,7 @@
               "0": {
                 "raw": "hex:43,00,3a,00,5c,00,43,00,61,00,73,00,65,00,73,00,00,00",
                 "value_name": "0",
-                "mru_position": 0,
+                "mru_position": null,
                 "binary_payload": {
                   "byte_count": 18,
                   "sha256": "8d73b708f0070e92e700e38718dbf8fb09a01ecc43824c4d3e69de276694c550",
@@ -15498,7 +15498,7 @@
                 "value_name": "0",
                 "display_value": "hex:43,00,3a,00,5c,00,43,00,61,00,73,00,65,00,73,00,00,00",
                 "source_format": "reg",
-                "mru_position": 0,
+                "mru_position": null,
                 "binary_payload_sha256": "8d73b708f0070e92e700e38718dbf8fb09a01ecc43824c4d3e69de276694c550",
                 "binary_payload_byte_count": 18,
                 "confidence": 0.86,
@@ -15646,7 +15646,7 @@
                   "0": {
                     "raw": "hex:43,00,3a,00,5c,00,43,00,61,00,73,00,65,00,73,00,00,00",
                     "value_name": "0",
-                    "mru_position": 0,
+                    "mru_position": null,
                     "binary_payload": {
                       "byte_count": 18,
                       "sha256": "8d73b708f0070e92e700e38718dbf8fb09a01ecc43824c4d3e69de276694c550",
@@ -15725,12 +15725,12 @@
             ],
             "decoded_values": {
               "SecurityUpdater": {
-                "raw": "C:\\\\Users\\\\alice\\\\AppData\\\\Roaming\\\\security-updater.exe",
+                "raw": "C:\\Users\\alice\\AppData\\Roaming\\security-updater.exe",
                 "value_name": "SecurityUpdater",
                 "mru_position": null,
-                "command": "C:\\\\Users\\\\alice\\\\AppData\\\\Roaming\\\\security-updater.exe",
-                "executable_hint": "C:\\\\Users\\\\alice\\\\AppData\\\\Roaming\\\\security-updater.exe",
-                "activity_value": "C:\\\\Users\\\\alice\\\\AppData\\\\Roaming\\\\security-updater.exe"
+                "command": "C:\\Users\\alice\\AppData\\Roaming\\security-updater.exe",
+                "executable_hint": "C:\\Users\\alice\\AppData\\Roaming\\security-updater.exe",
+                "activity_value": "C:\\Users\\alice\\AppData\\Roaming\\security-updater.exe"
               }
             },
             "normalized_activity_rows": [
@@ -15739,7 +15739,7 @@
                 "activity_label": "CurrentVersion Run persistence",
                 "key": "HKEY_LOCAL_MACHINE\\Software\\Microsoft\\Windows\\CurrentVersion\\Run",
                 "value_name": "SecurityUpdater",
-                "display_value": "C:\\\\Users\\\\alice\\\\AppData\\\\Roaming\\\\security-updater.exe",
+                "display_value": "C:\\Users\\alice\\AppData\\Roaming\\security-updater.exe",
                 "source_format": "reg",
                 "mru_position": null,
                 "binary_payload_sha256": "",
@@ -15869,12 +15869,12 @@
                 "key_path": "HKEY_LOCAL_MACHINE\\Software\\Microsoft\\Windows\\CurrentVersion\\Run",
                 "decoded_values": {
                   "SecurityUpdater": {
-                    "raw": "C:\\\\Users\\\\alice\\\\AppData\\\\Roaming\\\\security-updater.exe",
+                    "raw": "C:\\Users\\alice\\AppData\\Roaming\\security-updater.exe",
                     "value_name": "SecurityUpdater",
                     "mru_position": null,
-                    "command": "C:\\\\Users\\\\alice\\\\AppData\\\\Roaming\\\\security-updater.exe",
-                    "executable_hint": "C:\\\\Users\\\\alice\\\\AppData\\\\Roaming\\\\security-updater.exe",
-                    "activity_value": "C:\\\\Users\\\\alice\\\\AppData\\\\Roaming\\\\security-updater.exe"
+                    "command": "C:\\Users\\alice\\AppData\\Roaming\\security-updater.exe",
+                    "executable_hint": "C:\\Users\\alice\\AppData\\Roaming\\security-updater.exe",
+                    "activity_value": "C:\\Users\\alice\\AppData\\Roaming\\security-updater.exe"
                   }
                 }
               },
@@ -25213,7 +25213,7 @@
               "0": {
                 "raw": "hex:43,00,3a,00,5c,00,43,00,61,00,73,00,65,00,73,00,00,00",
                 "value_name": "0",
-                "mru_position": 0,
+                "mru_position": null,
                 "binary_payload": {
                   "byte_count": 18,
                   "sha256": "8d73b708f0070e92e700e38718dbf8fb09a01ecc43824c4d3e69de276694c550",
@@ -25242,7 +25242,7 @@
                 "value_name": "0",
                 "display_value": "hex:43,00,3a,00,5c,00,43,00,61,00,73,00,65,00,73,00,00,00",
                 "source_format": "reg",
-                "mru_position": 0,
+                "mru_position": null,
                 "binary_payload_sha256": "8d73b708f0070e92e700e38718dbf8fb09a01ecc43824c4d3e69de276694c550",
                 "binary_payload_byte_count": 18,
                 "confidence": 0.86,
@@ -25390,7 +25390,7 @@
                   "0": {
                     "raw": "hex:43,00,3a,00,5c,00,43,00,61,00,73,00,65,00,73,00,00,00",
                     "value_name": "0",
-                    "mru_position": 0,
+                    "mru_position": null,
                     "binary_payload": {
                       "byte_count": 18,
                       "sha256": "8d73b708f0070e92e700e38718dbf8fb09a01ecc43824c4d3e69de276694c550",
@@ -27940,7 +27940,8 @@
                 "start_boundary": "",
                 "end_boundary": "",
                 "subscription": "",
-                "delay": ""
+                "delay": "",
+                "repetition_interval": ""
               }
             ],
             "trigger_count": 1,
