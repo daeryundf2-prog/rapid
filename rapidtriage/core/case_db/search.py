@@ -47,38 +47,6 @@ from .schema import (
     document_trigram_available,
 )
 
-__all__ = [
-    "CASE_SEARCH_HIT_TYPE_LABELS",
-    "artifact_fts_has_rows",
-    "attach_review_marks",
-    "build_case_search_execution_plan",
-    "build_case_search_result_window_manifest",
-    "build_review_priority",
-    "build_source_reference",
-    "case_document_extraction_errors",
-    "case_search_cursor_scope",
-    "case_search_hit_type",
-    "case_search_priority_sort_key",
-    "case_search_reportability_decision",
-    "case_search_scan_candidate_limit",
-    "case_search_source_requested",
-    "case_table_has_more_than_scan_limit",
-    "decode_case_search_cursor",
-    "dedupe_matches",
-    "encode_case_search_cursor",
-    "enrich_case_search_matches",
-    "event_fts_has_rows",
-    "file_record_fts_has_rows",
-    "merge_source_citation_package_into_reference",
-    "search_artifacts",
-    "search_artifacts_fts",
-    "search_artifacts_scan",
-    "search_events",
-    "search_events_fts",
-    "search_file_records",
-    "search_file_records_fts",
-    "search_indexed_documents",
-]
 
 def search_indexed_documents(
     connection: sqlite3.Connection,

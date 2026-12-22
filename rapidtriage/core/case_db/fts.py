@@ -19,24 +19,6 @@ from .helpers import (
     count_rows,
 )
 
-__all__ = [
-    "build_case_db_fts_trusted_diff",
-    "case_db_fts_diff_value",
-    "case_db_fts_functional_profile",
-    "case_db_fts_health_profile",
-    "case_db_fts_optimization_assessment",
-    "case_db_large_sqlite_fts_report_grade_validation_plan",
-    "case_db_query_plan_profile",
-    "case_db_search_index_health",
-    "count_case_fts_rows",
-    "count_missing_fts_rows",
-    "count_orphan_fts_rows",
-    "rebuild_case_db_search_indexes",
-    "rebuild_external_content_fts",
-    "rebuild_standalone_fts",
-    "sync_fts_row_nfc",
-]
-
 # Unicode note: FTS5 ``unicode61`` folds case and strips diacritics but does not
 # compose Hangul jamo, so NFD Korean (macOS names/text) never matches an NFC
 # query unless both sides are NFC. Every FTS insert path stores NFC text and

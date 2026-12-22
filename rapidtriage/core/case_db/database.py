@@ -25,6 +25,14 @@ from ..search import load_run_summary
 from ..submission import REPORT_MAX_ITEMS
 from ..submission_qc_controls import build_submission_qc_contract
 from ..textnorm import normalize_nfc
+from .acquisition import (
+    build_acquisition_metadata_record,
+    build_evidence_contamination_warnings,
+)
+from .audit_trail import (
+    build_audit_integrity_chain,
+    build_report_reproducibility_manifest,
+)
 from .base import (
     CaseDatabaseError,
     CaseRecord,
@@ -60,6 +68,10 @@ from .constants import (
     VALIDATION_WARNING_UX_GAP_ID,
     WRITE_BLOCKER_ACQUISITION_METADATA_GAP_ID,
 )
+from .custody import (
+    build_acquisition_hash_workflow,
+    build_custody_workflow,
+)
 from .fts import (
     case_db_fts_optimization_assessment,
     case_db_search_index_health,
@@ -88,16 +100,6 @@ from .helpers import (
     vsc_artifact_row,
     worker_artifact_row,
     worker_record_index_text,
-)
-from .integrity import (
-    build_acquisition_hash_workflow,
-    build_acquisition_metadata_record,
-    build_audit_integrity_chain,
-    build_clock_skew_analysis,
-    build_custody_workflow,
-    build_evidence_contamination_warnings,
-    build_report_reproducibility_manifest,
-    build_timezone_validation,
 )
 from .reporting import (
     attach_report_citation_profile,
@@ -174,18 +176,14 @@ from .search import (
     search_file_records,
     search_indexed_documents,
 )
+from .time_analysis import (
+    build_clock_skew_analysis,
+    build_timezone_validation,
+)
 from .trusted_diffs import (
     build_forensic_integrity_matrix,
 )
 
-__all__ = [
-    "CaseDatabase",
-    "case_record_from_row",
-    "insert_review_history",
-    "next_citation_id_for_connection",
-    "open_case_database",
-    "review_changed_fields",
-]
 
 def recorded_candidate_hashes(row: Mapping[str, object]) -> dict[str, str]:
     """Hashes a file candidate already carries (``hashes`` map or top-level keys)."""

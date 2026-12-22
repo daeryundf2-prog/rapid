@@ -32,23 +32,6 @@ from .review_schema import (
 from .review_undo import history_undo_select_sql
 from .schema import artifact_data_select_sql, artifact_row_data_json
 
-__all__ = [
-    "HASH_COLUMNS",
-    "PROPAGATION_CAP",
-    "apply_tag_ids",
-    "create_case_tag",
-    "create_histogram_baseline",
-    "delete_case_tag",
-    "get_histogram_baseline",
-    "hash_propagation_targets",
-    "list_case_tags",
-    "list_histogram_baselines",
-    "review_mark_history_entries",
-    "tag_to_dict",
-    "target_hashes",
-    "update_case_tag",
-]
-
 PROPAGATION_CAP = 10_000
 HASH_COLUMNS = ("hash_md5", "hash_sha1", "hash_sha256")
 _HASH_KEYS = {"md5": "hash_md5", "sha1": "hash_sha1", "sha256": "hash_sha256"}

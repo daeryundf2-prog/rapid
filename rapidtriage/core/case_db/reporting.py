@@ -11,6 +11,11 @@ from ...artifacts.synthetic_media import (
     SYNTHETIC_MEDIA_SCORE_SEMANTICS,
 )
 from ..forensic_accuracy import build_accuracy_gate
+from .audit_trail import (
+    build_legal_limitations_assessment,
+    build_report_item_legal_limitations,
+    build_report_item_validation_assessment,
+)
 from .constants import (
     COURT_EXHIBIT_EXPORT_GAP_ID,
     EVIDENCE_SELECTION_REPORT_GRADE_BLOCKERS,
@@ -30,11 +35,6 @@ from .helpers import (
     parse_json_object,
     stable_payload_sha256,
 )
-from .integrity import (
-    build_legal_limitations_assessment,
-    build_report_item_legal_limitations,
-    build_report_item_validation_assessment,
-)
 from .review import (
     build_source_review_handoff,
     load_review_target_match,
@@ -50,49 +50,6 @@ from .trusted_diffs import (
     build_report_item_provenance,
 )
 
-__all__ = [
-    "attach_citation_row_hash",
-    "attach_report_citation_profile",
-    "attach_report_warning_display_profile",
-    "build_case_db_court_exhibit_readiness_matrix",
-    "build_case_db_report_generation_package",
-    "build_citation_manager_trusted_diff",
-    "build_court_exhibit_package_manifest",
-    "build_evidence_history_integrity_profile",
-    "build_evidence_history_trusted_diff",
-    "build_evidence_selection_history_manifest",
-    "build_evidence_selection_history_report_grade_validation_plan",
-    "build_evidence_selection_version_history",
-    "build_functional_reporting_profile",
-    "build_functional_reporting_profiles",
-    "build_report_candidate_citation_profile",
-    "build_report_citation_coverage_profile",
-    "build_report_citation_index",
-    "build_report_citation_index_manifest",
-    "build_report_citation_manager",
-    "build_report_citation_report_grade_validation_plan",
-    "build_report_citation_workflow_summary",
-    "build_report_quality_matrix",
-    "build_report_warning_display_profile",
-    "build_report_warning_display_summary",
-    "build_review_export_item",
-    "build_synthetic_media_summary",
-    "case_report_commercial_uplift_evidence",
-    "case_report_reportability_decision",
-    "citation_diff_key",
-    "citation_diff_value",
-    "citation_manager_core_accuracy_gates",
-    "citation_source_reference_has_hash",
-    "copy_safe_report_citation",
-    "evidence_history_diff_key",
-    "evidence_history_diff_value",
-    "evidence_history_row_hash",
-    "evidence_history_viewer_locator",
-    "evidence_selection_core_accuracy_gates",
-    "load_review_history",
-    "render_case_db_report_markdown",
-    "report_citation_source_viewer_locator",
-]
 
 def build_review_export_item(
     connection: sqlite3.Connection,
