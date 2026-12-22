@@ -137,6 +137,16 @@ class VideoIndexTests(PackageCase):
         rows.unlink()
         self.assertEqual(read_video_index(self.package), [])
 
+    def test_line_separators_inside_a_value_do_not_end_the_row(self) -> None:
+        """RFC 8259 7 lets U+2028 and U+0085 stand unescaped in a string."""
+        (self.package / "db" / "video_index.json").unlink()
+        ids = ["a\u2028b", "c\u0085d"]
+        (self.package / "db" / "videos.jsonl").write_bytes("".join(json.dumps({"id": i}, ensure_ascii=False) + "\r\n" for i in ids).encode())
+        self.assertEqual([video["id"] for video in read_video_index(self.package)], ids)
+        sums = self.root / "sums"
+        sums.write_bytes(f"{'a' * 64}  cam\u2028one.mp4\r\n".encode())
+        self.assertEqual(parse_checksum_manifest(sums), [("cam\u2028one.mp4", "a" * 64)])
+
     def test_damaged_index_is_an_error_not_an_empty_case(self) -> None:
         (self.package / "db" / "video_index.json").write_text('{"videos": [{"id": ', encoding="utf-8")
         with self.assertRaises(FrametraceImportError):

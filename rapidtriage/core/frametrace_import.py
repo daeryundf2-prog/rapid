@@ -129,7 +129,7 @@ def parse_checksum_manifest(path: Path) -> list[tuple[str, str]]:
         text = path.read_text(encoding="utf-8")
     except OSError as exc:
         raise FrametraceImportError(f"could not read checksum manifest {path}: {exc}") from exc
-    for line_number, line in enumerate(text.splitlines(), start=1):
+    for line_number, line in enumerate(text.split("\n"), start=1):
         stripped = line.strip()
         if not stripped or stripped.startswith("#"):
             continue
@@ -196,7 +196,8 @@ def read_video_index(package_dir: Path) -> list[dict[str, object]]:
     if jsonl_path.is_file():
         if jsonl_path.stat().st_size > VIDEO_INDEX_LIMIT_BYTES:
             raise FrametraceImportError(f"{VIDEO_JSONL_NAME} exceeds bounded-read limit")
-        for line in jsonl_path.read_text(encoding="utf-8").splitlines():
+        # WHY: the JSON Lines format ends a row at \\n only; splitlines() also cuts at U+2028 or U+0085 inside a value.
+        for line in jsonl_path.read_text(encoding="utf-8").split("\n"):
             if not line.strip():
                 continue
             try:
