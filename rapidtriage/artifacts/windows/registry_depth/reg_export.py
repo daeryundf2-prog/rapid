@@ -66,7 +66,8 @@ def decode_export_value(raw: str, *, ansi: bool = False) -> object:
         type_text, _, body = value.partition(":")
         data = parse_hex_bytes(body)
         if not data and body.strip(" ,\\"):
-            return value  # a damaged octet: the literal is kept, not regrouped into other bytes
+            # WHY: dropping a damaged octet ("1ff") would shift every later byte; the literal is shown instead.
+            return value
         value_type = type_text[4:-1] if type_text.casefold().startswith("hex(") else ""
         if ansi and value_type in {"1", "2", "7"}:
             data = data.decode("cp949", errors="replace").encode("utf-16-le")

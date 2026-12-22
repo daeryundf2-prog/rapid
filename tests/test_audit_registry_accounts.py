@@ -371,5 +371,16 @@ class ShortIntegerTests(CollectorTestCase):
         self.assertEqual((row["start"], row["start_label"], row["autostart"]), (None, "", False))
 
 
+class DamagedOctetTests(CollectorTestCase):
+    def test_damaged_octets_are_not_regrouped(self) -> None:
+        """An octet is two hexadecimal digits; "1ff" is not one, and dropping the comma would shift every later byte."""
+        from rapidtriage.artifacts.windows.registry_depth import decode_export_value
+
+        self.assertEqual(decode_export_value("hex:43,1ff,00"), "hex:43,1ff,00")
+        key = "HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\RecentDocs"
+        (row,) = self.export_rows(f'[{key}]\r\n"0"=hex:43,1ff,00\r\n')[key]["normalized_activity_rows"]
+        self.assertEqual((row["display_value"], row["binary_payload_byte_count"]), ("hex:43,1ff,00", 0))
+
+
 if __name__ == "__main__":
     unittest.main()
