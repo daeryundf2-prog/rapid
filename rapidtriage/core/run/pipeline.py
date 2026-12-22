@@ -74,6 +74,7 @@ def run_triage_mode(
     rule_set: RuleSet | None = None,
     columnar_store: bool = False,
     carve: bool = False,
+    docs_index: bool = False,
     collector_options: Mapping[str, Mapping[str, object]] | None = None,
     media_hash_profile: str | None = None,
     case_db: bool = True,
@@ -89,7 +90,9 @@ def run_triage_mode(
     """Run every triage stage for ``root`` into ``output_dir``.
 
     ``case_db`` (default on) makes the ``persist`` stage build the run-local
-    search index ``<output_dir>/rapidtriage-case.db``.
+    search index ``<output_dir>/rapidtriage-case.db``. ``docs_index`` (default
+    off) also writes the inverted index ``rapidtriage-docs-index.json`` that
+    only ``docs-index-search`` reads; it is built in memory.
 
     Run plan (plan P2): the run is planned as groups -> tasks
     (``core/run/plan/``); ``skip_groups``/``skip_tasks`` are left out
@@ -278,6 +281,7 @@ def run_triage_mode(
                     rule_set=rule_set,
                     columnar_store=columnar_store,
                     carve=carve,
+                    docs_index=docs_index,
                     collector_options=collector_options,
                     case_db=case_db,
                     skip_groups=plan["options"]["skip_groups"],

@@ -154,7 +154,7 @@ This is the stable #22 single-case contract that the GUI, API, and reports can r
 - `partition-selection`: selected, requested, and recommended start sector plus partition counts.
 - `filesystem-extraction`: command-history count, recovered-file count, checkpoint/resume state.
 - `artifact-analysis`: run output keys and artifact output count once the full run completes.
-- `unified-search-indexing`: docs, docs-index, and files search outputs.
+- `unified-search-indexing`: docs and files search outputs, plus docs-index when the run was started with `--docs-index`.
 - `review-workflow`: source-viewer and Case DB review requirements.
 - `report-export`: summary/report output keys, source-hash requirement, and trusted-tool diff requirement.
 

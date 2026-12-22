@@ -93,6 +93,7 @@ def execute_run_request(
         known_good_max_hash_bytes=request.known_good_max_hash_bytes,
         rule_set=rule_set,
         case_db=request.case_db,
+        docs_index=request.docs_index,
         media_hash_profile=request.media_hash_profile,
         skip_groups=request.skip_groups,
         skip_tasks=request.skip_tasks,

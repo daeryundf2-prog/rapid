@@ -359,7 +359,7 @@ class BitLockerKeyDocumentTextTests(unittest.TestCase):
             (documents / "memo.txt").write_text("password reset memo", encoding="utf-8")
             output_dir = Path(temp) / "run-out"
             # R3 review A2: with --extract the key files are skipped (manifest reason + hash).
-            summary = run_triage_mode(root, mode="hacking", output_dir=output_dir, extract_enabled=True)
+            summary = run_triage_mode(root, mode="hacking", output_dir=output_dir, extract_enabled=True, docs_index=True)
             manifests = [json.loads(path.read_text(encoding="utf-8")) for path in output_dir.rglob("*extract*manifest*.json")]
             secret_skips = [item for manifest in manifests for item in manifest.get("skipped", []) if item.get("reason") == "secret-redacted"]
             self.assertTrue(secret_skips, [path.name for path in output_dir.rglob("*")][:40])

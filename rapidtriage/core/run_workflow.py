@@ -284,7 +284,7 @@ STAGE_CHECKLIST_DEFINITIONS: Mapping[str, tuple[tuple[str, str, str, tuple[str, 
     "index": (
         (
             "search-index",
-            "Confirm docs index, timeline, indicators, and search diagnostics are ready.",
+            "Confirm timeline, indicators, search diagnostics, and any requested docs index are ready.",
             "critical",
             ("docs_index", "timeline", "indicators", "sqlite_fts_optimization"),
         ),

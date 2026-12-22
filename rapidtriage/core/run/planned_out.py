@@ -77,12 +77,12 @@ def planned_out_docs_payload(
     scan_input_root: InputRoot,
     keywords: Sequence[str],
     *,
-    index_output: Path,
+    index_output: Path | None,
     manifest: Mapping[str, object],
     status: str,
     reason: str | None,
 ) -> dict[str, object]:
-    """Zero-candidate docs payload (and an empty docs index at ``index_output``)."""
+    """Zero-candidate docs payload (and an empty docs index at ``index_output`` when one was asked for)."""
     with tempfile.TemporaryDirectory(prefix="rapidtriage-planned-out-") as empty:
         payload = run_docs_search(
             derive_child_input_root(scan_input_root, Path(empty)),

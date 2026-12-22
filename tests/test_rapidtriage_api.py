@@ -1997,6 +1997,7 @@ class RapidTriageApiTests(unittest.TestCase):
                     "mode": "fraud",
                     "output_dir": str(output_dir),
                     "read_only": True,
+                    "docs_index": True,
                     "wait": True,
                 },
             )

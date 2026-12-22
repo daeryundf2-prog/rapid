@@ -23,7 +23,7 @@ __all__ = [
 
 
 def build_sqlite_fts_run_optimization_manifest(*, outputs: Mapping[str, Path]) -> dict[str, object]:
-    tracked_output_names = ["docs_index", "docs", "files", "timeline", "summary"]
+    tracked_output_names = [*(["docs_index"] if "docs_index" in outputs else []), "docs", "files", "timeline", "summary"]
     tracked_outputs = []
     for name in tracked_output_names:
         path = outputs.get(name)

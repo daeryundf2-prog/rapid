@@ -34,6 +34,8 @@ rapidtriage docs ./mounted-case-folder -k password --index-output ./docs-index.j
 rapidtriage docs-index-search ./docs-index.json -k password --output ./docs-index-password-hits.json
 ```
 
+`rapidtriage run` writes this sidecar (`rapidtriage-docs-index.json`) only with `--docs-index`; the console and `rapidtriage search` do not need it.
+
 The sidecar stores token postings, document metadata, and text hashes, not full extracted text. Treat `docs-index-search` as a fast lead finder: open the source document or source viewer hit context before reporting a finding.
 
 For repeat review work, import the run into the SQLite Case DB:

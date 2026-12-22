@@ -189,7 +189,8 @@ def run_docs_search(
         if result.status in {"encrypted", "binary-rejected", "unsupported"} and not extraction_error:
             # Not an exception, but the document was not (fully) indexed: say so.
             extraction_error = f"{result.status}: {result.reason}"
-        text_by_path[candidate.path] = text
+        if index_output is not None:
+            text_by_path[candidate.path] = text
         if text_sink is not None:
             text_sink(candidate.path, text, extraction_error)
         haystack = normalize_search_text(text) if normalized else ""
@@ -198,6 +199,8 @@ def run_docs_search(
         candidate.matched_keywords = list(matched)
         if not matched:
             continue
+        if rule_set is not None:
+            text_by_path[candidate.path] = text
         matches.append(
             DocumentMatch(
                 path=candidate.path,

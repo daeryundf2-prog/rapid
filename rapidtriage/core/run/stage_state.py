@@ -43,6 +43,7 @@ class RunOptions:
     rule_set: RuleSet | None
     columnar_store: bool
     carve: bool
+    docs_index: bool
     collector_options: Mapping[str, Mapping[str, object]]
     case_db: bool
     skip_groups: Sequence[str]
