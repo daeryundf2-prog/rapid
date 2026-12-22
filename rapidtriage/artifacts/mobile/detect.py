@@ -22,6 +22,8 @@ from .constants import (
     VENDOR_HINTS,
 )
 from .helpers import (
+    list_or_empty,
+    mapping_or_empty,
     mobile_artifact_goal,
     normalize_key,
     optional_text,
@@ -210,10 +212,10 @@ def build_mobile_analyst_review_profile(
         manifest = details.get("ios_backup_parser_manifest")
     if not isinstance(manifest, Mapping):
         manifest = {}
-    viewer_locator = manifest.get("source_viewer_locator") if isinstance(manifest.get("source_viewer_locator"), Mapping) else {}
-    validation_checks = details.get("validation_checks") if isinstance(details.get("validation_checks"), Mapping) else {}
-    failed_checks = report_grade.get("failed_check_ids") if isinstance(report_grade.get("failed_check_ids"), list) else []
-    risk_flags = details.get("risk_flags") if isinstance(details.get("risk_flags"), list) else []
+    viewer_locator = mapping_or_empty(manifest.get("source_viewer_locator"))
+    validation_checks = mapping_or_empty(details.get("validation_checks"))
+    failed_checks = list_or_empty(report_grade.get("failed_check_ids"))
+    risk_flags = list_or_empty(details.get("risk_flags"))
     summary_parts = [artifact_type, source_tool or "unknown-tool"]
     service = optional_text(details.get("service"))
     if service:

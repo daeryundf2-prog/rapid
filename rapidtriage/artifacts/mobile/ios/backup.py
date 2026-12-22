@@ -24,12 +24,13 @@ from ..helpers import (
     first_truthy,
     ios_backup_file_risk_flags,
     looks_like_ios_backup_path,
+    mapping_or_empty,
     normalize_timestamp,
     optional_text,
     sha256_text,
     source_record_id,
-    stable_mobile_sha256,
 )
+from ..validation_plans import seal_manifest
 
 
 def build_ios_backup_scope_profile(
@@ -235,10 +236,7 @@ def build_ios_backup_deep_parser_manifest(
         ],
         "reporting_status": "ios-backup-deep-parser-inventory-not-content-decode",
     }
-    manifest["manifest_sha256"] = stable_mobile_sha256(
-        {key: value for key, value in manifest.items() if key != "manifest_sha256"}
-    )
-    return manifest
+    return seal_manifest(manifest)
 
 
 def build_ios_backup_report_grade_validation_plan(
@@ -255,14 +253,10 @@ def build_ios_backup_report_grade_validation_plan(
     output_root = backup_root / "ios-backup-rapidtriage-validation"
     encrypted_state = optional_text(root_profile.get("encrypted_backup_state"))
     encrypted_or_unknown = encrypted_state not in {"", "not-indicated"}
-    required_files = root_profile.get("required_files") if isinstance(root_profile.get("required_files"), Mapping) else {}
-    keychain_file = root_profile.get("keychain_file") if isinstance(root_profile.get("keychain_file"), Mapping) else {}
+    required_files = mapping_or_empty(root_profile.get("required_files"))
+    keychain_file = mapping_or_empty(root_profile.get("keychain_file"))
     manifest_row_count = int(scope_profile.get("manifest_row_count") or len(manifest_rows))
-    app_candidates = (
-        deep_parser_manifest.get("app_database_candidates")
-        if isinstance(deep_parser_manifest.get("app_database_candidates"), Mapping)
-        else {}
-    )
+    app_candidates = mapping_or_empty(deep_parser_manifest.get("app_database_candidates"))
     validation_commands = [
         _mobile_vendor_export_validation_command(
             "source-backup-manifest",
@@ -466,10 +460,7 @@ def build_ios_backup_report_grade_validation_plan(
             "Attach app DB/deleted-record known-answer fixtures before commercial-grade wording.",
         ],
     }
-    payload["manifest_sha256"] = stable_mobile_sha256(
-        {key: value for key, value in payload.items() if key != "manifest_sha256"}
-    )
-    return payload
+    return seal_manifest(payload)
 
 
 def ios_backup_root_file_profile(path: Path) -> dict[str, object]:
@@ -572,25 +563,13 @@ def build_ios_backup_parser_manifest(
     source_path: Path,
     details: Mapping[str, object],
 ) -> dict[str, object]:
-    validation = details.get("validation_checks") if isinstance(details.get("validation_checks"), Mapping) else {}
-    file_profile = details.get("ios_backup_file_profile") if isinstance(details.get("ios_backup_file_profile"), Mapping) else {}
-    scope_profile = details.get("ios_backup_scope_profile") if isinstance(details.get("ios_backup_scope_profile"), Mapping) else {}
-    root_profile = details.get("ios_backup_root_profile") if isinstance(details.get("ios_backup_root_profile"), Mapping) else {}
-    root_file_profile = (
-        details.get("ios_backup_root_file_profile")
-        if isinstance(details.get("ios_backup_root_file_profile"), Mapping)
-        else {}
-    )
-    keychain_scope = (
-        details.get("ios_keychain_scope_profile")
-        if isinstance(details.get("ios_keychain_scope_profile"), Mapping)
-        else {}
-    )
-    authority_gate = (
-        details.get("ios_keychain_authority_gate")
-        if isinstance(details.get("ios_keychain_authority_gate"), Mapping)
-        else {}
-    )
+    validation = mapping_or_empty(details.get("validation_checks"))
+    file_profile = mapping_or_empty(details.get("ios_backup_file_profile"))
+    scope_profile = mapping_or_empty(details.get("ios_backup_scope_profile"))
+    root_profile = mapping_or_empty(details.get("ios_backup_root_profile"))
+    root_file_profile = mapping_or_empty(details.get("ios_backup_root_file_profile"))
+    keychain_scope = mapping_or_empty(details.get("ios_keychain_scope_profile"))
+    authority_gate = mapping_or_empty(details.get("ios_keychain_authority_gate"))
     if artifact_type == "ios-backup-file":
         viewer = "ios-manifest-file-row"
         locator_payload = {
@@ -676,10 +655,7 @@ def build_ios_backup_parser_manifest(
         ],
         "validation_status": "implemented-usable-validation-required",
     }
-    manifest["manifest_sha256"] = stable_mobile_sha256(
-        {key: value for key, value in manifest.items() if key != "manifest_sha256"}
-    )
-    return manifest
+    return seal_manifest(manifest)
 
 
 def is_ios_backup_metadata_file(path: Path) -> bool:

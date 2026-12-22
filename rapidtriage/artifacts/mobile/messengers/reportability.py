@@ -14,7 +14,13 @@ from ..constants import (
     MAX_SQLITE_TABLES,
 )
 from ..detect import service_family
-from ..helpers import chat_app_blockers, chat_app_gap_ids, optional_text
+from ..helpers import (
+    chat_app_blockers,
+    chat_app_gap_ids,
+    list_or_empty,
+    mapping_or_empty,
+    optional_text,
+)
 from .service_profiles import (
     chat_app_qc_prep_contracts,
     chat_app_qc_prep_item_numbers,
@@ -92,7 +98,7 @@ def chat_app_commercial_uplift_evidence(
     issue_matrix = [
         item for item in details.get("chat_app_issue_matrix") or [] if isinstance(item, Mapping)
     ]
-    table_summaries = details.get("table_summaries") if isinstance(details.get("table_summaries"), list) else []
+    table_summaries = list_or_empty(details.get("table_summaries"))
     objectives = {
         31: "Expose KakaoTalk export/database evidence, BigBang compatibility state, and schema/encryption/deleted-record blockers.",
         32: "Expose WhatsApp export/database evidence, msgstore/contact/media pivots, and crypt/deleted-row blockers.",
@@ -119,61 +125,17 @@ def chat_app_commercial_uplift_evidence(
         if isinstance(details.get("chat_app_trusted_diff"), Mapping)
         else {"status": "not-attached", "commercial_grade_evidence": False}
     )
-    messenger_manifest = (
-        details.get("messenger_export_framework_manifest")
-        if isinstance(details.get("messenger_export_framework_manifest"), Mapping)
-        else {}
-    )
-    kakaotalk_manifest = (
-        details.get("kakaotalk_parser_manifest")
-        if isinstance(details.get("kakaotalk_parser_manifest"), Mapping)
-        else {}
-    )
-    kakaotalk_validation_plan = (
-        details.get("kakaotalk_report_grade_validation_plan")
-        if isinstance(details.get("kakaotalk_report_grade_validation_plan"), Mapping)
-        else {}
-    )
-    whatsapp_manifest = (
-        details.get("whatsapp_parser_manifest")
-        if isinstance(details.get("whatsapp_parser_manifest"), Mapping)
-        else {}
-    )
-    whatsapp_validation_plan = (
-        details.get("whatsapp_report_grade_validation_plan")
-        if isinstance(details.get("whatsapp_report_grade_validation_plan"), Mapping)
-        else {}
-    )
-    telegram_manifest = (
-        details.get("telegram_parser_manifest")
-        if isinstance(details.get("telegram_parser_manifest"), Mapping)
-        else {}
-    )
-    telegram_validation_plan = (
-        details.get("telegram_report_grade_validation_plan")
-        if isinstance(details.get("telegram_report_grade_validation_plan"), Mapping)
-        else {}
-    )
-    signal_manifest = (
-        details.get("signal_parser_manifest")
-        if isinstance(details.get("signal_parser_manifest"), Mapping)
-        else {}
-    )
-    signal_validation_plan = (
-        details.get("signal_report_grade_validation_plan")
-        if isinstance(details.get("signal_report_grade_validation_plan"), Mapping)
-        else {}
-    )
-    extended_messenger_manifest = (
-        details.get("extended_messenger_parser_manifest")
-        if isinstance(details.get("extended_messenger_parser_manifest"), Mapping)
-        else {}
-    )
-    extended_messenger_validation_plan = (
-        details.get("extended_messenger_report_grade_validation_plan")
-        if isinstance(details.get("extended_messenger_report_grade_validation_plan"), Mapping)
-        else {}
-    )
+    messenger_manifest = mapping_or_empty(details.get("messenger_export_framework_manifest"))
+    kakaotalk_manifest = mapping_or_empty(details.get("kakaotalk_parser_manifest"))
+    kakaotalk_validation_plan = mapping_or_empty(details.get("kakaotalk_report_grade_validation_plan"))
+    whatsapp_manifest = mapping_or_empty(details.get("whatsapp_parser_manifest"))
+    whatsapp_validation_plan = mapping_or_empty(details.get("whatsapp_report_grade_validation_plan"))
+    telegram_manifest = mapping_or_empty(details.get("telegram_parser_manifest"))
+    telegram_validation_plan = mapping_or_empty(details.get("telegram_report_grade_validation_plan"))
+    signal_manifest = mapping_or_empty(details.get("signal_parser_manifest"))
+    signal_validation_plan = mapping_or_empty(details.get("signal_report_grade_validation_plan"))
+    extended_messenger_manifest = mapping_or_empty(details.get("extended_messenger_parser_manifest"))
+    extended_messenger_validation_plan = mapping_or_empty(details.get("extended_messenger_report_grade_validation_plan"))
     manifest_hash = optional_text(messenger_manifest.get("manifest_sha256"))
     kakaotalk_manifest_hash = optional_text(kakaotalk_manifest.get("manifest_sha256"))
     kakaotalk_validation_plan_hash = optional_text(kakaotalk_validation_plan.get("manifest_sha256"))
@@ -366,62 +328,18 @@ def messenger_export_functional_profile(
     failed_issue_matrix_ids: list[str],
     trusted_diff: Mapping[str, object],
 ) -> dict[str, object]:
-    table_summaries = details.get("table_summaries") if isinstance(details.get("table_summaries"), list) else []
-    messenger_manifest = (
-        details.get("messenger_export_framework_manifest")
-        if isinstance(details.get("messenger_export_framework_manifest"), Mapping)
-        else {}
-    )
-    kakaotalk_manifest = (
-        details.get("kakaotalk_parser_manifest")
-        if isinstance(details.get("kakaotalk_parser_manifest"), Mapping)
-        else {}
-    )
-    kakaotalk_validation_plan = (
-        details.get("kakaotalk_report_grade_validation_plan")
-        if isinstance(details.get("kakaotalk_report_grade_validation_plan"), Mapping)
-        else {}
-    )
-    whatsapp_manifest = (
-        details.get("whatsapp_parser_manifest")
-        if isinstance(details.get("whatsapp_parser_manifest"), Mapping)
-        else {}
-    )
-    whatsapp_validation_plan = (
-        details.get("whatsapp_report_grade_validation_plan")
-        if isinstance(details.get("whatsapp_report_grade_validation_plan"), Mapping)
-        else {}
-    )
-    telegram_manifest = (
-        details.get("telegram_parser_manifest")
-        if isinstance(details.get("telegram_parser_manifest"), Mapping)
-        else {}
-    )
-    telegram_validation_plan = (
-        details.get("telegram_report_grade_validation_plan")
-        if isinstance(details.get("telegram_report_grade_validation_plan"), Mapping)
-        else {}
-    )
-    signal_manifest = (
-        details.get("signal_parser_manifest")
-        if isinstance(details.get("signal_parser_manifest"), Mapping)
-        else {}
-    )
-    signal_validation_plan = (
-        details.get("signal_report_grade_validation_plan")
-        if isinstance(details.get("signal_report_grade_validation_plan"), Mapping)
-        else {}
-    )
-    extended_messenger_manifest = (
-        details.get("extended_messenger_parser_manifest")
-        if isinstance(details.get("extended_messenger_parser_manifest"), Mapping)
-        else {}
-    )
-    extended_messenger_validation_plan = (
-        details.get("extended_messenger_report_grade_validation_plan")
-        if isinstance(details.get("extended_messenger_report_grade_validation_plan"), Mapping)
-        else {}
-    )
+    table_summaries = list_or_empty(details.get("table_summaries"))
+    messenger_manifest = mapping_or_empty(details.get("messenger_export_framework_manifest"))
+    kakaotalk_manifest = mapping_or_empty(details.get("kakaotalk_parser_manifest"))
+    kakaotalk_validation_plan = mapping_or_empty(details.get("kakaotalk_report_grade_validation_plan"))
+    whatsapp_manifest = mapping_or_empty(details.get("whatsapp_parser_manifest"))
+    whatsapp_validation_plan = mapping_or_empty(details.get("whatsapp_report_grade_validation_plan"))
+    telegram_manifest = mapping_or_empty(details.get("telegram_parser_manifest"))
+    telegram_validation_plan = mapping_or_empty(details.get("telegram_report_grade_validation_plan"))
+    signal_manifest = mapping_or_empty(details.get("signal_parser_manifest"))
+    signal_validation_plan = mapping_or_empty(details.get("signal_report_grade_validation_plan"))
+    extended_messenger_manifest = mapping_or_empty(details.get("extended_messenger_parser_manifest"))
+    extended_messenger_validation_plan = mapping_or_empty(details.get("extended_messenger_report_grade_validation_plan"))
     failed_checks: list[str] = []
     if not service or service not in CHAT_APP_GAP_IDS:
         failed_checks.append("messenger-service-profile-not-known")
@@ -453,13 +371,13 @@ def messenger_export_functional_profile(
         failed_checks.append("extended-messenger-parser-manifest-not-emitted")
     if chat_app_gap_ids(service) == ["#35"] and not extended_messenger_validation_plan:
         failed_checks.append("extended-messenger-report-grade-validation-plan-not-emitted")
-    row_citation = messenger_manifest.get("row_citation") if isinstance(messenger_manifest, Mapping) else {}
-    kakaotalk_row_citation = kakaotalk_manifest.get("row_citation") if isinstance(kakaotalk_manifest, Mapping) else {}
-    whatsapp_row_citation = whatsapp_manifest.get("row_citation") if isinstance(whatsapp_manifest, Mapping) else {}
-    telegram_row_citation = telegram_manifest.get("row_citation") if isinstance(telegram_manifest, Mapping) else {}
-    signal_row_citation = signal_manifest.get("row_citation") if isinstance(signal_manifest, Mapping) else {}
+    row_citation = messenger_manifest.get("row_citation")
+    kakaotalk_row_citation = kakaotalk_manifest.get("row_citation")
+    whatsapp_row_citation = whatsapp_manifest.get("row_citation")
+    telegram_row_citation = telegram_manifest.get("row_citation")
+    signal_row_citation = signal_manifest.get("row_citation")
     extended_messenger_row_citation = (
-        extended_messenger_manifest.get("row_citation") if isinstance(extended_messenger_manifest, Mapping) else {}
+        extended_messenger_manifest.get("row_citation")
     )
     if not isinstance(row_citation, Mapping) or not row_citation.get("row_hash"):
         failed_checks.append("messenger-source-row-citation-not-emitted")

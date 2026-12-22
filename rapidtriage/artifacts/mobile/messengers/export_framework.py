@@ -15,10 +15,12 @@ from ..constants import (
 from ..detect import service_family
 from ..helpers import (
     chat_app_gap_ids,
+    list_or_empty,
     optional_text,
     source_record_id,
     stable_mobile_sha256,
 )
+from ..validation_plans import seal_manifest
 
 
 def build_messenger_export_framework_manifest(
@@ -42,7 +44,7 @@ def build_messenger_export_framework_manifest(
         source_path=source_path,
         details=details,
     )
-    raw_table_summaries = details.get("table_summaries") if isinstance(details.get("table_summaries"), list) else []
+    raw_table_summaries = list_or_empty(details.get("table_summaries"))
     table_citations = [
         messenger_table_citation(
             service=service,
@@ -114,10 +116,7 @@ def build_messenger_export_framework_manifest(
         },
         "validation_status": "framework-implemented-validation-required",
     }
-    manifest["manifest_sha256"] = stable_mobile_sha256(
-        {key: value for key, value in manifest.items() if key != "manifest_sha256"}
-    )
-    return manifest
+    return seal_manifest(manifest)
 
 
 def messenger_row_citation(

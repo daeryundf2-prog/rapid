@@ -10,6 +10,7 @@ from ..constants import (
     MOBILE_SCHEMA_REPORT_GRADE_VALIDATION_PLAN_VERSION,
 )
 from ..helpers import optional_text, sha256_text, source_record_id, stable_mobile_sha256
+from ..validation_plans import seal_manifest, validation_slot, validation_slot_blockers
 
 
 def build_schema_version_registry(rows: list[Mapping[str, object]], *, limit: int = 200) -> list[dict[str, object]]:
@@ -178,10 +179,7 @@ def build_mobile_schema_version_manifest(
         ],
         "ready_for_court_report": False,
     }
-    manifest["manifest_sha256"] = stable_mobile_sha256(
-        {key: value for key, value in manifest.items() if key != "manifest_sha256"}
-    )
-    return manifest
+    return seal_manifest(manifest)
 
 
 def build_mobile_schema_report_grade_validation_plan(
@@ -207,104 +205,85 @@ def build_mobile_schema_report_grade_validation_plan(
         for entry in schema_entries
     )
 
-    def slot(
-        slot_id: str,
-        *,
-        ready: bool,
-        evidence: str,
-        blocker_id: str | None = None,
-        operator_action: str = "",
-    ) -> dict[str, object]:
-        row: dict[str, object] = {
-            "slot_id": slot_id,
-            "status": "complete" if ready else "external-required",
-            "evidence": evidence,
-        }
-        if blocker_id and not ready:
-            row["blocker_id"] = blocker_id
-        if operator_action:
-            row["operator_action"] = operator_action
-        return row
-
     validation_slots = [
-        slot(
+        validation_slot(
             "mobile-schema-version-registry-built",
             ready=bool(registry),
             evidence=f"schema_entry_count={len(registry)} source_row_count={len(source_rows)}",
             blocker_id="mobile-schema-version-registry-required",
             operator_action="Regenerate mobile correlation so app/schema version registry entries are present.",
         ),
-        slot(
+        validation_slot(
             "mobile-schema-compatibility-profile-emitted",
             ready=schema_compatibility_profile.get("profile_version") == "mobile-schema-compatibility-v1",
             evidence=f"schema_compatibility_profile_sha256={schema_profile_hash}",
             blocker_id="mobile-schema-compatibility-profile-required",
             operator_action="Regenerate mobile correlation so compatibility/release-gate profile is emitted.",
         ),
-        slot(
+        validation_slot(
             "mobile-schema-version-manifest-emitted",
             ready=bool(schema_manifest_hash),
             evidence=f"schema_version_manifest_sha256={schema_manifest_hash}",
             blocker_id="mobile-schema-version-manifest-required",
             operator_action="Generate the schema version manifest before release/report review.",
         ),
-        slot(
+        validation_slot(
             "mobile-schema-source-viewer-locators",
             ready=locators_present and bool(schema_entries),
             evidence=f"schema_entry_count={len(schema_entries)} locators_present={locators_present}",
             blocker_id="mobile-schema-source-viewer-locator-required",
             operator_action="Attach source viewer locators for every app/schema entry.",
         ),
-        slot(
+        validation_slot(
             "mobile-schema-release-gates-recorded",
             ready=bool(schema_version_manifest.get("release_gate_blocked")) or bool(schema_entries),
             evidence=f"release_gate_blocked={bool(schema_version_manifest.get('release_gate_blocked'))}",
             blocker_id="mobile-schema-release-gates-required",
             operator_action="Record release gates for every unvalidated app/schema combination.",
         ),
-        slot(
+        validation_slot(
             "mobile-schema-fixture-ids-emitted",
             ready=fixture_ids_present and bool(schema_entries),
             evidence=f"fixture_ids_present={fixture_ids_present} schema_entry_count={len(schema_entries)}",
             blocker_id="mobile-schema-fixture-id-required",
             operator_action="Generate stable fixture IDs so missing schema corpora are trackable.",
         ),
-        slot(
+        validation_slot(
             "mobile-schema-version-fixture-corpus",
             ready=False,
             evidence="schema_version_fixture_corpus_attached=false",
             blocker_id="mobile-schema-version-fixture-corpus-required",
             operator_action="Attach known-answer fixtures for every supported app/schema/event family.",
         ),
-        slot(
+        validation_slot(
             "mobile-schema-migration-matrix",
             ready=False,
             evidence="schema_migration_matrix_attached=false",
             blocker_id="mobile-schema-migration-matrix-required",
             operator_action="Attach schema migration behavior across app upgrades and DB version changes.",
         ),
-        slot(
+        validation_slot(
             "mobile-schema-trusted-migration-diff",
             ready=trusted_diff.get("status") == "pass",
             evidence=f"trusted_diff_status={trusted_diff.get('status', 'missing')}",
             blocker_id=MOBILE_CORRELATION_TRUSTED_DIFF_BLOCKERS[45],
             operator_action="Attach a passing trusted app-schema migration diff.",
         ),
-        slot(
+        validation_slot(
             "mobile-schema-release-policy-approval",
             ready=False,
             evidence="operator_release_policy_approved=false",
             blocker_id="mobile-schema-release-policy-approval-required",
             operator_action="Require an operator-approved release gate before marking a schema parser supported.",
         ),
-        slot(
+        validation_slot(
             "mobile-schema-upgrade-deleted-state-corpus",
             ready=False,
             evidence="upgrade_deleted_state_corpus_attached=false",
             blocker_id="mobile-schema-upgrade-deleted-state-corpus-required",
             operator_action="Validate deleted/edited/read-state semantics across schema upgrades.",
         ),
-        slot(
+        validation_slot(
             "mobile-schema-independent-review",
             ready=False,
             evidence="independent_review_signoff_present=false",
@@ -312,13 +291,7 @@ def build_mobile_schema_report_grade_validation_plan(
             operator_action="Attach independent reviewer signoff before release-safe schema wording.",
         ),
     ]
-    blockers = sorted(
-        {
-            str(item.get("blocker_id"))
-            for item in validation_slots
-            if item.get("status") != "complete" and item.get("blocker_id")
-        }
-    )
+    blockers = validation_slot_blockers(validation_slots)
     plan: dict[str, object] = {
         "profile_version": MOBILE_SCHEMA_REPORT_GRADE_VALIDATION_PLAN_VERSION,
         "item_number": 45,
@@ -364,7 +337,4 @@ def build_mobile_schema_report_grade_validation_plan(
             ),
         },
     }
-    plan["validation_plan_sha256"] = stable_mobile_sha256(
-        {key: value for key, value in plan.items() if key != "validation_plan_sha256"}
-    )
-    return plan
+    return seal_manifest(plan, "validation_plan_sha256")

@@ -6,7 +6,7 @@ from collections.abc import Mapping
 
 from ....core.forensic_accuracy import build_accuracy_gate
 from ..constants import CHAT_APP_TRUSTED_DIFF_CHECKS
-from ..helpers import chat_app_gap_ids, optional_text
+from ..helpers import chat_app_gap_ids, list_or_empty, mapping_or_empty, optional_text
 
 
 def chat_app_core_accuracy_gates(
@@ -91,14 +91,14 @@ def chat_app_core_accuracy_gates(
         matrix_hash = optional_text(messenger_schema_matrix.get("manifest_sha256"))
         if matrix_hash:
             evidence_refs.append(f"messenger_schema_compatibility_matrix_sha256:{matrix_hash}")
-    validation = details.get("validation_checks") if isinstance(details.get("validation_checks"), Mapping) else {}
-    trusted_diff = details.get("chat_app_trusted_diff") if isinstance(details.get("chat_app_trusted_diff"), Mapping) else {}
+    validation = mapping_or_empty(details.get("validation_checks"))
+    trusted_diff = mapping_or_empty(details.get("chat_app_trusted_diff"))
     issue_ids = {
         str(item.get("id"))
         for item in details.get("chat_app_issue_matrix", [])
         if isinstance(item, Mapping)
     }
-    table_summaries = details.get("table_summaries") if isinstance(details.get("table_summaries"), list) else []
+    table_summaries = list_or_empty(details.get("table_summaries"))
     gates: list[dict[str, object]] = []
     for gap_id in gap_ids:
         number = int(gap_id.strip("#"))

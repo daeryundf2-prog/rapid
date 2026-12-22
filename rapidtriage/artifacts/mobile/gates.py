@@ -20,6 +20,8 @@ from .constants import (
     PARSER_VERSION,
 )
 from .helpers import (
+    list_or_empty,
+    mapping_or_empty,
     mobile_artifact_goal,
     mobile_commercial_gap_ids,
     mobile_validation_matrix,
@@ -184,41 +186,13 @@ def mobile_functional_expansion_profiles(
     details: Mapping[str, object],
     trusted_diff: Mapping[str, object],
 ) -> list[dict[str, object]]:
-    vendor_import_manifest = (
-        details.get("mobile_vendor_import_manifest")
-        if isinstance(details.get("mobile_vendor_import_manifest"), Mapping)
-        else {}
-    )
-    vendor_schema_mapper_manifest = (
-        details.get("mobile_vendor_schema_mapper_manifest")
-        if isinstance(details.get("mobile_vendor_schema_mapper_manifest"), Mapping)
-        else {}
-    )
-    ios_parser_manifest = (
-        details.get("ios_backup_parser_manifest")
-        if isinstance(details.get("ios_backup_parser_manifest"), Mapping)
-        else {}
-    )
-    ios_deep_parser_manifest = (
-        details.get("ios_backup_deep_parser_manifest")
-        if isinstance(details.get("ios_backup_deep_parser_manifest"), Mapping)
-        else {}
-    )
-    ios_validation_plan = (
-        details.get("ios_backup_report_grade_validation_plan")
-        if isinstance(details.get("ios_backup_report_grade_validation_plan"), Mapping)
-        else {}
-    )
-    ios_keychain_deep_manifest = (
-        details.get("ios_keychain_deep_inventory_manifest")
-        if isinstance(details.get("ios_keychain_deep_inventory_manifest"), Mapping)
-        else {}
-    )
-    ios_keychain_validation_plan = (
-        details.get("ios_keychain_report_grade_validation_plan")
-        if isinstance(details.get("ios_keychain_report_grade_validation_plan"), Mapping)
-        else {}
-    )
+    vendor_import_manifest = mapping_or_empty(details.get("mobile_vendor_import_manifest"))
+    vendor_schema_mapper_manifest = mapping_or_empty(details.get("mobile_vendor_schema_mapper_manifest"))
+    ios_parser_manifest = mapping_or_empty(details.get("ios_backup_parser_manifest"))
+    ios_deep_parser_manifest = mapping_or_empty(details.get("ios_backup_deep_parser_manifest"))
+    ios_validation_plan = mapping_or_empty(details.get("ios_backup_report_grade_validation_plan"))
+    ios_keychain_deep_manifest = mapping_or_empty(details.get("ios_keychain_deep_inventory_manifest"))
+    ios_keychain_validation_plan = mapping_or_empty(details.get("ios_keychain_report_grade_validation_plan"))
     vendor_manifest_hash = optional_text(vendor_import_manifest.get("manifest_sha256"))
     vendor_schema_mapper_hash = optional_text(vendor_schema_mapper_manifest.get("manifest_sha256"))
     profiles: list[dict[str, object]] = [
@@ -274,26 +248,10 @@ def mobile_functional_expansion_profiles(
         }
     ]
     if artifact_type.startswith("ios-") or any(number in item_numbers for number in (27, 28)):
-        ios_parser_manifest = (
-            details.get("ios_backup_parser_manifest")
-            if isinstance(details.get("ios_backup_parser_manifest"), Mapping)
-            else {}
-        )
-        ios_deep_parser_manifest = (
-            details.get("ios_backup_deep_parser_manifest")
-            if isinstance(details.get("ios_backup_deep_parser_manifest"), Mapping)
-            else {}
-        )
-        ios_keychain_deep_manifest = (
-            details.get("ios_keychain_deep_inventory_manifest")
-            if isinstance(details.get("ios_keychain_deep_inventory_manifest"), Mapping)
-            else {}
-        )
-        ios_keychain_validation_plan = (
-            details.get("ios_keychain_report_grade_validation_plan")
-            if isinstance(details.get("ios_keychain_report_grade_validation_plan"), Mapping)
-            else {}
-        )
+        ios_parser_manifest = mapping_or_empty(details.get("ios_backup_parser_manifest"))
+        ios_deep_parser_manifest = mapping_or_empty(details.get("ios_backup_deep_parser_manifest"))
+        ios_keychain_deep_manifest = mapping_or_empty(details.get("ios_keychain_deep_inventory_manifest"))
+        ios_keychain_validation_plan = mapping_or_empty(details.get("ios_keychain_report_grade_validation_plan"))
         profiles.append(
             {
                 "batch_id": FUNCTIONAL_EXPANSION_BATCH_ID,
@@ -454,51 +412,15 @@ def mobile_commercial_uplift_evidence(
         if isinstance(details.get("mobile_trusted_diff"), Mapping)
         else {"status": "not-attached", "commercial_grade_evidence": False}
     )
-    source_profile = (
-        details.get("mobile_export_source_profile")
-        if isinstance(details.get("mobile_export_source_profile"), Mapping)
-        else {}
-    )
-    vendor_import_manifest = (
-        details.get("mobile_vendor_import_manifest")
-        if isinstance(details.get("mobile_vendor_import_manifest"), Mapping)
-        else {}
-    )
-    vendor_schema_mapper_manifest = (
-        details.get("mobile_vendor_schema_mapper_manifest")
-        if isinstance(details.get("mobile_vendor_schema_mapper_manifest"), Mapping)
-        else {}
-    )
-    vendor_validation_plan = (
-        details.get("mobile_vendor_export_validation_plan")
-        if isinstance(details.get("mobile_vendor_export_validation_plan"), Mapping)
-        else {}
-    )
-    ios_parser_manifest = (
-        details.get("ios_backup_parser_manifest")
-        if isinstance(details.get("ios_backup_parser_manifest"), Mapping)
-        else {}
-    )
-    ios_deep_parser_manifest = (
-        details.get("ios_backup_deep_parser_manifest")
-        if isinstance(details.get("ios_backup_deep_parser_manifest"), Mapping)
-        else {}
-    )
-    ios_validation_plan = (
-        details.get("ios_backup_report_grade_validation_plan")
-        if isinstance(details.get("ios_backup_report_grade_validation_plan"), Mapping)
-        else {}
-    )
-    ios_keychain_deep_manifest = (
-        details.get("ios_keychain_deep_inventory_manifest")
-        if isinstance(details.get("ios_keychain_deep_inventory_manifest"), Mapping)
-        else {}
-    )
-    ios_keychain_validation_plan = (
-        details.get("ios_keychain_report_grade_validation_plan")
-        if isinstance(details.get("ios_keychain_report_grade_validation_plan"), Mapping)
-        else {}
-    )
+    source_profile = mapping_or_empty(details.get("mobile_export_source_profile"))
+    vendor_import_manifest = mapping_or_empty(details.get("mobile_vendor_import_manifest"))
+    vendor_schema_mapper_manifest = mapping_or_empty(details.get("mobile_vendor_schema_mapper_manifest"))
+    vendor_validation_plan = mapping_or_empty(details.get("mobile_vendor_export_validation_plan"))
+    ios_parser_manifest = mapping_or_empty(details.get("ios_backup_parser_manifest"))
+    ios_deep_parser_manifest = mapping_or_empty(details.get("ios_backup_deep_parser_manifest"))
+    ios_validation_plan = mapping_or_empty(details.get("ios_backup_report_grade_validation_plan"))
+    ios_keychain_deep_manifest = mapping_or_empty(details.get("ios_keychain_deep_inventory_manifest"))
+    ios_keychain_validation_plan = mapping_or_empty(details.get("ios_keychain_report_grade_validation_plan"))
     functional_priority_profiles = mobile_functional_expansion_profiles(
         artifact_type=artifact_type,
         source_tool=source_tool,
@@ -768,9 +690,9 @@ def mobile_core_accuracy_gates(
         if manifest_hash:
             evidence_refs.append(f"ios_keychain_report_grade_validation_plan_sha256:{manifest_hash}")
 
-    validation = details.get("validation_checks") if isinstance(details.get("validation_checks"), Mapping) else {}
-    trusted_diff = details.get("chat_app_trusted_diff") if isinstance(details.get("chat_app_trusted_diff"), Mapping) else {}
-    trusted_diff = details.get("mobile_trusted_diff") if isinstance(details.get("mobile_trusted_diff"), Mapping) else {}
+    validation = mapping_or_empty(details.get("validation_checks"))
+    trusted_diff = mapping_or_empty(details.get("chat_app_trusted_diff"))
+    trusted_diff = mapping_or_empty(details.get("mobile_trusted_diff"))
     gates: list[dict[str, object]] = []
     if "#26" in mobile_commercial_gap_ids(artifact_type, source_tool):
         satisfied = []
@@ -841,7 +763,7 @@ def mobile_core_accuracy_gates(
         gates.append(build_accuracy_gate(27, satisfied_checks=satisfied, evidence_refs=evidence_refs))
 
     if artifact_type == "ios-keychain-inventory":
-        table_summaries = details.get("table_summaries") if isinstance(details.get("table_summaries"), list) else []
+        table_summaries = list_or_empty(details.get("table_summaries"))
         satisfied = []
         if validation.get("values_redacted") and not validation.get("secrets_extracted"):
             satisfied.append("secret values redacted by default")

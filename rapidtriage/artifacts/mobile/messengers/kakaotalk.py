@@ -18,11 +18,14 @@ from ..constants import (
 from ..helpers import (
     classify_kakaotalk_export_attachment,
     first_value,
+    list_or_empty,
+    mapping_or_empty,
     optional_text,
     source_record_id,
     stable_mobile_sha256,
     version_at_least,
 )
+from ..validation_plans import evidence_slot_summary, seal_manifest
 
 
 def kakaotalk_message_review_profile(
@@ -123,18 +126,10 @@ def build_kakaotalk_parser_manifest(
         if isinstance(details.get("kakaotalk_compatibility_assessment"), Mapping)
         else kakaotalk_compatibility_assessment(optional_text(details.get("app_version")))
     )
-    database_profile = (
-        details.get("kakaotalk_database_review_profile")
-        if isinstance(details.get("kakaotalk_database_review_profile"), Mapping)
-        else {}
-    )
-    message_profile = (
-        details.get("kakaotalk_message_review_profile")
-        if isinstance(details.get("kakaotalk_message_review_profile"), Mapping)
-        else {}
-    )
-    validation = details.get("validation_checks") if isinstance(details.get("validation_checks"), Mapping) else {}
-    table_summaries = details.get("table_summaries") if isinstance(details.get("table_summaries"), list) else []
+    database_profile = mapping_or_empty(details.get("kakaotalk_database_review_profile"))
+    message_profile = mapping_or_empty(details.get("kakaotalk_message_review_profile"))
+    validation = mapping_or_empty(details.get("validation_checks"))
+    table_summaries = list_or_empty(details.get("table_summaries"))
     row_payload = {
         "artifact_type": artifact_type,
         "source_tool": source_tool,
@@ -245,20 +240,12 @@ def build_kakaotalk_parser_manifest(
         },
         "database_review": {
             "present": bool(database_profile),
-            "table_count": database_profile.get("table_count", len(table_inventory)) if isinstance(database_profile, Mapping) else len(table_inventory),
-            "message_table_candidates": list(database_profile.get("message_table_candidates") or [])[:25]
-            if isinstance(database_profile, Mapping)
-            else [],
-            "media_table_candidates": list(database_profile.get("media_table_candidates") or [])[:25]
-            if isinstance(database_profile, Mapping)
-            else [],
-            "participant_table_candidates": list(database_profile.get("participant_table_candidates") or [])[:25]
-            if isinstance(database_profile, Mapping)
-            else [],
+            "table_count": database_profile.get("table_count", len(table_inventory)),
+            "message_table_candidates": list(database_profile.get("message_table_candidates") or [])[:25],
+            "media_table_candidates": list(database_profile.get("media_table_candidates") or [])[:25],
+            "participant_table_candidates": list(database_profile.get("participant_table_candidates") or [])[:25],
             "table_inventory": table_inventory,
-            "native_decode_status": optional_text(database_profile.get("native_decode_status"))
-            if isinstance(database_profile, Mapping)
-            else "not-applicable",
+            "native_decode_status": optional_text(database_profile.get("native_decode_status")),
         },
         "validation": {
             "source_hash_present": bool(source_hashes.get("sha256")),
@@ -289,10 +276,7 @@ def build_kakaotalk_parser_manifest(
         ],
         "reporting_status": "kakaotalk-review-ready-not-commercial-grade",
     }
-    manifest["manifest_sha256"] = stable_mobile_sha256(
-        {key: value for key, value in manifest.items() if key != "manifest_sha256"}
-    )
-    return manifest
+    return seal_manifest(manifest)
 
 
 def build_kakaotalk_report_grade_validation_plan(
@@ -305,42 +289,22 @@ def build_kakaotalk_report_grade_validation_plan(
     source_path: Path,
     details: Mapping[str, object],
 ) -> dict[str, object]:
-    parser_manifest = (
-        details.get("kakaotalk_parser_manifest")
-        if isinstance(details.get("kakaotalk_parser_manifest"), Mapping)
-        else {}
-    )
-    messenger_manifest = (
-        details.get("messenger_export_framework_manifest")
-        if isinstance(details.get("messenger_export_framework_manifest"), Mapping)
-        else {}
-    )
-    database_profile = (
-        details.get("kakaotalk_database_review_profile")
-        if isinstance(details.get("kakaotalk_database_review_profile"), Mapping)
-        else {}
-    )
+    parser_manifest = mapping_or_empty(details.get("kakaotalk_parser_manifest"))
+    messenger_manifest = mapping_or_empty(details.get("messenger_export_framework_manifest"))
+    database_profile = mapping_or_empty(details.get("kakaotalk_database_review_profile"))
     compatibility = (
         details.get("kakaotalk_compatibility_assessment")
         if isinstance(details.get("kakaotalk_compatibility_assessment"), Mapping)
         else kakaotalk_compatibility_assessment(optional_text(details.get("app_version")))
     )
-    row_citation = (
-        parser_manifest.get("row_citation")
-        if isinstance(parser_manifest.get("row_citation"), Mapping)
-        else {}
-    )
-    source_locator = (
-        row_citation.get("source_viewer_locator")
-        if isinstance(row_citation.get("source_viewer_locator"), Mapping)
-        else {}
-    )
+    row_citation = mapping_or_empty(parser_manifest.get("row_citation"))
+    source_locator = mapping_or_empty(row_citation.get("source_viewer_locator"))
     issue_ids = {
         str(item.get("id"))
         for item in details.get("chat_app_issue_matrix", [])
         if isinstance(item, Mapping)
     }
-    table_summaries = details.get("table_summaries") if isinstance(details.get("table_summaries"), list) else []
+    table_summaries = list_or_empty(details.get("table_summaries"))
     source_sha256 = optional_text(source_hashes.get("sha256"))
     message_hash_present = bool(optional_text(details.get("message_text_sha256")))
     message_pivots_present = any(
@@ -419,7 +383,7 @@ def build_kakaotalk_report_grade_validation_plan(
             "status": "complete" if source_locator else "missing-source-viewer-locator",
             "blocking": not bool(source_locator),
             "evidence_refs": [
-                f"viewer:{source_locator.get('viewer', '') if isinstance(source_locator, Mapping) else ''}",
+                f"viewer:{source_locator.get('viewer', '')}",
                 f"messenger_manifest:{messenger_manifest.get('manifest_sha256', '')}",
             ],
         },
@@ -473,12 +437,6 @@ def build_kakaotalk_report_grade_validation_plan(
             "evidence_refs": ["required:independent KakaoTalk validation review"],
         },
     ]
-    ready_slot_ids = [
-        str(slot.get("id"))
-        for slot in evidence_slots
-        if str(slot.get("status", "")).startswith("complete")
-    ]
-    blocking_slot_ids = [str(slot.get("id")) for slot in evidence_slots if slot.get("blocking")]
     plan: dict[str, object] = {
         "profile_version": KAKAOTALK_REPORT_GRADE_VALIDATION_PLAN_VERSION,
         "item_number": 31,
@@ -524,18 +482,11 @@ def build_kakaotalk_report_grade_validation_plan(
                 "command": "rapidtriage commercial-readiness --validation-package <kakaotalk-known-answer.json> --limit 31 --json",
             },
         ],
-        "evidence_slots": evidence_slots,
-        "ready_slot_ids": ready_slot_ids,
-        "blocking_slot_ids": blocking_slot_ids,
-        "ready_slot_count": len(ready_slot_ids),
-        "blocking_slot_count": len(blocking_slot_ids),
+        **evidence_slot_summary(evidence_slots),
         "commercial_grade_blockers": list(KAKAOTALK_REPORT_GRADE_BLOCKERS),
         "report_guidance": "Use KakaoTalk rows as authorized export/native inventory triage until trusted diff, version corpus, encrypted-store authority, deleted/read-state validation, media byte proof, and independent review are attached.",
     }
-    plan["manifest_sha256"] = stable_mobile_sha256(
-        {key: value for key, value in plan.items() if key != "manifest_sha256"}
-    )
-    return plan
+    return seal_manifest(plan)
 
 
 def kakaotalk_compatibility_payload(service: str, app_version: str) -> dict[str, object]:

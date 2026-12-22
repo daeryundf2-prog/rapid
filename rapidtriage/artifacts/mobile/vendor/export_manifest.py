@@ -20,11 +20,12 @@ from ..helpers import (
     _mobile_vendor_export_validation_command,
     discover_vendor_export_manifest,
     first_value,
+    mapping_or_empty,
     normalize_keys,
     optional_text,
     source_record_id,
-    stable_mobile_sha256,
 )
+from ..validation_plans import seal_manifest
 
 
 def build_vendor_export_manifest_profile(
@@ -308,10 +309,7 @@ def build_mobile_vendor_schema_mapper_manifest(
         ],
         "reporting_status": "schema-mapper-ready-for-review-not-commercial-grade",
     }
-    manifest["manifest_sha256"] = stable_mobile_sha256(
-        {key: value for key, value in manifest.items() if key != "manifest_sha256"}
-    )
-    return manifest
+    return seal_manifest(manifest)
 
 
 def build_mobile_vendor_export_report_grade_validation_plan(
@@ -529,10 +527,7 @@ def build_mobile_vendor_export_report_grade_validation_plan(
             "Attach vendor-version schema fixtures and deleted-record known-answer evidence before using commercial-grade wording.",
         ],
     }
-    payload["manifest_sha256"] = stable_mobile_sha256(
-        {key: value for key, value in payload.items() if key != "manifest_sha256"}
-    )
-    return payload
+    return seal_manifest(payload)
 
 
 def build_mobile_vendor_import_manifest(
@@ -545,16 +540,8 @@ def build_mobile_vendor_import_manifest(
     source_path: Path,
     details: Mapping[str, object],
 ) -> dict[str, object]:
-    source_profile = (
-        details.get("mobile_export_source_profile")
-        if isinstance(details.get("mobile_export_source_profile"), Mapping)
-        else {}
-    )
-    vendor_manifest_profile = (
-        details.get("vendor_export_manifest_profile")
-        if isinstance(details.get("vendor_export_manifest_profile"), Mapping)
-        else {}
-    )
+    source_profile = mapping_or_empty(details.get("mobile_export_source_profile"))
+    vendor_manifest_profile = mapping_or_empty(details.get("vendor_export_manifest_profile"))
     registry = VENDOR_SCHEMA_REGISTRY.get(source_tool, {})
     normalized_raw = normalize_keys(details.get("raw")) if isinstance(details.get("raw"), Mapping) else {}
     manifest: dict[str, object] = {
@@ -621,7 +608,4 @@ def build_mobile_vendor_import_manifest(
         ],
         "validation_status": "implemented-usable-validation-required",
     }
-    manifest["manifest_sha256"] = stable_mobile_sha256(
-        {key: value for key, value in manifest.items() if key != "manifest_sha256"}
-    )
-    return manifest
+    return seal_manifest(manifest)

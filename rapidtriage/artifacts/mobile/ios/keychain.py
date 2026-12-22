@@ -17,8 +17,8 @@ from ..helpers import (
     _mobile_vendor_export_validation_command,
     looks_like_ios_backup_path,
     optional_text,
-    stable_mobile_sha256,
 )
+from ..validation_plans import seal_manifest
 
 
 def build_ios_keychain_table_profile(table_name: str, columns: Sequence[str]) -> dict[str, object]:
@@ -236,10 +236,7 @@ def build_ios_keychain_deep_inventory_manifest(
         ],
         "reporting_status": "ios-keychain-redacted-inventory-not-secret-decode",
     }
-    manifest["manifest_sha256"] = stable_mobile_sha256(
-        {key: value for key, value in manifest.items() if key != "manifest_sha256"}
-    )
-    return manifest
+    return seal_manifest(manifest)
 
 
 def build_ios_keychain_report_grade_validation_plan(
@@ -449,10 +446,7 @@ def build_ios_keychain_report_grade_validation_plan(
             "Attach access-group/protected-data known-answer fixtures before commercial-grade wording.",
         ],
     }
-    payload["manifest_sha256"] = stable_mobile_sha256(
-        {key: value for key, value in payload.items() if key != "manifest_sha256"}
-    )
-    return payload
+    return seal_manifest(payload)
 
 
 def is_ios_keychain_candidate(path: Path) -> bool:

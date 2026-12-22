@@ -15,10 +15,12 @@ from ..helpers import (
     _mobile_matrix_status,
     chat_app_blockers,
     chat_app_gap_ids,
+    list_or_empty,
+    mapping_or_empty,
     optional_text,
-    stable_mobile_sha256,
 )
 from ..messengers import chat_app_profile
+from ..validation_plans import seal_manifest
 
 # WHY: The schema cache key must include every detail field that can change the matrix.
 _SCHEMA_MATRIX_DETAIL_KEYS = (
@@ -160,7 +162,7 @@ def build_mobile_schema_compatibility_matrix(
             gap_ids=gap_ids,
         )
         if source_cache is None or key is None:
-            return _schema_matrix_with_sha256(template)
+            return seal_manifest(template)
         if len(source_cache) >= _SCHEMA_MATRIX_CACHE_LIMIT:
             source_cache.clear()
         entry = (template, _schema_matrix_sha256_parts(template))
@@ -169,7 +171,7 @@ def build_mobile_schema_compatibility_matrix(
     matrix = dict(template)
     matrix["source_index"] = source_index
     if sha256_parts is None:
-        return _schema_matrix_with_sha256(matrix)
+        return seal_manifest(matrix)
     prefix, suffix = sha256_parts
     digest = prefix.copy()  # type: ignore[attr-defined]
     digest.update(
@@ -177,13 +179,6 @@ def build_mobile_schema_compatibility_matrix(
     )
     digest.update(suffix)
     matrix["manifest_sha256"] = digest.hexdigest()
-    return matrix
-
-
-def _schema_matrix_with_sha256(matrix: dict[str, object]) -> dict[str, object]:
-    matrix["manifest_sha256"] = stable_mobile_sha256(
-        {key: value for key, value in matrix.items() if key != "manifest_sha256"}
-    )
     return matrix
 
 
@@ -201,36 +196,16 @@ def _schema_matrix_without_sha256(
     """Matrix body; ``details`` is the ``_schema_matrix_details`` projection."""
     service = optional_text(details.get("service"))
     profile = chat_app_profile(service) if service else None
-    source_profile = (
-        details.get("mobile_export_source_profile")
-        if isinstance(details.get("mobile_export_source_profile"), Mapping)
-        else {}
-    )
-    vendor_manifest = (
-        details.get("vendor_export_manifest_profile")
-        if isinstance(details.get("vendor_export_manifest_profile"), Mapping)
-        else {}
-    )
-    mapper_manifest = (
-        details.get("mobile_vendor_schema_mapper_manifest")
-        if isinstance(details.get("mobile_vendor_schema_mapper_manifest"), Mapping)
-        else {}
-    )
-    validation_plan = (
-        details.get("mobile_vendor_export_validation_plan")
-        if isinstance(details.get("mobile_vendor_export_validation_plan"), Mapping)
-        else {}
-    )
-    validation_checks = details.get("validation_checks") if isinstance(details.get("validation_checks"), Mapping) else {}
+    source_profile = mapping_or_empty(details.get("mobile_export_source_profile"))
+    vendor_manifest = mapping_or_empty(details.get("vendor_export_manifest_profile"))
+    mapper_manifest = mapping_or_empty(details.get("mobile_vendor_schema_mapper_manifest"))
+    validation_plan = mapping_or_empty(details.get("mobile_vendor_export_validation_plan"))
+    validation_checks = mapping_or_empty(details.get("validation_checks"))
     matrix_rows: list[dict[str, object]] = []
     base_item_numbers = _gap_item_numbers(gap_ids)
 
     if "#26" in gap_ids:
-        observed_artifacts = (
-            source_profile.get("detected_artifact_types")
-            if isinstance(source_profile.get("detected_artifact_types"), list)
-            else []
-        )
+        observed_artifacts = list_or_empty(source_profile.get("detected_artifact_types"))
         registry_profile = source_profile.get("vendor_schema_registry_profile")
         schema_versions: list[str] = []
         if isinstance(registry_profile, Mapping):
@@ -300,8 +275,8 @@ def _schema_matrix_without_sha256(
                 )
 
     if artifact_type in {"ios-backup-file", "ios-backup-source", "ios-backup-metadata", "ios-keychain-inventory"}:
-        root_profile = details.get("ios_backup_root_profile") if isinstance(details.get("ios_backup_root_profile"), Mapping) else {}
-        scope_profile = details.get("ios_backup_scope_profile") if isinstance(details.get("ios_backup_scope_profile"), Mapping) else {}
+        root_profile = mapping_or_empty(details.get("ios_backup_root_profile"))
+        scope_profile = mapping_or_empty(details.get("ios_backup_scope_profile"))
         is_keychain = artifact_type == "ios-keychain-inventory"
         matrix_rows.append(
             {

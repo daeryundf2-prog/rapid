@@ -16,11 +16,14 @@ from ..helpers import (
     classify_whatsapp_media,
     first_value,
     is_whatsapp_jid,
+    list_or_empty,
+    mapping_or_empty,
     optional_text,
     source_record_id,
     stable_mobile_sha256,
     whatsapp_actor_shape,
 )
+from ..validation_plans import evidence_slot_summary, seal_manifest
 
 
 def whatsapp_message_review_profile(
@@ -126,18 +129,10 @@ def build_whatsapp_parser_manifest(
     details: Mapping[str, object],
 ) -> dict[str, object]:
     """WhatsApp-specific review manifest for exports and msgstore inventory."""
-    message_profile = (
-        details.get("whatsapp_message_review_profile")
-        if isinstance(details.get("whatsapp_message_review_profile"), Mapping)
-        else {}
-    )
-    database_profile = (
-        details.get("whatsapp_database_review_profile")
-        if isinstance(details.get("whatsapp_database_review_profile"), Mapping)
-        else {}
-    )
-    table_summaries = details.get("table_summaries") if isinstance(details.get("table_summaries"), list) else []
-    validation = details.get("validation_checks") if isinstance(details.get("validation_checks"), Mapping) else {}
+    message_profile = mapping_or_empty(details.get("whatsapp_message_review_profile"))
+    database_profile = mapping_or_empty(details.get("whatsapp_database_review_profile"))
+    table_summaries = list_or_empty(details.get("table_summaries"))
+    validation = mapping_or_empty(details.get("validation_checks"))
     row_payload = {
         "artifact_type": artifact_type,
         "source_tool": source_tool,
@@ -234,21 +229,13 @@ def build_whatsapp_parser_manifest(
         },
         "database_review": {
             "present": bool(database_profile),
-            "table_count": database_profile.get("table_count", len(table_inventory)) if isinstance(database_profile, Mapping) else len(table_inventory),
-            "message_table_candidates": list(database_profile.get("message_table_candidates") or [])[:25]
-            if isinstance(database_profile, Mapping)
-            else [],
-            "jid_table_candidates": list(database_profile.get("jid_table_candidates") or [])[:25]
-            if isinstance(database_profile, Mapping)
-            else [],
-            "media_table_candidates": list(database_profile.get("media_table_candidates") or [])[:25]
-            if isinstance(database_profile, Mapping)
-            else [],
-            "msgstore_shape_present": bool(database_profile.get("msgstore_shape_present")) if isinstance(database_profile, Mapping) else False,
-            "wa_contacts_shape_present": bool(database_profile.get("wa_contacts_shape_present")) if isinstance(database_profile, Mapping) else False,
-            "native_decode_status": optional_text(database_profile.get("native_decode_status"))
-            if isinstance(database_profile, Mapping)
-            else "not-applicable",
+            "table_count": database_profile.get("table_count", len(table_inventory)),
+            "message_table_candidates": list(database_profile.get("message_table_candidates") or [])[:25],
+            "jid_table_candidates": list(database_profile.get("jid_table_candidates") or [])[:25],
+            "media_table_candidates": list(database_profile.get("media_table_candidates") or [])[:25],
+            "msgstore_shape_present": bool(database_profile.get("msgstore_shape_present")),
+            "wa_contacts_shape_present": bool(database_profile.get("wa_contacts_shape_present")),
+            "native_decode_status": optional_text(database_profile.get("native_decode_status")),
             "table_inventory": table_inventory,
         },
         "validation": {
@@ -278,10 +265,7 @@ def build_whatsapp_parser_manifest(
         ],
         "reporting_status": "whatsapp-review-ready-not-commercial-grade",
     }
-    manifest["manifest_sha256"] = stable_mobile_sha256(
-        {key: value for key, value in manifest.items() if key != "manifest_sha256"}
-    )
-    return manifest
+    return seal_manifest(manifest)
 
 
 def build_whatsapp_report_grade_validation_plan(
@@ -294,37 +278,13 @@ def build_whatsapp_report_grade_validation_plan(
     source_path: Path,
     details: Mapping[str, object],
 ) -> dict[str, object]:
-    parser_manifest = (
-        details.get("whatsapp_parser_manifest")
-        if isinstance(details.get("whatsapp_parser_manifest"), Mapping)
-        else {}
-    )
-    messenger_manifest = (
-        details.get("messenger_export_framework_manifest")
-        if isinstance(details.get("messenger_export_framework_manifest"), Mapping)
-        else {}
-    )
-    message_profile = (
-        details.get("whatsapp_message_review_profile")
-        if isinstance(details.get("whatsapp_message_review_profile"), Mapping)
-        else {}
-    )
-    database_profile = (
-        details.get("whatsapp_database_review_profile")
-        if isinstance(details.get("whatsapp_database_review_profile"), Mapping)
-        else {}
-    )
-    row_citation = (
-        parser_manifest.get("row_citation")
-        if isinstance(parser_manifest.get("row_citation"), Mapping)
-        else {}
-    )
-    source_locator = (
-        row_citation.get("source_viewer_locator")
-        if isinstance(row_citation.get("source_viewer_locator"), Mapping)
-        else {}
-    )
-    table_summaries = details.get("table_summaries") if isinstance(details.get("table_summaries"), list) else []
+    parser_manifest = mapping_or_empty(details.get("whatsapp_parser_manifest"))
+    messenger_manifest = mapping_or_empty(details.get("messenger_export_framework_manifest"))
+    message_profile = mapping_or_empty(details.get("whatsapp_message_review_profile"))
+    database_profile = mapping_or_empty(details.get("whatsapp_database_review_profile"))
+    row_citation = mapping_or_empty(parser_manifest.get("row_citation"))
+    source_locator = mapping_or_empty(row_citation.get("source_viewer_locator"))
+    table_summaries = list_or_empty(details.get("table_summaries"))
     source_sha256 = optional_text(source_hashes.get("sha256"))
     message_hash_present = bool(optional_text(details.get("message_text_sha256")))
     jid_or_media_present = bool(
@@ -410,7 +370,7 @@ def build_whatsapp_report_grade_validation_plan(
             "status": "complete" if source_locator else "missing-source-viewer-locator",
             "blocking": not bool(source_locator),
             "evidence_refs": [
-                f"viewer:{source_locator.get('viewer', '') if isinstance(source_locator, Mapping) else ''}",
+                f"viewer:{source_locator.get('viewer', '')}",
                 f"messenger_manifest:{messenger_manifest.get('manifest_sha256', '')}",
             ],
         },
@@ -471,12 +431,6 @@ def build_whatsapp_report_grade_validation_plan(
             "evidence_refs": ["required:independent WhatsApp validation review"],
         },
     ]
-    ready_slot_ids = [
-        str(slot.get("id"))
-        for slot in evidence_slots
-        if str(slot.get("status", "")).startswith("complete")
-    ]
-    blocking_slot_ids = [str(slot.get("id")) for slot in evidence_slots if slot.get("blocking")]
     plan: dict[str, object] = {
         "profile_version": WHATSAPP_REPORT_GRADE_VALIDATION_PLAN_VERSION,
         "item_number": 32,
@@ -522,15 +476,8 @@ def build_whatsapp_report_grade_validation_plan(
                 "command": "rapidtriage commercial-readiness --validation-package <whatsapp-known-answer.json> --limit 32 --json",
             },
         ],
-        "evidence_slots": evidence_slots,
-        "ready_slot_ids": ready_slot_ids,
-        "blocking_slot_ids": blocking_slot_ids,
-        "ready_slot_count": len(ready_slot_ids),
-        "blocking_slot_count": len(blocking_slot_ids),
+        **evidence_slot_summary(evidence_slots),
         "commercial_grade_blockers": list(WHATSAPP_REPORT_GRADE_BLOCKERS),
         "report_guidance": "Use WhatsApp rows as authorized export/msgstore triage until trusted diff, lawful crypt authority, schema corpus, deleted/read-state validation, media byte proof, and independent review are attached.",
     }
-    plan["manifest_sha256"] = stable_mobile_sha256(
-        {key: value for key, value in plan.items() if key != "manifest_sha256"}
-    )
-    return plan
+    return seal_manifest(plan)

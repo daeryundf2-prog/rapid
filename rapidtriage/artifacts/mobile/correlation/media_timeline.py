@@ -12,6 +12,7 @@ from ..constants import (
     MOBILE_TIMELINE_REPORT_GRADE_VALIDATION_PLAN_VERSION,
 )
 from ..helpers import optional_text, sha256_text, stable_mobile_sha256
+from ..validation_plans import seal_manifest, validation_slot, validation_slot_blockers
 
 
 def build_message_media_links(
@@ -317,10 +318,7 @@ def build_mobile_correlation_citation_manifest(
         ],
         "ready_for_court_report": False,
     }
-    manifest["manifest_sha256"] = stable_mobile_sha256(
-        {key: value for key, value in manifest.items() if key != "manifest_sha256"}
-    )
-    return manifest
+    return seal_manifest(manifest)
 
 
 def build_mobile_timeline_report_grade_validation_plan(
@@ -342,27 +340,8 @@ def build_mobile_timeline_report_grade_validation_plan(
     event_count = int(timeline_profile.get("event_count") or 0)
     event_cap = int(timeline_profile.get("event_cap") or MAX_MOBILE_CORRELATION_TIMELINE_ROWS)
 
-    def slot(
-        slot_id: str,
-        *,
-        ready: bool,
-        evidence: str,
-        blocker_id: str | None = None,
-        operator_action: str = "",
-    ) -> dict[str, object]:
-        row: dict[str, object] = {
-            "slot_id": slot_id,
-            "status": "complete" if ready else "external-required",
-            "evidence": evidence,
-        }
-        if blocker_id and not ready:
-            row["blocker_id"] = blocker_id
-        if operator_action:
-            row["operator_action"] = operator_action
-        return row
-
     validation_slots = [
-        slot(
+        validation_slot(
             "mobile-timeline-source-row-counts-preserved",
             ready=True,
             evidence=(
@@ -370,35 +349,35 @@ def build_mobile_timeline_report_grade_validation_plan(
                 f"contacts={len(contact_rows)} calls={len(call_rows)}"
             ),
         ),
-        slot(
+        validation_slot(
             "mobile-timeline-profile-emitted",
             ready=timeline_profile.get("profile_version") == "mobile-timeline-correlation-v1",
             evidence=f"timeline_profile_sha256={timeline_profile_hash}",
             blocker_id="mobile-timeline-profile-required",
             operator_action="Regenerate the mobile export so the bounded timeline correlation profile is emitted.",
         ),
-        slot(
+        validation_slot(
             "mobile-correlation-citation-manifest-emitted",
             ready=bool(citation_manifest_hash),
             evidence=f"citation_manifest_sha256={citation_manifest_hash}",
             blocker_id="mobile-correlation-citation-manifest-required",
             operator_action="Regenerate the mobile export so row, link, and timeline citations are hashable.",
         ),
-        slot(
+        validation_slot(
             "mobile-timeline-event-source-citations",
             ready=timeline_event_citation_count > 0,
             evidence=f"timeline_event_citation_count={timeline_event_citation_count}",
             blocker_id="mobile-timeline-event-source-citations-required",
             operator_action="Attach source row locators for every report-selected timeline event.",
         ),
-        slot(
+        validation_slot(
             "mobile-message-media-link-citations",
             ready=message_media_link_citation_count > 0,
             evidence=f"message_media_link_citation_count={message_media_link_citation_count}",
             blocker_id="mobile-message-media-link-citations-required",
             operator_action="Attach source locators for message-to-media links before reporting attachment correlation.",
         ),
-        slot(
+        validation_slot(
             "mobile-timeline-row-cap-and-truncation-disclosed",
             ready=event_cap > 0,
             evidence=(
@@ -408,21 +387,21 @@ def build_mobile_timeline_report_grade_validation_plan(
             blocker_id="mobile-timeline-row-cap-disclosure-required",
             operator_action="Record row caps and truncation status before reviewing large mobile timelines.",
         ),
-        slot(
+        validation_slot(
             "mobile-correlation-device-wide-timeline",
             ready=False,
             evidence="device_wide_timeline_ready=false",
             blocker_id="mobile-correlation-device-wide-timeline-required",
             operator_action="Join app export rows with filesystem, acquisition, and device metadata timelines.",
         ),
-        slot(
+        validation_slot(
             "mobile-correlation-timezone-skew-validation",
             ready=False,
             evidence="timezone_and_clock_skew_validated=false",
             blocker_id="mobile-correlation-timezone-skew-validation-required",
             operator_action="Validate source timezone semantics and device clock skew against acquisition metadata.",
         ),
-        slot(
+        validation_slot(
             "mobile-correlation-attachment-byte-recovery",
             ready=False,
             evidence=(
@@ -432,21 +411,21 @@ def build_mobile_timeline_report_grade_validation_plan(
             blocker_id="mobile-correlation-attachment-byte-recovery-required",
             operator_action="Recover attachment bytes and hash them before claiming media was recovered.",
         ),
-        slot(
+        validation_slot(
             "mobile-correlation-vendor-timeline-diff",
             ready=trusted_diff.get("status") == "pass",
             evidence=f"trusted_diff_status={trusted_diff.get('status', 'missing')}",
             blocker_id=MOBILE_CORRELATION_TRUSTED_DIFF_BLOCKERS[43],
             operator_action="Attach a passing Cellebrite/XRY/GrayKey/AXIOM/iLEAPP/native timeline diff.",
         ),
-        slot(
+        validation_slot(
             "mobile-correlation-known-answer-corpus",
             ready=False,
             evidence="known_answer_corpus_attached=false",
             blocker_id="mobile-correlation-known-answer-corpus-required",
             operator_action="Validate message/media/call chronology against a known-answer mobile corpus.",
         ),
-        slot(
+        validation_slot(
             "mobile-correlation-independent-review",
             ready=False,
             evidence="independent_review_signoff_present=false",
@@ -454,13 +433,7 @@ def build_mobile_timeline_report_grade_validation_plan(
             operator_action="Attach independent reviewer signoff before device-wide timeline wording.",
         ),
     ]
-    blockers = sorted(
-        {
-            str(item.get("blocker_id"))
-            for item in validation_slots
-            if item.get("status") != "complete" and item.get("blocker_id")
-        }
-    )
+    blockers = validation_slot_blockers(validation_slots)
     plan: dict[str, object] = {
         "profile_version": MOBILE_TIMELINE_REPORT_GRADE_VALIDATION_PLAN_VERSION,
         "item_number": 43,
@@ -514,10 +487,7 @@ def build_mobile_timeline_report_grade_validation_plan(
             ),
         },
     }
-    plan["validation_plan_sha256"] = stable_mobile_sha256(
-        {key: value for key, value in plan.items() if key != "validation_plan_sha256"}
-    )
-    return plan
+    return seal_manifest(plan, "validation_plan_sha256")
 
 
 def mobile_media_link_status(

@@ -533,7 +533,7 @@ def mobile_correlation_core_accuracy_gates(
 ) -> list[dict[str, object]]:
     if artifact_type != "mobile-correlation-summary":
         return []
-    validation = details.get("validation_checks") if isinstance(details.get("validation_checks"), Mapping) else {}
+    validation = mapping_or_empty(details.get("validation_checks"))
     evidence_refs = [
         f"source_tool:{source_tool}",
         f"source_format:{source_format}",
@@ -545,11 +545,7 @@ def mobile_correlation_core_accuracy_gates(
     ]
     if source_hashes.get("sha256"):
         evidence_refs.append(f"source_sha256:{source_hashes['sha256']}")
-    trusted_diff = (
-        details.get("mobile_correlation_trusted_diff")
-        if isinstance(details.get("mobile_correlation_trusted_diff"), Mapping)
-        else {}
-    )
+    trusted_diff = mapping_or_empty(details.get("mobile_correlation_trusted_diff"))
     if trusted_diff:
         evidence_refs.append(f"trusted_diff_status:{trusted_diff.get('status', '')}")
         evidence_refs.append(f"trusted_tool:{trusted_diff.get('trusted_tool', '')}")
@@ -563,20 +559,12 @@ def mobile_correlation_core_accuracy_gates(
         item43.append("service attribution")
     if details.get("timeline_correlation_ready") is not None:
         item43.append("timeline correlation readiness")
-    timeline_profile = (
-        details.get("mobile_timeline_correlation_profile")
-        if isinstance(details.get("mobile_timeline_correlation_profile"), Mapping)
-        else {}
-    )
+    timeline_profile = mapping_or_empty(details.get("mobile_timeline_correlation_profile"))
     if timeline_profile:
         item43.append("timeline correlation profile")
         evidence_refs.append(f"timeline_event_count:{timeline_profile.get('event_count', 0)}")
         evidence_refs.append(f"unresolved_media_link_count:{timeline_profile.get('unresolved_media_link_count', 0)}")
-    citation_manifest = (
-        details.get("mobile_correlation_citation_manifest")
-        if isinstance(details.get("mobile_correlation_citation_manifest"), Mapping)
-        else {}
-    )
+    citation_manifest = mapping_or_empty(details.get("mobile_correlation_citation_manifest"))
     if citation_manifest:
         item43.append("correlation citation manifest")
         evidence_refs.append(
@@ -586,11 +574,7 @@ def mobile_correlation_core_accuracy_gates(
             item43.append("timeline event source citations")
         if int(citation_manifest.get("message_media_link_citation_count") or 0) > 0:
             item43.append("message-media link citations")
-    timeline_validation_plan = (
-        details.get("mobile_timeline_report_grade_validation_plan")
-        if isinstance(details.get("mobile_timeline_report_grade_validation_plan"), Mapping)
-        else {}
-    )
+    timeline_validation_plan = mapping_or_empty(details.get("mobile_timeline_report_grade_validation_plan"))
     if timeline_validation_plan:
         item43.append("timeline report-grade validation plan")
         evidence_refs.append(
@@ -611,20 +595,12 @@ def mobile_correlation_core_accuracy_gates(
         item44.append("source row links preserved")
     if details.get("participants") is not None:
         item44.append("participant attribution")
-    actor_review_profile = (
-        details.get("mobile_actor_review_profile")
-        if isinstance(details.get("mobile_actor_review_profile"), Mapping)
-        else {}
-    )
+    actor_review_profile = mapping_or_empty(details.get("mobile_actor_review_profile"))
     if actor_review_profile:
         item44.append("actor review profile")
         evidence_refs.append(f"actor_review_queue_count:{actor_review_profile.get('review_queue_count', 0)}")
         evidence_refs.append(f"multi_identifier_actor_count:{actor_review_profile.get('multi_identifier_actor_count', 0)}")
-    actor_citation_manifest = (
-        details.get("mobile_actor_citation_manifest")
-        if isinstance(details.get("mobile_actor_citation_manifest"), Mapping)
-        else {}
-    )
+    actor_citation_manifest = mapping_or_empty(details.get("mobile_actor_citation_manifest"))
     if actor_citation_manifest:
         item44.append("actor citation manifest")
         evidence_refs.append(
@@ -634,11 +610,7 @@ def mobile_correlation_core_accuracy_gates(
             item44.append("actor source viewer locators")
         if actor_citation_manifest.get("raw_actor_values_serialized") is False:
             item44.append("actor values hashed in manifest")
-    actor_validation_plan = (
-        details.get("mobile_actor_report_grade_validation_plan")
-        if isinstance(details.get("mobile_actor_report_grade_validation_plan"), Mapping)
-        else {}
-    )
+    actor_validation_plan = mapping_or_empty(details.get("mobile_actor_report_grade_validation_plan"))
     if actor_validation_plan:
         item44.append("actor report-grade validation plan")
         evidence_refs.append(
@@ -657,20 +629,12 @@ def mobile_correlation_core_accuracy_gates(
     item45: list[str] = []
     if validation.get("schema_version_registry_built") or details.get("schema_version_registry") is not None:
         item45.append("app/service schema version registry")
-    schema_compatibility_profile = (
-        details.get("mobile_schema_compatibility_profile")
-        if isinstance(details.get("mobile_schema_compatibility_profile"), Mapping)
-        else {}
-    )
+    schema_compatibility_profile = mapping_or_empty(details.get("mobile_schema_compatibility_profile"))
     if schema_compatibility_profile:
         item45.append("schema compatibility profile")
         evidence_refs.append(f"schema_compatibility_entry_count:{schema_compatibility_profile.get('entry_count', 0)}")
         evidence_refs.append(f"schema_unvalidated_entry_count:{schema_compatibility_profile.get('unvalidated_entry_count', 0)}")
-    schema_version_manifest = (
-        details.get("mobile_schema_version_manifest")
-        if isinstance(details.get("mobile_schema_version_manifest"), Mapping)
-        else {}
-    )
+    schema_version_manifest = mapping_or_empty(details.get("mobile_schema_version_manifest"))
     if schema_version_manifest:
         item45.append("schema version manifest")
         evidence_refs.append(
@@ -680,11 +644,7 @@ def mobile_correlation_core_accuracy_gates(
             item45.append("schema source viewer locators")
         if schema_version_manifest.get("release_gate_blocked"):
             item45.append("schema release gates recorded")
-    schema_validation_plan = (
-        details.get("mobile_schema_report_grade_validation_plan")
-        if isinstance(details.get("mobile_schema_report_grade_validation_plan"), Mapping)
-        else {}
-    )
+    schema_validation_plan = mapping_or_empty(details.get("mobile_schema_report_grade_validation_plan"))
     if schema_validation_plan:
         item45.append("schema report-grade validation plan")
         evidence_refs.append(
@@ -856,6 +816,14 @@ def unique_non_empty(values: Iterable[str]) -> list[str]:
         if value and value not in result:
             result.append(value)
     return result
+
+
+def mapping_or_empty(value: object) -> Mapping[str, object]:
+    return value if isinstance(value, Mapping) else {}
+
+
+def list_or_empty(value: object) -> list[object]:
+    return value if isinstance(value, list) else []
 
 
 def optional_text(value: object) -> str:

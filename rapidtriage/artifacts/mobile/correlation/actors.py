@@ -10,6 +10,7 @@ from ..constants import (
     MOBILE_CORRELATION_TRUSTED_DIFF_BLOCKERS,
 )
 from ..helpers import optional_text, sha256_text, stable_mobile_sha256, unique_non_empty
+from ..validation_plans import seal_manifest, validation_slot, validation_slot_blockers
 
 
 def build_unified_contact_call_sms_view(
@@ -272,10 +273,7 @@ def build_mobile_actor_citation_manifest(
         ],
         "ready_for_court_report": False,
     }
-    manifest["manifest_sha256"] = stable_mobile_sha256(
-        {key: value for key, value in manifest.items() if key != "manifest_sha256"}
-    )
-    return manifest
+    return seal_manifest(manifest)
 
 
 def build_mobile_actor_report_grade_validation_plan(
@@ -299,62 +297,43 @@ def build_mobile_actor_report_grade_validation_plan(
         for entry in actor_entries
     )
 
-    def slot(
-        slot_id: str,
-        *,
-        ready: bool,
-        evidence: str,
-        blocker_id: str | None = None,
-        operator_action: str = "",
-    ) -> dict[str, object]:
-        row: dict[str, object] = {
-            "slot_id": slot_id,
-            "status": "complete" if ready else "external-required",
-            "evidence": evidence,
-        }
-        if blocker_id and not ready:
-            row["blocker_id"] = blocker_id
-        if operator_action:
-            row["operator_action"] = operator_action
-        return row
-
     validation_slots = [
-        slot(
+        validation_slot(
             "mobile-actor-view-built",
             ready=bool(actor_rows),
             evidence=f"actor_count={len(actor_rows)}",
             blocker_id="mobile-actor-view-required",
             operator_action="Regenerate mobile correlation so contact/call/SMS/message actor pivots are present.",
         ),
-        slot(
+        validation_slot(
             "mobile-actor-review-profile-emitted",
             ready=actor_review_profile.get("profile_version") == "mobile-actor-review-v1",
             evidence=f"actor_review_profile_sha256={actor_review_profile_hash}",
             blocker_id="mobile-actor-review-profile-required",
             operator_action="Regenerate mobile correlation so the actor review queue is emitted.",
         ),
-        slot(
+        validation_slot(
             "mobile-actor-citation-manifest-emitted",
             ready=bool(actor_manifest_hash),
             evidence=f"actor_citation_manifest_sha256={actor_manifest_hash}",
             blocker_id="mobile-actor-citation-manifest-required",
             operator_action="Generate hashable actor citations before report review.",
         ),
-        slot(
+        validation_slot(
             "mobile-actor-values-hashed",
             ready=actor_citation_manifest.get("raw_actor_values_serialized") is False,
             evidence=f"raw_actor_values_serialized={bool(actor_citation_manifest.get('raw_actor_values_serialized'))}",
             blocker_id="mobile-actor-raw-value-serialization-blocked",
             operator_action="Regenerate actor citations with hash-only actor values.",
         ),
-        slot(
+        validation_slot(
             "mobile-actor-source-viewer-locators",
             ready=locators_present and bool(actor_entries),
             evidence=f"actor_entry_count={len(actor_entries)} locators_present={locators_present}",
             blocker_id="mobile-actor-source-viewer-locator-required",
             operator_action="Attach source viewer locators for every actor selected for review.",
         ),
-        slot(
+        validation_slot(
             "mobile-actor-review-queue-cap-disclosed",
             ready=int(actor_review_profile.get("review_queue_count") or 0) >= 0,
             evidence=(
@@ -364,42 +343,42 @@ def build_mobile_actor_report_grade_validation_plan(
             blocker_id="mobile-actor-review-queue-cap-disclosure-required",
             operator_action="Record review queue caps and truncation before large-case actor review.",
         ),
-        slot(
+        validation_slot(
             "mobile-actor-device-wide-identity-resolution",
             ready=False,
             evidence="device_wide_identity_resolution_ready=false",
             blocker_id="mobile-actor-device-wide-identity-resolution-required",
             operator_action="Merge actor pivots with device accounts, address books, SIM/account metadata, and app-native IDs.",
         ),
-        slot(
+        validation_slot(
             "mobile-actor-merge-split-review-history",
             ready=False,
             evidence="merge_split_review_history_persisted=false",
             blocker_id="mobile-actor-merge-split-review-history-required",
             operator_action="Persist analyst merge/split decisions with reviewer identity, rationale, and source citations.",
         ),
-        slot(
+        validation_slot(
             "mobile-actor-cross-app-dedupe",
             ready=False,
             evidence="cross_app_dedupe_validated=false",
             blocker_id="mobile-actor-cross-app-dedupe-required",
             operator_action="Validate cross-app entity deduplication before identity-complete claims.",
         ),
-        slot(
+        validation_slot(
             "mobile-actor-vendor-identity-diff",
             ready=trusted_diff.get("status") == "pass",
             evidence=f"trusted_diff_status={trusted_diff.get('status', 'missing')}",
             blocker_id=MOBILE_CORRELATION_TRUSTED_DIFF_BLOCKERS[44],
             operator_action="Attach a passing vendor/native actor identity diff.",
         ),
-        slot(
+        validation_slot(
             "mobile-actor-known-answer-corpus",
             ready=False,
             evidence="known_answer_actor_corpus_attached=false",
             blocker_id="mobile-actor-known-answer-corpus-required",
             operator_action="Validate shared devices, aliases, recycled numbers, group chats, and app IDs against known-answer data.",
         ),
-        slot(
+        validation_slot(
             "mobile-actor-independent-review",
             ready=False,
             evidence="independent_review_signoff_present=false",
@@ -407,13 +386,7 @@ def build_mobile_actor_report_grade_validation_plan(
             operator_action="Attach independent reviewer signoff before identity-complete actor wording.",
         ),
     ]
-    blockers = sorted(
-        {
-            str(item.get("blocker_id"))
-            for item in validation_slots
-            if item.get("status") != "complete" and item.get("blocker_id")
-        }
-    )
+    blockers = validation_slot_blockers(validation_slots)
     plan: dict[str, object] = {
         "profile_version": MOBILE_ACTOR_REPORT_GRADE_VALIDATION_PLAN_VERSION,
         "item_number": 44,
@@ -463,7 +436,4 @@ def build_mobile_actor_report_grade_validation_plan(
             ),
         },
     }
-    plan["validation_plan_sha256"] = stable_mobile_sha256(
-        {key: value for key, value in plan.items() if key != "validation_plan_sha256"}
-    )
-    return plan
+    return seal_manifest(plan, "validation_plan_sha256")
