@@ -1713,6 +1713,12 @@ Units are in 512-byte sectors
             self.assertEqual(recover_argv[recover_argv.index("-o") + 1], "0")
             stage_status = json.loads((stage_dir / "rapidtriage-e01-stage-status.json").read_text(encoding="utf-8"))
             self.assertEqual(stage_status["stages"]["partition-enumeration"]["status"], "skipped")
+            selection = result.partition_selection
+            self.assertEqual(
+                (selection["selected_byte_offset"], selection["selected_filesystem_guess"], selection["selection_source"]),
+                (0, "ext2", "largest-supported-filesystem"),
+            )
+            self.assertFalse([warning for warning in result.warnings if "no recognized filesystem" in warning])
 
     def test_extract_e01_records_user_partition_override(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:

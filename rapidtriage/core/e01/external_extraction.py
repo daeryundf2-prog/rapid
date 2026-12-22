@@ -414,7 +414,7 @@ def _run_tsk_recover(
         str(context.extract_dir),
     ]
     selected_partition = next(
-        (p for p in partition_table if int(p.get("start_sector") or -1) == start_sector),
+        (p for p in partition_table if p.get("start_sector") == start_sector),
         {},
     )
     selected_partition_bytes = int(
