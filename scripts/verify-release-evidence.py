@@ -13,10 +13,16 @@ if hasattr(_sys.stderr, "reconfigure"):
 import argparse
 import hashlib
 import json
+import sys
+import zipfile
 from collections.abc import Callable
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from scripts.build_release.windows import build_windows_portable_mode_manifest
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -68,6 +74,11 @@ def main(argv: list[str] | None = None) -> int:
         "--independent-operations-evidence-json",
         help="Optional independent validation and operations evidence JSON covering items 14-18 from the external evidence plan",
     )
+    parser.add_argument(
+        "--require-windows-bundle",
+        action="store_true",
+        help="Fail when the release has no Windows bundle (scripts/build-windows-bundle.py)",
+    )
     parser.add_argument("--output-dir", default="release-evidence", help="Directory for evidence verification report")
     args = parser.parse_args(argv)
 
@@ -89,7 +100,7 @@ def main(argv: list[str] | None = None) -> int:
     output_dir.mkdir(parents=True, exist_ok=True)
 
     checks: list[dict[str, Any]] = []
-    checks.extend(check_release_artifacts(release_dir))
+    checks.extend(check_release_artifacts(release_dir, require_windows_bundle=args.require_windows_bundle))
     checks.extend(check_validation_package(validation_dir))
     checks.extend(check_benchmark_output(benchmark_dir))
     if columnar_benchmark_dir is not None:
@@ -168,10 +179,10 @@ def optional_path_text(path: Path | None) -> str:
     return str(path) if path is not None else ""
 
 
-def check_release_artifacts(release_dir: Path) -> list[dict[str, Any]]:
+def check_release_artifacts(release_dir: Path, *, require_windows_bundle: bool) -> list[dict[str, Any]]:
     checks = [
         check_path("release-dir", release_dir, is_dir=True),
-        check_path("release-portable-zip", release_dir / "rapidtriage-portable.zip"),
+        check_windows_bundle(release_dir, required=require_windows_bundle),
         check_path("release-sha256s", release_dir / "SHA256SUMS"),
         check_path("release-manifest", release_dir / "release-manifest.json"),
         check_path("release-dependency-inventory", release_dir / "dependency-inventory.txt"),
@@ -182,6 +193,23 @@ def check_release_artifacts(release_dir: Path) -> list[dict[str, Any]]:
     checks.append(check_release_manifest(release_dir))
     checks.append(check_commercial_readiness_disclosure(release_dir))
     return checks
+
+
+def check_windows_bundle(release_dir: Path, *, required: bool) -> dict[str, Any]:
+    """The Windows bundle must hold the program, its Python and the launchers, not only documents."""
+    try:
+        bundle = build_windows_portable_mode_manifest(release_dir)
+    except (OSError, zipfile.BadZipFile) as exc:
+        return make_check("release-windows-bundle", False, f"unreadable Windows bundle: {exc}", path=release_dir)
+    if not bundle["portable_zip_present"]:
+        detail = f"no {bundle['target_output']} in the release"
+        if required:
+            return make_check("release-windows-bundle", False, detail, path=release_dir)
+        return make_skip_check("release-windows-bundle", f"{detail}; pass --require-windows-bundle to require it")
+    missing = bundle["missing_zip_entries"]
+    return make_check(
+        "release-windows-bundle", not missing, f"missing={missing}", path=release_dir / str(bundle["portable_zip"])
+    )
 
 
 def check_validation_package(validation_dir: Path) -> list[dict[str, Any]]:
@@ -1054,7 +1082,7 @@ def check_release_manifest(release_dir: Path) -> dict[str, Any]:
     payload = read_json(manifest_path)
     artifacts = payload.get("artifacts") if isinstance(payload, dict) else None
     names = {str(item.get("name")) for item in artifacts if isinstance(item, dict)} if isinstance(artifacts, list) else set()
-    required_names = {"rapidtriage-portable.zip", "dependency-inventory.txt"}
+    required_names = {"dependency-inventory.txt"}
     missing = sorted(required_names - names)
     return make_check(
         "release-manifest-artifacts",

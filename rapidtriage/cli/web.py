@@ -100,6 +100,7 @@ def build_web_parser() -> argparse.ArgumentParser:
             """
         ),
     )
+    parser.add_argument("--version", action="version", version=f"rapidtriage {__version__}")
     add_web_arguments(parser)
     return parser
 

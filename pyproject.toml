@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "rapidtriage"
-version = "0.2.0"
+dynamic = ["version"]
 description = "Local-first rapid forensic triage CLI with a local web console"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -112,6 +112,9 @@ dashcam-ingest = "dashcam_tools.ingest:cli"
 dashcam-stt = "dashcam_tools.stt:cli"
 rapidtriage = "rapidtriage.cli:app_main"
 rapidtriage-web = "rapidtriage.cli:web_app_main"
+
+[tool.hatch.version]
+path = "rapidtriage/__init__.py"
 
 [tool.hatch.build.targets.wheel]
 packages = ["dashcam_tools", "rapidtriage"]

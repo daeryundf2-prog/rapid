@@ -298,6 +298,7 @@ class AutoSelectionTests(unittest.TestCase):
         text = doctor.format_doctor_text(
             {
                 "status": "ok",
+                "version": "",
                 "summary": {"ok": 1, "warn": 0, "error": 0},
                 "platform": {"system": "", "release": "", "machine": "", "python": "", "executable": ""},
                 "paths": {"app_data_dir": "", "static_dir": ""},

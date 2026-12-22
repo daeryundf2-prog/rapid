@@ -30,25 +30,16 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from scripts.project_requirements import project_version
+
 SBOM_SPEC_VERSION = "1.5"
 GENERATOR_NAME = "rapidtriage-generate-sbom"
 
 
 def _normalized_purl_name(name: str) -> str:
     return re.sub(r"[-_.]+", "-", name).lower()
-
-
-def _project_version(repo: Path) -> str:
-    try:
-        return importlib.metadata.version("rapidtriage")
-    except importlib.metadata.PackageNotFoundError:
-        pass
-    pyproject = repo / "pyproject.toml"
-    if pyproject.is_file():
-        match = re.search(r'(?m)^version\s*=\s*"([^"]+)"', pyproject.read_text(encoding="utf-8"))
-        if match:
-            return match.group(1)
-    return "0.0.0"
 
 
 def collect_components() -> list[dict[str, object]]:
@@ -78,6 +69,7 @@ def collect_components() -> list[dict[str, object]]:
 
 
 def build_sbom(repo: Path) -> dict[str, object]:
+    version = project_version(repo)
     components = collect_components()
     return {
         "bomFormat": "CycloneDX",
@@ -90,14 +82,14 @@ def build_sbom(repo: Path) -> dict[str, object]:
                 {
                     "vendor": "rapidtriage",
                     "name": GENERATOR_NAME,
-                    "version": _project_version(repo),
+                    "version": version,
                 }
             ],
             "component": {
                 "type": "application",
                 "bom-ref": "pkg:pypi/rapidtriage",
                 "name": "rapidtriage",
-                "version": _project_version(repo),
+                "version": version,
             },
             "properties": [
                 {"name": "rapidtriage:python_version", "value": platform.python_version()},

@@ -41,7 +41,7 @@ This plan tracks the evidence that cannot be honestly produced by repository cod
    - Done when: install, launch, sample workflow, web UI, search, report, and export smoke pass.
 
 7. Linux package smoke
-   - Goal: prove Linux deb/rpm/AppImage or portable ZIP installs and uninstalls cleanly.
+   - Goal: prove Linux deb/rpm/AppImage or wheel installs and uninstalls cleanly.
    - Required evidence: package build logs, install logs, uninstall logs, smoke summary, distro/container version.
    - Release verifier target: Linux package evidence manifest.
    - Done when: at least one clean Linux environment passes install, run, smoke, and uninstall.

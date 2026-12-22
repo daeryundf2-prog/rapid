@@ -20,7 +20,12 @@ from .evidence_slots import (
     plan_slots,
     release_artifact_hash_rows,
 )
-from .hashing import stable_release_sha256
+from .hashing import (
+    WINDOWS_BUNDLE_NAME,
+    is_python_distribution,
+    is_windows_bundle,
+    stable_release_sha256,
+)
 
 
 def build_windows_signing_evidence_manifest(
@@ -56,7 +61,7 @@ def build_windows_signing_evidence_manifest(
         "commercial_gap_ids": [WINDOWS_SIGNED_INSTALLER_GAP_ID],
         "commercial_claim_allowed": False,
         "target_outputs": [
-            "rapidtriage-portable.zip",
+            WINDOWS_BUNDLE_NAME,
             "future rapidtriage-installer.msi",
             "future rapidtriage-setup.exe",
         ],
@@ -83,23 +88,23 @@ def build_windows_installer_workflow_manifest(
             "sha256": artifact.get("sha256"),
         }
         for artifact in artifacts
-        if artifact.get("name") in {"rapidtriage-portable.zip", "dependency-inventory.txt", "SHA256SUMS"}
-        or str(artifact.get("name") or "").endswith((".whl", ".tar.gz"))
+        if artifact.get("name") in {"dependency-inventory.txt", "SHA256SUMS"}
+        or is_windows_bundle(artifact.get("name"))
+        or is_python_distribution(artifact.get("name"))
     ]
     manifest: dict[str, object] = {
         "profile_version": "windows-installer-workflow-manifest-v1",
         "item_number": 57,
         "commercial_gap_ids": [WINDOWS_SIGNED_INSTALLER_GAP_ID],
         "commercial_claim_allowed": False,
-        "target_outputs": ["rapidtriage-installer.msi", "rapidtriage-setup.exe", "rapidtriage-portable.zip"],
+        "target_outputs": ["rapidtriage-installer.msi", "rapidtriage-setup.exe", WINDOWS_BUNDLE_NAME],
         "payload_hashes": payload_hashes,
         "launcher_entries": [
-            "scripts/windows/start-rapidtriage.ps1",
-            "scripts/windows/smoke-test-rapidtriage.ps1",
-            "scripts/windows/smoke-test-rapidtriage.bat",
+            "start-rapidtriage.bat",
+            "check-rapidtriage.bat",
         ],
         "installer_workflow_steps": [
-            {"step": "assemble portable payload", "status": "implemented", "owner": "build-release.py"},
+            {"step": "build the Windows bundle", "status": "implemented", "owner": "build-windows-bundle.py"},
             {"step": "verify SHA256SUMS", "status": "implemented", "owner": "build-release.py --verify"},
             {"step": "wrap MSI/EXE", "status": "external-tool-required", "owner": "release engineer"},
             {"step": "attach Authenticode signature", "status": "external-evidence-required", "owner": "release engineer"},
@@ -151,10 +156,10 @@ def build_windows_signing_report_grade_validation_plan(
     )
     ready_slots, blocking_slots, add_ready, add_blocking = plan_slots("release engineer")
 
-    if "rapidtriage-portable.zip" in artifact_names:
-        add_ready("portable-payload-present", "rapidtriage-portable.zip included in release artifacts", "artifacts")
+    if any(map(is_windows_bundle, artifact_names)):
+        add_ready("windows-bundle-present", f"{WINDOWS_BUNDLE_NAME} included in release artifacts", "artifacts")
     else:
-        add_blocking("portable-payload-present", "portable-payload-missing", "rapidtriage-portable.zip release artifact")
+        add_blocking("windows-bundle-present", "windows-bundle-missing", f"{WINDOWS_BUNDLE_NAME} release artifact")
     if release_artifact_hashes:
         add_ready("release-artifact-hashes", "release artifact SHA256 inventory captured", "windows-signing-evidence-manifest")
     else:
@@ -275,67 +280,40 @@ def build_windows_signing_report_grade_validation_plan(
 
 
 def build_windows_portable_mode_manifest(output_dir: Path) -> dict[str, object]:
-    portable_zip = output_dir / "rapidtriage-portable.zip"
+    """What the Windows bundle in ``output_dir`` contains; every value is empty when none was built."""
+    bundle = next((path for path in sorted(output_dir.glob("*.zip")) if is_windows_bundle(path.name)), None)
     required_zip_entries = [
-        "scripts/windows/start-rapidtriage.ps1",
-        "scripts/windows/smoke-test-rapidtriage.ps1",
-        "scripts/windows/smoke-test-rapidtriage.bat",
-        "scripts/check-dependencies.py",
-        "scripts/crash-export-smoke.py",
-        "scripts/crash-redaction-review.py",
-        "scripts/parser-sandbox-smoke.py",
-        "scripts/security-hardening-review.py",
-        "scripts/external-release-evidence-template.py",
-        "scripts/hostile-evidence-containment-template.py",
-        "scripts/independent-operations-evidence-template.py",
+        "start-rapidtriage.bat",
+        "check-rapidtriage.bat",
+        "rapidtriage.bat",
+        "app/launcher.py",
+        "app/python/python.exe",
+        "app/site-packages/rapidtriage/__init__.py",
         "docs/rapidtriage-windows-quickstart.md",
-        "docs/rapidtriage-fresh-machine-smoke-test.md",
+        "THIRD-PARTY-NOTICES.txt",
+        "SHA256SUMS",
     ]
-    zip_entries: list[str] = []
-    if portable_zip.is_file():
-        with zipfile.ZipFile(portable_zip) as archive:
-            zip_entries = sorted(archive.namelist())
-    missing_entries = [entry for entry in required_zip_entries if entry not in zip_entries]
+    zip_entries: set[str] = set()
+    if bundle:
+        with zipfile.ZipFile(bundle) as archive:
+            zip_entries = {name.partition("/")[2] for name in archive.namelist()}
     manifest: dict[str, object] = {
         "profile_version": "windows-portable-mode-manifest-v1",
         "item_number": 58,
         "batch_id": FUNCTIONAL_PACKAGING_BATCH_ID,
-        "target_output": "rapidtriage-portable.zip",
-        "portable_zip_present": portable_zip.is_file(),
-        "portable_zip_sha256": hashlib.sha256(portable_zip.read_bytes()).hexdigest() if portable_zip.is_file() else "",
-        "dependency_inventory_present": (output_dir / "dependency-inventory.txt").is_file(),
-        "sha256s_present": (output_dir / "SHA256SUMS").is_file(),
-        "release_manifest_present": (output_dir / "release-manifest.json").is_file(),
+        "target_output": WINDOWS_BUNDLE_NAME,
+        "portable_zip": bundle.name if bundle else "",
+        "portable_zip_present": bundle is not None,
+        "portable_zip_sha256": hashlib.sha256(bundle.read_bytes()).hexdigest() if bundle else "",
         "required_zip_entries": required_zip_entries,
-        "missing_zip_entries": missing_entries,
-        "double_click_entrypoints": [
-            "scripts/windows/start-rapidtriage.ps1",
-            "scripts/windows/smoke-test-rapidtriage.bat",
-        ],
-        "preflight_commands": [
-            "python scripts/check-dependencies.py --json",
-            "python scripts/crash-export-smoke.py --output-dir logs/crash-export-smoke --json",
-            "python scripts/crash-redaction-review.py logs/crash-export-smoke/crash-export-smoke.json --json",
-            "python scripts/parser-sandbox-smoke.py --output logs/parser-sandbox-smoke.json --json",
-            "python scripts/security-hardening-review.py --output logs/security-hardening-review.json --json",
-            "python scripts/external-release-evidence-template.py --output logs/external-commercial-evidence.json --json",
-            "python scripts/hostile-evidence-containment-template.py --output logs/hostile-evidence-containment.json --json",
-            "python scripts/independent-operations-evidence-template.py --output logs/independent-operations-evidence.json --json",
-            "python scripts/build-release.py --verify",
-            "powershell -ExecutionPolicy Bypass -File scripts/windows/smoke-test-rapidtriage.ps1",
-        ],
-        "large_data_controls": {
-            "evidence_storage_inside_zip": False,
-            "cases_directory_placeholder": "cases/.gitkeep" in zip_entries,
-            "logs_directory_placeholder": "logs/.gitkeep" in zip_entries,
-            "tools_directory_placeholder": "tools/.gitkeep" in zip_entries,
-            "optional_forensic_tools_preflighted": True,
-        },
+        "missing_zip_entries": [entry for entry in required_zip_entries if entry not in zip_entries],
+        "double_click_entrypoints": ["start-rapidtriage.bat", "check-rapidtriage.bat"],
+        "preflight_commands": ["check-rapidtriage.bat", "rapidtriage.bat sample --run"],
         "commercial_blockers": [
             "fresh-windows-portable-smoke-not-attached",
             "clean-windows-no-developer-tools-smoke-not-attached",
         ],
-        "validation_status": "implemented-usable-external-smoke-required",
+        "validation_status": "implemented-usable-external-smoke-required" if bundle else "windows-bundle-not-built",
     }
     manifest["manifest_hash"] = stable_release_sha256(manifest)
     return manifest

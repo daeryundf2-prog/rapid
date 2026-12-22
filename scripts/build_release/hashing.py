@@ -2,11 +2,23 @@
 
 from __future__ import annotations
 
+import fnmatch
 import hashlib
 import json
 import sys
 from collections.abc import Mapping
 from pathlib import Path
+
+WINDOWS_BUNDLE_NAME = "rapidtriage-<version>-windows-x64.zip"
+
+
+def is_windows_bundle(name: object) -> bool:
+    """Whether a release file is the ZIP of ``scripts/build-windows-bundle.py``."""
+    return fnmatch.fnmatch(str(name or ""), WINDOWS_BUNDLE_NAME.replace("<version>", "*"))
+
+
+def is_python_distribution(name: object) -> bool:
+    return str(name or "").endswith((".whl", ".tar.gz"))
 
 
 def write_sha256s(output_dir: Path) -> None:

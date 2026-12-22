@@ -1,13 +1,32 @@
 # Rapid Windows Quick Start
 
-This guide is for running the local Rapid web UI from a source checkout on Windows 11.
+## 실행 파일 묶음으로 시작하기 (Python·인터넷 불필요)
+
+분석 PC에는 `rapidtriage-<버전>-windows-x64.zip`을 사용합니다. Python과 필요한 라이브러리, Rust 엔진이 모두 들어 있어 인터넷과 관리자 권한 없이 실행됩니다. 64비트 Windows 10 또는 11이 필요합니다.
+
+1. 받은 ZIP의 SHA-256 값이 배포처가 알려 준 값과 같은지 확인합니다: `certutil -hashfile <ZIP 파일> SHA256`
+2. ZIP 파일의 속성에 "차단 해제"가 보이면 선택하고, 폴더에 모두 압축 해제합니다. 한글과 공백이 있는 폴더, 읽기 전용 폴더도 됩니다.
+3. `start-rapidtriage.bat`를 두 번 누릅니다. 검은 창이 뜨고 잠시 뒤 브라우저에 콘솔이 열립니다.
+4. 끝낼 때는 검은 창을 닫습니다. 분석 중에는 닫지 마세요.
+
+| 파일 | 하는 일 |
+|---|---|
+| `start-rapidtriage.bat` | 웹 콘솔 시작. 8765번 포트가 사용 중이면 다음 빈 포트를 씁니다. `--port 9000`, `--no-browser`를 붙일 수 있습니다. |
+| `check-rapidtriage.bat` | 모든 파일의 손상 여부와 실행 환경 점검 |
+| `rapidtriage.bat` | 명령줄. 예: `rapidtriage.bat --version`, `rapidtriage.bat sample --run --output-dir D:\연습` |
+
+프로그램 폴더에는 아무것도 저장하지 않습니다. 실행 목록과 설정은 `%LOCALAPPDATA%\RapidTriage`, 사건 DB와 사용자 설정은 `%USERPROFILE%\.rapidtriage`, 분석 결과는 실행할 때 고른 폴더에 남습니다. 새 버전은 새 폴더에 압축 해제하고 옛 폴더를 지우면 됩니다.
+
+오류가 나면 창이 닫히지 않고 원인과 조치를 표시합니다. "이미 실행 중"이라고 나오면 먼저 연 창의 주소를 `#token=` 뒤까지 모두 브라우저에 붙여 넣으세요. OCR(Tesseract)과 PST/OST 변환(pffexport 또는 readpst)은 묶음에 없으므로 필요하면 따로 설치합니다.
+
+The rest of this guide is for running Rapid from a source checkout.
 
 ## Requirements
 
 - Windows 11 or Windows 10.
 - Python 3.11 or newer (the web console's `web` extra needs Pillow 13, which needs 3.11).
 - Git, if cloning from GitHub.
-- Internet access for first-time Python package installation.
+- Internet access for the first start, and again after an update changes the version or its dependencies.
 
 Optional tools:
 
@@ -32,7 +51,7 @@ scripts\windows\start-rapidtriage.bat
 The launcher will:
 
 1. Create `.venv` if it does not exist.
-2. Install Rapid with the web dependencies.
+2. Install Rapid with the web dependencies, only when this checkout, its version or a dependency is not installed yet.
 3. Install the Rust acceleration engines (`scripts/install-native-engines.py`).
 4. Run `rapidtriage doctor`.
 5. Open `http://127.0.0.1:8765`.
@@ -69,7 +88,7 @@ the CI run of the commit you have checked out (`git rev-parse HEAD`): a wheel bu
 Rust sources than the checkout's (for example the latest run of another branch) is refused as stale.
 
 ```powershell
-.\scripts\windows\start-rapidtriage.ps1 -NativeWheel .\rapidtriage-0.2.0-cp312-cp312-win_amd64.whl
+.\scripts\windows\start-rapidtriage.ps1 -NativeWheel .\rapidtriage-<version>-cp312-cp312-win_amd64.whl
 ```
 
 To pin an engine, set `RAPIDTRIAGE_EVTX_ENGINE`, `RAPIDTRIAGE_REGISTRY_ENGINE`,
@@ -172,7 +191,7 @@ Recommended first workflow:
 
 Direct E01 input is supported only when the required external tools are available. On Windows, a Sleuth Kit build with EWF support can read E01/Ex01 directly; `rapidtriage evidence IMAGE.E01 --json` reports which path is available. If `rapidtriage doctor` warns that E01 tools are missing, install an EWF-capable Sleuth Kit build, use WSL2, or scan a mounted/extracted folder instead.
 
-Image thumbnails and image previews (size, perceptual hash) need Pillow, which ships in the `web` extra (Pillow 13, so the web console needs Python 3.11+). If `rapidtriage doctor` shows `web:thumbnails` as `썸네일 꺼짐(Pillow 없음)`, rerun `python -m pip install -e ".[web]"` (the start scripts do this on every start). Until then the console's thumbnail grid loads the originals and says 썸네일 꺼짐.
+Image thumbnails and image previews (size, perceptual hash) need Pillow, which ships in the `web` extra (Pillow 13, so the web console needs Python 3.11+). If `rapidtriage doctor` shows `web:thumbnails` as `썸네일 꺼짐(Pillow 없음)`, rerun `python -m pip install -e ".[web]"` (the start scripts do this when Pillow is missing). Until then the console's thumbnail grid loads the originals and says 썸네일 꺼짐.
 
 When sharing results from Windows, prefer the Review board's reviewer bundle export. The ZIP contains static reviewer HTML, selected evidence JSON, report exports, hash manifests, and a bundle manifest, but no evidence file. Run `rapidtriage verify <bundle>.zip` before external handoff and give the recipient the ZIP SHA-256 from `<bundle>.zip.sha256` separately.
 

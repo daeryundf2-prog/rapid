@@ -15,6 +15,7 @@ from .constants import (
     WINDOWS_SIGNED_INSTALLER_GAP_ID,
 )
 from .hashing import (
+    WINDOWS_BUNDLE_NAME,
     blocker_list,
     release_file_hash_entry,
     sorted_unique_strings,
@@ -112,7 +113,7 @@ def build_clean_machine_smoke_profile(repo: Path) -> dict[str, object]:
         row_core = {
             **row,
             "script_presence": script_presence,
-            "scripts_packaged_by_portable_zip": all(script_presence.values()),
+            "scripts_in_source_checkout": all(script_presence.values()),
             "status": "external-evidence-required",
             "commercial_claim_allowed": False,
             "owner": "release QA",
@@ -122,11 +123,11 @@ def build_clean_machine_smoke_profile(repo: Path) -> dict[str, object]:
         "profile_version": "clean-machine-smoke-profile-v1",
         "platform_count": len(rows),
         "rows": rows,
-        "scripts_present_count": sum(1 for row in rows if row["scripts_packaged_by_portable_zip"]),
+        "scripts_present_count": sum(1 for row in rows if row["scripts_in_source_checkout"]),
         "external_evidence_required_count": len(rows),
         "commercial_claim_allowed": False,
         "summary": (
-            "Repository scripts and smoke commands are packaged, but fresh Windows/macOS/Linux host "
+            "Smoke scripts are in the source checkout, but fresh Windows/macOS/Linux host "
             "transcripts must be attached before installer/package commercial claims."
         ),
     }
@@ -154,7 +155,7 @@ def build_deployment_readiness_manifest(
                 "release-manifest.package_readiness.windows_signed_installer.windows_signing_report_grade_validation_plan_hash",
                 "packaging-plan.json.local_outputs.portable_zip.windows_portable_mode_manifest_hash",
             ],
-            release_outputs=["rapidtriage-portable.zip", "future rapidtriage-installer.msi", "future rapidtriage-setup.exe"],
+            release_outputs=[WINDOWS_BUNDLE_NAME, "future rapidtriage-installer.msi", "future rapidtriage-setup.exe"],
             required_external_evidence=[
                 "MSI/EXE wrapper build log",
                 "Authenticode signature verification",
@@ -172,7 +173,7 @@ def build_deployment_readiness_manifest(
                 "release-manifest.package_readiness.macos_notarized_package.macos_package_workflow_manifest_hash",
                 "release-manifest.package_readiness.macos_notarized_package.macos_notarization_report_grade_validation_plan_hash",
             ],
-            release_outputs=["rapidtriage-portable.zip", "future rapidtriage.pkg", "future rapidtriage.dmg"],
+            release_outputs=["wheel", "sdist", "future rapidtriage.pkg", "future rapidtriage.dmg"],
             required_external_evidence=[
                 "pkg/dmg wrapper build log",
                 "codesign verification",
@@ -192,7 +193,8 @@ def build_deployment_readiness_manifest(
                 "release-manifest.package_readiness.linux_package.linux_package_report_grade_validation_plan_hash",
             ],
             release_outputs=[
-                "rapidtriage-portable.zip",
+                "wheel",
+                "sdist",
                 "future rapidtriage.deb",
                 "future rapidtriage.rpm",
                 "future RapidTriage.AppImage",

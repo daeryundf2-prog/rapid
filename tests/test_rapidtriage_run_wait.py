@@ -115,7 +115,7 @@ class WaitTrueRunTests(unittest.TestCase):
                 # All 40 requests are still waiting on their runs: the server keeps answering.
                 started = time.monotonic()
                 status, health = self._request("GET", "/api/health", timeout=5)
-                self.assertEqual((status, health), (200, {"status": "ok"}))
+                self.assertEqual((status, health["status"]), (200, "ok"))
                 status, listed = self._request("GET", "/api/runs", timeout=5)
                 self.assertEqual(status, 200)
                 self.assertEqual(len(listed["runs"]), CONCURRENT_WAIT_REQUESTS)

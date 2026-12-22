@@ -16,7 +16,7 @@ from .evidence_slots import (
     plan_slots,
     release_artifact_hash_rows,
 )
-from .hashing import stable_release_sha256
+from .hashing import is_python_distribution, stable_release_sha256
 
 
 def build_linux_package_evidence_manifest(
@@ -61,7 +61,7 @@ def build_linux_package_evidence_manifest(
         "item_number": 103,
         "commercial_gap_ids": [LINUX_PACKAGE_GAP_ID],
         "commercial_claim_allowed": False,
-        "supported_outputs": ["rapidtriage-portable.zip", "wheel", "sdist"],
+        "supported_outputs": ["wheel", "sdist"],
         "target_outputs": [
             "future rapidtriage.deb",
             "future rapidtriage.rpm",
@@ -90,22 +90,20 @@ def build_linux_package_workflow_manifest(
             "sha256": artifact.get("sha256"),
         }
         for artifact in artifacts
-        if artifact.get("name") == "rapidtriage-portable.zip"
-        or str(artifact.get("name") or "").endswith((".whl", ".tar.gz"))
+        if is_python_distribution(artifact.get("name"))
     ]
     manifest: dict[str, object] = {
         "profile_version": "linux-package-workflow-manifest-v1",
         "item_number": 60,
         "commercial_gap_ids": [LINUX_PACKAGE_GAP_ID],
         "commercial_claim_allowed": False,
-        "target_outputs": ["rapidtriage.deb", "rapidtriage.rpm", "RapidTriage.AppImage", "rapidtriage-portable.zip"],
+        "target_outputs": ["rapidtriage.deb", "rapidtriage.rpm", "RapidTriage.AppImage"],
         "payload_hashes": payload_hashes,
         "launcher_entries": [
             "scripts/start-rapidtriage.sh",
             "scripts/smoke-test-rapidtriage.sh",
         ],
         "package_workflow_steps": [
-            {"step": "assemble portable payload", "status": "implemented", "owner": "build-release.py"},
             {"step": "build wheel/sdist", "status": "implemented-when-build-enabled", "owner": "python -m build"},
             {"step": "build deb", "status": "external-container-required", "owner": "release CI"},
             {"step": "build rpm", "status": "external-container-required", "owner": "release CI"},
@@ -163,10 +161,10 @@ def build_linux_package_report_grade_validation_plan(
     )
     ready_slots, blocking_slots, add_ready, add_blocking = plan_slots("release CI")
 
-    if "rapidtriage-portable.zip" in artifact_names:
-        add_ready("portable-payload-present", "rapidtriage-portable.zip included in release artifacts", "artifacts")
+    if any(map(is_python_distribution, artifact_names)):
+        add_ready("python-distribution-present", "wheel or sdist included in release artifacts", "artifacts")
     else:
-        add_blocking("portable-payload-present", "portable-payload-missing", "rapidtriage-portable.zip release artifact")
+        add_blocking("python-distribution-present", "python-distribution-missing", "wheel or sdist release artifact")
     if release_artifact_hashes:
         add_ready("release-artifact-hashes", "release artifact SHA256 inventory captured", "linux-package-evidence-manifest")
     else:
@@ -258,7 +256,7 @@ def build_linux_package_report_grade_validation_plan(
         "commercial_gap_ids": [LINUX_PACKAGE_GAP_ID],
         "commercial_claim_allowed": False,
         "reporting_boundary": (
-            "Internal release artifacts prove portable payload, package evidence slots, and workflow readiness only; "
+            "Internal release artifacts prove the Python distribution, package evidence slots, and workflow readiness only; "
             "Linux deb/rpm/AppImage distribution claims require the blocking external build and smoke evidence."
         ),
         "supported_outputs": package_manifest.get("supported_outputs", []),

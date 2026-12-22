@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import textwrap
 
+from ... import __version__
 from ...artifacts.windows.registry_engine import REGISTRY_ENGINE_ENV, REGISTRY_ENGINES
 from .analyze import (
     register_ocr_indicator_commands,
@@ -109,6 +110,7 @@ def build_parser() -> argparse.ArgumentParser:
             """
         ),
     )
+    parser.add_argument("--version", action="version", version=f"rapidtriage {__version__}")
     parser.add_argument(
         "--registry-engine",
         choices=REGISTRY_ENGINES,

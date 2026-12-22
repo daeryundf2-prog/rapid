@@ -10,6 +10,7 @@ from pathlib import Path
 
 from fastapi import Depends, FastAPI
 
+from .... import __version__
 from ....core.case_access_policy import CASE_ACCESS_ENV
 from ....core.case_db import CaseDatabase, open_case_database
 from ....core.e01_lazy import ensure_lazy_trees_below
@@ -164,7 +165,7 @@ def create_app(
     # and FASTAPI_OTEL_AUTO_CONFIGURE=true would add OTLP exporters; explicit off overrides both.
     api = FastAPI(
         title="rapidtriage local API",
-        version="0.2.0",
+        version=__version__,
         lifespan=_lifespan(store, analysis_owner, run_waits),
         telemetry={"tracing": False, "metrics": False, "logs": False, "operation_spans": False, "auto_configure": False},
     )

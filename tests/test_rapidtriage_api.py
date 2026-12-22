@@ -60,6 +60,7 @@ if HAS_FASTAPI:
         ui_virtualization_core_accuracy_gates,
     )
     from rapidtriage.api.app.models import CaseDbReportExportRequest
+from rapidtriage import __version__
 from rapidtriage.cli import build_web_parser
 from rapidtriage.core.crash import write_crash_report
 from rapidtriage.core.jobs import RunJobStore
@@ -1215,7 +1216,7 @@ class RapidTriageApiTests(unittest.TestCase):
     def test_health_and_index_are_available(self) -> None:
         client = api_test_client(RunJobStore())
 
-        self.assertEqual(client.get("/api/health").json(), {"status": "ok"})
+        self.assertEqual(client.get("/api/health").json(), {"status": "ok", "version": __version__})
         self.assertFalse(client.get("/api/enterprise/policy").json()["telemetry"]["enabled"])
         keyword_packs = client.get("/api/keyword-packs").json()
         library_assessment = keyword_packs["keyword_pack_library_assessment"]
