@@ -8,12 +8,14 @@ from pathlib import Path
 
 from ..collector_errors import REASON_LABELS_KO, reason_next_actions
 from ..extract import extract_manifest_disabled
+from ..rules import RuleSet, skipped_rules_message
 
 __all__ = [
     "annotate_step",
     "apply_cap_disclosures",
     "apply_row_truncation_warnings",
     "apply_silent_failure_verdicts",
+    "apply_skipped_rules_warning",
     "build_extract_step",
     "build_silent_failure_step",
     "build_step_rows",
@@ -289,6 +291,14 @@ def apply_row_truncation_warnings(
             count = int(status_counts.get(status) or 0)
             if count:
                 _add_step_warning(docs_row, f"문서 {count}건: {label} ({status})", cap=f"docs:{status}")
+
+
+def apply_skipped_rules_warning(rows: list[dict[str, object]], rule_set: RuleSet | None) -> None:
+    """Rules of the rule file that were not applied are a warning of the indicators step."""
+    message = skipped_rules_message(rule_set)
+    for row in rows:
+        if message and row.get("name") == "indicators":
+            _add_step_warning(row, message, cap="rules-skipped")
 
 
 def _add_step_warning(row: dict[str, object], message: str, *, cap: str) -> None:

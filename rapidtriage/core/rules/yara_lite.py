@@ -9,7 +9,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
-from .model import Rule, RuleConfigError
+from .model import Rule, RuleConfigError, SkippedRule
 from .values import HASH_RE, URL_RE, dedupe_rules, is_domain_literal
 
 YARA_RULE_RE = re.compile(
@@ -32,6 +32,7 @@ _YARA_ESCAPES = {"n": "\n", "r": "\r", "t": "\t", '"': '"', "\\": "\\"}
 # WHY: rules match text without case and in any encoding; every other modifier would change which evidence matches.
 _YARA_MODIFIERS = frozenset({"nocase", "ascii", "wide", "private"})
 MAX_YARA_STRING_LITERAL_LENGTH = 1024
+MAX_YARA_PARENTHESES = 100
 MAX_YARA_CONDITION_TERMS = 1_000_000
 
 # WHY: each set holds the indexes of strings that together are the evidence for one way to fulfil a condition.
@@ -50,7 +51,7 @@ class _YaraTokens:
     def __init__(self, text: str) -> None:
         self._matches = _YARA_TOKEN_RE.finditer(text)
         self.kind = self.value = ""
-        self.rule_name = ""
+        self.depth = self.parentheses = 0
         self.names: dict[str, int] = {}
         self.take()
 
@@ -59,6 +60,7 @@ class _YaraTokens:
         for match in self._matches:
             if match.lastgroup != "skip":
                 self.kind, self.value = str(match.lastgroup), match.group()
+                self.depth += {"{": 1, "}": -1}.get(self.value, 0)
                 return taken
         self.kind = self.value = ""
         return taken
@@ -80,41 +82,53 @@ class _YaraTokens:
         return repr(self.value[:40]) if self.kind else "the end of the file"
 
     def error(self, problem: str) -> RuleConfigError:
-        return RuleConfigError(f"YARA rule {self.rule_name!r}: {problem}" if self.rule_name else f"YARA rule file: {problem}")
+        return RuleConfigError(problem)
+
+    def skip_rule(self, name: str, problem: str) -> None:
+        """Move behind the closing brace of the rule that cannot be used."""
+        while self.depth > 0 and self.kind:
+            self.take()
+        if not self.accept("}"):
+            raise RuleConfigError(f"YARA rule {name!r} is not a whole rule: {problem}")
 
 
-def parse_yara_lite_rules(text: str, path: Path) -> list[Rule]:
+def parse_yara_lite_rules(text: str, path: Path) -> tuple[list[Rule], list[SkippedRule]]:
     """Import a safe YARA subset as local IOC string rules.
 
     This is intentionally not a native YARA engine. It reads text strings and conditions
     made of string names, ``and``, ``or``, parentheses and ``any/all/N of`` a string set,
     and maps them into the existing bounded rule matcher: one rule for each way to fulfil
-    the condition. Any other construct refuses the file, because leaving it out would
-    change what the rule matches.
+    the condition. A rule with any other construct is skipped as a whole and reported,
+    because leaving the construct out would change what the rule matches.
     """
     tokens = _YaraTokens(text)
     rules: list[Rule] = []
-    try:
-        while tokens.kind:
-            if tokens.accept("private"):
-                continue
-            if tokens.accept("import") and tokens.kind == "text":
-                tokens.take()
-                continue
-            if not tokens.accept("rule"):
-                raise tokens.error(f"expected a rule but found {tokens.found()}; 'include' and 'global' are not supported")
-            rules.extend(_parse_yara_rule(tokens, path))
-            tokens.rule_name = ""
-    except RecursionError:
-        raise tokens.error("the condition has too many nested parentheses") from None
-    return dedupe_rules(rules)
+    skipped: list[SkippedRule] = []
+    while tokens.kind:
+        if tokens.accept("private"):
+            continue
+        if tokens.accept("import") and tokens.kind == "text":
+            tokens.take()
+            continue
+        if tokens.accept("include") and tokens.kind == "text":
+            skipped.append(SkippedRule(rule=f"include {tokens.take()}", reason="rules of an included file are not read"))
+            continue
+        if tokens.at("global"):
+            raise RuleConfigError("YARA rule file: a global rule limits every other rule and is not supported")
+        if not tokens.accept("rule") or tokens.kind != "word":
+            raise RuleConfigError(f"YARA rule file: expected a rule but found {tokens.found()}")
+        name = tokens.take()
+        try:
+            rules.extend(_parse_yara_rule(name, tokens, path))
+        except RuleConfigError as exc:
+            skipped.append(SkippedRule(rule=name, reason=str(exc)))
+            tokens.skip_rule(name, str(exc))
+    return dedupe_rules(rules), skipped
 
 
-def _parse_yara_rule(tokens: _YaraTokens, path: Path) -> list[Rule]:
-    if tokens.kind != "word":
-        raise tokens.error(f"expected a rule name but found {tokens.found()}")
-    tokens.rule_name = tokens.take()
+def _parse_yara_rule(name: str, tokens: _YaraTokens, path: Path) -> list[Rule]:
     tokens.names = {}
+    tokens.parentheses = 0
     if tokens.accept(":"):
         while tokens.kind == "word":
             tokens.take()
@@ -134,7 +148,7 @@ def _parse_yara_rule(tokens: _YaraTokens, path: Path) -> list[Rule]:
         raise _unsupported_condition(tokens)
     return [
         build_rule_from_yara_strings(
-            tokens.rule_name, description or f"Imported YARA string rule from {path.name}", [strings[index] for index in indexes]
+            name, description or f"Imported YARA string rule from {path.name}", [strings[index] for index in indexes]
         )
         for indexes in sorted(tuple(sorted(alternative)) for alternative in alternatives)
     ]
@@ -217,7 +231,11 @@ def _parse_yara_and(tokens: _YaraTokens, strings: Sequence[YaraStringDefinition]
 
 def _parse_yara_term(tokens: _YaraTokens, strings: Sequence[YaraStringDefinition]) -> _Alternatives:
     if tokens.accept("("):
+        tokens.parentheses += 1
+        if tokens.parentheses > MAX_YARA_PARENTHESES:
+            raise tokens.error("the condition has too many nested parentheses")
         alternatives = _parse_yara_or(tokens, strings)
+        tokens.parentheses -= 1
         if not tokens.accept(")"):
             raise _unsupported_condition(tokens)
         return alternatives

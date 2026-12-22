@@ -7,12 +7,20 @@ import csv
 import getpass
 import json
 import os
+import sys
 from collections.abc import Mapping
 from pathlib import Path
 
 from ..artifacts.media import MEDIA_HASH_PROFILES
 from ..core.cross_tool import iter_rows as iter_cross_tool_rows
+from ..core.rules import RuleSet, skipped_rules_message
 from ..core.spreadsheet_cells import spreadsheet_csv_cell
+
+
+def warn_skipped_rules(rule_set: RuleSet) -> None:
+    """Say on stderr which rules of the rule file are not applied."""
+    if rule_set.skipped_rules:
+        print(f"경고: {skipped_rules_message(rule_set)}", file=sys.stderr)
 
 
 def resolved_path(value: str | Path) -> Path:

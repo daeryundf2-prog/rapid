@@ -17,7 +17,11 @@ from .matching import (
     match_substrings,
 )
 from .model import Rule, RuleConfigError, RuleSet
-from .summaries import summarize_payload_annotations
+from .summaries import (
+    rule_set_record,
+    skipped_rules_message,
+    summarize_payload_annotations,
+)
 from .text_extract import _extract_pdf_literal_strings
 
 __all__ = [
@@ -37,5 +41,7 @@ __all__ = [
     "load_rule_set",
     "match_substrings",
     "parse_rule_set",
+    "rule_set_record",
+    "skipped_rules_message",
     "summarize_payload_annotations",
 ]

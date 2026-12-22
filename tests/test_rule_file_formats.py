@@ -119,36 +119,57 @@ class YaraTextRuleTests(RuleFileCase):
                 rules = self.load("r.yar", text)
                 self.assertEqual([self.matched(rules, value) for value in ("alpha one", "beta two", "other")], [["R"], ["R"], []])
 
-    def test_unsupported_constructs_are_refused_by_name(self) -> None:
+    def test_a_rule_with_an_unsupported_construct_is_skipped_and_named(self) -> None:
         def rule(strings: str, condition: str) -> str:
-            return f'import "pe" rule Ok {{ strings: $k = "keep this" condition: $k }} rule Bad {{ strings: {strings} condition: {condition} }}'
+            return f"rule Bad {{ strings: {strings} condition: {condition} }}"
+
+        before, after = 'import "pe" rule First { strings: $k = "keep this" condition: $k } ', ' rule Last { strings: $k = "and this" condition: $k }'
 
         plain = '$a = "alpha one" $b = "beta two"'
         for text, reason in (
-            (rule('$a = "alpha one" $r = /x="[a-z]+/i', "any of them"), "Bad.*regular expression"),
-            (rule("$h = { 4D 5A [2-4] ?? }", "any of them"), "Bad.*hex string"),
-            (rule('$a = "alpha one" fullword', "$a"), "Bad.*fullword"),
-            (rule('$a = "alpha one" xor(1-255)', "$a"), "Bad.*xor"),
-            (rule('$a = "C:\\Users"', "$a"), "Bad.*escape"),
-            (rule('$a = ""', "$a"), "Bad.*empty"),
-            (rule('$a = "x y" $a = "z z"', "$a"), "Bad.*twice"),
-            (rule(plain, "$a and not $b"), "Bad.*'not'"),
-            (rule(plain, "any of them and filesize < 10KB"), "Bad.*'filesize'"),
-            (rule(plain, "$a at 0"), "Bad.*'at'"),
-            (rule(plain, "#a > 2"), "Bad.*'#'"),
-            (rule(plain, "none of them"), "Bad.*'none'"),
-            (rule(plain, "50% of them"), "Bad.*'%'"),
-            (rule(plain, "3 of them"), "Bad.*3 of 2"),
-            (rule(plain, "$c"), r"Bad.*\$c"),
-            (rule(plain, "Ok and $a"), "Bad.*'Ok'"),
-            (rule(plain, "pe.is_dll()"), "Bad.*'pe'"),
-            ("rule Bad { condition: true }", "Bad.*'true'"),
-            ('rule Bad { strings: $a = "x y" }', "Bad.*condition"),
-            ('global rule G { strings: $a = "x y" condition: $a }', "global"),
-            ('include "other.yar"', "include"),
-            ("rule Bad { strings: $a = \"x y\" condition: " + "(" * 5000 + "$a", "nested"),
+            (rule('$a = "alpha one" $r = /x="[a-z]+/i', "any of them"), "regular expression"),
+            (rule("$h = { 4D 5A [2-4] ?? }", "any of them"), "hex string"),
+            (rule('$a = "alpha one" fullword', "$a"), "fullword"),
+            (rule('$a = "alpha one" xor(1-255)', "$a"), "xor"),
+            (rule('$a = "C:\\Users"', "$a"), "escape"),
+            (rule('$a = ""', "$a"), "empty"),
+            (rule('$a = "x y" $a = "z z"', "$a"), "twice"),
+            (rule(plain, "$a and not $b"), "'not'"),
+            (rule(plain, "any of them and filesize < 10KB"), "'filesize'"),
+            (rule(plain, "$a at 0"), "'at'"),
+            (rule(plain, "#a > 2"), "'#'"),
+            (rule(plain, "none of them"), "'none'"),
+            (rule(plain, "50% of them"), "'%'"),
+            (rule(plain, "3 of them"), "3 of 2"),
+            (rule(plain, "$c"), r"\$c"),
+            (rule(plain, "Ok and $a"), "'Ok'"),
+            (rule(plain, "pe.is_dll()"), "'pe'"),
+            ("rule Bad { condition: true }", "'true'"),
+            ('rule Bad { strings: $a = "x y" }', "condition"),
+            (rule("$h = { 7B 7D // }\n 4D }", "any of them"), "hex string"),
+            (rule('$a = "x y"', "$a and /[{}\"]/"), "is not supported"),
+            (rule('$a = "x y"', "(" * 5000 + "$a" + ")" * 5000), "nested"),
         ):
-            with self.subTest(text=text[-80:]), self.assertRaisesRegex(RuleConfigError, reason):
+            with self.subTest(text=text[-80:]):
+                rules = self.load("r.yar", before + text + after)
+                self.assertEqual([rule.id for rule in rules.rules], ["First", "Last"])
+                self.assertEqual([item.rule for item in rules.skipped_rules], ["Bad"])
+                self.assertRegex(rules.skipped_rules[0].reason, reason)
+                with self.assertRaisesRegex(RuleConfigError, "did not contain supported.*Bad: .*" + reason):
+                    self.load("r.yar", text)
+
+    def test_file_level_constructs(self) -> None:
+        usable = 'rule Ok { strings: $k = "keep this" condition: $k } '
+        rules = self.load("r.yar", 'include "other.yar" ' + usable)
+        self.assertEqual([(rule.id) for rule in rules.rules], ["Ok"])
+        self.assertEqual([item.rule for item in rules.skipped_rules], ['include "other.yar"'])
+        for text, reason in (
+            (usable + 'global rule G { strings: $a = "x y" condition: $a }', "global rule limits every other"),
+            (usable + 'rule Cut { strings: $a = "x y" condition: not $a', "'Cut' is not a whole rule"),
+            ("rule Head " + usable, "'Head' is not a whole rule"),
+            (usable + "}", "expected a rule"),
+        ):
+            with self.subTest(reason=reason), self.assertRaisesRegex(RuleConfigError, reason):
                 self.load("r.yar", text)
 
     def test_condition_size_is_bounded(self) -> None:

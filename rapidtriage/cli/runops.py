@@ -57,6 +57,7 @@ from .helpers import (
     optional_path,
     print_json,
     resolved_path,
+    warn_skipped_rules,
 )
 from .web import run_web_server
 
@@ -312,9 +313,11 @@ def _replay_rule_set(options: Mapping[str, object], provenance: Mapping[str, obj
     if rules_path is None:
         parser.error(f"--replay-audit: 감사 기록의 규칙 파일 {options['rules']}과 같은 판본을 찾을 수 없습니다.")
     try:
-        return load_rule_set(rules_path)
+        rule_set = load_rule_set(rules_path)
     except (OSError, ValueError, RuleConfigError) as exc:
         parser.error(f"--replay-audit: invalid rules file: {exc}")
+    warn_skipped_rules(rule_set)
+    return rule_set
 
 
 def _replay_source_image(

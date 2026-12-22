@@ -6,13 +6,14 @@ import datetime as dt
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
-from ...rules import RuleSet, summarize_payload_annotations
+from ...rules import RuleSet, rule_set_record, summarize_payload_annotations
 from ...run_workflow import build_run_workflow_contract
 from ...silent_failure import build_silent_failure_report
 from ..planned_out import apply_plan_to_steps, plan_step_rows, stage_timing_step_rows
 from ..profiles import RunProfile
 from ..steps import (
     apply_silent_failure_verdicts,
+    apply_skipped_rules_warning,
     build_silent_failure_step,
     build_step_rows,
 )
@@ -91,6 +92,7 @@ def build_run_summary(
         outputs=outputs,
         reused_outputs=reused_outputs,
     )
+    apply_skipped_rules_warning(step_rows, rule_set)
     # Steps that run after the outputs exist (e.g. ``triage-flags``), already shaped as step rows.
     step_rows.extend(dict(step) for step in extra_steps)
     # Run plan (P2 U-P2-6): skipped/cancelled/partial tasks carry their status,
@@ -217,11 +219,7 @@ def build_run_summary(
         payload["plan"] = dict(plan)
     if rule_set is not None:
         annotation_summary = summarize_payload_annotations(files_payload, docs_payload, *artifact_payloads.values())
-        payload["rule_set"] = {
-            "path": rule_set.path,
-            "format": rule_set.format,
-            "rule_count": rule_set.rule_count,
-        }
+        payload["rule_set"] = rule_set_record(rule_set)
         if annotation_summary["matched_rules"]:
             payload["matched_rules"] = annotation_summary["matched_rules"]
         if annotation_summary["ioc_hits"]:

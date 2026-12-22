@@ -11,6 +11,7 @@ from pathlib import Path
 from ..approved_inputs import FileIdentity, input_record, open_approved
 from .model import Rule, RuleConfigError, RuleSet
 from .simple_yaml import parse_simple_yaml
+from .summaries import MAX_NAMED_SKIPPED_RULES
 from .values import (
     normalize_extensions,
     normalize_hashes,
@@ -36,10 +37,15 @@ def load_rule_set(path: Path | str, *, expected: FileIdentity | None = None) -> 
 def parse_rule_set(rule_path: Path, text: str, *, source_record: dict[str, object] | None = None) -> RuleSet:
     format_name = detect_rule_format(rule_path, text)
     if format_name == "yara-lite":
-        rules = parse_yara_lite_rules(text, rule_path)
+        rules, skipped = parse_yara_lite_rules(text, rule_path)
         if not rules:
-            raise RuleConfigError(f"YARA rule file did not contain supported string IOC rules: {rule_path}")
-        return RuleSet(path=str(rule_path), format=format_name, rules=tuple(rules), source_record=source_record)
+            reasons = "; ".join(f"{item.rule}: {item.reason}" for item in skipped[:MAX_NAMED_SKIPPED_RULES])
+            raise RuleConfigError(
+                f"YARA rule file did not contain supported string IOC rules: {rule_path}" + (f" ({reasons})" if reasons else "")
+            )
+        return RuleSet(
+            path=str(rule_path), format=format_name, rules=tuple(rules), source_record=source_record, skipped_rules=tuple(skipped)
+        )
     if format_name == "json":
         data = json.loads(text)
     else:

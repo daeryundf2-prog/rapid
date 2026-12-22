@@ -10,7 +10,12 @@ from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 
 from ..indicator_kernel import WORKER_ENV, IndicatorBatch, Span
-from ..rules import RuleSet, domain_term_matches
+from ..rules import (
+    RuleSet,
+    domain_term_matches,
+    rule_set_record,
+    skipped_rules_message,
+)
 from .extraction import (
     collect_indicators_from_artifact_records,
     collect_indicators_from_stream,
@@ -61,7 +66,7 @@ YARA_STATUS = {
     "engine_available": False,
     "native_yara_engine_integration": False,
     "string_rule_import": True,
-    "message": "YARA 엔진 없음: .yar 파일은 텍스트 문자열 규칙(yara-lite)으로만 가져오며, 문자열 이름의 and/or/any/all/N of 밖의 condition이나 정규식·16진 문자열·모듈을 쓰는 파일은 거부합니다.",
+    "message": "YARA 엔진 없음: .yar 파일은 텍스트 문자열 규칙(yara-lite)으로만 가져오며, 문자열 이름의 and/or/any/all/N of 밖의 condition이나 정규식·16진 문자열·모듈을 쓰는 규칙은 건너뛰고 rule_set.skipped_rules에 적습니다.",
 }
 
 
@@ -159,8 +164,9 @@ def build_indicator_summary(
             "rule_count": rule_set.rule_count if rule_set else 0,
             "rules_loaded": bool(rule_set and rule_set.rule_count),
             "display_label": INDICATOR_LABEL_WITH_RULES if rule_set and rule_set.rule_count else INDICATOR_LABEL_NO_RULES,
+            **({"skipped_rules": rule_set_record(rule_set)["skipped_rules"]} if rule_set and rule_set.skipped_rules else {}),
             "rule_status_message": (
-                f"규칙 {rule_set.rule_count}개 적용 ({rule_set.format})"
+                f"규칙 {rule_set.rule_count}개 적용 ({rule_set.format})" + (f", {skipped_rules_message(rule_set)}" if rule_set.skipped_rules else "")
                 if rule_set and rule_set.rule_count
                 else "적용된 탐지 규칙 0개: 아래 항목은 규칙 일치가 아닌 '지표 후보'(증거에서 추출한 URL·도메인·IP·해시)입니다."
             ),

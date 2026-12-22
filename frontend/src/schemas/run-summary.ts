@@ -390,6 +390,10 @@ rule_set?: {
 path: string
 format: string
 rule_count: number
+skipped_rules?: {
+rule: string
+reason: string
+}[]
 }
 matched_rules?: string[]
 ioc_hits?: {
