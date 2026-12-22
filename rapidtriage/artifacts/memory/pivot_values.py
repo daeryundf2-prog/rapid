@@ -158,14 +158,16 @@ def is_environment_block_value(text: str, index: int) -> bool:
     return bool(ENVIRONMENT_ASSIGNMENT_RE.search(window))
 
 
-def first_non_environment_index(term: str, text: str) -> int:
-    """First case-insensitive ``term`` index in ``text`` outside an environment-block entry.
+def first_non_environment_index(term: str, text: str, start: int, end: int) -> int:
+    """First case-insensitive ``term`` index in ``text[start:end]`` outside an environment-block entry.
 
     The search runs on ``text`` itself (not ``text.lower()``, whose length can differ for some
     characters), so the returned index is valid for ``text`` and its byte offset.
     """
     for match in re.finditer(re.escape(term), text, re.IGNORECASE):
-        if not is_environment_block_value(text, match.start()):
+        if match.start() >= end:
+            break
+        if match.start() >= start and not is_environment_block_value(text, match.start()):
             return match.start()
     return -1
 
@@ -228,8 +230,11 @@ def collect_environment_pivots(
     data_offset: int,
     pivots: list[dict[str, object]],
     seen: set[tuple[str, str, int]],
+    owned: tuple[int, int],
 ) -> None:
     for match in ENVIRONMENT_ANSI_RE.finditer(data):
+        if not owned[0] <= data_offset + match.start() < owned[1]:
+            continue
         raw = match.group(2)
         for encoding in ("utf-8", "cp949"):
             try:
