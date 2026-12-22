@@ -13,6 +13,7 @@ from ..core.models import ArtifactRecord
 from .url_redaction import REDACTED_VALUE, redact_url
 
 TEXT_LIMIT = 8192
+LIST_LIMIT = 64
 # Authorization and cookie headers: every scheme (Bearer, Basic, Token, Digest, ...) and the
 # whole value to the end of the line or closing quote, including quoted Digest parameters.
 _HEADER = re.compile(
@@ -162,6 +163,46 @@ class Source:
         if fields.get("damaged_count") or reason in ("source-unreadable", "invalid-document", "invalid-editor-json"):
             row.details["parser_error"] = True
         return row
+
+
+def ms(value):
+    return utc(value, "ms") if type(value) is int else None
+
+
+def flag(value) -> str:
+    return str(value).lower() if isinstance(value, bool) else ""
+
+
+def number(value) -> str:
+    return str(value) if type(value) in (int, float) else ""
+
+
+def text_of(value) -> str:
+    return value if isinstance(value, str) else ""
+
+
+def listed(row, key, values):
+    """A list field: string entries only, each redacted, at most ``LIST_LIMIT``."""
+    values = items(values)
+    row.details[key] = [clean(v) for v in values[:LIST_LIMIT] if isinstance(v, str)]
+    if len(values) > LIST_LIMIT:
+        row.details["flags"].append("list-length-limit")
+    return row
+
+
+def stamped(row, **times):
+    """Extra event times as ISO UTC; an absent time leaves no field."""
+    for key, value in times.items():
+        if value:
+            row.details[key] = value
+    return row
+
+
+def executable(argv) -> str:
+    """The program only, as ``agent-mcp`` does: arguments can hold unlabelled credentials (bot tokens in URLs,
+    positional keys, owner IDs, ``-p<password>``, ``-u user:password``) that redaction cannot recognise."""
+    values = items(argv)
+    return values[0] if values and isinstance(values[0], str) else ""
 
 
 def tool(src, name, arguments, *, call_id="", timestamp=None, unit="", model="", patch=None):

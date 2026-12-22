@@ -24,14 +24,23 @@ from dataclasses import replace
 from pathlib import Path
 
 from ..core.sqlite_snapshot import open_sqlite_snapshot, sqlite_snapshot_reference
-from .ai_agent_cataly import TEXT_WINDOW_BYTES, text_values
-from .ai_agent_editor import DB_BYTES, VALUE_BYTES
-from .ai_agent_records import clean, items, mapping, utc
+from .ai_agent_cataly import column_sql, text_values
+from .ai_agent_editor import DB_BYTES, database_bytes
+from .ai_agent_records import (
+    clean,
+    flag,
+    items,
+    listed,
+    mapping,
+    number,
+    stamped,
+    text_of,
+    utc,
+)
 
 KIND = "orca-bots"
 DOCUMENT_BYTES = 8 << 20
 MEMORY_BYTES = 64 << 10
-LIST_LIMIT = 64
 # Electron's userData: ``<appData>/orca`` (macOS ``Library/Application Support``, Windows ``AppData/Roaming``,
 # Linux ``.config``), ``orca-dev`` for development builds. ``app.setName`` may recase it to ``Orca``.
 APP_DIRS = {"orca", "orca-dev"}
@@ -99,35 +108,6 @@ def user_data_mode(tail: tuple[str, ...]) -> str | None:
 
 def ms(value):
     return utc(value, "ms") if type(value) in (int, float) else None
-
-
-def number(value) -> str:
-    return str(value) if type(value) in (int, float) and not isinstance(value, bool) else ""
-
-
-def flag(value) -> str:
-    return str(value).lower() if isinstance(value, bool) else ""
-
-
-def text_of(value) -> str:
-    return value if isinstance(value, str) else ""
-
-
-def listed(row, key, values):
-    """A list field: string entries only, each redacted, at most ``LIST_LIMIT``."""
-    values = items(values)
-    row.details[key] = [clean(v) for v in values[:LIST_LIMIT] if isinstance(v, str)]
-    if len(values) > LIST_LIMIT:
-        row.details["flags"].append("list-length-limit")
-    return row
-
-
-def stamped(row, **times):
-    """Extra event times as ISO UTC; an absent time leaves no field."""
-    for key, value in times.items():
-        if value:
-            row.details[key] = value
-    return row
 
 
 def sqlite_time(value):
@@ -346,32 +326,10 @@ def cloud_session(src, doc, path):
     return stamped(out, saved_utc=ms(doc.get("savedAt")))
 
 
-def column_sql(name, kind, present):
-    if name not in present:
-        return "NULL"
-    if kind == "text":
-        # Bytes, not text, as the Cataly store does: SQLite's text functions end a value at an embedded NUL.
-        return (f"""CASE typeof("{name}") WHEN 'blob' THEN NULL """
-                f"""ELSE substr(CAST("{name}" AS BLOB), 1, {TEXT_WINDOW_BYTES}) END""")
-    if kind == "json":
-        return f"""CASE WHEN length(CAST("{name}" AS BLOB)) > {VALUE_BYTES} THEN NULL ELSE "{name}" END"""
-    return f'"{name}"'
-
-
-def store_bytes(path: Path) -> int:
-    size = 0
-    for suffix in ("", "-wal", "-shm", "-journal"):
-        try:
-            size += path.with_name(path.name + suffix).lstat().st_size
-        except FileNotFoundError:
-            continue
-    return size
-
-
 def store(src, path: Path, mode: str):
     """Read-only from a verified private snapshot (committed WAL content included). Table and column names are fixed;
     the evidence's views, triggers and virtual tables are never run."""
-    if store_bytes(path) > DB_BYTES:
+    if database_bytes(path) > DB_BYTES:
         yield src.note("database-size-limit")
         return
     tables_spec = SQLITE_STORES[mode]
@@ -399,7 +357,7 @@ def store(src, path: Path, mode: str):
                 continue
             with closing(db.execute(f'PRAGMA main.table_info("{table}")')) as info:
                 present = {row[1] for row in info}
-            sql = ", ".join(column_sql(name, kind, present) for name, kind in columns)
+            sql = ", ".join(column_sql(name, kind, present, oversize="NULL") for name, kind in columns)
             # Closing the cursor finalizes its statement even when the consumer stops at a cap.
             where = STORE_FILTERS.get(table, "")
             with closing(db.execute(f'SELECT rowid, {sql} FROM "{table}" {where} ORDER BY rowid')) as rows:

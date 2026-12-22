@@ -22,7 +22,17 @@ if sys.version_info >= (3, 11):
 else:
     import tomli as tomllib
 
-from .ai_agent_records import TEXT_LIMIT, clean, items, mapping, redact
+from .ai_agent_records import (
+    TEXT_LIMIT,
+    executable,
+    flag,
+    items,
+    listed,
+    mapping,
+    number,
+    redact,
+    text_of,
+)
 
 KIND = "herdr-sessions"
 DOCUMENT_BYTES = 8 << 20
@@ -30,7 +40,6 @@ DOCUMENT_BYTES = 8 << 20
 HISTORY_BYTES = 64 << 20
 LOG_BYTES = 64 << 20
 LINE_BYTES = 1 << 20
-LIST_LIMIT = 64
 # ``config/io.rs``: the release build uses ``herdr``, a debug build ``herdr-dev``.
 APP_DIRS = {"herdr", "herdr-dev"}
 # ``writer.rs``: ``session-<39-digit epoch ns>-<pid>-<sequence>.json``.
@@ -121,25 +130,6 @@ def nanos_time(value: str) -> str | None:
     return instant.replace(microsecond=nanos // 1000).isoformat()
 
 
-def flag(value) -> str:
-    return str(value).lower() if isinstance(value, bool) else ""
-
-
-def number(value) -> str:
-    return str(value) if type(value) in (int, float) else ""
-
-
-def text_of(value) -> str:
-    return value if isinstance(value, str) else ""
-
-
-def executable(argv) -> str:
-    """The program only, as ``agent-mcp`` does: arguments can hold unlabelled credentials (positional keys,
-    ``-p<password>``, ``-u user:password``) that redaction cannot recognise."""
-    values = items(argv)
-    return values[0] if values and isinstance(values[0], str) else ""
-
-
 def env_files(argv) -> list:
     """Paths given to ``--env-file`` (``--env-file x`` or ``--env-file=x``): where the secrets are, not what."""
     values = [v for v in items(argv) if isinstance(v, str)]
@@ -152,14 +142,6 @@ def env_files(argv) -> list:
             elif index + 1 < len(values):
                 found.append(values[index + 1])
     return found
-
-
-def listed(row, key, values):
-    values = items(values)
-    row.details[key] = [clean(v) for v in values[:LIST_LIMIT] if isinstance(v, str)]
-    if len(values) > LIST_LIMIT:
-        row.details["flags"].append("list-length-limit")
-    return row
 
 
 def herdr(src, path: Path, mode: str, pane_history_text: bool = False):
