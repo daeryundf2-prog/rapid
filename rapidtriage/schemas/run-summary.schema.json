@@ -51,8 +51,7 @@
       "format": "date-time"
     },
     "tool_version": {
-      "type": "string",
-      "description": "Version of rapidtriage that made the run; absent in runs of older versions."
+      "type": "string"
     },
     "root": {
       "type": "string"
