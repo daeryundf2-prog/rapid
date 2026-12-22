@@ -667,6 +667,23 @@ class TaskTests(CollectorTestCase):
         self.assertEqual(records[0].details["reason"], "invalid-task-xml")
 
 
+class TaskRepetitionTests(CollectorTestCase):
+    def test_repetition_interval_of_a_trigger(self) -> None:
+        """[MS-TSCH] 2.5.4 repetitionType: Repetition/Interval is an xs:duration; the rule accounts.task_suspicious reads
+        ``repetition_interval`` of each trigger."""
+        from rapidtriage.artifacts.windows.system import collect_task_scheduler
+
+        path = self.root / "Windows" / "System32" / "Tasks" / "Minute"
+        path.parent.mkdir(parents=True)
+        path.write_bytes(
+            TASK_XML.replace(
+                "<UserId>PC\\kim</UserId>", "<Repetition><Interval>PT1M</Interval><Duration>P1D</Duration></Repetition>"
+            ).encode("utf-16")
+        )
+        (record,) = collect_task_scheduler(self.root)
+        self.assertEqual([item["repetition_interval"] for item in record.details["trigger_details"]], ["PT1M", ""])
+
+
 class FirewallLogTests(CollectorTestCase):
     def test_every_entry_is_counted(self) -> None:
         """pfirewall.log grows to its configured size (4,096 KB by default), far beyond 500 lines."""

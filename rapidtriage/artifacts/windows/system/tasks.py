@@ -257,6 +257,7 @@ def task_trigger_details(root: ET.Element) -> list[dict[str, object]]:
                 "end_boundary": first_text(trigger, "EndBoundary"),
                 "subscription": first_text(trigger, "Subscription"),
                 "delay": first_text(trigger, "Delay"),
+                "repetition_interval": first_text(trigger, "Interval"),
             }
         )
     return details
