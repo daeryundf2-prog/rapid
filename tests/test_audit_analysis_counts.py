@@ -98,6 +98,13 @@ class ReportListTests(unittest.TestCase):
         total = summarize_input_row_truncation([step])
         self.assertEqual((total["payload_truncated_rows"], total["preview_truncated_rows"]), (1, 1))
 
+class TimelineCountTests(unittest.TestCase):
+    def test_unmapped_rows_are_summed_over_all_types(self) -> None:
+        """The report states the sum of unmapped_artifact_type_counts as the number of rows without an event."""
+        stats = TimelineStats()
+        stats.unmapped_types.update({f"type-{index}": 1 for index in range(130)})
+        self.assertEqual(sum(stats.as_dict()["unmapped_artifact_type_counts"].values()), 130)
+
 
 if __name__ == "__main__":
     unittest.main()
