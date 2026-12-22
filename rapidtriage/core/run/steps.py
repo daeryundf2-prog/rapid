@@ -13,11 +13,11 @@ from ..rules import RuleSet, skipped_rules_message
 __all__ = [
     "annotate_step",
     "apply_cap_disclosures",
+    "apply_case_db_warnings",
     "apply_other_build_warnings",
     "apply_row_truncation_warnings",
     "apply_silent_failure_verdicts",
     "apply_skipped_rules_warning",
-    "apply_unlinked_review_warning",
     "build_extract_step",
     "build_silent_failure_step",
     "build_step_rows",
@@ -314,18 +314,35 @@ def apply_other_build_warnings(rows: list[dict[str, object]], other_builds: Mapp
             row["warning_level"] = highest_warning_level([str(row.get("warning_level") or "none"), "warning"])
 
 
-def apply_unlinked_review_warning(rows: list[dict[str, object]], case_db_record: Mapping[str, object]) -> None:
-    """The persist step says which earlier decisions the resumed run could not put on a row of its new outputs."""
+def apply_case_db_warnings(rows: list[dict[str, object]], case_db_record: Mapping[str, object]) -> None:
+    """The persist step says that the case DB is missing or incomplete, and which earlier decisions have no row in it."""
+    messages: list[str] = []
+    level = "warning"
+    if case_db_record.get("status") == "failed":
+        level = "failed"
+        kept = " 이전 실행의 케이스 DB는 그대로 두었습니다." if case_db_record.get("previous_database_kept") else ""
+        messages.append(
+            f"케이스 DB를 만들지 못했습니다({case_db_record.get('error')}).{kept} 검색은 산출물을 훑어 찾으므로 시간 제한 때문에 "
+            "일부만 나올 수 있습니다. 원인을 고친 뒤 --resume으로 다시 실행하면 케이스 DB를 다시 만듭니다."
+        )
+    if case_db_record.get("search_index_error"):
+        messages.append(
+            f"케이스 DB의 행 전체 색인을 만들지 못했습니다({case_db_record['search_index_error']}). 파일의 시각·크기·분류와 타임라인의 상세 필드는 "
+            "검색되지 않습니다. case-db --rebuild-search-indexes로 다시 만드세요."
+        )
+    if case_db_record.get("unread_outputs"):
+        messages.append(f"읽지 못한 산출물이 있어 그 행은 케이스 DB에 없습니다: {', '.join(map(str, case_db_record['unread_outputs']))}")  # type: ignore[call-overload]
     left = 0
     for name, key in (("review_marks", "not_linked"), ("bookmarks", "not_moved")):
         section = case_db_record.get(name)
         if isinstance(section, Mapping):
             left += len(section.get(key) or [])
+    if left:
+        messages.append(f"이전 판정·북마크 {left:,}건은 새 산출물에서 같은 증거 행을 찾지 못해 표시되지 않습니다. 실행 요약의 case_db.review_marks·bookmarks를 확인하세요.")
     for row in rows:
-        if left and row.get("name") == "persist":
-            message = f"이전 판정·북마크 {left:,}건은 새 산출물에서 같은 증거 행을 찾지 못해 표시되지 않습니다. 실행 요약의 case_db.review_marks·bookmarks를 확인하세요."
-            row["warning_messages"] = [*(row.get("warning_messages") or []), message]
-            row["warning_level"] = highest_warning_level([str(row.get("warning_level") or "none"), "warning"])
+        if messages and row.get("name") == "persist":
+            row["warning_messages"] = [*(row.get("warning_messages") or []), *messages]
+            row["warning_level"] = highest_warning_level([str(row.get("warning_level") or "none"), level])
 
 
 def _add_step_warning(row: dict[str, object], message: str, *, cap: str) -> None:

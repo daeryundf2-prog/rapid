@@ -30,6 +30,7 @@ from ..case_db.run_search_rows import (
     upgrade_run_import,
 )
 from ..docs import extract_document_text
+from ..evidence_text import json_text
 
 CASE_DB_FILE_NAME = "rapidtriage-case.db"
 DOCS_TEXT_SPOOL_NAME = "rapidtriage-docs-text.tmp.jsonl"
@@ -270,7 +271,7 @@ def build_run_case_db(
     # import and restored afterwards.
     gc_was_enabled = gc.isenabled()
     gc.disable()
-    created = False
+    created = failed = False
     try:
         try:
             db_path.touch(exist_ok=False)
@@ -325,7 +326,7 @@ def build_run_case_db(
                     record["review_marks"] = marks
                     importer.add_audit_event(
                         case_id=case_id, action="review.rows-linked", target_type="evidence_source", target_id=str(current),
-                        params_json=json.dumps({"previous_evidence_source_id": earlier, "same_evidence": same_evidence, **marks}, ensure_ascii=False, sort_keys=True),
+                        params_json=json_text({"previous_evidence_source_id": earlier, "same_evidence": same_evidence, **marks}, sort_keys=True),
                         result="partial" if marks["not_linked"] else "ok",
                     )
             if earlier is not None:
@@ -336,21 +337,18 @@ def build_run_case_db(
                     record["bookmarks"] = moved
                     importer.add_audit_event(
                         case_id=case_id, action="review.bookmarks-linked", target_type="evidence_source", target_id=str(earlier),
-                        params_json=json.dumps({"same_evidence": same_evidence, **moved}, ensure_ascii=False, sort_keys=True),
+                        params_json=json_text({"same_evidence": same_evidence, **moved}, sort_keys=True),
                         result="partial" if moved["not_moved"] else "ok",
                     )
             connection.execute("RELEASE run_import")
     except Exception as exc:  # persist failure must not fail the run
-        if created:
-            try:
-                remove_case_db_files(db_path)
-            except OSError:
-                pass
+        failed = True
         record.update(
             {
                 "status": "failed",
                 "search_backend": SEARCH_BACKEND_SCAN,
                 "error": f"{type(exc).__name__}: {exc}",
+                "previous_database_kept": not created,
             }
         )
     else:
@@ -361,6 +359,7 @@ def build_run_case_db(
                 "search_backend": SEARCH_BACKEND_FTS,
                 "counts": dict(counts),
                 "size_bytes": db_path.stat().st_size if db_path.is_file() else 0,
+                **{key: result[key] for key in ("unread_outputs", "search_index_error") if key in result},
             }
         )
     finally:
@@ -373,6 +372,13 @@ def build_run_case_db(
                 docs_text_spool.unlink(missing_ok=True)
             except OSError:
                 pass
+    if failed and created:
+        # WHY: a cursor held by the traceback keeps the SQLite file open, and Windows then refuses to delete it.
+        gc.collect()
+        try:
+            remove_case_db_files(db_path)
+        except OSError as exc:
+            record["error"] = f"{record['error']}; the unfinished database could not be deleted: {exc}"
     completed_at = time.time()
     record["completed_at"] = _iso(completed_at)
     record["elapsed_seconds"] = round(completed_at - started_at, 3)

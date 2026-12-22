@@ -11,6 +11,7 @@ from pathlib import Path
 from rapidtriage.core.case_db import CaseDatabase
 from rapidtriage.core.run.persist import CASE_DB_FILE_NAME, build_run_case_db
 from rapidtriage.core.search import run_unified_search
+from tests.test_invalid_unicode_names import NAMES, PAIR
 
 FILES = [
     {
@@ -28,6 +29,8 @@ EVENTS = [
     }
     for number, title in enumerate(("인터넷뱅킹 이체 완료", "Straße \"quoted\" title", "세 번째"))
 ]
+FILES += [{"path": f"C:\\ev\\{name}", "name": name, "extension": Path(name).suffix, "size": 1, "categories": ["documents"]} for name in NAMES]
+EVENTS += [{**EVENTS[0], "path": f"C:\\ev\\{name}", "event_type": "file-opened", "summary": f"opened {name}", "details": {"title": name}} for name in NAMES]
 
 
 class IndexScanParityTests(unittest.TestCase):
@@ -38,8 +41,8 @@ class IndexScanParityTests(unittest.TestCase):
         cls.output_dir = Path(folder.name).resolve() / "run"
         cls.output_dir.mkdir()
         outputs = {"files": str(cls.output_dir / "files.json"), "timeline": str(cls.output_dir / "timeline.json")}
-        (cls.output_dir / "files.json").write_text(json.dumps({"command": "files", "candidates": FILES}, ensure_ascii=False), encoding="utf-8")
-        (cls.output_dir / "timeline.json").write_text(json.dumps({"command": "timeline", "events": EVENTS}, ensure_ascii=False), encoding="utf-8")
+        (cls.output_dir / "files.json").write_text(json.dumps({"command": "files", "candidates": FILES}), encoding="utf-8")
+        (cls.output_dir / "timeline.json").write_text(json.dumps({"command": "timeline", "events": EVENTS}), encoding="utf-8")
         record = build_run_case_db(cls.output_dir, outputs, root="C:/")
         assert record["status"] == "completed", record
         cls.summary = {"root": "C:/", "outputs": {**outputs, "case_db": str(cls.output_dir / CASE_DB_FILE_NAME)}}
@@ -58,6 +61,13 @@ class IndexScanParityTests(unittest.TestCase):
                 self.assertEqual(found[0], found[1])
         self.assertEqual(len(self.search("windows-pe", index=True)["matches"]), 1)
         self.assertEqual(len(self.search("뱅킹", index=True)["matches"]), 1)
+
+    def test_a_name_that_is_not_valid_unicode_is_found_and_told_from_its_plain_text(self) -> None:
+        for index in (True, False):
+            for keyword in ("doc%ud800", "doc\ud800"):
+                matches = self.search(keyword, index=index)["matches"]
+                expected = sorted((source, f"C:\\ev\\{name}") for source in ("files", "timeline") for name in PAIR)
+                self.assertEqual(sorted((match["source"], match["path"]) for match in matches), expected)
 
     def test_a_result_is_truncated_only_when_a_further_match_was_left_out(self) -> None:
         for index in (True, False):

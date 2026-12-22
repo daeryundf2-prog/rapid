@@ -27,6 +27,7 @@ from ..case import (
 from ..case_db.row_links import follow_rows
 from ..case_db.run_locator import RunLocatorIndex, location_source, parse_ordinal
 from ..case_db.schema import artifact_data_select_sql, artifact_row_data_json
+from ..evidence_text import stored_path
 from .rows import CASE_JSON_FILE_NAME
 
 _ROW_TABLES = {
@@ -144,13 +145,14 @@ def _follow_pointer(
 
 def _shown_path(connection: sqlite3.Connection, table: str, row_id: int) -> str:
     """The path of an imported row, to check that a bookmark position still means the row it was saved on."""
+    linked = "LEFT JOIN file_record f ON f.id = r.file_record_id WHERE r.id = ?"
     sql = {
-        "file_record": "SELECT path FROM file_record WHERE id = ?",
-        "event": "SELECT target FROM event WHERE id = ?",
-        "indexed_document": "SELECT f.path FROM indexed_document d LEFT JOIN file_record f ON f.id = d.file_record_id WHERE d.id = ?",
+        "file_record": "SELECT path, path, normalized_path FROM file_record WHERE id = ?",
+        "event": f"SELECT r.target, f.path, f.normalized_path FROM event r {linked}",
+        "indexed_document": f"SELECT f.path, f.path, f.normalized_path FROM indexed_document r {linked}",
     }[table]
-    row = connection.execute(sql, (row_id,)).fetchone()
-    return str(row[0] or "")
+    shown, file_path, file_key = (str(value or "") for value in connection.execute(sql, (row_id,)).fetchone())
+    return stored_path(shown, file_key) if shown == file_path else shown
 
 
 def _artifact_row(connection: sqlite3.Connection, previous: int, output_name: str, row_index: int, digest: str) -> int | None:

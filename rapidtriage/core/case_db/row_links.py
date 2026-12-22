@@ -11,6 +11,7 @@ import json
 import sqlite3
 from collections.abc import Callable, Collection, Iterator, Mapping
 
+from ..evidence_text import stored_path
 from .helpers import SHARED_DETAILS_KEY, stable_payload_sha256
 from .schema import artifact_data_select_sql, artifact_row_data_json
 
@@ -75,14 +76,20 @@ def _file_keys(row: sqlite3.Row, *, same_evidence: bool) -> list[object]:
     return [*keys, [row["normalized_path"], row["is_deleted"], row["source_offset"]]] if same_evidence else keys
 
 
+def _linked_file_path(row: sqlite3.Row, shown: str) -> str:
+    """``shown`` as the OS gave it: the plain text of a column can stand for two different names."""
+    return stored_path(shown, str(row["file_key"])) if shown == row["file_path"] else shown
+
+
 def _document_keys(row: sqlite3.Row, *, same_evidence: bool) -> list[object]:
-    named = [row["field_name"], row["title"], row["file_path"]]
+    named = [row["field_name"], row["title"], _linked_file_path(row, str(row["file_path"]))]
     keys: list[object] = [[*named, row["body"]]]
     return [*keys, named] if same_evidence else keys
 
 
 def _event_keys(row: sqlite3.Row, *, same_evidence: bool) -> list[object]:
-    named = [row[name] for name in ("event_type", "timestamp", "timestamp_kind", "timezone", "target", "source")]
+    named = [row[name] for name in ("event_type", "timestamp", "timestamp_kind", "timezone", "source")]
+    named.append(_linked_file_path(row, str(row["target"])))
     keys: list[object] = [[*named, row["description"]]]
     return [*keys, named] if same_evidence else keys
 
@@ -100,8 +107,9 @@ def _rows(connection: sqlite3.Connection, table: str, source_id: int, artifact_t
         columns = f"r.id, r.artifact_type, r.parser_name, r.title, {artifact_data_select_sql(connection, 'r')}"
         where += f" AND r.artifact_type IN ({', '.join('?' for _ in artifact_types)})"
         params.extend(sorted(artifact_types))  # type: ignore[arg-type]
-    elif table == "indexed_document":
-        columns, join = "r.*, COALESCE(f.path, '') AS file_path", " LEFT JOIN file_record f ON f.id = r.file_record_id"
+    elif table in ("indexed_document", "event"):
+        columns = "r.*, COALESCE(f.path, '') AS file_path, COALESCE(f.normalized_path, '') AS file_key"
+        join = " LEFT JOIN file_record f ON f.id = r.file_record_id"
     return connection.execute(f"SELECT {columns} FROM {table} r{join} WHERE {where} ORDER BY r.id", params)
 
 

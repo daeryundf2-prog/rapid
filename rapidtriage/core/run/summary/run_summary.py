@@ -14,6 +14,7 @@ from ..incremental_indexing import other_build_producer
 from ..planned_out import apply_plan_to_steps, plan_step_rows, stage_timing_step_rows
 from ..profiles import RunProfile
 from ..steps import (
+    apply_case_db_warnings,
     apply_other_build_warnings,
     apply_silent_failure_verdicts,
     apply_skipped_rules_warning,
@@ -55,6 +56,7 @@ def build_run_summary(
     source: Mapping[str, object] | None = None,
     extra_steps: Sequence[Mapping[str, object]] = (),
     plan: Mapping[str, object] | None = None,
+    case_db_record: Mapping[str, object] | None = None,
 ) -> dict[str, object]:
     provider_counts = {
         str(provider["name"]): manifest_provider_artifact_count(provider)
@@ -115,6 +117,7 @@ def build_run_summary(
     step_rows.extend(plan_step_rows(plan, {str(step.get("name")) for step in step_rows}))
     # WHY: evidence (N4) is these stage tasks otherwise never reach the summary/report with a duration.
     step_rows.extend(stage_timing_step_rows(plan, {str(step.get("name")) for step in step_rows}))
+    apply_case_db_warnings(step_rows, case_db_record or {})
     silent_failure = build_silent_failure_report(
         root=root,
         docs_payload=docs_payload,
