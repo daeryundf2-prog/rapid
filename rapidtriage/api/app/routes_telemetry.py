@@ -5,6 +5,8 @@ server, not the browser, fills what it knows (app version, the run's status
 and time since it finished, whether a tag is the run's first) and hashes the
 raw run/case/tag ids before anything is written. ``GET /api/telemetry/metrics``
 returns the metrics and funnels of the local log as numbers.
+``GET``/``PUT /api/telemetry/settings`` show and change whether anything is
+recorded at all; nothing here sends data anywhere.
 """
 
 from __future__ import annotations
@@ -13,7 +15,7 @@ import datetime as dt
 import threading
 from typing import Any, Literal
 
-from fastapi import APIRouter
+from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
 from ... import __version__
@@ -43,6 +45,17 @@ class ClientEvent(BaseModel):
     case_id: str | None = Field(default=None, max_length=64)
     # Raw review tag key: only its salted hash (``tag_hid``) is written.
     tag: str | None = Field(default=None, max_length=200)
+
+
+class TelemetrySettingsUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    enabled: bool
+
+
+def _settings_payload() -> dict[str, object]:
+    state = telemetry.recording_state()
+    return {"recording": state.recording, "reason": state.reason, "locked": state.locked}
 
 
 class _TaggedRuns:
@@ -110,5 +123,28 @@ def build_telemetry_router(store: RunJobStore) -> APIRouter:
             "disabled_reason": telemetry.disabled_reason(),
             **build_report(list(telemetry.iter_events())),
         }
+
+    @router.get("/api/telemetry/settings")
+    def get_settings() -> dict[str, object]:
+        """Whether this server records local usage events, the reason, and whether the setting can change it."""
+        return _settings_payload()
+
+    @router.put("/api/telemetry/settings")
+    def put_settings(body: TelemetrySettingsUpdate) -> dict[str, object]:
+        """Turn local recording on or off (409 while the environment variable decides)."""
+        state = telemetry.recording_state()
+        if state.locked:
+            raise HTTPException(status_code=409, detail=state.reason)
+        try:
+            telemetry.write_settings(enabled=body.enabled)
+        except OSError as exc:
+            raise HTTPException(
+                status_code=500,
+                detail=(
+                    f"사용 기록 설정을 저장하지 못했습니다({type(exc).__name__}). "
+                    f"{telemetry.telemetry_dir()} 폴더의 쓰기 권한과 디스크 여유 공간을 확인한 뒤 다시 시도하세요."
+                ),
+            ) from exc
+        return _settings_payload()
 
     return router

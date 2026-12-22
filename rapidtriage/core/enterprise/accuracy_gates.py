@@ -60,7 +60,7 @@ def telemetry_core_accuracy_gates(
     report_grade_validation_plan: Mapping[str, object] | None = None,
 ) -> list[dict[str, object]]:
     satisfied = [
-        "telemetry disabled recorded",
+        "local telemetry recording state recorded",
         "evidence/crash upload disabled recorded",
         "localhost default recorded",
         "remote auth token requirement recorded",

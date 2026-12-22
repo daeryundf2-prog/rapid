@@ -28,7 +28,7 @@ def deployment_operations_core_accuracy_gates() -> list[dict[str, object]]:
         103: ["linux package targets declared", "portable zip or python distribution generated", "dependency inventory generated", "linux smoke requirement recorded", "package wrapper blocker disclosed"],
         104: ["update manifest generated", "artifact hashes recorded", "enterprise disable recorded", "rollback guidance recorded", "public hosting/signing blocker disclosed"],
         105: ["local crash report written", "sensitive context redacted", "runtime metadata captured", "no-upload policy recorded", "operator export limitation disclosed"],
-        106: ["telemetry disabled recorded", "evidence/crash upload disabled recorded", "localhost default recorded", "remote auth token requirement recorded", "local-only limitation disclosed"],
+        106: ["local telemetry recording state recorded", "evidence/crash upload disabled recorded", "localhost default recorded", "remote auth token requirement recorded", "local-only limitation disclosed"],
         107: ["license requirement state recorded", "offline license hash captured when present", "network activation disabled recorded", "evidence-touch false recorded", "paid activation blocker disclosed"],
         108: ["role matrix emitted", "active role evaluated", "active permissions emitted", "export controls recorded", "per-action enforcement blocker disclosed"],
         109: ["multi-user disabled state recorded", "network guardrails emitted", "identity provider requirement recorded", "locking/conflict requirement recorded", "security review blocker disclosed"],

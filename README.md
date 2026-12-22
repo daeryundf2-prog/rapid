@@ -1,5 +1,21 @@
 # Rapid
 
+Rapid는 디스크 이미지와 폴더에서 조사할 자료를 골라내고, 검토하고, 보고서 초안을 만드는 디지털 포렌식 프로그램입니다. 모든 처리는 분석 PC 안에서 이루어지며 인터넷이 필요하지 않습니다.
+
+## 분석관용 안내
+
+1. `rapidtriage-<버전>-windows-x64.zip`을 폴더에 모두 압축 해제합니다. 64비트 Windows 10 또는 11이면 되고, Python 설치나 관리자 권한은 필요하지 않습니다.
+2. `start-rapidtriage.bat`를 두 번 누르면 브라우저에 화면이 열립니다.
+3. 끝낼 때는 처리 작업이 끝난 것을 확인하고 검은 창을 닫습니다.
+
+화면 순서대로 쓴 사용법, 저장 위치, 백업, 문제 해결은 [사용 설명서](docs/rapidtriage-user-guide-ko.md)에 있습니다. 실행 중에는 `http://127.0.0.1:8765/manual`에서도 열립니다(다른 포트로 시작했으면 그 번호).
+
+결과는 조사 단서와 보고서 초안입니다. 상용 포렌식 제품과 같은 수준이라는 외부 검증은 받지 않았으므로, 제출하기 전에 원본과 다른 도구로 확인하세요.
+
+아래부터는 개발자와 운영 담당자를 위한 내용입니다.
+
+## 개발자 안내
+
 [![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-blue.svg?style=flat-square&logo=python&logoColor=white)](https://www.python.org/)
 [![FastAPI](https://img.shields.io/badge/FastAPI-005571?style=flat-square&logo=fastapi)](https://fastapi.tiangolo.com/)
 [![Taxonomy](https://img.shields.io/badge/Taxonomy-51%20Targets-brightgreen.svg?style=flat-square)](docs/)

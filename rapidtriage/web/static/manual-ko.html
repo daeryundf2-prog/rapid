@@ -1,0 +1,325 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Rapid 사용 설명서</title>
+<style>
+:root { color-scheme: light dark; --text: #1b1f24; --muted: #57606a; --line: #d0d7de; --soft: #f3f5f7; --page: #ffffff; --link: #0a58ca; }
+@media (prefers-color-scheme: dark) { :root { --text: #e6e8eb; --muted: #a0a8b1; --line: #3a424c; --soft: #232930; --page: #15191e; --link: #8ab4ff; } }
+body { margin: 0; background: var(--page); color: var(--text); font: 16px/1.7 "Pretendard", "Malgun Gothic", "Apple SD Gothic Neo", sans-serif; word-break: keep-all; overflow-wrap: anywhere; }
+main { max-width: 46rem; margin: 0 auto; padding: 2rem 1.25rem 4rem; }
+h1 { font-size: 1.8rem; line-height: 1.3; }
+h2 { margin-top: 2.6rem; padding-top: .8rem; border-top: 1px solid var(--line); font-size: 1.35rem; }
+h3 { margin-top: 1.8rem; font-size: 1.08rem; }
+a { color: var(--link); }
+nav ol { columns: 2; padding-left: 1.4rem; }
+code, pre { font-family: "D2Coding", Consolas, monospace; font-size: .92em; }
+code { background: var(--soft); padding: .08em .35em; border-radius: 4px; }
+pre { background: var(--soft); padding: .8rem 1rem; border-radius: 6px; white-space: pre-wrap; }
+pre code { background: none; padding: 0; }
+blockquote { margin: 1rem 0; padding: .3rem 1rem; border-left: 4px solid var(--line); background: var(--soft); }
+.table { overflow-x: auto; }
+table { width: 100%; border-collapse: collapse; }
+th, td { padding: .45rem .6rem; border: 1px solid var(--line); text-align: left; vertical-align: top; }
+th { background: var(--soft); }
+@media (max-width: 40rem) { nav ol { columns: 1; } }
+@media print { nav { display: none; } main { max-width: none; padding: 0; } h2, h3 { break-after: avoid; } }
+</style>
+</head>
+<body>
+<main>
+<h1 id="rapid-사용-설명서">Rapid 사용 설명서</h1>
+<p>Rapid는 디스크 이미지와 폴더에서 조사할 자료를 골라내고, 검토하고, 보고서 초안을 만드는 Windows 프로그램입니다. 모든 처리는 분석 PC 안에서 이루어지며 인터넷이 필요하지 않습니다.</p>
+<p>이 설명서에서 <strong>굵은 글자</strong>는 화면에 나오는 글자이고, <code>이 모양</code>은 키, 파일, 명령입니다. 프로그램 창과 파일 이름에는 RapidTriage라고 나오기도 합니다. 같은 프로그램입니다.</p>
+<nav aria-label="차례">
+<h2 id="contents">차례</h2>
+<ol>
+<li><a href="#1-먼저-알아-둘-점">먼저 알아 둘 점</a></li>
+<li><a href="#2-설치-시작-종료">설치, 시작, 종료</a></li>
+<li><a href="#3-화면-구성">화면 구성</a></li>
+<li><a href="#4-케이스-만들기와-증거-추가">케이스 만들기와 증거 추가</a></li>
+<li><a href="#5-진행-확인-취소-이어서-실행">진행 확인, 취소, 이어서 실행</a></li>
+<li><a href="#6-찾기">찾기</a></li>
+<li><a href="#7-판정-북마크-메모">판정, 북마크, 메모</a></li>
+<li><a href="#8-보고서와-제출-파일">보고서와 제출 파일</a></li>
+<li><a href="#9-저장-위치-백업-완전-삭제">저장 위치, 백업, 완전 삭제</a></li>
+<li><a href="#10-개인정보와-사용-기록">개인정보와 사용 기록</a></li>
+<li><a href="#11-문제-해결">문제 해결</a></li>
+<li><a href="#12-단축키">단축키</a></li>
+</ol>
+</nav>
+<h2 id="1-먼저-알아-둘-점">1. 먼저 알아 둘 점</h2>
+<p>Rapid가 하는 일은 다음과 같습니다.</p>
+<ul>
+<li>폴더나 디스크 이미지에서 파일, 문서, 브라우저 기록, 이벤트 로그, 레지스트리, 메신저 흔적 등을 읽어 목록으로 만듭니다.</li>
+<li>목록을 검색하고, 원본 내용을 확인하고, 판정과 메모를 남기게 합니다.</li>
+<li>고른 항목으로 보고서 초안과 해시 목록을 만듭니다.</li>
+</ul>
+<p>Rapid가 보장하지 않는 것도 있습니다.</p>
+<ul>
+<li>상용 포렌식 제품과 같은 수준이라는 외부 검증을 받지 않았습니다. 법정에서 그대로 통하는 결과라고 주장하지 않습니다.</li>
+<li>결과가 0건이어도 흔적이 없다는 뜻은 아닙니다. 읽지 못한 파일, 지원하지 않는 형식, 처리 상한 때문에 빠졌을 수 있습니다.</li>
+<li>특이사항과 의심 후보는 먼저 볼 순서를 정하는 단서입니다. 확정 소견이 아닙니다.</li>
+<li>증거를 수집(이미징)하는 도구가 아닙니다. 쓰기 방지 장치와 수집 해시 기록은 평소 절차대로 준비하세요.</li>
+</ul>
+<blockquote><p>보고서에 넣을 항목은 원본 파일을 직접 열어 확인하고, 중요한 항목은 다른 도구의 결과와 비교하세요.</p></blockquote>
+<h2 id="2-설치-시작-종료">2. 설치, 시작, 종료</h2>
+<p>제품은 필요한 구성 요소가 모두 든 <code>rapidtriage-&lt;버전&gt;-windows-x64.zip</code>으로 전달됩니다. 64비트 Windows 10 또는 11이 필요하고, Python, 인터넷, 관리자 권한은 필요하지 않습니다.</p>
+<ol>
+<li>ZIP 파일을 폴더에 모두 압축 해제합니다. ZIP 안에서 바로 실행하면 동작하지 않습니다.</li>
+<li><code>start-rapidtriage.bat</code>를 두 번 누릅니다. 검은 창이 뜨고 잠시 뒤 브라우저에 화면이 열립니다.</li>
+<li>끝낼 때는 처리 작업이 끝났는지 확인하고 검은 창을 닫습니다. 브라우저 탭만 닫으면 프로그램은 계속 실행됩니다.</li>
+</ol>
+<p>처음 쓰는 PC에서는 <code>check-rapidtriage.bat</code>를 한 번 실행해 파일 손상과 실행 환경을 점검하세요. 첫 화면에서 <strong>샘플</strong>을 누르면 실제 증거 없이 연습할 수 있습니다.</p>
+<p><strong>API 토큰</strong>을 묻는 화면이 나오면 검은 창에 표시된 주소를 <code>#token=</code> 뒤까지 모두 복사해 브라우저에 붙여 넣으세요. 토큰은 프로그램을 시작할 때마다 바뀝니다.</p>
+<h2 id="3-화면-구성">3. 화면 구성</h2>
+<p>케이스를 열면 왼쪽 끝에 다섯 단계가 나옵니다. 위에서 아래로 진행하면 됩니다.</p>
+<div class="table"><table>
+<thead><tr><th scope="col">단계</th><th scope="col">키</th><th scope="col">하는 일</th></tr></thead>
+<tbody>
+<tr><td><strong>접수</strong></td><td><code>Alt+1</code></td><td>사건 정보, 증거 목록, 처리 결과 요약 확인</td></tr>
+<tr><td><strong>처리</strong></td><td><code>Alt+2</code></td><td>진행 상황, 취소와 재실행, 추가 분석</td></tr>
+<tr><td><strong>탐색</strong></td><td><code>Alt+3</code></td><td>파일과 흔적을 찾아보고 판정</td></tr>
+<tr><td><strong>검토</strong></td><td><code>Alt+4</code></td><td>판정한 항목을 모아 다시 확인</td></tr>
+<tr><td><strong>보고</strong></td><td><code>Alt+5</code></td><td>빠진 것 점검, 보고서와 제출 파일 만들기</td></tr>
+</tbody>
+</table></div>
+<ul>
+<li>위쪽에는 케이스 선택, 전체 검색, 색상 모드가 있습니다.</li>
+<li>아래쪽 줄에는 처리 상태, <strong>기록 이름</strong>, 표시 시간대가 있습니다. 시각은 여기서 고른 시간대로 보입니다. 보고서를 쓰기 전에 시간대를 확인하세요.</li>
+<li><code>Ctrl+K</code>를 누르면 명령을 이름으로 찾는 <strong>명령 팔레트</strong>가 열립니다. <code>?</code>를 누르면 단축키 표가 열립니다.</li>
+</ul>
+<h2 id="4-케이스-만들기와-증거-추가">4. 케이스 만들기와 증거 추가</h2>
+<p>첫 화면에서 <strong>케이스 만들기</strong>를 누르고 세 단계를 채웁니다.</p>
+<h3 id="41-사건-정보">4.1 사건 정보</h3>
+<p><strong>사건 번호</strong>만 필수입니다. <strong>사건명</strong>, <strong>사건 유형</strong>, <strong>검사관</strong>, <strong>의뢰처</strong>, <strong>소속</strong>, <strong>설명</strong>은 나중에 접수 화면의 <strong>편집</strong>에서 고칠 수 있습니다.</p>
+<p><strong>케이스 폴더 (선택)</strong>에는 결과를 저장할 폴더를 적습니다. 비워 두면 증거가 있는 위치에 <code>rapidtriage-case-&lt;사건 번호&gt;</code> 폴더를 만듭니다. 증거 드라이브가 쓰기 방지 상태이면 반드시 다른 드라이브의 폴더를 적으세요.</p>
+<h3 id="42-증거-추가">4.2 증거 추가</h3>
+<p>증거마다 <strong>증거 번호</strong>, <strong>증거 종류</strong>, <strong>증거 경로</strong>를 정합니다. <strong>찾아보기</strong>로 파일이나 폴더를 고를 수 있습니다. 네트워크 경로(<code>\\서버\폴더</code>)는 쓸 수 없으니 분석 PC의 디스크로 복사해서 쓰세요.</p>
+<div class="table"><table>
+<thead><tr><th scope="col">증거</th><th scope="col">바로 처리</th><th scope="col">필요한 것</th></tr></thead>
+<tbody>
+<tr><td>폴더, 마운트한 이미지의 드라이브</td><td>예</td><td>없음</td></tr>
+<tr><td>E01, Ex01</td><td>예</td><td>없음. 나뉜 조각 파일(<code>.E02</code> 등)은 같은 폴더에 두고 첫 파일을 고릅니다</td></tr>
+<tr><td>RAW (<code>.dd</code>, <code>.img</code>, <code>.raw</code>, <code>.001</code>)</td><td>도구가 있을 때</td><td>Sleuth Kit(<code>mmls</code>, <code>tsk_recover</code>)</td></tr>
+<tr><td>ISO, DMG, WIM</td><td>도구가 있을 때</td><td>7-Zip 명령줄 도구(<code>7z</code>). ISO는 <code>bsdtar</code>도 가능</td></tr>
+<tr><td>VMDK, VHD, VHDX, VDI, QCOW2</td><td>도구가 있을 때</td><td><code>qemu-img</code>와 Sleuth Kit</td></tr>
+<tr><td>ZIP, AD1, L01, AFF4, 모바일 백업(<code>.ab</code>, <code>.ufd</code>)</td><td>아니요</td><td>압축을 풀거나 전용 도구로 내보낸 폴더를 추가</td></tr>
+</tbody>
+</table></div>
+<ul>
+<li>외부 도구는 제품에 들어 있지 않습니다. 설치한 뒤 Windows의 PATH에 등록해야 합니다. 명령 팔레트의 <strong>환경 점검</strong>에서 인식 여부를 봅니다.</li>
+<li>바로 처리할 수 없는 증거는 <strong>등록만</strong>으로 저장되고 이유가 표시됩니다. 처리 작업은 시작되지 않습니다.</li>
+<li>E01은 한 번에 파티션 하나를 처리하며, 지원하는 파티션 중 가장 큰 것을 고릅니다. 다른 파티션을 보려면 <strong>고급 옵션</strong>의 <strong>E01 파티션 시작 섹터 (비우면 자동)</strong>에 번호를 적습니다. 도구를 설치하지 않았을 때는 NTFS 파티션만 읽습니다.</li>
+<li>BitLocker 등으로 잠긴 볼륨은 풀지 않습니다. 권한 있는 도구로 해제한 이미지나 폴더를 넣으세요.</li>
+</ul>
+<p><strong>해시 검증</strong>을 켜면 파일 증거의 MD5, SHA-1, SHA-256을 계산합니다. E01은 이미지 파일 자체의 해시이므로 수집 기록의 매체 해시와 값이 다릅니다. 폴더는 해시를 계산하지 않습니다.</p>
+<h3 id="43-처리-옵션">4.3 처리 옵션</h3>
+<p><strong>모드</strong>는 조사 목적에 맞게 고릅니다. 모드에 따라 찾는 파일 종류와 기본 검색어가 다릅니다.</p>
+<div class="table"><table>
+<thead><tr><th scope="col">모드</th><th scope="col">맞는 경우</th></tr></thead>
+<tbody>
+<tr><td><strong>문서·부정 조사</strong></td><td>문서, 메일, 압축 파일 중심. 기본값</td></tr>
+<tr><td><strong>전체 처리</strong></td><td>흔적을 넓게 모을 때. 파일과 문서 목록은 <code>Users</code> 폴더가 있으면 그 안만 훑습니다</td></tr>
+<tr><td><strong>침해사고</strong></td><td>실행 파일과 악성 행위 흔적 중심</td></tr>
+<tr><td><strong>복구</strong></td><td>휴지통과 삭제 흔적 중심. 브라우저 기록은 모으지 않습니다</td></tr>
+</tbody>
+</table></div>
+<p><strong>읽기 전용 (증거 원본 파일을 바꾸지 않음)</strong>은 켜 둔 채로 두세요. 결과는 증거 폴더 밖에 저장해야 합니다.</p>
+<p><strong>처리 그룹</strong>에서는 필요 없는 묶음의 선택을 풀어 시간을 줄일 수 있습니다. <strong>증거 준비</strong>, <strong>입력 지문</strong>, 보고서처럼 <strong>필수</strong>라고 표시된 그룹은 뺄 수 없습니다.</p>
+<p>마지막 단계의 요약을 확인하고 실행 버튼을 누릅니다. 증거마다 처리 작업이 하나씩 시작됩니다. 동시에 두 개까지 처리하고 나머지는 기다립니다.</p>
+<h3 id="44-시간과-디스크">4.4 시간과 디스크</h3>
+<ul>
+<li>필요한 시간은 증거 크기와 디스크 속도에 따라 크게 다릅니다. 242GB를 쓰는 Windows 드라이브를 이전 버전으로 전체 처리했을 때 8시간이 지나도 끝나지 않은 기록이 있습니다. 큰 이미지는 밤새 돌릴 계획을 세우세요.</li>
+<li>오래 걸리는 묶음은 <strong>미디어·문서</strong>, <strong>메모리</strong>, <strong>메신저·메일</strong>, <strong>이벤트 로그</strong>입니다. 급하면 이 중 필요 없는 것을 빼고 먼저 실행하세요.</li>
+<li>이미지는 안의 파일을 결과 폴더로 꺼내 놓고 처리합니다. 이미지 안에서 실제로 쓰는 용량보다 넉넉한 공간을 비워 두세요. E01은 남은 공간이 20GB 아래로 내려갈 상황이면 중요한 Windows 파일만 꺼내고, 건너뛴 사실을 기록합니다.</li>
+<li>결과 폴더는 증거와 다른 물리 디스크, 가능하면 SSD에 두면 빠릅니다.</li>
+<li>처리 중 메모리를 PC 용량의 절반 넘게 쓰면 작업이 중단됩니다. 다른 프로그램을 닫고 다시 실행하세요.</li>
+<li>처리하는 동안 PC가 절전 모드로 들어가지 않게 설정하세요.</li>
+</ul>
+<h3 id="45-증거와-처리-작업-더하기">4.5 증거와 처리 작업 더하기</h3>
+<p>나중에 증거를 더하려면 접수 화면의 <strong>증거 목록</strong>에서 <strong>증거 추가</strong>를 누른 뒤 그 증거의 <strong>처리 작업 추가</strong>를 누릅니다. 케이스를 만들지 않고 빨리 보려면 첫 화면의 <strong>케이스 없이 빠른 처리 작업</strong>을 쓰고, 나중에 <strong>케이스에 연결</strong>로 사건에 붙일 수 있습니다.</p>
+<h2 id="5-진행-확인-취소-이어서-실행">5. 진행 확인, 취소, 이어서 실행</h2>
+<p>처리 단계의 <strong>처리 계획</strong>에서 묶음별 상태, 건수, 걸린 시간을 봅니다.</p>
+<div class="table"><table>
+<thead><tr><th scope="col">하고 싶은 일</th><th scope="col">방법</th></tr></thead>
+<tbody>
+<tr><td>한 묶음만 멈추기</td><td>그 줄 오른쪽 끝의 × 단추</td></tr>
+<tr><td>지금까지의 결과로 끝내기</td><td><strong>마치기</strong>. 기다리는 일만 취소하고 요약과 보고서를 만듭니다</td></tr>
+<tr><td>전부 멈추기</td><td><strong>모두 취소</strong>. 그때까지 읽은 내용은 남습니다</td></tr>
+<tr><td>취소, 실패, 중단된 작업 계속하기</td><td><strong>이어서 실행</strong>. 끝난 부분은 다시 쓰고 나머지만 처리합니다</td></tr>
+<tr><td>새로 시작하기</td><td><strong>처음부터 다시</strong>. 새 결과 폴더에 처리합니다</td></tr>
+</tbody>
+</table></div>
+<ul>
+<li>취소를 눌러도 지금 읽는 파일이 끝날 때까지 잠시 걸릴 수 있습니다.</li>
+<li>처리 중에 검은 창이 닫히거나 PC가 꺼지면 작업은 <strong>중단됨</strong>으로 표시됩니다. 다시 시작한 뒤 <strong>이어서 실행</strong>을 누르세요.</li>
+<li>증거 파일이 바뀌었으면 이어서 하지 않고 해당 부분을 다시 처리합니다.</li>
+</ul>
+<p>처리가 끝나면 같은 화면의 <strong>처리 문제</strong>를 반드시 확인하세요. 읽지 못한 파일과 상한 때문에 잘린 자료가 사유별로 나옵니다. 접수 화면의 <strong>분석 못 한 데이터</strong>에도 요약이 있습니다. 여기에 있는 내용은 검색 결과에 없으므로, 결과가 없다고 쓰기 전에 꼭 봐야 합니다.</p>
+<p>화면 아래의 <strong>추가 분석</strong>에서는 <strong>카빙</strong>, <strong>볼륨 섀도우</strong>, <strong>NTFS 메타(MFT/USN)</strong>, <strong>OCR 일괄</strong> 등을 따로 실행할 수 있습니다. <strong>OCR 일괄</strong>에는 Tesseract가 필요합니다.</p>
+<h2 id="6-찾기">6. 찾기</h2>
+<h3 id="61-전체-검색">6.1 전체 검색</h3>
+<p>위쪽 검색 칸에 단어를 넣고 <code>Enter</code>를 누르면 이 처리 작업 전체에서 찾아 <strong>검색 결과</strong>에 보여 줍니다. 검색한 단어는 칩으로 남아 다시 고를 수 있고, <strong>함께 보기</strong>로 여러 검색을 합치거나 <strong>검색 비교</strong>로 나란히 볼 수 있습니다.</p>
+<p>검색 칸 끝의 <strong>검색 옵션</strong>에서 다음을 정합니다.</p>
+<ul>
+<li><strong>검색 방식</strong>: <strong>정확히 일치</strong>, <strong>유사 일치</strong>, <strong>정규식</strong></li>
+<li><strong>검색 범위</strong>, 확장자, 경로, OCR 글자 포함 여부</li>
+<li><strong>질문으로 시작</strong>: 자주 하는 질문을 고르면 검색어를 채워 줍니다</li>
+<li><strong>키워드 팩</strong>: 미리 만든 검색어 묶음</li>
+<li><strong>현재 검색 저장</strong>: 검색 조건에 이름을 붙여 저장</li>
+</ul>
+<p>검색 색인이 없다는 안내가 나오면 <strong>색인 만들기</strong>를 누르세요. 색인이 없으면 느리고 결과가 일부만 나올 수 있습니다.</p>
+<h3 id="62-목록에서-찾기">6.2 목록에서 찾기</h3>
+<p>탐색 단계의 왼쪽 <strong>탐색 트리</strong>에서 종류를 고르면 가운데에 목록이 나옵니다. 숫자가 없는 종류는 이번 처리에서 결과가 없었거나 분석하지 않은 것입니다. <code>T</code>를 누르면 이유와 함께 표시합니다.</p>
+<ul>
+<li><code>/</code>를 누르면 지금 보는 목록 안에서만 찾습니다. 전체 검색과 범위가 다릅니다.</li>
+<li><code>F</code>를 누르면 <strong>조건</strong> 창이 열립니다. <strong>시간 범위</strong>, 요일, 유형, 상태, 태그, 확장자, 경로, <strong>특이사항</strong>으로 좁힙니다. 자주 쓰는 조건은 <strong>조건 저장</strong>으로 남깁니다.</li>
+<li>열 제목을 누르면 정렬합니다. 목록 아래에 불러온 행만 정렬했다는 안내가 나오면 전체 순서가 아닙니다.</li>
+<li><strong>열 설정</strong>에서 보일 열을 고릅니다.</li>
+<li>목록 위 단추로 <strong>열 보기</strong>, <strong>썸네일 보기</strong>, <strong>대화 보기</strong>, <strong>히스토그램 보기</strong> 등을 바꿉니다. 쓸 수 없는 보기는 이유가 표시됩니다.</li>
+</ul>
+<p>목록 아래에 결과가 잘렸다는 안내가 나오면 조건을 좁혀 다시 찾으세요.</p>
+<h3 id="63-원본-확인">6.3 원본 확인</h3>
+<p>행을 고르면 오른쪽 뷰어에 내용이 나옵니다. 탭으로 <strong>메타</strong>, <strong>원본</strong>, <strong>헥스</strong>, <strong>SQLite</strong>, <strong>이미지</strong>, <strong>문서</strong>, <strong>이메일</strong>, <strong>미디어</strong>, <strong>압축</strong> 보기를 바꿉니다.</p>
+<ul>
+<li>뷰어 위의 <strong>함께 볼 것</strong>에서 앞뒤 5분의 기록, 같은 대상, 같은 원본 파일의 행으로 이동합니다.</li>
+<li><strong>원본 받기</strong>를 누르면 원본 파일을 내려받습니다. 내려받은 파일은 증거 사본이므로 보관 위치에 주의하고, 악성 파일일 수 있으니 분석 PC에서 실행하지 마세요.</li>
+<li>더보기 메뉴의 <strong>인용 복사</strong>는 출처 경로와 위치를 복사합니다. 보고서에 근거를 적을 때 쓰세요.</li>
+<li><code>Ctrl+Shift+V</code>를 누르면 뷰어를 새 창으로 옮깁니다. 모니터가 두 대일 때 편합니다.</li>
+<li>뷰어는 큰 파일의 앞부분만 보여 줄 때가 있습니다. 그때는 안내가 나오며, 전체는 원본을 받아 확인해야 합니다.</li>
+</ul>
+<h2 id="7-판정-북마크-메모">7. 판정, 북마크, 메모</h2>
+<p>행을 고르고 키를 누르면 판정이 저장되고 다음 행으로 넘어갑니다.</p>
+<div class="table"><table>
+<thead><tr><th scope="col">판정</th><th scope="col">키</th><th scope="col">뜻</th></tr></thead>
+<tbody>
+<tr><td><strong>관련 있음</strong></td><td><code>R</code></td><td>사건과 관련 있음</td></tr>
+<tr><td><strong>재검토</strong></td><td><code>I</code></td><td>다시 봐야 함</td></tr>
+<tr><td><strong>제외</strong></td><td><code>X</code></td><td>관련 없음</td></tr>
+<tr><td><strong>북마크</strong></td><td><code>B</code></td><td>나중에 찾기 쉽게 표시</td></tr>
+<tr><td><strong>보고서 포함</strong></td><td><code>Shift+R</code></td><td>보고서에 넣음</td></tr>
+</tbody>
+</table></div>
+<blockquote><p><strong>관련 있음</strong>만으로는 보고서에 들어가지 않습니다. 보고서에 넣을 행에는 <code>Shift+R</code>을 눌러 <strong>보고서 포함</strong>을 표시하세요.</p></blockquote>
+<ul>
+<li>여러 행을 <code>Space</code>로 고른 뒤 판정하면 고른 행에 한꺼번에 적용됩니다.</li>
+<li><code>Z</code>를 누르면 직전 판정을 되돌립니다. 되돌리기 목록은 이 브라우저 탭에만 있고 새로고침하면 사라집니다.</li>
+<li>숫자 키 <code>1</code>부터 <code>9</code>까지는 태그를 붙입니다. 태그는 검토 단계의 <strong>태그 관리…</strong>에서 만듭니다.</li>
+<li>메모는 뷰어 더보기 메뉴의 <strong>메모…</strong>로 씁니다. 누가 언제 바꿨는지는 명령 팔레트의 <strong>메모·이력…</strong>에서 봅니다.</li>
+<li>사건 전체에 대한 메모는 접수 화면의 <strong>케이스 메모</strong>에 씁니다.</li>
+</ul>
+<p>판정에는 작업자 이름이 함께 남습니다. 화면 아래의 <strong>기록 이름</strong>이 <strong>미지정</strong>이면 <strong>태그 관리…</strong> 창의 <strong>작성자 (태그·메모에 기록)</strong>에 이름을 적고 시작하세요.</p>
+<p>다른 사람이 같은 행을 먼저 바꿨으면 알림 창이 나옵니다. <strong>그대로 두기</strong>를 고르면 그 사람의 판정이 남습니다.</p>
+<h2 id="8-보고서와-제출-파일">8. 보고서와 제출 파일</h2>
+<p>보고 단계는 위에서 아래로 확인합니다.</p>
+<ol>
+<li><strong>보고 전 점검</strong>에서 해시를 대조하지 않은 증거, 보고서에 빠진 <strong>관련 있음</strong> 항목, 판정자 이름이 없는 판정을 확인합니다.</li>
+<li><strong>보고서에 들어갈 항목</strong>에서 실제로 들어갈 내용을 봅니다.</li>
+<li><strong>보고서 내보내기…</strong>를 누르고 <strong>보고서 형식</strong>을 HTML, Word, PDF, Markdown 중에서 고릅니다. 제목, 사건 번호, 분석관을 적고 <strong>내보내기</strong>를 누릅니다.</li>
+</ol>
+<p>한 번에 5,000건까지 넣을 수 있습니다. 보고서는 초안입니다. 사실과 의견을 구분해 직접 고치고, 시각의 시간대와 해시를 다시 확인한 뒤 제출하세요. 보고서의 도구 버전, 처리 상한, 실패한 단계 부분은 지우지 마세요. 결과의 한계를 설명하는 근거입니다.</p>
+<p>다른 형식은 받는 사람에 따라 고릅니다.</p>
+<div class="table"><table>
+<thead><tr><th scope="col">내보내기</th><th scope="col">내용</th></tr></thead>
+<tbody>
+<tr><td><strong>리뷰어 번들</strong></td><td>보고서 초안, 고른 항목의 경로와 해시, 검토 기록을 담은 ZIP</td></tr>
+<tr><td><strong>제출 매니페스트</strong></td><td>고른 항목과 해시 목록(JSON)</td></tr>
+<tr><td><strong>검증 패키지</strong></td><td>처리 과정과 도구 기록(JSON). 고른 항목이 없어도 만듭니다</td></tr>
+<tr><td><strong>전체 아티팩트</strong></td><td>모은 흔적 전체를 담은 엑셀 파일</td></tr>
+</tbody>
+</table></div>
+<blockquote><p><strong>리뷰어 번들</strong>에는 증거 파일이 들어 있지 않습니다. 원본 이미지나 파일 사본이 필요하면 따로 전달하세요.</p></blockquote>
+<p>받는 쪽은 Rapid가 있는 PC에서 번들이 바뀌지 않았는지 확인할 수 있습니다. 프로그램 폴더에서 명령 창을 열고 다음과 같이 입력합니다.</p>
+<pre><code>rapidtriage.bat verify D:\받은자료\reviewer-bundle.zip</code></pre>
+<p>이 명령은 기록된 해시와 파일이 맞는지만 봅니다. 누가 만들었는지는 증명하지 않으므로 ZIP의 SHA-256 값을 다른 경로로 함께 알려 주세요.</p>
+<h2 id="9-저장-위치-백업-완전-삭제">9. 저장 위치, 백업, 완전 삭제</h2>
+<h3 id="91-어디에-저장되는가">9.1 어디에 저장되는가</h3>
+<div class="table"><table>
+<thead><tr><th scope="col">위치</th><th scope="col">내용</th></tr></thead>
+<tbody>
+<tr><td>케이스 폴더 아래의 결과 폴더</td><td>읽어 낸 기록, 이미지에서 꺼낸 파일, 판정과 메모(<code>rapidtriage-case.db</code>), 보고서</td></tr>
+<tr><td><code>%LOCALAPPDATA%\RapidTriage</code></td><td>사건과 증거 목록(<code>rapidtriage-cases.db</code>), 처리 작업 목록(<code>runs.json</code>), 사용 기록, 프로그램 로그</td></tr>
+<tr><td><code>%USERPROFILE%\.rapidtriage</code></td><td>샘플 케이스, 오류 보고서, 직접 넣은 확장 기능과 질문 묶음</td></tr>
+<tr><td>브라우저</td><td>색상 모드, 시간대, 검색어와 조건 등 화면 설정</td></tr>
+<tr><td>브라우저의 다운로드 폴더</td><td>내려받은 보고서와 원본 파일</td></tr>
+</tbody>
+</table></div>
+<p>결과 폴더의 정확한 위치는 처리 단계의 <strong>처리 설정 스냅샷</strong>에서 <strong>출력 폴더</strong> 줄을 보면 됩니다. 프로그램 폴더에는 아무것도 저장하지 않습니다.</p>
+<p>이 폴더들에는 증거 내용과 사람 이름이 들어 있습니다. 증거와 같은 수준으로 보호하세요. Rapid는 파일을 암호화하지 않으므로 BitLocker로 보호한 드라이브를 권합니다.</p>
+<h3 id="92-백업과-복원">9.2 백업과 복원</h3>
+<ol>
+<li>처리 작업이 끝난 뒤 검은 창을 닫습니다.</li>
+<li>결과 폴더 전체와 <code>%LOCALAPPDATA%\RapidTriage</code> 폴더를 백업 드라이브에 복사합니다.</li>
+<li>복원할 때는 두 폴더를 원래 위치에 되돌려 놓고 Rapid를 시작합니다.</li>
+</ol>
+<p>다른 PC나 다른 위치에서는 결과 폴더만 복사한 뒤 명령 팔레트의 <strong>불러오기…</strong>로 열 수 있습니다. 이때 결과 폴더의 이름을 바꾸지 마세요. 이름이 바뀌면 판정과 메모가 화면에 보이지 않습니다. 원본 내용을 보려면 증거도 같은 경로에 있어야 합니다.</p>
+<p>판정과 메모만 따로 백업하려면 다음 명령을 씁니다. 백업 폴더는 비어 있어야 합니다.</p>
+<pre><code>rapidtriage.bat case-backup &quot;E:\결과\rapidtriage-case.db&quot; --output-dir &quot;F:\백업&quot;
+rapidtriage.bat case-restore &quot;F:\백업\rapidtriage-case-backup-manifest.json&quot; --output &quot;E:\복원\rapidtriage-case.db&quot;</code></pre>
+<h3 id="93-목록에서-지우기와-완전-삭제">9.3 목록에서 지우기와 완전 삭제</h3>
+<p>명령 팔레트의 <strong>케이스 전환/삭제…</strong>에서 지우면 처리 작업이 목록에서만 사라집니다. 결과 폴더와 사건 정보는 그대로 남습니다.</p>
+<p>사건 자료를 모두 없애려면 검은 창을 닫고 다음을 지웁니다.</p>
+<ol>
+<li>케이스 폴더와 결과 폴더</li>
+<li>브라우저 다운로드 폴더에 받은 보고서와 원본 파일</li>
+<li><code>%LOCALAPPDATA%\RapidTriage</code> 폴더. 모든 사건의 목록이 함께 사라집니다</li>
+<li><code>%USERPROFILE%\.rapidtriage</code> 폴더</li>
+<li>브라우저의 <code>127.0.0.1</code> 사이트 데이터</li>
+</ol>
+<p>한 사건의 이름과 번호만 골라 지우는 기능은 아직 없습니다. 지운 파일은 복구될 수 있으니 기관의 폐기 절차를 따르세요. 프로그램 자체는 압축을 푼 폴더를 지우면 없어집니다. 설치 프로그램으로 설치했으면 Windows 설정에서 제거하세요. 어느 쪽이든 위의 자료는 남습니다.</p>
+<h2 id="10-개인정보와-사용-기록">10. 개인정보와 사용 기록</h2>
+<p>Rapid 화면과 처리 작업은 증거, 오류 보고서, 사용 기록을 밖으로 보내지 않습니다.</p>
+<p>제품을 개선할 자료로 쓰기 위해 사용 기록을 이 PC에만 남깁니다. 설치한 직후부터 켜져 있습니다. 처리에 걸린 시간, 건수 구간, 성공과 실패, 누른 기능의 종류를 적습니다. 사건과 작업 번호는 되돌릴 수 없는 값으로 바꾸고, 파일 이름, 경로, 검색어, 사람 이름, 증거 내용은 적지 않습니다.</p>
+<pre><code>rapidtriage.bat telemetry status
+rapidtriage.bat telemetry disable</code></pre>
+<p>첫 명령은 기록 여부와 저장 위치를 보여 주고, 둘째 명령은 기록을 끕니다. 다시 켜려면 <code>disable</code> 대신 <code>enable</code>을 씁니다. 관리자가 환경 변수 <code>RAPIDTRIAGE_TELEMETRY=off</code>로 껐으면 이 명령으로 켤 수 없습니다. 이미 남은 기록은 <code>%LOCALAPPDATA%\RapidTriage\telemetry</code> 폴더를 지우면 없어집니다.</p>
+<p>프로그램 로그와 오류 보고서에는 경로와 파일 이름이 들어갈 수 있습니다. 밖으로 보내기 전에 내용을 확인하세요.</p>
+<h2 id="11-문제-해결">11. 문제 해결</h2>
+<div class="table"><table>
+<thead><tr><th scope="col">증상</th><th scope="col">확인할 것</th></tr></thead>
+<tbody>
+<tr><td>브라우저가 열리지 않음</td><td>검은 창의 주소를 <code>#token=</code> 뒤까지 모두 브라우저에 붙여 넣습니다</td></tr>
+<tr><td>이미 실행 중이라고 나옴</td><td>먼저 연 창과 브라우저를 그대로 씁니다. 다시 시작하려면 먼저 연 검은 창을 닫습니다</td></tr>
+<tr><td>Windows의 PC 보호 또는 게시자 경고</td><td>ZIP의 SHA-256 값을 배포처가 알려 준 값과 비교한 뒤, 파일 속성에서 차단을 해제하고 다시 압축 해제합니다</td></tr>
+<tr><td><strong>연결 끊김</strong> 표시</td><td>검은 창이 닫혔는지 봅니다. 닫혔으면 다시 시작하고 <strong>이어서 실행</strong>을 누릅니다</td></tr>
+<tr><td>증거가 <strong>등록만</strong>으로 저장됨</td><td>표시된 이유를 봅니다. 도구를 설치하거나 마운트한 폴더를 추가합니다</td></tr>
+<tr><td>처리 작업이 실패함</td><td>표시된 원인과 조치를 따릅니다. 디스크 공간, 쓰기 권한, 외장 드라이브 연결을 먼저 봅니다</td></tr>
+<tr><td>결과가 예상보다 적음</td><td><strong>처리 문제</strong>, 고른 모드와 처리 그룹, E01 파티션, 적용된 조건을 차례로 확인합니다</td></tr>
+<tr><td>이미지 속 글자가 검색되지 않음</td><td>Tesseract를 설치하고 <strong>OCR 일괄</strong>을 실행합니다</td></tr>
+<tr><td>Outlook PST/OST의 메일이 나오지 않음</td><td><code>pffexport</code> 또는 <code>readpst</code>를 설치하고 환경 변수 <code>RAPIDTRIAGE_EMAIL_EXTERNAL_TOOLS=1</code>을 설정한 뒤 처리 작업을 새로 실행합니다</td></tr>
+<tr><td>판정이 사라져 보임</td><td>조건이 걸려 있는지, 결과 폴더의 이름을 바꾸지 않았는지 확인합니다</td></tr>
+</tbody>
+</table></div>
+<p>그래도 해결되지 않으면 지원 묶음을 만들어 보냅니다. 버전, 로그 끝부분, 처리 단계별 상태가 들어가고 증거 내용은 들어가지 않습니다. 경로와 이름은 자동으로 지우지만 완전하지 않을 수 있으니 보내기 전에 ZIP을 열어 확인하세요.</p>
+<pre><code>rapidtriage.bat support-bundle --output &quot;D:\지원.zip&quot; --run &quot;E:\결과&quot;
+rapidtriage.bat --version</code></pre>
+<h2 id="12-단축키">12. 단축키</h2>
+<p>글자를 입력하는 칸에서는 글자 키 단축키가 동작하지 않습니다. 한글 입력 상태에서도 동작합니다.</p>
+<div class="table"><table>
+<thead><tr><th scope="col">키</th><th scope="col">동작</th></tr></thead>
+<tbody>
+<tr><td><code>Alt+1</code> ~ <code>Alt+5</code></td><td>접수, 처리, 탐색, 검토, 보고 단계로 이동</td></tr>
+<tr><td><code>Ctrl+K</code></td><td>명령 팔레트</td></tr>
+<tr><td><code>?</code></td><td>단축키 도움말</td></tr>
+<tr><td><code>Escape</code></td><td>창 닫기. 뷰어에서는 목록으로 돌아가기</td></tr>
+<tr><td><code>J</code>, <code>K</code></td><td>다음 행, 이전 행</td></tr>
+<tr><td><code>Enter</code></td><td>뷰어로 이동</td></tr>
+<tr><td><code>Space</code></td><td>행 선택 또는 해제</td></tr>
+<tr><td><code>R</code>, <code>I</code>, <code>X</code>, <code>B</code></td><td>관련 있음, 재검토, 제외, 북마크</td></tr>
+<tr><td><code>Shift+R</code></td><td>보고서 포함</td></tr>
+<tr><td><code>Z</code></td><td>직전 판정 되돌리기</td></tr>
+<tr><td><code>/</code></td><td>지금 목록에서 찾기</td></tr>
+<tr><td><code>F</code></td><td>조건 창</td></tr>
+<tr><td><code>T</code></td><td>결과 없는 종류 표시 또는 숨김</td></tr>
+<tr><td><code>Alt+0</code></td><td>왼쪽 패널 접기 또는 펼치기</td></tr>
+<tr><td><code>Alt+←</code>, <code>Alt+→</code></td><td>뷰어에서 이전 항목, 다음 항목</td></tr>
+<tr><td><code>Alt+T</code>, <code>Alt+A</code>, <code>Alt+S</code></td><td>앞뒤 5분, 같은 대상, 같은 원본 파일</td></tr>
+<tr><td><code>Ctrl+Shift+V</code></td><td>뷰어를 새 창으로</td></tr>
+<tr><td><code>Shift+B</code></td><td>이미지와 동영상 흐리게</td></tr>
+</tbody>
+</table></div>
+</main>
+</body>
+</html>

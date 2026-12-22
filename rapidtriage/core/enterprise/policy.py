@@ -7,6 +7,7 @@ import os
 from collections.abc import Mapping
 from pathlib import Path
 
+from .. import telemetry
 from ..user_tokens import TOKENS_FILE_ENV
 from .accuracy_gates import (
     collaboration_audit_core_accuracy_gates,
@@ -73,6 +74,7 @@ def _policy_baseline(
     license_record: dict[str, object],
 ) -> dict[str, object]:
     """Every section before its evidence manifest and report-grade plan are attached."""
+    recording = telemetry.recording_state()
     return {
         "command": "enterprise-policy",
         "policy_version": "enterprise-policy-v2",
@@ -90,8 +92,12 @@ def _policy_baseline(
             "commercial_gap_ids": [LOCAL_ONLY_ENTERPRISE_GAP_ID],
             "core_accuracy_gates": telemetry_core_accuracy_gates(trusted_diff=missing_enterprise_trusted_diff(106)),
             "functional_priority_profile": local_only_enterprise_functional_profile(auth_required=auth_required),
-            "enabled": False,
+            "enabled": recording.recording,
+            "disabled_reason": recording.code,
+            "setting_locked_by_environment": recording.locked,
             "default": "local-only",
+            "storage": "this-computer-only",
+            "uploads_enabled": False,
             "evidence_uploads": False,
             "crash_uploads": False,
             "trusted_local_only_diff": missing_enterprise_trusted_diff(106),
@@ -517,7 +523,7 @@ def local_only_enterprise_functional_profile(
         "implementation_track": "local-only-enterprise-policy",
         "status": "usable-local-policy-external-review-required",
         "implemented_controls": {
-            "telemetry_disabled": True,
+            "telemetry_uploads_disabled": True,
             "evidence_uploads_disabled": True,
             "crash_uploads_disabled": True,
             "localhost_default_bind": True,

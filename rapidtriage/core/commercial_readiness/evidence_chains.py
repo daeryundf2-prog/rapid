@@ -442,7 +442,7 @@ def enterprise_governance_evidence_chain() -> list[dict[str, object]]:
     return [
         {
             "item_number": 106,
-            "component": "telemetry-free-local-only-mode",
+            "component": "local-only-enterprise-mode",
             "produces": "enterprise-policy.telemetry",
             "primary_outputs": [
                 "enterprise-policy.telemetry",
