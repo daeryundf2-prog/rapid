@@ -43,3 +43,9 @@ def test_interrupted_save_keeps_the_previous_decisions(tmp_path: Path) -> None:
 
     assert case_path.read_bytes() == before
     assert [path.name for path in tmp_path.iterdir() if path.name.endswith(".tmp")] == []
+
+
+@pytest.mark.parametrize("index", ["-1", "01", "1_0", " 1", "+1"])
+def test_pointer_index_must_be_a_json_pointer_index(tmp_path: Path, index: str) -> None:
+    with pytest.raises(case.CaseBookmarkError):
+        _bookmark(tmp_path / "case.json", _source(tmp_path, 11 if index == "1_0" else 3), f"/events/{index}")

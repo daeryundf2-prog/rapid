@@ -550,12 +550,8 @@ def resolve_case_source_row(
     if not isinstance(collection, list):
         raise CaseBookmarkError(f"{source_command} source JSON must include a {collection_name} array")
 
-    try:
-        index = int(tokens[1])
-    except ValueError as exc:
-        raise CaseBookmarkError(f"bookmark pointer segment is not a list index: {tokens[1]!r}") from exc
-
-    if source_command == "artifacts" and payload.get("records_path") and index >= 0:
+    index = _list_index(tokens[1])
+    if source_command == "artifacts" and payload.get("records_path"):
         # JSONL-backed run output: the inline array is only a preview.
         record = read_payload_record(payload, index)
         collection = [record] if record is not None else []
@@ -590,6 +586,13 @@ def split_json_pointer(pointer: str) -> list[str]:
     return [raw_token.replace("~1", "/").replace("~0", "~") for raw_token in pointer[1:].split("/")]
 
 
+def _list_index(token: str) -> int:
+    """An array index as RFC 6901 writes it: ASCII digits without a leading zero."""
+    if not re.fullmatch(r"0|[1-9][0-9]*", token):
+        raise CaseBookmarkError(f"bookmark pointer segment is not a list index: {token!r}")
+    return int(token)
+
+
 def resolve_json_pointer(payload: Mapping[str, object], pointer: str) -> Any:
     return resolve_pointer_tokens(payload, split_json_pointer(pointer))
 
@@ -599,10 +602,7 @@ def resolve_pointer_tokens(payload: object, tokens: list[str]) -> Any:
     current: Any = payload
     for token in tokens:
         if isinstance(current, list):
-            try:
-                index = int(token)
-            except ValueError as exc:
-                raise CaseBookmarkError(f"bookmark pointer segment is not a list index: {token!r}") from exc
+            index = _list_index(token)
             try:
                 current = current[index]
             except IndexError as exc:
