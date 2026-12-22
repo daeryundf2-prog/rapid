@@ -18,6 +18,7 @@ from .files import file_row
 from .schema import (
     sqlite_cell_schema_mapping,
     sqlite_header_fields,
+    sqlite_header_text_encoding,
     sqlite_schema_rootpage_map,
 )
 
@@ -68,6 +69,7 @@ def parse_sqlite_wal_file(
                         page=page,
                         page_size=page_size,
                         reserved_bytes=int(database_header.get("reserved_space_bytes") or 0),
+                        text_encoding=sqlite_header_text_encoding(database_header),
                     ),
                 }
             )

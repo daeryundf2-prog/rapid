@@ -29,10 +29,10 @@ from rapidtriage.core.sqlite_wal.wal_frames import parse_sqlite_wal_file
 PAGE = 1024
 
 
-def open_database(path: Path) -> sqlite3.Connection:
+def open_database(path: Path, encoding: str = "UTF-8") -> sqlite3.Connection:
     connection = sqlite3.connect(path, isolation_level=None)
     # WHY: some distributions build SQLite with secure_delete on, which zeroes deleted content.
-    for pragma in (f"page_size={PAGE}", "auto_vacuum=0", "secure_delete=0", "encoding='UTF-8'"):
+    for pragma in (f"page_size={PAGE}", "auto_vacuum=0", "secure_delete=0", f"encoding='{encoding}'"):
         connection.execute(f"PRAGMA {pragma}")
     return connection
 
@@ -421,6 +421,33 @@ class WalFrameTests(DatabaseCase):
         ]
         self.assertEqual(history, [[], [(5, None, "first")], [(5, None, "second")]])
         self.assertEqual(frames[-1]["commit_db_size_pages"], 2)
+
+    def test_text_uses_the_encoding_of_the_database_header(self) -> None:
+        """1.3.13: the header field at offset 56 is 1 for UTF-8, 2 for UTF-16le and 3 for UTF-16be."""
+        for encoding in ("UTF-8", "UTF-16le", "UTF-16be"):
+            with self.subTest(encoding=encoding):
+                self.path = self.root / f"{encoding}.db"
+                with contextlib.closing(open_database(self.path, encoding)) as connection:
+                    connection.execute("CREATE TABLE t(id INTEGER PRIMARY KEY, a TEXT)")
+                    connection.execute("BEGIN")
+                    connection.executemany("INSERT INTO t VALUES(?, ?)", [(i, f"\ud55c\uae00 {i}") for i in range(1, 400)])
+                    connection.execute("COMMIT")
+                    if connection.execute("PRAGMA journal_mode=WAL").fetchone()[0] != "wal":
+                        self.skipTest("no WAL support on this file system")
+                    connection.execute("PRAGMA wal_autocheckpoint=0")
+                    connection.execute("DELETE FROM t")
+                    connection.execute("INSERT INTO t VALUES(5, '\ud55c\uae00')")
+                    wal = self.root / f"{encoding}.wal"
+                    wal.write_bytes(Path(f"{self.path}-wal").read_bytes())
+                header = sqlite_database_header_profile(self.path)
+                for known in (header, None):
+                    frames = parse_sqlite_wal_file(wal, max_frames=50, header_profile=known)["frames"]
+                    cells = [f["page_profile"]["cell_profile"]["cells"] for f in frames if f["page_number"] == 2]
+                    self.assertEqual(values_of(cells[-1][0]["record_profile"]), [None, "\ud55c\uae00"])
+                deleted = sqlite_freelist_deleted_table_rows(self.path)
+                self.assertTrue(deleted)
+                for row in deleted:
+                    self.assertEqual(values_of(row), [None, f"\ud55c\uae00 {row['rowid']}"])
 
     def test_old_and_cut_frames(self) -> None:
         page = b"\x0d" + b"\x00" * (PAGE - 1)

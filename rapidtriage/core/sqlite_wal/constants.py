@@ -15,6 +15,7 @@ SQLITE_BTREE_PAGE_TYPES = {
     0x0A: "leaf-index-btree-page",
     0x0D: "leaf-table-btree-page",
 }
+SQLITE_TEXT_ENCODINGS = {1: "utf-8", 2: "utf-16-le", 3: "utf-16-be"}
 SQLITE_MAX_FREEBLOCK_PREVIEW = 20
 SQLITE_MAX_FREELIST_TRUNK_PREVIEW = 10
 SQLITE_MAX_FREELIST_LEAF_PREVIEW = 100

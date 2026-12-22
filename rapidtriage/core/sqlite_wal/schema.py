@@ -7,7 +7,7 @@ import hashlib
 import sqlite3
 from pathlib import Path
 
-from .constants import SQLITE_DATABASE_HEADER_SIZE
+from .constants import SQLITE_DATABASE_HEADER_SIZE, SQLITE_TEXT_ENCODINGS
 
 
 def sqlite_schema_rootpage_map(schema_profile: dict[str, object]) -> dict[int, dict[str, object]]:
@@ -101,6 +101,11 @@ def sqlite_header_fields(header: bytes) -> dict[str, object]:
         "user_version": int.from_bytes(header[60:64], "big"),
         "application_id": int.from_bytes(header[68:72], "big"),
     }
+
+
+def sqlite_header_text_encoding(header_fields: dict[str, object]) -> str:
+    """Codec of all text in the database; 0 (no schema written yet) and an unreadable header mean UTF-8."""
+    return SQLITE_TEXT_ENCODINGS.get(int(header_fields.get("text_encoding") or 0), "utf-8")
 
 
 def sqlite_schema_profile(database_path: Path) -> dict[str, object]:

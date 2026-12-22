@@ -25,7 +25,9 @@ def sqlite_local_payload_size(payload_length: int, usable_size: int) -> int:
     return local if local <= usable_size - 35 else minimum
 
 
-def sqlite_page_profile(*, page_number: int, page: bytes, page_size: int, reserved_bytes: int = 0) -> dict[str, object]:
+def sqlite_page_profile(
+    *, page_number: int, page: bytes, page_size: int, reserved_bytes: int = 0, text_encoding: str = "utf-8"
+) -> dict[str, object]:
     header_offset = 100 if page_number == 1 else 0
     if len(page) <= header_offset:
         return {
@@ -59,6 +61,7 @@ def sqlite_page_profile(*, page_number: int, page: bytes, page_size: int, reserv
         usable_size=page_size - reserved_bytes,
         header_offset=header_offset,
         cell_count=cell_count or 0,
+        text_encoding=text_encoding,
     ) if page_type == 0x0D else None
     deleted_record_candidate_profile = sqlite_deleted_record_candidate_profile(
         page=page,
@@ -67,6 +70,7 @@ def sqlite_page_profile(*, page_number: int, page: bytes, page_size: int, reserv
         header_offset=header_offset,
         cell_count=cell_count or 0,
         reserved_bytes=reserved_bytes,
+        text_encoding=text_encoding,
     ) if page_type == 0x0D else None
     return {
         "profile_version": "sqlite-page-profile-v1",
@@ -95,6 +99,7 @@ def sqlite_deleted_record_candidate_profile(
     header_offset: int,
     cell_count: int,
     reserved_bytes: int = 0,
+    text_encoding: str = "utf-8",
 ) -> dict[str, object]:
     profile: dict[str, object] = {
         "profile_version": "sqlite-deleted-record-candidate-profile-v1",
@@ -124,7 +129,7 @@ def sqlite_deleted_record_candidate_profile(
             if pointer_array_start <= cursor < pointer_array_end:
                 cursor = pointer_array_end
                 continue
-            candidate = sqlite_deleted_record_candidate_at(page=page, usable_size=page_size - reserved_bytes, cell_offset=cursor, block_offset=block_offset, block_end=body_end, candidate_index=len(candidates))
+            candidate = sqlite_deleted_record_candidate_at(page=page, usable_size=page_size - reserved_bytes, cell_offset=cursor, block_offset=block_offset, block_end=body_end, candidate_index=len(candidates), text_encoding=text_encoding)
             if candidate is None:
                 cursor += 1
                 continue
@@ -144,6 +149,7 @@ def sqlite_deleted_record_candidate_at(
     block_offset: int,
     block_end: int,
     candidate_index: int,
+    text_encoding: str = "utf-8",
 ) -> dict[str, object] | None:
     page_limit = min(usable_size, len(page), block_end)
     try:
@@ -159,7 +165,7 @@ def sqlite_deleted_record_candidate_at(
     if sqlite_local_payload_size(payload_length.value, usable_size) != payload_length.value:
         return None
     payload = page[payload_offset:payload_end]
-    record_profile = sqlite_record_preview(payload)
+    record_profile = sqlite_record_preview(payload, text_encoding)
     if record_profile.get("status") != "parsed":
         return None
     serial_types = record_profile.get("serial_types")
@@ -189,6 +195,7 @@ def sqlite_leaf_table_cell_profile(
     header_offset: int,
     cell_count: int,
     max_cells: int = SQLITE_MAX_CELL_PREVIEW,
+    text_encoding: str = "utf-8",
 ) -> dict[str, object]:
     profile: dict[str, object] = {
         "profile_version": "sqlite-leaf-table-cell-profile-v1",
@@ -208,14 +215,18 @@ def sqlite_leaf_table_cell_profile(
     for cell_index in range(min(cell_count, max_cells)):
         pointer_offset = pointer_array_offset + cell_index * 2
         cell_offset = int.from_bytes(page[pointer_offset : pointer_offset + 2], "big")
-        cell = sqlite_leaf_table_cell_preview(page=page, usable_size=usable_size, cell_index=cell_index, cell_offset=cell_offset)
+        cell = sqlite_leaf_table_cell_preview(
+            page=page, usable_size=usable_size, cell_index=cell_index, cell_offset=cell_offset, text_encoding=text_encoding
+        )
         cells.append(cell)
     if cell_count > max_cells:
         anomalies.append("cell-preview-limit-reached")
     return {**profile, "preview_cell_count": len(cells), "cells": cells, "anomalies": anomalies}
 
 
-def sqlite_leaf_table_cell_preview(*, page: bytes, usable_size: int, cell_index: int, cell_offset: int) -> dict[str, object]:
+def sqlite_leaf_table_cell_preview(
+    *, page: bytes, usable_size: int, cell_index: int, cell_offset: int, text_encoding: str = "utf-8"
+) -> dict[str, object]:
     cell: dict[str, object] = {
         "cell_index": cell_index,
         "cell_offset": cell_offset,
@@ -242,7 +253,7 @@ def sqlite_leaf_table_cell_preview(*, page: bytes, usable_size: int, cell_index:
         anomalies.append("payload-continues-on-overflow-pages")
         overflow_page = int.from_bytes(page[payload_end : payload_end + 4], "big")
     payload = page[payload_offset : min(payload_end, page_limit)]
-    record_profile = sqlite_record_preview(payload)
+    record_profile = sqlite_record_preview(payload, text_encoding)
     return {
         **cell,
         "status": "parsed" if record_profile.get("status") == "parsed" else "parsed-with-record-anomalies",
@@ -279,7 +290,7 @@ def read_sqlite_varint(data: bytes, offset: int, limit: int | None = None) -> Sq
     raise ValueError("varint-too-long")
 
 
-def sqlite_record_preview(payload: bytes) -> dict[str, object]:
+def sqlite_record_preview(payload: bytes, text_encoding: str = "utf-8") -> dict[str, object]:
     profile: dict[str, object] = {
         "profile_version": "sqlite-record-preview-v1",
         "status": "unavailable",
@@ -318,7 +329,7 @@ def sqlite_record_preview(payload: bytes) -> dict[str, object]:
             anomalies.append("record-value-truncated")
             values.append({"status": "truncated", "serial_type": serial_type["serial_type"], "available_bytes": max(0, len(payload) - body_offset)})
             break
-        values.append(sqlite_record_value_preview(payload[body_offset:value_end], serial_type))
+        values.append(sqlite_record_value_preview(payload[body_offset:value_end], serial_type, text_encoding))
         body_offset = value_end
     return {
         **profile,
@@ -360,7 +371,7 @@ def sqlite_serial_type_profile(serial_type: int) -> dict[str, object]:
     return {"serial_type": serial_type, "type": "text", "size_bytes": (serial_type - 13) // 2}
 
 
-def sqlite_record_value_preview(value: bytes, serial_type: dict[str, object]) -> dict[str, object]:
+def sqlite_record_value_preview(value: bytes, serial_type: dict[str, object], text_encoding: str = "utf-8") -> dict[str, object]:
     value_type = serial_type.get("type")
     if value_type == "null":
         return {"status": "parsed", "type": value_type, "value": None}
@@ -375,7 +386,7 @@ def sqlite_record_value_preview(value: bytes, serial_type: dict[str, object]) ->
         return {
             "status": "parsed",
             "type": value_type,
-            "text_preview": preview_bytes.decode("utf-8", errors="replace"),
+            "text_preview": preview_bytes.decode(text_encoding, errors="replace"),
             "size_bytes": len(value),
             "truncated": len(value) > len(preview_bytes),
             "sha256": hashlib.sha256(value).hexdigest(),

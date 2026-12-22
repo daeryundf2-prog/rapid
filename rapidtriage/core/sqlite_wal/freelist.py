@@ -14,6 +14,7 @@ from .constants import (
 from .schema import (
     sqlite_cell_schema_mapping,
     sqlite_database_header_profile,
+    sqlite_header_text_encoding,
     sqlite_schema_profile,
     sqlite_schema_rootpage_map,
 )
@@ -140,6 +141,7 @@ def sqlite_freelist_deleted_table_rows(
             page=page_bytes,
             page_size=page_size,
             reserved_bytes=int(header_profile.get("reserved_space_bytes") or 0),
+            text_encoding=sqlite_header_text_encoding(header_profile),
         )
         cell_profile = page_profile.get("cell_profile")
         if page_profile.get("page_type") != "leaf-table-btree-page" or not isinstance(cell_profile, dict):
