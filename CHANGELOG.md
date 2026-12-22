@@ -691,6 +691,26 @@
 
 ### Fixed
 
+- Event logs no longer crash the program on Python 3.11.0–3.11.4. `mmap.find` in those releases
+  reads one byte past the searched range (CPython gh-105235), which killed the process on an
+  undamaged EVTX whose last 64 KiB chunk was preallocated and empty, on records whose declared
+  size runs past the file, and on some `.evt`, PDF, JPEG and HEIC files.
+- EVTX records decoded without the Rust engine's object model no longer take a template from the
+  previous chunk. Records of different chunks whose templates sit at the same offset showed the
+  first chunk's channel and other template fields.
+- The EVTX grammar profile names and counts `unsupported-template-token` and
+  `definition-unsupported-token` warnings; such rows no longer claim known token coverage.
+- Account fields decoded from a `.reg` export of the SAM hive read the V value at the right
+  offsets. `profile_path` held the logon script, `logon_script` the home drive, `home_drive` the
+  home directory and `workstations` the profile path. Native hives were not affected.
+- A Wi-Fi profile whose `useOneX` is `false` or `0` is no longer flagged `wifi-enterprise-profile`.
+- Browser rows count storage context profiles, extension manifests, cache signatures, SQLite
+  schemas and session structures in functional profile 47; the counts were always 0.
+- Console: "레코드 JSON 복사" works; it was always disabled. A report flag that was just switched off stays
+  off when the verdict of the row is cleared.
+- `dashcam-rename --roi` applies to one call only instead of adding the region to the vendor profile
+  for later calls in the same process.
+
 - Run search `re:` terms no longer match at the guard's internal slice boundaries
   (`rapidtriage/core/search_index/regex_guard.py`). Each 384-character window is now
   searched in place on the whole row (`pos`/`endpos`), so `^`, `\b` and lookbehinds see the

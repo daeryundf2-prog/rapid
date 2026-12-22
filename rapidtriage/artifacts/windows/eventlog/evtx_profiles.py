@@ -55,11 +55,21 @@ def native_evtx_record_provenance(details: Mapping[str, object]) -> dict[str, ob
     }
 
 
-def native_evtx_binxml_grammar_coverage_profile(binxml: Mapping[str, object]) -> dict[str, object]:
+def native_evtx_binxml_grammar_coverage_profile(
+    binxml: Mapping[str, object], system_decode: Mapping[str, object] | None = None
+) -> dict[str, object]:
+    """Tokens and value types met while reading one record, and those the parser does not support.
+
+    ``system_decode`` is the walk of the record's chunk template definition; the token it stopped on counts too."""
     token_rows = list_field(binxml, "token_counts")
     value_rows = list_field(binxml, "decoded_value_type_counts")
     value_fields = list_field(binxml, "value_fields")
     warnings = [str(item) for item in list_field(binxml, "warnings") if str(item)]
+    definition_warnings = [
+        str(item)
+        for item in list_field(system_decode or {}, "warnings")
+        if str(item).startswith("definition-unsupported-token:")
+    ]
 
     observed_tokens: Counter[str] = Counter()
     unsupported_tokens: Counter[str] = Counter()
@@ -75,9 +85,7 @@ def native_evtx_binxml_grammar_coverage_profile(binxml: Mapping[str, object]) ->
             unsupported_tokens[token_name] += count
 
     for warning in warnings:
-        match = re.search(r"unsupported-(?:misc-)?token:(0x[0-9a-fA-F]+)@", warning)
-        if match:
-            token_name = f"UnknownToken{match.group(1).lower()}"
+        if token_name := _unsupported_token_name(warning):
             unsupported_tokens[token_name] = max(unsupported_tokens[token_name], 1)
 
     decoded_value_types: Counter[str] = Counter()
@@ -112,6 +120,8 @@ def native_evtx_binxml_grammar_coverage_profile(binxml: Mapping[str, object]) ->
         if isinstance(field, Mapping) and isinstance(field.get("nested_binxml"), Mapping)
     )
     unsupported_token_count = max(int(binxml.get("unsupported_token_count") or 0), sum(unsupported_tokens.values()))
+    unsupported_token_count += len(definition_warnings)
+    unsupported_tokens.update(_unsupported_token_name(warning) for warning in definition_warnings)
     blockers = ["trusted-tool-record-diff-required"]
     if unsupported_token_count or unknown_value_types:
         blockers.append("full-binxml-object-model-not-implemented")
@@ -138,7 +148,7 @@ def native_evtx_binxml_grammar_coverage_profile(binxml: Mapping[str, object]) ->
         "template_value_count": int(binxml.get("template_value_count") or 0),
         "template_substitution_count": int(binxml.get("template_substitution_count") or 0),
         "nested_binxml_value_count": nested_binxml_count,
-        "warnings": warnings[:25],
+        "warnings": [*definition_warnings, *warnings][:25],
         "commercial_blockers": sorted(set(blockers)),
         "reportability_decision": {
             "decision": "binxml-grammar-triage-profile",
@@ -153,12 +163,17 @@ def native_evtx_binxml_grammar_coverage_profile(binxml: Mapping[str, object]) ->
     }
 
 
+def _unsupported_token_name(warning: str) -> str:
+    match = re.search(r"unsupported-(?:misc-|template-)?token:(0x[0-9a-fA-F]+)@", warning)
+    return f"UnknownToken{match.group(1).lower()}" if match else ""
+
+
 def native_evtx_native_parse_profile(details: Mapping[str, object]) -> dict[str, object]:
     binxml = mapping_field(details, "evtx_binxml")
     grammar_profile = (
         details.get("evtx_binxml_grammar_coverage_profile")
         if isinstance(details.get("evtx_binxml_grammar_coverage_profile"), Mapping)
-        else native_evtx_binxml_grammar_coverage_profile(binxml)
+        else native_evtx_binxml_grammar_coverage_profile(binxml, mapping_field(details, "evtx_system_decode"))
     )
     value_fields = list_field(binxml, "value_fields")
     system_fields = mapping_field(details, "binxml_system_fields")

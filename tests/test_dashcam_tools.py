@@ -77,6 +77,25 @@ class DashcamToolsTests(unittest.TestCase):
 
         self.assertEqual(exit_code, 1)
 
+    def test_rename_main_roi_applies_to_its_own_call_only(self) -> None:
+        extra_roi = (0.1, 0.2, 0.3, 0.4)
+        seen: list[list[tuple[float, float, float, float]]] = []
+
+        def fake_guess(_path: Path, profile: rename_impl.OCRSettings, **_kwargs: object):
+            seen.append(list(profile.rois))
+            return dt.datetime(2024, 1, 2, 3, 4, 5), "filename"
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            (root / "20240102_030405.mp4").write_bytes(b"video")
+            argv = ["--dir", str(root), "--profile", "finevu", "--no-ocr", "--dry-run"]
+            with patch("dashcam_tools._rename_impl.best_guess_time", side_effect=fake_guess):
+                self.assertEqual(rename_impl.main([*argv, "--roi", "0.1,0.2,0.3,0.4"]), 0)
+                self.assertEqual(rename_impl.main(argv), 0)
+
+        vendor_roi = (0.0, 0.82, 1.0, 0.18)
+        self.assertEqual(seen, [[vendor_roi, extra_roi], [vendor_roi]])
+
     def test_report_no_ocr_excludes_overlay_times_from_csv_and_json(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             root = Path(tmp_dir)
