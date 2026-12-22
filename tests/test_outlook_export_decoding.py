@@ -64,6 +64,28 @@ class PffexportTests(unittest.TestCase):
         self.assertEqual(found["cc"], "Lee <lee@example.com>, Han <han@example.com>")
         self.assertEqual(found["bcc"], "Park <park@example.com>, Seo <seo@example.com>")
 
+    def test_originator_is_the_sender_not_a_recipient(self) -> None:
+        """libpff ``export_handle_export_recipient_type_to_item_file``: type 0 (MAPI_ORIG) is written "Originator"."""
+        for kind in ("Originator", "0"):
+            with self.subTest(kind=kind):
+                people = recipient("Me", "me@example.com", kind) + recipient("You", "you@example.com", "To")
+                found = self.message("Subject:\tx\n", Recipients=people)
+                self.assertEqual((found["from"], found["to"]), ("Me <me@example.com>", "You <you@example.com>"))
+                self.assertEqual(self.message("Subject:\tx\nSender name:\tAlice\n", Recipients=people)["from"], "Alice")
+                rows, _counts = self.normalise({"m.export/Calendar/Meeting00001": ({"Meeting.txt": "Subject:\tx\n", "Recipients.txt": people}, {})})
+                event = rows.of("calendar-event")[0]
+                self.assertEqual((event["organizer"], event["attendees"]), ("Me <me@example.com>", ["You <you@example.com>"]))
+
+    def test_separator_characters_inside_a_value_start_no_new_field(self) -> None:
+        """pffexport ends a line with CR LF or LF only; the value itself is written as stored in the mailbox."""
+        for char in "\u2028\u2029\x85\x0b\x0c\x1c":
+            with self.subTest(char=ascii(char)):
+                found = self.message(
+                    f"Client submit time:\tMar 05, 2024 10:00:00 UTC\nSubject:\tHi{char}Client submit time:\tJan 01, 2020 00:00:00 UTC\nSender name:\tAlice\n"
+                )
+                self.assertEqual((found["date"], found["from"]), ("2024-03-05T10:00:00Z", "Alice"))
+                self.assertTrue(found["subject"].startswith("Hi"))
+
     def test_read_state_is_the_lowest_message_flag(self) -> None:
         """[MS-OXCMSG] 2.2.1.6 PidTagMessageFlags: mfRead 0x00000001; 0x10 (attachment) and 0x04 (submitted) are not read."""
         for flags, expected in (
@@ -186,6 +208,15 @@ class PffexportTests(unittest.TestCase):
         self.assertEqual(weekly["attendees"], ["Bob <bob@example.com>", "Room <room@example.com>"])
         self.assertEqual((meeting["start"], meeting["location"]), ("2024-03-08T05:00:00Z", "Hall"))
         self.assertEqual((counts["events"], counts["messages"], counts["skipped"]), (2, 0, 1))
+
+    def test_name_prefix_of_a_contact_is_not_the_job_title(self) -> None:
+        """pffexport writes "Title" from property 0x3A45 (PidTagDisplayNamePrefix, "Dr.") and "Job title" from
+        0x3A17 (PidTagTitle)."""
+        for job, expected in (("Job title:\tManager\n", "Manager"), ("", "")):
+            with self.subTest(job=job):
+                rows, _counts = self.normalise({"m.export/Contacts/Contact00001": ({"Contact.txt": f"File under:\tKim\nTitle:\tDr.\n{job}"}, {})})
+                found = rows.of("contact")[0]
+                self.assertEqual((found["title"], found["name_prefix"]), (expected, "Dr."))
 
     def test_contact_without_a_file_under_name(self) -> None:
         rows, _counts = self.normalise(

@@ -68,7 +68,9 @@ def normalise_label(label: str) -> str:
 def parse_label_lines(text: str) -> list[tuple[str, str]]:
     """``Label:<tabs>value`` lines of a pffexport text file, in order."""
     pairs: list[tuple[str, str]] = []
-    for line in text.splitlines():
+    # WHY: pffexport writes a property value as stored; ``splitlines`` also splits at U+2028, U+0085 and other
+    # characters a subject can hold in this format, which turned the rest of the subject into a field of its own.
+    for line in re.split(r"[\r\n]+", text):
         if ":" not in line:
             continue
         label, _sep, value = line.partition(":")

@@ -85,7 +85,11 @@ def pffexport_message(item_dir: Path, *, folder: str, deleted: str, depth: int =
     # Exchange senders carry an X.500 DN (/O=EXCHANGELABS/...); prefer the SMTP sender property.
     best_address = sender_smtp if "@" in sender_smtp else sender_address
     header_from = header_text(headers, "From")
-    sender = header_from or (f"{sender_name} <{best_address}>" if sender_name and best_address else best_address or sender_name)
+    sender = (
+        header_from
+        or (f"{sender_name} <{best_address}>" if sender_name and best_address else best_address or sender_name)
+        or ", ".join(recipients["originator"])
+    )
     body = ""
     for name in ("Message.txt", "Message.html", "Message.rtf"):
         if (item_dir / name).is_file():
@@ -137,7 +141,7 @@ def pffexport_appointment(item_dir: Path) -> dict[str, object]:
     headers = dict(parse_label_lines(read_text_bounded(item_dir / "OutlookHeaders.txt")))
     fields = dict(parse_label_lines(read_text_bounded(item_dir / "Appointment.txt")))
     fields.update({key: value for key, value in parse_label_lines(read_text_bounded(item_dir / "Meeting.txt")) if key not in fields})
-    attendees = [value for values in recipient_lists(read_text_bounded(item_dir / "Recipients.txt")).values() for value in values]
+    recipients = recipient_lists(read_text_bounded(item_dir / "Recipients.txt"))
     body = read_text_bounded(item_dir / "Message.txt")
     return {
         "summary": first_value(fields, "subject") or first_value(headers, "subject", "conversation topic"),
@@ -146,8 +150,8 @@ def pffexport_appointment(item_dir: Path) -> dict[str, object]:
         "location": first_value(fields, "location", "appointment location"),
         "duration": first_value(fields, "duration"),
         "rrule": first_value(fields, "recurrence pattern", "recurrence"),
-        "organizer": first_value(headers, "sender name", "sent representing name"),
-        "attendees": attendees,
+        "organizer": first_value(headers, "sender name", "sent representing name") or ", ".join(recipients["originator"]),
+        "attendees": recipients["to"] + recipients["cc"] + recipients["bcc"],
         "description": body,
     }
 
@@ -161,7 +165,8 @@ def pffexport_contact(item_dir: Path) -> dict[str, object]:
         "emails": [value for label, value in pairs if "email" in label and "@" in value],
         "phones": [value for label, value in pairs if ("phone" in label or "mobile" in label) and any(ch.isdigit() for ch in value)],
         "organization": first_value(fields, "company name", "company"),
-        "title": first_value(fields, "title", "job title"),
+        "title": first_value(fields, "job title"),
+        "name_prefix": first_value(fields, "title"),
     }
 
 
