@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from pathlib import Path
 
 from ....core.models import ArtifactRecord
@@ -355,9 +355,8 @@ def build_bam_dam_schema_entry_record(
     )
 
 
-def decode_bam_dam_schema_native(hive: object) -> tuple[list[dict[str, object]], dict[str, object]]:
-    profile: dict[str, object] = {"decode_status": "no-key", "sid_keys_seen": 0, "reader": "native-regf-tree-walk"}
-    rows: list[dict[str, object]] = []
+def iter_user_settings_sid_keys(hive: object) -> Iterator[tuple[str, str, object]]:
+    """``(control set, service, SID key)`` below every BAM/DAM ``UserSettings`` key of the hive."""
     for control_set in native_control_sets(hive):
         for service in ("bam", "dam"):
             for relative in (f"Services\\{service}\\State\\UserSettings", f"Services\\{service}\\UserSettings"):
@@ -365,32 +364,37 @@ def decode_bam_dam_schema_native(hive: object) -> tuple[list[dict[str, object]],
                 if user_settings is None:
                     continue
                 for sid_key in hive.subkeys(user_settings):  # type: ignore[attr-defined]
-                    sid = str(sid_key.name)
-                    if not sid.startswith("S-1-"):
-                        continue
-                    profile["sid_keys_seen"] = int(profile["sid_keys_seen"]) + 1
-                    values = hive.values(sid_key)  # type: ignore[attr-defined]
-                    meta = {str(v.name).lower(): hive.value_data(v) for v in values}  # type: ignore[attr-defined]
-                    for value in values:
-                        name = str(value.name)
-                        if name.lower() in {"sequencenumber", "version"}:
-                            continue
-                        data = hive.value_bytes(value)  # type: ignore[attr-defined]
-                        rows.append(
-                            {
-                                "service": service,
-                                "control_set": str(control_set.name),  # type: ignore[attr-defined]
-                                "user_sid": sid,
-                                "sid_key_cell_offset": 4096 + int(sid_key.offset or 0),
-                                "value_cell_offset": 4096 + int(value.offset or 0),
-                                "executable_path": name,
-                                "timestamp": filetime_to_iso(int.from_bytes(data[:8], "little")) if len(data) >= 8 else "",
-                                "sequence_number": str(meta.get("sequencenumber", "")),
-                                "version": str(meta.get("version", "")),
-                                "key_last_written_at": sid_key.last_written_at,
-                                "value_data_size": int(value.data_size or 0),
-                            }
-                        )
+                    if str(sid_key.name).startswith("S-1-"):
+                        yield str(control_set.name), service, sid_key  # type: ignore[attr-defined]
+
+
+def decode_bam_dam_schema_native(hive: object) -> tuple[list[dict[str, object]], dict[str, object]]:
+    profile: dict[str, object] = {"decode_status": "no-key", "sid_keys_seen": 0, "reader": "native-regf-tree-walk"}
+    rows: list[dict[str, object]] = []
+    for control_set, service, sid_key in iter_user_settings_sid_keys(hive):
+        profile["sid_keys_seen"] = int(profile["sid_keys_seen"]) + 1
+        values = hive.values(sid_key)  # type: ignore[attr-defined]
+        meta = {str(v.name).lower(): hive.value_data(v) for v in values}  # type: ignore[attr-defined]
+        for value in values:
+            name = str(value.name)
+            if name.lower() in {"sequencenumber", "version"}:
+                continue
+            data = hive.value_bytes(value)  # type: ignore[attr-defined]
+            rows.append(
+                {
+                    "service": service,
+                    "control_set": control_set,
+                    "user_sid": str(sid_key.name),  # type: ignore[attr-defined]
+                    "sid_key_cell_offset": 4096 + int(sid_key.offset or 0),  # type: ignore[attr-defined]
+                    "value_cell_offset": 4096 + int(value.offset or 0),
+                    "executable_path": name,
+                    "timestamp": filetime_to_iso(int.from_bytes(data[:8], "little")) if len(data) >= 8 else "",
+                    "sequence_number": str(meta.get("sequencenumber", "")),
+                    "version": str(meta.get("version", "")),
+                    "key_last_written_at": sid_key.last_written_at,  # type: ignore[attr-defined]
+                    "value_data_size": int(value.data_size or 0),
+                }
+            )
     profile["decode_status"] = "decoded" if rows else "no-decodable-rows"
     profile["schema_row_count"] = len(rows)
     return rows, profile

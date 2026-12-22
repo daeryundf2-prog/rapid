@@ -56,31 +56,45 @@ def execution_native_depth_level(artifact_type: str, source_format: str) -> str:
     return "source-specific-execution-pivot"
 
 
+# WHY: a row counts as natively decoded only when the decoder exists and the row's own check says it ran;
+# otherwise the family's blocker stays. Order: capability, row check, blocker.
+NATIVE_DECODE_GATES = {
+    "amcache": (
+        "native_amcache_schema_decode",
+        "native_schema_decoding_available",
+        "native-amcache-schema-decoding-required",
+    ),
+    "shimcache-appcompatcache": (
+        "native_shimcache_binary_decode",
+        "native_binary_layout_decoding_available",
+        "native-appcompatcache-layout-decoding-required",
+    ),
+    "bam-dam": (
+        "native_bam_system_hive_decode",
+        "native_binary_layout_decoding_available",
+        "native-system-hive-bam-decoding-required",
+    ),
+    "srum": (
+        "native_srum_page_row_decode",
+        "row_level_decoding_available",
+        "native-ese-page-row-decoding-required",
+    ),
+}
+
+
+def execution_row_natively_decoded(artifact_family: str, validation_checks: Mapping[str, object]) -> bool:
+    if artifact_family not in NATIVE_DECODE_GATES:
+        return False
+    capability, check, _blocker = NATIVE_DECODE_GATES[artifact_family]
+    return bool(EXECUTION_NATIVE_CAPABILITIES[capability]) and validation_checks.get(check) is True
+
+
 def execution_native_depth_blockers(artifact_family: str, validation_checks: Mapping[str, object]) -> list[str]:
     blockers = {"execution-artifact-trusted-diff-required", "known-answer-execution-artifact-validation-required"}
-    if artifact_family == "amcache" and (
-        not EXECUTION_NATIVE_CAPABILITIES["native_amcache_schema_decode"]
-        or validation_checks.get("native_schema_decoding_available") is not True
-    ):
-        blockers.add("native-amcache-schema-decoding-required")
-    if artifact_family == "shimcache-appcompatcache" and (
-        not EXECUTION_NATIVE_CAPABILITIES["native_shimcache_binary_decode"]
-        or validation_checks.get("native_binary_layout_decoding_available") is not True
-    ):
-        blockers.add("native-appcompatcache-layout-decoding-required")
-    if artifact_family == "bam-dam" and (
-        not EXECUTION_NATIVE_CAPABILITIES["native_bam_system_hive_decode"]
-        or validation_checks.get("native_binary_layout_decoding_available") is not True
-    ):
-        blockers.add("native-system-hive-bam-decoding-required")
-    if artifact_family == "srum":
-        if not EXECUTION_NATIVE_CAPABILITIES["native_ese_catalog_decode"]:
-            blockers.add("native-ese-catalog-decoding-required")
-        if (
-            not EXECUTION_NATIVE_CAPABILITIES["native_srum_page_row_decode"]
-            or validation_checks.get("row_level_decoding_available") is not True
-        ):
-            blockers.add("native-ese-page-row-decoding-required")
+    if artifact_family in NATIVE_DECODE_GATES and not execution_row_natively_decoded(artifact_family, validation_checks):
+        blockers.add(NATIVE_DECODE_GATES[artifact_family][2])
+    if artifact_family == "srum" and not EXECUTION_NATIVE_CAPABILITIES["native_ese_catalog_decode"]:
+        blockers.add("native-ese-catalog-decoding-required")
     if validation_checks.get("requires_second_parser_validation") or validation_checks.get("requires_srum_parser"):
         blockers.add("trusted-tool-row-diff-required")
     if validation_checks.get("requires_correlation"):
@@ -166,29 +180,7 @@ def execution_native_depth_profile(
             ),
             "timestamp_semantics_labeled": bool(evidence_fields.get("timestamp") or evidence_fields.get("timestamp_source")),
             "source_offset_preserved": evidence_fields.get("source_offset") not in ("", None),
-            "native_schema_or_layout_decode": (
-                (
-                    bool(EXECUTION_NATIVE_CAPABILITIES["native_amcache_schema_decode"])
-                    and validation_checks.get("native_schema_decoding_available") is True
-                )
-                if artifact_family == "amcache"
-                else (
-                    bool(EXECUTION_NATIVE_CAPABILITIES["native_shimcache_binary_decode"])
-                    and validation_checks.get("native_binary_layout_decoding_available") is True
-                )
-                if artifact_family == "shimcache-appcompatcache"
-                else (
-                    bool(EXECUTION_NATIVE_CAPABILITIES["native_bam_system_hive_decode"])
-                    and validation_checks.get("native_binary_layout_decoding_available") is True
-                )
-                if artifact_family == "bam-dam"
-                else (
-                    bool(EXECUTION_NATIVE_CAPABILITIES["native_srum_page_row_decode"])
-                    and validation_checks.get("row_level_decoding_available") is True
-                )
-                if artifact_family == "srum"
-                else False
-            ),
+            "native_schema_or_layout_decode": execution_row_natively_decoded(artifact_family, validation_checks),
         },
         "os_version_native_requirements": execution_native_depth_requirements(artifact_family),
         "trusted_diff_contract": {

@@ -270,6 +270,15 @@ def build_shimcache_string_candidate_record(
     )
 
 
+# WHY: these AppCompatCache headers carry no version; the offset and magic of the first entry tell the release.
+SHIMCACHE_LAYOUTS = (
+    (SHIMCACHE_WIN8_STATS_SIZE, b"00ts", "win8"),
+    (SHIMCACHE_WIN8_STATS_SIZE, b"10ts", "win8.1"),
+    (SHIMCACHE_WIN10_STATS_SIZE, b"10ts", "win10"),
+    (SHIMCACHE_WIN10_STATS_SIZE + 4, b"10ts", "win10-creators-update"),
+)
+
+
 def decode_shimcache_value_data(data: bytes) -> tuple[list[dict[str, object]], dict[str, object]]:
     profile: dict[str, object] = {"format": "unknown", "value_size": len(data)}
     if len(data) < 16:
@@ -280,25 +289,17 @@ def decode_shimcache_value_data(data: bytes) -> tuple[list[dict[str, object]], d
         profile["format"] = {0xBADC0FFE: "nt5.2", 0xBADC0FEE: "nt6.1", 0xDEADBEEF: "winxp"}[magic]
         profile["decode_status"] = "detected-unsupported-layout"
         return [], profile
-    if len(data) > SHIMCACHE_WIN8_STATS_SIZE and data[SHIMCACHE_WIN8_STATS_SIZE : SHIMCACHE_WIN8_STATS_SIZE + 4] == b"00ts":
-        profile["format"] = "win8"
-        stats_size = SHIMCACHE_WIN8_STATS_SIZE
-    elif len(data) > SHIMCACHE_WIN8_STATS_SIZE and data[SHIMCACHE_WIN8_STATS_SIZE : SHIMCACHE_WIN8_STATS_SIZE + 4] == b"10ts":
-        profile["format"] = "win8.1"
-        stats_size = SHIMCACHE_WIN8_STATS_SIZE
-    elif len(data) > SHIMCACHE_WIN10_STATS_SIZE and data[SHIMCACHE_WIN10_STATS_SIZE : SHIMCACHE_WIN10_STATS_SIZE + 4] == b"10ts":
-        profile["format"] = "win10"
-        stats_size = SHIMCACHE_WIN10_STATS_SIZE
-    elif len(data) > SHIMCACHE_WIN10_STATS_SIZE + 4 and data[SHIMCACHE_WIN10_STATS_SIZE + 4 : SHIMCACHE_WIN10_STATS_SIZE + 8] == b"10ts":
-        profile["format"] = "win10-creators-update"
-        stats_size = SHIMCACHE_WIN10_STATS_SIZE + 4
-    else:
+    layout = next(
+        (item for item in SHIMCACHE_LAYOUTS if data[item[0] : item[0] + 4] == item[1]),
+        None,
+    )
+    if layout is None:
         profile["decode_status"] = "unrecognized-magic"
         profile["magic_hex"] = hex(magic)
         return [], profile
+    position, _entry_magic, profile["format"] = layout
 
     entries: list[dict[str, object]] = []
-    position = stats_size
     order = 0
     while position + SHIMCACHE_ENTRY_META_LEN <= len(data) and order < SHIMCACHE_MAX_ENTRIES:
         entry_magic = data[position : position + 4]
