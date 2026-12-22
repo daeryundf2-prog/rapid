@@ -66,7 +66,35 @@ def skipped_row_summary(skip_reasons: Counter[str]) -> dict[str, object]:
     return {"skipped_row_count": sum(skip_reasons.values()), "skip_reasons": dict(skip_reasons)}
 
 
-def collector_disclosure(collector: object) -> dict[str, object]:
+MAX_COVERAGE_NOTES = 10
+
+
+class CoverageNotes:
+    """``reason_ko`` of the rows that say a source was not read, or not read whole, for the step's notes."""
+
+    def __init__(self) -> None:
+        self._notes: list[str] = []
+        self._unlisted = 0
+
+    def observe(self, row: object) -> None:
+        if not isinstance(row, dict) or row.get("artifact_type") != "collection-error":
+            return
+        details = row.get("details")
+        reason = details.get("reason_ko") if isinstance(details, dict) else None
+        if not reason:
+            return
+        if len(self._notes) < MAX_COVERAGE_NOTES:
+            self._notes.append(f"{row.get('path')} — {reason}")
+        else:
+            self._unlisted += 1
+
+    def notes(self) -> list[str]:
+        if not self._unlisted:
+            return list(self._notes)
+        return [*self._notes, f"읽지 못했거나 일부만 읽은 항목이 {self._unlisted}건 더 있습니다. collection-error 행에서 확인하세요."]
+
+
+def collector_disclosure(collector: object, coverage: CoverageNotes) -> dict[str, object]:
     """Provider self-disclosure set during ``collect()`` (parser-quality r1).
 
     ``collection_notes`` (Korean reasons, e.g. why a provider found nothing),
@@ -79,6 +107,8 @@ def collector_disclosure(collector: object) -> dict[str, object]:
         value = getattr(collector, key, None)
         if isinstance(value, (list, tuple)) and value:
             disclosure[key] = [str(item) for item in value]
+    if notes := coverage.notes():
+        disclosure["collection_notes"] = [*disclosure.get("collection_notes", []), *notes]
     return disclosure
 
 

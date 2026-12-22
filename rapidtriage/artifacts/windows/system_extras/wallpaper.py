@@ -7,7 +7,7 @@ from pathlib import Path
 
 from ....core.models import ArtifactRecord
 from ..._shared import read_prefix
-from ..common import iter_windows_user_homes
+from ..common import collect_user_homes
 from .values import (
     APPDATA_ROAMING,
     base_details,
@@ -55,33 +55,36 @@ def _jpeg_size(data: bytes) -> tuple[int | None, int | None]:
 
 
 def collect_wallpaper_files(root: Path, provider: str) -> Iterable[ArtifactRecord]:
-    for home in iter_windows_user_homes(root):
-        themes = home.joinpath(*THEMES)
-        if not themes.is_dir():
+    return collect_user_homes(provider, root, lambda home: _user_wallpapers(home, provider))
+
+
+def _user_wallpapers(home: Path, provider: str) -> Iterable[ArtifactRecord]:
+    themes = home.joinpath(*THEMES)
+    if not themes.is_dir():
+        return
+    candidates = [themes / "TranscodedWallpaper", themes / "TranscodedWallpaper.jpg"]
+    cached = themes / "CachedFiles"
+    if cached.is_dir():
+        candidates.extend(folder_entries(cached))
+    for path in candidates:
+        if not path.is_file():
             continue
-        candidates = [themes / "TranscodedWallpaper", themes / "TranscodedWallpaper.jpg"]
-        cached = themes / "CachedFiles"
-        if cached.is_dir():
-            candidates.extend(folder_entries(cached))
-        for path in candidates:
-            if not path.is_file():
-                continue
-            info = image_info(read_prefix(path, 256 * 1024))
-            source = "transcoded" if path.name.lower().startswith("transcodedwallpaper") else "cached-file"
-            details = base_details(path, source_format="wallpaper-image", recovery_method="inventory")
-            details.update(
-                {
-                    "user": home.name,
-                    "wallpaper_source": source,
-                    "wallpaper_source_label": "TranscodedWallpaper(현재 배경 사본)" if source == "transcoded" else "Themes\\CachedFiles(배경 캐시)",
-                    "wallpaper_path": str(path.resolve()),
-                    "original_path": "",
-                    "file_size": file_size(path),
-                    "source_file_mtime": file_mtime(path),
-                    **info,
-                    "label": "바탕 화면 배경 이미지",
-                    "evidence_note": "현재 바탕 화면 배경의 변환 사본입니다. 원본 경로는 레지스트리 TranscodedImageCache 행에서 확인하십시오.",
-                    "raw_preview": f"{home.name} {path.name} {info.get('image_format') or '형식 미상'} {info.get('image_width') or '-'}x{info.get('image_height') or '-'}",
-                }
-            )
-            yield make_record(provider, "desktop-wallpaper", path, details)
+        info = image_info(read_prefix(path, 256 * 1024))
+        source = "transcoded" if path.name.lower().startswith("transcodedwallpaper") else "cached-file"
+        details = base_details(path, source_format="wallpaper-image", recovery_method="inventory")
+        details.update(
+            {
+                "user": home.name,
+                "wallpaper_source": source,
+                "wallpaper_source_label": "TranscodedWallpaper(현재 배경 사본)" if source == "transcoded" else "Themes\\CachedFiles(배경 캐시)",
+                "wallpaper_path": str(path.resolve()),
+                "original_path": "",
+                "file_size": file_size(path),
+                "source_file_mtime": file_mtime(path),
+                **info,
+                "label": "바탕 화면 배경 이미지",
+                "evidence_note": "현재 바탕 화면 배경의 변환 사본입니다. 원본 경로는 레지스트리 TranscodedImageCache 행에서 확인하십시오.",
+                "raw_preview": f"{home.name} {path.name} {info.get('image_format') or '형식 미상'} {info.get('image_width') or '-'}x{info.get('image_height') or '-'}",
+            }
+        )
+        yield make_record(provider, "desktop-wallpaper", path, details)

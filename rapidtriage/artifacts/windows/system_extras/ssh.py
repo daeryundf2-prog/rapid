@@ -12,7 +12,7 @@ from urllib.parse import unquote
 
 from ....core.models import ArtifactRecord
 from ..._shared import read_prefix
-from ..common import iter_windows_user_homes
+from ..common import collect_user_homes
 from .values import (
     APPDATA_ROAMING,
     MAX_KEY_FILE_BYTES,
@@ -119,16 +119,19 @@ def parse_public_key_line(line: str) -> dict[str, object]:
 
 
 def collect_ssh_files(root: Path, provider: str) -> Iterable[ArtifactRecord]:
-    for home in iter_windows_user_homes(root):
-        ssh_dir = home / ".ssh"
-        if ssh_dir.is_dir():
-            yield from _ssh_directory(ssh_dir, provider, user=home.name, scope="user")
-        ini = home.joinpath(*APPDATA_ROAMING, "WinSCP.ini")
-        if ini.is_file():
-            yield from parse_winscp_ini(ini, provider, user=home.name)
+    yield from collect_user_homes(provider, root, lambda home: _user_ssh_files(home, provider))
     program_ssh = root / "ProgramData" / "ssh"
     if program_ssh.is_dir():
         yield from _ssh_directory(program_ssh, provider, user="", scope="machine")
+
+
+def _user_ssh_files(home: Path, provider: str) -> Iterable[ArtifactRecord]:
+    ssh_dir = home / ".ssh"
+    if ssh_dir.is_dir():
+        yield from _ssh_directory(ssh_dir, provider, user=home.name, scope="user")
+    ini = home.joinpath(*APPDATA_ROAMING, "WinSCP.ini")
+    if ini.is_file():
+        yield from parse_winscp_ini(ini, provider, user=home.name)
 
 
 def _ssh_directory(directory: Path, provider: str, *, user: str, scope: str) -> Iterable[ArtifactRecord]:

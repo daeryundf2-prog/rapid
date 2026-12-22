@@ -60,17 +60,11 @@ def _existing_roots(user_home: Path, spec: AppSpec) -> list[Path]:
     for parts in spec.roots:
         if any("*" in part for part in parts):
             # Store package folders carry a publisher hash (``FacebookInc.Messenger_<hash>``): glob them.
-            try:
-                roots.extend(sorted((item for item in user_home.glob("/".join(parts)) if item.is_dir()), key=lambda item: str(item).lower()))
-            except OSError:
-                pass
+            roots.extend(sorted((item for item in user_home.glob("/".join(parts)) if item.is_dir()), key=lambda item: str(item).lower()))
             continue
         candidate = user_home.joinpath(*parts)
-        try:
-            if candidate.is_dir():
-                roots.append(candidate)
-        except OSError:
-            continue
+        if candidate.is_dir():
+            roots.append(candidate)
     return roots
 
 

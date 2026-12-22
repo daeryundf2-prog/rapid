@@ -7,6 +7,7 @@ from collections.abc import Iterable
 from pathlib import Path
 
 from ....core.models import ArtifactRecord
+from ..._coverage import collect_homes, unreadable_path_record
 from ..._shared import file_hashes, hashed_source_or_refusal
 from ..._walk import iter_evidence_paths
 from .account_records import build_account_lifecycle_records
@@ -45,34 +46,49 @@ def collect_user_profiles(root: Path) -> Iterable[ArtifactRecord]:
     if not users_root.is_dir():
         return
     ignored = {"all users", "default", "default user", "public", "desktop.ini"}
-    for path in sorted(users_root.iterdir(), key=lambda item: item.name.lower()):
-        if not path.is_dir() or path.name.lower() in ignored:
-            continue
-        stat_result = path.stat()
-        ntuser = path / "NTUSER.DAT"
-        usrclass = path / "AppData" / "Local" / "Microsoft" / "Windows" / "UsrClass.dat"
-        details = {
-            "parser": "windows-user-profile-inventory",
-            "parser_version": PARSER_VERSION,
-            "coverage_status": "parsed",
-            "reportability": "triage",
-            "source_path": str(path.resolve()),
-            "user_name": path.name,
-            "profile_path": str(path.resolve()),
-            "profile_modified_at": dt.datetime.fromtimestamp(stat_result.st_mtime, dt.timezone.utc).isoformat(),
-            "ntuser_dat_present": ntuser.is_file(),
-            "usrclass_dat_present": usrclass.is_file(),
-            "ntuser_dat_hashes": file_hashes(ntuser) if ntuser.is_file() else {},
-            "usrclass_dat_hashes": file_hashes(usrclass) if usrclass.is_file() else {},
-            "account_type_hint": account_type_hint(path.name),
-        }
-        yield ArtifactRecord(
-            provider=PROVIDER_NAME,
-            artifact_type="windows-user-profile",
-            path=str(path.resolve()),
-            supported=True,
-            details=details,
-        )
+    yield from collect_homes(
+        PROVIDER_NAME,
+        users_root,
+        lambda: sorted(
+            (path for path in users_root.iterdir() if path.name.lower() not in ignored), key=lambda item: item.name.lower()
+        ),
+        collect_user_profile,
+    )
+
+
+def collect_user_profile(path: Path) -> Iterable[ArtifactRecord]:
+    stat_result = path.stat()
+    ntuser = path / "NTUSER.DAT"
+    usrclass = path / "AppData" / "Local" / "Microsoft" / "Windows" / "UsrClass.dat"
+    details = {
+        "parser": "windows-user-profile-inventory",
+        "parser_version": PARSER_VERSION,
+        "coverage_status": "parsed",
+        "reportability": "triage",
+        "source_path": str(path.resolve()),
+        "user_name": path.name,
+        "profile_path": str(path.resolve()),
+        "profile_modified_at": dt.datetime.fromtimestamp(stat_result.st_mtime, dt.timezone.utc).isoformat(),
+    }
+    refusals: list[ArtifactRecord] = []
+    for name, hive in (("ntuser_dat", ntuser), ("usrclass_dat", usrclass)):
+        try:
+            present = hive.is_file()
+            details[f"{name}_present"] = present
+            details[f"{name}_hashes"] = file_hashes(hive) if present else {}
+        except OSError as exc:
+            details.setdefault(f"{name}_present", None)
+            details[f"{name}_hashes"] = {}
+            refusals.append(unreadable_path_record(PROVIDER_NAME, hive, exc, subject_ko="사용자 레지스트리 하이브를"))
+    details["account_type_hint"] = account_type_hint(path.name)
+    yield ArtifactRecord(
+        provider=PROVIDER_NAME,
+        artifact_type="windows-user-profile",
+        path=str(path.resolve()),
+        supported=True,
+        details=details,
+    )
+    yield from refusals
 
 
 def collect_registry_export_hints(root: Path) -> Iterable[ArtifactRecord]:

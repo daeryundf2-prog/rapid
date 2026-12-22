@@ -29,6 +29,7 @@ from .payload import ARTIFACT_PREVIEW_LIMIT
 from .provider_pump import _ProviderPump
 from .row_checks import (
     UNREADABLE_PARTIAL_STATUS,
+    CoverageNotes,
     _provider_header,
     checked_artifact_row,
     collector_disclosure,
@@ -79,6 +80,7 @@ class _StreamTally:
         self.annotator = StreamingArtifactAnnotator(rule_set) if rule_set is not None else None
         self.type_counts: Counter[str] = Counter()
         self.skip_reasons: Counter[str] = Counter()
+        self.coverage = CoverageNotes()
         self.channels = ChannelCounter() if collector_kind == EVENTLOG_KIND else None
         self.contract_errors: list[dict[str, object]] = []
         self.valid_count = 0
@@ -108,6 +110,7 @@ class _StreamTally:
             if artifact_type:
                 self.type_counts[str(artifact_type)] += 1
             observe_skipped_row(adapted, self.skip_reasons)
+            self.coverage.observe(adapted)
             unreadable = observe_parser_error_row(adapted, parser_errors, kind=self.kind)
             self.builder.observe(adapted)
         if self.channels is not None:
@@ -326,7 +329,7 @@ def stream_artifact_collection(
             **({"rows_before_cancel": tally.record_count} if cancelled else {}),
             **provider_stop,
             **({"row_kernel_fallback_reason": native.fallback_reason} if native and native.fallback_reason else {}),
-            **collector_disclosure(collector),
+            **collector_disclosure(collector, tally.coverage),
             **skipped_row_summary(tally.skip_reasons),
             "artifact_record_contract_valid_count": tally.valid_count,
             "artifact_record_contract_invalid_count": tally.invalid_count,

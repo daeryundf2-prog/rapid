@@ -8,7 +8,8 @@ from collections.abc import Iterable, Iterator, Mapping
 from pathlib import Path
 
 from ....core.models import ArtifactRecord
-from ..common import iter_windows_user_homes
+from ..._coverage import isolated_rows
+from ..common import collect_user_homes
 from .app_run import PARSER, AppRun
 from .apps import APPS, DEFAULT_LIMITS, AppSpec, MessengerLimits
 from .carved_stores import read_cache_store, read_leveldb_store
@@ -45,18 +46,26 @@ class WindowsMessengerProvider:
     def collect(self, root: Path) -> Iterable[ArtifactRecord]:
         self.collection_notes = []
         found_any = False
-        for user_home in iter_windows_user_homes(root):
-            for spec in APPS:
-                for index, app_root in enumerate(_existing_roots(user_home, spec)):
-                    found_any = True
-                    # Home-relative stores (Downloads, Documents\Zoom) belong to the user, not to one app root:
-                    # read them with the first root only so a second root (Store build) never repeats them.
-                    yield from self._collect_app(user_home, spec, app_root, home_stores=index == 0)
+        for record in collect_user_homes(self.name, root, self._collect_user):
+            found_any = True
+            yield record
         if not found_any:
             self.collection_notes.append(
                 "데스크톱 메신저(Teams·Slack·Discord·Telegram·WhatsApp·Skype·LINE·WeChat·Zoom·Viber·Facebook Messenger·Signal·QQ) "
                 "앱 폴더가 사용자 프로필에서 발견되지 않았습니다."
             )
+
+    def _collect_user(self, user_home: Path) -> Iterator[ArtifactRecord]:
+        for spec in APPS:
+            yield from isolated_rows(
+                self.name, user_home, lambda spec=spec: self._collect_spec(user_home, spec), subject_ko=f"{spec.label_ko} 폴더를"
+            )
+
+    def _collect_spec(self, user_home: Path, spec: AppSpec) -> Iterator[ArtifactRecord]:
+        for index, app_root in enumerate(_existing_roots(user_home, spec)):
+            # Home-relative stores (Downloads, Documents\Zoom) belong to the user, not to one app root:
+            # read them with the first root only so a second root (Store build) never repeats them.
+            yield from self._collect_app(user_home, spec, app_root, home_stores=index == 0)
 
     def _collect_app(self, user_home: Path, spec: AppSpec, app_root: Path, *, home_stores: bool = True) -> Iterator[ArtifactRecord]:
         run = AppRun(spec=spec, user=user_home.name, root=app_root, limits=self.limits)

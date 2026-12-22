@@ -39,10 +39,14 @@ def is_extensionless_mbox(path: Path) -> bool:
 
 
 def _child_dirs(directory: Path) -> list[Path]:
-    try:
-        return sorted((item for item in directory.iterdir() if item.is_dir()), key=lambda item: item.name.lower())
-    except OSError:
+    """Sub-folders of ``directory`` (none when it does not exist); an unreadable folder raises."""
+    if not directory.is_dir():
         return []
+    return sorted((item for item in directory.iterdir() if item.is_dir()), key=lambda item: item.name.lower())
+
+
+def _existing_dir(directory: Path) -> list[Path]:
+    return [directory] if directory.is_dir() else []
 
 
 def _walk(root: Path, limit: int = MAX_WALK_FILES) -> Iterator[Path]:

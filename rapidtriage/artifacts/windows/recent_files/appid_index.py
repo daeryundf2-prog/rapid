@@ -59,10 +59,15 @@ def iter_appid_executable_paths(root: Path) -> Iterable[str]:
 
     프리패치의 ``referenced_paths`` 와 Amcache 의 실행 파일 경로는 **실제로 실행된** 것의
     전체 경로다 — 바로가기가 없어도 남는다.
+
+    읽지 못한 곳은 이름이 덜 채워질 뿐이라 건너뛴다. 그 폴더를 읽지 못했다는 행은 그 폴더를
+    맡은 수집기가 낸다.
     """
-    yield from iter_appid_shortcut_targets(root)
-    yield from iter_appid_prefetch_paths(root)
-    yield from iter_appid_amcache_paths(root)
+    for source in (iter_appid_shortcut_targets, iter_appid_prefetch_paths, iter_appid_amcache_paths):
+        try:
+            yield from source(root)
+        except OSError:
+            continue
 
 
 def iter_appid_shortcut_targets(root: Path) -> Iterable[str]:
@@ -141,7 +146,7 @@ def iter_appid_source_shortcuts(root: Path) -> Iterable[Path]:
             key=lambda item: str(item).lower(),
         )
     for user_root in iter_windows_user_homes(root):
-        recent_root = user_root.joinpath(*RECENT_ROOT)
-        for candidate in iter_profile_shortcuts(user_root, recent_root):
-            if candidate.is_file():
-                yield candidate
+        try:
+            yield from iter_profile_shortcuts(user_root, user_root.joinpath(*RECENT_ROOT))
+        except OSError:
+            continue
