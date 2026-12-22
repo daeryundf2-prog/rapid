@@ -1,5 +1,5 @@
 {
-  "DTZ001|rapidtriage/artifacts/cloud.py|zip_datetime_iso|7a432f0e8e32151fadcc": [
+  "DTZ001|rapidtriage/artifacts/cloud/values.py|zip_datetime_iso|7a432f0e8e32151fadcc": [
     1,
     "Archive DOS timestamps have no zone field."
   ],
@@ -67,11 +67,11 @@
     2,
     "The native extraction result supplies the active label after the extractor returns."
   ],
-  "split-open|rapidtriage/artifacts/cloud.py|collect_cloud_csv|0f5b4bcdab751815f079": [
+  "split-open|rapidtriage/artifacts/cloud/collection.py|collect_cloud_csv|0f5b4bcdab751815f079": [
     1,
     "Legacy incremental reader needs a shared descriptor while retaining row caps and per-file errors."
   ],
-  "split-open|rapidtriage/artifacts/cloud.py|collect_cloud_json|0b464f30e84c5e460f0d": [
+  "split-open|rapidtriage/artifacts/cloud/collection.py|collect_cloud_json|0b464f30e84c5e460f0d": [
     1,
     "Path-based parser and digest helper have separate reader contracts; migrate this caller with a format-specific parity case."
   ],
