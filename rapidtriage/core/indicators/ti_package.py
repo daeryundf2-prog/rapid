@@ -15,11 +15,7 @@ from .ti_policy import (
 )
 from .ti_validation import (
     attach_ioc_ti_indicator_manifests,
-    build_ioc_ti_enrichment_manifest,
-    build_ioc_ti_report_grade_validation_plan,
-    ioc_ti_commercial_uplift_evidence,
-    ioc_ti_core_accuracy_gates,
-    ti_enrichment_assessment,
+    build_ioc_ti_evidence_fields,
 )
 
 
@@ -64,44 +60,14 @@ def build_indicator_ti_enrichment_package(
         indicator["ready_for_court_report"] = False
         reviewed.append(indicator)
 
+    reviewed = attach_ioc_ti_indicator_manifests(reviewed)
     returned = reviewed[: max(limit, 0)] if limit else reviewed
-    returned = attach_ioc_ti_indicator_manifests(returned)
-    reviewed_for_manifest = attach_ioc_ti_indicator_manifests(reviewed)
-    enrichment_manifest = build_ioc_ti_enrichment_manifest(
-        indicators=reviewed_for_manifest,
-        ti_feed_sources=ti_feed_sources,
-        max_indicators=limit,
-        max_sources_per_indicator=DEFAULT_MAX_SOURCES_PER_INDICATOR,
-    )
-    validation_plan = build_ioc_ti_report_grade_validation_plan(
+    evidence = build_ioc_ti_evidence_fields(
         plan_context="api-review-package",
-        indicators=reviewed_for_manifest,
+        indicators=reviewed,
         ti_feed_sources=ti_feed_sources,
-        enrichment_manifest=enrichment_manifest,
         max_indicators=limit,
         max_sources_per_indicator=DEFAULT_MAX_SOURCES_PER_INDICATOR,
-        trusted_diff=None,
-    )
-    core_accuracy_gates = ioc_ti_core_accuracy_gates(
-        indicators=reviewed_for_manifest,
-        ti_feed_sources=ti_feed_sources,
-        enrichment_manifest=enrichment_manifest,
-        validation_plan=validation_plan,
-    )
-    assessment = ti_enrichment_assessment(
-        ti_feed_sources=ti_feed_sources,
-        enrichment_manifest=enrichment_manifest,
-        validation_plan=validation_plan,
-    )
-    uplift = ioc_ti_commercial_uplift_evidence(
-        indicators=reviewed_for_manifest,
-        ti_feed_sources=ti_feed_sources,
-        core_accuracy_gates=core_accuracy_gates,
-        assessment=assessment,
-        max_indicators=limit,
-        max_sources_per_indicator=DEFAULT_MAX_SOURCES_PER_INDICATOR,
-        enrichment_manifest=enrichment_manifest,
-        validation_plan=validation_plan,
     )
     return {
         "command": "indicator-ti-enrichment",
@@ -125,16 +91,8 @@ def build_indicator_ti_enrichment_package(
             "commercial_grade_ready": False,
         },
         "ti_feed_sources": ti_feed_sources,
-        "ioc_ti_enrichment_manifest": enrichment_manifest,
-        "ioc_ti_enrichment_manifest_hash": enrichment_manifest["manifest_hash"],
-        "ioc_ti_report_grade_validation_plan": validation_plan,
-        "ioc_ti_report_grade_validation_plan_hash": validation_plan["validation_plan_sha256"],
-        "report_grade_ready_slot_count": validation_plan["ready_slot_count"],
-        "report_grade_blocking_slot_count": validation_plan["blocking_slot_count"],
-        "ti_enrichment_assessment": assessment,
-        "core_accuracy_gates": core_accuracy_gates,
-        "commercial_uplift_evidence": uplift,
-        "reportability_decision": uplift["reportability_decision"],
+        **evidence,
+        "reportability_decision": evidence["commercial_uplift_evidence"]["reportability_decision"],
         "indicators": returned,
         "truncated": len(returned) < len(reviewed),
     }

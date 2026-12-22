@@ -31,11 +31,7 @@ from .ti_policy import (
 )
 from .ti_validation import (
     attach_ioc_ti_indicator_manifests,
-    build_ioc_ti_enrichment_manifest,
-    build_ioc_ti_report_grade_validation_plan,
-    ioc_ti_commercial_uplift_evidence,
-    ioc_ti_core_accuracy_gates,
-    ti_enrichment_assessment,
+    build_ioc_ti_evidence_fields,
 )
 from .tokens import classify_indicator, indicator_risk_flags
 
@@ -98,61 +94,18 @@ def build_indicator_summary(
 
     batch = IndicatorBatch(apply_row) if os.environ.get(WORKER_ENV) == "1" else None
     for output_name, output_path in iter_run_json_outputs(outputs):
-        source = {
-            "output": output_name,
-            "output_path": str(output_path),
-        }
-        if output_name in streamed:
-            if not output_path.is_file():
-                continue
-            source_counts[output_name] += 1
-            collect_indicators_from_stream(
-                output_path,
-                accumulator,
-                scanner_accumulator,
-                source=source,
-                max_sources_per_indicator=max_sources_per_indicator,
-                rejections=rejections,
-                batch=batch,
-            )
-            continue
-        payload = (output_payloads or {}).get(output_name)
-        if payload is None:
-            payload = read_json_path(output_path)
-        if not payload:
-            continue
-        source_counts[output_name] += 1
-        if output_name.startswith("artifacts_") and (payload.get("records_path") or payload.get("records_file")):
-            collect_indicators_from_artifact_records(
-                payload,
-                output_path,
-                accumulator,
-                scanner_accumulator,
-                source=source,
-                max_sources_per_indicator=max_sources_per_indicator,
-                rejections=rejections,
-                batch=batch,
-            )
-            continue
-        collect_ioc_scanner_hits_from_payload(
-            payload,
+        if _scan_output(
+            output_name,
+            output_path,
+            accumulator,
             scanner_accumulator,
-            source=source,
-            max_sources_per_hit=max_sources_per_indicator,
-        )
-        for pointer, value, context in iter_scalar_contexts(payload):
-            collect_indicators_from_text(
-                value,
-                accumulator,
-                source={
-                    **source,
-                    "pointer": pointer,
-                    **context,
-                },
-                max_sources_per_indicator=max_sources_per_indicator,
-                rejections=rejections,
-                batch=batch,
-            )
+            streamed=output_name in streamed,
+            payload=(output_payloads or {}).get(output_name),
+            max_sources_per_indicator=max_sources_per_indicator,
+            rejections=rejections,
+            batch=batch,
+        ):
+            source_counts[output_name] += 1
     if batch is not None:
         batch.flush()
 
@@ -176,36 +129,9 @@ def build_indicator_summary(
         source_output_counts=source_counts,
         rule_set=rule_set,
     )
-    enrichment_manifest = build_ioc_ti_enrichment_manifest(
-        indicators=indicators,
-        ti_feed_sources=ti_feed_sources,
-        max_indicators=max_indicators,
-        max_sources_per_indicator=max_sources_per_indicator,
-    )
-    validation_plan = build_ioc_ti_report_grade_validation_plan(
-        plan_context="indicator-summary",
-        indicators=indicators,
-        ti_feed_sources=ti_feed_sources,
-        enrichment_manifest=enrichment_manifest,
-        max_indicators=max_indicators,
-        max_sources_per_indicator=max_sources_per_indicator,
-        trusted_diff=None,
-    )
-
     type_counts = Counter(str(item["type"]) for item in indicators)
     rule_counts = Counter(rule for item in indicators for rule in item.get("matched_rules", []))
     scanner_rule_counts = Counter(str(item.get("rule_id") or "") for item in ioc_scanner_hits if item.get("rule_id"))
-    core_accuracy_gates = ioc_ti_core_accuracy_gates(
-        indicators=indicators,
-        ti_feed_sources=ti_feed_sources,
-        enrichment_manifest=enrichment_manifest,
-        validation_plan=validation_plan,
-    )
-    assessment = ti_enrichment_assessment(
-        ti_feed_sources=ti_feed_sources,
-        enrichment_manifest=enrichment_manifest,
-        validation_plan=validation_plan,
-    )
     return {
         "command": "indicators",
         **({"indicator_kernel": batch.metadata} if batch is not None else {}),
@@ -258,26 +184,83 @@ def build_indicator_summary(
         "ioc_scanner_hits": ioc_scanner_hits,
         "ioc_scanner_manifest": ioc_scanner_manifest,
         "ioc_scanner_manifest_hash": ioc_scanner_manifest["manifest_hash"],
-        "ioc_ti_enrichment_manifest": enrichment_manifest,
-        "ioc_ti_enrichment_manifest_hash": enrichment_manifest["manifest_hash"],
-        "ioc_ti_report_grade_validation_plan": validation_plan,
-        "ioc_ti_report_grade_validation_plan_hash": validation_plan["validation_plan_sha256"],
-        "report_grade_ready_slot_count": validation_plan["ready_slot_count"],
-        "report_grade_blocking_slot_count": validation_plan["blocking_slot_count"],
-        "ti_enrichment_assessment": assessment,
-        "core_accuracy_gates": core_accuracy_gates,
-        "commercial_uplift_evidence": ioc_ti_commercial_uplift_evidence(
+        **build_ioc_ti_evidence_fields(
+            plan_context="indicator-summary",
             indicators=indicators,
             ti_feed_sources=ti_feed_sources,
-            core_accuracy_gates=core_accuracy_gates,
-            assessment=assessment,
             max_indicators=max_indicators,
             max_sources_per_indicator=max_sources_per_indicator,
-            enrichment_manifest=enrichment_manifest,
-            validation_plan=validation_plan,
         ),
         "indicators": indicators,
     }
+
+
+def _scan_output(
+    output_name: str,
+    output_path: Path,
+    accumulator: dict[tuple[str, str], dict[str, object]],
+    scanner_accumulator: dict[tuple[str, str, str], dict[str, object]],
+    *,
+    streamed: bool,
+    payload: Mapping[str, object] | None,
+    max_sources_per_indicator: int,
+    rejections: Counter[str],
+    batch: IndicatorBatch | None,
+) -> bool:
+    """Collect the indicators and scanner hits of one run output; ``False`` when it cannot be read."""
+    source = {
+        "output": output_name,
+        "output_path": str(output_path),
+    }
+    if streamed:
+        if not output_path.is_file():
+            return False
+        collect_indicators_from_stream(
+            output_path,
+            accumulator,
+            scanner_accumulator,
+            source=source,
+            max_sources_per_indicator=max_sources_per_indicator,
+            rejections=rejections,
+            batch=batch,
+        )
+        return True
+    if payload is None:
+        payload = read_json_path(output_path)
+    if not payload:
+        return False
+    if output_name.startswith("artifacts_") and (payload.get("records_path") or payload.get("records_file")):
+        collect_indicators_from_artifact_records(
+            payload,
+            output_path,
+            accumulator,
+            scanner_accumulator,
+            source=source,
+            max_sources_per_indicator=max_sources_per_indicator,
+            rejections=rejections,
+            batch=batch,
+        )
+        return True
+    collect_ioc_scanner_hits_from_payload(
+        payload,
+        scanner_accumulator,
+        source=source,
+        max_sources_per_hit=max_sources_per_indicator,
+    )
+    for pointer, value, context in iter_scalar_contexts(payload):
+        collect_indicators_from_text(
+            value,
+            accumulator,
+            source={
+                **source,
+                "pointer": pointer,
+                **context,
+            },
+            max_sources_per_indicator=max_sources_per_indicator,
+            rejections=rejections,
+            batch=batch,
+        )
+    return True
 
 
 def indicator_cap_policy(max_indicators: int | None, *, total_before_cap: int, kept: int) -> dict[str, object]:
