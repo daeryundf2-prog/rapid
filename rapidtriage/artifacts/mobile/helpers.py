@@ -378,6 +378,20 @@ def duration_fields(row: Mapping[str, object], keys: Iterable[str], unitless_key
     return {"duration_seconds": ""}
 
 
+_DIRECTION_RE = re.compile(
+    r"\b(?:in|out|incoming|outgoing|inbound|outbound|inbox|outbox|sent|received|draft)\b|수신|발신|받은|보낸"
+)
+
+
+def message_direction(row: Mapping[str, object]) -> str:
+    """The direction column, else a type or status that states one (``Status: Sent``); ``Read`` or ``message`` does not."""
+    direction = optional_text(first_value(row, ("direction",)))
+    if direction:
+        return direction
+    values = (optional_text(first_value(row, (key,))) for key in ("type", "messagetype", "status"))
+    return next((text for text in values if _DIRECTION_RE.search(text.lower())), "")
+
+
 def source_format_for(path: Path) -> str:
     suffix = path.suffix.lower()
     if suffix == ".csv":

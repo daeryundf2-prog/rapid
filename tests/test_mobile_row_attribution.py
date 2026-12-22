@@ -64,6 +64,16 @@ class MobileRowAttributionTests(unittest.TestCase):
                 details = normalized(row, name)[1]
                 self.assertEqual(tuple(details.get(key) for key in ("duration_seconds", "duration_raw", "duration_status")), expected)
 
+    def test_direction_is_a_direction(self) -> None:
+        """Telegram Desktop result.json: ``type`` is "message" or "service". A report column ``Status`` may hold Read or Sent."""
+        sms = {"Date": "2024-01-01T00:00:00Z", "From": "+8210", "To": "+8211", "Body": "hi"}
+        for change, expected in (
+            ({"type": "message"}, ""), ({"Status": "Read"}, ""), ({"Status": "Sent"}, "Sent"), ({"Type": "Incoming"}, "Incoming"),
+            ({"Type": "SMS", "Status": "보낸 메시지"}, "보낸 메시지"), ({"Direction": "1", "Type": "Incoming"}, "1"),
+        ):
+            with self.subTest(change):
+                self.assertEqual(normalized({**sms, **change}, "sms.csv")[1]["direction"], expected)
+
 
 if __name__ == "__main__":
     unittest.main()
