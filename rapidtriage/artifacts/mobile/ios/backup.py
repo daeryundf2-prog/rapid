@@ -6,6 +6,7 @@ import datetime as dt
 import plistlib
 from collections.abc import Mapping, Sequence
 from pathlib import Path
+from xml.parsers.expat import ExpatError
 
 from ....core.report_grade import as_mapping
 from ..._shared import optional_text
@@ -32,6 +33,10 @@ from ..helpers import (
     source_record_id,
 )
 from ..validation_plans import report_slot_ids, seal_manifest
+
+# WHY: plistlib raises all of these for a damaged property list (ExpatError for cut XML, AttributeError for a bad
+# <date>, LookupError for an unknown encoding), and one damaged evidence file must not end the collection.
+PLIST_READ_ERRORS = (OSError, ValueError, LookupError, AttributeError, RecursionError, ExpatError)
 
 
 def build_ios_backup_scope_profile(
@@ -476,9 +481,9 @@ def load_ios_plist_metadata(path: Path) -> dict[str, object]:
         return {}
     try:
         payload = plistlib.loads(path.read_bytes())
-    except (OSError, plistlib.InvalidFileException, ValueError):
+        return sanitize_ios_plist(payload) if isinstance(payload, Mapping) else {}
+    except PLIST_READ_ERRORS:
         return {}
-    return sanitize_ios_plist(payload) if isinstance(payload, Mapping) else {}
 
 
 def build_ios_backup_file_profile(

@@ -668,7 +668,7 @@ def macos_native_risk_flags(strings: list[str]) -> list[str]:
 def parse_launch_agent_plist(data: bytes) -> dict[str, object]:
     try:
         payload = plistlib.loads(data)
-    except (plistlib.InvalidFileException, ValueError, ExpatError):
+    except (ValueError, LookupError, AttributeError, RecursionError, ExpatError):
         return {}
     return payload if isinstance(payload, dict) else {}
 

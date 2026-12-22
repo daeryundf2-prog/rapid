@@ -18,6 +18,8 @@ from pathlib import Path
 from rapidtriage.artifacts.android.app_data_profile import (
     build_android_app_data_profile,
 )
+from rapidtriage.artifacts.email.sources import emlx_trailer_metadata
+from rapidtriage.artifacts.macos import parse_launch_agent_plist
 from rapidtriage.artifacts.mobile import adb_backup, detect, helpers, loaders, roots
 from rapidtriage.artifacts.mobile.collector.exports import collect_mobile_export
 from rapidtriage.artifacts.mobile.collector.ios_sources import (
@@ -263,6 +265,28 @@ class IosBackupTests(_Temp):
             with self.subTest(name=name):
                 path = self.write(name, b"x")
                 self.assertEqual(build_android_app_data_profile(Path(name), "p", "database")["candidate_store_family"], expected, path)
+
+    def test_damaged_xml_plist_does_not_stop_the_collection(self) -> None:
+        """plistlib raises expat's own error for cut XML, AttributeError for a bad date and LookupError for an encoding
+        it does not know; a value nested thousands of levels deep exhausts the stack when it is shown."""
+        whole = plistlib.dumps({"Device Name": "x"})
+        document = b'<?xml version="1.0"?><plist version="1.0"><dict><key>a</key>%s</dict></plist>'
+        for name, data in {
+            "cut": whole[:-30],
+            "date": document % b"<date>yesterday</date>",
+            "encoding": whole.replace(b"UTF-8", b"KOI-9"),
+        }.items():
+            with self.subTest(name):
+                path = self.write("Info.plist", data)
+                self.assertEqual(ios_backup.load_ios_plist_metadata(path), {})
+                self.assertFalse(collect_ios_plist_metadata(path).details["validation_checks"]["plist_parseable"])
+                self.assertEqual(parse_launch_agent_plist(data), {})
+                self.assertEqual(emlx_trailer_metadata(data)["trailer_format"], "unparsed")
+        deep = whole.replace(b"<string>x</string>", b"<array>" * 5_000 + b"</array>" * 5_000)
+        path = self.write("Info.plist", deep)
+        self.assertIsInstance(ios_backup.load_ios_plist_metadata(path), dict)
+        self.assertEqual(collect_ios_plist_metadata(path).artifact_type, "ios-backup-metadata")
+        self.assertIn(emlx_trailer_metadata(deep)["trailer_format"], ("unparsed", "apple-property-list"))
 
     def test_plist_metadata_in_both_encodings_and_damaged(self) -> None:
         """Info.plist keys written by iTunes / Finder; Status.plist holds the snapshot state. A binary plist cut
