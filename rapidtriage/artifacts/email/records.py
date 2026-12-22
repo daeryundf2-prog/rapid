@@ -19,6 +19,7 @@ from .constants import (
     PROVIDER_NAME,
 )
 from .message_parts import (
+    attachment_limit_fields,
     attachment_summaries,
     email_thread_profile,
     message_body_summary,
@@ -103,7 +104,8 @@ def build_message_record(
 ) -> ArtifactRecord:
     """``raw`` are the exact bytes ``message`` was parsed from, starting ``raw_offset`` bytes into the source
     file; with them an enclosed message attachment is hashed as stored in the source."""
-    source_path = str(path.resolve())
+    path = path.resolve()
+    source_path = str(path)
     body_preview, body_hash, body_truncated = message_body_summary(message)
     message_id = header_value(message, "Message-ID")
     attachments = attach_email_attachment_locators(
@@ -180,6 +182,7 @@ def build_message_record(
         "body_truncated": body_truncated,
         "attachment_count": len(attachments),
         "attachments": attachments,
+        **attachment_limit_fields(message, attachments),
         "attachment_hash_basis_definitions": dict(ATTACHMENT_HASH_BASIS) if attachments else {},
         "email_attachment_locator_profile": attachment_locator_profile,
         "email_thread_profile": thread_profile,
@@ -218,7 +221,8 @@ def build_mailbox_record(
     extra_details: dict[str, object] | None = None,
 ) -> ArtifactRecord:
     extra_details = extra_details or {}
-    source_path = str(path.resolve())
+    path = path.resolve()
+    source_path = str(path)
     facts: dict[str, object] = {
         "artifact_type": "email-mailbox",
         "source_path": source_path,
