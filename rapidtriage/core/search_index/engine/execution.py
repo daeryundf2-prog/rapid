@@ -147,6 +147,8 @@ def _run_query(
     cursor_sort: str | None = None
     if request.cursor:
         key, row_id, direction, cursor_sort = decode_cursor(request.cursor, qhash, sort)
+        if cursor_sort == "path":
+            key = _path_key_of(index.connection, row_id)
         after = (key, row_id)
     wants_full = request.aggregates or sort != "relevance" or (cursor_sort is not None and cursor_sort != "relevance")
     prepared = index.prepare(
@@ -317,10 +319,18 @@ def _page_cursors(
         return None, None
     first, last = page_rows[0], page_rows[-1]
     has_next, has_previous = (more, resumed) if direction == "next" else (True, more)
-    return (
-        encode_cursor(qhash, sort, effective, last[2], last[0], "next") if has_next else None,
-        encode_cursor(qhash, sort, effective, first[2], first[0], "prev") if has_previous else None,
-    )
+
+    def cursor(row: tuple[int, int, object], towards: str) -> str:
+        # WHY: an evidence path can be 32,767 characters, longer than a request may carry; the row names it.
+        return encode_cursor(qhash, sort, effective, "" if effective == "path" else row[2], row[0], towards)
+
+    return cursor(last, "next") if has_next else None, cursor(first, "prev") if has_previous else None
+
+
+def _path_key_of(connection: sqlite3.Connection, row_id: int) -> str:
+    """The path sort key of a page entry (a row, or the first row of its group: both have one path)."""
+    row = connection.execute("SELECT path_fold FROM search_doc WHERE doc_id = ?", (row_id,)).fetchone()
+    return str(row[0]) if row is not None else ""
 
 
 def _fast_page(

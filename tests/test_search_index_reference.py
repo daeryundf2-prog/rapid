@@ -96,5 +96,27 @@ class FacetTests(IndexedRowsCase):
                     self.assertEqual(len(self.found(f'행 {field}:"{facet["key"]}"')), facet["count"])
 
 
+class PagingTests(IndexedRowsCase):
+    def pages(self, q: str, **options) -> list[int]:
+        """Every row of the query, asked page by page through cursors the request body accepts."""
+        found: list[int] = []
+        cursor = None
+        while True:
+            page = self.query(q, cursor=cursor, **options)
+            found += [int(row["locator"].rsplit("/", 1)[1]) for row in page["rows"]]
+            cursor = page["page"]["next_cursor"]
+            if cursor is None:
+                self.assertEqual(page["page"]["total"], len(found))
+                return found
+            self.assertLessEqual(len(cursor), 4096)
+
+    def test_path_order_pages_past_a_very_long_path(self) -> None:
+        folder = "/ev/" + "긴이름/" * 1500
+        self.build([{"path": f"{folder}{name}.txt", "details": {"message": "행"}} for name in "dbca"])
+        for collapse in (True, False):
+            with self.subTest(collapse=collapse):
+                self.assertEqual(self.pages("행", sort="path", limit=1, collapse=collapse), [3, 1, 2, 0])
+
+
 if __name__ == "__main__":
     unittest.main()
