@@ -861,6 +861,31 @@ class RunningWindowsTests(CollectorTestCase):
         self.assertEqual(found["sid"], "S-1-5-21-2-2-3-1001")
 
 
+class EarlierInstallationSidTests(CollectorTestCase):
+    def test_user_hive_gets_the_sid_of_its_own_installation(self) -> None:
+        """A new installation creates new account SIDs; ``Windows.old\\Users\\kim`` belongs to the ProfileList of
+        ``Windows.old\\Windows``, not to that of the running Windows."""
+        from rapidtriage.artifacts.windows.registry import RegistryCollectionContext
+
+        def profile_list(machine: int) -> bytes:
+            root = Key("ROOT")
+            profile = root.path(f"Microsoft\\Windows NT\\CurrentVersion\\ProfileList\\S-1-5-21-{machine}-2-3-1001")
+            profile.value("ProfileImagePath", 2, sz("C:\\Users\\kim"))
+            return HiveWriter().build(root)
+
+        write_hive(self.root, "Windows/System32/config/SOFTWARE", profile_list(2))
+        context = RegistryCollectionContext(self.root)
+        hives = {
+            folder: write_hive(self.root, f"{folder}Users/kim/NTUSER.DAT", HiveWriter().build(Key("ROOT")))
+            for folder in ("", "Windows.old/")
+        }
+        found = {folder: context.user_sid_for_hive(path)[0] for folder, path in hives.items()}
+        self.assertEqual(found, {"": "S-1-5-21-2-2-3-1001", "Windows.old/": ""})
+        write_hive(self.root, "Windows.old/Windows/System32/config/SOFTWARE", profile_list(1))
+        context = RegistryCollectionContext(self.root)
+        self.assertEqual(context.user_sid_for_hive(hives["Windows.old/"])[0], "S-1-5-21-1-2-3-1001")
+
+
 class NetworkKeyClassificationTests(unittest.TestCase):
     def test_only_the_network_key_of_a_user_is_a_mapped_drive(self) -> None:
         """Mapped drives are ``HKCU\\Network\\<letter>``; ``Control\\Network\\{4D36E972-...}`` lists network adapters."""

@@ -103,20 +103,20 @@ class RegistryCollectionContext:
 
     def __init__(self, root: Path | None) -> None:
         self.root = root
-        self._profile_list: dict[str, str] | None = None
+        self._profile_lists: dict[Path, dict[str, str]] = {}
 
-    def _profile_list_sids(self) -> dict[str, str]:
-        if self._profile_list is not None:
-            return self._profile_list
-        self._profile_list = {}
-        if self.root is None:
-            return self._profile_list
-        software = find_child_case_insensitive(self.root, "Windows", "System32", "config", "SOFTWARE")
+    def _profile_list_sids(self, volume: Path) -> dict[str, str]:
+        """Profile folder -> SID of the installation below ``volume`` (the folder that holds ``Users``)."""
+        sids = self._profile_lists.get(volume)
+        if sids is not None:
+            return sids
+        sids = self._profile_lists[volume] = {}
+        software = find_child_case_insensitive(volume, "Windows", "System32", "config", "SOFTWARE")
         if software is None or not software.is_file():
-            return self._profile_list
+            return sids
         hive = NativeRegistryHive.open(software)
         if hive is None:
-            return self._profile_list
+            return sids
         try:
             profile_list = hive.open_key(r"Microsoft\Windows NT\CurrentVersion\ProfileList")
             for key in hive.subkeys(profile_list) if profile_list is not None else []:
@@ -124,10 +124,10 @@ class RegistryCollectionContext:
                 image = str(hive.value_data(value)) if value is not None else ""
                 folder = image.replace("/", "\\").rstrip("\\").rsplit("\\", 1)[-1]
                 if folder and REGISTRY_SID_PATTERN.match(str(key.name)):
-                    self._profile_list[folder.casefold()] = str(key.name)
+                    sids[folder.casefold()] = str(key.name)
         finally:
             hive.close()
-        return self._profile_list
+        return sids
 
     def user_sid_for_hive(self, path: Path, root_name: str = "") -> tuple[str, str]:
         name = path.name.upper()
@@ -144,7 +144,12 @@ class RegistryCollectionContext:
         else:
             return "", ""
         folder = registry_profile_folder(path)
-        sid = self._profile_list_sids().get(folder.casefold(), "") if folder else ""
+        if self.root is None or not folder:
+            return "", ""
+        volume = path.parents[2 if name == "NTUSER.DAT" else 6]
+        sid = self._profile_list_sids(volume).get(folder.casefold(), "")
+        if not sid and volume != self.root and not is_earlier_windows_path(path, self.root):
+            sid = self._profile_list_sids(self.root).get(folder.casefold(), "")
         return (sid, "software-profilelist") if sid else ("", "")
 
 
