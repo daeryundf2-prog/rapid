@@ -30,7 +30,6 @@ from .values import (
     decode_native_registry_name,
     decode_registry_value_data,
     extract_utf16le_strings,
-    filetime_to_iso,
     filetime_to_iso_ticks,
 )
 
@@ -50,7 +49,7 @@ def parse_registry_hive_header(header: bytes) -> dict[str, object]:
     valid = header.startswith(REGISTRY_HIVE_SIGNATURE)
     sequence_primary = read_u32(header, 4)
     sequence_secondary = read_u32(header, 8)
-    timestamp = filetime_to_iso(read_u64(header, 12))
+    timestamp = filetime_to_iso_ticks(read_u64(header, 12))
     major = read_u32(header, 20)
     minor = read_u32(header, 24)
     hive_type = read_u32(header, 28)

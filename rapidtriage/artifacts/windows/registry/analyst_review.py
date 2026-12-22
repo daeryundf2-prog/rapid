@@ -6,6 +6,8 @@ import hashlib
 import json
 from collections.abc import Mapping, Sequence
 
+from .values import mapping_or_empty
+
 REGISTRY_ANALYST_REVIEW_CATALOG = {
     "persistence": {
         "severity": "high",
@@ -187,9 +189,9 @@ def registry_analyst_review_profile(
 ) -> dict[str, object]:
     catalog_key = "deleted-cell" if "recovery" in artifact_type or "deleted" in artifact_type else category
     catalog = REGISTRY_ANALYST_REVIEW_CATALOG.get(catalog_key) or REGISTRY_ANALYST_REVIEW_CATALOG.get("key-tree", {})
-    transaction_log_evidence = transaction_log_evidence if isinstance(transaction_log_evidence, Mapping) else {}
-    report_grade_assessment = report_grade_assessment if isinstance(report_grade_assessment, Mapping) else {}
-    recovery_profile = recovery_profile if isinstance(recovery_profile, Mapping) else {}
+    transaction_log_evidence = mapping_or_empty(transaction_log_evidence)
+    report_grade_assessment = mapping_or_empty(report_grade_assessment)
+    recovery_profile = mapping_or_empty(recovery_profile)
     normalized_rows = list(normalized_rows or [])
     decoded_values = dict(decoded_values or {})
     source_values = dict(source_values or {})

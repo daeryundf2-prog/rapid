@@ -14,7 +14,7 @@ from .constants import (
     REGF_KEY_COMP_NAME,
     REGISTRY_HBIN_SIGNATURE,
 )
-from .values import filetime_to_iso, read_i32
+from .values import filetime_to_iso_ticks, read_i32
 
 
 def iter_registry_cell_candidates(
@@ -150,7 +150,7 @@ def parse_registry_nk_cell(
     cell_size_raw: int,
 ) -> dict[str, object] | None:
     flags = read_u16(blob, signature_offset + 2)
-    last_written_at = filetime_to_iso(read_u64(blob, signature_offset + 4))
+    last_written_at = filetime_to_iso_ticks(read_u64(blob, signature_offset + 4))
     parent_cell_relative_offset = read_u32(blob, signature_offset + 0x10)
     stable_subkey_count = read_u32(blob, signature_offset + 0x14)
     volatile_subkey_count = read_u32(blob, signature_offset + 0x18)

@@ -7,6 +7,7 @@ from pathlib import Path
 
 from ..._shared import file_hashes, read_u32
 from .constants import PARSER_VERSION
+from .values import mapping_or_empty
 
 
 def registry_transaction_log_evidence(
@@ -56,7 +57,7 @@ def registry_transaction_log_evidence(
     if hive_metadata is not None:
         threshold = hive_secondary or hive_primary
         for item in present:
-            header = item.get("header") if isinstance(item.get("header"), Mapping) else {}
+            header = mapping_or_empty(item.get("header"))
             for sequence in header.get("log_entry_sequences") or []:
                 if isinstance(sequence, int) and threshold and sequence >= threshold:
                     newer_sequences.append(sequence)
@@ -210,8 +211,7 @@ def registry_transaction_replay_inputs(present_logs: Sequence[Mapping[str, objec
     valid_logs = [
         item
         for item in present_logs
-        if isinstance(item.get("replay_readiness"), Mapping)
-        and item["replay_readiness"].get("candidate_for_future_replay")
+        if mapping_or_empty(item.get("replay_readiness")).get("candidate_for_future_replay")
     ]
     return {
         "profile_version": "registry-transaction-replay-inputs-v1",
@@ -247,17 +247,15 @@ def registry_transaction_replay_validation_profile(
     sequence_targets = {value for value in (primary_sequence, secondary_sequence) if value}
     log_sequence_rows: list[dict[str, object]] = []
     for item in present_logs:
-        header = item.get("header") if isinstance(item.get("header"), Mapping) else {}
+        header = mapping_or_empty(item.get("header"))
         sequence_number = int(header.get("sequence_number") or 0)
         hive_sequence_hint = int(header.get("hive_sequence_hint") or 0)
         if sequence_number in sequence_targets or hive_sequence_hint in sequence_targets:
             relation = "matches-hive-sequence"
-        elif primary_sequence and sequence_number > primary_sequence:
-            relation = "ahead-of-hive-primary"
-        elif primary_sequence and sequence_number < primary_sequence:
-            relation = "behind-hive-primary"
-        else:
+        elif not primary_sequence:
             relation = "unknown"
+        else:
+            relation = "ahead-of-hive-primary" if sequence_number > primary_sequence else "behind-hive-primary"
         log_sequence_rows.append(
             {
                 "name": str(item.get("name") or ""),
@@ -266,10 +264,9 @@ def registry_transaction_replay_validation_profile(
                 "hive_sequence_hint": hive_sequence_hint,
                 "flags": int(header.get("flags") or 0),
                 "sequence_relation": relation,
-                "hashes": dict(item.get("hashes") or {}) if isinstance(item.get("hashes"), Mapping) else {},
+                "hashes": dict(mapping_or_empty(item.get("hashes"))),
                 "candidate_for_replay": bool(
-                    isinstance(item.get("replay_readiness"), Mapping)
-                    and item["replay_readiness"].get("candidate_for_future_replay")
+                    mapping_or_empty(item.get("replay_readiness")).get("candidate_for_future_replay")
                 ),
             }
         )
@@ -377,21 +374,9 @@ def registry_transaction_replay_profile(transaction_log_evidence: Mapping[str, o
     status = str(transaction_log_evidence.get("status") or "unknown")
     replay_applied = bool(transaction_log_evidence.get("transaction_log_replay_applied"))
     required = status == "present-not-replayed" or dirty
-    replay_inputs = (
-        transaction_log_evidence.get("replay_inputs")
-        if isinstance(transaction_log_evidence.get("replay_inputs"), Mapping)
-        else {}
-    )
-    quality = (
-        transaction_log_evidence.get("transaction_context_quality")
-        if isinstance(transaction_log_evidence.get("transaction_context_quality"), Mapping)
-        else {}
-    )
-    replay_validation_profile = (
-        transaction_log_evidence.get("replay_validation_profile")
-        if isinstance(transaction_log_evidence.get("replay_validation_profile"), Mapping)
-        else {}
-    )
+    replay_inputs = mapping_or_empty(transaction_log_evidence.get("replay_inputs"))
+    quality = mapping_or_empty(transaction_log_evidence.get("transaction_context_quality"))
+    replay_validation_profile = mapping_or_empty(transaction_log_evidence.get("replay_validation_profile"))
     blockers = []
     if required and not replay_applied:
         blockers.append("transaction-log-replay-or-second-parser-diff-required")

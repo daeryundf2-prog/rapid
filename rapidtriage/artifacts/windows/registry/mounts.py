@@ -173,7 +173,3 @@ def registry_hive_mount(path: Path, hive: NativeRegistryHive, context: RegistryC
     else:
         mount = path.name
     return {"mount": mount, "user_sid": sid, "user_sid_source": sid_source, "root_key_name": root_name}
-
-
-def candidate_native_registry_hive_paths(root: Path) -> Iterable[Path]:
-    return candidate_registry_hive_paths(root, names=REGISTRY_NATIVE_HIVE_NAMES)

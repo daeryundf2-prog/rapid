@@ -7,7 +7,7 @@ import re
 from collections.abc import Mapping, Sequence
 
 from .indicators import executable_hint, suspicious_value_flags
-from .values import clean_reg_value, extract_utf16le_strings
+from .values import clean_reg_value, extract_utf16le_strings, mapping_or_empty
 
 USER_ACTIVITY_KEY_PATTERNS: tuple[tuple[str, str, str], ...] = (
     ("userassist", "execution", "UserAssist execution/activity"),
@@ -142,7 +142,7 @@ def build_normalized_user_activity_rows(
             or item.get("raw")
             or ""
         )
-        payload = item.get("binary_payload") if isinstance(item.get("binary_payload"), Mapping) else {}
+        payload = mapping_or_empty(item.get("binary_payload"))
         rows.append(
             {
                 "activity_family": category,
@@ -177,7 +177,7 @@ def registry_user_activity_profile(
     normalized_rows = list(normalized_rows or [])
     reg_export = source_format == "reg"
     regf_valid = bool(metadata.get("regf_valid", reg_export))
-    source_hashes = metadata.get("source_hashes") if isinstance(metadata.get("source_hashes"), Mapping) else {}
+    source_hashes = mapping_or_empty(metadata.get("source_hashes"))
     return {
         "profile_version": "registry-user-activity-normalization-v1",
         "commercial_batch_id": "commercial-uplift-011-015",

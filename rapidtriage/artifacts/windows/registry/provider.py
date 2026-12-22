@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping, Sequence
 from itertools import chain
 from pathlib import Path
 
@@ -35,7 +35,7 @@ from .hive_rows import (
 )
 from .mounts import (
     RegistryCollectionContext,
-    candidate_native_registry_hive_paths,
+    candidate_registry_hive_paths,
     registry_hive_mount,
 )
 from .ntuser_hive import ntuser_hive_records
@@ -88,7 +88,7 @@ class WindowsRegistryProvider:
                 summary_records.append(record)
                 yield record
         context = RegistryCollectionContext(root)
-        for path in candidate_native_registry_hive_paths(root):
+        for path in candidate_registry_hive_paths(root):
             for record in collect_registry_hive(path, context=context):
                 if record.artifact_type == "registry-key-tree-node":
                     key_tree_counts[str(record.details.get("hive_mount") or record.path)] += 1
@@ -166,23 +166,8 @@ def collect_registry_hive(
         coverage_status, parser_confidence, key_tree_status = registry_hive_coverage(completeness, include_key_tree)
         keys_examined = key_tree_status in {"walked", "partial"}
         recovery_candidates = [*free_candidates, *native_parent_key_candidates(hive, free_candidates)]
-        scan_end = min(stat_result.st_size, MAX_HIVE_STRING_SCAN_BYTES)
-        strings = hive.utf16le_strings(scan_end)
-        # R5 L2: PuTTY/WinSCP password values never reach the string pivot — neither the current
-        # values nor the data of deleted/free vk cells named Password/ProxyPassword/… (old passwords).
-        secrets = hive_secret_strings(hive) | deleted_secret_value_strings(hive._data, recovery_candidates)
-        if secrets:
-            strings = [item for item in strings if not any(secret in item for secret in secrets)]
-        if strings:
-            strings_record = build_registry_hive_strings_record(path, strings, metadata, source_hashes)
-            strings_record.details["scan_truncated"] = stat_result.st_size > MAX_HIVE_STRING_SCAN_BYTES
-            strings_record.details["string_limit_reached"] = len(strings) >= MAX_HIVE_STRINGS
-            strings_record.details["string_limit"] = MAX_HIVE_STRINGS
-            strings_record.details["cap_disclosure"] = (
-                f"문자열 스캔은 앞 {MAX_HIVE_STRING_SCAN_BYTES // (1024 * 1024)}MB·최대 {MAX_HIVE_STRINGS}개로 제한된 "
-                "보조 피벗입니다(키/값 해석은 전체 트리 순회 결과를 사용)."
-            )
-            strings_record.details["evidence_strength"] = "string-candidate-not-evidence"
+        strings_record = _hive_strings_record(path, hive, stat_result.st_size, recovery_candidates, metadata, source_hashes)
+        if strings_record is not None:
             yield strings_record
         for candidate in free_candidates:
             yield build_registry_deleted_cell_record(path, candidate, metadata, source_hashes)
@@ -242,6 +227,34 @@ def collect_registry_hive(
         yield record
     finally:
         hive.close()
+
+
+def _hive_strings_record(
+    path: Path,
+    hive: NativeRegistryHive,
+    file_size: int,
+    recovery_candidates: Sequence[Mapping[str, object]],
+    metadata: Mapping[str, object],
+    source_hashes: Mapping[str, str],
+) -> ArtifactRecord | None:
+    strings = hive.utf16le_strings(min(file_size, MAX_HIVE_STRING_SCAN_BYTES))
+    # R5 L2: PuTTY/WinSCP password values never reach the string pivot — neither the current
+    # values nor the data of deleted/free vk cells named Password/ProxyPassword/… (old passwords).
+    secrets = hive_secret_strings(hive) | deleted_secret_value_strings(hive._data, recovery_candidates)
+    if secrets:
+        strings = [item for item in strings if not any(secret in item for secret in secrets)]
+    if not strings:
+        return None
+    record = build_registry_hive_strings_record(path, strings, metadata, source_hashes)
+    record.details["scan_truncated"] = file_size > MAX_HIVE_STRING_SCAN_BYTES
+    record.details["string_limit_reached"] = len(strings) >= MAX_HIVE_STRINGS
+    record.details["string_limit"] = MAX_HIVE_STRINGS
+    record.details["cap_disclosure"] = (
+        f"문자열 스캔은 앞 {MAX_HIVE_STRING_SCAN_BYTES // (1024 * 1024)}MB·최대 {MAX_HIVE_STRINGS}개로 제한된 "
+        "보조 피벗입니다(키/값 해석은 전체 트리 순회 결과를 사용)."
+    )
+    record.details["evidence_strength"] = "string-candidate-not-evidence"
+    return record
 
 
 def registry_native_semantic_records(context: NativeHiveRowContext) -> Iterable[ArtifactRecord]:

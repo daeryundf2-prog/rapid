@@ -10,6 +10,10 @@ from ..._shared import decode_utf16le_string, sha256_text
 from .constants import MAX_HIVE_STRINGS
 
 
+def mapping_or_empty(value: object) -> Mapping[str, object]:
+    return value if isinstance(value, Mapping) else {}
+
+
 def stable_registry_json_sha256(value: Mapping[str, object] | Sequence[object] | str) -> str:
     return sha256_text(json.dumps(value, ensure_ascii=False, sort_keys=True, default=str, separators=(",", ":")))
 
@@ -51,10 +55,6 @@ def extract_utf16le_strings(blob: bytes, *, min_chars: int = 4) -> list[str]:
                 if len(strings) >= MAX_HIVE_STRINGS:
                     return strings
     return strings
-
-
-def filetime_to_iso(value: int) -> str:
-    return filetime_to_iso_ticks(value)
 
 
 def read_i32(blob: bytes, offset: int) -> int:
