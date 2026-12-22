@@ -186,7 +186,6 @@ def create_app(
         raise RuntimeError(f"{CASE_ACCESS_ENV} requires per-user tokens")
     if case_access_path:
         api.router.dependencies.append(Depends(case_access_dependency(Path(case_access_path).expanduser(), case_workspace, store)))
-    api.state.auth_required = auth.required
     api.state.auth_token = auth.expected_token
     api.state.case_db_roots = frozenset(case_db_roots or ())
 
