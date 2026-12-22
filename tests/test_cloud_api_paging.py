@@ -129,6 +129,21 @@ class CloudApiHttpTests(unittest.TestCase):
                 self.assertEqual(row["pagination_execution_profile"]["status"], status)
                 self.assertEqual(row["truncated"], path == "cut")
 
+    def test_body_that_ends_early_is_an_error(self) -> None:
+        """RFC 9112 8: a message shorter than its Content-Length, or without its last chunk, is incomplete."""
+        server = self.serve(
+            short=lambda number: (200, {"Content-Length": "1000", "Connection": "close"} if number < 3 else {}, b'{"value": [1, 2'),
+            chunks=lambda _number: (200, {"Transfer-Encoding": "chunked", "Connection": "close"}, b"a\r\n0123456789\r\n5\r\nab"),
+        )
+        for path in ("short", "chunks"):
+            with self.subTest(path=path):
+                row = self.collect(f"{server.url}/{path}")
+                self.assertEqual(row["error"], "io-error")
+                self.assertIn("IncompleteRead", row["attempts"][0]["reason"])
+                self.assertNotIn("response_path", row)
+        retried = self.collect(f"{server.url}/short", retry={"max_attempts": 2})
+        self.assertEqual((retried["attempt_count"], retried.get("error")), (2, None))
+
     def test_failed_later_page_marks_the_request_as_failed_and_keeps_the_first(self) -> None:
         server = self.serve(p1=lambda _number: (403, {}, b"{}"))
         server.routes["/p0"] = page({"nextLink": f"{server.url}/p1"})

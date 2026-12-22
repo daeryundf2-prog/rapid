@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import datetime as dt
 import hashlib
+import http.client
 import json
 import os
 import re
@@ -252,6 +253,9 @@ def fetch_cloud_api_page(
         try:
             with opener.open(request, timeout=timeout_seconds) as response:
                 content = response.read(max_response_bytes + 1)
+                # WHY: read(n) returns a body shorter than its Content-Length as if it were whole; the evidence is cut (RFC 9112 s8).
+                if len(content) <= max_response_bytes and response.length:
+                    raise http.client.IncompleteRead(content, response.length)
                 truncated = len(content) > max_response_bytes
                 if truncated:
                     content = content[:max_response_bytes]
@@ -302,7 +306,7 @@ def fetch_cloud_api_page(
                     "reason": exc.reason,
                     "attempts": attempts,
                 }
-        except OSError as exc:
+        except (OSError, http.client.HTTPException) as exc:
             is_url_error = isinstance(exc, urllib.error.URLError)
             error = "url-error" if is_url_error else "io-error"
             reason = str(exc.reason if is_url_error else exc)
