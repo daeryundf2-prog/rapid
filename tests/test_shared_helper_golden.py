@@ -338,7 +338,7 @@ class CoreHelperGoldenTests(unittest.TestCase):
 
     def test_extract_pdf_literal_strings(self) -> None:
         blob = b"BT (Hello\\) \\(world\\)) Tj (  ) (line\\nnext\\\\end) (\xe9\xff) ET"
-        for module, extract in helpers("_extract_pdf_literal_strings", ["rapidtriage.core.docs", "rapidtriage.core.rules"]):
+        for module, extract in helpers("_extract_pdf_literal_strings", ["rapidtriage.core.docs.pdf_rtf_text", "rapidtriage.core.rules"]):
             with self.subTest(module):
                 self.assertEqual(extract(blob), ["Hello) (world)", "line\nnext\\end", "\xe9\xff"])
 

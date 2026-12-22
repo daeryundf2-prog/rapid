@@ -646,7 +646,7 @@ class RapidTriageDocsTests(unittest.TestCase):
             path = Path(temp) / "ledger.xlsx"
             write_xlsx_workbook(path, ["Payee"], [("Ledger", "worksheets/sheet1.xml", '<row><c r="A1" t="s"><v>0</v></c></row>')])
             for target in ("_xlsx_listed_sheets", "_office_layout"):
-                with self.subTest(target), patch(f"rapidtriage.core.docs.{target}", side_effect=ChangedDuringCollectionError(path)):
+                with self.subTest(target), patch(f"rapidtriage.core.docs.office_text.{target}", side_effect=ChangedDuringCollectionError(path)):
                     with self.assertRaises(ChangedDuringCollectionError):
                         extract_text(path, "xlsx")
 
