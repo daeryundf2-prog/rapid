@@ -16,6 +16,12 @@ def stable_windows_system_json_sha256(value: Mapping[str, object] | Sequence[obj
     return hashlib.sha256(payload.encode("utf-8", errors="replace")).hexdigest()
 
 
+def mapping_field(row: Mapping[str, object], key: str) -> Mapping[str, object]:
+    """``row[key]`` when it is a mapping, otherwise an empty one."""
+    value = row.get(key)
+    return value if isinstance(value, Mapping) else {}
+
+
 def source_details(path: Path, source_format: str) -> dict[str, object]:
     return {
         "parser": "windows-system-artifacts",

@@ -12,16 +12,11 @@ from ..._walk import iter_evidence_paths
 from ..common import isoformat_from_timestamp
 from .constants import (
     PROVIDER_NAME,
-    SYSTEM_NATIVE_CAPABILITIES,
     WER_REPORT_GRADE_BLOCKERS,
 )
 from .manifest import with_system_deep_parser_manifest
 from .review import (
-    system_commercial_uplift_evidence,
-    system_core_accuracy_gates,
-    system_forensic_review,
-    system_report_grade_assessment,
-    system_validation_matrix,
+    system_review_fields,
 )
 from .values import parse_key_value_file, preview_text, source_details
 
@@ -42,7 +37,8 @@ def collect_wer_reports(root: Path) -> Iterable[ArtifactRecord]:
     for path in sorted(set(candidates), key=lambda item: str(item).lower()):
         fields = parse_key_value_file(path, limit=None)
         stat_result = path.stat()
-        normalized = normalized_wer_report(path, fields)
+        source_hashes = {"sha256": compute_sha256(path)}
+        normalized = normalized_wer_report(path, fields, source_hashes)
         yield ArtifactRecord(
             provider=PROVIDER_NAME,
             artifact_type="wer-report",
@@ -58,7 +54,7 @@ def collect_wer_reports(root: Path) -> Iterable[ArtifactRecord]:
                 "fields": fields,
                 # Host mtime of the acquired copy: provenance only, never an event.
                 "source_file_mtime": isoformat_from_timestamp(stat_result.st_mtime),
-                "source_hashes": {"sha256": compute_sha256(path)},
+                "source_hashes": source_hashes,
                 "raw_preview": preview_text(path),
             }),
         )
@@ -93,7 +89,7 @@ def wer_signature_fields(fields: Mapping[str, str]) -> dict[str, str]:
     return result
 
 
-def normalized_wer_report(path: Path, fields: dict[str, str]) -> dict[str, object]:
+def normalized_wer_report(path: Path, fields: dict[str, str], source_hashes: Mapping[str, object]) -> dict[str, object]:
     signature = wer_signature_fields(fields)
     app_name = first_field(fields, "AppName", "ApplicationName") or signature.get("application_name", "") or first_field(fields, "FriendlyEventName")
     module_name = first_field(fields, "FaultModuleName", "FaultingModule") or signature.get("fault_module_name", "")
@@ -145,39 +141,18 @@ def normalized_wer_report(path: Path, fields: dict[str, str]) -> dict[str, objec
         "cab_id": first_field(fields, "CabId"),
         "problem_signature": wer_problem_signature(fields),
         "validation_required": True,
-        "validation_checks": validation_checks,
-        "core_accuracy_gates": system_core_accuracy_gates(
+        **system_review_fields(
             "wer",
-            {
-                "source_path": str(path.resolve()),
-                "source_hashes": {"sha256": compute_sha256(path)},
-                "validation_checks": validation_checks,
-                "report_id": report_id,
-                "problem_signature": wer_problem_signature(fields),
-            },
-        ),
-        "system_validation_matrix": system_validation_matrix("wer", validation_checks),
-        "system_report_grade_assessment": system_report_grade_assessment("wer", validation_checks),
-        "system_native_capabilities": dict(SYSTEM_NATIVE_CAPABILITIES),
-        "commercial_uplift_evidence": system_commercial_uplift_evidence(
-            "wer",
-            {
-                "source_path": str(path.resolve()),
-                "source_hashes": {"sha256": compute_sha256(path)},
-                "artifact_type": "wer-report",
-                "system_validation_matrix": system_validation_matrix("wer", validation_checks),
-                "system_report_grade_assessment": system_report_grade_assessment("wer", validation_checks),
-            },
-        ),
-        "forensic_review": system_forensic_review(
-            "wer",
-            [
+            path,
+            source_hashes,
+            validation_checks,
+            gate_evidence={},
+            primary_evidence=[
                 f"application={app_name}",
                 f"fault_module={module_name}",
                 f"exception_code={exception_code}",
                 f"report_id={report_id}",
             ],
-            validation_checks,
         ),
         "commercial_grade_ready": False,
         "commercial_grade_blockers": WER_REPORT_GRADE_BLOCKERS,

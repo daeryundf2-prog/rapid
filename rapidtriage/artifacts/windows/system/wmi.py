@@ -19,17 +19,12 @@ from ..execution import (
 )
 from .constants import (
     PROVIDER_NAME,
-    SYSTEM_NATIVE_CAPABILITIES,
     SYSTEM_REPORT_GRADE_BLOCKERS,
     WMI_SCAN_LIMIT,
 )
 from .manifest import with_system_deep_parser_manifest
 from .review import (
-    system_commercial_uplift_evidence,
-    system_core_accuracy_gates,
-    system_forensic_review,
-    system_report_grade_assessment,
-    system_validation_matrix,
+    system_review_fields,
 )
 from .strings import URL_RE, WINDOWS_PATH_RE, regex_candidates, unique_strings
 from .values import source_details, unique_preserve_order
@@ -112,7 +107,7 @@ def collect_wmi_repository(root: Path) -> Iterable[ArtifactRecord]:
         candidates = (
             wmi_persistence_candidates(occurrences) if path.suffix.upper() == ".DATA" else []
         )
-        pivots = wmi_repository_pivots(path, blob, occurrences, candidates)
+        pivots = wmi_repository_pivots(path, blob, occurrences, candidates, source_hashes=source_hashes)
         shown = candidates[:WMI_PERSISTENCE_CANDIDATE_LIMIT]
         yield ArtifactRecord(
             provider=PROVIDER_NAME,
@@ -201,7 +196,7 @@ def wmi_persistence_candidate_details(
         "timestamp": modified_at,
         "timestamp_source": "wmi_repository_modified_at",
         "modified_at": modified_at,
-        **{key: value for key, value in candidate.items()},
+        **candidate,
         "scan_bytes": scan_bytes,
         "scan_window_bytes": WMI_PERSISTENCE_WINDOW_BYTES,
         "scan_truncated": scan_truncated,
@@ -259,11 +254,12 @@ def wmi_persistence_candidates(occurrences: Sequence[Mapping[str, object]]) -> l
     확인은 ``string_offset`` 부터 읽는 것이 안전하다.
     """
     nearby = occurrence_window_lookup(occurrences, WMI_PERSISTENCE_WINDOW_BYTES)
+    lowered_markers = [(name, kind, name.lower()) for name, kind in WMI_PERSISTENCE_CLASS_MARKERS]
     candidates: list[dict[str, object]] = []
     for occurrence in occurrences:
         text = str(occurrence.get("text") or "")
         lowered = text.lower()
-        matched = [(name, kind) for name, kind in WMI_PERSISTENCE_CLASS_MARKERS if name.lower() in lowered]
+        matched = [(name, kind) for name, kind, lowered_name in lowered_markers if lowered_name in lowered]
         if not matched:
             continue
         string_offset = int(occurrence.get("offset") or 0)
@@ -273,7 +269,6 @@ def wmi_persistence_candidates(occurrences: Sequence[Mapping[str, object]]) -> l
         char_bytes = 2 if encoding == "utf-16le" else 1
         marker_offset = string_offset + lowered.index(matched[0][0].lower()) * char_bytes
         window = unique_strings([str(item.get("text") or "") for item in nearby(string_offset)])
-        marker_names = {name for name, _ in WMI_PERSISTENCE_CLASS_MARKERS}
         wql = [value for value in window if WMI_WQL_RE.search(value)][:10]
         script = []
         commands = []
@@ -288,19 +283,6 @@ def wmi_persistence_candidates(occurrences: Sequence[Mapping[str, object]]) -> l
             commands = [value for value in window if WMI_COMMAND.match(value)][:10]
         urls = regex_candidates(window, URL_RE)[:10]
         properties = [name for name in WMI_PERSISTENCE_PROPERTY_MARKERS if any(name in value for value in window)]
-        # 구조를 모르는 상태에서 "이름"으로 볼 수 있는 최대치: 창 안의 짧은
-        # 식별자 문자열. 클래스/속성 이름, 경로, URL, 질의문은 뺀다.
-        names = [
-            value
-            for value in window
-            if 3 <= len(value) <= 64
-            and " " not in value
-            and not any(name.lower() in value.lower() for name in marker_names)
-            and not any(name in value for name in WMI_PERSISTENCE_PROPERTY_MARKERS)
-            and not WINDOWS_PATH_RE.search(value)
-            and not URL_RE.search(value)
-            and not WMI_WQL_RE.search(value)
-        ][:10]
         risk_flags = [f"wmi-persistence:{kind}" for _, kind in matched]
         if wql:
             risk_flags.append("wmi-wql-filter-candidate")
@@ -322,7 +304,7 @@ def wmi_persistence_candidates(occurrences: Sequence[Mapping[str, object]]) -> l
                 "wql_candidates": wql,
                 "command_candidates": commands,
                 "script_candidates": script,
-                "name_candidates": names,
+                "name_candidates": wmi_name_candidates(window),
                 "url_candidates": urls,
                 "property_marker_hits": properties,
                 "nearby_strings": [value[:WMI_PERSISTENCE_PREVIEW_CHARS] for value in window[:WMI_PERSISTENCE_NEARBY_LIMIT]],
@@ -334,11 +316,30 @@ def wmi_persistence_candidates(occurrences: Sequence[Mapping[str, object]]) -> l
     return sorted(candidates, key=lambda row: (int(row["source_offset"]), str(row["marker_class"])))
 
 
+def wmi_name_candidates(window: Sequence[str]) -> list[str]:
+    """Up to ten short identifier strings of a window that could be a filter or consumer name."""
+    # 구조를 모르는 상태에서 "이름"으로 볼 수 있는 최대치: 창 안의 짧은
+    # 식별자 문자열. 클래스/속성 이름, 경로, URL, 질의문은 뺀다.
+    return [
+        value
+        for value in window
+        if 3 <= len(value) <= 64
+        and " " not in value
+        and not any(name.lower() in value.lower() for name, _ in WMI_PERSISTENCE_CLASS_MARKERS)
+        and not any(name in value for name in WMI_PERSISTENCE_PROPERTY_MARKERS)
+        and not WINDOWS_PATH_RE.search(value)
+        and not URL_RE.search(value)
+        and not WMI_WQL_RE.search(value)
+    ][:10]
+
+
 def wmi_repository_pivots(
     path: Path,
     blob: bytes,
     occurrences: Sequence[Mapping[str, object]],
-    candidates: Sequence[Mapping[str, object]] = (),
+    candidates: Sequence[Mapping[str, object]],
+    *,
+    source_hashes: Mapping[str, object],
 ) -> dict[str, object]:
     strings = unique_strings([str(item.get("text") or "") for item in occurrences])
     interesting = [
@@ -372,40 +373,17 @@ def wmi_repository_pivots(
         "reportability": "triage",
         "parser_confidence": "medium" if (interesting or candidates) else "low",
         "validation_required": True,
-        "validation_checks": validation_checks,
-        "core_accuracy_gates": system_core_accuracy_gates(
+        **system_review_fields(
             "wmi",
-            {
-                "source_path": str(path.resolve()),
-                "source_hashes": {"sha256": compute_sha256(path)},
-                "validation_checks": validation_checks,
-                "interesting_strings": interesting,
-                "path_candidates": path_candidates,
-                "url_candidates": url_candidates,
-            },
-        ),
-        "system_validation_matrix": system_validation_matrix("wmi", validation_checks),
-        "system_report_grade_assessment": system_report_grade_assessment("wmi", validation_checks),
-        "system_native_capabilities": dict(SYSTEM_NATIVE_CAPABILITIES),
-        "commercial_uplift_evidence": system_commercial_uplift_evidence(
-            "wmi",
-            {
-                "source_path": str(path.resolve()),
-                "source_hashes": {"sha256": compute_sha256(path)},
-                "artifact_type": "wmi-repository-file",
-                "scan_bytes": len(blob),
-                "system_validation_matrix": system_validation_matrix("wmi", validation_checks),
-                "system_report_grade_assessment": system_report_grade_assessment("wmi", validation_checks),
-            },
-        ),
-        "forensic_review": system_forensic_review(
-            "wmi",
-            [
+            path,
+            source_hashes,
+            validation_checks,
+            gate_evidence={},
+            primary_evidence=[
                 f"interesting_strings={len(interesting)}",
                 f"path_candidates={len(path_candidates)}",
                 f"url_candidates={len(url_candidates)}",
             ],
-            validation_checks,
         ),
         "commercial_grade_ready": False,
         "commercial_grade_blockers": SYSTEM_REPORT_GRADE_BLOCKERS,

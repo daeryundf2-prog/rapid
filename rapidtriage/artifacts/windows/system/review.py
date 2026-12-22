@@ -3,14 +3,47 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from pathlib import Path
 
 from ....core.forensic_accuracy import build_accuracy_gate
 from ..common import build_forensic_review
 from .constants import (
+    SYSTEM_NATIVE_CAPABILITIES,
     SYSTEM_REPORT_GRADE_BLOCKERS,
     WER_REPORT_GRADE_BLOCKERS,
     WMI_SCAN_LIMIT,
 )
+from .values import mapping_field
+
+
+def system_review_fields(
+    artifact_family: str,
+    path: Path,
+    source_hashes: Mapping[str, object],
+    validation_checks: dict[str, object],
+    *,
+    gate_evidence: Mapping[str, object],
+    primary_evidence: list[str],
+) -> dict[str, object]:
+    """Validation, accuracy-gate and review fields shared by the system rows, in row order."""
+    return {
+        "validation_checks": validation_checks,
+        "core_accuracy_gates": system_core_accuracy_gates(
+            artifact_family,
+            {
+                "source_path": str(path.resolve()),
+                "source_hashes": source_hashes,
+                "validation_checks": validation_checks,
+                **gate_evidence,
+            },
+        ),
+        "system_validation_matrix": system_validation_matrix(artifact_family, validation_checks),
+        "system_report_grade_assessment": system_report_grade_assessment(artifact_family, validation_checks),
+        "system_native_capabilities": dict(SYSTEM_NATIVE_CAPABILITIES),
+        # WHY: holds the key's place in the row; with_system_deep_parser_manifest fills in the value.
+        "commercial_uplift_evidence": {},
+        "forensic_review": system_forensic_review(artifact_family, primary_evidence, validation_checks),
+    }
 
 
 def system_validation_matrix(artifact_family: str, checks: dict[str, object]) -> list[dict[str, object]]:
@@ -159,11 +192,7 @@ def system_report_grade_assessment(artifact_family: str, checks: dict[str, objec
 def system_core_accuracy_gates(artifact_family: str, details: dict[str, object]) -> list[dict[str, object]]:
     checks = details.get("validation_checks") if isinstance(details.get("validation_checks"), dict) else {}
     hashes = details.get("source_hashes") if isinstance(details.get("source_hashes"), dict) else {}
-    trusted_diff = (
-        details.get("system_trusted_diff")
-        if isinstance(details.get("system_trusted_diff"), Mapping)
-        else {}
-    )
+    trusted_diff = mapping_field(details, "system_trusted_diff")
     evidence_refs = [f"source_path:{details.get('source_path', '')}", f"family:{artifact_family}"]
     if hashes.get("sha256"):
         evidence_refs.append(f"source_sha256:{hashes['sha256']}")
@@ -188,23 +217,15 @@ def system_core_accuracy_gates(artifact_family: str, details: dict[str, object])
 
 def system_commercial_uplift_evidence(artifact_family: str, details: Mapping[str, object]) -> dict[str, object]:
     matrix = details.get("system_validation_matrix") if isinstance(details.get("system_validation_matrix"), list) else []
-    report_grade = (
-        details.get("system_report_grade_assessment")
-        if isinstance(details.get("system_report_grade_assessment"), Mapping)
-        else {}
-    )
-    hashes = details.get("source_hashes") if isinstance(details.get("source_hashes"), Mapping) else {}
+    report_grade = mapping_field(details, "system_report_grade_assessment")
+    hashes = mapping_field(details, "source_hashes")
     trusted_diff = (
         details.get("system_trusted_diff")
         if isinstance(details.get("system_trusted_diff"), Mapping)
         else {"status": "not-attached"}
     )
-    citation_profile = (
-        details.get("system_source_citation_profile")
-        if isinstance(details.get("system_source_citation_profile"), Mapping)
-        else {}
-    )
-    reportability_decision = system_reportability_decision(artifact_family, report_grade, details)
+    citation_profile = mapping_field(details, "system_source_citation_profile")
+    reportability_decision = system_reportability_decision(artifact_family, report_grade)
     return {
         "batch_id": "commercial-uplift-016-020",
         "item_numbers": [18],
@@ -250,7 +271,6 @@ def system_commercial_uplift_evidence(artifact_family: str, details: Mapping[str
 def system_reportability_decision(
     artifact_family: str,
     report_grade: Mapping[str, object],
-    details: Mapping[str, object],
 ) -> dict[str, object]:
     blockers = set(str(item) for item in report_grade.get("blockers") or [])
     blockers.add("windows-system-cross-artifact-correlation-required")

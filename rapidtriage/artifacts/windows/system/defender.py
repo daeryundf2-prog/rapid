@@ -17,10 +17,10 @@ from .constants import (
 )
 from .manifest import with_system_deep_parser_manifest
 from .review import (
-    system_commercial_uplift_evidence,
     system_core_accuracy_gates,
     system_forensic_review,
     system_report_grade_assessment,
+    system_review_fields,
     system_validation_matrix,
 )
 from .values import read_bounded_text, read_lines, source_details, unique_preserve_order
@@ -74,6 +74,8 @@ def collect_defender_policy_artifacts(root: Path) -> Iterable[ArtifactRecord]:
         if not profile["policy_entries"]:
             continue
         stat_result = path.stat()
+        source_hashes = {"sha256": compute_sha256(path)}
+        risk_flags = defender_policy_risk_flags(profile)
         validation_checks = {
             "policy_source_readable": True,
             "policy_entries_present": True,
@@ -105,14 +107,14 @@ def collect_defender_policy_artifacts(root: Path) -> Iterable[ArtifactRecord]:
                 "exclusion_entries": profile["exclusion_entries"],
                 "disabled_protection_entries": profile["disabled_protection_entries"],
                 "tamper_entries": profile["tamper_entries"],
-                "risk_flags": defender_policy_risk_flags(profile),
-                "risk_score": min(100, 25 + len(defender_policy_risk_flags(profile)) * 15),
+                "risk_flags": risk_flags,
+                "risk_score": min(100, 25 + len(risk_flags) * 15),
                 "validation_checks": validation_checks,
                 "core_accuracy_gates": system_core_accuracy_gates(
                     "defender",
                     {
                         "source_path": str(path.resolve()),
-                        "source_hashes": {"sha256": compute_sha256(path)},
+                        "source_hashes": source_hashes,
                         "validation_checks": validation_checks,
                         "interesting_entries": [
                             entry["name"] for entry in profile["policy_entries"][:25]
@@ -140,7 +142,7 @@ def collect_defender_policy_artifacts(root: Path) -> Iterable[ArtifactRecord]:
                 "modified_at": isoformat_from_timestamp(stat_result.st_mtime),
                 "timestamp": isoformat_from_timestamp(stat_result.st_mtime),
                 "timestamp_source": "defender_policy_source_modified_at",
-                "source_hashes": {"sha256": compute_sha256(path)},
+                "source_hashes": source_hashes,
                 "raw_preview": text[:600],
             }),
         )
@@ -283,6 +285,7 @@ def collect_defender_support(root: Path) -> Iterable[ArtifactRecord]:
         ]
         interesting = all_interesting[:DEFENDER_INTERESTING_EXCERPT_LIMIT]
         stat_result = path.stat()
+        source_hashes = {"sha256": compute_sha256(path)}
         validation_checks = {
             "log_readable": True,
             "interesting_entries_present": bool(interesting),
@@ -310,40 +313,20 @@ def collect_defender_support(root: Path) -> Iterable[ArtifactRecord]:
                 "reportability": "triage",
                 "parser_confidence": "medium",
                 "validation_required": True,
-                "validation_checks": validation_checks,
-                "core_accuracy_gates": system_core_accuracy_gates(
+                **system_review_fields(
                     "defender",
-                    {
-                        "source_path": str(path.resolve()),
-                        "source_hashes": {"sha256": compute_sha256(path)},
-                        "validation_checks": validation_checks,
-                        "interesting_entries": interesting,
-                    },
-                ),
-                "system_validation_matrix": system_validation_matrix("defender", validation_checks),
-                "system_report_grade_assessment": system_report_grade_assessment("defender", validation_checks),
-                "system_native_capabilities": dict(SYSTEM_NATIVE_CAPABILITIES),
-                "commercial_uplift_evidence": system_commercial_uplift_evidence(
-                    "defender",
-                    {
-                        "source_path": str(path.resolve()),
-                        "source_hashes": {"sha256": compute_sha256(path)},
-                        "artifact_type": "defender-support-log",
-                        "system_validation_matrix": system_validation_matrix("defender", validation_checks),
-                        "system_report_grade_assessment": system_report_grade_assessment("defender", validation_checks),
-                    },
-                ),
-                "forensic_review": system_forensic_review(
-                    "defender",
-                    [f"entry_count={len(lines)}", f"interesting_entry_count={len(all_interesting)}"],
+                    path,
+                    source_hashes,
                     validation_checks,
+                    gate_evidence={"interesting_entries": interesting},
+                    primary_evidence=[f"entry_count={len(lines)}", f"interesting_entry_count={len(all_interesting)}"],
                 ),
                 "commercial_grade_ready": False,
                 "commercial_grade_blockers": SYSTEM_REPORT_GRADE_BLOCKERS,
                 "modified_at": isoformat_from_timestamp(stat_result.st_mtime),
                 "timestamp": isoformat_from_timestamp(stat_result.st_mtime),
                 "timestamp_source": "defender_support_log_modified_at",
-                "source_hashes": {"sha256": compute_sha256(path)},
+                "source_hashes": source_hashes,
                 "raw_preview": "\n".join(lines[:5]),
             }),
         )

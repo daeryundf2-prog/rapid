@@ -11,14 +11,10 @@ from ....core.models import ArtifactRecord
 from ....core.safe_xml import UnsafeXmlError, safe_xml_parse
 from ..._walk import sorted_evidence_files
 from ..common import isoformat_from_timestamp
-from .constants import PROVIDER_NAME, SYSTEM_NATIVE_CAPABILITIES
+from .constants import PROVIDER_NAME
 from .manifest import with_system_deep_parser_manifest
 from .review import (
-    system_commercial_uplift_evidence,
-    system_core_accuracy_gates,
-    system_forensic_review,
-    system_report_grade_assessment,
-    system_validation_matrix,
+    system_review_fields,
 )
 from .values import (
     all_text,
@@ -85,6 +81,7 @@ def collect_task_scheduler(root: Path) -> Iterable[ArtifactRecord]:
         except (ET.ParseError, UnsafeXmlError, OSError):
             continue
         stat_result = path.stat()
+        source_hashes = {"sha256": compute_sha256(path)}
         action_details = task_action_details(xml_root)
         # The summary fields come from one Exec node (command, arguments and
         # working directory together), never from the first such element in
@@ -94,6 +91,7 @@ def collect_task_scheduler(root: Path) -> Iterable[ArtifactRecord]:
         command = str(primary_action.get("command") or "")
         arguments = str(primary_action.get("arguments") or "")
         working_directory = str(primary_action.get("working_directory") or "")
+        normalized_action = normalized_task_action(command, arguments, working_directory)
         uri = first_text(xml_root, "URI") or "\\" + str(path.relative_to(tasks_root)).replace("/", "\\")
         triggers = [local_name(child.tag) for child in find_children(xml_root, "Triggers")]
         trigger_details = task_trigger_details(xml_root)
@@ -122,10 +120,10 @@ def collect_task_scheduler(root: Path) -> Iterable[ArtifactRecord]:
                 "command": command,
                 "arguments": arguments,
                 "working_directory": working_directory,
-                "action_preview": " ".join(item for item in (command, arguments) if item).strip(),
-                "command_line": " ".join(item for item in (command, arguments) if item).strip(),
-                "executable_name": windows_executable_name(command),
-                "normalized_action": normalized_task_action(command, arguments, working_directory),
+                "action_preview": normalized_action["command_line"],
+                "command_line": normalized_action["command_line"],
+                "executable_name": normalized_action["executable_name"],
+                "normalized_action": normalized_action,
                 "actions": action_details,
                 "action_count": len(action_details),
                 "author": first_text(xml_root, "Author"),
@@ -145,42 +143,18 @@ def collect_task_scheduler(root: Path) -> Iterable[ArtifactRecord]:
                 "reportability": "triage",
                 "parser_confidence": "high" if command and uri else "medium",
                 "validation_required": True,
-                "validation_checks": validation_checks,
-                "core_accuracy_gates": system_core_accuracy_gates(
+                **system_review_fields(
                     "task-scheduler",
-                    {
-                        "source_path": str(path.resolve()),
-                        "source_hashes": {"sha256": compute_sha256(path)},
-                        "validation_checks": validation_checks,
-                        "risk_flags": risk_flags,
-                        "actions": action_details,
-                        "trigger_details": trigger_details,
-                        "task_temporal_profile": temporal_profile,
-                        "normalized_action": normalized_task_action(command, arguments, working_directory),
-                    },
-                ),
-                "system_validation_matrix": system_validation_matrix("task-scheduler", validation_checks),
-                "system_report_grade_assessment": system_report_grade_assessment("task-scheduler", validation_checks),
-                "system_native_capabilities": dict(SYSTEM_NATIVE_CAPABILITIES),
-                "commercial_uplift_evidence": system_commercial_uplift_evidence(
-                    "task-scheduler",
-                    {
-                        "source_path": str(path.resolve()),
-                        "source_hashes": {"sha256": compute_sha256(path)},
-                        "artifact_type": "task-scheduler-task",
-                        "system_validation_matrix": system_validation_matrix("task-scheduler", validation_checks),
-                        "system_report_grade_assessment": system_report_grade_assessment("task-scheduler", validation_checks),
-                    },
-                ),
-                "forensic_review": system_forensic_review(
-                    "task-scheduler",
-                    [
+                    path,
+                    source_hashes,
+                    validation_checks,
+                    gate_evidence={"risk_flags": risk_flags},
+                    primary_evidence=[
                         f"task_uri={uri}",
                         f"command={command}",
                         f"trigger_count={len(trigger_details)}",
                         f"principal_count={len(principal_details)}",
                     ],
-                    validation_checks,
                 ),
                 "commercial_grade_ready": False,
                 "commercial_grade_blockers": [
@@ -197,7 +171,7 @@ def collect_task_scheduler(root: Path) -> Iterable[ArtifactRecord]:
                 "modified_at": isoformat_from_timestamp(stat_result.st_mtime),
                 "timestamp": isoformat_from_timestamp(stat_result.st_mtime),
                 "timestamp_source": "task_file_modified_at",
-                "source_hashes": {"sha256": compute_sha256(path)},
+                "source_hashes": source_hashes,
                 "raw_preview": preview_text(path),
             }),
         )
@@ -234,12 +208,7 @@ def task_action_details(root: ET.Element) -> list[dict[str, object]]:
             {
                 "action_type": action_type,
                 "context": context,
-                "command": command,
-                "arguments": arguments,
-                "working_directory": working_directory,
-                "command_line": " ".join(item for item in (command, arguments) if item).strip(),
-                "executable_name": windows_executable_name(command),
-                "path_category": windows_path_category(command, " ".join((arguments, working_directory))),
+                **normalized_task_action(command, arguments, working_directory),
             }
         )
     return actions

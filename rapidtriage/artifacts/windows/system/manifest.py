@@ -15,7 +15,7 @@ from .constants import (
     WMI_SCAN_LIMIT,
 )
 from .review import system_commercial_uplift_evidence, system_reportability_decision
-from .values import read_bounded_text, stable_windows_system_json_sha256
+from .values import mapping_field, read_bounded_text, stable_windows_system_json_sha256
 
 
 def with_system_deep_parser_manifest(artifact_family: str, details: dict[str, object]) -> dict[str, object]:
@@ -32,18 +32,10 @@ def with_system_deep_parser_manifest(artifact_family: str, details: dict[str, ob
 
 
 def system_analyst_review_profile(artifact_family: str, details: Mapping[str, object]) -> dict[str, object]:
-    report_grade = (
-        details.get("system_report_grade_assessment")
-        if isinstance(details.get("system_report_grade_assessment"), Mapping)
-        else {}
-    )
-    checks = details.get("validation_checks") if isinstance(details.get("validation_checks"), Mapping) else {}
+    report_grade = mapping_field(details, "system_report_grade_assessment")
+    checks = mapping_field(details, "validation_checks")
     semantics = system_manifest_semantics(artifact_family, details)
-    citation_profile = (
-        details.get("system_source_citation_profile")
-        if isinstance(details.get("system_source_citation_profile"), Mapping)
-        else {}
-    )
+    citation_profile = mapping_field(details, "system_source_citation_profile")
     family_guidance = {
         "task-scheduler": {
             "severity": "high" if details.get("risk_flags") else "medium",
@@ -135,27 +127,17 @@ def system_analyst_review_profile(artifact_family: str, details: Mapping[str, ob
 
 
 def system_deep_parser_manifest(artifact_family: str, details: Mapping[str, object]) -> dict[str, object]:
-    hashes = details.get("source_hashes") if isinstance(details.get("source_hashes"), Mapping) else {}
-    report_grade = (
-        details.get("system_report_grade_assessment")
-        if isinstance(details.get("system_report_grade_assessment"), Mapping)
-        else {}
-    )
-    reportability = system_reportability_decision(artifact_family, report_grade, details)
-    validation_checks = (
-        details.get("validation_checks") if isinstance(details.get("validation_checks"), Mapping) else {}
-    )
+    hashes = mapping_field(details, "source_hashes")
+    report_grade = mapping_field(details, "system_report_grade_assessment")
+    reportability = system_reportability_decision(artifact_family, report_grade)
+    validation_checks = mapping_field(details, "validation_checks")
     matrix = details.get("system_validation_matrix") if isinstance(details.get("system_validation_matrix"), list) else []
     capabilities = (
         details.get("system_native_capabilities")
         if isinstance(details.get("system_native_capabilities"), Mapping)
         else SYSTEM_NATIVE_CAPABILITIES
     )
-    citation_profile = (
-        details.get("system_source_citation_profile")
-        if isinstance(details.get("system_source_citation_profile"), Mapping)
-        else {}
-    )
+    citation_profile = mapping_field(details, "system_source_citation_profile")
     manifest_payload = {
         "manifest_version": "windows-system-deep-parser-manifest-v1",
         "parser_version": PARSER_VERSION,
@@ -294,11 +276,7 @@ def system_manifest_citation_refs(
             "source_sha256": str(hashes.get("sha256") or ""),
         }
     ]
-    citation_profile = (
-        details.get("system_source_citation_profile")
-        if isinstance(details.get("system_source_citation_profile"), Mapping)
-        else {}
-    )
+    citation_profile = mapping_field(details, "system_source_citation_profile")
     if citation_profile:
         refs.append(
             {
@@ -356,17 +334,13 @@ def system_manifest_citation_refs(
 
 
 def system_source_citation_profile(artifact_family: str, details: Mapping[str, object]) -> dict[str, object]:
-    hashes = details.get("source_hashes") if isinstance(details.get("source_hashes"), Mapping) else {}
+    hashes = mapping_field(details, "source_hashes")
     source_path = Path(str(details.get("source_path") or "")) if details.get("source_path") else None
     semantics = system_manifest_semantics(artifact_family, details)
     field_citations = system_field_citations(artifact_family, semantics, details)
     line_references = source_line_references(source_path, field_citations)
     binary_refs = source_binary_offset_references(source_path, field_citations, artifact_family)
-    report_grade = (
-        details.get("system_report_grade_assessment")
-        if isinstance(details.get("system_report_grade_assessment"), Mapping)
-        else {}
-    )
+    report_grade = mapping_field(details, "system_report_grade_assessment")
     profile_payload = {
         "profile_version": "windows-system-source-citation-profile-v1",
         "parser_version": PARSER_VERSION,
@@ -394,7 +368,7 @@ def system_source_citation_profile(artifact_family: str, details: Mapping[str, o
         "binary_offset_references": binary_refs,
         "semantic_identity_hash": stable_windows_system_json_sha256(semantics),
         "correlation_targets": system_correlation_targets(artifact_family),
-        "reportability_decision": system_reportability_decision(artifact_family, report_grade, details),
+        "reportability_decision": system_reportability_decision(artifact_family, report_grade),
         "validation_summary": {
             "validation_required": True,
             "commercial_grade_ready": False,
@@ -562,9 +536,12 @@ def first_line_containing(lines: Sequence[str], value: str) -> tuple[int, str]:
     for index, line in enumerate(lines, start=1):
         if needle in line.lower():
             return index, line.strip()
+    tokens = [token for token in re.split(r"[\s=,;|]+", needle) if len(token) >= 4][:4]
+    if not tokens:
+        return 0, ""
     for index, line in enumerate(lines, start=1):
-        tokens = [token for token in re.split(r"[\s=,;|]+", needle) if len(token) >= 4]
-        if tokens and all(token in line.lower() for token in tokens[:4]):
+        lowered = line.lower()
+        if all(token in lowered for token in tokens):
             return index, line.strip()
     return 0, ""
 
@@ -576,7 +553,7 @@ def source_binary_offset_references(
 ) -> list[dict[str, object]]:
     if artifact_family != "wmi" or source_path is None or not source_path.is_file():
         return []
-    blob = read_prefix(source_path, WMI_SCAN_LIMIT)
+    lowered_blob = read_prefix(source_path, WMI_SCAN_LIMIT).lower()
     refs: list[dict[str, object]] = []
     seen: set[tuple[str, int, str]] = set()
     for citation in field_citations:
@@ -587,7 +564,7 @@ def source_binary_offset_references(
             needle = value.encode(encoding, errors="ignore")
             if not needle:
                 continue
-            offset = blob.lower().find(needle.lower())
+            offset = lowered_blob.find(needle.lower())
             if offset < 0:
                 continue
             key = (str(citation.get("field") or ""), offset, encoding)

@@ -14,21 +14,17 @@ from ..._walk import sorted_evidence_files
 from ..common import isoformat_from_timestamp
 from .constants import (
     PROVIDER_NAME,
-    SYSTEM_NATIVE_CAPABILITIES,
     SYSTEM_REPORT_GRADE_BLOCKERS,
 )
 from .manifest import with_system_deep_parser_manifest
 from .review import (
-    system_commercial_uplift_evidence,
-    system_core_accuracy_gates,
-    system_forensic_review,
-    system_report_grade_assessment,
-    system_validation_matrix,
+    system_review_fields,
 )
 from .values import (
     decode_text_auto,
     first_text,
     local_name,
+    mapping_field,
     preview_text,
     read_lines,
     source_details,
@@ -313,28 +309,25 @@ def wifi_profile_review_profile(path: Path, profile: Mapping[str, object]) -> di
         "enterprise_authentication_candidate": bool(profile.get("use_one_x")) or "802.1x" in auth or "eap" in auth,
         "hidden_network": bool(profile.get("hidden_network")),
         "auto_connect": str(profile.get("connection_mode") or "").lower() == "auto",
-        "mac_randomization_enabled": str((profile.get("mac_randomization") or {}).get("enabled") if isinstance(profile.get("mac_randomization"), Mapping) else "").lower() == "true",
+        "mac_randomization_enabled": str(mapping_field(profile, "mac_randomization").get("enabled")).lower() == "true",
         "correlation_targets": ["WLAN-AutoConfig EVTX", "NetworkList registry", "SRUM network rows", "DNS cache", "browser/network artifacts"],
         "reportability_warning": "Profile configuration is not proof of actual connection time without WLAN event/log correlation.",
     }
 
 
-def wifi_profile_risk_flags(profile: Mapping[str, object], review_profile: Mapping[str, object] | None = None) -> list[str]:
+def wifi_profile_risk_flags(profile: Mapping[str, object], review_profile: Mapping[str, object]) -> list[str]:
     flags = ["wifi-profile"]
-    review_profile = review_profile or {}
-    authentication = str(profile.get("authentication") or "").lower()
-    encryption = str(profile.get("encryption") or "").lower()
-    if authentication in {"open", "none"} or encryption in {"none", "wep"}:
+    if review_profile.get("security_level") == "weak-or-open":
         flags.append("weak-or-open-wifi-profile")
     if review_profile.get("enterprise_authentication_candidate"):
         flags.append("wifi-enterprise-profile")
-    elif authentication:
+    elif profile.get("authentication"):
         flags.append("wifi-personal-or-shared-profile")
     if review_profile.get("credential_material_present"):
         flags.append("wifi-credential-material-present-redacted")
     if review_profile.get("hidden_network"):
         flags.append("hidden-wifi-profile")
-    if str((profile.get("mac_randomization") or {}).get("enabled") if isinstance(profile.get("mac_randomization"), Mapping) else "").lower() == "true":
+    if review_profile.get("mac_randomization_enabled"):
         flags.append("wifi-mac-randomization-enabled")
     return unique_preserve_order(flags)
 
@@ -346,9 +339,11 @@ def collect_firewall_logs(root: Path) -> Iterable[ArtifactRecord]:
             continue
         rows = parse_firewall_log(path)
         stat_result = path.stat()
+        source_hashes = {"sha256": compute_sha256(path)}
+        blocked_count = sum(1 for row in rows if row.get("action", "").upper() == "DROP")
         validation_checks = {
             "w3c_fields_present": bool(rows),
-            "blocked_entries_present": any(row.get("action", "").upper() == "DROP" for row in rows),
+            "blocked_entries_present": bool(blocked_count),
             "allowed_entries_present": any(row.get("action", "").upper() == "ALLOW" for row in rows),
             "firewall_rule_store_correlated": False,
             "firewall_policy_export_validated": False,
@@ -361,49 +356,26 @@ def collect_firewall_logs(root: Path) -> Iterable[ArtifactRecord]:
             details=with_system_deep_parser_manifest("firewall", {
                 **source_details(path, "w3c-log"),
                 "entry_count": len(rows),
-                "blocked_count": sum(1 for row in rows if row.get("action", "").upper() == "DROP"),
+                "blocked_count": blocked_count,
                 "sample_entries": rows[:20],
                 "coverage_status": "firewall-w3c-log-normalized",
                 "reportability": "triage",
                 "parser_confidence": "medium" if rows else "low",
                 "validation_required": True,
-                "validation_checks": validation_checks,
-                "core_accuracy_gates": system_core_accuracy_gates(
+                **system_review_fields(
                     "firewall",
-                    {
-                        "source_path": str(path.resolve()),
-                        "source_hashes": {"sha256": compute_sha256(path)},
-                        "validation_checks": validation_checks,
-                        "sample_entries": rows[:20],
-                    },
-                ),
-                "system_validation_matrix": system_validation_matrix("firewall", validation_checks),
-                "system_report_grade_assessment": system_report_grade_assessment("firewall", validation_checks),
-                "system_native_capabilities": dict(SYSTEM_NATIVE_CAPABILITIES),
-                "commercial_uplift_evidence": system_commercial_uplift_evidence(
-                    "firewall",
-                    {
-                        "source_path": str(path.resolve()),
-                        "source_hashes": {"sha256": compute_sha256(path)},
-                        "artifact_type": "firewall-log",
-                        "system_validation_matrix": system_validation_matrix("firewall", validation_checks),
-                        "system_report_grade_assessment": system_report_grade_assessment("firewall", validation_checks),
-                    },
-                ),
-                "forensic_review": system_forensic_review(
-                    "firewall",
-                    [
-                        f"entry_count={len(rows)}",
-                        f"blocked_count={sum(1 for row in rows if row.get('action', '').upper() == 'DROP')}",
-                    ],
+                    path,
+                    source_hashes,
                     validation_checks,
+                    gate_evidence={"sample_entries": rows[:20]},
+                    primary_evidence=[f"entry_count={len(rows)}", f"blocked_count={blocked_count}"],
                 ),
                 "commercial_grade_ready": False,
                 "commercial_grade_blockers": SYSTEM_REPORT_GRADE_BLOCKERS,
                 "modified_at": isoformat_from_timestamp(stat_result.st_mtime),
                 "timestamp": isoformat_from_timestamp(stat_result.st_mtime),
                 "timestamp_source": "firewall_log_modified_at",
-                "source_hashes": {"sha256": compute_sha256(path)},
+                "source_hashes": source_hashes,
                 "raw_preview": preview_text(path),
             }),
         )
