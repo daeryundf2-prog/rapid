@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import replace
 from pathlib import Path
 
@@ -12,7 +12,13 @@ from .inflate import MAX_DECOMPRESSED_STREAM_BYTES
 from .ole import read_document_bytes
 from .pdf_document import _PdfDocument
 from .pdf_fonts import _UNKNOWN_FONT, _pdf_font_map, _pdf_global_font_map, _PdfFont
-from .pdf_syntax import _PDF_REF_RE, _pdf_dict_value, _pdf_number, _pdf_string_bytes
+from .pdf_syntax import (
+    _PDF_REF_RE,
+    _pdf_dict_value,
+    _pdf_number,
+    _pdf_ref,
+    _pdf_string_bytes,
+)
 
 _PDF_TOKEN_RE = re.compile(
     rb"\((?:\\.|[^\\()]|\((?:\\.|[^\\()])*\))*\)|<[0-9A-Fa-f\s]*>|\[|\]|/[^\s/<>\[\]()%]+|[-+]?\d*\.?\d+|[A-Za-z'\"*]+|%[^\r\n]*",
@@ -76,12 +82,32 @@ class _TextLayout:
         self.last_end_x = self.pen_x = self.pen_x + len(text) * self.size * 0.5
 
 
-def _pdf_content_text(content: bytes, fonts: Mapping[bytes, _PdfFont], default_font: _PdfFont) -> str:
+def _pdf_content_tokens(contents: Iterable[bytes | None]) -> Iterator[bytes]:
+    """Tokens of the streams one page or form is divided into; None stands for a stream that cannot be read.
+
+    A stream without text operators (long vector drawings) is not tokenized unless a text object
+    or font of an earlier stream reaches into it."""
+    in_text = False
+    for content in contents:
+        if content is None:
+            in_text = True
+            continue
+        if not in_text and b"BT" not in content and b"Tf" not in content:
+            continue
+        for match in _PDF_TOKEN_RE.finditer(content):
+            token = match.group(0)
+            if token == b"BT":
+                in_text = True
+            elif token == b"ET":
+                in_text = False
+            yield token
+
+
+def _pdf_content_text(contents: Iterable[bytes | None], fonts: Mapping[bytes, _PdfFont], default_font: _PdfFont) -> str:
     layout = _TextLayout()
     font: object = default_font
     operands: list[bytes] = []
-    for match in _PDF_TOKEN_RE.finditer(content):
-        token = match.group(0)
+    for token in _pdf_content_tokens(contents):
         first = token[:1]
         if first == b"%":
             continue
@@ -123,6 +149,15 @@ def _pdf_content_text(content: bytes, fonts: Mapping[bytes, _PdfFont], default_f
     return "".join(layout.out)
 
 
+def _pdf_content_refs(doc: _PdfDocument, page: bytes) -> list[int]:
+    """Object numbers of a page's content streams: one reference, an array, or a reference to an array."""
+    contents = _pdf_dict_value(page, b"Contents") or b""
+    array = doc.get(_pdf_ref(contents))
+    if array is not None and array.stream is None:
+        contents = array.dictionary
+    return [int(number) for number, _generation in _PDF_REF_RE.findall(contents)]
+
+
 _PDF_NAMED_REF_RE = re.compile(rb"/([^\s/<>\[\]()]+)\s+(\d+)\s+\d+\s+R")
 
 
@@ -147,7 +182,7 @@ def _pdf_form_texts(
         form_fonts = {**fonts, **_pdf_font_map(doc, form_resources)}
         content = doc.stream_bytes(obj)
         if content and b"BT" in content:
-            texts.append(_pdf_content_text(content, form_fonts, default_font))
+            texts.append(_pdf_content_text([content], form_fonts, default_font))
         if form_resources:
             texts.extend(_pdf_form_texts(doc, form_resources, form_fonts, default_font, depth=depth + 1))
     return texts
@@ -176,18 +211,10 @@ def extract_pdf_document_text(path: Path, *, max_stream_bytes: int = MAX_DECOMPR
     for page in pages:
         resources = doc.page_resources(page)
         fonts = {**global_fonts, **_pdf_font_map(doc, resources)}
-        contents = _pdf_dict_value(page.dictionary, b"Contents") or b""
-        refs = [int(number) for number, _gen in _PDF_REF_RE.findall(contents)]
-        page_text: list[str] = []
-        for ref in refs:
-            obj = doc.get(ref)
-            if obj is None:
-                continue
-            content = doc.stream_bytes(obj)
-            if content and b"BT" in content:
-                page_text.append(_pdf_content_text(content, fonts, default_font))
+        streams = [obj for ref in _pdf_content_refs(doc, page.dictionary) if (obj := doc.get(ref)) is not None]
+        page_text = [_pdf_content_text((doc.stream_bytes(obj) for obj in streams), fonts, default_font)]
         page_text.extend(_pdf_form_texts(doc, resources, fonts, default_font, depth=0))
-        text = "".join(page_text)
+        text = "\n".join(item for item in page_text if item)
         if not text.strip() and b"/XObject" in resources:
             image_only_pages += 1
         texts.append(text)
@@ -198,7 +225,7 @@ def extract_pdf_document_text(path: Path, *, max_stream_bytes: int = MAX_DECOMPR
                 continue
             content = doc.stream_bytes(obj)
             if content and b"BT" in content:
-                texts.append(_pdf_content_text(content, _pdf_font_map(doc, b""), default_font))
+                texts.append(_pdf_content_text([content], _pdf_font_map(doc, b""), default_font))
     body = "\n".join(item for item in texts if item)
     glyph_only = sum(font.glyph_only for font in doc.fonts.values())
     glyph_note = (

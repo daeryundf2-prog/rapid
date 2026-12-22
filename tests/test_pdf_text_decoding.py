@@ -145,6 +145,34 @@ class DocumentStructureTests(unittest.TestCase):
                 self.assertEqual(found.text, "kept")
                 self.assertEqual(len(found.warnings), 1)
 
+    def test_contents_given_as_a_reference_to_an_array(self) -> None:
+        """7.7.3.3 Table 30: Contents is a stream or an array of streams, and 7.3.10 lets any value be a reference."""
+        page = b"<< /Type /Page /Contents 6 0 R /Resources << /Font << /F1 5 0 R >> >> >>"
+        parts = {4: stream(b"BT /F1 10 Tf 72 720 Td (kept) Tj ET"), 7: stream(b"BT /F1 10 Tf 72 700 Td (too) Tj ET")}
+        self.assertEqual(extract(pdf({3: page, **parts, 5: WIN_FONT, 6: b"[4 0 R 7 0 R]"})).text, "kept\ntoo")
+
+    def test_content_streams_of_a_page_are_one_stream(self) -> None:
+        """7.8.2 / Table 30: "as if all of the streams in the array were concatenated"; they may be divided between any
+        two tokens, so a text object, its font and even an operand can come from an earlier stream."""
+        page = b"<< /Type /Page /Contents [4 0 R 6 0 R] /Resources << /Font << /F1 5 0 R >> >> >>"
+        begin = b"BT /F1 10 Tf 72 720 Td (first) Tj"
+        for name, one, two, expected in (
+            ("open text object", begin, b"0 -20 Td (second) Tj ET", "first\nsecond"),
+            ("open operand", begin + b" 0 -20 Td (second)", b"Tj ET", "first\nsecond"),
+            ("font set before", b"/F1 10 Tf", b"BT 72 720 Td (\\216) Tj ET", "\u00e9"),
+            ("two text objects", begin + b" ET", b"BT /F1 10 Tf 72 600 Td (second) Tj ET", "first\nsecond"),
+        ):
+            with self.subTest(name=name):
+                self.assertEqual(extract(pdf({3: page, 4: stream(one), 5: MAC_FONT, 6: stream(two)})).text, expected)
+        damaged = b"<< /Filter /FlateDecode >>\nstream\nxxxx\nendstream"
+        found = extract(pdf({3: page, 4: damaged, 5: WIN_FONT, 6: stream(b"0 -20 Td (second) Tj ET")}))
+        self.assertEqual((found.text, len(found.warnings)), ("second", 1))
+
+    def test_form_text_is_not_glued_to_the_page_text(self) -> None:
+        page = b"<< /Type /Page /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> /XObject << /Fm0 6 0 R >> >> >>"
+        form = stream(b"BT /F1 10 Tf (form) Tj ET", b"/Type /XObject /Subtype /Form /BBox [0 0 9 9]")
+        self.assertEqual(extract(pdf({3: page, 4: stream(b"BT /F1 10 Tf (page) Tj ET /Fm0 Do"), 5: WIN_FONT, 6: form})).text, "page\nform")
+
     def test_resources_are_inherited_from_the_nearest_parent(self) -> None:
         """7.7.3.4: a page without /Resources uses those of its ancestor, not of another branch with the same font name."""
         content = stream(b"BT /F1 10 Tf 72 720 Td (\\216) Tj ET")
