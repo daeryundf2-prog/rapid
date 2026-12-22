@@ -260,6 +260,11 @@ def _select_ntfs_partition(
     raise NTFSMetadataError("no filesystem partition found in mmls output")
 
 
+def _is_ntfs_volume(runner: CommandRunner, source: Path) -> bool:
+    """Whether the image itself is an NTFS volume."""
+    return "ntfs" in probe_partition_filesystem(runner, source, 0) if image_is_ewf(source) else partition_has_ntfs_oem_id(source, 0)
+
+
 def _icat_failure(result: subprocess.CompletedProcess[bytes]) -> str:
     return f"icat exit {result.returncode}: {(result.stderr or b'').decode('utf-8', 'replace').strip()[:300]}"
 
@@ -350,15 +355,19 @@ def extract_ntfs_metadata(
     out_dir.mkdir(parents=True, exist_ok=True)
 
     mmls_result = runner(["mmls", str(source)])
-    if mmls_result.returncode != 0:
-        raise NTFSMetadataError(f"mmls failed: {(mmls_result.stderr or '').strip()[:400]}")
-    partitions = parse_mmls_partitions(mmls_result.stdout or "")
-    if not partitions:
-        raise NTFSMetadataError("mmls produced no partition rows")
-    sector, selection_method = _select_ntfs_partition(
-        runner, source, mmls_result.stdout or "", partitions, partition_start_sector
-    )
+    partitions = parse_mmls_partitions(mmls_result.stdout or "") if mmls_result.returncode == 0 else []
     sector_size = mmls_sector_size_bytes(mmls_result.stdout or "") or 512
+    if partitions:
+        sector, selection_method = _select_ntfs_partition(
+            runner, source, mmls_result.stdout or "", partitions, partition_start_sector
+        )
+    elif partition_start_sector in (None, 0) and _is_ntfs_volume(runner, source):
+        # WHY: Image format: an image of one volume has no partition table; its first sector is the boot sector.
+        sector, selection_method = 0, "volume-image"
+    elif mmls_result.returncode != 0:
+        raise NTFSMetadataError(f"mmls failed: {(mmls_result.stderr or '').strip()[:400]}")
+    else:
+        raise NTFSMetadataError("mmls produced no partition rows")
     partition_row = next(
         (row for row in partitions if int(row.get("start_sector") or -1) == sector),
         {"start_sector": sector},

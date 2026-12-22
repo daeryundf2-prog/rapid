@@ -334,6 +334,14 @@ class SyntheticDiskTests(unittest.TestCase):
         self.assertEqual((partition["start_sector"], partition["selection_method"], partition["filesystem_verified"]), (100_000, "ntfs-oem-id-probe", True))
         self.assertEqual(partition["not_examined_start_sectors"], [2048, 200_000])
 
+    def test_image_of_one_volume_is_read(self) -> None:
+        """Sleuth Kit dos.c refuses an NTFS boot sector as a partition table, so mmls fails on the image of a volume."""
+        found = SyntheticDisk(self.folder, {0: (1, "", "C")}, table=False).extract()
+        self.assertEqual((found["extraction_status"], content(found["outputs"]["mft"])), ("complete", "C:0"))
+        self.assertEqual((found["partition"]["selection_method"], found["partition"]["byte_offset"], found["partition"]["filesystem_verified"]), ("volume-image", 0, True))
+        with self.assertRaisesRegex(NTFSMetadataError, "Cannot determine partition type"):
+            SyntheticDisk(self.folder, {0: (1, "", "")}, table=False).extract()
+
 
 if __name__ == "__main__":
     unittest.main()
