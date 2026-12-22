@@ -5,6 +5,7 @@ from __future__ import annotations
 import sqlite3
 from collections.abc import Mapping, Sequence
 from pathlib import Path
+from typing import NamedTuple
 
 from fastapi import HTTPException
 
@@ -61,6 +62,81 @@ def _table_page_filter(
     return where_sql, order_sql, params
 
 
+class _TablePage(NamedTuple):
+    columns: list[str]
+    column_count: int
+    primary_key_columns: list[str]
+    rows: list[dict[str, object]]
+    total: int
+
+
+def _read_table_page(
+    connection: sqlite3.Connection,
+    source_path: Path,
+    table: str,
+    *,
+    offset: int,
+    limit: int,
+    where_column: str | None,
+    where_contains: str | None,
+    order_by: str | None,
+    descending: bool,
+) -> _TablePage:
+    """The requested rows and the filtered total; 404/400 for an unknown table or column."""
+    tables = set(list_sqlite_tables(connection))
+    if table not in tables:
+        raise HTTPException(status_code=404, detail="table not found in SQLite database")
+    quoted_table = quote_sqlite_identifier(table)
+    column_rows = connection.execute(f"PRAGMA table_info({quoted_table})").fetchall()
+    all_columns = [str(row["name"]) for row in column_rows]
+    if not all_columns:
+        raise HTTPException(status_code=400, detail="table has no readable columns")
+    selected_columns = all_columns[:SQLITE_PREVIEW_COLUMN_LIMIT]
+    where_sql, order_sql, params = _table_page_filter(
+        all_columns,
+        where_column=where_column,
+        where_contains=where_contains,
+        order_by=order_by,
+        descending=descending,
+    )
+    count_row = connection.execute(f"SELECT COUNT(*) AS count FROM {quoted_table}{where_sql}", params).fetchone()
+    total = int(count_row["count"] or 0)
+    primary_key_columns = sqlite_primary_key_columns(column_rows)
+    query_hash = sqlite_table_query_hash(
+        table=table,
+        columns=selected_columns,
+        offset=offset,
+        limit=limit,
+        where_column=where_column,
+        where_contains=where_contains,
+        order_by=order_by,
+        descending=descending,
+    )
+    row_cursor, rowid_available = select_sqlite_rows(
+        connection,
+        selected_columns,
+        f"{quoted_table}{where_sql}{order_sql} LIMIT ? OFFSET ?",
+        [*params, limit, offset],
+    )
+    rows = [
+        sqlite_row_entry(
+            row,
+            source_path=source_path,
+            table=table,
+            columns=selected_columns,
+            primary_key_columns=primary_key_columns,
+            row_number=offset + index,
+            rowid_available=rowid_available,
+            offset=offset,
+            limit=limit,
+            query_hash=query_hash,
+            source_context="page",
+        )
+        for index, row in enumerate(row_cursor, start=1)
+    ]
+    return _TablePage(selected_columns, len(all_columns), primary_key_columns, rows, total)
+
+
 def build_sqlite_table_page(
     *,
     run_id: str,
@@ -76,28 +152,10 @@ def build_sqlite_table_page(
     provenance: dict[str, object] = {}
     try:
         with open_sqlite_viewer_snapshot(source_path, provenance=provenance) as (connection, _):
-            tables = set(list_sqlite_tables(connection))
-            if table not in tables:
-                raise HTTPException(status_code=404, detail="table not found in SQLite database")
-            quoted_table = quote_sqlite_identifier(table)
-            column_rows = connection.execute(f"PRAGMA table_info({quoted_table})").fetchall()
-            all_columns = [str(row["name"]) for row in column_rows]
-            if not all_columns:
-                raise HTTPException(status_code=400, detail="table has no readable columns")
-            selected_columns = all_columns[:SQLITE_PREVIEW_COLUMN_LIMIT]
-            where_sql, order_sql, params = _table_page_filter(
-                all_columns,
-                where_column=where_column,
-                where_contains=where_contains,
-                order_by=order_by,
-                descending=descending,
-            )
-            count_row = connection.execute(f"SELECT COUNT(*) AS count FROM {quoted_table}{where_sql}", params).fetchone()
-            total = int(count_row["count"] or 0)
-            primary_key_columns = sqlite_primary_key_columns(column_rows)
-            query_hash = sqlite_table_query_hash(
-                table=table,
-                columns=selected_columns,
+            page = _read_table_page(
+                connection,
+                source_path,
+                table,
                 offset=offset,
                 limit=limit,
                 where_column=where_column,
@@ -105,36 +163,15 @@ def build_sqlite_table_page(
                 order_by=order_by,
                 descending=descending,
             )
-            row_cursor, rowid_available = select_sqlite_rows(
-                connection,
-                selected_columns,
-                f"{quoted_table}{where_sql}{order_sql} LIMIT ? OFFSET ?",
-                [*params, limit, offset],
-            )
-            rows = [
-                sqlite_row_entry(
-                    row,
-                    source_path=source_path,
-                    table=table,
-                    columns=selected_columns,
-                    primary_key_columns=primary_key_columns,
-                    row_number=offset + index,
-                    rowid_available=rowid_available,
-                    offset=offset,
-                    limit=limit,
-                    query_hash=query_hash,
-                    source_context="page",
-                )
-                for index, row in enumerate(row_cursor, start=1)
-            ]
     except sqlite3.DatabaseError as exc:
         raise HTTPException(status_code=400, detail=f"SQLite table page failed: {exc}") from exc
+    rows, total = page.rows, page.total
     next_offset = offset + len(rows)
     has_next = next_offset < total
     page_manifest = build_sqlite_table_page_manifest(
         source_path=source_path,
         table=table,
-        columns=selected_columns,
+        columns=page.columns,
         rows=rows,
         offset=offset,
         limit=limit,
@@ -144,7 +181,7 @@ def build_sqlite_table_page(
         order_by=order_by,
         descending=descending,
     )
-    page_tables = [{"name": table, "columns": selected_columns, "rows": rows, "column_count": len(all_columns)}]
+    page_tables = [{"name": table, "columns": page.columns, "rows": rows, "column_count": page.column_count}]
     validation_plan = build_sqlite_viewer_report_grade_validation_plan(
         context="sqlite-table-page",
         source_path=source_path,
@@ -169,9 +206,9 @@ def build_sqlite_table_page(
         "path": str(source_path),
         "name": source_path.name,
         "table": table,
-        "columns": selected_columns,
-        "column_count": len(all_columns),
-        "primary_key_columns": primary_key_columns,
+        "columns": page.columns,
+        "column_count": page.column_count,
+        "primary_key_columns": page.primary_key_columns,
         "rows": rows,
         "pagination": {
             "offset": offset,

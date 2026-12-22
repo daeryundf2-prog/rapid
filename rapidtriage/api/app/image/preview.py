@@ -23,120 +23,130 @@ from .review_evidence import (
 )
 
 
+def _image_payload(source_path: Path, run_id: str | None) -> dict[str, object]:
+    """The ``image`` block of a preview, from the image record of the media collector."""
+    from ....artifacts.media import build_image_record
+
+    artifact = build_image_record(source_path)
+    details = artifact.details
+    thumbnail = details.get("thumbnail_preview") if isinstance(details.get("thumbnail_preview"), dict) else {}
+    gallery_page = image_gallery_page_profile(run_id=run_id, source_path=source_path, details=details)
+    ocr_queue_page = source_ocr_queue_profile(run_id=run_id, source_path=source_path)
+    translation_review = source_ocr_translation_profile(run_id=run_id, source_path=source_path, details=details)
+    gallery_manifest = details.get("image_gallery_manifest") if isinstance(details.get("image_gallery_manifest"), dict) else {}
+    validation_plan = build_image_gallery_report_grade_validation_plan(
+        context="image-preview",
+        source_path=source_path,
+        details=details,
+        gallery_manifest=gallery_manifest,
+        gallery_page_profile=gallery_page,
+    )
+    core_accuracy_gates = image_viewer_core_accuracy_gates(
+        source_path=source_path,
+        details=details,
+        gallery_manifest=gallery_manifest,
+        validation_plan=validation_plan,
+    )
+    return {
+        "decoded": bool(details.get("decoded")),
+        # Why there are no pixels (decoder-unavailable = 썸네일 꺼짐(Pillow 없음), not a damaged file).
+        "decode_status": str(details.get("decode_status") or ""),
+        "decode_reason": str(details.get("decode_reason") or ""),
+        "width": details.get("width"),
+        "height": details.get("height"),
+        "channel_count": details.get("channel_count"),
+        "hashes": details.get("hashes") if isinstance(details.get("hashes"), dict) else {},
+        "perceptual_hash": str(details.get("perceptual_hash") or ""),
+        "similarity_bucket": str(details.get("similarity_bucket") or ""),
+        "visual_classification": details.get("visual_classification") if isinstance(details.get("visual_classification"), dict) else {},
+        "thumbnail_preview": thumbnail,
+        "ocr_plan": details.get("ocr_plan") if isinstance(details.get("ocr_plan"), dict) else {},
+        "translation_plan": details.get("translation_plan") if isinstance(details.get("translation_plan"), dict) else {},
+        "ocr_sidecar": details.get("ocr_sidecar") if isinstance(details.get("ocr_sidecar"), dict) else {},
+        "translation_sidecar": details.get("translation_sidecar") if isinstance(details.get("translation_sidecar"), dict) else {},
+        "ocr_queue_profile": ocr_queue_page,
+        "korean_ocr_translation_profile": translation_review,
+        "korean_ocr_translation_report_grade_validation_plan": details.get(
+            "korean_ocr_translation_report_grade_validation_plan"
+        )
+        if isinstance(details.get("korean_ocr_translation_report_grade_validation_plan"), dict)
+        else {},
+        "korean_ocr_translation_report_grade_validation_plan_hash": str(
+            details.get("korean_ocr_translation_report_grade_validation_plan_hash") or ""
+        ),
+        "gallery_review": {
+            "commercial_gap_ids": [VIEWER_WORKFLOW_GAP_IDS["gallery"]],
+            "tag_suggestions": image_tag_suggestions(details),
+            "report_selection_hint": "Use review marks to include the image after verifying source hashes and context.",
+            "similarity_bucket_key": str(details.get("similarity_bucket") or ""),
+            "compare_ready": bool(details.get("perceptual_hash")),
+            "gallery_page_url": gallery_page.get("default_page_url"),
+        },
+        "gallery_page_profile": gallery_page,
+        "image_gallery_manifest": gallery_manifest,
+        "image_gallery_manifest_hash": str(gallery_manifest.get("manifest_hash") or ""),
+        "gallery_review_assessment": image_gallery_review_assessment(details),
+        "image_gallery_report_grade_validation_plan": validation_plan,
+        "image_gallery_report_grade_validation_plan_hash": validation_plan["validation_plan_sha256"],
+        "core_accuracy_gates": core_accuracy_gates,
+        "commercial_uplift_evidence": image_viewer_commercial_uplift_evidence(
+            source_path=source_path,
+            details=details,
+            gallery_manifest=gallery_manifest,
+            validation_plan=validation_plan,
+        ),
+        "ocr_queue_assessment": details.get("ocr_queue_assessment") if isinstance(details.get("ocr_queue_assessment"), dict) else {},
+        "korean_ocr_translation_workflow": details.get("korean_ocr_translation_workflow") if isinstance(details.get("korean_ocr_translation_workflow"), dict) else {},
+    }
+
+
+def _failed_image_payload(source_path: Path, run_id: str | None, error: str) -> dict[str, object]:
+    """The ``image`` block when the image record could not be built."""
+    validation_plan = build_image_gallery_report_grade_validation_plan(
+        context="image-preview-error",
+        source_path=source_path,
+        details={},
+        gallery_manifest={},
+        gallery_page_profile=image_gallery_page_profile(run_id=run_id, source_path=source_path, details={}),
+    )
+    core_accuracy_gates = image_viewer_core_accuracy_gates(
+        source_path=source_path,
+        details={},
+        validation_plan=validation_plan,
+    )
+    return {
+        "decoded": False,
+        "error": error,
+        "hashes": {},
+        "gallery_review": {
+            "commercial_gap_ids": [VIEWER_WORKFLOW_GAP_IDS["gallery"]],
+            "tag_suggestions": ["image-review-needed"],
+            "report_selection_hint": "Open the authoritative image and compute hashes before report use.",
+            "similarity_bucket_key": "",
+            "compare_ready": False,
+        },
+        "gallery_page_profile": image_gallery_page_profile(run_id=run_id, source_path=source_path, details={}),
+        "image_gallery_manifest": {},
+        "image_gallery_manifest_hash": "",
+        "ocr_queue_profile": source_ocr_queue_profile(run_id=run_id, source_path=source_path),
+        "korean_ocr_translation_profile": source_ocr_translation_profile(run_id=run_id, source_path=source_path, details={}),
+        "gallery_review_assessment": image_gallery_review_assessment({}),
+        "image_gallery_report_grade_validation_plan": validation_plan,
+        "image_gallery_report_grade_validation_plan_hash": validation_plan["validation_plan_sha256"],
+        "core_accuracy_gates": core_accuracy_gates,
+        "commercial_uplift_evidence": image_viewer_commercial_uplift_evidence(
+            source_path=source_path,
+            details={},
+            validation_plan=validation_plan,
+        ),
+    }
+
+
 def build_image_preview(source_path: Path, *, image_url: str, run_id: str | None = None) -> dict[str, object]:
     try:
-        from ....artifacts.media import build_image_record
-
-        artifact = build_image_record(source_path)
-        details = artifact.details
-        thumbnail = details.get("thumbnail_preview") if isinstance(details.get("thumbnail_preview"), dict) else {}
-        gallery_page = image_gallery_page_profile(run_id=run_id, source_path=source_path, details=details)
-        ocr_queue_page = source_ocr_queue_profile(run_id=run_id, source_path=source_path)
-        translation_review = source_ocr_translation_profile(run_id=run_id, source_path=source_path, details=details)
-        gallery_manifest = details.get("image_gallery_manifest") if isinstance(details.get("image_gallery_manifest"), dict) else {}
-        validation_plan = build_image_gallery_report_grade_validation_plan(
-            context="image-preview",
-            source_path=source_path,
-            details=details,
-            gallery_manifest=gallery_manifest,
-            gallery_page_profile=gallery_page,
-        )
-        core_accuracy_gates = image_viewer_core_accuracy_gates(
-            source_path=source_path,
-            details=details,
-            gallery_manifest=gallery_manifest,
-            validation_plan=validation_plan,
-        )
-        image_payload = {
-            "decoded": bool(details.get("decoded")),
-            # Why there are no pixels (decoder-unavailable = 썸네일 꺼짐(Pillow 없음), not a damaged file).
-            "decode_status": str(details.get("decode_status") or ""),
-            "decode_reason": str(details.get("decode_reason") or ""),
-            "width": details.get("width"),
-            "height": details.get("height"),
-            "channel_count": details.get("channel_count"),
-            "hashes": details.get("hashes") if isinstance(details.get("hashes"), dict) else {},
-            "perceptual_hash": str(details.get("perceptual_hash") or ""),
-            "similarity_bucket": str(details.get("similarity_bucket") or ""),
-            "visual_classification": details.get("visual_classification") if isinstance(details.get("visual_classification"), dict) else {},
-            "thumbnail_preview": thumbnail,
-            "ocr_plan": details.get("ocr_plan") if isinstance(details.get("ocr_plan"), dict) else {},
-            "translation_plan": details.get("translation_plan") if isinstance(details.get("translation_plan"), dict) else {},
-            "ocr_sidecar": details.get("ocr_sidecar") if isinstance(details.get("ocr_sidecar"), dict) else {},
-            "translation_sidecar": details.get("translation_sidecar") if isinstance(details.get("translation_sidecar"), dict) else {},
-            "ocr_queue_profile": ocr_queue_page,
-            "korean_ocr_translation_profile": translation_review,
-            "korean_ocr_translation_report_grade_validation_plan": details.get(
-                "korean_ocr_translation_report_grade_validation_plan"
-            )
-            if isinstance(details.get("korean_ocr_translation_report_grade_validation_plan"), dict)
-            else {},
-            "korean_ocr_translation_report_grade_validation_plan_hash": str(
-                details.get("korean_ocr_translation_report_grade_validation_plan_hash") or ""
-            ),
-            "gallery_review": {
-                "commercial_gap_ids": [VIEWER_WORKFLOW_GAP_IDS["gallery"]],
-                "tag_suggestions": image_tag_suggestions(details),
-                "report_selection_hint": "Use review marks to include the image after verifying source hashes and context.",
-                "similarity_bucket_key": str(details.get("similarity_bucket") or ""),
-                "compare_ready": bool(details.get("perceptual_hash")),
-                "gallery_page_url": gallery_page.get("default_page_url"),
-            },
-            "gallery_page_profile": gallery_page,
-            "image_gallery_manifest": gallery_manifest,
-            "image_gallery_manifest_hash": str(gallery_manifest.get("manifest_hash") or ""),
-            "gallery_review_assessment": image_gallery_review_assessment(details),
-            "image_gallery_report_grade_validation_plan": validation_plan,
-            "image_gallery_report_grade_validation_plan_hash": validation_plan["validation_plan_sha256"],
-            "core_accuracy_gates": core_accuracy_gates,
-            "commercial_uplift_evidence": image_viewer_commercial_uplift_evidence(
-                source_path=source_path,
-                details=details,
-                gallery_manifest=gallery_manifest,
-                validation_plan=validation_plan,
-            ),
-            "ocr_queue_assessment": details.get("ocr_queue_assessment") if isinstance(details.get("ocr_queue_assessment"), dict) else {},
-            "korean_ocr_translation_workflow": details.get("korean_ocr_translation_workflow") if isinstance(details.get("korean_ocr_translation_workflow"), dict) else {},
-        }
+        image_payload = _image_payload(source_path, run_id)
     except Exception as exc:
-        validation_plan = build_image_gallery_report_grade_validation_plan(
-            context="image-preview-error",
-            source_path=source_path,
-            details={},
-            gallery_manifest={},
-            gallery_page_profile=image_gallery_page_profile(run_id=run_id, source_path=source_path, details={}),
-        )
-        core_accuracy_gates = image_viewer_core_accuracy_gates(
-            source_path=source_path,
-            details={},
-            validation_plan=validation_plan,
-        )
-        image_payload = {
-            "decoded": False,
-            "error": str(exc),
-            "hashes": {},
-            "gallery_review": {
-                "commercial_gap_ids": [VIEWER_WORKFLOW_GAP_IDS["gallery"]],
-                "tag_suggestions": ["image-review-needed"],
-                "report_selection_hint": "Open the authoritative image and compute hashes before report use.",
-                "similarity_bucket_key": "",
-                "compare_ready": False,
-            },
-            "gallery_page_profile": image_gallery_page_profile(run_id=run_id, source_path=source_path, details={}),
-            "image_gallery_manifest": {},
-            "image_gallery_manifest_hash": "",
-            "ocr_queue_profile": source_ocr_queue_profile(run_id=run_id, source_path=source_path),
-            "korean_ocr_translation_profile": source_ocr_translation_profile(run_id=run_id, source_path=source_path, details={}),
-            "gallery_review_assessment": image_gallery_review_assessment({}),
-            "image_gallery_report_grade_validation_plan": validation_plan,
-            "image_gallery_report_grade_validation_plan_hash": validation_plan["validation_plan_sha256"],
-            "core_accuracy_gates": core_accuracy_gates,
-            "commercial_uplift_evidence": image_viewer_commercial_uplift_evidence(
-                source_path=source_path,
-                details={},
-                validation_plan=validation_plan,
-            ),
-        }
+        image_payload = _failed_image_payload(source_path, run_id, str(exc))
     return {
         "preview_type": "image",
         "image_url": image_url,
