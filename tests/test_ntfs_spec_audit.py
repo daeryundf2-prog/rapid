@@ -178,5 +178,28 @@ class MftNameTests(unittest.TestCase):
         self.assertEqual((scan["records"][0]["file_name"], scan["records"][0]["file_name_decode_status"]), ("report\ufffd.pdf", "invalid-utf16"))
 
 
+class FlagNameTests(unittest.TestCase):
+    """[MS-FSCC] 2.6 File Attributes, winnt.h FILE_ATTRIBUTE_*, winioctl.h USN_REASON_*."""
+
+    def test_documented_file_attributes_are_not_unknown(self) -> None:
+        attributes = 0x0010_2220 | 0x0040_0000  # a cloud file that is not on the disk
+        scan = filesystem.parse_usn_record_scan(synth.usn_v2("a.mp4", 0x8000, synth.reference(40, 1), USERS, 0, synth.ticks(1), attributes=attributes))
+        (record,) = scan["records"]
+        self.assertEqual(record["file_attribute_names"], ["ARCHIVE", "SPARSE_FILE", "NOT_CONTENT_INDEXED", "UNPINNED", "RECALL_ON_DATA_ACCESS"])
+        self.assertEqual(record["unknown_file_attribute_mask"], 0)
+
+    def test_directory_flag_of_a_file_name_attribute(self) -> None:
+        """libfsntfs, "File attribute flags": 0x10000000 is a directory, 0x00000010 is not used by NTFS."""
+        value = synth.file_name("Users", synth.reference(5, 5), (synth.ticks(1),) * 4)
+        value = value[:56] + struct.pack("<I", 0x1000_0010 & ~0x10) + value[60:]
+        self.assertEqual(filesystem.parse_file_name_attribute(value)["file_attribute_names"], ["DIRECTORY"])
+
+    def test_documented_reasons_are_not_unknown(self) -> None:
+        for reason, name in ((0x0040_0000, "TRANSACTED_CHANGE"), (0x0080_0000, "INTEGRITY_CHANGE"), (0x0100_0000, "DESIRED_STORAGE_CLASS_CHANGE")):
+            with self.subTest(name=name):
+                (record,) = filesystem.parse_usn_record_scan(synth.usn_v2("a", reason | 0x8000_0000, synth.reference(40, 1), USERS, 0, synth.ticks(1)))["records"]
+                self.assertEqual((record["reason_flags"], record["unknown_reason_mask"], record["validation_status"]), ([name, "CLOSE"], 0, "valid"))
+
+
 if __name__ == "__main__":
     unittest.main()

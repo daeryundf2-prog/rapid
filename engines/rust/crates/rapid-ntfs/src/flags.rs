@@ -22,6 +22,9 @@ pub const USN_REASON_FLAGS: &[(u32, &str)] = &[
     (0x0008_0000, "OBJECT_ID_CHANGE"),
     (0x0010_0000, "REPARSE_POINT_CHANGE"),
     (0x0020_0000, "STREAM_CHANGE"),
+    (0x0040_0000, "TRANSACTED_CHANGE"),
+    (0x0080_0000, "INTEGRITY_CHANGE"),
+    (0x0100_0000, "DESIRED_STORAGE_CLASS_CHANGE"),
     (0x8000_0000, "CLOSE"),
 ];
 
@@ -41,10 +44,22 @@ pub const NTFS_FILE_ATTRIBUTE_NAMES: &[(u32, &str)] = &[
     (0x0000_0040, "DEVICE"),
     (0x0000_0080, "NORMAL"),
     (0x0000_0100, "TEMPORARY"),
+    (0x0000_0200, "SPARSE_FILE"),
     (0x0000_0400, "REPARSE_POINT"),
     (0x0000_0800, "COMPRESSED"),
     (0x0000_1000, "OFFLINE"),
+    (0x0000_2000, "NOT_CONTENT_INDEXED"),
     (0x0000_4000, "ENCRYPTED"),
+    (0x0000_8000, "INTEGRITY_STREAM"),
+    (0x0001_0000, "VIRTUAL"),
+    (0x0002_0000, "NO_SCRUB_DATA"),
+    (0x0004_0000, "RECALL_ON_OPEN"),
+    (0x0008_0000, "PINNED"),
+    (0x0010_0000, "UNPINNED"),
+    (0x0040_0000, "RECALL_ON_DATA_ACCESS"),
+    // $FILE_NAME marks a directory (it has an $I30 index) and a view index here, not in bit 0x10.
+    (0x1000_0000, "DIRECTORY"),
+    (0x2000_0000, "INDEX_VIEW"),
 ];
 
 const MFT_ATTRIBUTE_TYPE_NAMES: &[(u64, &str)] = &[

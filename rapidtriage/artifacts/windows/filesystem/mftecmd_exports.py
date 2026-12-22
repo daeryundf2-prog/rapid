@@ -17,7 +17,7 @@ OTHER_OUTPUT_COLUMNS = ({"redooperation", "undooperation"}, {"ownersid", "groups
 TIME_COLUMNS = dict(zip(MFT_TIMESTAMP_STOMPING_FIELDS, ("created", "lastmodified", "lastrecordchange", "lastaccess")))
 
 # WHY: Export format: UpdateReasonFlag of the USN library that MFTECmd uses names each reason as the Windows constant without its underscores.
-REASON_NAMES = {name.replace("_", "").lower(): name for name in (*USN_REASON_FLAGS.values(), "TRANSACTED_CHANGE", "INTEGRITY_CHANGE")}
+REASON_NAMES = {name.replace("_", "").lower(): name for name in USN_REASON_FLAGS.values()}
 
 
 def mftecmd_family(fields: Mapping[str, object], family: str) -> str:
