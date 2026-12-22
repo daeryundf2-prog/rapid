@@ -63,6 +63,23 @@ def search_plain_text_file(
     return matches, truncated
 
 
+def _byte_match(
+    data: bytes, index: int, keyword: str, needle: bytes, *, context: int, base_offset: int = 0
+) -> dict[str, object]:
+    """The match of ``needle`` at ``data[index]``; ``base_offset`` is the file offset of ``data``."""
+    snippet = data[max(0, index - context) : min(len(data), index + len(needle) + context)]
+    offset = base_offset + index
+    return {
+        "keyword": keyword,
+        "line": f"byte:{offset}",
+        "offset": offset,
+        "offset_hex": f"0x{offset:08x}",
+        "byte_length": len(needle),
+        "snippet": "".join(chr(byte) if 32 <= byte < 127 else "." for byte in snippet),
+        "hex_snippet": " ".join(f"{byte:02x}" for byte in snippet[:256]),
+    }
+
+
 def search_binary_file(
     source_path: Path,
     keywords: Sequence[str],
@@ -82,20 +99,7 @@ def search_binary_file(
             index = lowered.find(needle, start)
             if index < 0:
                 break
-            snippet_start = max(0, index - context)
-            snippet_end = min(len(data), index + len(needle) + context)
-            snippet = data[snippet_start:snippet_end]
-            matches.append(
-                {
-                    "keyword": keyword,
-                    "line": f"byte:{index}",
-                    "offset": index,
-                    "offset_hex": f"0x{index:08x}",
-                    "byte_length": len(needle),
-                    "snippet": "".join(chr(byte) if 32 <= byte < 127 else "." for byte in snippet),
-                    "hex_snippet": " ".join(f"{byte:02x}" for byte in snippet[:256]),
-                }
-            )
+            matches.append(_byte_match(data, index, keyword, needle, context=context))
             start = index + max(len(needle), 1)
     matches.sort(key=lambda item: int(item["offset"]))
     return matches[:limit], len(matches) >= limit
@@ -141,20 +145,7 @@ def search_large_byte_window_file(
             absolute_offset = start_offset + index
             if absolute_offset >= scan_end_offset:
                 break
-            snippet_start = max(0, index - context)
-            snippet_end = min(len(data), index + len(needle) + context)
-            snippet = data[snippet_start:snippet_end]
-            matches.append(
-                {
-                    "keyword": keyword,
-                    "line": f"byte:{absolute_offset}",
-                    "offset": absolute_offset,
-                    "offset_hex": f"0x{absolute_offset:08x}",
-                    "byte_length": len(needle),
-                    "snippet": "".join(chr(byte) if 32 <= byte < 127 else "." for byte in snippet),
-                    "hex_snippet": " ".join(f"{byte:02x}" for byte in snippet[:256]),
-                }
-            )
+            matches.append(_byte_match(data, index, keyword, needle, context=context, base_offset=start_offset))
             last_match_offset = absolute_offset
             local_start = index + max(len(needle), 1)
         if len(matches) >= limit:

@@ -13,21 +13,54 @@ from fastapi import HTTPException
 from ..helpers import optional_int_for_api
 from ..search import source_search_keywords_digest, source_search_source_digest
 
+SQLITE_TOKEN_PROFILE = "source-search-sqlite-resume-v1"
+FILE_TOKEN_PROFILE = "source-search-file-resume-v1"
 
-def encode_source_search_resume_token(*, source_path: Path, keywords: Sequence[str], state: Mapping[str, object]) -> str:
-    safe_state = {
-        key: state[key]
-        for key in ("table", "next_row_number", "reason", "scanned_row_count", "match_count", "rowid")
-        if key in state
-    }
+
+def _encode_token(
+    profile_version: str,
+    state_keys: Sequence[str],
+    *,
+    source_path: Path,
+    keywords: Sequence[str],
+    state: Mapping[str, object],
+) -> str:
     payload = {
-        "profile_version": "source-search-sqlite-resume-v1",
+        "profile_version": profile_version,
         "source_path_sha256": source_search_source_digest(source_path),
         "keywords_sha256": source_search_keywords_digest(keywords),
-        "state": safe_state,
+        "state": {key: state[key] for key in state_keys if key in state},
     }
     raw = json.dumps(payload, ensure_ascii=False, sort_keys=True).encode("utf-8")
     return base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
+
+
+def _decode_token_state(
+    token: str, name: str, profile_version: str, *, source_path: Path, keywords: Sequence[str]
+) -> object:
+    """The ``state`` of a token made for this file and these keywords; 400 naming the ``name`` parameter otherwise."""
+    try:
+        padded = token + ("=" * (-len(token) % 4))
+        payload = json.loads(base64.urlsafe_b64decode(padded.encode("ascii")).decode("utf-8"))
+    except (binascii.Error, ValueError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise HTTPException(status_code=400, detail=f"invalid {name}") from exc
+    if not isinstance(payload, Mapping) or payload.get("profile_version") != profile_version:
+        raise HTTPException(status_code=400, detail=f"invalid {name} profile")
+    if payload.get("source_path_sha256") != source_search_source_digest(source_path):
+        raise HTTPException(status_code=400, detail=f"{name} does not match source file")
+    if payload.get("keywords_sha256") != source_search_keywords_digest(keywords):
+        raise HTTPException(status_code=400, detail=f"{name} does not match keywords")
+    return payload.get("state")
+
+
+def encode_source_search_resume_token(*, source_path: Path, keywords: Sequence[str], state: Mapping[str, object]) -> str:
+    return _encode_token(
+        SQLITE_TOKEN_PROFILE,
+        ("table", "next_row_number", "reason", "scanned_row_count", "match_count", "rowid"),
+        source_path=source_path,
+        keywords=keywords,
+        state=state,
+    )
 
 
 def decode_source_search_resume_token(
@@ -36,18 +69,9 @@ def decode_source_search_resume_token(
     source_path: Path,
     keywords: Sequence[str],
 ) -> dict[str, object]:
-    try:
-        padded = token + ("=" * (-len(token) % 4))
-        payload = json.loads(base64.urlsafe_b64decode(padded.encode("ascii")).decode("utf-8"))
-    except (binascii.Error, ValueError, UnicodeDecodeError, json.JSONDecodeError) as exc:
-        raise HTTPException(status_code=400, detail="invalid sqlite_resume_token") from exc
-    if not isinstance(payload, Mapping) or payload.get("profile_version") != "source-search-sqlite-resume-v1":
-        raise HTTPException(status_code=400, detail="invalid sqlite_resume_token profile")
-    if payload.get("source_path_sha256") != source_search_source_digest(source_path):
-        raise HTTPException(status_code=400, detail="sqlite_resume_token does not match source file")
-    if payload.get("keywords_sha256") != source_search_keywords_digest(keywords):
-        raise HTTPException(status_code=400, detail="sqlite_resume_token does not match keywords")
-    state = payload.get("state")
+    state = _decode_token_state(
+        token, "sqlite_resume_token", SQLITE_TOKEN_PROFILE, source_path=source_path, keywords=keywords
+    )
     if not isinstance(state, Mapping) or not state.get("table") or "next_row_number" not in state:
         raise HTTPException(status_code=400, detail="sqlite_resume_token is missing resume state")
     return {
@@ -61,19 +85,13 @@ def decode_source_search_resume_token(
 
 
 def encode_source_search_file_resume_token(*, source_path: Path, keywords: Sequence[str], state: Mapping[str, object]) -> str:
-    safe_state = {
-        key: state[key]
-        for key in ("next_offset", "reason", "scanned_bytes", "match_count", "last_match_offset")
-        if key in state
-    }
-    payload = {
-        "profile_version": "source-search-file-resume-v1",
-        "source_path_sha256": source_search_source_digest(source_path),
-        "keywords_sha256": source_search_keywords_digest(keywords),
-        "state": safe_state,
-    }
-    raw = json.dumps(payload, ensure_ascii=False, sort_keys=True).encode("utf-8")
-    return base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
+    return _encode_token(
+        FILE_TOKEN_PROFILE,
+        ("next_offset", "reason", "scanned_bytes", "match_count", "last_match_offset"),
+        source_path=source_path,
+        keywords=keywords,
+        state=state,
+    )
 
 
 def decode_source_search_file_resume_token(
@@ -82,18 +100,7 @@ def decode_source_search_file_resume_token(
     source_path: Path,
     keywords: Sequence[str],
 ) -> dict[str, object]:
-    try:
-        padded = token + ("=" * (-len(token) % 4))
-        payload = json.loads(base64.urlsafe_b64decode(padded.encode("ascii")).decode("utf-8"))
-    except (binascii.Error, ValueError, UnicodeDecodeError, json.JSONDecodeError) as exc:
-        raise HTTPException(status_code=400, detail="invalid file_resume_token") from exc
-    if not isinstance(payload, Mapping) or payload.get("profile_version") != "source-search-file-resume-v1":
-        raise HTTPException(status_code=400, detail="invalid file_resume_token profile")
-    if payload.get("source_path_sha256") != source_search_source_digest(source_path):
-        raise HTTPException(status_code=400, detail="file_resume_token does not match source file")
-    if payload.get("keywords_sha256") != source_search_keywords_digest(keywords):
-        raise HTTPException(status_code=400, detail="file_resume_token does not match keywords")
-    state = payload.get("state")
+    state = _decode_token_state(token, "file_resume_token", FILE_TOKEN_PROFILE, source_path=source_path, keywords=keywords)
     if not isinstance(state, Mapping) or "next_offset" not in state:
         raise HTTPException(status_code=400, detail="file_resume_token is missing resume state")
     return {

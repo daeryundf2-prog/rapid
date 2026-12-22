@@ -115,6 +115,33 @@ def build_run_output_preview(*, run_id: str, output_name: str, output_path: Path
     return payload
 
 
+def _source_viewer_profiles(
+    run_id: str, source_path: Path, *, suffix: str, mime_type: str, max_chars: int
+) -> dict[str, object]:
+    """The sandbox, specialization, review, compare and workbench blocks of a source preview."""
+    return {
+        "viewer_sandbox": source_viewer_sandbox(source_path, suffix=suffix, mime_type=mime_type, max_chars=max_chars),
+        "source_viewer_specialization_profile": source_viewer_specialization_profile(
+            run_id=run_id,
+            source_path=source_path,
+            suffix=suffix,
+            mime_type=mime_type,
+            max_chars=max_chars,
+        ),
+        "review_evidence_tray_profile": source_review_evidence_tray_profile(run_id=run_id, source_path=source_path),
+        "review_workflow": source_review_workflow_metadata(),
+        "compare_workflow": source_compare_workflow_metadata(),
+        "compare_pin_profile": source_compare_pin_profile(run_id=run_id, source_path=source_path),
+        "analyst_workbench_profile": source_analyst_workbench_profile(
+            run_id=run_id,
+            source_path=source_path,
+            suffix=suffix,
+            mime_type=mime_type,
+            max_chars=max_chars,
+        ),
+    }
+
+
 def build_archived_source_api_preview(run_id: str, archive_path: Path, entry_name: str, *, max_chars: int = 20000) -> dict[str, object]:
     try:
         preview, archive_entry = build_archived_source_read_preview(
@@ -146,6 +173,15 @@ def build_archived_source_api_preview(run_id: str, archive_path: Path, entry_nam
             "Archive completeness, original container provenance, nested archives, and encrypted entries require separate validation.",
         ]
     )
+    entry_metadata = {
+        "container_type": "zip",
+        "container_path": str(archive_path),
+        "archive_entry_name": displayed_entry,
+        "archive_entry_crc32": archive_entry.get("archive_entry_crc32"),
+        "archive_entry_size": archive_entry.get("archive_entry_size"),
+        "source_preview_path": display_path,
+        "source_preview_url": f"/api/runs/{run_id}/source-preview?path={quoted_display_path}",
+    }
     payload: dict[str, object] = {
         "path": display_path,
         "container_path": str(archive_path),
@@ -161,25 +197,7 @@ def build_archived_source_api_preview(run_id: str, archive_path: Path, entry_nam
         "search_url": f"/api/runs/{run_id}/source-search?path={quoted_display_path}",
         "viewer_actions": archived_source_viewer_actions(run_id, archive_path, display_path),
         "viewer_limitations": viewer_limitations,
-        "viewer_sandbox": source_viewer_sandbox(archive_path, suffix=suffix, mime_type=mime_type, max_chars=max_chars),
-        "source_viewer_specialization_profile": source_viewer_specialization_profile(
-            run_id=run_id,
-            source_path=archive_path,
-            suffix=suffix,
-            mime_type=mime_type,
-            max_chars=max_chars,
-        ),
-        "review_evidence_tray_profile": source_review_evidence_tray_profile(run_id=run_id, source_path=archive_path),
-        "review_workflow": source_review_workflow_metadata(),
-        "compare_workflow": source_compare_workflow_metadata(),
-        "compare_pin_profile": source_compare_pin_profile(run_id=run_id, source_path=archive_path),
-        "analyst_workbench_profile": source_analyst_workbench_profile(
-            run_id=run_id,
-            source_path=archive_path,
-            suffix=suffix,
-            mime_type=mime_type,
-            max_chars=max_chars,
-        ),
+        **_source_viewer_profiles(run_id, archive_path, suffix=suffix, mime_type=mime_type, max_chars=max_chars),
         "preview_type": preview.get("preview_type", "binary"),
         "text": preview.get("text", ""),
         "hex": preview.get("hex", {}),
@@ -195,13 +213,7 @@ def build_archived_source_api_preview(run_id: str, archive_path: Path, entry_nam
             "preview_status": "available",
             "parser": "rapidtriage.source-viewer.zip-entry",
             "parser_version": SOURCE_VIEWER_VERSION,
-            "container_type": "zip",
-            "container_path": str(archive_path),
-            "archive_entry_name": displayed_entry,
-            "archive_entry_crc32": archive_entry.get("archive_entry_crc32"),
-            "archive_entry_size": archive_entry.get("archive_entry_size"),
-            "source_preview_path": display_path,
-            "source_preview_url": f"/api/runs/{run_id}/source-preview?path={quoted_display_path}",
+            **entry_metadata,
         },
     }
     if preview.get("preview_type") != "text" and mime_type.startswith(("image/", "audio/", "video/")):
@@ -217,13 +229,7 @@ def build_archived_source_api_preview(run_id: str, archive_path: Path, entry_nam
         payload["viewer_metadata"].update(
             {
                 "parser": "rapidtriage.source-viewer.zip-entry-json",
-                "container_type": "zip",
-                "container_path": str(archive_path),
-                "archive_entry_name": displayed_entry,
-                "archive_entry_crc32": archive_entry.get("archive_entry_crc32"),
-                "archive_entry_size": archive_entry.get("archive_entry_size"),
-                "source_preview_path": display_path,
-                "source_preview_url": f"/api/runs/{run_id}/source-preview?path={quoted_display_path}",
+                **entry_metadata,
             }
         )
     return payload
@@ -247,25 +253,7 @@ def build_source_preview(run_id: str, source_path: Path, *, max_chars: int = 200
         "search_url": f"/api/runs/{run_id}/source-search?path={quoted_path}",
         "viewer_actions": source_viewer_actions(run_id, source_path),
         "viewer_limitations": source_viewer_limitations(source_path, suffix=suffix, mime_type=mime_type, max_chars=max_chars),
-        "viewer_sandbox": source_viewer_sandbox(source_path, suffix=suffix, mime_type=mime_type, max_chars=max_chars),
-        "source_viewer_specialization_profile": source_viewer_specialization_profile(
-            run_id=run_id,
-            source_path=source_path,
-            suffix=suffix,
-            mime_type=mime_type,
-            max_chars=max_chars,
-        ),
-        "review_evidence_tray_profile": source_review_evidence_tray_profile(run_id=run_id, source_path=source_path),
-        "review_workflow": source_review_workflow_metadata(),
-        "compare_workflow": source_compare_workflow_metadata(),
-        "compare_pin_profile": source_compare_pin_profile(run_id=run_id, source_path=source_path),
-        "analyst_workbench_profile": source_analyst_workbench_profile(
-            run_id=run_id,
-            source_path=source_path,
-            suffix=suffix,
-            mime_type=mime_type,
-            max_chars=max_chars,
-        ),
+        **_source_viewer_profiles(run_id, source_path, suffix=suffix, mime_type=mime_type, max_chars=max_chars),
         "preview_type": "binary",
         "text": "",
         "truncated": False,

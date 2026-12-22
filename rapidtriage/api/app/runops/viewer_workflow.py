@@ -133,72 +133,15 @@ def build_run_viewer_workflow_validation(
     return payload
 
 
-def collect_run_viewer_workflow_source_candidates(
-    store: RunJobStore,
-    run_id: str,
-    run_summary: Mapping[str, object],
-) -> tuple[list[Path], dict[str, object]]:
-    allowed_roots = allowed_source_roots(dict(run_summary), job=get_job(store, run_id))
-    raw_paths: list[str] = []
-    load_errors: list[str] = []
-    try:
-        files_payload = store.read_output(run_id, "files")
-    except (KeyError, RuntimeError, PermissionError, FileNotFoundError, OSError) as exc:
-        files_payload = {}
-        load_errors.append(f"files:{exc.__class__.__name__}")
-    candidates = files_payload.get("candidates") if isinstance(files_payload, Mapping) else None
-    if isinstance(candidates, Sequence) and not isinstance(candidates, (str, bytes)):
-        for candidate in candidates:
-            if not isinstance(candidate, Mapping):
-                continue
-            raw_path = str(candidate.get("path") or "")
-            if raw_path:
-                raw_paths.append(raw_path)
-    docs_payload: Mapping[str, object] = {}
-    try:
-        docs_payload = store.read_output(run_id, "docs")
-    except (KeyError, RuntimeError, PermissionError, FileNotFoundError, OSError) as exc:
-        load_errors.append(f"docs:{exc.__class__.__name__}")
-    doc_rows = docs_payload.get("results") if isinstance(docs_payload, Mapping) else None
-    if isinstance(doc_rows, Sequence) and not isinstance(doc_rows, (str, bytes)):
-        for row in doc_rows:
-            if not isinstance(row, Mapping):
-                continue
-            raw_path = str(row.get("path") or "")
-            if raw_path:
-                raw_paths.append(raw_path)
-    supplemental_paths, supplemental_scan = collect_bounded_viewer_candidate_path_strings(
-        allowed_roots,
-        existing_raw_paths=raw_paths,
-    )
-    raw_paths.extend(supplemental_paths)
+def _row_paths(rows: object) -> list[str]:
+    """Non-empty ``path`` values of an output's row list."""
+    if not isinstance(rows, Sequence) or isinstance(rows, (str, bytes)):
+        return []
+    return [path for row in rows if isinstance(row, Mapping) and (path := str(row.get("path") or ""))]
 
-    deduped: list[Path] = []
-    skipped_outside_roots = 0
-    missing_files = 0
-    for raw_path in raw_paths:
-        resolved: Path | None = None
-        for candidate in candidate_source_paths(raw_path, allowed_roots):
-            if not any(is_relative_to(candidate, root) for root in allowed_roots):
-                continue
-            if candidate.is_file():
-                resolved = candidate
-                break
-        if resolved is None:
-            scoped = [
-                candidate
-                for candidate in candidate_source_paths(raw_path, allowed_roots)
-                if any(is_relative_to(candidate, root) for root in allowed_roots)
-            ]
-            if scoped:
-                missing_files += 1
-            else:
-                skipped_outside_roots += 1
-            continue
-        if resolved not in deduped:
-            deduped.append(resolved)
 
-    ranked = sorted(deduped, key=run_viewer_candidate_sort_key)
+def _select_viewer_candidates(ranked: Sequence[Path]) -> list[Path]:
+    """The first candidate of every viewer family, then the rest in rank order, up to the limit."""
     selected: list[Path] = []
     selected_families: set[str] = set()
     for source_path in ranked:
@@ -214,7 +157,55 @@ def collect_run_viewer_workflow_source_candidates(
             break
         if source_path not in selected:
             selected.append(source_path)
+    return selected
 
+
+def collect_run_viewer_workflow_source_candidates(
+    store: RunJobStore,
+    run_id: str,
+    run_summary: Mapping[str, object],
+) -> tuple[list[Path], dict[str, object]]:
+    allowed_roots = allowed_source_roots(dict(run_summary), job=get_job(store, run_id))
+    raw_paths: list[str] = []
+    load_errors: list[str] = []
+    try:
+        files_payload = store.read_output(run_id, "files")
+    except (KeyError, RuntimeError, PermissionError, FileNotFoundError, OSError) as exc:
+        files_payload = {}
+        load_errors.append(f"files:{exc.__class__.__name__}")
+    raw_paths.extend(_row_paths(files_payload.get("candidates") if isinstance(files_payload, Mapping) else None))
+    docs_payload: Mapping[str, object] = {}
+    try:
+        docs_payload = store.read_output(run_id, "docs")
+    except (KeyError, RuntimeError, PermissionError, FileNotFoundError, OSError) as exc:
+        load_errors.append(f"docs:{exc.__class__.__name__}")
+    raw_paths.extend(_row_paths(docs_payload.get("results") if isinstance(docs_payload, Mapping) else None))
+    supplemental_paths, supplemental_scan = collect_bounded_viewer_candidate_path_strings(
+        allowed_roots,
+        existing_raw_paths=raw_paths,
+    )
+    raw_paths.extend(supplemental_paths)
+
+    deduped: list[Path] = []
+    skipped_outside_roots = 0
+    missing_files = 0
+    for raw_path in raw_paths:
+        scoped = [
+            candidate
+            for candidate in candidate_source_paths(raw_path, allowed_roots)
+            if any(is_relative_to(candidate, root) for root in allowed_roots)
+        ]
+        resolved = next((candidate for candidate in scoped if candidate.is_file()), None)
+        if resolved is None:
+            if scoped:
+                missing_files += 1
+            else:
+                skipped_outside_roots += 1
+            continue
+        if resolved not in deduped:
+            deduped.append(resolved)
+
+    selected = _select_viewer_candidates(sorted(deduped, key=run_viewer_candidate_sort_key))
     diagnostics = {
         "profile_version": "run-viewer-source-candidate-collection-v1",
         "raw_path_count": len(raw_paths),

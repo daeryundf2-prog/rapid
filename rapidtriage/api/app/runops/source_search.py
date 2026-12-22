@@ -38,6 +38,68 @@ from .text_scan import (
 )
 
 
+def _search_sqlite(
+    source_path: Path,
+    keywords: Sequence[str],
+    *,
+    limit: int,
+    context: int,
+    row_scan_limit: int | None,
+    resume_token: str | None,
+) -> tuple[list[dict[str, object]], bool, dict[str, object]]:
+    """``search_sqlite_file`` continued from, and leaving, a resume token."""
+    resume_state = (
+        decode_source_search_resume_token(resume_token, source_path=source_path, keywords=keywords) if resume_token else None
+    )
+    matches, truncated, diagnostics = search_sqlite_file(
+        source_path,
+        keywords,
+        limit=limit,
+        context=context,
+        row_scan_limit=row_scan_limit,
+        resume_state=resume_state,
+    )
+    if diagnostics.get("sqlite_resume_state"):
+        token = encode_source_search_resume_token(
+            source_path=source_path, keywords=keywords, state=diagnostics["sqlite_resume_state"]
+        )
+        diagnostics["sqlite_resume_token"] = token
+        diagnostics["sqlite_resume_token_hash"] = hashlib.sha256(token.encode("utf-8")).hexdigest()
+    return matches, truncated or len(matches) >= limit, diagnostics
+
+
+def _search_byte_window(
+    source_path: Path,
+    keywords: Sequence[str],
+    *,
+    limit: int,
+    context: int,
+    max_scan_bytes: int,
+    resume_token: str | None,
+) -> tuple[list[dict[str, object]], bool, dict[str, object]]:
+    """``search_large_byte_window_file`` continued from, and leaving, a resume token."""
+    resume_state = (
+        decode_source_search_file_resume_token(resume_token, source_path=source_path, keywords=keywords)
+        if resume_token
+        else None
+    )
+    matches, truncated, diagnostics = search_large_byte_window_file(
+        source_path,
+        keywords,
+        limit=limit,
+        context=context,
+        max_scan_bytes=max_scan_bytes,
+        resume_state=resume_state,
+    )
+    if diagnostics.get("file_resume_state"):
+        token = encode_source_search_file_resume_token(
+            source_path=source_path, keywords=keywords, state=diagnostics["file_resume_state"]
+        )
+        diagnostics["file_resume_token"] = token
+        diagnostics["file_resume_token_hash"] = hashlib.sha256(token.encode("utf-8")).hexdigest()
+    return matches, truncated, diagnostics
+
+
 def build_source_search(
     source_path: Path,
     keywords: Sequence[str],
@@ -67,28 +129,14 @@ def build_source_search(
         message = "Image files are not text-searchable in the file viewer. Use OCR from the full evidence search."
     elif is_sqlite_candidate(source_path, suffix):
         try:
-            sqlite_resume_state = decode_source_search_resume_token(
-                sqlite_resume_token,
-                source_path=source_path,
-                keywords=normalized,
-            ) if sqlite_resume_token else None
-            matches, sqlite_truncated, search_diagnostics = search_sqlite_file(
+            matches, truncated, search_diagnostics = _search_sqlite(
                 source_path,
                 normalized,
                 limit=limit,
                 context=context,
                 row_scan_limit=sqlite_row_scan_limit,
-                resume_state=sqlite_resume_state,
+                resume_token=sqlite_resume_token,
             )
-            if search_diagnostics.get("sqlite_resume_state"):
-                token = encode_source_search_resume_token(
-                    source_path=source_path,
-                    keywords=normalized,
-                    state=search_diagnostics["sqlite_resume_state"],
-                )
-                search_diagnostics["sqlite_resume_token"] = token
-                search_diagnostics["sqlite_resume_token_hash"] = hashlib.sha256(token.encode("utf-8")).hexdigest()
-            truncated = sqlite_truncated or len(matches) >= limit
             message = "SQLite text search completed."
         except sqlite3.DatabaseError as exc:
             searchable = False
@@ -97,27 +145,14 @@ def build_source_search(
         try:
             kind = suffix.lstrip(".")
             if file_resume_token or (stat.st_size > max_plain_text_bytes and kind in TEXT_EXTS):
-                file_resume_state = decode_source_search_file_resume_token(
-                    file_resume_token,
-                    source_path=source_path,
-                    keywords=normalized,
-                ) if file_resume_token else None
-                matches, truncated, search_diagnostics = search_large_byte_window_file(
+                matches, truncated, search_diagnostics = _search_byte_window(
                     source_path,
                     normalized,
                     limit=limit,
                     context=context,
                     max_scan_bytes=max_plain_text_bytes,
-                    resume_state=file_resume_state,
+                    resume_token=file_resume_token,
                 )
-                if search_diagnostics.get("file_resume_state"):
-                    token = encode_source_search_file_resume_token(
-                        source_path=source_path,
-                        keywords=normalized,
-                        state=search_diagnostics["file_resume_state"],
-                    )
-                    search_diagnostics["file_resume_token"] = token
-                    search_diagnostics["file_resume_token_hash"] = hashlib.sha256(token.encode("utf-8")).hexdigest()
                 message = "Large text file byte-window search completed."
             else:
                 text = extract_text(
@@ -149,27 +184,14 @@ def build_source_search(
             message = f"Text decoding failed: {exc}"
     else:
         try:
-            file_resume_state = decode_source_search_file_resume_token(
-                file_resume_token,
-                source_path=source_path,
-                keywords=normalized,
-            ) if file_resume_token else None
-            matches, truncated, search_diagnostics = search_large_byte_window_file(
+            matches, truncated, search_diagnostics = _search_byte_window(
                 source_path,
                 normalized,
                 limit=limit,
                 context=context,
                 max_scan_bytes=max_plain_text_bytes,
-                resume_state=file_resume_state,
+                resume_token=file_resume_token,
             )
-            if search_diagnostics.get("file_resume_state"):
-                token = encode_source_search_file_resume_token(
-                    source_path=source_path,
-                    keywords=normalized,
-                    state=search_diagnostics["file_resume_state"],
-                )
-                search_diagnostics["file_resume_token"] = token
-                search_diagnostics["file_resume_token_hash"] = hashlib.sha256(token.encode("utf-8")).hexdigest()
             message = "Large file byte-window search completed."
         except OSError as exc:
             searchable = False
