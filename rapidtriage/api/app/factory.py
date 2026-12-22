@@ -11,8 +11,9 @@ import os
 import re
 import secrets
 import time
-from collections.abc import AsyncIterator, Iterable
-from contextlib import asynccontextmanager
+from collections.abc import AsyncIterator, Callable, Iterable
+from contextlib import AbstractAsyncContextManager, asynccontextmanager
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from fastapi import Depends, FastAPI, Request
@@ -26,7 +27,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from ...core import telemetry
 from ...core.case_access_policy import CASE_ACCESS_ENV
-from ...core.case_db import open_case_database
+from ...core.case_db import CaseDatabase, open_case_database
 from ...core.crash import write_crash_report
 from ...core.e01_lazy import ensure_lazy_trees_below
 from ...core.jobs import RunJobStore, default_job_store
@@ -82,6 +83,7 @@ from .search_index_service import (
 # kept by heuristic caching (ETag/Last-Modified only) kept loading the previous build after an
 # update. The hashed assets themselves stay cacheable.
 HTML_CACHE_CONTROL = "no-cache"
+WEB_STATIC_DIR = Path(__file__).resolve().parents[2] / "web" / "static"
 
 
 # Text assets (the console bundle: ~1.8 MB of JS raw, ~0.5 MB gzipped) go out gzip-encoded when
@@ -319,21 +321,10 @@ def _without_surrogates(value: object) -> object:
     return value
 
 
-def create_app(
-    job_store: RunJobStore | None = None,
-    auth_token: str | None = None,
-    require_auth: bool | None = None,
-    case_db_roots: Iterable[str | Path] | None = None,
-    auto_search_index: bool = False,
-    cases_db_path: str | Path | None = None,
-    tokens_file: str | Path | None = None,
-) -> FastAPI:
-    store = job_store or default_job_store
-    # Workspace case DB (cases, evidence, notes, processing snapshots); opened on first use.
-    case_workspace = CaseWorkspace(store, Path(cases_db_path) if cases_db_path else None)
-    # Identifies this app's analyses in the process-wide runner.
-    analysis_owner = AnalysisOwner(auto_search_index=auto_search_index)
-    run_waits = RunWaits()
+def _lifespan(
+    store: RunJobStore, analysis_owner: AnalysisOwner, run_waits: RunWaits
+) -> Callable[[FastAPI], AbstractAsyncContextManager[None]]:
+    """The app's startup and shutdown work."""
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
@@ -355,24 +346,11 @@ def create_app(
         store.interrupt_queued()
         ANALYSIS_RUNNER.shutdown(owner=analysis_owner)
 
-    # WHY: FastAPI's native OpenTelemetry logs exception messages and tracebacks (evidence paths)
-    # and FASTAPI_OTEL_AUTO_CONFIGURE=true would add OTLP exporters; explicit off overrides both.
-    api = FastAPI(
-        title="rapidtriage local API",
-        version="0.2.0",
-        lifespan=lifespan,
-        telemetry={"tracing": False, "metrics": False, "logs": False, "operation_spans": False, "auto_configure": False},
-    )
-    api.state.analysis_owner = analysis_owner
-    api.state.run_waits = run_waits
-    api.state.case_workspace = case_workspace
-    if auto_search_index:
-        # WHY: a finished analysis's persisted checkpoint contributes its confirmed evidence rows.
-        store.set_completion_hook(
-            "search-index", lambda run_store, job: auto_build_on_completion(run_store, job, owner=analysis_owner)
-        )
-        if auto_incremental_after_analysis not in TERMINAL_HOOKS:
-            TERMINAL_HOOKS.append(auto_incremental_after_analysis)
+    return lifespan
+
+
+def _install_validation_errors(api: FastAPI) -> None:
+    """Korean 422 bodies on the analysis, review-tool and case intake routes."""
 
     @api.exception_handler(RequestValidationError)
     async def korean_analysis_body_errors(request: Request, exc: RequestValidationError):
@@ -390,7 +368,22 @@ def create_app(
         except UnicodeEncodeError:
             # A lone surrogate in the body (valid JSON escape, invalid text) must stay a 422, not a 500.
             return JSONResponse(status_code=422, content={"detail": _without_surrogates(jsonable_encoder(exc.errors()))})
-    static_dir = Path(__file__).resolve().parent.parent.parent / "web" / "static"
+
+
+@dataclass(frozen=True)
+class ApiAuth:
+    """How requests are authenticated: one shared token, per-user tokens, or (both unset) not at all."""
+
+    expected_token: str = field(repr=False)
+    user_tokens: TokenFileWatch | None
+
+    @property
+    def required(self) -> bool:
+        return bool(self.expected_token) or self.user_tokens is not None
+
+
+def _resolve_auth(auth_token: str | None, require_auth: bool | None, tokens_file: str | Path | None) -> ApiAuth:
+    """The authentication of the arguments and environment; conflicting settings refuse to start."""
     auth_disabled = truthy_env("RAPIDTRIAGE_DISABLE_AUTH") or require_auth is False
     if auth_disabled and (auth_token or os.environ.get("RAPIDTRIAGE_AUTH_TOKEN")):
         raise RuntimeError(
@@ -413,36 +406,11 @@ def create_app(
             f"conflicting authentication settings: {TOKENS_FILE_ENV} cannot be combined with a single "
             "auth token or RAPIDTRIAGE_DISABLE_AUTH; use one per-user token per person"
         )
-    case_access_path = os.environ.get(CASE_ACCESS_ENV)
-    if case_access_path and user_tokens is None:
-        raise RuntimeError(f"{CASE_ACCESS_ENV} requires per-user tokens")
-    if case_access_path:
-        api.router.dependencies.append(Depends(case_access_dependency(Path(case_access_path).expanduser(), case_workspace, store)))
     expected_token = "" if auth_disabled or user_tokens is not None else configured_token or secrets.token_urlsafe(32)
-    api.state.auth_required = bool(expected_token) or user_tokens is not None
-    api.state.auth_token = expected_token
-    # WHY: api_latency's sampling counter (its schema stays untouched by this) must not leak
-    # across apps, so it is per-app-instance; otherwise two apps in one test process, or a
-    # restarted app, would share a counter.
-    api.state.api_latency_sample_counter = itertools.count()
-    # Header values arrive as latin-1 text: ``encode("latin-1")`` gives back the bytes sent, so a
-    # non-ASCII header is a 401, not a TypeError in compare_digest (audit GAP-7). Fixed-length
-    # digests, as for per-user tokens.
-    expected_digest = hashlib.sha256(expected_token.encode("utf-8", "surrogateescape")).digest()
-    # The API schema and its docs pages need the token too when auth is on (audit GAP-8).
-    schema_paths = frozenset(
-        path for path in (api.openapi_url, api.docs_url, api.swagger_ui_oauth2_redirect_url, api.redoc_url) if path
-    )
-    configured_case_db_roots = frozenset(case_db_roots or ())
-    api.state.case_db_roots = configured_case_db_roots
+    return ApiAuth(expected_token, user_tokens)
 
-    def open_request_case_database(raw_path: str | Path):
-        database_path = resolve_case_db_path(store, raw_path, configured_case_db_roots)
-        return open_case_database(database_path)
 
-    def resolve_request_catalog_path(raw_path: str | Path) -> Path:
-        return resolve_case_catalog_path(store, raw_path, configured_case_db_roots)
-
+def _install_run_write_guard(api: FastAPI, store: RunJobStore) -> None:
     @api.middleware("http")
     async def refuse_run_writes_outside_output_roots(request: Request, call_next):
         """403 for a write into a run output folder outside the output roots or inside an evidence root.
@@ -467,6 +435,13 @@ def create_app(
                 return JSONResponse(status_code=403, content={"detail": problem})
         return await call_next(request)
 
+
+def _install_latency_telemetry(api: FastAPI) -> None:
+    # WHY: api_latency's sampling counter (its schema stays untouched by this) must not leak
+    # across apps, so it is per-app-instance; otherwise two apps in one test process, or a
+    # restarted app, would share a counter.
+    api.state.api_latency_sample_counter = itertools.count()
+
     @api.middleware("http")
     async def record_api_latency(request: Request, call_next):
         """``api_latency`` for a sampled fraction of ``/api/*`` requests (never ``/api/telemetry/*``,
@@ -488,24 +463,48 @@ def create_app(
         )
         return response
 
+
+def _refused_host_or_origin(request: Request) -> JSONResponse | None:
+    """403 for an API request whose host, or a write's origin, is not one this server answers for."""
+    host = request_host(request.headers.get("host"))
+    allowed_hosts = allowed_api_hosts()
+    if host not in allowed_hosts:
+        return JSONResponse(status_code=403, content={"detail": "RapidTriage API host is not allowed"})
+    origin = request.headers.get("origin")
+    if origin and request.method.upper() in MUTATING_METHODS:
+        origin_host = request_host(origin.split("//", 1)[-1])
+        if origin_host and origin_host not in allowed_hosts:
+            return JSONResponse(status_code=403, content={"detail": "RapidTriage API origin is not allowed"})
+    return None
+
+
+def _install_auth(api: FastAPI, auth: ApiAuth, *, private_responses: bool) -> None:
+    """Host, origin and token checks, the request's actor, and a crash report for an unhandled error.
+
+    ``private_responses``: API answers depend on the caller, so no cache may keep them.
+    """
+    user_tokens = auth.user_tokens
+    # Header values arrive as latin-1 text: ``encode("latin-1")`` gives back the bytes sent, so a
+    # non-ASCII header is a 401, not a TypeError in compare_digest (audit GAP-7). Fixed-length
+    # digests, as for per-user tokens.
+    expected_digest = hashlib.sha256(auth.expected_token.encode("utf-8", "surrogateescape")).digest()
+    # The API schema and its docs pages need the token too when auth is on (audit GAP-8).
+    schema_paths = frozenset(
+        path for path in (api.openapi_url, api.docs_url, api.swagger_ui_oauth2_redirect_url, api.redoc_url) if path
+    )
+
     @api.middleware("http")
     async def require_auth_token(request: Request, call_next):
         # Console session of this request: the telemetry events it records carry it (F2 funnel).
         telemetry.SESSION_ID.set(request.headers.get("X-RapidTriage-Session"))
         try:
             if request.url.path.startswith("/api"):
-                host = request_host(request.headers.get("host"))
-                allowed_hosts = allowed_api_hosts()
-                if host not in allowed_hosts:
-                    return JSONResponse(status_code=403, content={"detail": "RapidTriage API host is not allowed"})
-                origin = request.headers.get("origin")
-                if origin and request.method.upper() in MUTATING_METHODS:
-                    origin_host = request_host(origin.split("//", 1)[-1])
-                    if origin_host and origin_host not in allowed_hosts:
-                        return JSONResponse(status_code=403, content={"detail": "RapidTriage API origin is not allowed"})
+                refused = _refused_host_or_origin(request)
+                if refused is not None:
+                    return refused
             token_name: str | None = None
             path = request.url.path
-            if (expected_token or user_tokens is not None) and (path.startswith("/api") or path in schema_paths):
+            if auth.required and (path.startswith("/api") or path in schema_paths):
                 if "token" in request.query_params:
                     return JSONResponse(
                         status_code=401,
@@ -530,7 +529,7 @@ def create_app(
                 request.state.actor = server_actor()
                 request.state.token_actor = token_name
                 response = await call_next(request)
-                if case_access_path and path.startswith("/api/"):
+                if private_responses and path.startswith("/api/"):
                     response.headers["Cache-Control"] = "private, no-store"
                 return response
             finally:
@@ -552,12 +551,21 @@ def create_app(
                 },
             )
 
-    # Outermost: 413 for an oversized body, by Content-Length before auth or any route reads it,
-    # else once the bytes read pass the cap (audit GAP-6).
-    api.add_middleware(RequestBodyLimit, max_bytes=max_body_bytes(), upload_max_bytes=HASH_SET_UPLOAD_MAX_BYTES)
-    # WHY: added last, it wraps the 413 too, so no response leaves without the header that
-    # stops a browser sniffing its bytes as HTML.
-    api.add_middleware(SecurityHeaders)
+
+def _include_routers(
+    api: FastAPI,
+    store: RunJobStore,
+    *,
+    case_workspace: CaseWorkspace,
+    analysis_owner: AnalysisOwner,
+    run_waits: RunWaits,
+    case_db_roots: frozenset[str | Path],
+) -> None:
+    def open_request_case_database(raw_path: str | Path) -> CaseDatabase:
+        return open_case_database(resolve_case_db_path(store, raw_path, case_db_roots))
+
+    def resolve_request_catalog_path(raw_path: str | Path) -> Path:
+        return resolve_case_catalog_path(store, raw_path, case_db_roots)
 
     api.include_router(build_meta_router(store))
     case_db_router = build_case_db_router(store, open_request_case_database, resolve_request_catalog_path)
@@ -583,10 +591,12 @@ def create_app(
         build_review_tools_router(
             store,
             open_request_case_database,
-            lambda raw_path: resolve_case_db_path(store, raw_path, configured_case_db_roots),
+            lambda raw_path: resolve_case_db_path(store, raw_path, case_db_roots),
         )
     )
 
+
+def _register_whoami(api: FastAPI, *, per_user_tokens: bool) -> None:
     @api.get("/api/whoami")
     def whoami() -> dict[str, object]:
         """The name this server records for the caller's writes (never the token).
@@ -596,9 +606,12 @@ def create_app(
         """
         actor = server_actor()
         source = "token" if token_actor() else "env" if actor else None
-        return {"actor": actor, "source": source, "per_user_tokens": user_tokens is not None}
+        return {"actor": actor, "source": source, "per_user_tokens": per_user_tokens}
 
-    v2_dir = static_dir / "v2"
+
+def _mount_console(api: FastAPI) -> None:
+    """Serve the built console at ``/v2`` and ``/`` when it is there."""
+    v2_dir = WEB_STATIC_DIR / "v2"
     if v2_dir.is_dir():
         api.mount("/v2", ConsoleStaticFiles(directory=v2_dir, html=True), name="rapidtriage-v2")
 
@@ -616,8 +629,74 @@ def create_app(
 
         @api.get("/favicon.ico", include_in_schema=False)
         def favicon() -> FileResponse:
-            return FileResponse(static_dir / "favicon.svg", media_type="image/svg+xml")
+            return FileResponse(WEB_STATIC_DIR / "favicon.svg", media_type="image/svg+xml")
 
+
+def create_app(
+    job_store: RunJobStore | None = None,
+    auth_token: str | None = None,
+    require_auth: bool | None = None,
+    case_db_roots: Iterable[str | Path] | None = None,
+    auto_search_index: bool = False,
+    cases_db_path: str | Path | None = None,
+    tokens_file: str | Path | None = None,
+) -> FastAPI:
+    store = job_store or default_job_store
+    # Workspace case DB (cases, evidence, notes, processing snapshots); opened on first use.
+    case_workspace = CaseWorkspace(store, Path(cases_db_path) if cases_db_path else None)
+    # Identifies this app's analyses in the process-wide runner.
+    analysis_owner = AnalysisOwner(auto_search_index=auto_search_index)
+    run_waits = RunWaits()
+    # WHY: FastAPI's native OpenTelemetry logs exception messages and tracebacks (evidence paths)
+    # and FASTAPI_OTEL_AUTO_CONFIGURE=true would add OTLP exporters; explicit off overrides both.
+    api = FastAPI(
+        title="rapidtriage local API",
+        version="0.2.0",
+        lifespan=_lifespan(store, analysis_owner, run_waits),
+        telemetry={"tracing": False, "metrics": False, "logs": False, "operation_spans": False, "auto_configure": False},
+    )
+    api.state.analysis_owner = analysis_owner
+    api.state.run_waits = run_waits
+    api.state.case_workspace = case_workspace
+    if auto_search_index:
+        # WHY: a finished analysis's persisted checkpoint contributes its confirmed evidence rows.
+        store.set_completion_hook(
+            "search-index", lambda run_store, job: auto_build_on_completion(run_store, job, owner=analysis_owner)
+        )
+        if auto_incremental_after_analysis not in TERMINAL_HOOKS:
+            TERMINAL_HOOKS.append(auto_incremental_after_analysis)
+
+    _install_validation_errors(api)
+    auth = _resolve_auth(auth_token, require_auth, tokens_file)
+    case_access_path = os.environ.get(CASE_ACCESS_ENV)
+    if case_access_path and auth.user_tokens is None:
+        raise RuntimeError(f"{CASE_ACCESS_ENV} requires per-user tokens")
+    if case_access_path:
+        api.router.dependencies.append(Depends(case_access_dependency(Path(case_access_path).expanduser(), case_workspace, store)))
+    api.state.auth_required = auth.required
+    api.state.auth_token = auth.expected_token
+    api.state.case_db_roots = frozenset(case_db_roots or ())
+
+    _install_run_write_guard(api, store)
+    _install_latency_telemetry(api)
+    _install_auth(api, auth, private_responses=bool(case_access_path))
+    # Outermost: 413 for an oversized body, by Content-Length before auth or any route reads it,
+    # else once the bytes read pass the cap (audit GAP-6).
+    api.add_middleware(RequestBodyLimit, max_bytes=max_body_bytes(), upload_max_bytes=HASH_SET_UPLOAD_MAX_BYTES)
+    # WHY: added last, it wraps the 413 too, so no response leaves without the header that
+    # stops a browser sniffing its bytes as HTML.
+    api.add_middleware(SecurityHeaders)
+
+    _include_routers(
+        api,
+        store,
+        case_workspace=case_workspace,
+        analysis_owner=analysis_owner,
+        run_waits=run_waits,
+        case_db_roots=api.state.case_db_roots,
+    )
+    _register_whoami(api, per_user_tokens=auth.user_tokens is not None)
+    _mount_console(api)
     return api
 
 
