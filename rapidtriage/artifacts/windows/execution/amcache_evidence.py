@@ -13,7 +13,14 @@ from .constants import (
     PARSER_VERSION,
     QC_PREP_EXECUTION_ITEM_NUMBERS,
 )
-from .string_scan import occurrence_window_lookup
+from .string_scan import (
+    cluster_offsets,
+    cluster_texts,
+    executable_path_occurrences,
+    nearby_offsets,
+    nearby_timestamps,
+    occurrence_window_lookup,
+)
 from .validation import (
     execution_artifact_validation_profile,
     execution_diff_required_fields,
@@ -191,18 +198,10 @@ def amcache_row_cluster_evidence(cluster: Mapping[str, object]) -> dict[str, obj
         "source_encoding": str(cluster.get("source_encoding") or ""),
         "cluster_window_bytes": AMCACHE_ROW_CLUSTER_WINDOW_BYTES,
         "nearby_string_count": int(cluster.get("nearby_string_count") or 0),
-        "nearby_offsets": [int(value) for value in cluster.get("nearby_offsets", []) if str(value).isdigit()][:25]
-        if isinstance(cluster.get("nearby_offsets"), list)
-        else [],
-        "sha1_candidates": [str(value) for value in cluster.get("sha1_candidates", [])][:25]
-        if isinstance(cluster.get("sha1_candidates"), list)
-        else [],
-        "timestamp_candidates": [str(value) for value in cluster.get("timestamp_candidates", [])][:25]
-        if isinstance(cluster.get("timestamp_candidates"), list)
-        else [],
-        "metadata_candidates": [str(value) for value in cluster.get("metadata_candidates", [])][:25]
-        if isinstance(cluster.get("metadata_candidates"), list)
-        else [],
+        "nearby_offsets": cluster_offsets(cluster),
+        "sha1_candidates": cluster_texts(cluster, "sha1_candidates")[:25],
+        "timestamp_candidates": cluster_texts(cluster, "timestamp_candidates")[:25],
+        "metadata_candidates": cluster_texts(cluster, "metadata_candidates")[:25],
         "schema_decode_status": "not-implemented-cluster-only",
         "row_level_timestamp_status": (
             "nearby-string-timestamp-candidate" if cluster.get("timestamp_candidates") else "not-row-decoded"
@@ -318,9 +317,7 @@ def amcache_report_citation_manifest(
             "blockers": list(report_grade.get("blockers") or []),
         },
     }
-    manifest["manifest_sha256"] = stable_execution_json_sha256(
-        {key: value for key, value in manifest.items() if key != "manifest_sha256"}
-    )
+    manifest["manifest_sha256"] = stable_execution_json_sha256(manifest)
     return manifest
 
 
@@ -502,9 +499,7 @@ def amcache_row_manifest(
             "native_row_decode_required_for_commercial_claims": True,
         },
     }
-    row_manifest["manifest_sha256"] = stable_execution_json_sha256(
-        {key: value for key, value in row_manifest.items() if key != "manifest_sha256"}
-    )
+    row_manifest["manifest_sha256"] = stable_execution_json_sha256(row_manifest)
     return row_manifest
 
 
@@ -523,13 +518,8 @@ def amcache_timestamp_semantics(timestamp_source: str, source_format: str) -> st
 
 def collect_amcache_candidate_clusters(occurrences: Sequence[Mapping[str, object]]) -> list[dict[str, object]]:
     nearby_occurrences = occurrence_window_lookup(occurrences, AMCACHE_ROW_CLUSTER_WINDOW_BYTES)
-    path_occurrences = [
-        item
-        for item in occurrences
-        if looks_like_executable_path(str(item.get("text") or ""))
-    ]
     clusters: dict[str, dict[str, object]] = {}
-    for item in path_occurrences:
+    for item in executable_path_occurrences(occurrences):
         executable_path = str(item.get("text") or "")
         normalized_path = normalize_execution_path(executable_path)
         if not normalized_path:
@@ -543,17 +533,7 @@ def collect_amcache_candidate_clusters(occurrences: Sequence[Mapping[str, object
                 for match in re.finditer(r"(?i)\b[0-9a-f]{40}\b", str(candidate.get("text") or ""))
             }
         )
-        timestamp_candidates = [
-            value
-            for _, value in sorted(
-                {
-                    (abs(int(candidate.get("offset") or 0) - source_offset), parsed)
-                    for candidate in nearby
-                    for parsed in [parse_timestamp_value(str(candidate.get("text") or ""))]
-                    if parsed
-                }
-            )
-        ]
+        timestamp_candidates = nearby_timestamps(nearby, source_offset)
         metadata_candidates = amcache_metadata_candidates(executable_path, nearby)
         existing = clusters.get(normalized_path)
         cluster = {
@@ -562,7 +542,7 @@ def collect_amcache_candidate_clusters(occurrences: Sequence[Mapping[str, object
             "source_offset": source_offset,
             "source_encoding": str(item.get("encoding") or ""),
             "nearby_string_count": len(nearby),
-            "nearby_offsets": sorted({int(candidate.get("offset") or 0) for candidate in nearby})[:100],
+            "nearby_offsets": nearby_offsets(nearby),
             "sha1_candidates": sha1_candidates,
             "timestamp_candidates": timestamp_candidates,
             "metadata_candidates": metadata_candidates,

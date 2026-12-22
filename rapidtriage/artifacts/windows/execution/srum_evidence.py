@@ -323,9 +323,7 @@ def srum_report_citation_manifest(
             ),
         },
     }
-    manifest["manifest_sha256"] = stable_execution_json_sha256(
-        {key: value for key, value in manifest.items() if key != "manifest_sha256"}
-    )
+    manifest["manifest_sha256"] = stable_execution_json_sha256(manifest)
     return manifest
 
 

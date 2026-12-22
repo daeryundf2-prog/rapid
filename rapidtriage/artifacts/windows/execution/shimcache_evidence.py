@@ -12,7 +12,14 @@ from .constants import (
     QC_PREP_EXECUTION_ITEM_NUMBERS,
     SHIMCACHE_ROW_CLUSTER_WINDOW_BYTES,
 )
-from .string_scan import occurrence_window_lookup
+from .string_scan import (
+    cluster_offsets,
+    cluster_texts,
+    executable_path_occurrences,
+    nearby_offsets,
+    nearby_timestamps,
+    occurrence_window_lookup,
+)
 from .validation import (
     execution_artifact_validation_profile,
     execution_correlation_targets,
@@ -44,15 +51,9 @@ def shimcache_row_cluster_evidence(cluster: Mapping[str, object]) -> dict[str, o
         "cluster_window_bytes": SHIMCACHE_ROW_CLUSTER_WINDOW_BYTES,
         "cache_order": int(cluster.get("cache_order") or 0),
         "nearby_string_count": int(cluster.get("nearby_string_count") or 0),
-        "nearby_offsets": [int(value) for value in cluster.get("nearby_offsets", []) if str(value).isdigit()][:25]
-        if isinstance(cluster.get("nearby_offsets"), list)
-        else [],
-        "timestamp_candidates": [str(value) for value in cluster.get("timestamp_candidates", [])][:25]
-        if isinstance(cluster.get("timestamp_candidates"), list)
-        else [],
-        "nearby_metadata_candidates": [str(value) for value in cluster.get("nearby_metadata_candidates", [])][:25]
-        if isinstance(cluster.get("nearby_metadata_candidates"), list)
-        else [],
+        "nearby_offsets": cluster_offsets(cluster),
+        "timestamp_candidates": cluster_texts(cluster, "timestamp_candidates")[:25],
+        "nearby_metadata_candidates": cluster_texts(cluster, "nearby_metadata_candidates")[:25],
         "row_layout_decode_status": "not-implemented-cluster-only",
         "timestamp_semantics": (
             "nearby-string-timestamp-candidate-not-execution-proof"
@@ -253,9 +254,7 @@ def shimcache_row_manifest(
             "native_binary_layout_required_for_commercial_claims": True,
         },
     }
-    row_manifest["manifest_sha256"] = stable_execution_json_sha256(
-        {key: value for key, value in row_manifest.items() if key != "manifest_sha256"}
-    )
+    row_manifest["manifest_sha256"] = stable_execution_json_sha256(row_manifest)
     return row_manifest
 
 
@@ -374,9 +373,7 @@ def shimcache_report_citation_manifest(
             ),
         },
     }
-    manifest["manifest_sha256"] = stable_execution_json_sha256(
-        {key: value for key, value in manifest.items() if key != "manifest_sha256"}
-    )
+    manifest["manifest_sha256"] = stable_execution_json_sha256(manifest)
     return manifest
 
 
@@ -498,11 +495,7 @@ def shimcache_execution_caveat_profile(
 
 def collect_shimcache_candidate_clusters(occurrences: Sequence[Mapping[str, object]]) -> list[dict[str, object]]:
     nearby_occurrences = occurrence_window_lookup(occurrences, SHIMCACHE_ROW_CLUSTER_WINDOW_BYTES)
-    path_occurrences = [
-        item
-        for item in occurrences
-        if looks_like_executable_path(str(item.get("text") or ""))
-    ]
+    path_occurrences = executable_path_occurrences(occurrences)
     clusters: dict[str, dict[str, object]] = {}
     for cache_order, item in enumerate(sorted(path_occurrences, key=lambda row: int(row.get("offset") or 0))):
         executable_path = str(item.get("text") or "")
@@ -511,17 +504,7 @@ def collect_shimcache_candidate_clusters(occurrences: Sequence[Mapping[str, obje
             continue
         source_offset = int(item.get("offset") or 0)
         nearby = nearby_occurrences(source_offset)
-        timestamp_candidates = [
-            value
-            for _, value in sorted(
-                {
-                    (abs(int(candidate.get("offset") or 0) - source_offset), parsed)
-                    for candidate in nearby
-                    for parsed in [parse_timestamp_value(str(candidate.get("text") or ""))]
-                    if parsed
-                }
-            )
-        ]
+        timestamp_candidates = nearby_timestamps(nearby, source_offset)
         metadata_candidates = shimcache_metadata_candidates(executable_path, nearby)
         existing = clusters.get(normalized_path)
         cluster = {
@@ -531,7 +514,7 @@ def collect_shimcache_candidate_clusters(occurrences: Sequence[Mapping[str, obje
             "source_encoding": str(item.get("encoding") or ""),
             "cache_order": cache_order,
             "nearby_string_count": len(nearby),
-            "nearby_offsets": sorted({int(candidate.get("offset") or 0) for candidate in nearby})[:100],
+            "nearby_offsets": nearby_offsets(nearby),
             "timestamp_candidates": timestamp_candidates,
             "nearby_metadata_candidates": metadata_candidates,
             "parser_confidence": min(

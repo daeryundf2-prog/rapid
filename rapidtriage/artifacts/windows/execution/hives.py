@@ -6,6 +6,7 @@ from collections.abc import Callable, Iterable, Iterator
 from pathlib import Path
 
 from ....core.models import ArtifactRecord
+from ..._walk import sorted_evidence_files
 from ..registry_engine import with_registry_engine_fields
 
 # ---------------------------------------------------------------------------
@@ -22,6 +23,36 @@ def native_hive_from(blob_or_path: object) -> object:
     if isinstance(blob_or_path, (bytes, bytearray)):
         return NativeRegistryHive.from_bytes(bytes(blob_or_path))
     return blob_or_path
+
+
+def decode_native_hive(
+    blob_or_path: object,
+    decode: Callable[[object], tuple[list[dict[str, object]], dict[str, object]]],
+) -> tuple[list[dict[str, object]], dict[str, object]]:
+    """``decode(hive)``; a hive opened here is closed here, one passed in stays open."""
+    hive = native_hive_from(blob_or_path)
+    if hive is None:
+        return [], {"decode_status": "not-regf"}
+    try:
+        return decode(hive)
+    finally:
+        if hive is not blob_or_path:
+            hive.close()  # type: ignore[attr-defined]
+
+
+def collect_hive_records(
+    root: Path, hive_name: str, build: Callable[..., Iterable[ArtifactRecord]]
+) -> Iterator[ArtifactRecord]:
+    """``build`` rows of every evidence file named ``hive_name`` (any case), each resolved file once."""
+    seen: set[Path] = set()
+    for path in sorted_evidence_files(root):
+        if path.name.upper() != hive_name:
+            continue
+        resolved = path.resolve()
+        if resolved in seen:
+            continue
+        seen.add(resolved)
+        yield from with_hive_engine(path, build)
 
 
 def with_hive_engine(path: Path, build: Callable[..., Iterable[ArtifactRecord]]) -> Iterator[ArtifactRecord]:

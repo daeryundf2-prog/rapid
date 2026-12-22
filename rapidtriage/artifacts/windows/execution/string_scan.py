@@ -3,7 +3,11 @@
 from __future__ import annotations
 
 import bisect
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
+
+from ..ese import iter_ascii_runs, iter_utf16le_runs
+from .constants import STRING_CANDIDATE_LIMIT
+from .values import looks_like_executable_path, parse_timestamp_value
 
 
 def iter_registry_like_string_occurrences(blob: bytes) -> Iterable[dict[str, object]]:
@@ -12,46 +16,20 @@ def iter_registry_like_string_occurrences(blob: bytes) -> Iterable[dict[str, obj
 
 
 def iter_ascii_string_occurrences(blob: bytes, *, min_chars: int = 5) -> Iterable[dict[str, object]]:
-    current = bytearray()
-    start = 0
-    for index, byte in enumerate(blob):
-        if 32 <= byte <= 126:
-            if not current:
-                start = index
-            current.append(byte)
-            continue
-        if len(current) >= min_chars:
-            yield {"text": current.decode("ascii", errors="ignore"), "offset": start, "encoding": "ascii"}
-        current.clear()
-    if len(current) >= min_chars:
-        yield {"text": current.decode("ascii", errors="ignore"), "offset": start, "encoding": "ascii"}
+    for offset, text in iter_ascii_runs(blob, min_chars=min_chars):
+        yield {"text": text, "offset": offset, "encoding": "ascii"}
 
 
 def iter_utf16le_string_occurrences(blob: bytes, *, min_chars: int = 4) -> Iterable[dict[str, object]]:
-    current = bytearray()
-    start = 0
-    for index in range(0, len(blob) - 1, 2):
-        value = int.from_bytes(blob[index : index + 2], "little", signed=False)
-        if 32 <= value <= 126 or value in {9, 10, 13}:
-            if not current:
-                start = index
-            current.extend(blob[index : index + 2])
-            continue
-        if len(current) >= min_chars * 2:
-            text = current.decode("utf-16le", errors="ignore").strip()
-            if text:
-                yield {"text": text, "offset": start, "encoding": "utf-16le"}
-        current.clear()
-    if len(current) >= min_chars * 2:
-        text = current.decode("utf-16le", errors="ignore").strip()
+    for offset, text in iter_utf16le_runs(blob, min_chars=min_chars):
         if text:
-            yield {"text": text, "offset": start, "encoding": "utf-16le"}
+            yield {"text": text, "offset": offset, "encoding": "utf-16le"}
 
 
 def occurrence_window_lookup(
     occurrences: Sequence[Mapping[str, object]],
     window_bytes: int,
-):
+) -> Callable[[int], list[Mapping[str, object]]]:
     """Return ``nearby(offset)``: occurrences within ``window_bytes`` of ``offset``.
 
     Same rows, in the same (input) order, as filtering every occurrence with
@@ -68,3 +46,50 @@ def occurrence_window_lookup(
         return [occurrences[index] for index in sorted(keyed[position][1] for position in range(low, high))]
 
     return nearby
+
+
+def executable_path_occurrences(occurrences: Iterable[Mapping[str, object]]) -> list[Mapping[str, object]]:
+    return [item for item in occurrences if looks_like_executable_path(str(item.get("text") or ""))]
+
+
+def nearby_offsets(nearby: Iterable[Mapping[str, object]]) -> list[int]:
+    return sorted({int(candidate.get("offset") or 0) for candidate in nearby})[:100]
+
+
+def nearby_timestamps(nearby: Iterable[Mapping[str, object]], source_offset: int) -> list[str]:
+    """Timestamps written in the neighbouring strings, nearest to ``source_offset`` first."""
+    return [
+        value
+        for _, value in sorted(
+            {
+                (abs(int(candidate.get("offset") or 0) - source_offset), parsed)
+                for candidate in nearby
+                for parsed in [parse_timestamp_value(str(candidate.get("text") or ""))]
+                if parsed
+            }
+        )
+    ]
+
+
+def cluster_texts(cluster: Mapping[str, object], field: str) -> list[str]:
+    """The list under ``field`` of a candidate cluster as strings (empty when absent)."""
+    values = cluster.get(field)
+    return [str(value) for value in values] if isinstance(values, list) else []
+
+
+def cluster_offsets(cluster: Mapping[str, object]) -> list[int]:
+    offsets = cluster.get("nearby_offsets")
+    return [int(value) for value in offsets if str(value).isdigit()][:25] if isinstance(offsets, list) else []
+
+
+def string_candidate_fields(total: int) -> dict[str, object]:
+    """Fields that mark a row as a raw string pivot, never as decoded evidence."""
+    return {
+        "severity": "none",
+        "label": "문자열 후보 — 증거 아님",
+        "evidence_class": "string-candidate-not-evidence",
+        "string_candidate_total": total,
+        "string_candidate_limit": STRING_CANDIDATE_LIMIT,
+        "string_candidate_truncated": total > STRING_CANDIDATE_LIMIT,
+        "string_candidate_note": "구조 디코드 행이 없을 때만 내보내는 문자열 피벗입니다. 타임라인·실행 증거로 쓰지 않습니다.",
+    }

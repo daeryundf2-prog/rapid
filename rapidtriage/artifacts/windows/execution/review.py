@@ -215,9 +215,7 @@ def execution_native_depth_profile(
             "promote to commercial-grade only after OS-version native decode and broad fixture validation pass",
         ],
     }
-    profile["profile_sha256"] = stable_execution_json_sha256(
-        {key: value for key, value in profile.items() if key != "profile_sha256"}
-    )
+    profile["profile_sha256"] = stable_execution_json_sha256(profile)
     return profile
 
 

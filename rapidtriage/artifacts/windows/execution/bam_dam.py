@@ -7,7 +7,6 @@ from pathlib import Path
 
 from ....core.models import ArtifactRecord
 from ..._shared import file_hashes
-from ..._walk import sorted_evidence_files
 from ..common import build_forensic_review
 from .bam_dam_evidence import (
     bam_dam_decode_profile,
@@ -25,13 +24,17 @@ from .constants import (
     STRING_CANDIDATE_LIMIT,
     SYSTEM_HIVE_NAME,
 )
-from .hives import native_control_sets, native_hive_from, with_hive_engine
+from .hives import collect_hive_records, decode_native_hive, native_control_sets
 from .review import (
     execution_analyst_review_profile,
     execution_commercial_uplift_evidence,
     execution_core_accuracy_gates,
 )
-from .string_scan import iter_registry_like_string_occurrences
+from .string_scan import (
+    cluster_texts,
+    iter_registry_like_string_occurrences,
+    string_candidate_fields,
+)
 from .validation import (
     execution_correlation_targets,
     execution_path_risk_flags,
@@ -39,19 +42,11 @@ from .validation import (
     execution_risk_flags,
     execution_validation_matrix,
 )
-from .values import filetime_to_iso
+from .values import execution_device_path, filetime_to_iso
 
 
 def collect_native_bam_dam_system_hives(root: Path) -> Iterable[ArtifactRecord]:
-    seen: set[Path] = set()
-    for path in sorted_evidence_files(root):
-        if path.name.upper() != SYSTEM_HIVE_NAME:
-            continue
-        resolved = path.resolve()
-        if resolved in seen:
-            continue
-        seen.add(resolved)
-        yield from with_hive_engine(path, build_native_bam_dam_records)
+    return collect_hive_records(root, SYSTEM_HIVE_NAME, build_native_bam_dam_records)
 
 
 def build_native_bam_dam_records(path: Path, *, hive: object = None) -> Iterable[ArtifactRecord]:
@@ -66,202 +61,204 @@ def build_native_bam_dam_records(path: Path, *, hive: object = None) -> Iterable
     schema_rows, schema_decode_profile = decode_bam_dam_schema(path if hive is None else hive)
     # String pivots are a fallback only: skipped when the structural decode produced rows.
     occurrences = [] if schema_rows else list(iter_registry_like_string_occurrences(blob))
-    markers = [
-        item
-        for item in occurrences
-        if "\\services\\bam\\" in str(item.get("text") or "").lower()
-        or "\\services\\dam\\" in str(item.get("text") or "").lower()
-    ]
     clusters = collect_bam_dam_candidate_clusters(occurrences)
-    if not clusters and not markers and not schema_rows:
-        return
     for index, schema_row in enumerate(schema_rows):
         yield build_bam_dam_schema_entry_record(path, source_hashes, schema_row, index)
+    for index, cluster in enumerate(clusters[:STRING_CANDIDATE_LIMIT]):
+        yield build_bam_dam_string_candidate_record(
+            path,
+            source_hashes,
+            cluster,
+            index,
+            candidate_total=len(clusters),
+            schema_decode_profile=schema_decode_profile,
+        )
 
-    for index, cluster in enumerate([] if schema_rows else clusters[:STRING_CANDIDATE_LIMIT]):
-        executable_path = str(cluster.get("executable_path") or "")
-        timestamp_candidates = [
-            str(value) for value in cluster.get("timestamp_candidates", []) if str(value)
-        ] if isinstance(cluster.get("timestamp_candidates"), list) else []
-        timestamp = timestamp_candidates[0] if timestamp_candidates else ""
-        user_sid = str(cluster.get("user_sid") or "")
-        source_key = str(cluster.get("source_key") or "SYSTEM\\CurrentControlSet\\Services\\bam\\State\\UserSettings")
-        row_checks = {
-            "has_executable_path": bool(executable_path),
-            "has_user_or_sid": bool(user_sid),
-            "has_user": bool(user_sid),
-            "has_timestamp": bool(timestamp),
-            "has_source_offset": cluster.get("source_offset") is not None,
-            "has_nearby_metadata_candidates": bool(cluster.get("nearby_metadata_candidates")),
-            "requires_correlation": True,
-            "native_binary_layout_decoding_available": False,
-            "correlation_targets": execution_correlation_targets("bam-entry"),
-        }
-        row_report_grade = execution_report_grade_assessment(
-            execution_validation_matrix(row_checks),
-            validation_required=True,
-            gap_ids=["#9"],
-            extra_blockers=["native-system-hive-bam-decoding-required", "bam-dam-filetime-row-validation-required"],
-        )
-        row_cluster_evidence = bam_dam_row_cluster_evidence(cluster)
-        decode_profile = bam_dam_decode_profile(
-            validation_checks=row_checks,
-            report_grade=row_report_grade,
-            executable_path=executable_path,
-            user_sid=user_sid,
-            timestamp=timestamp,
-            timestamp_source="native-bam-dam-nearby-string-timestamp-candidate" if timestamp else "not_available_native_string_pivot",
-            source_format="system-hive-native-bam-dam-scan",
-        )
-        bam_dam_manifest = bam_dam_row_manifest(
-            source_path=str(path.resolve()),
-            source_hashes=source_hashes,
-            source_format="system-hive-native-bam-dam-scan",
-            source_key=source_key,
-            source_index=index,
-            executable_path=executable_path,
-            user_sid=user_sid,
-            timestamp=timestamp,
-            timestamp_source="native-bam-dam-nearby-string-timestamp-candidate" if timestamp else "not_available_native_string_pivot",
-            source_offset=int(cluster.get("source_offset") or 0),
-            row_cluster_evidence=row_cluster_evidence,
-            decode_profile=decode_profile,
-            report_grade=row_report_grade,
-        )
-        core_accuracy_gates = execution_core_accuracy_gates(
-            "bam-entry",
-            {
-                "source_path": str(path.resolve()),
-                "source_hashes": source_hashes,
-                "source_index": index,
-                "source_format": "system-hive-native-bam-dam-scan",
-                "source_key": source_key,
-                "executable_path": executable_path,
-                "device_path": executable_path,
-                "user_sid": user_sid,
-                "timestamp": timestamp,
-                "bam_dam_row_manifest_hash": bam_dam_manifest.get("manifest_sha256", ""),
-                "validation_checks": row_checks,
-            },
-        )
-        citation_manifest = bam_dam_report_citation_manifest(
-            source_path=str(path.resolve()),
-            source_hashes=source_hashes,
-            source_format="system-hive-native-bam-dam-scan",
-            source_key=source_key,
-            source_index=index,
-            executable_path=executable_path,
-            user_sid=user_sid,
-            timestamp=timestamp,
-            timestamp_source="native-bam-dam-nearby-string-timestamp-candidate" if timestamp else "not_available_native_string_pivot",
-            source_offset=int(cluster.get("source_offset") or 0),
-            row_cluster_evidence=row_cluster_evidence,
-            report_grade=row_report_grade,
-        )
-        yield ArtifactRecord(
-            provider=PROVIDER_NAME,
-            artifact_type="bam-string-candidate",
-            path=str(path.resolve()),
-            supported=True,
-            details={
-                "parser": "windows-bam-dam-native-system-hive-scan",
-                "severity": "none",
-                "label": "문자열 후보 — 증거 아님",
-                "evidence_class": "string-candidate-not-evidence",
-                "string_candidate_total": len(clusters),
-                "string_candidate_limit": STRING_CANDIDATE_LIMIT,
-                "string_candidate_truncated": len(clusters) > STRING_CANDIDATE_LIMIT,
-                "string_candidate_note": "구조 디코드 행이 없을 때만 내보내는 문자열 피벗입니다. 타임라인·실행 증거로 쓰지 않습니다.",
-                "parser_version": PARSER_VERSION,
-                "coverage_status": "native-system-hive-string-pivot",
-                "reportability": "review",
-                "source_path": str(path.resolve()),
-                "source_format": "system-hive-native-bam-dam-scan",
-                "source_hashes": source_hashes,
-                "source_index": index,
-                "source_key": source_key,
-                "source_offset": cluster.get("source_offset", 0),
-                "source_encoding": cluster.get("source_encoding", ""),
-                "executable_path": executable_path,
-                "device_path": executable_path if executable_path.lower().startswith("\\device\\") else "",
-                "user_sid": user_sid,
-                "timestamp_candidate": timestamp,
-                "timestamp_source": "native-bam-dam-nearby-string-timestamp-candidate" if timestamp else "not_available_native_string_pivot",
-                "nearby_metadata_candidates": cluster.get("nearby_metadata_candidates", []),
-                "bam_dam_evidence": bam_dam_entry_evidence(
-                    key=source_key,
-                    executable_path=executable_path,
-                    user_sid=user_sid,
-                    timestamp=timestamp,
-                    timestamp_source="native-bam-dam-nearby-string-timestamp-candidate" if timestamp else "not_available_native_string_pivot",
-                    decoded_values={},
-                    source_format="system-hive-native-bam-dam-scan",
-                    source_offset=int(cluster.get("source_offset") or 0),
-                    nearby_metadata_candidates=[
-                        str(value) for value in cluster.get("nearby_metadata_candidates", [])
-                    ] if isinstance(cluster.get("nearby_metadata_candidates"), list) else [],
-                ),
-                "bam_dam_decode_profile": decode_profile,
-                "bam_dam_schema_decode": schema_decode_profile,
-                "bam_dam_row_manifest": bam_dam_manifest,
-                "bam_dam_row_manifest_hash": bam_dam_manifest.get("manifest_sha256", ""),
-                "bam_dam_report_citation_manifest": citation_manifest,
-                "bam_dam_report_citation_manifest_hash": citation_manifest["manifest_sha256"],
-                "evidence_strength": "recent-execution-indicator-candidate",
-                "parser_confidence": float(cluster.get("parser_confidence") or 0.54),
-                "validation_required": True,
-                "validation_checks": row_checks,
-                "execution_validation_matrix": execution_validation_matrix(row_checks),
-                "execution_report_grade_assessment": row_report_grade,
-                "core_accuracy_gates": core_accuracy_gates,
-                "commercial_uplift_evidence": execution_commercial_uplift_evidence(
-                    "bam-entry",
-                    {
-                        "source_path": str(path.resolve()),
-                        "source_hashes": source_hashes,
-                        "source_index": index,
-                        "source_format": "system-hive-native-bam-dam-scan",
-                        "bam_dam_row_manifest_hash": bam_dam_manifest.get("manifest_sha256", ""),
-                        "execution_validation_matrix": execution_validation_matrix(row_checks),
-                        "execution_report_grade_assessment": row_report_grade,
-                    },
-                ),
-                "execution_analyst_review_profile": execution_analyst_review_profile(
-                    artifact_type="bam-entry",
-                    source_format="system-hive-native-bam-dam-scan",
-                    validation_checks=row_checks,
-                    report_grade=row_report_grade,
-                    risk_flags=execution_risk_flags("bam-entry", executable_path, {}),
-                    evidence_fields={
-                        "executable_path": executable_path,
-                        "device_path": executable_path if executable_path.lower().startswith("\\device\\") else "",
-                        "user_sid": user_sid,
-                        "timestamp": timestamp,
-                        "source_key": source_key,
-                        "source_offset": cluster.get("source_offset", 0),
-                    },
-                ),
-                "execution_native_capabilities": EXECUTION_NATIVE_CAPABILITIES,
-                "execution_caveat": "BAM/DAM should be correlated with other execution artifacts for final conclusions.",
-                "validation_guidance": "Native SYSTEM hive scan preserves BAM/DAM path/SID/timestamp pivots only; validate binary FILETIME row decoding before report-grade execution claims.",
-                "commercial_grade_ready": False,
-                "commercial_grade_blockers": row_report_grade["blockers"],
-                "risk_flags": execution_risk_flags("bam-entry", executable_path, {}),
-                "risk_score": min(100, len(execution_path_risk_flags(executable_path)) * 25 + 25),
-                "raw_preview": executable_path,
-            },
-        )
+
+def build_bam_dam_string_candidate_record(
+    path: Path,
+    source_hashes: Mapping[str, str],
+    cluster: Mapping[str, object],
+    index: int,
+    *,
+    candidate_total: int,
+    schema_decode_profile: Mapping[str, object],
+) -> ArtifactRecord:
+    """A program path found only as a string of a SYSTEM hive without decodable BAM/DAM rows."""
+    source_path = str(path.resolve())
+    source_format = "system-hive-native-bam-dam-scan"
+    source_key = str(cluster.get("source_key") or "SYSTEM\\CurrentControlSet\\Services\\bam\\State\\UserSettings")
+    executable_path = str(cluster.get("executable_path") or "")
+    device_path = execution_device_path(executable_path)
+    user_sid = str(cluster.get("user_sid") or "")
+    source_offset = int(cluster.get("source_offset") or 0)
+    metadata_candidates = cluster_texts(cluster, "nearby_metadata_candidates")
+    timestamp_candidates = cluster_texts(cluster, "timestamp_candidates")
+    timestamp = timestamp_candidates[0] if timestamp_candidates else ""
+    timestamp_source = "native-bam-dam-nearby-string-timestamp-candidate" if timestamp else "not_available_native_string_pivot"
+    risk_flags = execution_risk_flags("bam-entry", executable_path, {})
+    validation_checks = {
+        "has_executable_path": bool(executable_path),
+        "has_user_or_sid": bool(user_sid),
+        "has_user": bool(user_sid),
+        "has_timestamp": bool(timestamp),
+        "has_source_offset": cluster.get("source_offset") is not None,
+        "has_nearby_metadata_candidates": bool(metadata_candidates),
+        "requires_correlation": True,
+        "native_binary_layout_decoding_available": False,
+        "correlation_targets": execution_correlation_targets("bam-entry"),
+    }
+    validation_matrix = execution_validation_matrix(validation_checks)
+    report_grade = execution_report_grade_assessment(
+        validation_matrix,
+        validation_required=True,
+        gap_ids=["#9"],
+        extra_blockers=["native-system-hive-bam-decoding-required", "bam-dam-filetime-row-validation-required"],
+    )
+    row_cluster_evidence = bam_dam_row_cluster_evidence(cluster)
+    decode_profile = bam_dam_decode_profile(
+        validation_checks=validation_checks,
+        report_grade=report_grade,
+        executable_path=executable_path,
+        user_sid=user_sid,
+        timestamp=timestamp,
+        timestamp_source=timestamp_source,
+        source_format=source_format,
+    )
+    manifest = bam_dam_row_manifest(
+        source_path=source_path,
+        source_hashes=source_hashes,
+        source_format=source_format,
+        source_key=source_key,
+        source_index=index,
+        executable_path=executable_path,
+        user_sid=user_sid,
+        timestamp=timestamp,
+        timestamp_source=timestamp_source,
+        source_offset=source_offset,
+        row_cluster_evidence=row_cluster_evidence,
+        decode_profile=decode_profile,
+        report_grade=report_grade,
+    )
+    core_accuracy_gates = execution_core_accuracy_gates(
+        "bam-entry",
+        {
+            "source_path": source_path,
+            "source_hashes": source_hashes,
+            "source_index": index,
+            "source_format": source_format,
+            "source_key": source_key,
+            "executable_path": executable_path,
+            "device_path": executable_path,
+            "user_sid": user_sid,
+            "timestamp": timestamp,
+            "bam_dam_row_manifest_hash": manifest["manifest_sha256"],
+            "validation_checks": validation_checks,
+        },
+    )
+    citation_manifest = bam_dam_report_citation_manifest(
+        source_path=source_path,
+        source_hashes=source_hashes,
+        source_format=source_format,
+        source_key=source_key,
+        source_index=index,
+        executable_path=executable_path,
+        user_sid=user_sid,
+        timestamp=timestamp,
+        timestamp_source=timestamp_source,
+        source_offset=source_offset,
+        row_cluster_evidence=row_cluster_evidence,
+        report_grade=report_grade,
+    )
+    return ArtifactRecord(
+        provider=PROVIDER_NAME,
+        artifact_type="bam-string-candidate",
+        path=source_path,
+        supported=True,
+        details={
+            "parser": "windows-bam-dam-native-system-hive-scan",
+            **string_candidate_fields(candidate_total),
+            "parser_version": PARSER_VERSION,
+            "coverage_status": "native-system-hive-string-pivot",
+            "reportability": "review",
+            "source_path": source_path,
+            "source_format": source_format,
+            "source_hashes": source_hashes,
+            "source_index": index,
+            "source_key": source_key,
+            "source_offset": source_offset,
+            "source_encoding": cluster.get("source_encoding", ""),
+            "executable_path": executable_path,
+            "device_path": device_path,
+            "user_sid": user_sid,
+            "timestamp_candidate": timestamp,
+            "timestamp_source": timestamp_source,
+            "nearby_metadata_candidates": metadata_candidates,
+            "bam_dam_evidence": bam_dam_entry_evidence(
+                key=source_key,
+                executable_path=executable_path,
+                user_sid=user_sid,
+                timestamp=timestamp,
+                timestamp_source=timestamp_source,
+                decoded_values={},
+                source_format=source_format,
+                source_offset=source_offset,
+                nearby_metadata_candidates=metadata_candidates,
+            ),
+            "bam_dam_decode_profile": decode_profile,
+            "bam_dam_schema_decode": schema_decode_profile,
+            "bam_dam_row_manifest": manifest,
+            "bam_dam_row_manifest_hash": manifest["manifest_sha256"],
+            "bam_dam_report_citation_manifest": citation_manifest,
+            "bam_dam_report_citation_manifest_hash": citation_manifest["manifest_sha256"],
+            "evidence_strength": "recent-execution-indicator-candidate",
+            "parser_confidence": float(cluster.get("parser_confidence") or 0.54),
+            "validation_required": True,
+            "validation_checks": validation_checks,
+            "execution_validation_matrix": validation_matrix,
+            "execution_report_grade_assessment": report_grade,
+            "core_accuracy_gates": core_accuracy_gates,
+            "commercial_uplift_evidence": execution_commercial_uplift_evidence(
+                "bam-entry",
+                {
+                    "source_path": source_path,
+                    "source_hashes": source_hashes,
+                    "source_index": index,
+                    "source_format": source_format,
+                    "bam_dam_row_manifest_hash": manifest["manifest_sha256"],
+                    "execution_validation_matrix": validation_matrix,
+                    "execution_report_grade_assessment": report_grade,
+                },
+            ),
+            "execution_analyst_review_profile": execution_analyst_review_profile(
+                artifact_type="bam-entry",
+                source_format=source_format,
+                validation_checks=validation_checks,
+                report_grade=report_grade,
+                risk_flags=risk_flags,
+                evidence_fields={
+                    "executable_path": executable_path,
+                    "device_path": device_path,
+                    "user_sid": user_sid,
+                    "timestamp": timestamp,
+                    "source_key": source_key,
+                    "source_offset": source_offset,
+                },
+            ),
+            "execution_native_capabilities": EXECUTION_NATIVE_CAPABILITIES,
+            "execution_caveat": "BAM/DAM should be correlated with other execution artifacts for final conclusions.",
+            "validation_guidance": "Native SYSTEM hive scan preserves BAM/DAM path/SID/timestamp pivots only; validate binary FILETIME row decoding before report-grade execution claims.",
+            "commercial_grade_ready": False,
+            "commercial_grade_blockers": report_grade["blockers"],
+            "risk_flags": risk_flags,
+            "risk_score": min(100, len(execution_path_risk_flags(executable_path)) * 25 + 25),
+            "raw_preview": executable_path,
+        },
+    )
 
 
 def decode_bam_dam_schema(blob: object) -> tuple[list[dict[str, object]], dict[str, object]]:
-    hive = native_hive_from(blob)
-    if hive is None:
-        return [], {"decode_status": "not-regf"}
-    try:
-        return decode_bam_dam_schema_native(hive)
-    finally:
-        if hive is not blob:
-            hive.close()  # type: ignore[attr-defined]
+    return decode_native_hive(blob, decode_bam_dam_schema_native)
 
 
 def build_bam_dam_schema_entry_record(
@@ -318,7 +315,7 @@ def build_bam_dam_schema_entry_record(
             "sid_key_cell_offset": row.get("sid_key_cell_offset", 0),
             "value_cell_offset": row.get("value_cell_offset", 0),
             "executable_path": executable_path,
-            "device_path": executable_path if executable_path.lower().startswith("\\device\\") else "",
+            "device_path": execution_device_path(executable_path),
             "timestamp": timestamp,
             "timestamp_source": "native-bam-dam-value-filetime" if timestamp else "not_present_in_value",
             "timestamp_label": "last_execution" if timestamp else "",

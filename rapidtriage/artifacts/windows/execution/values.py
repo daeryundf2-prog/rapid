@@ -186,6 +186,11 @@ def number_value(value: object) -> int | float | str:
     return int(number) if number.is_integer() else number
 
 
+def execution_device_path(path: str) -> str:
+    """``path`` when it is an NT device path, else ``""``."""
+    return path if path.lower().startswith("\\device\\") else ""
+
+
 def looks_like_executable_path(value: str) -> bool:
     lowered = value.lower()
     return any(token in lowered for token in (".exe", ".dll", ".ps1", ".bat", ".cmd", ".scr"))

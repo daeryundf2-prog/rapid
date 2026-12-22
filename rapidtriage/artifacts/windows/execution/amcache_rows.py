@@ -10,19 +10,12 @@ from .constants import (
     AMCACHE_INVENTORY_SECTIONS,
     AMCACHE_MASKED_VALUE_NAMES,
 )
-from .hives import native_hive_from
+from .hives import decode_native_hive
 from .values import filetime_to_iso
 
 
 def decode_amcache_schema_rows(blob: object) -> tuple[list[dict[str, object]], dict[str, object]]:
-    hive = native_hive_from(blob)
-    if hive is None:
-        return [], {"decode_status": "not-regf"}
-    try:
-        return decode_amcache_schema_rows_native(hive)
-    finally:
-        if hive is not blob:
-            hive.close()  # type: ignore[attr-defined]
+    return decode_native_hive(blob, decode_amcache_schema_rows_native)
 
 
 def amcache_schema_row_fields(row: Mapping[str, object]) -> dict[str, str]:

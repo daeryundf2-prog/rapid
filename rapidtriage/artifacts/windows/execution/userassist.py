@@ -8,7 +8,6 @@ from pathlib import Path
 
 from ....core.models import ArtifactRecord
 from ..._shared import file_hashes
-from ..._walk import sorted_evidence_files
 from ..common import build_forensic_review
 from .constants import (
     NTUSER_HIVE_NAME,
@@ -17,7 +16,7 @@ from .constants import (
     USERASSIST_GUID_PATH_MAPPINGS,
     USERASSIST_METADATA_NAMES,
 )
-from .hives import native_hive_from, with_hive_engine
+from .hives import collect_hive_records, decode_native_hive
 from .validation import (
     execution_correlation_targets,
     execution_path_risk_flags,
@@ -55,35 +54,20 @@ def userassist_reg_export_rows(guid: str, values: Mapping[str, str]) -> list[dic
 
 
 def collect_native_userassist_ntuser_hives(root: Path) -> Iterable[ArtifactRecord]:
-    seen: set[Path] = set()
-    for path in sorted_evidence_files(root):
-        if path.name.upper() != NTUSER_HIVE_NAME:
-            continue
-        resolved = path.resolve()
-        if resolved in seen:
-            continue
-        seen.add(resolved)
-        yield from with_hive_engine(path, build_native_userassist_records)
+    return collect_hive_records(root, NTUSER_HIVE_NAME, build_native_userassist_records)
 
 
 def build_native_userassist_records(path: Path, *, hive: object = None) -> Iterable[ArtifactRecord]:
     if not path.is_file():
         return
     source_hashes = file_hashes(path)
-    rows, profile = decode_userassist_schema(path if hive is None else hive)
+    rows, _profile = decode_userassist_schema(path if hive is None else hive)
     for index, row in enumerate(rows):
         yield build_userassist_schema_entry_record(path, source_hashes, row, index)
 
 
 def decode_userassist_schema(blob: object) -> tuple[list[dict[str, object]], dict[str, object]]:
-    hive = native_hive_from(blob)
-    if hive is None:
-        return [], {"decode_status": "not-regf"}
-    try:
-        return decode_userassist_schema_native(hive)
-    finally:
-        if hive is not blob:
-            hive.close()  # type: ignore[attr-defined]
+    return decode_native_hive(blob, decode_userassist_schema_native)
 
 
 def build_userassist_schema_entry_record(

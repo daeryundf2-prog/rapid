@@ -7,7 +7,6 @@ from pathlib import Path
 
 from ....core.models import ArtifactRecord
 from ..._shared import file_hashes
-from ..._walk import sorted_evidence_files
 from ..common import build_forensic_review
 from ..registry import read_u32
 from .constants import (
@@ -22,7 +21,7 @@ from .constants import (
     STRING_CANDIDATE_LIMIT,
     SYSTEM_HIVE_NAME,
 )
-from .hives import native_control_sets, native_hive_from, with_hive_engine
+from .hives import collect_hive_records, decode_native_hive, native_control_sets
 from .review import (
     execution_analyst_review_profile,
     execution_commercial_uplift_evidence,
@@ -37,7 +36,11 @@ from .shimcache_evidence import (
     shimcache_row_cluster_evidence,
     shimcache_row_manifest,
 )
-from .string_scan import iter_registry_like_string_occurrences
+from .string_scan import (
+    cluster_texts,
+    iter_registry_like_string_occurrences,
+    string_candidate_fields,
+)
 from .validation import (
     execution_correlation_targets,
     execution_path_risk_flags,
@@ -49,15 +52,7 @@ from .values import filetime_to_iso
 
 
 def collect_native_shimcache_system_hives(root: Path) -> Iterable[ArtifactRecord]:
-    seen: set[Path] = set()
-    for path in sorted_evidence_files(root):
-        if path.name.upper() != SYSTEM_HIVE_NAME:
-            continue
-        resolved = path.resolve()
-        if resolved in seen:
-            continue
-        seen.add(resolved)
-        yield from with_hive_engine(path, build_native_shimcache_records)
+    return collect_hive_records(root, SYSTEM_HIVE_NAME, build_native_shimcache_records)
 
 
 def build_native_shimcache_records(path: Path, *, hive: object = None) -> Iterable[ArtifactRecord]:
@@ -72,203 +67,207 @@ def build_native_shimcache_records(path: Path, *, hive: object = None) -> Iterab
     schema_rows, schema_decode_profile = decode_shimcache_schema(path if hive is None else hive)
     # String pivots are a fallback only: skipped when the structural decode produced rows.
     occurrences = [] if schema_rows else list(iter_registry_like_string_occurrences(blob))
-    appcompat_markers = [
-        item
-        for item in occurrences
-        if "appcompatcache" in str(item.get("text") or "").lower()
-        or "appcompatflags" in str(item.get("text") or "").lower()
-    ]
     clusters = collect_shimcache_candidate_clusters(occurrences)
-    if not clusters and not appcompat_markers and not schema_rows:
-        return
     for index, schema_row in enumerate(schema_rows):
         yield build_shimcache_schema_entry_record(path, source_hashes, schema_row, index)
+    for index, cluster in enumerate(clusters[:STRING_CANDIDATE_LIMIT]):
+        yield build_shimcache_string_candidate_record(
+            path,
+            source_hashes,
+            cluster,
+            index,
+            candidate_total=len(clusters),
+            schema_decode_profile=schema_decode_profile,
+        )
+
+
+def build_shimcache_string_candidate_record(
+    path: Path,
+    source_hashes: Mapping[str, str],
+    cluster: Mapping[str, object],
+    index: int,
+    *,
+    candidate_total: int,
+    schema_decode_profile: Mapping[str, object],
+) -> ArtifactRecord:
+    """A program path found only as a string of a SYSTEM hive without decodable AppCompatCache rows."""
+    source_path = str(path.resolve())
+    source_format = "system-hive-native-shimcache-scan"
+    source_key = "SYSTEM\\ControlSet*\\Control\\Session Manager\\AppCompatCache"
+    executable_path = str(cluster.get("executable_path") or "")
+    source_offset = int(cluster.get("source_offset") or 0)
+    cache_order = int(cluster.get("cache_order") or index)
+    metadata_candidates = cluster_texts(cluster, "nearby_metadata_candidates")
+    timestamp_candidates = cluster_texts(cluster, "timestamp_candidates")
+    timestamp = timestamp_candidates[0] if timestamp_candidates else ""
+    timestamp_source = "native-shimcache-nearby-string-timestamp-candidate" if timestamp else "not_available_native_string_pivot"
+    risk_flags = execution_risk_flags("shimcache-entry", executable_path, {})
     validation_checks = {
-        "has_executable_path": any(cluster.get("executable_path") for cluster in clusters),
-        "has_native_binary_path_candidates": bool(clusters),
-        "has_source_offsets": any(cluster.get("source_offset") is not None for cluster in clusters),
-        "has_cache_order": bool(clusters),
-        "has_timestamp_candidate": any(cluster.get("timestamp_candidates") for cluster in clusters),
+        "has_executable_path": bool(executable_path),
+        "has_native_binary_path_candidates": True,
+        "has_source_offsets": True,
+        "has_cache_order": True,
+        "has_timestamp_candidate": bool(timestamp),
         "requires_correlation": True,
         "requires_second_parser_validation": True,
         "native_binary_layout_decoding_available": False,
         "correlation_targets": execution_correlation_targets("shimcache-entry"),
+        "has_source_offset": cluster.get("source_offset") is not None,
+        "has_nearby_metadata_candidates": bool(metadata_candidates),
     }
-    for index, cluster in enumerate([] if schema_rows else clusters[:STRING_CANDIDATE_LIMIT]):
-        executable_path = str(cluster.get("executable_path") or "")
-        timestamp_candidates = [
-            str(value) for value in cluster.get("timestamp_candidates", []) if str(value)
-        ] if isinstance(cluster.get("timestamp_candidates"), list) else []
-        timestamp = timestamp_candidates[0] if timestamp_candidates else ""
-        row_checks = {
-            **validation_checks,
-            "has_executable_path": bool(executable_path),
-            "has_source_offset": cluster.get("source_offset") is not None,
-            "has_timestamp_candidate": bool(timestamp),
-            "has_nearby_metadata_candidates": bool(cluster.get("nearby_metadata_candidates")),
-        }
-        row_report_grade = execution_report_grade_assessment(
-            execution_validation_matrix(row_checks),
-            validation_required=True,
-            gap_ids=["#8"],
-            extra_blockers=["native-appcompatcache-layout-decoding-required", "os-build-layout-validation-required"],
-        )
-        row_cluster_evidence = shimcache_row_cluster_evidence(cluster)
-        shimcache_layout = shimcache_layout_profile(
-            source_format="system-hive-native-shimcache-scan",
-            source_key="SYSTEM\\ControlSet*\\Control\\Session Manager\\AppCompatCache",
-            executable_path=executable_path,
-            timestamp=timestamp,
-            timestamp_source="native-shimcache-nearby-string-timestamp-candidate" if timestamp else "not_available_native_string_pivot",
-            source_offset=int(cluster.get("source_offset") or 0),
-            cache_order=int(cluster.get("cache_order") or index),
-            nearby_metadata_candidates=[
-                str(value) for value in cluster.get("nearby_metadata_candidates", [])
-            ] if isinstance(cluster.get("nearby_metadata_candidates"), list) else [],
-            decoded_values={},
-        )
-        shimcache_manifest = shimcache_row_manifest(
-            source_path=str(path.resolve()),
-            source_hashes=source_hashes,
-            source_format="system-hive-native-shimcache-scan",
-            source_key="SYSTEM\\ControlSet*\\Control\\Session Manager\\AppCompatCache",
-            source_index=index,
-            executable_path=executable_path,
-            timestamp=timestamp,
-            timestamp_source="native-shimcache-nearby-string-timestamp-candidate" if timestamp else "not_available_native_string_pivot",
-            source_offset=int(cluster.get("source_offset") or 0),
-            cache_order=int(cluster.get("cache_order") or index),
-            row_cluster_evidence=row_cluster_evidence,
-            layout_profile=shimcache_layout,
-            report_grade=row_report_grade,
-        )
-        core_accuracy_gates = execution_core_accuracy_gates(
-            "shimcache-entry",
-            {
-                "source_path": str(path.resolve()),
-                "source_hashes": source_hashes,
-                "source_index": index,
-                "source_format": "system-hive-native-shimcache-scan",
-                "executable_path": executable_path,
-                "timestamp": timestamp,
-                "source_offset": cluster.get("source_offset"),
-                "cache_order": cluster.get("cache_order"),
-                "shimcache_row_manifest_hash": shimcache_manifest.get("manifest_sha256", ""),
-                "validation_checks": row_checks,
-            },
-        )
-        citation_manifest = shimcache_report_citation_manifest(
-            source_path=str(path.resolve()),
-            source_hashes=source_hashes,
-            source_format="system-hive-native-shimcache-scan",
-            source_key="SYSTEM\\ControlSet*\\Control\\Session Manager\\AppCompatCache",
-            source_index=index,
-            executable_path=executable_path,
-            timestamp=timestamp,
-            timestamp_source="native-shimcache-nearby-string-timestamp-candidate" if timestamp else "not_available_native_string_pivot",
-            source_offset=int(cluster.get("source_offset") or 0),
-            cache_order=int(cluster.get("cache_order") or index),
-            row_cluster_evidence=row_cluster_evidence,
-            report_grade=row_report_grade,
-        )
-        yield ArtifactRecord(
-            provider=PROVIDER_NAME,
-            artifact_type="shimcache-string-candidate",
-            path=str(path.resolve()),
-            supported=True,
-            details={
-                "parser": "windows-shimcache-native-system-hive-scan",
-                "severity": "none",
-                "label": "문자열 후보 — 증거 아님",
-                "evidence_class": "string-candidate-not-evidence",
-                "string_candidate_total": len(clusters),
-                "string_candidate_limit": STRING_CANDIDATE_LIMIT,
-                "string_candidate_truncated": len(clusters) > STRING_CANDIDATE_LIMIT,
-                "string_candidate_note": "구조 디코드 행이 없을 때만 내보내는 문자열 피벗입니다. 타임라인·실행 증거로 쓰지 않습니다.",
-                "parser_version": PARSER_VERSION,
-                "coverage_status": "native-system-hive-string-pivot",
-                "reportability": "review",
-                "source_path": str(path.resolve()),
-                "source_format": "system-hive-native-shimcache-scan",
-                "source_hashes": source_hashes,
-                "source_key": "SYSTEM\\ControlSet*\\Control\\Session Manager\\AppCompatCache",
-                "source_index": index,
-                "source_offset": cluster.get("source_offset", 0),
-                "source_encoding": cluster.get("source_encoding", ""),
-                "cache_order": cluster.get("cache_order", index),
-                "executable_path": executable_path,
-                "timestamp_candidate": timestamp,
-                "timestamp_source": "native-shimcache-nearby-string-timestamp-candidate" if timestamp else "not_available_native_string_pivot",
-                "nearby_metadata_candidates": cluster.get("nearby_metadata_candidates", []),
-                "shimcache_evidence": shimcache_entry_evidence(
-                    key="SYSTEM\\ControlSet*\\Control\\Session Manager\\AppCompatCache",
-                    executable_path=executable_path,
-                    timestamp=timestamp,
-                    timestamp_source="native-shimcache-nearby-string-timestamp-candidate" if timestamp else "not_available_native_string_pivot",
-                    decoded_values={},
-                    source_format="system-hive-native-shimcache-scan",
-                    source_offset=int(cluster.get("source_offset") or 0),
-                    cache_order=int(cluster.get("cache_order") or index),
-                    nearby_metadata_candidates=[
-                        str(value) for value in cluster.get("nearby_metadata_candidates", [])
-                    ] if isinstance(cluster.get("nearby_metadata_candidates"), list) else [],
-                ),
-                "shimcache_layout_profile": shimcache_layout,
-                "shimcache_row_manifest": shimcache_manifest,
-                "shimcache_row_manifest_hash": shimcache_manifest.get("manifest_sha256", ""),
-                "shimcache_execution_caveat_profile": shimcache_execution_caveat_profile(
-                    validation_checks=row_checks,
-                    report_grade=row_report_grade,
-                    executable_path=executable_path,
-                    timestamp=timestamp,
-                    source_format="system-hive-native-shimcache-scan",
-                ),
-                "shimcache_report_citation_manifest": citation_manifest,
-                "shimcache_report_citation_manifest_hash": citation_manifest["manifest_sha256"],
-                "evidence_strength": "program-presence-not-proof-of-execution",
-                "shimcache_binary_decode": schema_decode_profile,
-                "parser_confidence": float(cluster.get("parser_confidence") or 0.52),
-                "validation_required": True,
-                "validation_checks": row_checks,
-                "execution_validation_matrix": execution_validation_matrix(row_checks),
-                "execution_report_grade_assessment": row_report_grade,
-                "core_accuracy_gates": core_accuracy_gates,
-                "commercial_uplift_evidence": execution_commercial_uplift_evidence(
-                    "shimcache-entry",
-                    {
-                        "source_path": str(path.resolve()),
-                        "source_hashes": source_hashes,
-                        "source_index": index,
-                        "source_format": "system-hive-native-shimcache-scan",
-                        "shimcache_row_manifest_hash": shimcache_manifest.get("manifest_sha256", ""),
-                        "execution_validation_matrix": execution_validation_matrix(row_checks),
-                        "execution_report_grade_assessment": row_report_grade,
-                    },
-                ),
-                "execution_analyst_review_profile": execution_analyst_review_profile(
-                    artifact_type="shimcache-entry",
-                    source_format="system-hive-native-shimcache-scan",
-                    validation_checks=row_checks,
-                    report_grade=row_report_grade,
-                    risk_flags=execution_risk_flags("shimcache-entry", executable_path, {}),
-                    evidence_fields={
-                        "executable_path": executable_path,
-                        "cache_order": cluster.get("cache_order", index),
-                        "timestamp": timestamp,
-                        "source_offset": cluster.get("source_offset", 0),
-                        "nearby_metadata_candidates": cluster.get("nearby_metadata_candidates", []),
-                    },
-                ),
-                "execution_native_capabilities": EXECUTION_NATIVE_CAPABILITIES,
-                "execution_caveat": "Presence in ShimCache is not proof the executable ran.",
-                "validation_guidance": "Native SYSTEM hive scan preserves ShimCache/AppCompatCache path/order pivots only; validate OS build layout and trusted parser parity before report-grade use.",
-                "commercial_grade_ready": False,
-                "commercial_grade_blockers": row_report_grade["blockers"],
-                "risk_flags": execution_risk_flags("shimcache-entry", executable_path, {}),
-                "risk_score": min(100, len(execution_path_risk_flags(executable_path)) * 25 + 10),
-                "raw_preview": executable_path,
-            },
-        )
+    validation_matrix = execution_validation_matrix(validation_checks)
+    report_grade = execution_report_grade_assessment(
+        validation_matrix,
+        validation_required=True,
+        gap_ids=["#8"],
+        extra_blockers=["native-appcompatcache-layout-decoding-required", "os-build-layout-validation-required"],
+    )
+    row_cluster_evidence = shimcache_row_cluster_evidence(cluster)
+    layout_profile = shimcache_layout_profile(
+        source_format=source_format,
+        source_key=source_key,
+        executable_path=executable_path,
+        timestamp=timestamp,
+        timestamp_source=timestamp_source,
+        source_offset=source_offset,
+        cache_order=cache_order,
+        nearby_metadata_candidates=metadata_candidates,
+        decoded_values={},
+    )
+    manifest = shimcache_row_manifest(
+        source_path=source_path,
+        source_hashes=source_hashes,
+        source_format=source_format,
+        source_key=source_key,
+        source_index=index,
+        executable_path=executable_path,
+        timestamp=timestamp,
+        timestamp_source=timestamp_source,
+        source_offset=source_offset,
+        cache_order=cache_order,
+        row_cluster_evidence=row_cluster_evidence,
+        layout_profile=layout_profile,
+        report_grade=report_grade,
+    )
+    core_accuracy_gates = execution_core_accuracy_gates(
+        "shimcache-entry",
+        {
+            "source_path": source_path,
+            "source_hashes": source_hashes,
+            "source_index": index,
+            "source_format": source_format,
+            "executable_path": executable_path,
+            "timestamp": timestamp,
+            "source_offset": source_offset,
+            "cache_order": cache_order,
+            "shimcache_row_manifest_hash": manifest["manifest_sha256"],
+            "validation_checks": validation_checks,
+        },
+    )
+    citation_manifest = shimcache_report_citation_manifest(
+        source_path=source_path,
+        source_hashes=source_hashes,
+        source_format=source_format,
+        source_key=source_key,
+        source_index=index,
+        executable_path=executable_path,
+        timestamp=timestamp,
+        timestamp_source=timestamp_source,
+        source_offset=source_offset,
+        cache_order=cache_order,
+        row_cluster_evidence=row_cluster_evidence,
+        report_grade=report_grade,
+    )
+    return ArtifactRecord(
+        provider=PROVIDER_NAME,
+        artifact_type="shimcache-string-candidate",
+        path=source_path,
+        supported=True,
+        details={
+            "parser": "windows-shimcache-native-system-hive-scan",
+            **string_candidate_fields(candidate_total),
+            "parser_version": PARSER_VERSION,
+            "coverage_status": "native-system-hive-string-pivot",
+            "reportability": "review",
+            "source_path": source_path,
+            "source_format": source_format,
+            "source_hashes": source_hashes,
+            "source_key": source_key,
+            "source_index": index,
+            "source_offset": source_offset,
+            "source_encoding": cluster.get("source_encoding", ""),
+            "cache_order": cache_order,
+            "executable_path": executable_path,
+            "timestamp_candidate": timestamp,
+            "timestamp_source": timestamp_source,
+            "nearby_metadata_candidates": metadata_candidates,
+            "shimcache_evidence": shimcache_entry_evidence(
+                key=source_key,
+                executable_path=executable_path,
+                timestamp=timestamp,
+                timestamp_source=timestamp_source,
+                decoded_values={},
+                source_format=source_format,
+                source_offset=source_offset,
+                cache_order=cache_order,
+                nearby_metadata_candidates=metadata_candidates,
+            ),
+            "shimcache_layout_profile": layout_profile,
+            "shimcache_row_manifest": manifest,
+            "shimcache_row_manifest_hash": manifest["manifest_sha256"],
+            "shimcache_execution_caveat_profile": shimcache_execution_caveat_profile(
+                validation_checks=validation_checks,
+                report_grade=report_grade,
+                executable_path=executable_path,
+                timestamp=timestamp,
+                source_format=source_format,
+            ),
+            "shimcache_report_citation_manifest": citation_manifest,
+            "shimcache_report_citation_manifest_hash": citation_manifest["manifest_sha256"],
+            "evidence_strength": "program-presence-not-proof-of-execution",
+            "shimcache_binary_decode": schema_decode_profile,
+            "parser_confidence": float(cluster.get("parser_confidence") or 0.52),
+            "validation_required": True,
+            "validation_checks": validation_checks,
+            "execution_validation_matrix": validation_matrix,
+            "execution_report_grade_assessment": report_grade,
+            "core_accuracy_gates": core_accuracy_gates,
+            "commercial_uplift_evidence": execution_commercial_uplift_evidence(
+                "shimcache-entry",
+                {
+                    "source_path": source_path,
+                    "source_hashes": source_hashes,
+                    "source_index": index,
+                    "source_format": source_format,
+                    "shimcache_row_manifest_hash": manifest["manifest_sha256"],
+                    "execution_validation_matrix": validation_matrix,
+                    "execution_report_grade_assessment": report_grade,
+                },
+            ),
+            "execution_analyst_review_profile": execution_analyst_review_profile(
+                artifact_type="shimcache-entry",
+                source_format=source_format,
+                validation_checks=validation_checks,
+                report_grade=report_grade,
+                risk_flags=risk_flags,
+                evidence_fields={
+                    "executable_path": executable_path,
+                    "cache_order": cache_order,
+                    "timestamp": timestamp,
+                    "source_offset": source_offset,
+                    "nearby_metadata_candidates": metadata_candidates,
+                },
+            ),
+            "execution_native_capabilities": EXECUTION_NATIVE_CAPABILITIES,
+            "execution_caveat": "Presence in ShimCache is not proof the executable ran.",
+            "validation_guidance": "Native SYSTEM hive scan preserves ShimCache/AppCompatCache path/order pivots only; validate OS build layout and trusted parser parity before report-grade use.",
+            "commercial_grade_ready": False,
+            "commercial_grade_blockers": report_grade["blockers"],
+            "risk_flags": risk_flags,
+            "risk_score": min(100, len(execution_path_risk_flags(executable_path)) * 25 + 10),
+            "raw_preview": executable_path,
+        },
+    )
 
 
 def decode_shimcache_value_data(data: bytes) -> tuple[list[dict[str, object]], dict[str, object]]:
@@ -352,14 +351,7 @@ def decode_shimcache_value_data(data: bytes) -> tuple[list[dict[str, object]], d
 
 
 def decode_shimcache_schema(blob: object) -> tuple[list[dict[str, object]], dict[str, object]]:
-    hive = native_hive_from(blob)
-    if hive is None:
-        return [], {"decode_status": "not-regf"}
-    try:
-        return decode_shimcache_schema_native(hive)
-    finally:
-        if hive is not blob:
-            hive.close()  # type: ignore[attr-defined]
+    return decode_native_hive(blob, decode_shimcache_schema_native)
 
 
 def build_shimcache_schema_entry_record(
