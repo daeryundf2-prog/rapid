@@ -103,7 +103,7 @@ def _include_routers(
     def resolve_request_catalog_path(raw_path: str | Path) -> Path:
         return resolve_case_catalog_path(store, raw_path, case_db_roots)
 
-    api.include_router(build_meta_router(store))
+    api.include_router(build_meta_router(store, case_workspace))
     case_db_router = build_case_db_router(store, open_request_case_database, resolve_request_catalog_path)
     api.include_router(case_db_router)
     api.include_router(build_actions_router(store, case_db_router))
@@ -154,7 +154,7 @@ def create_app(
     cases_db_path: str | Path | None = None,
     tokens_file: str | Path | None = None,
 ) -> FastAPI:
-    store = job_store or default_job_store
+    store = job_store or default_job_store()
     # Workspace case DB (cases, evidence, notes, processing snapshots); opened on first use.
     case_workspace = CaseWorkspace(store, Path(cases_db_path) if cases_db_path else None)
     # Identifies this app's analyses in the process-wide runner.

@@ -9,7 +9,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import NamedTuple
 
-from ..._shared import read_u16, read_u32, read_u64
+from ..._shared import find_bytes, read_u16, read_u32, read_u64
 from .constants import (
     EVTX_CHUNK_HEADER_SIZE,
     EVTX_CHUNK_SIGNATURE,
@@ -40,8 +40,8 @@ def iter_evtx_record_candidates(
     """Legacy magic scan of ``blob[start:end]`` (regions without a chunk header). No count cap."""
     offset = start
     scan_end = len(blob) if end is None else min(end, len(blob))
-    while True:
-        offset = blob.find(EVTX_RECORD_MAGIC, offset, scan_end)
+    while offset < scan_end:
+        offset = find_bytes(blob, EVTX_RECORD_MAGIC, offset, scan_end)
         if offset < 0:
             return
         declared_size = read_u32(blob, offset + 4)

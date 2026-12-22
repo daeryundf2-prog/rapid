@@ -36,6 +36,7 @@ from .e01.workflow_records import (
     trusted_workflow_diff_command,
     validation_command,
 )
+from .failures import missing_tools_error
 from .process_bounds import run_bounded_command
 
 VIRTUAL_DISK_SUFFIXES = (".vhd", ".vhdx", ".vmdk", ".vdi", ".xva", ".qcow", ".qcow2")
@@ -784,11 +785,12 @@ def extract_virtual_disk_to_directory(
     tool_preflight = collect_tool_preflight(VIRTUAL_DISK_REQUIRED_TOOLS, runner=runner, tool_resolver=tool_resolver)
     if missing:
         joined = ", ".join(missing)
-        raise VirtualDiskExtractionError(
+        error = VirtualDiskExtractionError(
             f"{source_path.suffix.upper().lstrip('.')} direct input requires external tools: {joined}. "
             "Install qemu-img and Sleuth Kit, run `rapidtriage evidence IMAGE --json` for preflight, "
             "or mount/export the virtual disk read-only first."
         )
+        raise missing_tools_error(error, missing)
 
     stage = stage_dir.expanduser().resolve()
     convert_dir = stage / "converted"
