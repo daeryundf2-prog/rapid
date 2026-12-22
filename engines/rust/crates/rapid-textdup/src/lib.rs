@@ -150,6 +150,63 @@ fn in_pool<T: Send>(threads: usize, work: impl FnOnce() -> T + Send) -> T {
     }
 }
 
+type Pairs = Vec<(u32, u32)>;
+
+/// Every pair the cheap filters let through: the linked ones, and those that need `ratio()`.
+fn screen_pairs(texts: &[Text], min_similarity: f64) -> (Pairs, Pairs) {
+    let screened: Vec<(u32, u32, Screen)> = (1..texts.len())
+        .into_par_iter()
+        .flat_map_iter(|right| {
+            (0..right).filter_map(move |left| {
+                match screen(&texts[left], &texts[right], min_similarity) {
+                    Screen::Rejected => None,
+                    kind => Some((left as u32, right as u32, kind)),
+                }
+            })
+        })
+        .collect();
+    let mut pairs = Pairs::new();
+    let mut pending = Pairs::new();
+    for (left, right, kind) in screened {
+        if kind == Screen::Linked {
+            pairs.push((left, right));
+        } else {
+            pending.push((left, right));
+        }
+    }
+    (pairs, pending)
+}
+
+/// The matching characters (`None` past `allowance`) and the work spent on each pair of `batch`;
+/// pairs with the same right text share its index.
+fn ratio_trials(
+    corpus: &Corpus,
+    mut batch: Pairs,
+    allowance: u64,
+) -> Vec<((u32, u32), Option<usize>, u64)> {
+    let texts = &corpus.texts;
+    batch.sort_unstable_by_key(|&(left, right)| (right, left));
+    let by_right: Vec<_> = batch.chunk_by(|a, b| a.1 == b.1).collect();
+    by_right
+        .into_par_iter()
+        .flat_map_iter(|group| {
+            let right = &texts[group[0].1 as usize];
+            let index = BIndex::new(right, corpus.char_ids);
+            let mut scratch = Scratch::new(right.chars.len());
+            group.iter().map(move |&pair| {
+                let mut meter = WorkMeter {
+                    limit: allowance,
+                    used: 0,
+                };
+                let left = &texts[pair.0 as usize];
+                let matches =
+                    matching_characters(left, &right.chars, &index, &mut scratch, Some(&mut meter));
+                (pair, matches, meter.used)
+            })
+        })
+        .collect()
+}
+
 /// The pairs `build_fuzzy_text_duplicate_groups` links, with at most `char_budget` code points
 /// (`len(left) + len(right)` per pair, in `(left, right)` order) given to `ratio()`.
 ///
@@ -181,26 +238,7 @@ pub fn bounded_pairs(
     in_pool(threads, || {
         let texts = &corpus.texts;
         // 1. Cheap filters for every pair.
-        let screened: Vec<(u32, u32, Screen)> = (1..texts.len())
-            .into_par_iter()
-            .flat_map_iter(|right| {
-                (0..right).filter_map(move |left| {
-                    match screen(&texts[left], &texts[right], min_similarity) {
-                        Screen::Rejected => None,
-                        kind => Some((left as u32, right as u32, kind)),
-                    }
-                })
-            })
-            .collect();
-        let mut pairs: Vec<(u32, u32)> = Vec::new();
-        let mut pending: Vec<(u32, u32)> = Vec::new();
-        for (left, right, kind) in screened {
-            if kind == Screen::Linked {
-                pairs.push((left, right));
-            } else {
-                pending.push((left, right));
-            }
-        }
+        let (mut pairs, mut pending) = screen_pairs(texts, min_similarity);
         // 2. The budget, in the Python order.
         pending.sort_unstable();
         let mut outcome = Outcome::default();
@@ -243,33 +281,7 @@ pub fn bounded_pairs(
             }
             let (batch, tail) = rest.split_at(count);
             rest = tail;
-            let mut batch = batch.to_vec();
-            batch.sort_unstable_by_key(|&(left, right)| (right, left));
-            let by_right: Vec<_> = batch.chunk_by(|a, b| a.1 == b.1).collect();
-            let trials: Vec<_> = by_right
-                .into_par_iter()
-                .flat_map_iter(|group| {
-                    let right = &texts[group[0].1 as usize];
-                    let index = BIndex::new(right, corpus.char_ids);
-                    let mut scratch = Scratch::new(right.chars.len());
-                    group.iter().map(move |&pair| {
-                        let mut meter = WorkMeter {
-                            limit: allowance,
-                            used: 0,
-                        };
-                        let left = &texts[pair.0 as usize];
-                        let matches = matching_characters(
-                            left,
-                            &right.chars,
-                            &index,
-                            &mut scratch,
-                            Some(&mut meter),
-                        );
-                        (pair, matches, meter.used)
-                    })
-                })
-                .collect();
-            for (pair, matches, work) in trials {
+            for (pair, matches, work) in ratio_trials(corpus, batch.to_vec(), allowance) {
                 outcome.work += work;
                 if let Some(matches) = matches {
                     let cost = char_cost(pair);
