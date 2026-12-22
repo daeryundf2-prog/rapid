@@ -13,6 +13,7 @@ from __future__ import annotations
 import csv
 import hashlib
 import math
+import re
 from collections import Counter
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from pathlib import Path
@@ -55,6 +56,9 @@ EXCEL_SHEET_NAME_MAX = 31
 EXCEL_EXACT_INTEGER_MAX = 999_999_999_999_999
 _INVALID_SHEET_CHARS = frozenset("[]:*?/\\")
 CONTROL_CHARS_COVER_KEY = "제어 문자 제거"
+# WHY: the format (ECMA-376 ST_Xstring) reads "_x0041_" in a cell as "A" and XML turns CR into LF, so evidence text
+# with either is escaped as _xHHHH_; a lone surrogate has no escape and is shown as the JSON outputs show it.
+_XSTRING_ESCAPES = re.compile("[\r\ud800-\udfff\ufffe\uffff]|_(?=x[0-9A-Fa-f]{4}_)")
 
 # WHY: mirrors frontend/src/features/filters/typeLabels.ts's artifact type overrides so a sheet name matches the console's own label for the same artifact type.
 KOREAN_TYPE_LABELS: Mapping[str, str] = {
@@ -112,6 +116,13 @@ def _is_exact_xlsx_number(value: int | float) -> bool:
     return abs(value) <= EXCEL_EXACT_INTEGER_MAX
 
 
+def _xstring_escape(match: re.Match[str]) -> str:
+    char = match[0]
+    if "\ud800" <= char <= "\udfff":
+        return f"\\u{ord(char):04x}"
+    return f"_x{ord(char):04X}_"
+
+
 def _safe_cell_value(sheet: WriteOnlyWorksheet, value: object, altered: Counter[str]) -> object:
     if value is None or isinstance(value, bool) or (isinstance(value, (int, float)) and _is_exact_xlsx_number(value)):
         return value
@@ -120,6 +131,7 @@ def _safe_cell_value(sheet: WriteOnlyWorksheet, value: object, altered: Counter[
     text, removed = ILLEGAL_CHARACTERS_RE.subn("", text)
     if removed:
         altered[sheet.title] += 1
+    text = _XSTRING_ESCAPES.sub(_xstring_escape, text)
     if not text.startswith("=") and text not in ERROR_CODES:
         return text
     # WHY: openpyxl stores evidence text starting with "=" as a live formula (=HYPERLINK, =WEBSERVICE) and "#N/A"-like text as an error; an inline-string cell keeps the exact characters inert.
