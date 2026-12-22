@@ -118,10 +118,11 @@ class CalendarTimeTests(unittest.TestCase):
     def test_us_rule_when_a_changeover_month_starts_on_sunday(self) -> None:
         """US rule since 2007 (second Sunday of March 02:00, first Sunday of November 02:00). 1 March and
         1 November 2026 are Sundays, so summer time runs 8 March - 1 November. CST = UTC-6, CDT = UTC-5.
-        The repeated hour of 1 November is read as its first pass (CDT)."""
+        RFC 5545 3.3.5: the skipped hour takes the offset before the gap, the repeated hour is its first pass (CDT)."""
         for value, expected in (
             ("20260301T120000", "2026-03-01T18:00:00Z"),
             ("20260308T015959", "2026-03-08T07:59:59Z"),
+            ("20260308T023000", "2026-03-08T08:30:00Z"),
             ("20260308T030000", "2026-03-08T08:00:00Z"),
             ("20261101T013000", "2026-11-01T06:30:00Z"),
             ("20261101T020000", "2026-11-01T08:00:00Z"),
@@ -131,9 +132,10 @@ class CalendarTimeTests(unittest.TestCase):
 
     def test_eu_rule_when_the_last_sunday_is_the_last_day(self) -> None:
         """EU rule since 1996 (last Sunday of March / October, 01:00 UTC): 28 March and 31 October 2021.
-        The repeated hour is read as its first pass (CEST)."""
+        RFC 5545 3.3.5: the skipped hour takes the offset before the gap, the repeated hour is its first pass (CEST)."""
         for zone, value, expected in (
             ("Europe/Berlin", "20210328T015959", "2021-03-28T00:59:59Z"),
+            ("Europe/Berlin", "20210328T023000", "2021-03-28T01:30:00Z"),
             ("Europe/Berlin", "20210328T030000", "2021-03-28T01:00:00Z"),
             ("Europe/Berlin", "20211031T023000", "2021-10-31T00:30:00Z"),
             ("Europe/Berlin", "20211031T030000", "2021-10-31T02:00:00Z"),

@@ -82,9 +82,10 @@ class StringTests(unittest.TestCase):
 
 class ContentTests(unittest.TestCase):
     def test_line_and_string_operators(self) -> None:
-        """9.4.2 / 9.4.3: Td and T* change the line; ' and " move to the next line and show their (last) string."""
+        """9.4.2 / 9.4.3: Td and T* change the line; ' and " move to the next line and show their (last) string.
+        7.2.3: a comment is white space, also between an operand and its operator."""
         content = (
-            b"BT /F1 10 Tf 12 TL 72 720 Td (Name) Tj 100 0 Td (Kim) Tj % (comment) Tj\n"
+            b"BT /F1 10 Tf 12 TL 72 720 Td (Name) Tj 100 0 Td (Kim) % (comment) Tj\n Tj "
             b"0 -12 Td (second \\(2\\)) Tj T* (third) Tj (fourth) ' 1 .5 (fifth) \" ET"
         )
         self.assertEqual(one_page(content), "Name Kim\nsecond (2)\nthird\nfourth\nfifth")
@@ -248,11 +249,13 @@ class SecurityTests(unittest.TestCase):
         self.assertEqual(_rc4(b"Key", b"Plaintext").hex(), "bbf316e8d940af0ad3")
 
     def test_revisions_that_open_with_the_empty_user_password(self) -> None:
+        """7.6.3.3 algorithm 2 step i: a revision 2 key always has 5 bytes, whatever /Length says."""
         identity = b"/V 4 /CF << /StdCF << /CFM /V2 /Length 16 >> >> /StmF /Identity /StrF /Identity"
         filters = b"/V 4 /CF << /StdCF << /AuthEvent /DocOpen /CFM /V2 /Length 16 >> >> /StmF /StdCF /StrF /StdCF /EncryptMetadata false"
         for revision, options in (
             (2, {"extra": b"/V 1", "length": 5}),
             (2, {"extra": b"/V 1", "length": 5, "generation": 3}),
+            (2, {"extra": b"/V 1 /Length 128", "length": 5}),
             (3, {"extra": b"/V 2 /Length 64", "length": 8}),
             (4, {"extra": filters, "length": 16}),
             (4, {"extra": identity, "length": 16, "crypt": False}),

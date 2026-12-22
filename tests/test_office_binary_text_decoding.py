@@ -250,7 +250,7 @@ def header(*, version: int, shift: int, directory: int, fat: list[int], difat: i
     """[MS-CFB] 2.2 compound file header with the 109-entry DIFAT array."""
     first = OLE_SIGNATURE + bytes(16) + struct.pack("<HHHHH", 0x3E, version, 0xFFFE, shift, 6) + bytes(6)
     counts = struct.pack("<IIIII", 1 if version == 4 else 0, 1, directory, 0, 4096)
-    return first + counts + struct.pack("<IIII", END, 0, difat, 0 if difat == END else 1) + struct.pack("<109I", *(fat + [FREE] * 109)[:109])
+    return first + counts + struct.pack("<IIII", END, 0, difat, 0 if difat == END else 2) + struct.pack("<109I", *(fat + [FREE] * 109)[:109])
 
 
 class CompoundFileTests(unittest.TestCase):
@@ -268,13 +268,13 @@ class CompoundFileTests(unittest.TestCase):
 
     def test_fat_sector_named_only_by_the_difat_chain(self) -> None:
         """[MS-CFB] 2.5.1: a DIFAT sector holds 127 FAT sector numbers and the next DIFAT sector (512-byte sectors).
-        Sector 0 is the DIFAT, 1 the FAT, 2 the directory, 3 to 12 the stream."""
+        Sectors 0 and 13 are the DIFAT, 1 the FAT, 2 the directory, 3 to 12 the stream."""
         size = 512
-        chain = [0xFFFFFFFC, 0xFFFFFFFD, END] + [index + 1 for index in range(3, 12)] + [END]
-        difat = struct.pack("<128I", 1, *[FREE] * 126, END)
+        chain = [0xFFFFFFFC, 0xFFFFFFFD, END] + [index + 1 for index in range(3, 12)] + [END, 0xFFFFFFFC]
+        first, last = struct.pack("<128I", *[FREE] * 127, 13), struct.pack("<128I", 1, *[FREE] * 126, END)
         fat = struct.pack(f"<{len(chain)}I", *chain).ljust(size, b"\xff")
         directory = (directory_entry("Root Entry", 5, END, 0, child=1) + directory_entry("Data", 2, 3, len(self.PAYLOAD))).ljust(size, b"\x00")
-        image = header(version=3, shift=9, directory=2, fat=[], difat=0) + difat + fat + directory + self.PAYLOAD
+        image = header(version=3, shift=9, directory=2, fat=[], difat=0) + first + fat + directory + self.PAYLOAD + last
         self.assertEqual(OleFile(image).read("Data"), self.PAYLOAD)
 
     def test_short_streams_come_from_the_mini_stream(self) -> None:

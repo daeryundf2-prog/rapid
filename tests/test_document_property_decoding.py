@@ -131,7 +131,7 @@ class PropertySetTests(unittest.TestCase):
 
     def test_byte_strings_use_the_code_page_property(self) -> None:
         """[MS-OLEPS] 2.18.2 CodePage: 949 / 932 / 65001 / 1200 (VT_LPSTR is UTF-16LE with code page 1200)."""
-        for codepage, text, codec in ((949, "똠방각하", "cp949"), (932, "見積書", "cp932"), (65001, "계약", "utf-8"), (1200, "계약", "utf-16le")):
+        for codepage, text, codec in ((949, "똠방각하", "cp949"), (932, "見積書", "cp932"), (65001, "계약", "utf-8"), (1200, "Kim 계약", "utf-16le")):
             with self.subTest(codepage=codepage):
                 raw = text.encode(codec) + b"\x00\x00"
                 section = parse_property_set(build_property_set([(4, 0x1E, struct.pack("<I", len(raw)) + raw)], codepage=codepage))[0]
