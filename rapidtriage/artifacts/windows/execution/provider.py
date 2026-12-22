@@ -6,6 +6,7 @@ from collections.abc import Iterable
 from pathlib import Path
 
 from ....core.models import ArtifactRecord
+from ..._coverage import isolated_rows, without_repeated_refusals
 from ..pca import collect_pca_text_files
 from .amcache import collect_native_amcache_hives
 from .bam_dam import collect_native_bam_dam_system_hives
@@ -15,7 +16,7 @@ from .registry_export import collect_execution_reg_exports
 from .shimcache import collect_native_shimcache_system_hives
 from .srum_database import collect_srum_dat_inventory
 from .srum_export import collect_srum_imports
-from .summary import build_execution_summary
+from .summary import ExecutionSummaryBuilder
 from .userassist import collect_native_userassist_ntuser_hives
 
 
@@ -29,18 +30,26 @@ class WindowsExecutionProvider:
         return True
 
     def collect(self, root: Path) -> Iterable[ArtifactRecord]:
-        records = [
-            *collect_execution_reg_exports(root),
-            *collect_native_amcache_hives(root),
-            *collect_native_shimcache_system_hives(root),
-            *collect_native_bam_dam_system_hives(root),
-            *collect_native_userassist_ntuser_hives(root),
-            *collect_powershell_history(root),
-            *collect_srum_imports(root),
-            *collect_srum_dat_inventory(root),
-            *collect_pca_text_files(root, self.name),
-        ]
-        yield from records
-        summary = build_execution_summary(root, records)
-        if summary is not None:
-            yield summary
+        summary = ExecutionSummaryBuilder()
+        for record in without_repeated_refusals(self._collect_rows(root)):
+            summary.observe(record)
+            yield record
+        summary_record = summary.build(root)
+        if summary_record is not None:
+            yield summary_record
+
+    def _collect_rows(self, root: Path) -> Iterable[ArtifactRecord]:
+        for collector in (
+            collect_execution_reg_exports,
+            collect_native_amcache_hives,
+            collect_native_shimcache_system_hives,
+            collect_native_bam_dam_system_hives,
+            collect_native_userassist_ntuser_hives,
+            collect_powershell_history,
+            collect_srum_imports,
+            collect_srum_dat_inventory,
+            lambda evidence_root: collect_pca_text_files(evidence_root, self.name),
+        ):
+            yield from isolated_rows(
+                self.name, root, lambda collector=collector: collector(root), subject_ko="실행 흔적 원본을"
+            )
