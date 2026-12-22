@@ -11,6 +11,7 @@ import zipfile
 from collections.abc import Iterable
 from contextlib import closing
 from pathlib import Path
+from types import SimpleNamespace
 from typing import ClassVar
 
 from rapidtriage.artifacts.cloud.activity import normalize_google_location
@@ -42,6 +43,7 @@ from rapidtriage.core.case_db.time_analysis import (
     build_clock_skew_analysis,
     build_timezone_validation,
 )
+from rapidtriage.core.derived.engine import _row_time
 from rapidtriage.core.models import ArtifactRecord
 from rapidtriage.core.search_index.writer import _timeline_offset
 from rapidtriage.core.source_reader.previews import build_archived_source_preview
@@ -355,6 +357,14 @@ class ZoneClaimTests(TempCase):
         )
         instant = "2024-05-07T00:00:00+00:00"
         self.assertEqual((skew["parsed_timestamp_count"], skew["earliest_timestamp"], skew["latest_timestamp"]), (2, instant, instant))
+
+    def test_first_and_last_sighting_use_instants_only(self) -> None:
+        plan = SimpleNamespace(time_keys=(("message_time",), ("key_last_written_at",)))
+        wall = {"message_time": "2024-05-06T07:08:10", "timestamp": "2024-05-06T07:08:10", "timestamp_timezone": "local-unknown"}
+        self.assertIsNone(_row_time(wall, plan))
+        written = dt.datetime(2024, 5, 6, 9, tzinfo=dt.timezone.utc)
+        self.assertEqual(_row_time({**wall, "key_last_written_at": "2024-05-06T09:00:00Z"}, plan), written)
+        self.assertEqual(_row_time({"timestamp": "2024-05-06T09:00:00", "timestamp_timezone": "UTC"}, plan), written)
 
     def test_search_offset_includes_daylight_saving(self) -> None:
         """MS TIME_ZONE_INFORMATION: UTC = local + bias, and the bias in force is ``ActiveTimeBias``. New York in summer:
