@@ -297,22 +297,23 @@ def enrich_mft_records_with_attribute_list_resolution(
         validation_checks["attribute_list_bounded_resolution_attempted"] = bool(entries)
 
         if not entries:
+            blockers = [] if not present else ["mft-attribute-list-value-not-in-record"]
             record["attribute_list_resolution"] = {
                 "profile_version": "mft-attribute-list-bounded-resolution-v1",
                 "present": present,
                 "entry_count": 0,
                 "resolved_entry_count": 0,
                 "unresolved_entry_count": 0,
-                "resolution_status": "not-present-in-record",
+                "resolution_status": "attribute-list-entries-not-read" if present else "not-present-in-record",
                 "bounded_scan_record_count": len(records_by_number),
                 "resolved_entries": [],
                 "unresolved_entries": [],
                 "commercial_grade_ready": False,
-                "trusted_diff_required": False,
-                "blockers": [],
+                "trusted_diff_required": present,
+                "blockers": blockers,
             }
             validation_checks["attribute_list_bounded_resolution_complete"] = False
-            validation_checks["attribute_list_unresolved_extension_records"] = False
+            validation_checks["attribute_list_unresolved_extension_records"] = present
             record["validation_checks"] = validation_checks
             continue
 

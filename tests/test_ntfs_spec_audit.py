@@ -110,5 +110,19 @@ class AttributeListTests(unittest.TestCase):
                 self.assertEqual([entry["resolution_status"] for entry in resolution["unresolved_entries"]], ["extension-record-attribute-not-found"] * (status != "all-resolved-bounded-scan"))
 
 
+    def test_nonresident_list_is_reported_as_not_read(self) -> None:
+        """A long list is stored in clusters; its entries are not in the $MFT file."""
+        listed = synth._nonresident(0x20, b"\x21\x01\x00\x10\x00", attribute_id=5, real_size=4096)
+        blob = synth.build_mft([synth.MftSpec(40, names=[("big.vhdx", synth.WIN32, USERS)], extra_attribute=listed)])
+        (record,) = filesystem.parse_mft_record_headers(blob)
+        self.assertEqual(record["attribute_list_resolution"]["resolution_status"], "attribute-list-entries-not-read")
+        self.assertTrue(record["validation_checks"]["attribute_list_unresolved_extension_records"])
+        with tempfile.TemporaryDirectory() as tmp:
+            Path(tmp, "$MFT").write_bytes(blob)
+            row = filesystem.build_native_mft_record(Path(tmp, "$MFT"), record, 0)
+        profile = row.details["mft_attribute_list_profile"]
+        self.assertEqual((profile["present"], profile["resolution_status"]), (True, "attribute-list-entries-not-read"))
+
+
 if __name__ == "__main__":
     unittest.main()
