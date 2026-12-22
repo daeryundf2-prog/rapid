@@ -25,6 +25,7 @@ from .system import (
 )
 
 PARSER_VERSION = "windows-search-index-import-v8"
+PROVIDER_NAME = "windows-search-index"
 SEARCH_EDB_PATH = ("ProgramData", "Microsoft", "Search", "Data", "Applications", "Windows", "Windows.edb")
 SEARCH_DB_PATH = ("ProgramData", "Microsoft", "Search", "Data", "Applications", "Windows", "Windows.db")
 SUPPORTED_EXPORT_SUFFIXES = {".csv", ".json", ".jsonl", ".ndjson"}
@@ -153,7 +154,7 @@ WINDOWS_SEARCH_TABLE_MARKERS = {
 
 
 class WindowsSearchIndexProvider:
-    name = "windows-search-index"
+    name = PROVIDER_NAME
     collector_kind = "windows-search-index"
     description = "Windows Search index EDB inventory and CSV/JSON export imports"
     target_platform = "windows"
@@ -335,7 +336,7 @@ def build_edb_inventory_record(path: Path) -> ArtifactRecord:
         extra_blockers=WINDOWS_SEARCH_EDB_BLOCKERS,
     )
     return ArtifactRecord(
-        provider=WindowsSearchIndexProvider.name,
+        provider=PROVIDER_NAME,
         artifact_type="windows-search-edb-file",
         path=str(path.resolve()),
         supported=False,
@@ -505,7 +506,7 @@ def build_windows_db_inventory_record(path: Path, *, root: Path | None = None) -
     profile_attribution = windows_user_profile_attribution(path, root=root)
     opened = bool(schema_inventory.get("opened_readonly"))
     return ArtifactRecord(
-        provider=WindowsSearchIndexProvider.name,
+        provider=PROVIDER_NAME,
         artifact_type="windows-search-db",
         path=str(path.resolve()),
         supported=opened,
@@ -581,7 +582,7 @@ def build_edb_pivot_records(path: Path, inventory_details: Mapping[str, object])
         )
         records.append(
             ArtifactRecord(
-                provider=WindowsSearchIndexProvider.name,
+                provider=PROVIDER_NAME,
                 artifact_type="windows-search-edb-pivot",
                 path=str(path.resolve()),
                 supported=True,
@@ -733,7 +734,7 @@ def build_edb_page_candidate_records(path: Path, inventory_details: Mapping[str,
             risk_flags.append("search-index-page-path-candidate")
         records.append(
             ArtifactRecord(
-                provider=WindowsSearchIndexProvider.name,
+                provider=PROVIDER_NAME,
                 artifact_type="windows-search-edb-page-candidate",
                 path=str(path.resolve()),
                 supported=True,
@@ -898,7 +899,7 @@ def build_edb_table_candidate_records(path: Path, inventory_details: Mapping[str
         )
         records.append(
             ArtifactRecord(
-                provider=WindowsSearchIndexProvider.name,
+                provider=PROVIDER_NAME,
                 artifact_type="windows-search-edb-table-candidate",
                 path=str(path.resolve()),
                 supported=True,
@@ -1034,7 +1035,7 @@ def build_edb_row_candidate_records(path: Path, inventory_details: Mapping[str, 
             risk_flags.append("search-index-url-row")
         records.append(
             ArtifactRecord(
-                provider=WindowsSearchIndexProvider.name,
+                provider=PROVIDER_NAME,
                 artifact_type="windows-search-edb-row-candidate",
                 path=str(path.resolve()),
                 supported=True,
@@ -1299,7 +1300,7 @@ def build_search_index_entry(
     }
     details = finalize_windows_search_details("windows-search-index-entry", details)
     return ArtifactRecord(
-        provider=WindowsSearchIndexProvider.name,
+        provider=PROVIDER_NAME,
         artifact_type="windows-search-index-entry",
         path=str(path.resolve()),
         supported=True,
@@ -1371,7 +1372,7 @@ def build_search_index_summary(root: Path, records: Sequence[ArtifactRecord]) ->
             }
         )
     return ArtifactRecord(
-        provider=WindowsSearchIndexProvider.name,
+        provider=PROVIDER_NAME,
         artifact_type="windows-search-index-summary",
         path=str(root.resolve()),
         supported=True,
