@@ -11219,21 +11219,6 @@
       "api": ["POST /api/runs/{runId}/search/count"],
       "context": "features/search/SearchCompare.tsx#SearchCompare"
     },
-    "search-compare.button.on-show": {
-      "label": "{search}, {value} {value}건 보기",
-      "kind": "action",
-      "selector": {
-        "testId": "search-compare.button.on-show"
-      },
-      "route": "/v2/#/case/{runId}/explore/search",
-      "shortcut": null,
-      "api": [
-        "POST /api/runs/{runId}/search/query",
-        "POST /api/runs/{runId}/search/count",
-        "GET /api/runs/{runId}/search"
-      ],
-      "context": "features/search/SearchCompare.tsx#SearchCompare"
-    },
     "search-index-building": {
       "label": "search-index-building",
       "kind": "panel",
