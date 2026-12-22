@@ -634,7 +634,8 @@ class LargeSourceSpillTests(unittest.TestCase):
             self.assertFalse(path.exists(), "spill copy left behind")
 
     def collect(self, module, path, *, limit):
-        with patch.object(module, "SNAPSHOT_MEMORY_LIMIT", limit, create=True):
+        reader = email_artifacts.sources if module is email_artifacts else memory_artifacts.volatility
+        with patch.object(reader, "SNAPSHOT_MEMORY_LIMIT", limit):
             if module is email_artifacts:
                 return [row.details for row in email_artifacts.collect_mbox(path)]
             return [row.details for row in memory_artifacts.collect_volatility_output(path, plugin="pslist")]

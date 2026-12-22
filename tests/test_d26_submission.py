@@ -923,14 +923,14 @@ class ReplayHandOffTests(unittest.TestCase):
             fields.pop("reason", None)  # WHY: The older audit schema kept the pixel limit but not its reason.
             return fields
 
-        with tempfile.TemporaryDirectory() as temp, unittest.mock.patch.object(media, "IMAGE_MAX_PIXELS", 10):
+        with tempfile.TemporaryDirectory() as temp, unittest.mock.patch.object(media.pixels, "IMAGE_MAX_PIXELS", 10):
             base = Path(temp)
             selected = base / "selected"
             selected.mkdir()
             (selected / "clip.mp4").write_bytes(b"synthetic video")
             Image.new("RGB", (4, 3)).save(selected / "clip.png")
             original = base / "original"
-            with unittest.mock.patch.object(media, "preview_image_profile", legacy_profile):
+            with unittest.mock.patch.object(media.av_sidecars, "preview_image_profile", legacy_profile):
                 self.assertEqual(run_cli(str(selected), "--output-dir", str(original), *RUN_ARGS,
                                          "--media-hash-profile", "full"), 0)
             rows = review_carryover._Rows(original, str(original), str(selected))

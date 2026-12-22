@@ -417,7 +417,10 @@ class EmailDedupeTests(unittest.TestCase):
                 (inbox / f"m{index}.eml").write_bytes(
                     f"From: a@example.com\r\nTo: b@example.com\r\nSubject: s{index}\r\nMessage-ID: <m{index}@x>\r\n\r\nbody{index}\r\n".encode()
                 )
-            with mock.patch.object(email_clients, "MAX_MESSAGES_PER_ROOT", 2):
+            with (
+                mock.patch.object(email_clients.provider, "MAX_MESSAGES_PER_ROOT", 2),
+                mock.patch.object(email_clients.mail_stores, "MAX_MESSAGES_PER_ROOT", 2),
+            ):
                 client_paths = {Path(record.path).name for record in EmailClientsProvider().collect(root) if record.path.endswith(".eml")}
                 generic_paths = {Path(record.path).name for record in EmailArtifactsProvider().collect(root) if record.path.endswith(".eml")}
             uncapped = {Path(record.path).name for record in EmailArtifactsProvider().collect(root) if record.path.endswith(".eml")}

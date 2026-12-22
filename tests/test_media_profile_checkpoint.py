@@ -92,7 +92,7 @@ class MediaCheckpointTests(unittest.TestCase):
             (root / "broken.jpg").write_bytes(b"\xff\xd8\xffsynthetic broken JPEG")
             output = Path(tmp) / "output"
             # WHY: Block the import too so the original artifact records unverified dimensions, not late Pillow availability.
-            with patch.object(media, "Image", None), patch.dict(sys.modules, {"PIL": None, "PIL.Image": None}):
+            with patch.object(media.pixels, "Image", None), patch.dict(sys.modules, {"PIL": None, "PIL.Image": None}):
                 first = run_triage_mode(root, mode="fraud", output_dir=output, case_db=False)
             path = Path(first["outputs"]["artifacts_media-image"])
             payload = json.loads(path.read_bytes())
