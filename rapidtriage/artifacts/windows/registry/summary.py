@@ -14,6 +14,10 @@ from .constants import (
     REGISTRY_NATIVE_CAPABILITIES,
     REGISTRY_REPORT_GRADE_BLOCKERS,
 )
+from .values import mapping_or_empty
+
+SUMMARY_LIST_LIMIT = 100
+EXPORT_KEY_TYPES = ("registry-key", "registry-run-key", "registry-usb")
 
 
 def build_registry_summary(
@@ -22,9 +26,11 @@ def build_registry_summary(
     *,
     key_tree_counts: Mapping[str, int] | None = None,
 ) -> ArtifactRecord | None:
+    """Summary of ``records``; key-tree rows are not passed, only counted per hive in ``key_tree_counts``."""
     if not records and not key_tree_counts:
         return None
     native_facts = registry_native_summary_facts(records)
+    key_tree_counts = key_tree_counts or {}
     hive_counts: Counter[str] = Counter()
     artifact_type_counts: Counter[str] = Counter()
     source_format_counts: Counter[str] = Counter()
@@ -32,169 +38,35 @@ def build_registry_summary(
     persistence_entries: list[dict[str, object]] = []
     usb_devices: list[dict[str, object]] = []
     suspicious_entries: list[dict[str, object]] = []
-    hive_files: list[dict[str, object]] = []
     hive_string_hits: list[dict[str, object]] = []
-    hive_cell_hits: list[dict[str, object]] = []
-    key_tree_nodes: list[dict[str, object]] = []
-    deleted_cell_candidates: list[dict[str, object]] = []
-    key_recovery_candidates: list[dict[str, object]] = []
-    value_recovery_candidates: list[dict[str, object]] = []
-    user_activity_entries: list[dict[str, object]] = []
-    native_report_grade_status_counts: Counter[str] = Counter()
+    rows: dict[str, list[dict[str, object]]] = {artifact_type: [] for artifact_type in SUMMARY_ROW_BUILDERS}
+    report_grade_status_counts: Counter[str] = Counter()
 
     for record in records:
         details = record.details
-        hive = str(details.get("hive_hint") or "")
         artifact_type_counts[record.artifact_type] += 1
         source_format_counts[str(details.get("source_format") or "unknown")] += 1
+        hive = str(details.get("hive_hint") or "")
         if hive:
             hive_counts[hive] += 1
         source_paths.add(str(details.get("source_path") or record.path))
-        if record.artifact_type == "registry-hive":
-            native_header = details.get("native_header") if isinstance(details.get("native_header"), Mapping) else {}
-            hive_files.append(
-                {
-                    "source_path": details.get("source_path", record.path),
-                    "hive_name": details.get("hive_name", ""),
-                    "hive_hint": hive,
-                    "size": details.get("size", 0),
-                    "regf_valid": native_header.get("regf_valid", False),
-                    "dirty": native_header.get("dirty", False),
-                    "last_written_at": native_header.get("last_written_at", ""),
-                    "sha256": (details.get("source_hashes") or {}).get("sha256", "")
-                    if isinstance(details.get("source_hashes"), Mapping)
-                    else "",
-                    "coverage_status": details.get("coverage_status", ""),
-                    "hive_completeness_status": details.get("hive_completeness_status", ""),
-                    "key_tree_status": details.get("key_tree_status", ""),
-                }
-            )
         if record.artifact_type == "registry-hive-strings":
             for item in details.get("suspicious_strings") or []:
                 if isinstance(item, Mapping):
-                    hive_string_hits.append({"source_path": details.get("source_path", record.path), **dict(item)})
-        if record.artifact_type == "registry-hive-cell":
-            cell_hit = {
-                "source_path": details.get("source_path", record.path),
-                "hive_hint": details.get("hive_hint", ""),
-                "cell_kind": details.get("cell_kind", ""),
-                "cell_offset": details.get("cell_offset", 0),
-                "allocation_status": details.get("allocation_status", ""),
-                "name": details.get("name", ""),
-                "last_written_at": details.get("last_written_at", ""),
-                "risk_flags": list(details.get("risk_flags") or []),
-                "risk_score": details.get("risk_score", 0),
-            }
-            if cell_hit["name"] or cell_hit["risk_flags"] or cell_hit["allocation_status"] == "free-or-deleted-candidate":
-                hive_cell_hits.append(cell_hit)
-        if record.artifact_type == "registry-deleted-cell-candidate":
-            deleted_cell_candidates.append(
-                {
-                    "source_path": details.get("source_path", record.path),
-                    "hive_hint": details.get("hive_hint", ""),
-                    "cell_kind": details.get("cell_kind", ""),
-                    "cell_offset": details.get("cell_offset", 0),
-                    "name": details.get("name", ""),
-                    "last_written_at": details.get("last_written_at", ""),
-                    "value_type": details.get("value_type", ""),
-                    "risk_flags": list(details.get("risk_flags") or []),
-                    "risk_score": details.get("risk_score", 0),
-                    "validation_required": details.get("validation_required", True),
-                }
-            )
-        if record.artifact_type == "registry-key-tree-node":
-            report_grade = (
-                details.get("registry_report_grade_assessment")
-                if isinstance(details.get("registry_report_grade_assessment"), Mapping)
-                else {}
-            )
+                    hive_string_hits.append({"source_path": details.get("source_path", record.path), **item})
+        elif record.artifact_type in {"registry-key-recovery-candidate", "registry-value-recovery-candidate"}:
+            report_grade = mapping_or_empty(details.get("registry_report_grade_assessment"))
             if report_grade:
-                native_report_grade_status_counts[str(report_grade.get("status") or "unknown")] += 1
-            key_tree_nodes.append(
-                {
-                    "source_path": details.get("source_path", record.path),
-                    "hive_hint": details.get("hive_hint", ""),
-                    "key_path": details.get("key_path", ""),
-                    "key_path_confidence": details.get("key_path_confidence", ""),
-                    "cell_offset": details.get("cell_offset", 0),
-                    "parent_cell_offset": details.get("parent_cell_offset", 0),
-                    "allocation_status": details.get("allocation_status", ""),
-                    "value_names": list(details.get("value_names") or []),
-                    "linked_subkey_count": details.get("linked_subkey_count", 0),
-                    "linked_value_count": details.get("linked_value_count", 0),
-                    "last_written_at": details.get("last_written_at", ""),
-                    "validation_required": details.get("validation_required", False),
-                    "validation_flags": list(details.get("validation_flags") or []),
-                    "report_grade_status": report_grade.get("status", ""),
-                }
-            )
-        if record.artifact_type == "registry-key-recovery-candidate":
-            report_grade = (
-                details.get("registry_report_grade_assessment")
-                if isinstance(details.get("registry_report_grade_assessment"), Mapping)
-                else {}
-            )
-            if report_grade:
-                native_report_grade_status_counts[str(report_grade.get("status") or "unknown")] += 1
-            key_recovery_candidates.append(
-                {
-                    "source_path": details.get("source_path", record.path),
-                    "hive_hint": details.get("hive_hint", ""),
-                    "key_path_candidate": details.get("key_path_candidate", ""),
-                    "key_path_confidence": details.get("key_path_confidence", ""),
-                    "name": details.get("name", ""),
-                    "last_written_at": details.get("last_written_at", ""),
-                    "cell_offset": details.get("cell_offset", 0),
-                    "risk_flags": list(details.get("risk_flags") or []),
-                    "validation_required": details.get("validation_required", True),
-                    "report_grade_status": report_grade.get("status", ""),
-                }
-            )
-        if record.artifact_type == "registry-value-recovery-candidate":
-            report_grade = (
-                details.get("registry_report_grade_assessment")
-                if isinstance(details.get("registry_report_grade_assessment"), Mapping)
-                else {}
-            )
-            if report_grade:
-                native_report_grade_status_counts[str(report_grade.get("status") or "unknown")] += 1
-            value_recovery_candidates.append(
-                {
-                    "source_path": details.get("source_path", record.path),
-                    "hive_hint": details.get("hive_hint", ""),
-                    "parent_key_path_candidate": details.get("parent_key_path_candidate", ""),
-                    "parent_key_confidence": details.get("parent_key_confidence", ""),
-                    "name": details.get("name", ""),
-                    "value_type": details.get("value_type", ""),
-                    "decoded_data_preview": details.get("decoded_data_preview", ""),
-                    "cell_offset": details.get("cell_offset", 0),
-                    "risk_flags": list(details.get("risk_flags") or []),
-                    "validation_required": details.get("validation_required", True),
-                    "report_grade_status": report_grade.get("status", ""),
-                }
-            )
-        if record.artifact_type == "registry-user-activity":
-            user_activity_entries.append(
-                {
-                    "source_path": details.get("source_path", record.path),
-                    "source_format": details.get("source_format", ""),
-                    "coverage_status": details.get("coverage_status", ""),
-                    "hive_hint": details.get("hive_hint", ""),
-                    "user_hive_scope": details.get("user_hive_scope", ""),
-                    "user_activity_category": details.get("user_activity_category", ""),
-                    "activity_label": details.get("activity_label", ""),
-                    "key": details.get("key", details.get("string_value", "")),
-                    "value_names": list(details.get("value_names") or []),
-                    "risk_flags": list(details.get("risk_flags") or []),
-                    "validation_required": details.get("validation_required", False),
-                }
-            )
+                report_grade_status_counts[str(report_grade.get("status") or "unknown")] += 1
+        build_row = SUMMARY_ROW_BUILDERS.get(record.artifact_type)
+        if build_row is not None:
+            rows[record.artifact_type].append({"source_path": details.get("source_path", record.path), **build_row(details)})
         for item in details.get("persistence_values") or []:
             if isinstance(item, Mapping):
-                persistence_entries.append({"key": details.get("key", ""), **dict(item)})
+                persistence_entries.append({"key": details.get("key", ""), **item})
         usb_device = details.get("usb_device")
         if isinstance(usb_device, Mapping) and usb_device:
-            usb_devices.append({"key": details.get("key", ""), **dict(usb_device)})
+            usb_devices.append({"key": details.get("key", ""), **usb_device})
         if details.get("risk_flags"):
             suspicious_entries.append(
                 {
@@ -206,6 +78,12 @@ def build_registry_summary(
                 }
             )
 
+    exported_key_count = sum(artifact_type_counts[artifact_type] for artifact_type in EXPORT_KEY_TYPES)
+    key_tree_node_count = sum(key_tree_counts.values())
+    deleted_cell_candidates = rows["registry-deleted-cell-candidate"]
+    key_recovery_candidates = rows["registry-key-recovery-candidate"]
+    value_recovery_candidates = rows["registry-value-recovery-candidate"]
+    user_activity_entries = rows["registry-user-activity"]
     details = {
         "parser": "windows-registry-summary",
         "parser_version": PARSER_VERSION,
@@ -214,58 +92,45 @@ def build_registry_summary(
         "source_path": str(root.resolve()),
         "source_format": "summary",
         "record_count": len(records),
-        "key_count": native_facts["native_key_count"]
-        + sum(1 for record in records if record.artifact_type in {"registry-key", "registry-run-key", "registry-usb"}),
-        "exported_key_count": sum(
-            1 for record in records if record.artifact_type in {"registry-key", "registry-run-key", "registry-usb"}
-        ),
+        "key_count": native_facts["native_key_count"] + exported_key_count,
+        "exported_key_count": exported_key_count,
         "native_key_count": native_facts["native_key_count"],
         "native_value_count": native_facts["native_value_count"],
-        "hive_file_count": sum(1 for record in records if record.artifact_type == "registry-hive"),
-        "hive_string_row_count": sum(1 for record in records if record.artifact_type == "registry-hive-strings"),
-        "hive_cell_row_count": sum(1 for record in records if record.artifact_type == "registry-hive-cell"),
-        "key_tree_node_count": sum(1 for record in records if record.artifact_type == "registry-key-tree-node")
-        + sum((key_tree_counts or {}).values()),
-        "key_tree_node_counts_by_hive": dict(sorted((key_tree_counts or {}).items())),
-        "deleted_cell_candidate_count": sum(1 for record in records if record.artifact_type == "registry-deleted-cell-candidate"),
-        "key_recovery_candidate_count": sum(1 for record in records if record.artifact_type == "registry-key-recovery-candidate"),
-        "value_recovery_candidate_count": sum(1 for record in records if record.artifact_type == "registry-value-recovery-candidate"),
-        "user_activity_count": sum(1 for record in records if record.artifact_type == "registry-user-activity"),
+        "hive_file_count": artifact_type_counts["registry-hive"],
+        "hive_string_row_count": artifact_type_counts["registry-hive-strings"],
+        "hive_cell_row_count": 0,
+        "key_tree_node_count": key_tree_node_count,
+        "key_tree_node_counts_by_hive": dict(sorted(key_tree_counts.items())),
+        "deleted_cell_candidate_count": artifact_type_counts["registry-deleted-cell-candidate"],
+        "key_recovery_candidate_count": artifact_type_counts["registry-key-recovery-candidate"],
+        "value_recovery_candidate_count": artifact_type_counts["registry-value-recovery-candidate"],
+        "user_activity_count": artifact_type_counts["registry-user-activity"],
         "source_files": sorted(source_paths),
         "artifact_type_counts": counter_items(artifact_type_counts),
         "source_format_counts": counter_items(source_format_counts),
         "hive_counts": counter_items(hive_counts),
         "native_capabilities": REGISTRY_NATIVE_CAPABILITIES,
-        "native_report_grade_status_counts": counter_items(native_report_grade_status_counts),
+        "native_report_grade_status_counts": counter_items(report_grade_status_counts),
         "native_report_grade_blockers": REGISTRY_REPORT_GRADE_BLOCKERS,
-        "hive_files": hive_files[:100],
-        "hive_string_hits": sorted(hive_string_hits, key=lambda item: len(item.get("risk_flags", [])), reverse=True)[:100],
-        "hive_cell_hits": sorted(
-            hive_cell_hits,
-            key=lambda item: int(item.get("risk_score") or 0),
-            reverse=True,
-        )[:100],
-        "key_tree_nodes": sorted(
-            key_tree_nodes,
-            key=lambda item: (str(item.get("hive_hint") or ""), str(item.get("key_path") or "")),
-        )[:100],
-        "deleted_cell_candidates": sorted(
-            deleted_cell_candidates,
-            key=lambda item: int(item.get("risk_score") or 0),
-            reverse=True,
-        )[:100],
+        "hive_files": rows["registry-hive"][:SUMMARY_LIST_LIMIT],
+        "hive_string_hits": sorted(hive_string_hits, key=lambda item: len(item.get("risk_flags", [])), reverse=True)[
+            :SUMMARY_LIST_LIMIT
+        ],
+        "hive_cell_hits": [],
+        "key_tree_nodes": [],
+        "deleted_cell_candidates": _highest_risk(deleted_cell_candidates),
         "key_recovery_candidates": sorted(
             key_recovery_candidates,
             key=lambda item: str(item.get("key_path_candidate") or ""),
-        )[:100],
+        )[:SUMMARY_LIST_LIMIT],
         "value_recovery_candidates": sorted(
             value_recovery_candidates,
             key=lambda item: str(item.get("parent_key_path_candidate") or ""),
-        )[:100],
+        )[:SUMMARY_LIST_LIMIT],
         "user_activity_entries": sorted(
             user_activity_entries,
             key=lambda item: (str(item.get("user_activity_category") or ""), str(item.get("key") or "")),
-        )[:100],
+        )[:SUMMARY_LIST_LIMIT],
         "persistence_entries": [*persistence_entries, *native_facts["persistence_entries"]],
         "usb_devices": [*usb_devices, *native_facts["usb_devices"]],
         "computer_name": native_facts["computer_name"],
@@ -275,11 +140,11 @@ def build_registry_summary(
         "os_version": native_facts["os_version"],
         "hives": native_facts["hives"],
         "transaction_log_disclosures": native_facts["transaction_log_disclosures"],
-        "summary_list_limit": 100,
+        "summary_list_limit": SUMMARY_LIST_LIMIT,
         "summary_list_totals": {
             "hive_string_hits": len(hive_string_hits),
-            "hive_cell_hits": len(hive_cell_hits),
-            "key_tree_nodes": len(key_tree_nodes) + sum((key_tree_counts or {}).values()),
+            "hive_cell_hits": 0,
+            "key_tree_nodes": key_tree_node_count,
             "deleted_cell_candidates": len(deleted_cell_candidates),
             "key_recovery_candidates": len(key_recovery_candidates),
             "value_recovery_candidates": len(value_recovery_candidates),
@@ -291,11 +156,7 @@ def build_registry_summary(
             "suspicious_entries)은 미리보기로 최대 100개만 담고 총계는 summary_list_totals에 기록합니다. "
             "persistence_entries·usb_devices·hives는 전수입니다. 하이브 키/값 해석에는 읽기·셀 상한이 없습니다."
         ),
-        "suspicious_entries": sorted(
-            suspicious_entries,
-            key=lambda item: int(item.get("risk_score") or 0),
-            reverse=True,
-        )[:100],
+        "suspicious_entries": _highest_risk(suspicious_entries),
         "summary_notes": [
             "Registry hives are walked natively from the root cell (nk/vk/lf/lh/li/ri/db, no read or cell cap); key paths use the logical mount (HKLM\\SYSTEM, HKU\\<SID>, HKU\\<SID>_Classes) and never repeat the root key name.",
             "Free (deleted) nk/vk cells are listed as recovery candidates over the whole hive; transaction logs are detected and disclosed, never replayed.",
@@ -309,6 +170,94 @@ def build_registry_summary(
         supported=True,
         details=details,
     )
+
+
+
+def _highest_risk(rows: Sequence[Mapping[str, object]]) -> list[Mapping[str, object]]:
+    return sorted(rows, key=lambda item: int(item.get("risk_score") or 0), reverse=True)[:SUMMARY_LIST_LIMIT]
+
+
+def _hive_row(details: Mapping[str, object]) -> dict[str, object]:
+    native_header = mapping_or_empty(details.get("native_header"))
+    return {
+        "hive_name": details.get("hive_name", ""),
+        "hive_hint": str(details.get("hive_hint") or ""),
+        "size": details.get("size", 0),
+        "regf_valid": native_header.get("regf_valid", False),
+        "dirty": native_header.get("dirty", False),
+        "last_written_at": native_header.get("last_written_at", ""),
+        "sha256": mapping_or_empty(details.get("source_hashes")).get("sha256", ""),
+        "coverage_status": details.get("coverage_status", ""),
+        "hive_completeness_status": details.get("hive_completeness_status", ""),
+        "key_tree_status": details.get("key_tree_status", ""),
+    }
+
+
+def _deleted_cell_row(details: Mapping[str, object]) -> dict[str, object]:
+    return {
+        "hive_hint": details.get("hive_hint", ""),
+        "cell_kind": details.get("cell_kind", ""),
+        "cell_offset": details.get("cell_offset", 0),
+        "name": details.get("name", ""),
+        "last_written_at": details.get("last_written_at", ""),
+        "value_type": details.get("value_type", ""),
+        "risk_flags": list(details.get("risk_flags") or []),
+        "risk_score": details.get("risk_score", 0),
+        "validation_required": details.get("validation_required", True),
+    }
+
+
+def _key_recovery_row(details: Mapping[str, object]) -> dict[str, object]:
+    return {
+        "hive_hint": details.get("hive_hint", ""),
+        "key_path_candidate": details.get("key_path_candidate", ""),
+        "key_path_confidence": details.get("key_path_confidence", ""),
+        "name": details.get("name", ""),
+        "last_written_at": details.get("last_written_at", ""),
+        "cell_offset": details.get("cell_offset", 0),
+        "risk_flags": list(details.get("risk_flags") or []),
+        "validation_required": details.get("validation_required", True),
+        "report_grade_status": mapping_or_empty(details.get("registry_report_grade_assessment")).get("status", ""),
+    }
+
+
+def _value_recovery_row(details: Mapping[str, object]) -> dict[str, object]:
+    return {
+        "hive_hint": details.get("hive_hint", ""),
+        "parent_key_path_candidate": details.get("parent_key_path_candidate", ""),
+        "parent_key_confidence": details.get("parent_key_confidence", ""),
+        "name": details.get("name", ""),
+        "value_type": details.get("value_type", ""),
+        "decoded_data_preview": details.get("decoded_data_preview", ""),
+        "cell_offset": details.get("cell_offset", 0),
+        "risk_flags": list(details.get("risk_flags") or []),
+        "validation_required": details.get("validation_required", True),
+        "report_grade_status": mapping_or_empty(details.get("registry_report_grade_assessment")).get("status", ""),
+    }
+
+
+def _user_activity_row(details: Mapping[str, object]) -> dict[str, object]:
+    return {
+        "source_format": details.get("source_format", ""),
+        "coverage_status": details.get("coverage_status", ""),
+        "hive_hint": details.get("hive_hint", ""),
+        "user_hive_scope": details.get("user_hive_scope", ""),
+        "user_activity_category": details.get("user_activity_category", ""),
+        "activity_label": details.get("activity_label", ""),
+        "key": details.get("key", details.get("string_value", "")),
+        "value_names": list(details.get("value_names") or []),
+        "risk_flags": list(details.get("risk_flags") or []),
+        "validation_required": details.get("validation_required", False),
+    }
+
+
+SUMMARY_ROW_BUILDERS = {
+    "registry-hive": _hive_row,
+    "registry-deleted-cell-candidate": _deleted_cell_row,
+    "registry-key-recovery-candidate": _key_recovery_row,
+    "registry-value-recovery-candidate": _value_recovery_row,
+    "registry-user-activity": _user_activity_row,
+}
 
 
 SERVICE_PROCESS_TYPES = {0x10, 0x20, 0x50, 0x60, 0x110, 0x120}
