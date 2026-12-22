@@ -27,6 +27,7 @@ here. ``core.vss_store`` holds the format decoding and the references to it.
 from __future__ import annotations
 
 from collections.abc import Iterable
+from dataclasses import replace
 from pathlib import Path
 
 from ...core.files import iter_evidence_paths
@@ -34,14 +35,18 @@ from ...core.models import ArtifactRecord
 from ...core.vss_store import (
     BLOCK_REMAP_NOTE,
     BLOCK_REMAP_STATUS,
+    CONTENT_ZERO_STATUS,
     MAX_CATALOG_BYTES,
     MAX_VSS_DIRECTORIES,
+    SYSTEM_VOLUME_INFORMATION,
     VOLUME_HEADER_OFFSET,
     CatalogEntry,
     CatalogResult,
     VssDirectory,
+    VssVolumeCopy,
     classify_vss_file,
     group_vss_directories,
+    load_vss_volume_copy,
     read_catalog,
     read_store_information,
     read_vss_volume_header,
@@ -69,6 +74,13 @@ HEADER_ONLY_NOTE = (
     "\\System Volume Information의 카탈로그 파일이 증거에 없어 쉐도 복사본 목록은 읽지 못했습니다. "
     "카탈로그는 이 행의 카탈로그 볼륨 오프셋 위치에 있습니다(오프셋 0이면 저장된 쉐도 복사본이 없다는 뜻입니다)."
 )
+CONTENT_ZERO_NOTE = (
+    "파일 내용이 모두 0입니다. Windows는 VSS 카탈로그와 스토어를 파일 시스템을 거치지 않고 볼륨에 직접 쓰므로"
+    "(NTFS 초기화 크기 0) 폴더로 복사하거나 추출한 사본에는 내용이 남지 않습니다. "
+    "쉐도 복사본이 없다는 뜻이 아니며, 원본 디스크 이미지를 새 출력 폴더로 분석하면 읽을 수 있습니다."
+)
+CONTENT_FROM_FILE = "file"
+CONTENT_FROM_VOLUME = "volume-clusters"
 # Why a shadow copy's contents are not readable from this row.
 READ_STATUS_DISCOVERY_ONLY = "discovery-only"
 
@@ -87,14 +99,18 @@ def _base_details(path: Path, *, hashes: bool) -> dict[str, object]:
     }
 
 
-def collect_vss_shadow_copies(root: Path, provider: str) -> Iterable[ArtifactRecord]:
+def collect_vss_shadow_copies(root: Path, provider: str, notes: list[str] | None = None) -> Iterable[ArtifactRecord]:
     """``vss-store-catalog`` + ``vss-shadow-copy`` rows of every VSS metadata folder in ``root``.
 
     A volume whose ``System Volume Information`` was not part of the extraction still answers the
     first question -- *is VSS on, and is there a catalog?* -- through the VSS volume header at
     offset 0x1E00 of its ``$Boot``, which an image extraction or the ``ntfs-meta`` analysis keeps.
     Those volumes get a catalog row stating the catalog's volume offset and that it was not read.
+
+    The catalog and store files of an image extraction are read from the blocks it took from the volume,
+    because their file view holds zeros. ``notes`` receives why a volume's shadow copies could not be listed.
     """
+    notes = notes if notes is not None else []
     metadata: list[Path] = []
     boot_files: list[Path] = []
     for path in iter_evidence_paths(root, "*"):
@@ -107,14 +123,23 @@ def collect_vss_shadow_copies(root: Path, provider: str) -> Iterable[ArtifactRec
             members["$boot"] for _folder, members in analysis_ntfs_folders(root) if "$boot" in members
         )
     groups, groups_truncated = group_vss_directories(metadata, limit=MAX_VSS_DIRECTORIES)
+    volume_copy = load_vss_volume_copy(root)
+    if volume_copy is not None and volume_copy.catalog_path and not any(g.volume_root == root for g in groups):
+        folder = root / SYSTEM_VOLUME_INFORMATION
+        boot = next((path for path in boot_files if path.parent == root), None)
+        groups.append(VssDirectory(directory=folder, catalog_path=None, store_paths={}, boot_path=boot))
     seen: set[str] = set()
     for group in groups:
         volume_header = read_vss_volume_header(group.boot_path)
         if group.boot_path is not None:
             seen.add(str(group.boot_path.resolve()))
         seen.update(key for key in (_volume_key(volume_header),) if key)
-        yield from _rows_for_directory(group, provider, groups_truncated, volume_header)
-    yield from _header_only_rows(boot_files, seen, provider)
+        kept = volume_copy if group.volume_root == root else None
+        yield from _rows_for_directory(group, provider, groups_truncated, volume_header, kept, notes)
+    for record in _header_only_rows(boot_files, seen, provider):
+        if record.details["catalog_parse_status"] != "vss-enabled-no-catalog":
+            notes.append(f"볼륨 쉐도 복사본(VSS): {record.path}: {record.details['evidence_note']}")
+        yield record
 
 
 def _is_vss_metadata_file(path: Path) -> bool:
@@ -195,15 +220,52 @@ def _header_only_row(boot_path: Path, header: dict[str, object], provider: str) 
 
 
 def _rows_for_directory(
-    group: VssDirectory, provider: str, groups_truncated: bool, volume_header: dict[str, object]
+    group: VssDirectory,
+    provider: str,
+    groups_truncated: bool,
+    volume_header: dict[str, object],
+    volume_copy: VssVolumeCopy | None,
+    notes: list[str],
 ) -> Iterable[ArtifactRecord]:
-    if group.catalog_path is None:
-        yield _catalog_row(group, provider, None, 0, 0, volume_header, groups_truncated)
+    content_path = volume_copy.catalog_path if volume_copy and volume_copy.catalog_path else group.catalog_path
+    if content_path is None:
+        row = _catalog_row(group, provider, None, 0, 0, volume_header, groups_truncated)
+        notes.append(f"볼륨 쉐도 복사본(VSS): {group.directory}: 카탈로그 파일이 증거에 없어 쉐도 복사본 목록을 읽지 못했습니다.")
+        yield row
         return
-    result, read_bytes, file_size = read_catalog(group.catalog_path, max_bytes=MAX_CATALOG_BYTES)
-    yield _catalog_row(group, provider, result, read_bytes, file_size, volume_header, groups_truncated)
+    result, read_bytes, file_size = read_catalog(content_path, max_bytes=MAX_CATALOG_BYTES)
+    from_volume = content_path != group.catalog_path
+    content: dict[str, object] = {"catalog_content_source": CONTENT_FROM_VOLUME if from_volume else CONTENT_FROM_FILE}
+    if from_volume:
+        assert volume_copy is not None
+        content |= {
+            "source_path": str(content_path.resolve()),
+            "catalog_volume_offset": volume_copy.catalog_volume_offset,
+            "catalog_location_method": volume_copy.method,
+        }
+    row = _catalog_row(group, provider, result, read_bytes, file_size, volume_header, groups_truncated, content_path)
+    reason = _unread_reason(result, volume_copy)
+    if reason:
+        notes.append(f"볼륨 쉐도 복사본(VSS) 카탈로그 {row.path}: {reason}")
+    yield replace(row, details={**row.details, **content, "catalog_unread_reason": reason})
     for index, entry in enumerate(result.shadow_copies, start=1):
-        yield _shadow_copy_row(group, provider, entry, index, len(result.shadow_copies))
+        store_content = volume_copy.store_paths.get(entry.store_identifier) if volume_copy else None
+        copy_row = _shadow_copy_row(group, provider, entry, index, len(result.shadow_copies), content_path, store_content)
+        if copy_row.details["store_information_status"] == CONTENT_ZERO_STATUS:
+            notes.append(f"볼륨 쉐도 복사본(VSS) 스토어 {entry.store_identifier}: {CONTENT_ZERO_NOTE}")
+        yield replace(copy_row, details={**copy_row.details, **content})
+
+
+def _unread_reason(result: CatalogResult, volume_copy: VssVolumeCopy | None) -> str:
+    """Why the shadow copy list is missing or cut; empty when the whole catalog was read."""
+    if result.status == "parsed":
+        return ""
+    parts = [volume_copy.reason] if volume_copy and volume_copy.reason else []
+    if result.status == CONTENT_ZERO_STATUS:
+        parts.append(CONTENT_ZERO_NOTE)
+    else:
+        parts.append(f"카탈로그를 끝까지 해석하지 못했습니다(상태 {result.status}). 쉐도 복사본이 더 있을 수 있습니다.")
+    return " ".join(part if part.endswith(".") else f"{part}." for part in parts)
 
 
 def _catalog_row(
@@ -214,9 +276,11 @@ def _catalog_row(
     catalog_size: int,
     volume_header: dict[str, object],
     groups_truncated: bool,
+    content_path: Path | None = None,
 ) -> ArtifactRecord:
-    primary = group.catalog_path or next(iter(sorted(group.store_paths.values(), key=str)), group.directory)
-    details = _base_details(primary, hashes=True)
+    stores = next(iter(sorted(group.store_paths.values(), key=str)), None)
+    primary = group.catalog_path or content_path or stores or group.directory
+    details = _base_details(content_path or primary, hashes=True)
     store_identifiers = sorted(group.store_paths)
     if result is None:
         summary: dict[str, object] = {
@@ -278,11 +342,11 @@ def _shadow_copy_row(
     entry: CatalogEntry,
     index: int,
     total: int,
+    catalog_content: Path,
+    store_content: Path | None,
 ) -> ArtifactRecord:
     store_path = group.store_paths.get(entry.store_identifier)
-    # A shadow copy row only exists when a catalog was read, so catalog_path is set.
-    primary = group.catalog_path
-    assert primary is not None
+    primary = group.catalog_path or catalog_content
     details = _base_details(primary, hashes=False)
     payload = entry.payload()
     store_fields: dict[str, object] = {
@@ -290,7 +354,12 @@ def _shadow_copy_row(
         "store_file_size_bytes": _file_size(store_path),
         "store_file_present": store_path is not None,
     }
-    if store_path is None:
+    if store_content is not None:
+        store_fields |= {**read_store_information(store_content), "store_content_path": str(store_content.resolve())}
+        # WHY: the kept block states no position inside the store file, only the catalog entry's volume offset.
+        store_fields.pop("store_header_block_index", None)
+        store_fields.pop("store_header_file_offset", None)
+    elif store_path is None:
         store_fields["store_information_status"] = "store-file-not-found"
     else:
         store_fields.update(read_store_information(store_path))

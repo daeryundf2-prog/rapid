@@ -34,10 +34,14 @@ class WindowsFilesystemProvider:
     description = "Windows MFT, USN Journal and $I30 index imports plus bounded native NTFS inventory"
     target_platform = "windows"
 
+    def __init__(self) -> None:
+        self.collection_notes: list[str] = []
+
     def supported(self) -> bool:
         return True
 
     def collect(self, root: Path) -> Iterable[ArtifactRecord]:
+        self.collection_notes = []
         # Each phase walks the whole evidence tree; on a full volume most of them yield few or
         # no rows for minutes, so the phase is reported (run progress message) as it starts.
         report_provider_progress("$MFT·$UsnJrnl 원본 검사 중")
@@ -58,7 +62,7 @@ class WindowsFilesystemProvider:
         yield from collect_ntfs_volume_information(root, self.name)
         report_provider_progress("볼륨 쉐도 복사본(VSS) 카탈로그 확인 중")
         # \System Volume Information VSS catalog -> vss-store-catalog / vss-shadow-copy.
-        yield from collect_vss_shadow_copies(root, self.name)
+        yield from collect_vss_shadow_copies(root, self.name, self.collection_notes)
         report_provider_progress("MFT·USN 내보내기 파일(CSV/JSON) 검사 중")
         for path in sorted_evidence_files(root):
             if path.suffix.lower() not in SUPPORTED_SUFFIXES:
