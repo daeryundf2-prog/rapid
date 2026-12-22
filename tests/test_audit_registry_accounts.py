@@ -570,5 +570,24 @@ class DirtyHiveTests(unittest.TestCase):
                 self.assertEqual((parsed["dirty"], parsed["base_block_checksum_valid"]), (dirty, valid))
 
 
+class ShellItemFileReferenceTests(unittest.TestCase):
+    def test_reference_without_a_sequence_number_is_no_mft_record(self) -> None:
+        """libfwsi "File entry extension block 0xbeef0004": the file reference is an NTFS one; a FAT or exFAT volume
+        and a virtual folder leave the sequence number 0, which no NTFS record in use has ([MS-FSCC] file ID)."""
+        from rapidtriage.artifacts.windows.shellbags import decode_shell_item_entry
+
+        for reference, expected in (((3 << 48) | 0x1234, (0x1234, 3)), (0x1234, (None, None)), (0, (None, None))):
+            block = bytearray(0x2E)
+            struct.pack_into("<HI", block, 2, 9, 0xBEEF0004)
+            struct.pack_into("<Q", block, 0x14, reference)
+            block += "폴더\0".encode("utf-16-le")
+            struct.pack_into("<H", block, 0, len(block))
+            body = b"\x31\x00" + b"\x00" * 8 + b"\x10\x00" + b"DIR\x00" + bytes(block)
+            decoded = decode_shell_item_entry(struct.pack("<H", len(body) + 2) + body)
+            with self.subTest(reference=hex(reference)):
+                self.assertEqual(decoded["name"], "폴더")
+                self.assertEqual((decoded.get("mft_entry"), decoded.get("mft_sequence")), expected)
+
+
 if __name__ == "__main__":
     unittest.main()

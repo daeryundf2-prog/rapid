@@ -185,8 +185,10 @@ def decode_beef0004_block(item: bytes) -> dict[str, object]:
     }
     if version >= 7 and len(block) >= 0x1C:
         reference = int.from_bytes(block[0x14:0x1C], "little")
-        result["mft_entry"] = reference & 0xFFFFFFFFFFFF
-        result["mft_sequence"] = reference >> 48
+        # WHY: only NTFS numbers its records from sequence 1; FAT/exFAT folders and virtual folders store 0 there.
+        if reference >> 48:
+            result["mft_entry"] = reference & 0xFFFFFFFFFFFF
+            result["mft_sequence"] = reference >> 48
     if version >= 9:
         name_offset = 0x2E
     elif version >= 8:
