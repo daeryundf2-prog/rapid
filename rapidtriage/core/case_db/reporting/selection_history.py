@@ -12,6 +12,7 @@ from ..constants import (
     EVIDENCE_SELECTION_REPORT_GRADE_VALIDATION_PLAN_VERSION,
 )
 from ..helpers import parse_json_list, parse_json_object, stable_payload_sha256
+from ..review_undo import UNDO_KIND
 from ..validation_plans import external_slot, ready_slot
 from .indexed_diff import indexed_trusted_diff
 from .uplift import case_report_commercial_uplift_evidence
@@ -47,12 +48,24 @@ def load_review_history(
             "current": parse_json_object(row["current_json"]),
             "commercial_gap_ids": ["#65"],
             "history_status": "immutable-version-row",
+            **_write_kind(row),
         }
         history_row["history_viewer_locator"] = evidence_history_viewer_locator(history_row)
         history_row["row_hash"] = evidence_history_row_hash(history_row)
         history_row["core_accuracy_gates"] = evidence_selection_core_accuracy_gates(history_rows=[history_row])
         history.append(history_row)
     return history
+
+
+def _write_kind(row: sqlite3.Row) -> dict[str, object]:
+    """How a version came about when it is no ordinary edit: an undo with what it took back, or a replay carry."""
+    kind = str(row["kind"] or "") if "kind" in row.keys() else ""
+    if not kind:
+        return {}
+    if kind != UNDO_KIND:
+        return {"change_kind": kind}
+    fields = ("undone_version", "undone_reviewer", "restored_version", "restored_reviewer", "restored_at")
+    return {"change_kind": kind, "undo": {field: row[field] for field in fields}}
 
 
 def build_evidence_selection_version_history(items: Sequence[Mapping[str, object]]) -> dict[str, object]:
@@ -348,6 +361,7 @@ def evidence_history_row_hash(history_row: Mapping[str, object]) -> str:
         "changed_fields": list(history_row.get("changed_fields") or []),
         "previous": history_row.get("previous") or {},
         "current": history_row.get("current") or {},
+        **{key: history_row[key] for key in ("change_kind", "undo") if key in history_row},
     }
     return stable_payload_sha256(payload)
 
