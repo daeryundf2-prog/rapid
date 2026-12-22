@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
-import json
 import sqlite3
 from collections.abc import Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from pathlib import Path
 
+from ...evidence_text import EvidenceConnection, json_text
 from ...submission import REPORT_MAX_ITEMS
 from ..audit_events import insert_audit_event
 from ..base import (
@@ -123,7 +123,9 @@ class CaseDatabase(RunImports):
             yield self._import_connection
             return
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        connection = sqlite3.connect(self.path, timeout=CASE_DB_BUSY_TIMEOUT_SECONDS)
+        connection = sqlite3.connect(
+            self.path, timeout=CASE_DB_BUSY_TIMEOUT_SECONDS, factory=EvidenceConnection
+        )
         connection.row_factory = sqlite3.Row
         # SQL functions of the compressed artifact layout (view/triggers).
         register_case_db_functions(connection)
@@ -201,13 +203,12 @@ class CaseDatabase(RunImports):
                 target_type="case",
                 target_id=normalized_case_id,
                 timestamp=now_iso(),
-                params_json=json.dumps(
+                params_json=json_text(
                     {
                         "before_status": payload["before"]["status"],
                         "after_status": payload["after"]["status"],
                         "actions": payload["actions"],
                     },
-                    ensure_ascii=False,
                     sort_keys=True,
                 ),
                 result="ok" if payload["after"]["status"] == "healthy" else "partial",
@@ -563,8 +564,8 @@ class CaseDatabase(RunImports):
                         citation_id,
                         normalized_case_id,
                         normalized_name,
-                        json.dumps(normalized_keywords, ensure_ascii=False),
-                        json.dumps(filters, ensure_ascii=False, sort_keys=True),
+                        json_text(normalized_keywords),
+                        json_text(filters, sort_keys=True),
                         created_by,
                         timestamp,
                         timestamp,
@@ -583,8 +584,8 @@ class CaseDatabase(RunImports):
                     WHERE id = ?
                     """,
                     (
-                        json.dumps(normalized_keywords, ensure_ascii=False),
-                        json.dumps(filters, ensure_ascii=False, sort_keys=True),
+                        json_text(normalized_keywords),
+                        json_text(filters, sort_keys=True),
                         timestamp,
                         timestamp,
                         row["id"],
@@ -601,7 +602,7 @@ class CaseDatabase(RunImports):
                 target_type="saved_search",
                 target_id=citation_id,
                 actor=created_by or "local-user",
-                params_json=json.dumps({"name": normalized_name, "filters": filters}, ensure_ascii=False, sort_keys=True),
+                params_json=json_text({"name": normalized_name, "filters": filters}, sort_keys=True),
             )
         return self.get_saved_search(normalized_case_id, name=normalized_name)
 
@@ -845,14 +846,13 @@ class CaseDatabase(RunImports):
                 target_type="acquisition_metadata",
                 target_id=citation_id,
                 timestamp=timestamp,
-                params_json=json.dumps(
+                params_json=json_text(
                     {
                         "evidence_source_citation_id": normalized_evidence_citation,
                         "source_identifier": source_identifier.strip(),
                         "write_blocker_recorded": bool(write_blocker.strip()),
                         "whole_source_sha256_recorded": bool(whole_source_sha256.strip()),
                     },
-                    ensure_ascii=False,
                     sort_keys=True,
                 ),
             )

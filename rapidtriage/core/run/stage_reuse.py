@@ -71,7 +71,7 @@ def run_stage_reuse_bindings(
     """
     rules = (
         hashlib.sha256(
-            json.dumps(asdict(rule_set), sort_keys=True, ensure_ascii=False, default=str).encode("utf-8")
+            json.dumps(asdict(rule_set), sort_keys=True, ensure_ascii=False, default=str).encode("utf-8", "backslashreplace")
         ).hexdigest()
         if rule_set is not None
         else None

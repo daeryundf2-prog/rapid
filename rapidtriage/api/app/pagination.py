@@ -185,7 +185,7 @@ def build_pagination_cursor_manifest(
         "has_more": bool(has_more),
     }
     page_window_id = ascii_json_sha256(page_window_core)
-    endpoint_id = hashlib.sha256(f"pagination:{collection_name}".encode()).hexdigest()
+    endpoint_id = hashlib.sha256(f"pagination:{collection_name}".encode("utf-8", "surrogatepass")).hexdigest()
     manifest_core = {
         "profile": "pagination-cursor-manifest-v1",
         "profile_version": "pagination-cursor-manifest-v1",
@@ -194,9 +194,9 @@ def build_pagination_cursor_manifest(
         "page_window_id": page_window_id,
         **page_window_core,
         "cursor_token_hashes": {
-            "cursor": hashlib.sha256(str(cursor).encode("utf-8")).hexdigest() if cursor else "",
-            "next_cursor": hashlib.sha256(str(next_cursor).encode("utf-8")).hexdigest() if next_cursor else "",
-            "previous_cursor": hashlib.sha256(str(previous_cursor).encode("utf-8")).hexdigest()
+            "cursor": hashlib.sha256(str(cursor).encode("utf-8", "surrogatepass")).hexdigest() if cursor else "",
+            "next_cursor": hashlib.sha256(str(next_cursor).encode("utf-8", "surrogatepass")).hexdigest() if next_cursor else "",
+            "previous_cursor": hashlib.sha256(str(previous_cursor).encode("utf-8", "surrogatepass")).hexdigest()
             if previous_cursor
             else "",
         },
@@ -243,7 +243,7 @@ def build_pagination_cursor_report_grade_validation_plan(
             "slot_id": "page-window-id",
             "status": "ready",
             "evidence_ref": "pagination_manifest.page_window_id",
-            "evidence_hash": hashlib.sha256(page_window_id.encode("utf-8")).hexdigest() if page_window_id else "",
+            "evidence_hash": hashlib.sha256(page_window_id.encode("utf-8", "surrogatepass")).hexdigest() if page_window_id else "",
             "description": "Offset, limit, returned, total, and cursor boundary fields are collapsed into a deterministic page-window ID.",
         },
         {
@@ -266,7 +266,7 @@ def build_pagination_cursor_report_grade_validation_plan(
                         "has_more": bool(has_more),
                     },
                     sort_keys=True,
-                ).encode("utf-8")
+                ).encode("utf-8", "backslashreplace")
             ).hexdigest(),
             "description": "Returned rows are bounded and the last-page has_more contract is explicit.",
         },

@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import mimetypes
 from pathlib import Path
-from urllib.parse import quote
 
+from ....core.evidence_text import quote_path as quote
 from ....core.forensic_accuracy import build_accuracy_gate
 from ..constants import VIEWER_WORKFLOW_GAP_IDS
 from ..helpers import stable_payload_sha256

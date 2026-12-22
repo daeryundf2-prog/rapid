@@ -17,6 +17,7 @@ from ..docs import (
     run_docs_search,
     write_result,
 )
+from ..evidence_text import PLAIN_ERRORS
 from ..extract import build_disabled_extract_payload, run_extract
 from ..files import run_files_scan
 from ..incremental import merge_delta_files_payload, qualify_legacy_delta_report
@@ -646,7 +647,7 @@ def _run_timeline_stage(
         mark_inputs_partial(payload, partial_kinds)
     state.checkpoint("timeline", paths.timeline, reused=reused, planned=planned)
     write_timeline_result(payload, paths.timeline)
-    paths.timeline_report.write_text(build_timeline_report(payload), encoding="utf-8")
+    paths.timeline_report.write_text(build_timeline_report(payload), encoding="utf-8", errors=PLAIN_ERRORS)
     state.finish("timeline")
     return payload, partial_kinds
 

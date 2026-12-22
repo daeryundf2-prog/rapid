@@ -65,7 +65,7 @@ class DocumentTextSpool:
 
     def __enter__(self) -> DocumentTextSpool:
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        self._handle = self.path.open("w", encoding="utf-8", newline="\n")
+        self._handle = self.path.open("w", encoding="utf-8", errors="backslashreplace", newline="\n")
         return self
 
     def __exit__(self, *_exc: object) -> None:

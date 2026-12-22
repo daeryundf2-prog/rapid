@@ -10,6 +10,7 @@ import datetime as dt
 import hashlib
 import importlib
 import importlib.util
+import json
 import re
 import tempfile
 import unittest
@@ -357,9 +358,9 @@ class CoreHelperGoldenTests(unittest.TestCase):
                 self.assertEqual(
                     stable_payload_sha256(payload), "dd3e60ca6091b69dd9da7a3973d0d010daa60c4b95e206b2d1b9fc66f3e5063f"
                 )
-                # WHY: a lone surrogate has no UTF-8 encoding; the digest helper raises instead of hashing a substitute.
-                with self.assertRaises(UnicodeEncodeError):
-                    stable_payload_sha256({"z": UNICODE_TEXT})
+                # WHY: RFC 8259 section 7 writes a lone surrogate as an escape; the digest covers those bytes of the evidence row.
+                text = json.dumps({"z": UNICODE_TEXT}, ensure_ascii=False, separators=(",", ":")).replace("\ud800", "\\ud800")
+                self.assertEqual(stable_payload_sha256({"z": UNICODE_TEXT}), hashlib.sha256(text.encode()).hexdigest())
 
     def test_sha256_file_copies_match_artifact_store(self) -> None:
         locations = [

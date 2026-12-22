@@ -23,6 +23,8 @@ PAYLOAD_KEYS = frozenset(
     }
 )
 FIELDS_MAX_CHARS = 16 * 1024
+# WHY: the path column can hold a name that is not valid Unicode only as plain text; this field keeps the evidence path.
+ORIGINAL_PATH_FIELD = "original_path"
 FIELDS_MAX_ENTRIES = 20
 LIST_MAX_ITEMS = 200
 MAX_TIMES_PER_ROW = 2000

@@ -15,6 +15,7 @@ from .e01 import (
     is_e01_path,
     stable_manifest_sha256,
 )
+from .evidence_text import PLAIN_ERRORS
 
 try:
     import pyewf  # type: ignore[import-not-found]
@@ -260,7 +261,7 @@ def run_e01_streaming_hash(
     }
     payload = {**payload_core, "manifest_sha256": stable_manifest_sha256(payload_core)}
     write_result(payload, json_path)
-    markdown_path.write_text(render_e01_streaming_hash_markdown(payload), encoding="utf-8")
+    markdown_path.write_text(render_e01_streaming_hash_markdown(payload), encoding="utf-8", errors=PLAIN_ERRORS)
     return payload
 
 

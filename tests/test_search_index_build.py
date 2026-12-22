@@ -189,7 +189,9 @@ class SearchIndexMutationTests(unittest.TestCase):
         connect = sqlite3.connect
 
         def tracked(*args: object, **kwargs: object) -> sqlite3.Connection:
-            connection = connect(*args, factory=TrackedConnection, **kwargs)  # type: ignore[call-overload]
+            opened = kwargs.pop("factory", sqlite3.Connection)
+            factory = type("TrackedConnection", (TrackedConnection, opened), {})
+            connection = connect(*args, factory=factory, **kwargs)  # type: ignore[call-overload]
             connections.append((connection, args[0] if args else kwargs.get("database")))
             return connection
 

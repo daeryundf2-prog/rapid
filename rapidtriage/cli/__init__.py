@@ -10,6 +10,7 @@ import traceback
 from ..artifacts.windows.registry_engine import REGISTRY_ENGINE_ENV
 from ..core import app_log as _app_log
 from ..core import telemetry as _telemetry
+from ..core.evidence_text import PLAIN_ERRORS
 from ..core.failures import explain_failure as _explain_failure
 from ..core.failures import failure_text as _failure_text
 from ..core.rules import RuleConfigError, load_rule_set
@@ -60,7 +61,7 @@ def _use_utf8_streams() -> None:
     # non-ASCII evidence text such as Korean filenames and arrow glyphs).
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure"):
-            stream.reconfigure(encoding="utf-8")
+            stream.reconfigure(encoding="utf-8", errors=PLAIN_ERRORS)
 
 
 def main(argv=None) -> int:

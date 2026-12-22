@@ -404,7 +404,7 @@ def _output_path(outputs: Mapping[str, object], name: str) -> Path | None:
 
 
 def _ascii_fragment(path_fragment: str) -> str:
-    return path_fragment if path_fragment and path_fragment.isascii() else ""
+    return path_fragment if path_fragment and path_fragment.isascii() and "%ud" not in path_fragment else ""
 
 
 def _iter_rows(

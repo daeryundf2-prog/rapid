@@ -441,7 +441,7 @@ class _Collector:
 def _write_atomic(path: Path, write: Callable[[Any], None]) -> None:
     tmp = path.with_name(f"{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
     try:
-        with open(tmp, "w", encoding="utf-8", newline="\n") as handle:
+        with open(tmp, "w", encoding="utf-8", errors="backslashreplace", newline="\n") as handle:
             write(handle)
         replace_with_retry(tmp, path)
     except BaseException:

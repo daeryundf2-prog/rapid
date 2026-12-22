@@ -12,7 +12,7 @@ class CompareError(ValueError):
 
 
 def stable_payload_sha256(payload: Mapping[str, object] | Sequence[Mapping[str, object]]) -> str:
-    encoded = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"), default=str).encode("utf-8")
+    encoded = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"), default=str).encode("utf-8", "backslashreplace")
     return hashlib.sha256(encoded).hexdigest()
 
 

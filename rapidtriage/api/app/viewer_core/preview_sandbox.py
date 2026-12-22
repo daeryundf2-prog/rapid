@@ -136,7 +136,7 @@ def source_preview_sandbox_manifest(*, policy_profile: Mapping[str, object]) -> 
         "gap_id": VIEWER_WORKFLOW_GAP_IDS["preview_sandbox"],
         "policy_profile_hash": ascii_json_sha256(policy),
         "source_policy_row": {**row_core, "row_hash": row_hash},
-        "row_head_hash": hashlib.sha256(row_hash.encode("utf-8")).hexdigest(),
+        "row_head_hash": hashlib.sha256(row_hash.encode("utf-8", "surrogatepass")).hexdigest(),
         "active_content_blocking_required": bool(policy.get("dangerous_extension_detected"))
         or bool(policy.get("active_content_blocked")),
         "no_exec_no_network_contract": {
@@ -220,7 +220,7 @@ def build_preview_sandbox_report_grade_validation_plan(
                         "max_hex_preview_bytes": int(policy.get("max_hex_preview_bytes") or 0),
                     },
                     sort_keys=True,
-                ).encode("utf-8")
+                ).encode("utf-8", "backslashreplace")
             ).hexdigest(),
             "description": "Inline text, structured, and hex preview caps are preserved.",
         },

@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from pathlib import Path
-from urllib.parse import quote
 
+from ....core.evidence_text import quote_path as quote
 from ....core.submission import compute_hashes
 from ..constants import IMAGE_GALLERY_MAX_ITEMS, VIEWER_WORKFLOW_GAP_IDS
 from ..helpers import is_image_preview_candidate, stable_payload_sha256

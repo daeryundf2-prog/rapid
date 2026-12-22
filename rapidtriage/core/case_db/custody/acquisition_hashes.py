@@ -36,7 +36,7 @@ def attach_acquisition_hash_row_hash(row: Mapping[str, object]) -> dict[str, obj
         "calculated_at": str(row.get("calculated_at") or ""),
     }
     output["acquisition_hash_row_hash"] = hashlib.sha256(
-        json.dumps(hash_core, ensure_ascii=False, sort_keys=True).encode("utf-8")
+        json.dumps(hash_core, ensure_ascii=False, sort_keys=True).encode("utf-8", "backslashreplace")
     ).hexdigest()
     return output
 
@@ -76,7 +76,7 @@ def build_acquisition_hash_manifest(hashes: Sequence[Mapping[str, object]]) -> d
         "commercial_claim_allowed": False,
     }
     manifest_hash = hashlib.sha256(
-        json.dumps(manifest_core, ensure_ascii=False, sort_keys=True).encode("utf-8")
+        json.dumps(manifest_core, ensure_ascii=False, sort_keys=True).encode("utf-8", "backslashreplace")
     ).hexdigest()
     return {**manifest_core, "manifest_hash": manifest_hash}
 

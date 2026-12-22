@@ -5,6 +5,7 @@ from __future__ import annotations
 import sqlite3
 from pathlib import Path
 
+from ...evidence_text import flagged, stored_path
 from ...textnorm import json_search_text
 from ..helpers import (
     artifact_match_source,
@@ -16,7 +17,11 @@ from ..helpers import (
     optional_str,
     parse_json_object,
 )
-from ..schema import artifact_data_select_sql, artifact_row_data_json
+from ..schema import (
+    EVENT_TARGET_KEY_SQL,
+    artifact_data_select_sql,
+    artifact_row_data_json,
+)
 
 
 def fts_has_rows(connection: sqlite3.Connection, table: str, case_id: str) -> bool:
@@ -38,14 +43,15 @@ def fts_has_rows(connection: sqlite3.Connection, table: str, case_id: str) -> bo
 
 
 def _file_match(row: sqlite3.Row, hits: list[str], preview: str, *, from_fts: bool) -> dict[str, object]:
-    return {
+    path = stored_path(str(row["path"]), str(row["normalized_path"]))
+    match: dict[str, object] = {
         "source": "files",
         "citation_id": str(row["citation_id"]),
         "target_type": "file_record",
         "target_id": str(row["id"]),
-        "title": Path(str(row["path"])).name,
+        "title": Path(path).name,
         "kind": str(row["extension"] or ""),
-        "path": str(row["path"]),
+        "path": path,
         "matched_keywords": hits,
         "preview": preview,
         "metadata": {
@@ -59,6 +65,7 @@ def _file_match(row: sqlite3.Row, hits: list[str], preview: str, *, from_fts: bo
             },
         },
     }
+    return flagged(match, path)
 
 
 def _artifact_match(row: sqlite3.Row, data_json: str, hits: list[str], preview: str) -> dict[str, object]:
@@ -78,7 +85,8 @@ def _artifact_match(row: sqlite3.Row, data_json: str, hits: list[str], preview: 
 
 
 def _event_match(row: sqlite3.Row, hits: list[str], preview: str) -> dict[str, object]:
-    return {
+    path = stored_path(str(row["target"] or ""), str(row["target_key"] or ""))
+    match: dict[str, object] = {
         "source": "timeline",
         "citation_id": str(row["citation_id"]),
         "target_type": "event",
@@ -86,10 +94,11 @@ def _event_match(row: sqlite3.Row, hits: list[str], preview: str) -> dict[str, o
         "title": str(row["description"] or row["event_type"]),
         "kind": str(row["event_type"]),
         "timestamp": str(row["timestamp"]),
-        "path": str(row["target"] or ""),
+        "path": path,
         "matched_keywords": hits,
         "preview": preview,
     }
+    return flagged(match, path)
 
 
 def search_file_records(
@@ -105,7 +114,7 @@ def search_file_records(
             return fts_matches[:limit] if limit else fts_matches
     rows = connection.execute(
         """
-        SELECT citation_id, id, path, extension, size_bytes, modified_at, hash_md5, hash_sha1, hash_sha256
+        SELECT citation_id, id, path, normalized_path, extension, size_bytes, modified_at, hash_md5, hash_sha1, hash_sha256
         FROM file_record
         WHERE case_id = ?
         ORDER BY id ASC
@@ -142,6 +151,7 @@ def search_file_records_fts(
                 file_record.citation_id,
                 file_record.id,
                 file_record.path,
+                file_record.normalized_path,
                 file_record.extension,
                 file_record.size_bytes,
                 file_record.modified_at,
@@ -267,8 +277,8 @@ def search_events(
         if fts_matches:
             return fts_matches[:limit] if limit else fts_matches
     rows = connection.execute(
-        """
-        SELECT citation_id, id, event_type, timestamp, target, description, source
+        f"""
+        SELECT citation_id, id, event_type, timestamp, target, description, source, {EVENT_TARGET_KEY_SQL}
         FROM event
         WHERE case_id = ?
         ORDER BY timestamp ASC, id ASC
@@ -297,7 +307,7 @@ def search_events_fts(
     query = build_fts_query(keywords)
     try:
         rows = connection.execute(
-            """
+            f"""
             SELECT
                 event.citation_id,
                 event.id,
@@ -306,6 +316,7 @@ def search_events_fts(
                 event.target,
                 event.description,
                 event.source,
+                {EVENT_TARGET_KEY_SQL},
                 snippet(event_fts, 3, '[', ']', ' ... ', 24) AS snippet
             FROM event_fts
             JOIN event ON event_fts.rowid = event.id

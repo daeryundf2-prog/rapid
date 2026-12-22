@@ -108,7 +108,7 @@ def build_legal_limitation_manifest(
     manifest_core["limitation_wording_matrix"] = wording_matrix
     manifest_core["limitation_wording_matrix_hash"] = stable_payload_sha256(wording_matrix)
     manifest_hash = hashlib.sha256(
-        json.dumps(manifest_core, ensure_ascii=False, sort_keys=True).encode("utf-8")
+        json.dumps(manifest_core, ensure_ascii=False, sort_keys=True).encode("utf-8", "backslashreplace")
     ).hexdigest()
     return {**manifest_core, "manifest_hash": manifest_hash}
 

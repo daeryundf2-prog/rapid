@@ -79,7 +79,7 @@ def load_e01_stage_checkpoint(path: Path) -> dict[str, object]:
 def write_e01_stage_checkpoint(path: Path, payload: Mapping[str, object]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     temp_path = path.with_suffix(path.suffix + ".tmp")
-    temp_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2, sort_keys=True), encoding="utf-8")
+    temp_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2, sort_keys=True), encoding="utf-8", errors="backslashreplace")
     temp_path.replace(path)
 
 

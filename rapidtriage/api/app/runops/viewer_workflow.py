@@ -5,8 +5,8 @@ from __future__ import annotations
 import mimetypes
 from collections.abc import Mapping, Sequence
 from pathlib import Path
-from urllib.parse import quote
 
+from ....core.evidence_text import quote_path as quote
 from ....core.jobs import RunJobStore, is_relative_to
 from ....core.source_paths import (
     candidate_source_paths,

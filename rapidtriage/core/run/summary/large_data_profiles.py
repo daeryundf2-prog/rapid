@@ -423,7 +423,7 @@ def build_streaming_parser_boundary_manifest(
         "commercial_gap_ids": ["#26"],
         "commercial_claim_allowed": False,
     }
-    return {**manifest_core, "manifest_hash": hashlib.sha256(json.dumps(manifest_core, sort_keys=True).encode("utf-8")).hexdigest()}
+    return {**manifest_core, "manifest_hash": hashlib.sha256(json.dumps(manifest_core, sort_keys=True).encode("utf-8", "backslashreplace")).hexdigest()}
 
 
 def streaming_parser_stage_row(step: Mapping[str, object]) -> dict[str, object]:

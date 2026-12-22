@@ -71,7 +71,7 @@ def build_report_provenance_row_manifest(row: Mapping[str, object]) -> dict[str,
         "commercial_claim_allowed": False,
     }
     manifest_hash = hashlib.sha256(
-        json.dumps(manifest_core, ensure_ascii=False, sort_keys=True).encode("utf-8")
+        json.dumps(manifest_core, ensure_ascii=False, sort_keys=True).encode("utf-8", "backslashreplace")
     ).hexdigest()
     return {**manifest_core, "manifest_hash": manifest_hash}
 

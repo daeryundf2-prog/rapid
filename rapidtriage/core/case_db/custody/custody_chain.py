@@ -165,7 +165,7 @@ def attach_custody_row_hash(row: Mapping[str, object], *, row_type: str) -> dict
         "result": str(row.get("result") or ""),
     }
     output["custody_row_hash"] = hashlib.sha256(
-        json.dumps(hash_core, ensure_ascii=False, sort_keys=True).encode("utf-8")
+        json.dumps(hash_core, ensure_ascii=False, sort_keys=True).encode("utf-8", "backslashreplace")
     ).hexdigest()
     return output
 
@@ -191,7 +191,7 @@ def build_custody_event_manifest(
         "commercial_claim_allowed": False,
     }
     manifest_hash = hashlib.sha256(
-        json.dumps(manifest_core, ensure_ascii=False, sort_keys=True).encode("utf-8")
+        json.dumps(manifest_core, ensure_ascii=False, sort_keys=True).encode("utf-8", "backslashreplace")
     ).hexdigest()
     return {**manifest_core, "manifest_hash": manifest_hash}
 
@@ -247,7 +247,7 @@ def build_custody_chain_manifest(
         "missing_stage_names": missing_stages,
         "trusted_diff_status": trusted_status,
         "trusted_diff_hash": hashlib.sha256(
-            json.dumps(dict(trusted_diff), ensure_ascii=False, sort_keys=True).encode("utf-8")
+            json.dumps(dict(trusted_diff), ensure_ascii=False, sort_keys=True).encode("utf-8", "backslashreplace")
         ).hexdigest()
         if trusted_diff
         else "",
@@ -270,7 +270,7 @@ def build_custody_chain_manifest(
     return {
         **manifest_core,
         "manifest_hash": hashlib.sha256(
-            json.dumps(manifest_core, ensure_ascii=False, sort_keys=True).encode("utf-8")
+            json.dumps(manifest_core, ensure_ascii=False, sort_keys=True).encode("utf-8", "backslashreplace")
         ).hexdigest(),
     }
 

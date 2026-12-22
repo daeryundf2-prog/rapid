@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
-import json
 from collections.abc import Mapping, Sequence
+
+from ...evidence_text import json_text
 
 
 def normalized_mismatches(
@@ -23,7 +24,7 @@ def normalized_mismatches(
 
 def normalize_integrity_value(value: object) -> object:
     if isinstance(value, (list, tuple)):
-        return sorted(json.dumps(item, ensure_ascii=False, sort_keys=True, default=str) for item in value)
+        return sorted(json_text(item, sort_keys=True, default=str) for item in value)
     if isinstance(value, Mapping):
-        return json.dumps(dict(value), ensure_ascii=False, sort_keys=True, default=str)
+        return json_text(dict(value), sort_keys=True, default=str)
     return value

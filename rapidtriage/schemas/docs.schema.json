@@ -213,6 +213,7 @@
                     "artifact_type": {
                       "type": "string"
                     },
+                    "name_invalid_unicode": { "const": true },
                     "path": {
                       "type": "string"
                     },
@@ -243,6 +244,7 @@
           "modified_at"
         ],
         "properties": {
+          "name_invalid_unicode": { "const": true },
           "path": {
             "type": "string"
           },
@@ -308,6 +310,7 @@
           "size"
         ],
         "properties": {
+          "name_invalid_unicode": { "const": true },
           "path": {
             "type": "string"
           },

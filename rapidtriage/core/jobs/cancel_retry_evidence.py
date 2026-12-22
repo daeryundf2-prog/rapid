@@ -176,7 +176,7 @@ def cancellation_retry_report_grade_validation_plan(
             "slot_id": "trusted-diff-disclosure",
             "status": "ready",
             "evidence_ref": "trusted_cancellation_retry_diff.status",
-            "evidence_hash": hashlib.sha256(str(trusted_diff.get("status", "missing")).encode("utf-8")).hexdigest(),
+            "evidence_hash": hashlib.sha256(str(trusted_diff.get("status", "missing")).encode("utf-8", "surrogatepass")).hexdigest(),
             "description": "The assessment explicitly records whether a trusted transition oracle was attached.",
         },
     ]

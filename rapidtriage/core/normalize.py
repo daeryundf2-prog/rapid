@@ -189,5 +189,5 @@ def normalized_artifact_confidence(row: Mapping[str, object]) -> float | None:
 
 
 def stable_id(prefix: str, value: str, index: int) -> str:
-    digest = hashlib.sha256(f"{prefix}|{value}|{index}".encode()).hexdigest()
+    digest = hashlib.sha256(f"{prefix}|{value}|{index}".encode("utf-8", "surrogatepass")).hexdigest()
     return f"{prefix}-{digest[:16]}"

@@ -289,7 +289,7 @@ def write_inner_marker(inner_root: Path) -> None:
     inner_root.mkdir(parents=True, exist_ok=True)
     marker = inner_root / MOBILE_INNER_MARKER_NAME
     if not marker.exists():
-        marker.write_text(INNER_MARKER_TEXT, encoding="utf-8")
+        marker.write_text(INNER_MARKER_TEXT, encoding="utf-8", errors="backslashreplace")
 
 
 def _previous_index_copies(index: Path) -> list[dict[str, object]]:
@@ -325,7 +325,7 @@ def write_inner_index(inner_root: Path, copies: list[dict[str, object]]) -> Path
         "copy_count": len(copies),
         "copies": copies,
     }
-    index.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    index.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8", errors="backslashreplace")
     return index
 
 

@@ -75,7 +75,7 @@ def _utc_now() -> str:
 def _write_state(path: Path, state: Mapping[str, object]) -> None:
     tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
     try:
-        tmp.write_text(json.dumps(state, ensure_ascii=False, indent=2, default=json_default) + "\n", encoding="utf-8")
+        tmp.write_text(json.dumps(state, ensure_ascii=False, indent=2, default=json_default) + "\n", encoding="utf-8", errors="backslashreplace")
         replace_with_retry(tmp, path)
     except BaseException:
         tmp.unlink(missing_ok=True)

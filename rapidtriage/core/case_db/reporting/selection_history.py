@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-import json
 import sqlite3
 from collections.abc import Mapping, Sequence
 
+from ...evidence_text import json_text
 from ...forensic_accuracy import build_accuracy_gate
 from ..constants import (
     EVIDENCE_SELECTION_REPORT_GRADE_BLOCKERS,
@@ -414,7 +414,7 @@ def evidence_selection_core_accuracy_gates(
     if any(item.get("previous") is not None or item.get("previous_json") for item in history_rows):
         satisfied.append("previous/current state captured")
     if any(
-        "include_in_report" in json.dumps(item, ensure_ascii=False, sort_keys=True)
+        "include_in_report" in json_text(item, sort_keys=True)
         for item in history_rows
     ):
         satisfied.append("report inclusion history")

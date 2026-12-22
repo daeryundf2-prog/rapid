@@ -62,7 +62,7 @@ def load_event_message_catalog(path: Path, *, expected_sha256: str | None = None
         metadata["message"] = message
         metadata["catalog_provider"] = provider_key
         metadata.setdefault("source_type", "curated-message-catalog")
-        metadata.setdefault("template_sha256", hashlib.sha256(message.encode("utf-8")).hexdigest())
+        metadata.setdefault("template_sha256", hashlib.sha256(message.encode("utf-8", "surrogatepass")).hexdigest())
         metadata.setdefault("catalog_path", str(path.resolve()))
         catalog.setdefault(provider_key, {})[event_key] = metadata
 
@@ -239,7 +239,7 @@ def event_message_manifest_entries(path: Path, text: str) -> list[tuple[str, str
                         "manifest_field_value_maps": template_field_value_maps,
                         "extraction_tool": "rapidtriage-manifest-loader",
                         "catalog_path": str(path.resolve()),
-                        "template_sha256": hashlib.sha256(message.encode("utf-8")).hexdigest(),
+                        "template_sha256": hashlib.sha256(message.encode("utf-8", "surrogatepass")).hexdigest(),
                     },
                 )
             )

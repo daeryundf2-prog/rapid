@@ -134,7 +134,7 @@ def build_duplicate_content_groups(
             "size": sorted_bucket[0].size,
             "paths": paths,
         }
-        group_fingerprint = hashlib.sha256(json.dumps(group_core, sort_keys=True).encode("utf-8")).hexdigest()
+        group_fingerprint = hashlib.sha256(json.dumps(group_core, sort_keys=True).encode("utf-8", "backslashreplace")).hexdigest()
         groups.append(
             {
                 "group_id": f"dup-{sha256[:16]}",

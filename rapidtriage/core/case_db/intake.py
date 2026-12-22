@@ -20,6 +20,7 @@ from collections.abc import Callable, Iterable, Mapping
 from contextlib import AbstractContextManager
 from dataclasses import dataclass
 
+from ..evidence_text import json_text
 from .base import CaseDatabaseError, normalize_identifier, now_iso
 from .constants import CITATION_KIND_PREFIXES, CITATION_WIDTH
 
@@ -291,7 +292,7 @@ def _audit(
             target_type,
             target_id,
             timestamp,
-            json.dumps(dict(params or {}), ensure_ascii=False, sort_keys=True),
+            json_text(dict(params or {}), sort_keys=True),
         ),
     )
     connection.execute("UPDATE case_record SET updated_at = ? WHERE case_id = ?", (timestamp, case_id))
@@ -689,7 +690,7 @@ class CaseIntake:
                 "INSERT INTO processing_snapshot (run_id, case_id, evidence_citation_id, captured_at, snapshot_json) "
                 "VALUES (?, ?, ?, ?, ?)",
                 (run_id, case_id, evidence_citation_id, captured_at,
-                 json.dumps(dict(snapshot), ensure_ascii=False, sort_keys=True)),
+                 json_text(dict(snapshot), sort_keys=True)),
             )
             _audit(
                 connection, case_id, action, target_type="run", target_id=run_id, actor=actor,

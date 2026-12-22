@@ -18,7 +18,7 @@ TRUSTED_TOOL_IMPORT_FAMILIES = [
 
 
 def stable_submission_qc_sha256(payload: object) -> str:
-    return hashlib.sha256(json.dumps(payload, ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest()
+    return hashlib.sha256(json.dumps(payload, ensure_ascii=False, sort_keys=True).encode("utf-8", "backslashreplace")).hexdigest()
 
 
 def build_court_exhibit_bundle_contract(*, court_exhibit_package: Mapping[str, object] | None = None) -> dict[str, object]:

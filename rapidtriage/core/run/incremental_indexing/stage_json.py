@@ -129,7 +129,7 @@ def stage_payload_incomplete(payload: Mapping[str, object]) -> bool:
 
 def _canonical_digest(value: object) -> str:
     return hashlib.sha256(
-        json.dumps(value, sort_keys=True, ensure_ascii=False, default=str).encode("utf-8")
+        json.dumps(value, sort_keys=True, ensure_ascii=False, default=str).encode("utf-8", "backslashreplace")
     ).hexdigest()
 
 

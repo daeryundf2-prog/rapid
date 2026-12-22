@@ -257,4 +257,4 @@ def bounded_jsonable(value: object) -> object:
         return str(value)[:500]
     if len(text) <= 2000:
         return value
-    return {"truncated_json_preview": text[:2000], "sha256": hashlib.sha256(text.encode("utf-8")).hexdigest()}
+    return {"truncated_json_preview": text[:2000], "sha256": hashlib.sha256(text.encode("utf-8", "backslashreplace")).hexdigest()}

@@ -301,13 +301,13 @@ def sqlite_preview_query_plan_profile(previews: Sequence[Mapping[str, object]]) 
             }
         )
     row_hashes = [str(plan["row_hash"]) for plan in plans if plan.get("row_hash")]
-    plan_hash = hashlib.sha256(json.dumps(plans, ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest()
+    plan_hash = hashlib.sha256(json.dumps(plans, ensure_ascii=False, sort_keys=True).encode("utf-8", "backslashreplace")).hexdigest()
     return {
         "profile_version": "sqlite-preview-query-plan-profile-v1",
         "plan_count": len(plans),
         "plan_hash": plan_hash,
         "plan_row_hash_count": len(row_hashes),
-        "plan_row_head_hash": hashlib.sha256("\n".join(row_hashes).encode("utf-8")).hexdigest(),
+        "plan_row_head_hash": hashlib.sha256("\n".join(row_hashes).encode("utf-8", "surrogatepass")).hexdigest(),
         "plans": plans[:20],
         "bounded_preview_query": True,
         "arbitrary_sql_allowed": False,

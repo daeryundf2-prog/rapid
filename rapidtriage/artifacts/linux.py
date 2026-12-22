@@ -317,7 +317,7 @@ def parse_authorized_key(line: str) -> dict[str, object]:
         "key_type": key_type,
         "key_comment": key_comment,
         "options": options,
-        "key_sha256": hashlib.sha256(key_body.encode("utf-8")).hexdigest() if key_body else "",
+        "key_sha256": hashlib.sha256(key_body.encode("utf-8", "surrogatepass")).hexdigest() if key_body else "",
         "raw_preview": f"{options} {key_type} <key-redacted> {key_comment}".strip(),
     }
 

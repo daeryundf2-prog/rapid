@@ -530,7 +530,7 @@ def parse_winscp_ini(path: Path, provider: str, *, user: str) -> Iterable[Artifa
                         "port": int(match.group("port")) if match else None,
                         "key_type": match.group("type") if match else "",
                         # WHY: evidence value: the INI holds key numbers as text, so no digest of the key blob is known here.
-                        "key_text_sha256": hashlib.sha256(value.encode("utf-8")).hexdigest() if value else "",
+                        "key_text_sha256": hashlib.sha256(value.encode("utf-8", "surrogatepass")).hexdigest() if value else "",
                         "fingerprint_sha256": "",
                         "label": "SSH 호스트 키(WinSCP.ini)",
                         "raw_preview": f"WinSCP {name}",

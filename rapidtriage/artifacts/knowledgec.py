@@ -142,7 +142,7 @@ def _read_events(connection: sqlite3.Connection, base: dict) -> Iterator[Artifac
                 groups[alias][col] = _normalize(value, col, warnings)
         details = _event_details(groups["o"], groups["s"], groups["m"], warnings)
         details.update(base, source_table="ZOBJECT", source_index=index, source_row_id=groups["o"].get(row_id))
-        output_size += len(json.dumps(details, ensure_ascii=False).encode("utf-8"))
+        output_size += len(json.dumps(details, ensure_ascii=False).encode("utf-8", "backslashreplace"))
         if output_size > MAX_OUTPUT_BYTES:
             yield _diagnostic(base, "output-byte-cap")
             return

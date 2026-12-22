@@ -291,7 +291,7 @@ def _credential_diff_values(row: Mapping[str, object]) -> dict[str, str]:
     return {
         "bearer_token_env": text_value(row.get("bearer_token_env") or row.get("token_env")),
         "credential_storage": text_value(row.get("credential_storage")),
-        "scope_hash": text_value(row.get("scope_hash") or (hashlib.sha256(scope.encode("utf-8")).hexdigest() if scope else "")),
+        "scope_hash": text_value(row.get("scope_hash") or (hashlib.sha256(scope.encode("utf-8", "surrogatepass")).hexdigest() if scope else "")),
         "consent_record_id": text_value(row.get("consent_record_id") or row.get("provider_oauth_consent_record")),
         "vault_record_id": text_value(row.get("vault_record_id") or row.get("secure_token_vault")),
         "legal_authority_id": text_value(row.get("legal_authority_id") or row.get("authority_record_id")),

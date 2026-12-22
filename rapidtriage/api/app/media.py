@@ -5,10 +5,10 @@ import hashlib
 import wave
 from collections.abc import Mapping, Sequence
 from pathlib import Path
-from urllib.parse import quote
 
 from fastapi import HTTPException
 
+from ...core.evidence_text import quote_path as quote
 from ...core.forensic_accuracy import build_accuracy_gate
 from ...core.report_grade import validation_slot
 from ...core.submission import compute_hashes
