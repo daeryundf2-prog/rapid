@@ -102,6 +102,7 @@ def build_parser() -> argparse.ArgumentParser:
               rapidtriage timeline-export ./rapidtriage-run --source artifacts --output timeline-export.json
               rapidtriage normalize ./rapidtriage-run --output normalized-case.json
               rapidtriage bundle ./rapidtriage-case.json --allowed-root /cases/mount --output-dir ./submission-bundle
+              rapidtriage verify ./submission-bundle.zip
               rapidtriage plugins --list
               rapidtriage doctor --json
               rapidtriage web --host 127.0.0.1 --port 8765

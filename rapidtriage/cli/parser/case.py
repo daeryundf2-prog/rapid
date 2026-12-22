@@ -260,7 +260,7 @@ def register_case_catalog_command(sub: argparse._SubParsersAction) -> None:
 
 
 def register_case_report_commands(sub: argparse._SubParsersAction) -> None:
-    """timeline-export, normalize, bundle and report-numbers."""
+    """timeline-export, normalize, bundle, verify and report-numbers."""
     timeline_export = sub.add_parser(
         "timeline-export",
         help="Export an AXIOM-style normalized timeline from a completed run",
@@ -317,6 +317,19 @@ def register_case_report_commands(sub: argparse._SubParsersAction) -> None:
         ),
     )
     bundle.add_argument("--json", action="store_true", help="Print machine-readable JSON")
+
+    verify = sub.add_parser(
+        "verify",
+        help="받은 번들 ZIP·산출물 폴더·감사 JSON의 해시를 다시 계산해 기록과 비교",
+        description=(
+            "받은 번들 ZIP, 처리 작업 산출물 폴더 또는 감사 JSON에 기록된 해시와 해시 체인을 다시 계산해 비교합니다. "
+            "전달물만 있으면 되고 네트워크를 쓰지 않으며 전달물을 고치지 않습니다. 모두 일치하면 0, "
+            "없거나 바뀌거나 추가된 파일·끊긴 체인·확인하지 못한 항목이 있으면 1로 끝납니다. "
+            "서명이 없으므로 누가 만들었는지는 확인하지 않습니다."
+        ),
+    )
+    verify.add_argument("target", help="번들 ZIP, 처리 작업 산출물 폴더, 번들 폴더 또는 감사 JSON")
+    verify.add_argument("--json", action="store_true", help="결과를 JSON으로 출력")
 
     report_numbers = sub.add_parser(
         "report-numbers",

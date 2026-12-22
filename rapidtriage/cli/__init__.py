@@ -19,6 +19,7 @@ from . import (
     runops,
     scan,
     telemetry,
+    verify,
 )
 from . import validation as _validation
 from .helpers import (
@@ -46,6 +47,7 @@ HANDLERS = {
     **scan.HANDLERS,
     **telemetry.HANDLERS,
     **_validation.HANDLERS,
+    **verify.HANDLERS,
 }
 
 

@@ -34,6 +34,7 @@ from rapidtriage.api.app.search_index_service import AUTO_INDEX_ENV, SEARCH_HIST
 from rapidtriage.core.analysis_state import TERMINAL_STATUSES
 from rapidtriage.core.bundle import builder as bundle_module
 from rapidtriage.core.case_db import open_case_database
+from rapidtriage.core.deliverable_verify import verify_deliverable
 from rapidtriage.core.jobs import RunControlConflict, RunJobStore, RunRequest
 from rapidtriage.core.schema_validation import load_schema, validate
 from rapidtriage.core.search_index.hashsets import DATA_DIR_ENV
@@ -204,6 +205,17 @@ class ReportAttributionTests(_Sandbox):
         download = self.kim.get(f"/api/runs/{run_id}/reviewer-bundle/file")
         self.assertEqual(download.status_code, 200, download.text)
         self.assertEqual(hashlib.sha256(download.content).hexdigest(), bundle_hash)
+        self.assertEqual(download.headers["X-RapidTriage-SHA256"], bundle_hash)
+        self.assertEqual(
+            (output_dir / "rapidtriage-reviewer-bundle.zip.sha256").read_text(encoding="utf-8"),
+            f"{bundle_hash}  rapidtriage-reviewer-bundle.zip\n",
+        )
+        self.assertTrue((previous / "rapidtriage-reviewer-bundle.zip.sha256").is_file())
+        build = json_file(output_dir / "rapidtriage-run-audit.json")["provenance"]["options"]["tool_build"]
+        report = (bundle_dir / "rapidtriage-case-report.md").read_text(encoding="utf-8")
+        self.assertIn(f"분석에 쓴 Rapid 소스 해시(SHA-256): `{build['package_source_sha256']}`", report)
+        verified = verify_deliverable(output_dir)
+        self.assertEqual([item for item in verified["items"] if item["status"] in ("missing", "changed", "broken")], [])
         self.assertEqual(len(list((output_dir / "rapidtriage-reviewer-bundle-history").iterdir())), 1)
 
     def concurrently(self, *calls):
