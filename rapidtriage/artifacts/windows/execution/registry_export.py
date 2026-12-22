@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import re
 from collections.abc import Iterable, Mapping
 from pathlib import Path
@@ -70,16 +71,21 @@ from .values import (
 def collect_execution_reg_exports(root: Path) -> Iterable[ArtifactRecord]:
     for path in sorted(iter_evidence_paths(root, f"*{REGISTRY_EXPORT_EXT}"), key=lambda item: str(item).lower()):
         try:
-            text = decode_reg_export(path.read_bytes())
+            raw = path.read_bytes()
         except OSError:
             continue
+        text = decode_reg_export(raw)
         if not any(token.lower() in text.lower() for tokens in EXECUTION_KEYWORDS.values() for token in tokens):
             continue
-        yield from parse_execution_reg_export(path, text)
+        yield from reg_export_records(path, {"sha256": hashlib.sha256(raw).hexdigest()}, text)
 
 
 def parse_execution_reg_export(path: Path, text: str) -> Iterable[ArtifactRecord]:
-    source_hashes = file_hashes(path)
+    return reg_export_records(path, file_hashes(path), text)
+
+
+def reg_export_records(path: Path, source_hashes: Mapping[str, str], text: str) -> Iterable[ArtifactRecord]:
+    """Execution rows of every key in the decoded .reg ``text``, all citing ``source_hashes``."""
     current_key = ""
     values: dict[str, str] = {}
     pending = ""
