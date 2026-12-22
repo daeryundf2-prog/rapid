@@ -135,7 +135,12 @@ def sqlite_freelist_deleted_table_rows(
         if page_offset < 0 or page_offset + page_size > len(data):
             continue
         page_bytes = data[page_offset : page_offset + page_size]
-        page_profile = sqlite_page_profile(page_number=page_number, page=page_bytes, page_size=page_size)
+        page_profile = sqlite_page_profile(
+            page_number=page_number,
+            page=page_bytes,
+            page_size=page_size,
+            reserved_bytes=int(header_profile.get("reserved_space_bytes") or 0),
+        )
         cell_profile = page_profile.get("cell_profile")
         if page_profile.get("page_type") != "leaf-table-btree-page" or not isinstance(cell_profile, dict):
             continue
@@ -143,7 +148,8 @@ def sqlite_freelist_deleted_table_rows(
         for cell in cell_profile.get("cells", []):
             if len(rows) >= max_rows:
                 break
-            if not isinstance(cell, dict) or cell.get("status") != "parsed":
+            # WHY: a row that continues on overflow pages still shows its leading values; the cut one is marked truncated.
+            if not isinstance(cell, dict) or (cell.get("status") != "parsed" and not cell.get("overflow_page")):
                 continue
             schema_mapping = sqlite_cell_schema_mapping(cell, table) if isinstance(table, dict) else {"status": "unavailable"}
             record_profile = cell.get("record_profile")

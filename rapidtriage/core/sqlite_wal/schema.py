@@ -73,16 +73,20 @@ def sqlite_database_header_profile(database_path: Path) -> dict[str, object]:
         header = database_path.read_bytes()[:SQLITE_DATABASE_HEADER_SIZE]
     except OSError as exc:
         return {**profile, "status": "io-error", "error": str(exc)}
+    return {**profile, **sqlite_header_fields(header)}
+
+
+def sqlite_header_fields(header: bytes) -> dict[str, object]:
+    """Status and fields of the 100-byte database header at the start of page 1."""
     if len(header) < SQLITE_DATABASE_HEADER_SIZE:
-        return {**profile, "status": "short-header", "header_size_bytes": len(header)}
+        return {"status": "short-header", "header_size_bytes": len(header)}
     if header[:16] != b"SQLite format 3\x00":
-        return {**profile, "status": "not-sqlite", "header_magic_sha256": hashlib.sha256(header[:16]).hexdigest()}
+        return {"status": "not-sqlite", "header_magic_sha256": hashlib.sha256(header[:16]).hexdigest()}
     page_size_raw = int.from_bytes(header[16:18], "big")
     page_size = 65536 if page_size_raw == 1 else page_size_raw
     if page_size < 512 or page_size > 65536 or page_size & (page_size - 1):
-        return {**profile, "status": "invalid-page-size", "page_size": page_size}
+        return {"status": "invalid-page-size", "page_size": page_size}
     return {
-        **profile,
         "status": "parsed",
         "page_size": page_size,
         "write_version": header[18],

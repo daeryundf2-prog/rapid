@@ -9,15 +9,24 @@ from pathlib import Path
 
 from .btree import sqlite_page_profile
 from .constants import (
+    SQLITE_DATABASE_HEADER_SIZE,
     SQLITE_WAL_FRAME_HEADER_SIZE,
     SQLITE_WAL_HEADER_SIZE,
     SQLITE_WAL_MAGIC_VALUES,
 )
 from .files import file_row
-from .schema import sqlite_cell_schema_mapping, sqlite_schema_rootpage_map
+from .schema import (
+    sqlite_cell_schema_mapping,
+    sqlite_header_fields,
+    sqlite_schema_rootpage_map,
+)
 
 
-def parse_sqlite_wal_file(wal_path: Path, *, max_frames: int) -> dict[str, object]:
+def parse_sqlite_wal_file(
+    wal_path: Path, *, max_frames: int, header_profile: dict[str, object] | None = None
+) -> dict[str, object]:
+    """Frames of a WAL file; ``header_profile`` is the header of its database, replaced by a page 1 found in the WAL."""
+    database_header = header_profile or {}
     size = wal_path.stat().st_size
     with wal_path.open("rb") as handle:
         header = handle.read(SQLITE_WAL_HEADER_SIZE)
@@ -41,6 +50,9 @@ def parse_sqlite_wal_file(wal_path: Path, *, max_frames: int) -> dict[str, objec
                 frame_header,
             )
             frame_index += 1
+            page_one_header = sqlite_header_fields(page[:SQLITE_DATABASE_HEADER_SIZE]) if page_number == 1 else {}
+            if page_one_header.get("status") == "parsed":
+                database_header = page_one_header
             frames.append(
                 {
                     "frame_index": frame_index,
@@ -51,7 +63,12 @@ def parse_sqlite_wal_file(wal_path: Path, *, max_frames: int) -> dict[str, objec
                     "checksum1": frame_checksum1,
                     "checksum2": frame_checksum2,
                     "page_sha256": hashlib.sha256(page).hexdigest(),
-                    "page_profile": sqlite_page_profile(page_number=page_number, page=page, page_size=page_size),
+                    "page_profile": sqlite_page_profile(
+                        page_number=page_number,
+                        page=page,
+                        page_size=page_size,
+                        reserved_bytes=int(database_header.get("reserved_space_bytes") or 0),
+                    ),
                 }
             )
     frame_size = SQLITE_WAL_FRAME_HEADER_SIZE + page_size

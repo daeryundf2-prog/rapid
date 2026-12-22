@@ -145,6 +145,47 @@ class RecordDecodingTests(DatabaseCase):
         self.assertEqual((second["preview_hex"], second["size_bytes"], second["truncated"]), (blob[:128].hex(), 200, True))
         self.assertEqual(second["sha256"], hashlib.sha256(blob).hexdigest())
 
+    def test_large_payload_keeps_the_local_part_and_names_the_first_overflow_page(self) -> None:
+        """1.6: with P > X = U-35 a cell keeps K or M bytes, then a 4-byte page number; U excludes the reserved bytes."""
+        for reserved in (0, 32):
+            for size in (900, 960, 1000, 1700, 2200, 5000):
+                with self.subTest(reserved=reserved, size=size):
+                    self.new_database_with_reserved_bytes(reserved)
+                    blob = bytes(i * 31 % 251 for i in range(size))
+                    with contextlib.closing(sqlite3.connect(self.path, isolation_level=None)) as connection:
+                        connection.execute("CREATE TABLE t(id INTEGER PRIMARY KEY, a, b)")
+                        connection.execute("BEGIN")
+                        connection.execute("INSERT INTO t VALUES(1, 'x', 'OTHER-ROW')")
+                        connection.execute("INSERT INTO t VALUES(2, 'y', ?)", (blob,))
+                        connection.execute("COMMIT")
+                        self.assertEqual(connection.execute("PRAGMA integrity_check").fetchone(), ("ok",))
+                    data = self.path.read_bytes()
+                    cells = sqlite_page_profile(
+                        page_number=2, page=page_of(data, 2), page_size=PAGE, reserved_bytes=reserved
+                    )["cell_profile"]["cells"]
+                    cell = cells[-1]
+                    self.assertEqual((cell["rowid"], cell["record_profile"]["values_preview"][1]["text_preview"]), (2, "y"))
+                    payload = page_of(data, 2)[cell["payload_offset"] :][: cell["local_payload_bytes"]]
+                    self.assertEqual(cell["payload_sha256"], hashlib.sha256(payload).hexdigest())
+                    following = cell["overflow_page"]
+                    self.assertEqual(following is not None, cell["payload_length"] > PAGE - reserved - 35)
+                    self.assertEqual(cell["anomalies"], ["payload-continues-on-overflow-pages"] if following else [])
+                    while following:
+                        page = page_of(data, following)
+                        payload += page[4 : PAGE - reserved]
+                        following = int.from_bytes(page[:4], "big")
+                    self.assertEqual(payload[: cell["payload_length"]][-size:], blob)
+
+    def new_database_with_reserved_bytes(self, reserved: int) -> None:
+        self.path.unlink(missing_ok=True)
+        with contextlib.closing(open_database(self.path)) as connection:
+            connection.execute("PRAGMA user_version=1")
+        data = bytearray(self.path.read_bytes())
+        # WHY: SQLite has no SQL for the reserved size, but it keeps the value of an empty database (format 1.3.4).
+        data[20] = reserved
+        data[105:107] = (PAGE - reserved).to_bytes(2, "big")
+        self.path.write_bytes(bytes(data))
+
     def test_damaged_cell_pointers(self) -> None:
         with contextlib.closing(open_database(self.path)) as connection:
             connection.execute("CREATE TABLE t(a)")
@@ -266,6 +307,20 @@ class FreelistTests(DatabaseCase):
                 self.assertIn(url, data[row["byte_offset"] : row["byte_offset"] + len(url) + 12])
                 self.assertEqual(row["table_guess"], "unknown")
         self.assertEqual(len(sqlite_freelist_deleted_table_rows(self.path, max_rows=7)), 7)
+
+    def test_deleted_row_with_overflow_pages_shows_its_leading_values(self) -> None:
+        """1.6: only the first part of a large payload is on the freed leaf page; the cut value says so."""
+        with contextlib.closing(open_database(self.path)) as connection:
+            connection.execute("CREATE TABLE history(id INTEGER PRIMARY KEY, url TEXT, body TEXT)")
+            connection.execute("BEGIN")
+            connection.executemany("INSERT INTO history VALUES(?, ?, ?)", [(i, f"u{i}", "z" * 1500) for i in range(1, 40)])
+            connection.execute("COMMIT")
+            connection.execute("DELETE FROM history")
+        rows = sqlite_freelist_deleted_table_rows(self.path)
+        self.assertTrue(rows)
+        for row in rows:
+            self.assertEqual(row["values_preview"][1]["text_preview"], f"u{row['rowid']}")
+            self.assertEqual(row["values_preview"][2]["status"], "truncated")
 
     def test_leaf_page_past_the_end_of_a_cut_file_keeps_the_other_rows(self) -> None:
         self.build()

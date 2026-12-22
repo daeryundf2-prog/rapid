@@ -15,7 +15,17 @@ from .constants import (
 )
 
 
-def sqlite_page_profile(*, page_number: int, page: bytes, page_size: int) -> dict[str, object]:
+def sqlite_local_payload_size(payload_length: int, usable_size: int) -> int:
+    """Payload bytes a table-leaf cell keeps on its own page (file format 1.6); the rest is on overflow pages."""
+    # WHY: the format forbids a usable size below 480 bytes; its formula has no meaning for such a damaged header.
+    if usable_size < 480 or payload_length <= usable_size - 35:
+        return payload_length
+    minimum = (usable_size - 12) * 32 // 255 - 23
+    local = minimum + (payload_length - minimum) % (usable_size - 4)
+    return local if local <= usable_size - 35 else minimum
+
+
+def sqlite_page_profile(*, page_number: int, page: bytes, page_size: int, reserved_bytes: int = 0) -> dict[str, object]:
     header_offset = 100 if page_number == 1 else 0
     if len(page) <= header_offset:
         return {
@@ -46,7 +56,7 @@ def sqlite_page_profile(*, page_number: int, page: bytes, page_size: int) -> dic
         page_anomalies.append("fragmented-free-bytes-exceeds-sqlite-limit")
     cell_profile = sqlite_leaf_table_cell_profile(
         page=page,
-        page_size=page_size,
+        usable_size=page_size - reserved_bytes,
         header_offset=header_offset,
         cell_count=cell_count or 0,
     ) if page_type == 0x0D else None
@@ -56,6 +66,7 @@ def sqlite_page_profile(*, page_number: int, page: bytes, page_size: int) -> dic
         freeblock_profile=freeblock_profile,
         header_offset=header_offset,
         cell_count=cell_count or 0,
+        reserved_bytes=reserved_bytes,
     ) if page_type == 0x0D else None
     return {
         "profile_version": "sqlite-page-profile-v1",
@@ -83,6 +94,7 @@ def sqlite_deleted_record_candidate_profile(
     freeblock_profile: dict[str, object],
     header_offset: int,
     cell_count: int,
+    reserved_bytes: int = 0,
 ) -> dict[str, object]:
     profile: dict[str, object] = {
         "profile_version": "sqlite-deleted-record-candidate-profile-v1",
@@ -112,7 +124,7 @@ def sqlite_deleted_record_candidate_profile(
             if pointer_array_start <= cursor < pointer_array_end:
                 cursor = pointer_array_end
                 continue
-            candidate = sqlite_deleted_record_candidate_at(page=page, page_size=page_size, cell_offset=cursor, block_offset=block_offset, block_end=body_end, candidate_index=len(candidates))
+            candidate = sqlite_deleted_record_candidate_at(page=page, usable_size=page_size - reserved_bytes, cell_offset=cursor, block_offset=block_offset, block_end=body_end, candidate_index=len(candidates))
             if candidate is None:
                 cursor += 1
                 continue
@@ -127,13 +139,13 @@ def sqlite_deleted_record_candidate_profile(
 def sqlite_deleted_record_candidate_at(
     *,
     page: bytes,
-    page_size: int,
+    usable_size: int,
     cell_offset: int,
     block_offset: int,
     block_end: int,
     candidate_index: int,
 ) -> dict[str, object] | None:
-    page_limit = min(page_size, len(page), block_end)
+    page_limit = min(usable_size, len(page), block_end)
     try:
         payload_length = read_sqlite_varint(page, cell_offset, page_limit)
         rowid = read_sqlite_varint(page, payload_length.next_offset, page_limit)
@@ -142,6 +154,9 @@ def sqlite_deleted_record_candidate_at(
     payload_offset = rowid.next_offset
     payload_end = payload_offset + payload_length.value
     if payload_length.value <= 0 or payload_end > page_limit:
+        return None
+    # WHY: a payload with overflow pages has a page number inside its local bytes, so it is not a complete record here.
+    if sqlite_local_payload_size(payload_length.value, usable_size) != payload_length.value:
         return None
     payload = page[payload_offset:payload_end]
     record_profile = sqlite_record_preview(payload)
@@ -170,7 +185,7 @@ def sqlite_deleted_record_candidate_at(
 def sqlite_leaf_table_cell_profile(
     *,
     page: bytes,
-    page_size: int,
+    usable_size: int,
     header_offset: int,
     cell_count: int,
     max_cells: int = SQLITE_MAX_CELL_PREVIEW,
@@ -186,28 +201,28 @@ def sqlite_leaf_table_cell_profile(
         return profile
     pointer_array_offset = header_offset + 8
     pointer_array_end = pointer_array_offset + (cell_count * 2)
-    if pointer_array_end > min(page_size, len(page)):
+    if pointer_array_end > min(usable_size, len(page)):
         return {**profile, "anomalies": ["cell-pointer-array-out-of-range"]}
     cells = []
     anomalies = []
     for cell_index in range(min(cell_count, max_cells)):
         pointer_offset = pointer_array_offset + cell_index * 2
         cell_offset = int.from_bytes(page[pointer_offset : pointer_offset + 2], "big")
-        cell = sqlite_leaf_table_cell_preview(page=page, page_size=page_size, cell_index=cell_index, cell_offset=cell_offset)
+        cell = sqlite_leaf_table_cell_preview(page=page, usable_size=usable_size, cell_index=cell_index, cell_offset=cell_offset)
         cells.append(cell)
     if cell_count > max_cells:
         anomalies.append("cell-preview-limit-reached")
     return {**profile, "preview_cell_count": len(cells), "cells": cells, "anomalies": anomalies}
 
 
-def sqlite_leaf_table_cell_preview(*, page: bytes, page_size: int, cell_index: int, cell_offset: int) -> dict[str, object]:
+def sqlite_leaf_table_cell_preview(*, page: bytes, usable_size: int, cell_index: int, cell_offset: int) -> dict[str, object]:
     cell: dict[str, object] = {
         "cell_index": cell_index,
         "cell_offset": cell_offset,
         "status": "unavailable",
         "anomalies": [],
     }
-    page_limit = min(page_size, len(page))
+    page_limit = min(usable_size, len(page))
     if cell_offset <= 0 or cell_offset >= page_limit:
         return {**cell, "status": "invalid-cell-offset", "anomalies": ["cell-offset-out-of-range"]}
     try:
@@ -216,15 +231,17 @@ def sqlite_leaf_table_cell_preview(*, page: bytes, page_size: int, cell_index: i
     except ValueError as exc:
         return {**cell, "status": "invalid-varint", "anomalies": [str(exc)]}
     payload_offset = rowid.next_offset
-    payload_end = payload_offset + payload_length.value
+    local_size = sqlite_local_payload_size(payload_length.value, usable_size)
+    payload_end = payload_offset + local_size
+    has_overflow = local_size < payload_length.value
     anomalies = []
     overflow_page = None
-    local_payload_end = min(payload_end, page_limit)
-    if payload_end > page_limit:
+    if payload_end + (4 if has_overflow else 0) > page_limit:
         anomalies.append("payload-truncated-at-page-boundary")
-        if page_limit >= payload_offset + 4:
-            overflow_page = int.from_bytes(page[page_limit - 4 : page_limit], "big")
-    payload = page[payload_offset:local_payload_end]
+    elif has_overflow:
+        anomalies.append("payload-continues-on-overflow-pages")
+        overflow_page = int.from_bytes(page[payload_end : payload_end + 4], "big")
+    payload = page[payload_offset : min(payload_end, page_limit)]
     record_profile = sqlite_record_preview(payload)
     return {
         **cell,
