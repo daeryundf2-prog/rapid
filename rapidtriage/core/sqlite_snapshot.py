@@ -115,6 +115,10 @@ def _remove_working_copy(holder: tempfile.TemporaryDirectory) -> None:
                           RuntimeWarning, stacklevel=3)
 
 
+def _refuse_recursion(action: int, *_details: str | None) -> int:
+    return sqlite3.SQLITE_DENY if action == sqlite3.SQLITE_RECURSIVE else sqlite3.SQLITE_OK
+
+
 @contextmanager
 def open_sqlite_snapshot(
     path: Path, *, provenance: dict[str, object] | None = None
@@ -164,6 +168,10 @@ def open_sqlite_snapshot(
             try:
                 connection.row_factory = sqlite3.Row
                 connection.execute("PRAGMA query_only=ON")
+                # WHY: collectors read plain tables of the evidence; none of their queries is recursive or needs a
+                # function of its schema.
+                connection.execute("PRAGMA trusted_schema=OFF")
+                connection.set_authorizer(_refuse_recursion)
                 yield connection
             finally:
                 connection.close()

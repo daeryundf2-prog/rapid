@@ -2,15 +2,18 @@
 
 from __future__ import annotations
 
+import contextlib
 import functools
 import io
 import json
 import ntpath
 import os
 import shutil
+import sqlite3
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -18,6 +21,7 @@ from unittest import mock
 import dashcam_tools
 from rapidtriage.core import e01_lazy
 from rapidtriage.core.artifacts import run_artifact_collection
+from rapidtriage.core.sqlite_snapshot import open_sqlite_snapshot
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
@@ -221,6 +225,31 @@ class PathTextTests(unittest.TestCase):
         found = [resolve_extension_message("__MSG_n__", extension, name) for name in ("pt_BR", "../../other", str(outside), r"\\rt-host\share")]
         self.assertEqual(found, ["inside", "__MSG_n__", "__MSG_n__", "__MSG_n__"])
         self.assertEqual(self.opened, [])
+
+
+class LimitTests(unittest.TestCase):
+    """Reading one source file takes a bounded amount of time and memory."""
+
+    def setUp(self) -> None:
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+
+    def test_database_views(self) -> None:
+        """SQLite documentation: "The WITH Clause", sqlite3_set_authorizer."""
+        path = self.root / "History"
+        with contextlib.closing(sqlite3.connect(path)) as connection:
+            connection.executescript(
+                "CREATE TABLE visits(id INTEGER); INSERT INTO visits VALUES (7);"
+                "CREATE VIEW urls AS WITH RECURSIVE r(id) AS (SELECT 1 UNION ALL SELECT id + 1 FROM r) SELECT max(id) AS id FROM r;"
+            )
+        with open_sqlite_snapshot(path) as connection:
+            timer = threading.Timer(5, connection.interrupt)
+            timer.start()
+            self.addCleanup(timer.cancel)
+            with self.assertRaisesRegex(sqlite3.DatabaseError, "not authorized"):
+                connection.execute("SELECT id FROM urls").fetchall()
+            self.assertEqual(connection.execute("SELECT id FROM visits").fetchone()[0], 7)
 
 
 if __name__ == "__main__":
