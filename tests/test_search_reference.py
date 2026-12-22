@@ -141,6 +141,24 @@ class CaseSearchReferenceTests(unittest.TestCase):
         self.assertEqual(result["summary"]["source_counts"], {"artifacts": 2, "files": 2, "timeline": 2})
         self.assertEqual(result["summary"]["keyword_counts"], {"급여": 6})
 
+    def import_documents(self, texts: list[str]) -> None:
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        root = Path(temp.name)
+        paths = [root / f"{index}.txt" for index in range(len(texts))]
+        for path, text in zip(paths, texts):
+            path.write_text(text, encoding="utf-8")
+        output = root / "docs.json"
+        output.write_text(json.dumps({"candidates": [{"path": str(path), "kind": "txt"} for path in paths]}), encoding="utf-8")
+        self.database = open_case_database(root / "case.db")
+        self.database.import_run_output({"root": str(root), "output_dir": str(root), "outputs": {"docs": str(output)}}, case_id="case", hash_files=False)
+
+    def test_a_document_lists_every_keyword_it_holds(self) -> None:
+        self.import_documents(["급여대장 " + "채움 " * 200 + "비밀번호 ab"])
+        result = self.search("급여대장", "비밀번호", "ab", "없음")
+        self.assertEqual(result["matches"][0]["matched_keywords"], ["급여대장", "비밀번호", "ab"])
+        self.assertEqual(result["summary"]["keyword_counts"], {"급여대장": 1, "비밀번호": 1, "ab": 1, "없음": 0})
+
     def test_a_keyword_the_index_cannot_look_up_is_disclosed_as_a_bounded_scan(self) -> None:
         self.import_texts(["★ 중요", "무관"])
         plan = {row["source"]: row for row in self.search("★")["large_case_search_plan"]["sources"]}

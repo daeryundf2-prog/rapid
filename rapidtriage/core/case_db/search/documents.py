@@ -27,7 +27,7 @@ def search_indexed_documents(
             for row in _document_rows(connection, case_id, DOCUMENT_TRIGRAM_TABLE, build_fts_query(long_terms), limit):
                 if row["target_id"] not in seen:
                     seen.add(str(row["target_id"]))
-                    results.append(_document_match(row, keywords))
+                    results.append(_document_match(connection, row, keywords))
         if short_terms:
             # Parser-quality r2: trigram cannot match 1-2 character terms and
             # unicode61 prefix terms miss them inside words ("근로계약서" for
@@ -64,7 +64,7 @@ def search_indexed_documents(
             "target_id": str(row["id"]),
             "title": str(row["title"]),
             "kind": str(row["field_name"]),
-            "matched_keywords": matched_keywords(str(row["snippet"]), keywords),
+            "matched_keywords": _document_keywords(connection, row["id"], str(row["snippet"]), keywords),
             "preview": str(row["snippet"]),
         }
         for row in rows
@@ -129,7 +129,7 @@ def _document_substring_matches(
                     "target_id": target_id,
                     "title": str(row["title"]),
                     "kind": str(row["field_name"]),
-                    "matched_keywords": matched_keywords(snippet, keywords) or [term],
+                    "matched_keywords": _document_keywords(connection, target_id, snippet, keywords) or [term],
                     "preview": snippet,
                     "match_method": "substring-scan",
                     "recall_note": note,
@@ -175,7 +175,16 @@ def _document_rows(
     ]
 
 
-def _document_match(row: Mapping[str, object], keywords: list[str]) -> dict[str, object]:
+def _document_keywords(connection: sqlite3.Connection, target_id: object, preview: str, keywords: list[str]) -> list[str]:
+    """The ``keywords`` in the whole document (read only when the preview does not show them all)."""
+    hits = matched_keywords(preview, keywords)
+    if len(hits) == len(keywords):
+        return hits
+    row = connection.execute("SELECT title, body FROM indexed_document WHERE id = ?", (target_id,)).fetchone()
+    return matched_keywords(f"{row['title']}\n{row['body']}", keywords)
+
+
+def _document_match(connection: sqlite3.Connection, row: Mapping[str, object], keywords: list[str]) -> dict[str, object]:
     return {
         "source": "documents",
         "citation_id": str(row["citation_id"]),
@@ -183,7 +192,7 @@ def _document_match(row: Mapping[str, object], keywords: list[str]) -> dict[str,
         "target_id": str(row["target_id"]),
         "title": str(row["title"]),
         "kind": str(row["kind"]),
-        "matched_keywords": matched_keywords(str(row["snippet"]), keywords),
+        "matched_keywords": _document_keywords(connection, row["target_id"], str(row["snippet"]), keywords),
         "preview": str(row["snippet"]),
     }
 
