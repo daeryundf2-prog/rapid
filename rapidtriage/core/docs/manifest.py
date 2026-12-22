@@ -45,6 +45,16 @@ def provider_progress_key(provider: object) -> str:
     return kind or str(getattr(provider, "name", "") or "")
 
 
+def _provider_identity(provider: object) -> dict[str, object]:
+    """The fields every manifest provider row starts with."""
+    return {
+        "name": provider.name,
+        "description": provider.description,
+        "target_platform": provider.target_platform,
+        "supported": provider.supported(),
+    }
+
+
 def manifest_summary_row(
     provider: object,
     payload: Mapping[str, object],
@@ -61,10 +71,7 @@ def manifest_summary_row(
     summary = payload.get("summary") if isinstance(payload.get("summary"), Mapping) else {}
     records_path = resolve_records_path(payload, output_path)
     row: dict[str, object] = {
-        "name": provider.name,
-        "description": provider.description,
-        "target_platform": provider.target_platform,
-        "supported": provider.supported(),
+        **_provider_identity(provider),
         "artifact_count": payload_record_count(payload),
         "artifact_type_counts": dict(summary.get("artifact_type_counts") or {}),
         "records_path": str(records_path) if records_path is not None else None,
@@ -170,12 +177,7 @@ def build_manifest(
                     **({"stuck_thread": stuck_thread} if stuck_thread else {}),
                 )
             return row
-        row: dict[str, object] = {
-            "name": provider.name,
-            "description": provider.description,
-            "target_platform": provider.target_platform,
-            "supported": provider.supported(),
-        }
+        row = _provider_identity(provider)
         try:
             if progress_key == "media-image" and media_hash_profile is not None:
                 provider = provider.with_options(media_hash_profile=media_hash_profile)
@@ -217,10 +219,7 @@ def build_manifest(
 def planned_out_manifest_row(provider: object, status: str) -> dict[str, object]:
     """Manifest row of a provider the run plan skipped or cancelled before it started (no rows)."""
     return {
-        "name": provider.name,
-        "description": provider.description,
-        "target_platform": provider.target_platform,
-        "supported": provider.supported(),
+        **_provider_identity(provider),
         "artifact_count": 0,
         "artifact_type_counts": {},
         "records_path": None,
