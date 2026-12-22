@@ -3,7 +3,8 @@ import { DisabledReason } from "../../a11y/primitives";
 import { Popover } from "../../components/Popover";
 import type { GridRow, ReviewStatus } from "../../contracts/collection";
 import { Icon } from "../../icons";
-import { type DisplaySettings, FilterBar, type FilterBarVariant } from "../filters/FilterBar";
+import { FilterBar, type FilterBarVariant } from "../filters/FilterBar";
+import type { DisplaySettings } from "../filters/FilterPopover";
 import { useToolbarLead } from "../views/toolbarSlot";
 import { lockedColumnId } from "./columns";
 import { setAxiomMode } from "./columns/axiom";
@@ -334,8 +335,6 @@ export interface GridFooterProps {
   truncated: boolean;
   filtering: boolean;
   serverTextFilter?: boolean;
-  /** Path text sent to the server (artifacts `path_contains`); other columns still filter the loaded rows. */
-  serverPathFilter?: string;
   scanned?: number;
   sorting: boolean;
   loadedCount: number;
@@ -386,9 +385,7 @@ export function GridFooter(props: GridFooterProps) {
           필터 결과 {formatCount(props.shown)}건 ·{" "}
           {props.serverTextFilter
             ? `전체 결과에서 검색${props.scanned ? `(${formatCount(props.scanned)}행 스캔)` : ""}`
-            : props.serverPathFilter
-              ? `경로는 서버에서 검색${props.scanned ? `(${formatCount(props.scanned)}행 스캔)` : ""}하고, 다른 열은 불러온 ${formatCount(props.loadedCount)}행에서만 찾습니다.`
-              : `서버 필터 미지원: 불러온 ${formatCount(props.loadedCount)}행에서만 찾습니다.`}
+            : `서버 필터 미지원: 불러온 ${formatCount(props.loadedCount)}행에서만 찾습니다.`}
         </span>
       ) : null}
       {props.sorting ? (
