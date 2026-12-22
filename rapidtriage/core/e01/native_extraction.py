@@ -227,12 +227,14 @@ def native_extraction_warnings(
     warnings = [
         _native_lead_warning(engine_note, engine_label),
         "Native recovery walks the allocated NTFS tree and performs a "
-        "best-effort deleted-record sweep; ADS streams, reparse targets, and "
-        "encrypted volumes are not expanded.",
+        "best-effort deleted-record sweep; reparse targets, encrypted volumes and "
+        "the alternate streams of deleted files are not expanded.",
     ]
     extract_engine = dict(result.get("extract_engine") or {})
     if extract_engine.get("notice_ko"):
         warnings.append(str(extract_engine["notice_ko"]))
+    named_streams = dict(result.get("named_streams") or {})
+    notes.extend(str(item) for item in named_streams.get("warnings") or ())
     return [*warnings, *notes, *_native_coverage_warnings(dict(result.get("stats") or {}))]
 
 

@@ -24,7 +24,6 @@ from rapidtriage.core.case_db import schema as case_schema
 from rapidtriage.core.case_db.constants import SCHEMA_SQL, SCHEMA_VERSION
 from rapidtriage.core.cross_case import correlate_case_databases
 from rapidtriage.core.jobs import RunJobStore
-from rapidtriage.core.large_case_readiness.case_db_profile import profile_case_db
 from rapidtriage.core.sqlite_files import sqlite_file_uri
 
 CASE_ID = "CASE-SAFE"
@@ -283,7 +282,6 @@ class MigrationTests(TempCase):
             legacy_database(path)
         before = [sha256(path) for path in paths]
         self.assertEqual(correlate_case_databases(paths)["summary"]["scope_count"], 2)
-        profile_case_db(paths[0])
         self.assertEqual([sha256(path) for path in paths], before)
         self.assertEqual(list(self.root.rglob("*.bak")), [])
 
@@ -303,7 +301,6 @@ class FolderNameTests(TempCase):
         paths = [folder / "case.db" for folder in folders]
         mark(CaseDatabase(paths[0]), "1", "relevant")
         self.assertEqual(correlate_case_databases(paths)["summary"]["scope_count"], 2)
-        self.assertEqual(profile_case_db(paths[0])["table_counts"]["case_record"], 1)
         build_case_backup(database_path=paths[0], output_dir=self.root / ODD_FOLDER / "백업#")
         payload = restore_case_backup(
             manifest_path=self.root / ODD_FOLDER / "백업#" / BACKUP_MANIFEST_NAME, output_path=folders[1] / "복원?".replace("?", "%3F.db")

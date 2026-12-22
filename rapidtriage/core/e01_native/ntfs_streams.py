@@ -27,9 +27,13 @@ from .ntfs_volume_facts import (
 )
 
 LOGFILE_RECORD = 2
+ROOT_RECORD = 5
 EXTEND_RECORD = 11
+FIRST_USER_RECORD = 24
 USN_JOURNAL_NAME = "$UsnJrnl"
 _RECORD_NUMBER_MASK = 0xFFFF_FFFF_FFFF
+_DOS_NAMESPACE = 2
+_MAX_PATH_DEPTH = 256
 
 
 @dataclass(frozen=True)
@@ -107,6 +111,36 @@ class NtfsMetadataStreams(NtfsVolumeFacts):
                 found.add(int.from_bytes(listing[offset + 16 : offset + 22], "little"))
             offset += length
         return found
+
+    def iter_records(self) -> Iterator[tuple[int, bytes]]:
+        """``(record number, record)`` of every readable ``FILE`` record in use."""
+        step = max(_COPY_BYTES // self._record_size, 1) * self._record_size
+        for start in range(0, self.mft_size, step):
+            chunk = self.read_mft(start, step)
+            for offset in range(0, len(chunk) - self._record_size + 1, self._record_size):
+                raw = chunk[offset : offset + self._record_size]
+                if raw[:4] == b"FILE" and raw[0x16] & 1:
+                    record = apply_fixups(raw)
+                    if record is not None:
+                        yield (start + offset) // self._record_size, record
+
+    def path_of(self, attributes: list[_Attribute]) -> str:
+        """Path of a record from its Win32 name up to the root; ``?`` stands for a parent that is gone."""
+        parts: list[str] = []
+        for _ in range(_MAX_PATH_DEPTH):
+            names = [a.value() for a in attributes if a.type_code == _ATTR_FILE_NAME and a.resident and len(a.value()) >= 66]
+            if not names:
+                break
+            value = min(names, key=lambda item: item[65] == _DOS_NAMESPACE)
+            parts.append(value[66 : 66 + 2 * value[64]].decode("utf-16-le", "replace"))
+            parent, sequence = int.from_bytes(value[:6], "little"), int.from_bytes(value[6:8], "little")
+            if parent == ROOT_RECORD:
+                return "/".join(reversed(parts))
+            record = apply_fixups(self.read_mft(parent * self._record_size, self._record_size))
+            if record is None or int.from_bytes(record[0x10:0x12], "little") != sequence:
+                break
+            attributes = list(_record_attributes(record))
+        return "/".join(["?", *reversed(parts)])
 
     def find_usn_journal(self) -> int | None:
         """Record number of ``$Extend\\$UsnJrnl``, found by its name so that a damaged index does not hide it."""

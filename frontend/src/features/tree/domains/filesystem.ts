@@ -39,14 +39,21 @@ export const FILESYSTEM_DOMAIN: DomainDef = {
       id: "fs-timestamp-mismatch",
       label: "타임스탬프 불일치",
       target: ntfsMismatchRows(true),
-      note: "$STANDARD_INFORMATION과 $FILE_NAME 시각 불일치(사용 중인 MFT 레코드) — 특이사항 지표 ntfs.si_before_fn·ntfs.zero_subsecond와 같은 판정(MFT 행에 표시)",
+      note: "사용 중인 MFT 레코드에서 $STANDARD_INFORMATION과 $FILE_NAME 시각이 서로 다르거나 시각이 지워진(1601년 부근) 파일입니다. 운영체제·프로그램 폴더의 파일은 시각이 지워졌거나 미래일 때만 여기에 있고, 나머지는 '타임스탬프 불일치(운영체제·프로그램 폴더)'에 있습니다. 특이사항 지표 ntfs.si_before_fn·ntfs.zero_subsecond는 운영체제·프로그램 폴더 밖의 MFT 행에 표시합니다.",
     },
     {
       id: "fs-timestamp-mismatch-deleted",
       label: "타임스탬프 불일치(삭제된 레코드)",
       target: ntfsMismatchRows(false),
       detail: true,
-      note: "삭제된(미사용) MFT 레코드의 $SI/$FN 시각 불일치 — 남은 레코드의 이전 값이라 실제 행 대부분이 여기에 속합니다",
+      note: "삭제된(미사용) MFT 레코드의 $SI/$FN 시각 불일치입니다. 레코드에 남아 있는 삭제 전 값으로 판정합니다. 휴지통에서 시각이 지워진 파일도 여기에서 확인합니다. 운영체제·프로그램 폴더의 삭제된 파일은 '타임스탬프 불일치(운영체제·프로그램 폴더)'에 있습니다.",
+    },
+    {
+      id: "fs-timestamp-mismatch-system",
+      label: "타임스탬프 불일치(운영체제·프로그램 폴더)",
+      target: ntfsRows(["timestamp-mismatch-system"]),
+      detail: true,
+      note: "Windows·Program Files 같은 운영체제·프로그램 폴더의 시각 불일치입니다(사용 중·삭제된 레코드 모두). 설치 프로그램과 업데이트는 파일의 옛 생성 시각을 그대로 두므로 대부분 정상입니다. 다만 시각을 조작한 시스템 파일이 있다면 여기에 나타나며, 특이사항으로는 표시하지 않습니다.",
     },
     {
       id: "fs-logfile",

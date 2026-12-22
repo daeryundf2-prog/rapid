@@ -12,8 +12,13 @@ from pathlib import Path
 from ....core.ntfs_logfile import ARTIFACT_TYPE as LOGFILE_TRANSACTION_TYPE
 from ....core.ntfs_logfile import LogFileScan, iter_logfile_rows
 from ....core.ntfs_timestamps import ARTIFACT_TYPE as TIMESTAMP_MISMATCH_TYPE
+from ....core.ntfs_timestamps import (
+    MISMATCH_SOURCES,
+    ROW_SOURCE,
+    SYSTEM_ROW_SOURCE,
+    si_before_fn_threshold,
+)
 from ....core.ntfs_timestamps import mismatch_row as timestamp_mismatch_row
-from ....core.ntfs_timestamps import si_before_fn_threshold
 from ..analyses import AnalysisContext
 from .ntfs_inputs import BOOT_SIBLING_NAMES
 
@@ -23,7 +28,8 @@ MFT_CHUNK_RECORDS = 2048
 USN_WINDOW_BYTES = 16 * 1024 * 1024
 USN_WINDOW_OVERLAP = 65536
 USN_RECORD_LIMIT_PER_WINDOW = 10_000_000
-# R3 §3.3: at most this many ``ntfs-timestamp-mismatch`` rows (summary says when capped).
+# WHY: the limit counts per row source. Operating system files were 61,691 of the 61,936
+# timestamp mismatches of a public Windows 7 NTFS image and would use up a shared limit.
 TIMESTAMP_MISMATCH_MAX_ROWS = 2_000_000
 
 
@@ -194,6 +200,35 @@ def _stage_mft_records(
     return record_count
 
 
+class _MismatchCounts:
+    """Rows written for one ``details.source`` of the mismatch rows."""
+
+    def __init__(self) -> None:
+        self.reasons: Counter[str] = Counter()
+        self.rows = 0
+        self.in_use = 0
+        self.deleted = 0
+
+    def add(self, mismatch: Mapping[str, object]) -> None:
+        self.reasons.update(mismatch["reasons"])  # type: ignore[arg-type]
+        self.rows += 1
+        # Same rule as the in_use=true/false row filter: only a boolean counts; a row
+        # without one is reported apart (never as deleted).
+        if mismatch.get("in_use") is True:
+            self.in_use += 1
+        elif mismatch.get("in_use") is False:
+            self.deleted += 1
+
+    def summary(self, prefix: str) -> dict[str, object]:
+        return {
+            f"{prefix}_count": self.rows,
+            f"{prefix}_in_use_count": self.in_use,
+            f"{prefix}_deleted_count": self.deleted,
+            f"{prefix}_in_use_unknown_count": self.rows - self.in_use - self.deleted,
+            f"{prefix}_reason_counts": dict(self.reasons),
+        }
+
+
 class _MismatchRows:
     """Writer + counters of the ``ntfs-timestamp-mismatch`` rows of one $MFT."""
 
@@ -201,12 +236,9 @@ class _MismatchRows:
         self.ctx = ctx
         self.reference = reference
         self.si_before_fn_seconds = si_before_fn_threshold()
-        self.reasons: Counter[str] = Counter()
+        self.written = {source: _MismatchCounts() for source in MISMATCH_SOURCES}
         self.reasons_all: Counter[str] = Counter()
-        self.rows = 0
         self.total = 0
-        self.in_use = 0
-        self.deleted = 0
         self.capped = False
 
     def write(self, details: Mapping[str, object], *, path: str, mft_row_index: int) -> None:
@@ -218,30 +250,18 @@ class _MismatchRows:
             return
         self.total += 1
         self.reasons_all.update(mismatch["reasons"])  # type: ignore[arg-type]
-        if self.rows >= TIMESTAMP_MISMATCH_MAX_ROWS:
+        counts = self.written[str(mismatch["source"])]
+        if counts.rows >= TIMESTAMP_MISMATCH_MAX_ROWS:
             self.capped = True
             return
-        self.reasons.update(mismatch["reasons"])  # type: ignore[arg-type]
-        self.rows += 1
-        # Same rule as the in_use=true/false row filter: only a boolean counts; a row
-        # without one is reported apart (never as deleted).
-        if mismatch.get("in_use") is True:
-            self.in_use += 1
-        elif mismatch.get("in_use") is False:
-            self.deleted += 1
+        counts.add(mismatch)
         self.ctx.write_row(self.ctx.row(mismatch, path=path, artifact_type=TIMESTAMP_MISMATCH_TYPE))
 
     def summary(self) -> dict[str, object]:
         return {
             "timestamp_mismatch_status": "parsed",
-            "timestamp_mismatch_count": self.rows,
-            # Rows of in-use / deleted MFT records (the tree's default node shows in-use only).
-            "timestamp_mismatch_in_use_count": self.in_use,
-            "timestamp_mismatch_deleted_count": self.deleted,
-            "timestamp_mismatch_in_use_unknown_count": self.rows - self.in_use - self.deleted,
-            # Reasons of the rows written (consistent with timestamp_mismatch_count) and of every
-            # mismatching record, including those past the row cap.
-            "timestamp_mismatch_reason_counts": dict(self.reasons),
+            **self.written[ROW_SOURCE].summary("timestamp_mismatch"),
+            **self.written[SYSTEM_ROW_SOURCE].summary("timestamp_mismatch_system"),
             "timestamp_mismatch_reason_counts_all": dict(self.reasons_all),
             "timestamp_mismatch_total_count": self.total,
             "timestamp_mismatch_capped": self.capped,

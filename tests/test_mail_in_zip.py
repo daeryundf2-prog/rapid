@@ -203,7 +203,7 @@ class MailInZipTests(unittest.TestCase):
         connection.close()
         self.assertEqual([path for path, _ in stored], [f"{archive}::하위/m.eml"])
         self.assertIn("비밀유지 조항", stored[0][1])
-        report = next(output.glob("*report*.md")).read_text(encoding="utf-8")
+        report = (output / "rapidtriage-run-report.md").read_text(encoding="utf-8")
         self.assertIn("메일 첨부: 1 (텍스트 색인 1, 미색인 0)", report)
         self.assertIn("ZIP 파일: 1", report)
         timeline = json.loads((output / "rapidtriage-timeline.json").read_text(encoding="utf-8"))
