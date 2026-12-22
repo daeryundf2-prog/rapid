@@ -152,7 +152,7 @@ class ChannelGroupTests(unittest.TestCase):
         self.assertIsNone(by_id["services"]["count"])  # older summaries: SCM count unknown
 
     def test_kind_summary_counts_channels_in_memory_and_streaming(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp, patch.object(core_artifacts, "get_artifact_collector", return_value=FakeEventlogCollector()):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(core_artifacts.collection, "get_artifact_collector", return_value=FakeEventlogCollector()):
             inline = core_artifacts.run_artifact_collection(Path(tmp), kind="eventlog", use_cache=False)
             streamed = core_artifacts.run_artifact_collection(Path(tmp), kind="eventlog", records_path=Path(tmp) / "out" / "rows.jsonl")
         for payload in (inline, streamed):
@@ -165,7 +165,7 @@ class ChannelGroupTests(unittest.TestCase):
     def test_other_kinds_get_no_channel_counts(self) -> None:
         other = FakeEventlogCollector()
         other.collector_kind = "windows-system"
-        with tempfile.TemporaryDirectory() as tmp, patch.object(core_artifacts, "get_artifact_collector", return_value=other):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(core_artifacts.collection, "get_artifact_collector", return_value=other):
             payload = core_artifacts.run_artifact_collection(Path(tmp), kind="windows-system", use_cache=False)
         self.assertNotIn(CHANNEL_COUNTS_KEY, payload["summary"])
 

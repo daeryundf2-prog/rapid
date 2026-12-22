@@ -459,7 +459,7 @@ class CompactionKernelTests(unittest.TestCase):
                     ("rust-engine", NATIVE, "rust"),
                 ):
                     records = Path(tmp) / f"{label}-{detail}.jsonl"
-                    with unittest.mock.patch.object(artifacts, "_native_row_kernels", return_value=native):
+                    with unittest.mock.patch.object(artifacts.streaming, "_native_row_kernels", return_value=native):
                         payload = artifacts.run_artifact_collection(
                             root,
                             kind="eventlog",

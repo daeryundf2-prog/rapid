@@ -8,7 +8,7 @@ Progress bookkeeping must never fail a run, so write errors are captured in
 the payload's ``write_errors`` list instead of being raised.
 
 ``run-progress-v2`` (plan P2 §3.2) keeps every v1 key and adds the run plan
-(``plan``: groups -> tasks, see ``core/run/plan.py``), a 15-second
+(``plan``: groups -> tasks, see ``core/run/plan/``), a 15-second
 ``heartbeat_at`` and ``_owner`` (``{pid, boot_id, heartbeat_at}``) so a reader
 can tell a run whose process died (server restart) from a slow one. The plan
 is copied to ``rapidtriage-run-plan.json`` when the run ends.
@@ -309,7 +309,7 @@ class RunProgress:
     # -- plan ------------------------------------------------------------
 
     def set_plan(self, plan: dict[str, object]) -> None:
-        """Attach the run plan (``core/run/plan.py``); stage/provider events then update its tasks."""
+        """Attach the run plan (``core/run/plan/``); stage/provider events then update its tasks."""
         with self._lock:
             self._plan = plan
             self._payload["plan"] = plan

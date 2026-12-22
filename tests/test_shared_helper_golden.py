@@ -154,7 +154,7 @@ class HashedSnapshotTests(unittest.TestCase):
         from rapidtriage.artifacts import _shared, android
 
         data = BINARY * 50
-        with tempfile.TemporaryDirectory() as tmp_dir, mock.patch.object(_shared.collection_index, "scratch_directory", return_value=None):
+        with tempfile.TemporaryDirectory() as tmp_dir, mock.patch.object(_shared.collection_index.lookup, "scratch_directory", return_value=None):
             path = Path(tmp_dir) / "evidence.apk"
             path.write_bytes(data)
             with _shared.hashed_snapshot(path, memory_limit=1024) as snapshot:
@@ -179,7 +179,7 @@ class HashedSnapshotTests(unittest.TestCase):
         from rapidtriage.artifacts import _shared
 
         self.assertEqual(_shared.SNAPSHOT_NO_SCRATCH_MEMORY_LIMIT, 64 * 1024 * 1024)
-        with tempfile.TemporaryDirectory() as tmp_dir, mock.patch.object(_shared.collection_index, "scratch_directory", return_value=None):
+        with tempfile.TemporaryDirectory() as tmp_dir, mock.patch.object(_shared.collection_index.lookup, "scratch_directory", return_value=None):
             path = Path(tmp_dir) / "evidence.png"
             path.write_bytes(BINARY)
             with self.assertRaises(_shared.SnapshotScratchError) as raised, _shared.hashed_snapshot(path, memory_limit=0):
@@ -199,7 +199,7 @@ class HashedSnapshotTests(unittest.TestCase):
             path = Path(tmp_dir) / "evidence.bin"
             path.write_bytes(BINARY * 50)
             with (
-                mock.patch.object(_shared.collection_index, "scratch_directory", return_value=Path(scratch_dir)),
+                mock.patch.object(_shared.collection_index.lookup, "scratch_directory", return_value=Path(scratch_dir)),
                 mock.patch.object(_shared.tempfile, "mkdtemp", side_effect=PermissionError(13, "denied")),
             ):
                 refusal = _shared.hashed_source_or_refusal("bin", path, memory_limit=1024)

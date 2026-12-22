@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import os
 import shutil
 from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
@@ -123,20 +124,19 @@ def run_extract(
         destination_path.parent.mkdir(parents=True, exist_ok=True)
         source_stat = source_path.stat()
 
+        reason = ""
         if dry_run:
-            skipped_entries.append({"original_path": str(source_path), "reason": "dry-run"})
-            continue
-        if read_only:
-            skipped_entries.append({"original_path": str(source_path), "reason": "read-only"})
-            continue
-        if max_file_count and len(extracted_entries) >= max_file_count:
-            skipped_entries.append({"original_path": str(source_path), "reason": "max-file-count"})
-            continue
-        if max_extract_size_bytes and copied_bytes + source_stat.st_size > max_extract_size_bytes:
-            skipped_entries.append({"original_path": str(source_path), "reason": "max-extract-size"})
-            continue
-        if destination_path.exists() and not overwrite:
-            skipped_entries.append({"original_path": str(source_path), "reason": "destination-exists"})
+            reason = "dry-run"
+        elif read_only:
+            reason = "read-only"
+        elif max_file_count and len(extracted_entries) >= max_file_count:
+            reason = "max-file-count"
+        elif max_extract_size_bytes and copied_bytes + source_stat.st_size > max_extract_size_bytes:
+            reason = "max-extract-size"
+        elif destination_path.exists() and not overwrite:
+            reason = "destination-exists"
+        if reason:
+            skipped_entries.append({"original_path": str(source_path), "reason": reason})
             continue
         if file_holds_recovery_secret(source_path) or file_holds_store_secret(source_path):
             # BitLocker key files (and small texts holding a checksum-valid recovery password),
@@ -154,28 +154,9 @@ def run_extract(
             continue
 
         shutil.copy2(source_path, destination_path)
-        copied_size = destination_path.stat().st_size
-
-        entry: dict[str, object] = {
-            "original_path": str(source_path),
-            "extracted_path": str(destination_path),
-            "relative_path": destination_relative.as_posix(),
-            # WHY: this identifies the exported bytes, not a separate acquisition-time source hash.
-            "sha256": compute_sha256(destination_path),
-            "modified_at": dt.datetime.fromtimestamp(source_stat.st_mtime, tz=dt.timezone.utc).isoformat(),
-            "size": copied_size,
-        }
-        if isinstance(item.get("recovery"), dict):
-            entry["recovery"] = dict(item["recovery"])
-        if source_command == "files":
-            entry["categories"] = extract_candidate_categories(item)
-        if source_command == "docs":
-            if item.get("kind"):
-                entry["kind"] = str(item["kind"])
-            if item.get("matched_keywords"):
-                entry["matched_keywords"] = list(item["matched_keywords"])
+        entry = _extracted_entry(item, source_path, source_stat, destination_path, destination_relative, source_command)
         extracted_entries.append(entry)
-        copied_bytes += copied_size
+        copied_bytes += entry["size"]
 
     return {
         "command": "extract",
@@ -208,6 +189,36 @@ def run_extract(
         "entries": extracted_entries,
         "skipped": skipped_entries,
     }
+
+
+def _extracted_entry(
+    item: Mapping[str, object],
+    source_path: Path,
+    source_stat: os.stat_result,
+    destination_path: Path,
+    destination_relative: Path,
+    source_command: str,
+) -> dict[str, object]:
+    """Manifest row of one copied file."""
+    entry: dict[str, object] = {
+        "original_path": str(source_path),
+        "extracted_path": str(destination_path),
+        "relative_path": destination_relative.as_posix(),
+        # WHY: this identifies the exported bytes, not a separate acquisition-time source hash.
+        "sha256": compute_sha256(destination_path),
+        "modified_at": dt.datetime.fromtimestamp(source_stat.st_mtime, tz=dt.timezone.utc).isoformat(),
+        "size": destination_path.stat().st_size,
+    }
+    if isinstance(item.get("recovery"), dict):
+        entry["recovery"] = dict(item["recovery"])
+    if source_command == "files":
+        entry["categories"] = extract_candidate_categories(item)
+    if source_command == "docs":
+        if item.get("kind"):
+            entry["kind"] = str(item["kind"])
+        if item.get("matched_keywords"):
+            entry["matched_keywords"] = list(item["matched_keywords"])
+    return entry
 
 
 def extract_manifest_disabled(payload: Mapping[str, object]) -> bool:
@@ -343,18 +354,7 @@ def normalize_extract_categories(categories: Sequence[str] | None, source_comman
     if source_command != "files":
         raise ExtractError("--category can only be used with files JSON input")
 
-    normalized: list[str] = []
-    seen = set()
-    for category in categories:
-        key = category.lower()
-        if key not in ALL_FILE_CATEGORIES:
-            supported = ", ".join(sorted(ALL_FILE_CATEGORIES))
-            raise ExtractError(f"unsupported category for extract: {category} (supported: {supported})")
-        if key in seen:
-            continue
-        seen.add(key)
-        normalized.append(key)
-    return normalized
+    return _supported_choices(categories, ALL_FILE_CATEGORIES, "category")
 
 
 def normalize_extract_kinds(kinds: Sequence[str] | None, source_command: str) -> list[str]:
@@ -363,17 +363,18 @@ def normalize_extract_kinds(kinds: Sequence[str] | None, source_command: str) ->
     if source_command != "docs":
         raise ExtractError("--kind can only be used with docs JSON input")
 
+    return _supported_choices(kinds, SUPPORTED_DOC_KINDS, "kind")
+
+
+def _supported_choices(values: Sequence[str], supported: Sequence[str], label: str) -> list[str]:
+    """``values`` lowercased, in order and without repeats."""
     normalized: list[str] = []
-    seen = set()
-    for kind in kinds:
-        key = kind.lower()
-        if key not in SUPPORTED_DOC_KINDS:
-            supported = ", ".join(sorted(SUPPORTED_DOC_KINDS))
-            raise ExtractError(f"unsupported kind for extract: {kind} (supported: {supported})")
-        if key in seen:
-            continue
-        seen.add(key)
-        normalized.append(key)
+    for value in values:
+        key = value.lower()
+        if key not in supported:
+            raise ExtractError(f"unsupported {label} for extract: {value} (supported: {', '.join(sorted(supported))})")
+        if key not in normalized:
+            normalized.append(key)
     return normalized
 
 

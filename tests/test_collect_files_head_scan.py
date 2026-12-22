@@ -18,9 +18,9 @@ import unittest
 from collections import Counter
 from contextlib import contextmanager
 from pathlib import Path
-from unittest import mock
 
 from rapidtriage.core import collection_index, files
+from tests.collection_patch import patch_lookup
 
 PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
 
@@ -99,7 +99,7 @@ def faulty_media(bad_offsets: dict[Path, int]):
         with io.BufferedReader(_FaultyRaw(str(path), offset)) as handle:
             yield handle
 
-    with mock.patch.object(collection_index, "open_content", open_content):
+    with patch_lookup("open_content", open_content):
         yield
 
 
@@ -111,7 +111,7 @@ def count_open_content(work):
         calls.append(str(path))
         return real(path)
 
-    with mock.patch.object(collection_index, "open_content", counting):
+    with patch_lookup("open_content", counting):
         result = work()
     return result, calls
 

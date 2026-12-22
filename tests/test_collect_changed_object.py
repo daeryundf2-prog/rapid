@@ -37,7 +37,7 @@ class OpenIdentityTests(unittest.TestCase):
                 return native.scan_files(jobs, workers) if native else [collect._scan_file(job) for job in jobs]
 
             walker = native.list_entries if native else lambda paths, _: [collect._list_dir(p) for p in paths]
-            with patch.object(collect, "selected_module", return_value=SimpleNamespace(list_entries=walker, scan_files=scan)):
+            with patch.object(collect.index, "selected_module", return_value=SimpleNamespace(list_entries=walker, scan_files=scan)):
                 index.build(lambda _: False, scan_root=root, known_good_limit=-1,
                             media_hashes=False, files_enabled=True, scratch_dir=None)
             collect.publish(index)

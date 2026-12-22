@@ -38,7 +38,7 @@ class CollectionRollbackTests(unittest.TestCase):
                 self.assertIn("RAPIDTRIAGE_COLLECTION_INDEX=0", status["fallback_reason"])
                 return {}
 
-            with patch.object(run, "_run_triage_stages", side_effect=check):
+            with patch.object(run.pipeline, "_run_triage_stages", side_effect=check):
                 run.run_triage_mode(root, mode="fraud", output_dir=Path(tmp) / "output", read_only=True)
 
     def test_opt_out_uses_lazy_snapshot_and_reads_current_bytes(self):
@@ -63,5 +63,5 @@ class CollectionRollbackTests(unittest.TestCase):
                 return {}
 
             env = {"RAPIDTRIAGE_COLLECT_ENGINE": "python", "RAPIDTRIAGE_COLLECTION_INDEX": "0"}
-            with patch.dict(os.environ, env), patch.object(run, "_run_triage_stages", side_effect=check):
+            with patch.dict(os.environ, env), patch.object(run.pipeline, "_run_triage_stages", side_effect=check):
                 run.run_triage_mode(root, mode="fraud", output_dir=output, read_only=True)

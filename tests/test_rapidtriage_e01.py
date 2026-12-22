@@ -2767,7 +2767,7 @@ Units are in 512-byte sectors
                     partition_start_sector=partition_start_sector or 2048,
                 )
 
-            with patch("rapidtriage.core.run.extract_e01_to_directory", side_effect=fake_extract):
+            with patch("rapidtriage.core.run.input_preparation.extract_e01_to_directory", side_effect=fake_extract):
                 payload = run_triage_mode(
                     e01_path,
                     mode="fraud",
@@ -2835,7 +2835,7 @@ Units are in 512-byte sectors
                     recovery_mode="partition-offset",
                 )
 
-            with patch("rapidtriage.core.run.extract_raw_image_to_directory", side_effect=fake_extract):
+            with patch("rapidtriage.core.run.input_preparation.extract_raw_image_to_directory", side_effect=fake_extract):
                 payload = run_triage_mode(image_path, mode="fraud", output_dir=output_dir)
 
             self.assertEqual(payload["source"]["type"], "raw-image")
@@ -2882,7 +2882,7 @@ Units are in 512-byte sectors
                     command=("7z", "x", "-y", f"-o{extract_dir}", str(source_path)),
                 )
 
-            with patch("rapidtriage.core.run.extract_archive_image_to_directory", side_effect=fake_extract):
+            with patch("rapidtriage.core.run.input_preparation.extract_archive_image_to_directory", side_effect=fake_extract):
                 payload = run_triage_mode(image_path, mode="fraud", output_dir=output_dir)
 
             self.assertEqual(payload["source"]["type"], "archive-image")
@@ -2922,7 +2922,7 @@ Units are in 512-byte sectors
                     conversion_tool="qemu-img",
                 )
 
-            with patch("rapidtriage.core.run.extract_virtual_disk_to_directory", side_effect=fake_extract):
+            with patch("rapidtriage.core.run.input_preparation.extract_virtual_disk_to_directory", side_effect=fake_extract):
                 payload = run_triage_mode(image_path, mode="fraud", output_dir=output_dir)
 
             self.assertEqual(payload["source"]["type"], "virtual-disk")

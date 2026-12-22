@@ -49,7 +49,7 @@ def run_case(root: Path, output: Path, engine: str, mode: str = "fraud", *, cros
         if engine in ("python", "rust"):
             from rapidtriage.core import collect_engine, collection_index
 
-            backend = collect_engine.selected_module() if engine == "rust" else collection_index
+            backend = collect_engine.selected_module() if engine == "rust" else collection_index.index
             if backend is None:
                 raise AssertionError("Rust collection pass fell back to Python")
             operations = ("list_entries", "scan_files") if engine == "rust" else ("_list_dir", "_scan_file")
@@ -70,9 +70,9 @@ def run_case(root: Path, output: Path, engine: str, mode: str = "fraud", *, cros
         stack.enter_context(patch.object(time, "perf_counter", lambda: 1.0))
         for module in ("derived.stage", "derived.engine", "triage_rules.stage", "triage_rules.engine"):
             stack.enter_context(patch(f"rapidtriage.core.{module}.time", fixed_timers))
-        for module in ("memory", "summary"):
+        for module in ("memory", "summary.large_data_profiles"):
             stack.enter_context(patch(f"rapidtriage.core.run.{module}.current_memory_rss_bytes", lambda: 4096))
-        stack.enter_context(patch("rapidtriage.core.run.plan.boot_id", lambda: 1))
+        stack.enter_context(patch("rapidtriage.core.run.plan.owner.boot_id", lambda: 1))
         stack.enter_context(patch.object(hash_cache, "_HASH_CACHE_SESSION_SEQUENCE", 0))
         for name in ("_HASH_CACHE", "_HASH_CACHE_PATH_INDEX"):
             stack.enter_context(patch.dict(getattr(hash_cache, name), clear=True))
@@ -80,7 +80,7 @@ def run_case(root: Path, output: Path, engine: str, mode: str = "fraud", *, cros
         stack.enter_context(patch.object(hash_cache, "_HASH_CACHE_EVENTS", []))
         stack.enter_context(patch.object(hash_cache, "_HASH_CACHE_SESSION_ID", ""))
         hash_cache.reset_hash_cache()
-        stack.enter_context(patch.object(run, "artifact_scheduler_workers", lambda _kinds: 1))
+        stack.enter_context(patch.object(run.artifact_collection, "artifact_scheduler_workers", lambda _kinds: 1))
         run.run_triage_mode(root, mode=mode, output_dir=output, read_only=True, overwrite=True)
         expected_statuses = run.engine_statuses() if cross_revision else None
         if engine in ("python", "rust") and scan_calls != set(operations):
@@ -206,7 +206,7 @@ class CollectionParityTests(unittest.TestCase):
             for path, data in files_by_path.items():
                 path.write_bytes(data)
             stack.enter_context(patch.dict(os.environ, {"RAPIDTRIAGE_COLLECTION_INDEX": "1", "RAPIDTRIAGE_COLLECT_ENGINE": "python"}))
-            stack.enter_context(patch.object(collection_index, "MEMORY_HEAD_LIMIT", 1))
+            stack.enter_context(patch.object(collection_index.index, "MEMORY_HEAD_LIMIT", 1))
             opened = Counter()
             original = collection_index._open_nofollow
 
@@ -216,7 +216,7 @@ class CollectionParityTests(unittest.TestCase):
                     opened[Path(path)] += 1
                 return original(path, flags)
 
-            stack.enter_context(patch.object(collection_index, "_open_nofollow", track))
+            stack.enter_context(patch.object(collection_index.checked_read, "_open_nofollow", track))
             files.enable_evidence_path_cache(root)
             stack.callback(files.disable_evidence_path_cache)
             for path, data in files_by_path.items():
@@ -234,7 +234,7 @@ class CollectionParityTests(unittest.TestCase):
             stack.enter_context(patch.dict(os.environ, {"RAPIDTRIAGE_COLLECTION_INDEX": "1"}))
             path = root / "only-file"
             path.write_bytes(b"header")
-            stack.enter_context(patch.object(collection_index, "MEMORY_HEAD_LIMIT", 1))
+            stack.enter_context(patch.object(collection_index.index, "MEMORY_HEAD_LIMIT", 1))
             stack.enter_context(patch.object(tempfile, "tempdir", str(root)))
             original = tempfile.TemporaryFile
 

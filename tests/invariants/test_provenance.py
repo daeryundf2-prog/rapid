@@ -168,7 +168,7 @@ class RunProvenanceTests(unittest.TestCase):
 
                     with (
                         observe_folder_producers() as ran,
-                        patch("rapidtriage.core.run.build_manifest", side_effect=AfterProviders),
+                        patch("rapidtriage.core.run.stages.build_manifest", side_effect=AfterProviders),
                         self.assertRaises(AfterProviders),
                     ):
                         run_fixture(source, work, *OPTIONS)
@@ -337,7 +337,7 @@ class ReusedProducerBuildTests(unittest.TestCase):
                 cls.fresh_signature = signature_output(base / "fresh", sample)
                 cls.fresh_calls = signature_calls(stats)
 
-                with patch.object(run, "build_manifest", side_effect=AfterProviders):
+                with patch.object(run.stages, "build_manifest", side_effect=AfterProviders):
                     try:
                         run_fixture(source, work, *OPTIONS)
                     except AfterProviders:

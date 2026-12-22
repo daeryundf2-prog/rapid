@@ -132,8 +132,14 @@ class RunPipelineTests(unittest.TestCase):
                 cache_states.append(files_module._EVIDENCE_PATH_CACHE_ENABLED)
                 return original_timed(input_root, kind=kind, rule_set=rule_set, **kwargs)
 
-            with mock.patch.object(run_module, "write_result", side_effect=recording_write), mock.patch.object(
-                run_module, "timed_artifact_collection", side_effect=spy_timed
+            with mock.patch.object(
+                run_module.stages, "write_result", side_effect=recording_write
+            ), mock.patch.object(
+                run_module.report_stage, "write_result", side_effect=recording_write
+            ), mock.patch.object(
+                run_module.artifact_collection, "write_result", side_effect=recording_write
+            ), mock.patch.object(
+                run_module.artifact_collection, "timed_artifact_collection", side_effect=spy_timed
             ):
                 summary = run_triage_mode(root, mode="fraud", output_dir=output_dir)
 
@@ -191,7 +197,7 @@ class RunPipelineTests(unittest.TestCase):
             root.mkdir(parents=True)
             build_run_fixture(root)
 
-            with mock.patch.object(run_module, "run_files_scan", side_effect=RuntimeError("files stage exploded")):
+            with mock.patch.object(run_module.stages, "run_files_scan", side_effect=RuntimeError("files stage exploded")):
                 with self.assertRaises(RuntimeError):
                     run_triage_mode(root, mode="fraud", output_dir=output_dir)
 
@@ -232,7 +238,7 @@ class RunPipelineTests(unittest.TestCase):
                 barrier.wait()
                 return original_timed(input_root, kind=kind, rule_set=rule_set, **kwargs)
 
-            with mock.patch.object(run_module, "timed_artifact_collection", side_effect=rendezvous):
+            with mock.patch.object(run_module.artifact_collection, "timed_artifact_collection", side_effect=rendezvous):
                 results, scheduler_manifest = collect_artifact_stages(
                     resolve_input_root(root),
                     kinds,

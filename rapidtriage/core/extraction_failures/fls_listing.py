@@ -1,0 +1,246 @@
+"""The fls -rpl listing: entries, name decoding and coverage classes."""
+
+from __future__ import annotations
+
+import datetime as dt
+import locale
+import os
+import re
+import unicodedata
+from collections.abc import Iterator
+from dataclasses import dataclass
+from pathlib import Path
+
+from .stage_files import extended_length_path
+
+FLS_LEGACY_ENCODING_ENV = "RAPIDTRIAGE_FLS_LEGACY_ENCODING"
+
+NTFS_METAFILE_NAMES = frozenset(
+    {
+        "$MFT",
+        "$MFTMirr",
+        "$LogFile",
+        "$Volume",
+        "$AttrDef",
+        "$Bitmap",
+        "$Boot",
+        "$BadClus",
+        "$Secure",
+        "$UpCase",
+        "$Extend",
+        "$OrphanFiles",
+    }
+)
+
+
+def legacy_listing_encoding() -> str:
+    override = os.environ.get(FLS_LEGACY_ENCODING_ENV, "").strip()
+    if override:
+        return override
+    getencoding = getattr(locale, "getencoding", None)
+    encoding = getencoding() if callable(getencoding) else locale.getpreferredencoding(False)
+    if not encoding or encoding.lower().replace("-", "") in {"utf8", "ascii", "ansi_x3.41968"}:
+        return "cp1252"
+    return encoding
+
+
+# --------------------------------------------------------------------------
+# fls -rpl listing
+# --------------------------------------------------------------------------
+
+_FLS_META_RE = re.compile(
+    rb"^(?P<name_type>\S)/(?P<meta_type>\S+)\s+(?P<deleted>\*\s+)?"
+    rb"(?P<inode>\d+)(?:-(?P<attr_type>\d+)-(?P<attr_id>\d+))?\s*(?P<realloc>\(realloc\))?\s*$"
+)
+_FLS_TIME_RE = re.compile(
+    r"^(?P<date>\d{4}-\d{2}-\d{2}) (?P<time>\d{2}:\d{2}:\d{2})(?:\.(?P<frac>\d+))?\s*(?:\((?P<tz>[^)]*)\)?)?"
+)
+
+
+@dataclass(frozen=True, slots=True)
+class FlsEntry:
+    name_type: str
+    meta_type: str
+    deleted: bool
+    realloc: bool
+    inode: int
+    attr_type: int | None
+    attr_id: int | None
+    path: str
+    name_hint: str
+    name_lossy: bool
+    size: int | None
+    mtime: str | None
+    atime: str | None
+    ctime: str | None
+    crtime: str | None
+
+    @property
+    def address(self) -> str:
+        if self.attr_type is None or self.attr_id is None:
+            return str(self.inode)
+        return f"{self.inode}-{self.attr_type}-{self.attr_id}"
+
+    @property
+    def is_ads(self) -> bool:
+        # NTFS forbids ':' in file names, so a colon in the leaf is a stream.
+        return ":" in self.name_hint.rsplit("/", 1)[-1]
+
+    @property
+    def is_regular(self) -> bool:
+        return self.name_type == "r" or (self.name_type == "-" and self.meta_type == "r")
+
+    @property
+    def is_directory(self) -> bool:
+        return self.name_type == "d"
+
+    @property
+    def is_system_metafile(self) -> bool:
+        head = self.name_hint.split("/", 1)[0].split(":", 1)[0]
+        return head in NTFS_METAFILE_NAMES
+
+    @property
+    def is_orphan(self) -> bool:
+        return self.name_hint.startswith("$OrphanFiles/") or self.name_hint == "$OrphanFiles"
+
+    @property
+    def is_allocated_file(self) -> bool:
+        return self.is_regular and not self.deleted and not self.is_orphan
+
+    @property
+    def host_hint(self) -> str:
+        if not self.is_ads:
+            return self.name_hint
+        parent, _, leaf = self.name_hint.rpartition("/")
+        host_leaf = leaf.split(":", 1)[0]
+        return f"{parent}/{host_leaf}" if parent else host_leaf
+
+    @property
+    def stream_name(self) -> str:
+        if not self.is_ads:
+            return ""
+        return self.name_hint.rsplit("/", 1)[-1].split(":", 1)[1]
+
+    def timestamps(self) -> dict[str, str | None]:
+        return {"mtime": self.mtime, "atime": self.atime, "ctime": self.ctime, "crtime": self.crtime}
+
+
+def decode_listing_name(raw: bytes, legacy_encoding: str | None = None) -> tuple[str, str, bool]:
+    """Return (surrogateescape path, best-effort name hint, lossy flag)."""
+    path = raw.decode("utf-8", errors="surrogateescape")
+    try:
+        hint = raw.decode("utf-8")
+    except UnicodeDecodeError:
+        try:
+            hint = raw.decode(legacy_encoding or legacy_listing_encoding())
+        except (UnicodeDecodeError, LookupError):
+            hint = raw.decode("utf-8", errors="replace")
+    hint = unicodedata.normalize("NFC", hint)
+    return path, hint, "?" in hint or "�" in hint
+
+
+def parse_fls_timestamp(value: str) -> str | None:
+    text = value.strip()
+    if not text or text.startswith("0000-00-00"):
+        return None
+    match = _FLS_TIME_RE.match(text)
+    if not match:
+        return None
+    date, time = match.group("date"), match.group("time")
+    try:
+        # Validate without strptime (hot path: four columns x ~10^6 rows).
+        dt.datetime(int(date[0:4]), int(date[5:7]), int(date[8:10]), int(time[0:2]), int(time[3:5]), int(time[6:8]))
+    except ValueError:
+        return None
+    tz = (match.group("tz") or "").strip().upper()
+    if tz and tz not in {"UTC", "GMT", "UTC+0", "GMT+0"}:
+        # Historical listings can contain local abbreviations even when captured
+        # with -z UTC. Their offsets cannot be inferred from the label alone.
+        return None
+    suffix = "+00:00" if tz else ""
+    return f"{date}T{time}{suffix}"
+
+
+def parse_fls_line(line: bytes, legacy_encoding: str | None = None) -> FlsEntry | None:
+    line = line.rstrip(b"\r\n")
+    meta, sep, rest = line.partition(b":\t")
+    if not sep:
+        return None
+    match = _FLS_META_RE.match(meta)
+    if not match:
+        return None
+    fields = rest.split(b"\t")
+    if len(fields) >= 8:
+        raw_name = b"\t".join(fields[:-7])
+        tail = [field.decode("ascii", errors="replace") for field in fields[-7:]]
+    else:
+        raw_name = rest
+        tail = []
+    if not raw_name:
+        return None
+    path, hint, lossy = decode_listing_name(raw_name, legacy_encoding)
+    size: int | None = None
+    times: list[str | None] = [None, None, None, None]
+    if tail:
+        times = [parse_fls_timestamp(value) for value in tail[:4]]
+        try:
+            size = int(tail[4])
+        except ValueError:
+            size = None
+    attr_type = match.group("attr_type")
+    attr_id = match.group("attr_id")
+    return FlsEntry(
+        name_type=match.group("name_type").decode("ascii", errors="replace"),
+        meta_type=match.group("meta_type").decode("ascii", errors="replace"),
+        deleted=bool(match.group("deleted")),
+        realloc=bool(match.group("realloc")),
+        inode=int(match.group("inode")),
+        attr_type=int(attr_type) if attr_type else None,
+        attr_id=int(attr_id) if attr_id else None,
+        path=path,
+        name_hint=hint,
+        name_lossy=lossy,
+        size=size,
+        mtime=times[0],
+        atime=times[1],
+        ctime=times[2],
+        crtime=times[3],
+    )
+
+
+def iter_fls_listing(path: Path, legacy_encoding: str | None = None) -> Iterator[FlsEntry]:
+    encoding = legacy_encoding or legacy_listing_encoding()
+    with open(extended_length_path(path), "rb") as handle:
+        for line in handle:
+            entry = parse_fls_line(line, encoding)
+            if entry is not None:
+                yield entry
+
+
+def parse_fls_listing_bytes(data: bytes, legacy_encoding: str | None = None) -> list[FlsEntry]:
+    encoding = legacy_encoding or legacy_listing_encoding()
+    entries = []
+    for line in data.splitlines():
+        entry = parse_fls_line(line, encoding)
+        if entry is not None:
+            entries.append(entry)
+    return entries
+
+
+def classify_listing_entry(entry: FlsEntry) -> str:
+    """Coverage class of an fls row: ads, zero-byte, content, metafile, other."""
+    if entry.is_directory:
+        return "directory"
+    if not entry.is_regular:
+        return "other"
+    if entry.deleted or entry.is_orphan:
+        return "deleted"
+    if entry.is_system_metafile:
+        return "metafile"
+    if entry.is_ads:
+        return "ads"
+    if entry.size is None:
+        return "size-unknown"
+    if entry.size == 0:
+        return "zero-byte"
+    return "content"

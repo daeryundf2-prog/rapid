@@ -142,7 +142,7 @@ class IncrementalTextCoverageTests(unittest.TestCase):
             return bind(options=options, **kwargs)
 
         (self.root / "b.txt").write_bytes((self.root / "a.txt").read_bytes())
-        with patch.object(run, "build_stage_reuse_binding", old_binding):
+        with patch.object(run.stage_reuse, "build_stage_reuse_binding", old_binding):
             stale = self.scan(resume=False)
         stale["fuzzy_text_duplicate_groups"] = []
         (self.out / "rapidtriage-files.json").write_text(json.dumps(stale), encoding="utf-8")
@@ -180,7 +180,7 @@ class IncrementalTextCoverageTests(unittest.TestCase):
                 raise PermissionError("synthetic read failure")
             return read(path, **options)
 
-        with patch.object(files, "normalized_text_for_duplicate_candidate", transient_error):
+        with patch.object(files.text_duplicates, "normalized_text_for_duplicate_candidate", transient_error):
             initial = self.scan(resume=False)
         coverage = self.check_report(initial, "blocked")
         self.assertEqual(coverage["read_error_file_count"], 1)

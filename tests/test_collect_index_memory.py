@@ -13,7 +13,7 @@ class CollectionIndexMemoryTests(unittest.TestCase):
             root = Path(tmp)
             for name in ("first.txt", "second.txt", "third.txt"):
                 (root / name).write_bytes(b"example")
-            with patch.object(files, "_SnapshotPath", wraps=files._SnapshotPath) as path_factory:
+            with patch.object(files.evidence_paths, "_SnapshotPath", wraps=files._SnapshotPath) as path_factory:
                 files.enable_evidence_path_cache(root)
                 try:
                     path_factory.assert_not_called()

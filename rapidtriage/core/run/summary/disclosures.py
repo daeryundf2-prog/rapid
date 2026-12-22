@@ -1,0 +1,176 @@
+"""Report-facing limits of a run."""
+
+from __future__ import annotations
+
+from collections import Counter
+from collections.abc import Mapping, Sequence
+
+REGISTRY_CONTEXT_KEYS = (
+    "computer_name",
+    "os_version",
+    "current_control_set",
+    "last_shutdown_at",
+    "timezone",
+    "transaction_log_disclosures",
+    "cap_disclosure",
+)
+MISSING_TOOL_NOTES = {
+    "yara": "YARA 엔진 없음: .yar 규칙은 문자열 규칙으로만 적용(condition·정규식·모듈 미평가)",
+    "tesseract": "Tesseract OCR 없음: 이미지 전용 PDF·이미지 텍스트는 색인되지 않음",
+    "sleuthkit": "Sleuth Kit(fls/icat) 없음: 폴더 입력은 파일시스템 목록·삭제 파일 정보 없이 분석",
+}
+
+
+def detect_missing_tools() -> dict[str, dict[str, object]]:
+    import importlib.util
+    import shutil
+
+    yara_module = importlib.util.find_spec("yara") is not None
+    tools = {
+        "yara": yara_module or shutil.which("yara") is not None,
+        "tesseract": shutil.which("tesseract") is not None,
+        "sleuthkit": shutil.which("fls") is not None and shutil.which("icat") is not None,
+    }
+    return {
+        name: {"available": available, "note": "" if available else MISSING_TOOL_NOTES[name]}
+        for name, available in tools.items()
+    }
+
+
+def not_indexed_document_status_counts(docs_payload: Mapping[str, object]) -> dict[str, int] | None:
+    """``text_status`` counts of the document candidates whose text was not indexed (no text extracted).
+
+    ``ok`` with empty text counts as ``no-text``. ``None`` when the payload has no candidate list.
+    """
+    candidates = docs_payload.get("candidates")
+    if not isinstance(candidates, list):
+        return None
+    counts: Counter[str] = Counter()
+    for item in candidates:
+        if isinstance(item, Mapping) and not int(item.get("text_length") or 0):
+            status = str(item.get("text_status") or "unknown")
+            counts["no-text" if status == "ok" else status] += 1
+    return dict(sorted(counts.items()))
+
+
+def build_run_disclosures(
+    *,
+    files_payload: Mapping[str, object],
+    docs_payload: Mapping[str, object],
+    timeline_payload: Mapping[str, object],
+    indicators_payload: Mapping[str, object],
+    artifact_payloads: Mapping[str, Mapping[str, object]],
+    steps: Sequence[Mapping[str, object]],
+) -> dict[str, object]:
+    """Report-facing limits of this run (parser-quality r1, plan section 2)."""
+    files_summary = files_payload.get("summary") if isinstance(files_payload.get("summary"), Mapping) else {}
+    docs_summary = docs_payload.get("summary") if isinstance(docs_payload.get("summary"), Mapping) else {}
+    timeline_summary = timeline_payload.get("summary") if isinstance(timeline_payload.get("summary"), Mapping) else {}
+    indicator_summary = indicators_payload.get("summary") if isinstance(indicators_payload.get("summary"), Mapping) else {}
+    registry_context: dict[str, object] = {}
+    collection_notes: dict[str, list[str]] = {}
+    for kind, payload in artifact_payloads.items():
+        summary = payload.get("summary") if isinstance(payload.get("summary"), Mapping) else {}
+        notes = summary.get("collection_notes")
+        if isinstance(notes, list) and notes:
+            collection_notes[kind] = [str(item) for item in notes]
+        if kind == "windows-registry" and not registry_context:
+            for row in payload.get("artifacts") or []:
+                if isinstance(row, Mapping) and row.get("artifact_type") == "registry-summary":
+                    details = row.get("details") if isinstance(row.get("details"), Mapping) else {}
+                    registry_context = {key: details.get(key) for key in REGISTRY_CONTEXT_KEYS if details.get(key) not in (None, "", [], {})}
+                    break
+    timezone = timeline_summary.get("timezone") if isinstance(timeline_summary.get("timezone"), Mapping) else {}
+    return {
+        "time_origin": files_summary.get("time_origin"),
+        "acquisition_copy_note": (
+            "폴더(추출 사본) 입력: 파일의 호스트 수정·생성·접근 시각은 취득/복사 시각이므로 "
+            "source_file_* 로만 기록하고 타임라인 이벤트로 쓰지 않았습니다."
+            if files_summary.get("time_origin") == "acquisition-copy"
+            else ""
+        ),
+        "atime_note": ACCESS_TIME_NOTE,
+        "timezone": dict(timezone),
+        "registry_context": registry_context,
+        "missing_tools": detect_missing_tools(),
+        "caps": {
+            str(step.get("name")): list(step.get("cap_disclosures") or [])
+            for step in steps
+            if step.get("cap_disclosures")
+        },
+        "timeline_excluded": {
+            "out_of_range": timeline_summary.get("out_of_range_excluded_count", 0),
+            "duplicates": timeline_summary.get("duplicate_events_removed", 0),
+            "copy_time_candidates": timeline_summary.get("acquisition_copy_time_candidates_not_emitted", 0),
+            # Artifact rows with evidence times that produced no timeline event, by type.
+            "unmapped_artifact_type_counts": dict(timeline_summary.get("unmapped_artifact_type_counts") or {}),
+            "excluded_artifact_type_counts": dict(timeline_summary.get("excluded_artifact_type_counts") or {}),
+        },
+        "documents": {
+            "candidate_count": docs_summary.get("candidate_count", 0),
+            "match_count": docs_summary.get("match_count", 0),
+            "indexed_with_text_count": docs_summary.get("indexed_with_text_count"),
+            "encrypted_count": docs_summary.get("encrypted_count"),
+            "zero_text_count": docs_summary.get("zero_text_count"),
+            "text_status_counts": docs_summary.get("text_status_counts", {}),
+            # Why the documents without text were not indexed, by text_status (D26 #6).
+            "not_indexed_status_counts": not_indexed_document_status_counts(docs_payload),
+            # Text-extraction byte caps (core/docs.py build_docs_size_cap_disclosure).
+            "size_caps": dict(docs_summary["size_caps"]) if isinstance(docs_summary.get("size_caps"), Mapping) else None,
+        },
+        "indicators": {
+            **({"kernel": indicators_payload["indicator_kernel"]} if "indicator_kernel" in indicators_payload else {}),
+            "display_label": indicator_summary.get("display_label"),
+            "rule_count": indicator_summary.get("rule_count", 0),
+            "total_before_cap": indicator_summary.get("total_before_cap"),
+            "truncated": indicator_summary.get("truncated"),
+            "rule_status_message": indicator_summary.get("rule_status_message"),
+            # Indicator cap (core/indicators.py indicator_cap_policy).
+            "cap_policy": dict(indicator_summary["cap_policy"]) if isinstance(indicator_summary.get("cap_policy"), Mapping) else None,
+        },
+        "files": {
+            "excluded_file_count": files_summary.get("excluded_file_count"),
+            "exclusion_reason_counts": files_summary.get("exclusion_reason_counts", {}),
+            "excluded_category_counts": files_summary.get("excluded_category_counts", {}),
+        },
+        "collection_notes": collection_notes,
+        "input_row_truncation": summarize_input_row_truncation(steps),
+    }
+
+
+def _count_values(value: object) -> int:
+    if not isinstance(value, Mapping):
+        return 0
+    return sum(int(item) for item in value.values() if isinstance(item, int) and not isinstance(item, bool))
+
+
+def summarize_input_row_truncation(steps: Sequence[Mapping[str, object]]) -> dict[str, object]:
+    """Aggregate of the per-step ``row_truncation`` (core/run/steps.py).
+
+    ``payload_truncated_rows`` counts rows whose stored value is only part of
+    the original (plus ``*_truncated_rows``/``*_truncated_count`` counters);
+    any payload cut is ``level=warning``. ``preview_truncated_rows`` counts
+    display-preview cuts only (record value kept): ``level=notice``.
+    """
+    by_step: dict[str, dict[str, object]] = {}
+    payload_rows = 0
+    preview_rows = 0
+    for step in steps:
+        disclosure = step.get("row_truncation")
+        if not isinstance(disclosure, Mapping):
+            continue
+        by_step[str(step.get("name") or "")] = dict(disclosure)
+        payload_rows += int(disclosure.get("rows_with_truncation") or 0) + _count_values(disclosure.get("count_fields"))
+        preview_rows += int(disclosure.get("preview_only_rows") or 0) + _count_values(disclosure.get("preview_count_fields"))
+    return {
+        "payload_truncated_rows": payload_rows,
+        "preview_truncated_rows": preview_rows,
+        "level": "warning" if payload_rows else ("notice" if preview_rows else "none"),
+        "by_step": by_step,
+    }
+
+
+ACCESS_TIME_NOTE = (
+    "source_file_atime(마지막 접근 시각)은 호스트에서 마지막 접근 시각 갱신이 켜져 있으면 "
+    "이 도구가 파일을 읽은 시각을 반영할 수 있으므로 사용자 행위 증거로 쓰지 마십시오."
+)

@@ -1,11 +1,11 @@
 import os
 import tempfile
 import unittest
+from contextlib import ExitStack
 from pathlib import Path
-from unittest.mock import patch
 
-from rapidtriage.core import collection_index as collect
 from rapidtriage.core import files
+from tests.collection_patch import patch_lookup
 
 
 class ProviderOpenTests(unittest.TestCase):
@@ -19,13 +19,10 @@ class ProviderOpenTests(unittest.TestCase):
         self.provider_path = files._SnapshotPath(self.path)
         # Exercise provider I/O independently of the admission policy. The
         # expectation can come directly from enumeration without any prefetched head.
-        expectation = patch.object(collect, "read_expectation",
-                                   return_value=(self.path, self.expected), create=True)
-        expectation.start()
-        self.addCleanup(expectation.stop)
-        changed = patch.object(collect, "note_changed", create=True)
-        self.changed = changed.start()
-        self.addCleanup(changed.stop)
+        lookups = ExitStack()
+        self.addCleanup(lookups.close)
+        lookups.enter_context(patch_lookup("read_expectation", return_value=(self.path, self.expected)))
+        self.changed = lookups.enter_context(patch_lookup("note_changed"))
 
     def test_open_preserves_native_file_semantics_and_explicit_close(self):
         with self.provider_path.open("rt", buffering=2, encoding="utf-16le", errors="strict", newline="") as stream:

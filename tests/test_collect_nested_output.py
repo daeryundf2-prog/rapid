@@ -40,7 +40,7 @@ class NestedOutputTests(unittest.TestCase):
             self.assertIsNone(collect.indexed_hashes(early, early.stat()))
             return result
 
-        with patch.object(run, "build_run_input_fingerprint", side_effect=observe) as observed:
+        with patch.object(run.input_proof, "build_run_input_fingerprint", side_effect=observe) as observed:
             run.run_triage_mode(self.root, mode="fraud", output_dir=output, overwrite=True)
         observed.assert_called_once()
         inventory = json.loads((output / "rapidtriage-files.json").read_bytes())
@@ -63,7 +63,7 @@ class NestedOutputTests(unittest.TestCase):
             self.assertEqual(created in files.iter_evidence_paths(input_root.root_path), live)
             return {}
 
-        with patch.object(run, "_run_triage_stages", side_effect=observe) as stages:
+        with patch.object(run.pipeline, "_run_triage_stages", side_effect=observe) as stages:
             run.run_triage_mode(self.root, mode="fraud", output_dir=output, overwrite=True)
         stages.assert_called_once()
 

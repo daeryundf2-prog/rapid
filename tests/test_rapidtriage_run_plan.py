@@ -104,9 +104,9 @@ def slow_provider(kind: str = "eventlog", rows: int = 200_000, *, single_worker:
         return real(name)
 
     with contextlib.ExitStack() as stack:
-        stack.enter_context(mock.patch.object(core_artifacts, "get_artifact_collector", side_effect=fake))
+        stack.enter_context(mock.patch.object(core_artifacts.collection, "get_artifact_collector", side_effect=fake))
         if single_worker:
-            stack.enter_context(mock.patch.object(run_module, "artifact_scheduler_workers", return_value=1))
+            stack.enter_context(mock.patch.object(run_module.artifact_collection, "artifact_scheduler_workers", return_value=1))
         yield
 
 
@@ -456,9 +456,9 @@ class RunControlPipelineTests(unittest.TestCase):
 
         trigger = threading.Thread(target=cancel_when_stuck, daemon=True)
         try:
-            with mock.patch.object(core_artifacts, "get_artifact_collector", side_effect=fake), mock.patch.object(
-                run_module, "artifact_scheduler_workers", return_value=1
-            ), mock.patch.object(core_artifacts, "PROVIDER_STOP_GRACE_SECONDS", 0.5):
+            with mock.patch.object(core_artifacts.collection, "get_artifact_collector", side_effect=fake), mock.patch.object(
+                run_module.artifact_collection, "artifact_scheduler_workers", return_value=1
+            ), mock.patch.object(core_artifacts.streaming, "PROVIDER_STOP_GRACE_SECONDS", 0.5):
                 trigger.start()
                 started = time.monotonic()
                 summary = run_triage_mode(self.root, mode="hacking", output_dir=self.output_dir)

@@ -22,6 +22,7 @@ from rapidtriage.artifacts.windows import filesystem as fs_collectors
 from rapidtriage.core import collection_index as collect
 from rapidtriage.core import e01_extract_engine, e01_native
 from rapidtriage.core import files as files_module
+from tests.collection_patch import patch_lookup
 from tests.ntfs_volume_gen import PARTITION_SECTOR, SECTOR, build_disk_image
 
 NEVER_SKIP_NAMES = e01_extract_engine.SELECTIVE_EXTRACT_NEVER_SKIP_NAMES
@@ -156,7 +157,7 @@ class SelectiveExtractTests(unittest.TestCase):
             path.relative_to(full_root).as_posix()
             for path in files_module.iter_evidence_files(full_root)
         }
-        with patch.object(collect, "index_for", lambda path, _idx=selective_index: (
+        with patch_lookup("index_for", lambda path, _idx=selective_index: (
             _idx if str(path).startswith(str(selective_root)) else None
         )):
             selective_paths = {
@@ -187,7 +188,7 @@ class SelectiveExtractTests(unittest.TestCase):
         selective_path = next(
             extract_dir / relative for _key, (relative, _size) in selective_index.catalog_only.items()
         )
-        with patch.object(collect, "index_for", lambda _path, _idx=selective_index: _idx):
+        with patch_lookup("index_for", lambda _path, _idx=selective_index: _idx):
             data = collect.catalog_only_bytes(selective_path)
         self.assertIsNotNone(data)
         self.assertEqual(data, (self.full_stage / "fs" / selective_path.relative_to(extract_dir)).read_bytes())
@@ -226,7 +227,7 @@ class SelectiveExtractTests(unittest.TestCase):
         selective_root = self.selective_stage / "fs"
 
         def mismatch_keys(root, index):
-            with patch.object(collect, "index_for", lambda p, _i=index: (
+            with patch_lookup("index_for", lambda p, _i=index: (
                 _i if str(p).startswith(str(root)) else None
             )):
                 records = list(fs_collectors.collect_signature_mismatch_artifacts(root))

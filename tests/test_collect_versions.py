@@ -41,7 +41,7 @@ class CollectionVersionTests(unittest.TestCase):
                         return native.scan_files(jobs, workers)
                     return [collection_index._scan_file(job) for job in jobs]
 
-            with patch.object(collection_index, "selected_module", return_value=Backend()):
+            with patch.object(collection_index.index, "selected_module", return_value=Backend()):
                 files.enable_evidence_path_cache(root, prefetch_hashes=False)
             try:
                 if not edit_before_scan:

@@ -87,7 +87,7 @@ class EngineAuditProperties(unittest.TestCase):
             with (
                 patch.dict(os.environ, {"RAPIDTRIAGE_E01_EXTRACT_ENGINE": "rust"}),
                 patch.object(e01_extract_engine, "load_extract_extension", return_value=(SimpleNamespace(), "")),
-                patch.object(run, "extract_e01_to_directory", return_value=result),
+                patch.object(run.input_preparation, "extract_e01_to_directory", return_value=result),
             ):
                 run.run_triage_mode(source, mode="fraud", output_dir=output, case_db=False)
             receipt = json.loads((output / "rapidtriage-run-audit.json").read_text(encoding="utf-8"))

@@ -2212,7 +2212,7 @@ class RapidTriageRunTests(unittest.TestCase):
             def unavailable(*, input_jsonl, output_parquet, row_group_size=100_000):
                 raise run_module.ColumnarStoreUnavailable("pyarrow is not installed")
 
-            run_module.convert_jsonl_to_parquet = unavailable
+            run_module.columnar_sidecar.convert_jsonl_to_parquet = unavailable
             try:
                 payload = run_triage_mode(
                     root,
@@ -2223,7 +2223,7 @@ class RapidTriageRunTests(unittest.TestCase):
                     columnar_store=True,
                 )
             finally:
-                run_module.convert_jsonl_to_parquet = original
+                run_module.columnar_sidecar.convert_jsonl_to_parquet = original
 
             sidecar = json.loads(
                 (output_dir / "rapidtriage-columnar-artifacts-sidecar.json").read_text(encoding="utf-8")

@@ -45,15 +45,11 @@ def build_step_rows(
     outputs: Mapping[str, Path],
     reused_outputs: set[str] | None = None,
 ) -> list[dict[str, object]]:
-    reused_outputs = reused_outputs or set()
     provider_count = len(manifest_payload.get("providers", []))
-    artifact_count_by_kind = {
-        kind: int(payload.get("summary", {}).get("artifact_count", 0))
-        for kind, payload in artifact_payloads.items()
-    }
+    timeline_count = int(timeline_payload.get("summary", {}).get("event_count", 0))
+    indicator_count = int(indicators_payload.get("summary", {}).get("indicator_count", 0))
     rows: list[dict[str, object]] = [
-        mark_reused_step(
-            annotate_step(
+        annotate_step(
             {
                 "name": "manifest",
                 "status": "completed",
@@ -62,11 +58,8 @@ def build_step_rows(
             },
             warning_level="notice" if provider_count == 0 else "none",
             warning_messages=["No manifest providers were collected."] if provider_count == 0 else [],
-            ),
-            reused_outputs,
         ),
-        mark_reused_step(
-            annotate_step(
+        annotate_step(
             {
                 "name": "docs",
                 "status": "completed",
@@ -76,11 +69,8 @@ def build_step_rows(
             },
             warning_level=docs_warning_level(docs_payload),
             warning_messages=docs_warning_messages(docs_payload),
-            ),
-            reused_outputs,
         ),
-        mark_reused_step(
-            annotate_step(
+        annotate_step(
             {
                 "name": "docs-index",
                 "status": "completed",
@@ -91,11 +81,8 @@ def build_step_rows(
             },
             warning_level=docs_index_warning_level(docs_payload),
             warning_messages=docs_index_warning_messages(docs_payload),
-            ),
-            reused_outputs,
         ),
-        mark_reused_step(
-            annotate_step(
+        annotate_step(
             {
                 "name": "files",
                 "status": "completed",
@@ -105,118 +92,46 @@ def build_step_rows(
             },
             warning_level=files_warning_level(files_payload),
             warning_messages=files_warning_messages(files_payload),
-            ),
-            reused_outputs,
+        ),
+        *(
+            _artifact_step(kind, payload, output=outputs[f"artifacts_{kind}"])
+            for kind, payload in artifact_payloads.items()
+        ),
+        build_extract_step("docs-extract", outputs["docs_extract_manifest"], docs_extract_payload),
+        build_extract_step("files-extract", outputs["files_extract_manifest"], files_extract_payload),
+        annotate_step(
+            {
+                "name": "timeline",
+                "status": "completed",
+                "output": str(outputs["timeline"]),
+                "event_count": timeline_count,
+                "report": str(outputs["timeline_report"]),
+            },
+            warning_level="notice" if timeline_count == 0 else "none",
+            warning_messages=[
+                "No timeline events were produced. Confirm the source has supported timestamps/artifacts."
+            ]
+            if timeline_count == 0
+            else [],
+        ),
+        annotate_step(
+            {
+                "name": "indicators",
+                "status": "completed",
+                "output": str(outputs["indicators"]),
+                "indicator_count": indicator_count,
+                "matched_indicator_count": int(indicators_payload.get("summary", {}).get("matched_indicator_count", 0)),
+            },
+            warning_level="notice" if indicator_count == 0 else "none",
+            warning_messages=[
+                "No URL, domain, IP, or hash indicators were summarized from the run outputs."
+            ]
+            if indicator_count == 0
+            else [],
         ),
     ]
-    for kind, payload in artifact_payloads.items():
-        artifact_count = artifact_count_by_kind[kind]
-        kind_summary = payload.get("summary", {}) if isinstance(payload.get("summary"), Mapping) else {}
-        parser_error_count = int(kind_summary.get("parser_error_count", 0))
-        skipped = str(kind_summary.get("collection_status") or "") == "skipped"
-        notes = [str(item) for item in kind_summary.get("collection_notes") or [] if str(item)]
-        skip_reasons = kind_summary.get("skip_reasons") if isinstance(kind_summary.get("skip_reasons"), Mapping) else {}
-        error_reasons = (
-            kind_summary.get("parser_error_reasons")
-            if isinstance(kind_summary.get("parser_error_reasons"), Mapping)
-            else {}
-        )
-        messages: list[str]
-        if parser_error_count:
-            level = "failed"
-            # One message, as before: the reason breakdown and the next action ride
-            # along so they do not inflate ``summary.counts.validation_issues``.
-            parts = [f"{kind} parser reported {parser_error_count} isolated error(s)."]
-            if error_reasons:
-                breakdown = ", ".join(
-                    f"{REASON_LABELS_KO.get(str(reason), str(reason))} {count}건"
-                    for reason, count in error_reasons.items()
-                )
-                parts.append(f"사유: {breakdown}.")
-            parts.extend(reason_next_actions(error_reasons))
-            messages = [" ".join(parts)]
-        elif skipped:
-            level = "notice"
-            reasons = ", ".join(f"{reason} ({count})" for reason, count in skip_reasons.items()) or "의존성 없음"
-            messages = [f"{kind} 수집 건너뜀: {reasons}"]
-        elif artifact_count == 0:
-            level = "notice"
-            messages = [f"No {kind} artifact rows were collected."]
-        else:
-            level = "none"
-            messages = []
-        messages.extend(f"{kind}: {note}" for note in notes)
-        if notes and level == "none":
-            level = "notice"
-        row = {
-            "name": f"artifacts-{kind}",
-            "status": "failed_isolated" if parser_error_count else ("skipped" if skipped else "completed"),
-            "output": str(outputs[f"artifacts_{kind}"]),
-            "artifact_count": artifact_count,
-            "parser_error_count": parser_error_count,
-            **({"parser_error_reasons": dict(error_reasons)} if error_reasons else {}),
-        }
-        if notes:
-            row["collection_notes"] = notes
-        if skip_reasons:
-            row["skip_reasons"] = dict(skip_reasons)
-        rows.append(mark_reused_step(annotate_step(row, warning_level=level, warning_messages=messages), reused_outputs))
-    docs_extract_step = build_extract_step(
-        "docs-extract",
-        outputs["docs_extract_manifest"],
-        docs_extract_payload,
-    )
-    files_extract_step = build_extract_step(
-        "files-extract",
-        outputs["files_extract_manifest"],
-        files_extract_payload,
-    )
-    timeline_count = int(timeline_payload.get("summary", {}).get("event_count", 0))
-    indicator_count = int(indicators_payload.get("summary", {}).get("indicator_count", 0))
-    matched_indicator_count = int(indicators_payload.get("summary", {}).get("matched_indicator_count", 0))
-    rows.extend(
-        [
-            docs_extract_step,
-            files_extract_step,
-            mark_reused_step(
-                annotate_step(
-                {
-                    "name": "timeline",
-                    "status": "completed",
-                    "output": str(outputs["timeline"]),
-                    "event_count": timeline_count,
-                    "report": str(outputs["timeline_report"]),
-                },
-                warning_level="notice" if timeline_count == 0 else "none",
-                warning_messages=[
-                    "No timeline events were produced. Confirm the source has supported timestamps/artifacts."
-                ]
-                if timeline_count == 0
-                else [],
-                ),
-                reused_outputs,
-            ),
-            mark_reused_step(
-                annotate_step(
-                {
-                    "name": "indicators",
-                    "status": "completed",
-                    "output": str(outputs["indicators"]),
-                    "indicator_count": indicator_count,
-                    "matched_indicator_count": matched_indicator_count,
-                },
-                warning_level="notice" if indicator_count == 0 else "none",
-                warning_messages=[
-                    "No URL, domain, IP, or hash indicators were summarized from the run outputs."
-                ]
-                if indicator_count == 0
-                else [],
-                ),
-                reused_outputs,
-            ),
-        ]
-    )
-    rows = [mark_reused_step(row, reused_outputs) for row in rows]
+    for row in rows:
+        mark_reused_step(row, reused_outputs or set())
     payload_by_step: dict[str, Mapping[str, object]] = {
         "docs": docs_payload,
         "files": files_payload,
@@ -227,6 +142,61 @@ def build_step_rows(
     apply_cap_disclosures(rows, payload_by_step)
     apply_row_truncation_warnings(rows, timeline_payload=timeline_payload, docs_payload=docs_payload)
     return rows
+
+
+def _artifact_step(kind: str, payload: Mapping[str, object], *, output: Path) -> dict[str, object]:
+    """Step row of one provider: its row and error counts and why it has none or failed."""
+    artifact_count = int(payload.get("summary", {}).get("artifact_count", 0))
+    kind_summary = payload.get("summary", {}) if isinstance(payload.get("summary"), Mapping) else {}
+    parser_error_count = int(kind_summary.get("parser_error_count", 0))
+    skipped = str(kind_summary.get("collection_status") or "") == "skipped"
+    notes = [str(item) for item in kind_summary.get("collection_notes") or [] if str(item)]
+    skip_reasons = kind_summary.get("skip_reasons") if isinstance(kind_summary.get("skip_reasons"), Mapping) else {}
+    error_reasons = (
+        kind_summary.get("parser_error_reasons")
+        if isinstance(kind_summary.get("parser_error_reasons"), Mapping)
+        else {}
+    )
+    messages: list[str]
+    if parser_error_count:
+        level = "failed"
+        # One message, as before: the reason breakdown and the next action ride
+        # along so they do not inflate ``summary.counts.validation_issues``.
+        parts = [f"{kind} parser reported {parser_error_count} isolated error(s)."]
+        if error_reasons:
+            breakdown = ", ".join(
+                f"{REASON_LABELS_KO.get(str(reason), str(reason))} {count}건"
+                for reason, count in error_reasons.items()
+            )
+            parts.append(f"사유: {breakdown}.")
+        parts.extend(reason_next_actions(error_reasons))
+        messages = [" ".join(parts)]
+    elif skipped:
+        level = "notice"
+        reasons = ", ".join(f"{reason} ({count})" for reason, count in skip_reasons.items()) or "의존성 없음"
+        messages = [f"{kind} 수집 건너뜀: {reasons}"]
+    elif artifact_count == 0:
+        level = "notice"
+        messages = [f"No {kind} artifact rows were collected."]
+    else:
+        level = "none"
+        messages = []
+    messages.extend(f"{kind}: {note}" for note in notes)
+    if notes and level == "none":
+        level = "notice"
+    row = {
+        "name": f"artifacts-{kind}",
+        "status": "failed_isolated" if parser_error_count else ("skipped" if skipped else "completed"),
+        "output": str(output),
+        "artifact_count": artifact_count,
+        "parser_error_count": parser_error_count,
+        **({"parser_error_reasons": dict(error_reasons)} if error_reasons else {}),
+    }
+    if notes:
+        row["collection_notes"] = notes
+    if skip_reasons:
+        row["skip_reasons"] = dict(skip_reasons)
+    return annotate_step(row, warning_level=level, warning_messages=messages)
 
 
 # --- row-level truncation (parser-quality r2) --------------------------------

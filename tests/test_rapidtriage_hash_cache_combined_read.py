@@ -73,7 +73,7 @@ class CombinedReadRegressionTests(unittest.TestCase):
                 os.utime(b, ns=(stat.st_atime_ns, stat.st_mtime_ns + 5_000_000_000))
                 return result
 
-            with mock.patch.object(files, "apply_file_signature_profile", signature_then_mutate):
+            with mock.patch.object(files.scan, "apply_file_signature_profile", signature_then_mutate):
                 result = files.run_files_scan(root)
             row = next(r for r in result["candidates"] if Path(str(r["path"])).name == "b.txt")
             actual = hashlib.sha256(b.read_bytes()).hexdigest()
