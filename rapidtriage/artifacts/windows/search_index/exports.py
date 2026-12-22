@@ -171,7 +171,7 @@ def iter_json_rows(data: bytes, *, json_lines: bool) -> Iterable[Mapping[str, ob
         payload = json.loads(text)
     except json.JSONDecodeError:
         return
-    rows = payload if isinstance(payload, list) else payload.get("rows", []) if isinstance(payload, Mapping) else []
-    for row in rows:
+    rows = payload.get("rows") if isinstance(payload, Mapping) else payload
+    for row in rows if isinstance(rows, list) else []:
         if isinstance(row, Mapping):
             yield row

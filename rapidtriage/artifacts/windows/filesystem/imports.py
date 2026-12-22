@@ -73,8 +73,8 @@ def _json_rows(path: Path, text: str) -> Iterable[Mapping[str, object]]:
         payload = json.loads(text)
     except json.JSONDecodeError:
         return
-    rows = payload if isinstance(payload, list) else payload.get("rows", []) if isinstance(payload, Mapping) else []
-    for row in rows:
+    rows = payload.get("rows") if isinstance(payload, Mapping) else payload
+    for row in rows if isinstance(rows, list) else []:
         if isinstance(row, Mapping):
             yield row
 

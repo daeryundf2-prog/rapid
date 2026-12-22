@@ -444,7 +444,9 @@ def iter_json_rows(path: Path, stats: dict[str, object]) -> Iterable[tuple[int |
     if isinstance(payload, list):
         rows = payload
     elif isinstance(payload, Mapping):
-        rows = payload.get("events") or payload.get("Events") or payload.get("records") or payload.get("Rows") or [payload]
+        rows = payload.get("events") or payload.get("Events") or payload.get("records") or payload.get("Rows")
+        if not isinstance(rows, (list, Mapping)):
+            rows = [payload]
     else:
         rows = []
     for element, row in enumerate(rows):

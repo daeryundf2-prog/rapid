@@ -145,6 +145,23 @@ class JsonLinesSeparatorTests(TemporaryRoot):
         self.assertEqual([offset for offset, _text in fragments], [0, len(first.encode())])
 
 
+class RowsWrapperTests(TemporaryRoot):
+    """RFC 8259 §3: null, numbers and strings are values too; a "rows" member that is no array holds no rows."""
+
+    def test_rows_member_that_is_not_an_array(self) -> None:
+        for value in ("null", "5", '"text"', "{}"):
+            data = f'{{"rows": {value}}}'.encode()
+            path = self.write("rows.json", data)
+            with self.subTest(value=value):
+                self.assertEqual(list(search_exports.iter_json_rows(data, json_lines=False)), [])
+                self.assertEqual(list(srum_export.iter_json_rows(path)), [])
+                self.assertEqual(list(filesystem_imports.iter_json_rows(path)), [])
+
+    def test_event_with_a_scalar_field_named_like_a_wrapper(self) -> None:
+        path = self.write("security.json", b'{"EventID": 4624, "records": 5}')
+        stats: dict[str, object] = {}
+        self.assertEqual([record.details["event_id"] for record in collect_json_like_events(path, stats=stats)], ["4624"])
+        self.assertNotIn("rows_failed", stats)
 
 
 class JsonEventTests(TemporaryRoot):
