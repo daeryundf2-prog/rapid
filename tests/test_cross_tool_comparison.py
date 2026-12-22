@@ -16,6 +16,7 @@ from unittest import mock
 
 from rapidtriage.core.cross_tool import datasets
 from rapidtriage.core.cross_tool.comparison import compare_datasets
+from rapidtriage.core.cross_tool.ese import infer_ese_family
 from rapidtriage.core.cross_tool.event_logs import evtx_timestamp_identity
 from rapidtriage.core.cross_tool.limits import CrossToolValidationError
 from rapidtriage.core.cross_tool.normalize import (
@@ -31,6 +32,11 @@ from rapidtriage.core.cross_tool.normalize import (
     value_for_key,
 )
 from rapidtriage.core.cross_tool.trusted_manifest import file_integrity
+from rapidtriage.core.cross_tool.windows_activity import (
+    infer_execution_artifact_family,
+    infer_system_artifact_family,
+    infer_user_activity_family,
+)
 
 ALICE = "S-1-5-21-1111-2222-3333-1001"
 
@@ -402,6 +408,23 @@ class NormalizationTests(unittest.TestCase):
         ):
             with self.subTest(row=row):
                 self.assertEqual(value_for_key(row, "record_id"), value)
+
+    def test_the_family_of_a_row_comes_from_its_type_before_its_paths(self) -> None:
+        powershell = "C:\\Windows\\System32\\WindowsPowerShell\\p.ps1"
+        for infer, row, family in (
+            (infer_system_artifact_family, {"artifact_type": "wmi-subscription", "path": powershell}, "wmi"),
+            (infer_system_artifact_family, {"artifact_type": "wmi-subscription", "path": "C:\\Windows\\System32\\Tasks\\x"}, "wmi"),
+            (infer_system_artifact_family, {"artifact_type": "prefetch-file", "path": powershell}, ""),
+            (infer_system_artifact_family, {"SourcePath": "C:\\ProgramData\\Microsoft\\Windows\\WER\\ReportArchive\\a\\Report.wer"}, "wer"),
+            (infer_system_artifact_family, {"SourcePath": "C:\\Windows\\System32\\Tasks\\Updater"}, "task"),
+            (infer_execution_artifact_family, {"artifact_type": "prefetch-file", "path": "C:/Users/Adam/x.exe"}, ""),
+            (infer_execution_artifact_family, {"artifact_type": "bam-entry", "path": "C:/Tools/AmcacheParser.exe"}, "bam"),
+            (infer_execution_artifact_family, {"KeyPath": "HKLM\\SYSTEM\\ControlSet001\\Services\\dam\\State\\UserSettings\\S-1-5-18"}, "dam"),
+            (infer_user_activity_family, {"artifact_type": "lnk-file", "path": "C:/Users/kim/prefetch notes.lnk"}, "lnk"),
+            (infer_ese_family, {"table_name": "SystemIndex_PropertyStore", "ItemPath": "C:/Windows/System32/sru/SRUDB.dat"}, "windows-edb"),
+        ):
+            with self.subTest(row=row):
+                self.assertEqual(infer(row), family)
 
     def test_paths_that_are_not_registry_keys(self) -> None:
         for value in ("C:\\Windows\\System32", "/home/kim", "Software", ""):
