@@ -41,6 +41,7 @@ from rapidtriage.core.extraction_failures.sidecars import (
 from rapidtriage.core.extraction_failures.stage_files import (
     EXTRACTION_INODE_MAP_NAME,
     GAP_RECOVERY_SUMMARY_NAME,
+    ZERO_BYTE_LISTING_NAME,
 )
 from tests.test_rapidtriage_extraction_gaps import LONG_REL, fls_row
 
@@ -95,6 +96,29 @@ class LossyNameTests(TempCase):
         ):
             with self.subTest(hint=hint):
                 self.assertIs(exists_in_extraction(self.root, hint), present)
+
+    def test_a_lossy_path_needs_a_file_of_the_listed_size(self) -> None:
+        self.put("Users/\uac00\ub098/a.txt")
+        self.put("Users/\ub2e4\ub77c/a.txt")
+        (self.root / "Users" / "\ub2e4\ub77c" / "a.txt").write_bytes(b"12345")
+        for hint, size, present in (("Users/??/a.txt", 5, True), ("Users/??/a.txt", 1, True), ("Users/??/a.txt", 0, False), ("Users/??/?.txt", 2, False)):
+            with self.subTest(hint=hint, size=size):
+                self.assertIs(exists_in_extraction(self.root, hint, size), present)
+
+    def test_a_listed_file_is_not_taken_for_another_one_with_a_similar_name(self) -> None:
+        """tsk_recover (TskRecover::processFile) writes no file for size 0, so the file on disk is inode 100."""
+        self.put("U/\uac00\ub098.txt")
+        (self.root / "U" / "\uac00\ub098.txt").write_bytes(b"0123456789")
+        listing = fls_row("r/r 100-128-1", "U/??.txt", 10) + fls_row("r/r 101-128-1", "U/??.txt", 0)
+
+        def runner(command, dest: Path) -> subprocess.CompletedProcess:
+            Path(dest).parent.mkdir(parents=True, exist_ok=True)
+            Path(dest).write_bytes(listing)
+            return subprocess.CompletedProcess(command, 0, b"", "")
+
+        run_extraction_gap_recovery(stage=self.stage, extract_dir=self.root, image="x", offset_sector=0, stream_runner=runner)
+        zero = json.loads((self.stage / ZERO_BYTE_LISTING_NAME).read_text(encoding="utf-8"))
+        self.assertEqual([row["inode"] for row in zero["files"]], [101])
 
     def test_brackets_in_names_are_literal(self) -> None:
         self.put("[ab]\uac00.txt")

@@ -126,38 +126,42 @@ def gap_recovery_workers() -> int:
         return 4
 
 
-def exists_in_extraction(extract_dir: Path, relative_hint: str) -> bool:
+def exists_in_extraction(extract_dir: Path, relative_hint: str, size: int | None = None) -> bool:
     """Whether ``relative_hint`` exists under the extraction root.
 
     Lossy ``?`` components are matched as single-character wildcards against the
-    parent directory listing; extended-length paths avoid ``MAX_PATH``.
+    parent directory listing; extended-length paths avoid ``MAX_PATH``. A wildcard
+    also fits other files, so a lossy path counts only when the file has the listed ``size`` (if given).
     """
     parts = [part for part in relative_hint.split("/") if part]
     if not parts:
         return False
     if "?" not in relative_hint:
         return os.path.lexists(extended_length_path(extract_dir.joinpath(*parts)))
-    current = extended_length_path(extract_dir)
-    for index, part in enumerate(parts):
+    current = [extended_length_path(extract_dir)]
+    for part in parts:
         if "?" not in part:
-            nxt = os.path.join(current, part)
-            if not os.path.lexists(nxt):
-                return False
-            current = nxt
+            current = [path for path in (os.path.join(parent, part) for parent in current) if os.path.lexists(path)]
             continue
-        pattern = fnmatch.translate(part.replace("[", "[[]").casefold())
-        regex = re.compile(pattern)
-        try:
-            names = os.listdir(current)
-        except OSError:
-            return False
-        found = next((name for name in names if regex.match(unicodedata.normalize("NFC", name).casefold())), None)
-        if found is None:
-            return False
-        current = os.path.join(current, found)
-        if index == len(parts) - 1:
-            return True
-    return True
+        regex = re.compile(fnmatch.translate(part.replace("[", "[[]").casefold()))
+        found = []
+        for parent in current:
+            try:
+                names = os.listdir(parent)
+            except OSError:
+                continue
+            found.extend(
+                os.path.join(parent, name) for name in names if regex.match(unicodedata.normalize("NFC", name).casefold())
+            )
+        current = found
+    return any(size is None or _size_on_disk(path) == size for path in current)
+
+
+def _size_on_disk(path: str) -> int | None:
+    try:
+        return os.lstat(path).st_size
+    except OSError:
+        return None
 
 
 def extraction_path_too_long(extract_dir: Path, relative_hint: str) -> bool:
@@ -215,7 +219,9 @@ def select_long_path_targets(
             qualifies = prefixes.match(key) is not None
         if not qualifies:
             continue
-        if _needs_disk_check(check_disk, extracted_inodes, entry) and exists_in_extraction(extract_dir, entry.name_hint):
+        if _needs_disk_check(check_disk, extracted_inodes, entry) and exists_in_extraction(
+            extract_dir, entry.name_hint, entry.size
+        ):
             continue
         seen.add(entry.inode)
         targets.append(entry)
@@ -347,7 +353,9 @@ def build_zero_byte_listing(
         if extracted_inodes is not None and entry.inode in extracted_inodes:
             skipped_on_disk += 1
             continue
-        if _needs_disk_check(check_disk, extracted_inodes, entry) and exists_in_extraction(extract_dir, entry.name_hint):
+        if _needs_disk_check(check_disk, extracted_inodes, entry) and exists_in_extraction(
+            extract_dir, entry.name_hint, entry.size
+        ):
             skipped_on_disk += 1
             continue
         rows.append(
