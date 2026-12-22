@@ -54,6 +54,7 @@ from ..helpers import (
     worker_record_index_text,
 )
 from ..run_attribution import RUN_IMPORTED_ACTION, run_import_attribution
+from ..run_search_rows import index_run_rows
 from ..schema import (
     apply_schema,
     artifact_fts_is_external,
@@ -210,6 +211,8 @@ class RunImports:
             "indicator_count": self._import_indicators(case_id, evidence_source_id, outputs),
             "event_count": self._import_timeline(case_id, evidence_source_id, outputs),
         }
+        with self.connect() as connection:
+            index_run_rows(connection, evidence_source_id, outputs)
         counts["hash_record_count"] = self._hash_record_count
         counts.update(getattr(self, "_indicator_disclosure", {}) or {})
         counts["artifact_table_row_count"] = int(counts["artifact_count"]) + int(counts["indicator_count"])

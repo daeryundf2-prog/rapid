@@ -25,6 +25,7 @@ fall back to a bounded rowid-order walk of the index tables.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import re
 import sqlite3
@@ -34,6 +35,14 @@ from collections.abc import Callable, Iterator, Mapping, Sequence
 from pathlib import Path
 
 from .case_db.run_attribution import attributed_evidence_source_id
+from .case_db.run_search_rows import (
+    IMPORT_REVISION,
+    EventRows,
+    event_row_index,
+    file_row_index,
+    import_revision,
+    outdated_import_warning,
+)
 from .case_db.schema import artifact_data_select_sql, artifact_row_data_json
 from .docs import build_preview
 from .json_stream import JsonStreamError, iter_array_items
@@ -548,6 +557,7 @@ def fts_unified_matches(
         if evidence_source_id is None:
             raise CaseIndexError("case DB rows cannot be attributed to this run")
         context.evidence_source_id = evidence_source_id
+        context.whole_rows = import_revision(connection, evidence_source_id) >= IMPORT_REVISION
         handlers = {
             "documents": _documents,
             "files": _files,
@@ -589,6 +599,17 @@ def fts_unified_matches(
     return collector.matches, document_errors, ocr_errors
 
 
+def case_index_warnings(db_path: Path, summary: Mapping[str, object]) -> list[str]:
+    """What the case DB index of this run cannot find because an older version built it."""
+    try:
+        with contextlib.closing(sqlite3.connect(f"file:{db_path.as_posix()}?mode=ro", uri=True)) as connection:
+            source_id = attributed_evidence_source_id(connection, summary)
+            warning = outdated_import_warning(connection, [source_id], db_path) if source_id is not None else ""
+    except sqlite3.Error:
+        return []
+    return [warning] if warning else []
+
+
 class _SearchContext:
     def __init__(
         self,
@@ -611,6 +632,8 @@ class _SearchContext:
         self.queries: dict[str, str | None] = {}
         self.collector = collector
         self.evidence_source_id = 0
+        # Whole file and event rows are indexed; an import by an older version indexed some of their columns.
+        self.whole_rows = False
 
     def matched(self, haystack: str) -> list[str]:
         return match_keywords(haystack, self.keywords, search_options=self.search_options, plan=self.plan)
@@ -709,7 +732,8 @@ def _document_errors(outputs: Mapping[str, object]) -> list[dict[str, object]]:
 def _files(connection: sqlite3.Connection, context: _SearchContext, scan: SourceScan, _sources: set[str]) -> None:
     collector = context.collector
     base = context.base_id(connection, "file_record")
-    fts_from, fts_where, params = _match_clause(connection, context, "file_record_fts")
+    index = file_row_index(context.evidence_source_id) if context.whole_rows else "file_record_fts"
+    fts_from, fts_where, params = _match_clause(connection, context, index)
     filters = ""
     filter_params: list[object] = []
     if collector.extensions:
@@ -861,7 +885,9 @@ def _indicators(connection: sqlite3.Connection, context: _SearchContext, scan: S
 def _timeline(connection: sqlite3.Connection, context: _SearchContext, scan: SourceScan, _sources: set[str]) -> None:
     collector = context.collector
     base = context.base_id(connection, "event")
-    fts_from, fts_where, params = _match_clause(connection, context, "event_fts")
+    index = event_row_index(context.evidence_source_id) if context.whole_rows else "event_fts"
+    whole_rows = EventRows(connection, context.evidence_source_id) if context.whole_rows else None
+    fts_from, fts_where, params = _match_clause(connection, context, index)
     sql = (
         "SELECT e.id, e.event_type, e.timestamp, e.timestamp_kind, e.target, e.description, e.source "
         f"FROM {fts_from}event e{' ON e.id = f.rowid' if fts_from else ''} "
@@ -872,14 +898,16 @@ def _timeline(connection: sqlite3.Connection, context: _SearchContext, scan: Sou
         path = str(row["target"] or "")
         if not collector.accepts_path(path):
             continue
-        event = {
-            "timestamp": row["timestamp"],
-            "timestamp_kind": row["timestamp_kind"],
-            "event_type": row["event_type"],
-            "source": row["source"],
-            "path": path,
-            "summary": row["description"],
-        }
+        event = whole_rows.get(int(row["id"])) if whole_rows is not None else None
+        if event is None:
+            event = {
+                "timestamp": row["timestamp"],
+                "timestamp_kind": row["timestamp_kind"],
+                "event_type": row["event_type"],
+                "source": row["source"],
+                "path": path,
+                "summary": row["description"],
+            }
         haystack = json_search_text(json.dumps(event, ensure_ascii=False))
         matched = context.matched(haystack)
         if not matched:
@@ -894,7 +922,7 @@ def _timeline(connection: sqlite3.Connection, context: _SearchContext, scan: Sou
                 "preview": compact_json_preview(event),
                 "search_match": context.match_metadata(haystack),
                 "pointer": f"/events/{int(row['id']) - base}",
-                "metadata": event,
+                "metadata": dict(event),
             }
         )
         if collector.full:

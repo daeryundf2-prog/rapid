@@ -45,6 +45,7 @@ from ..review_conflict import (
     EXPECTED_VERSION_KEY,
 )
 from ..review_verdict import CarriedReviewOrigin
+from ..run_search_rows import upgrade_case_imports
 from ..schema import (
     apply_schema,
     assert_supported_existing_schema_version,
@@ -192,6 +193,10 @@ class CaseDatabase(RunImports):
             apply_schema(connection)
             ensure_case_exists(connection, normalized_case_id)
             payload = rebuild_case_db_search_indexes(connection, normalized_case_id)
+            upgrades = upgrade_case_imports(connection, normalized_case_id)
+            payload["actions"] = [*payload["actions"], *upgrades]
+            if any(action["status"] == "error" for action in upgrades):
+                payload["status"] = "partial"
             insert_audit_event(
                 connection,
                 citation_id=next_citation_id_for_connection(connection, normalized_case_id, "audit"),
@@ -210,7 +215,7 @@ class CaseDatabase(RunImports):
                     ensure_ascii=False,
                     sort_keys=True,
                 ),
-                result="ok" if payload["after"]["status"] == "healthy" else "partial",
+                result="ok" if payload["status"] == "rebuilt" else "partial",
             )
             return payload
 
