@@ -518,7 +518,7 @@ Units are in 512-byte sectors
             e01_path = Path(tmp_dir) / "case.E01"
             e01_path.write_bytes(b"EVF")
 
-            with patch("rapidtriage.core.e01.native_e01_available", return_value=False):
+            with patch("rapidtriage.core.e01.extraction.native_e01_available", return_value=False):
                 with self.assertRaises(E01ExtractionError) as context:
                     extract_e01_to_directory(e01_path, Path(tmp_dir) / "stage", tool_resolver=lambda _: None)
 
@@ -813,7 +813,7 @@ Units are in 512-byte sectors
         with tempfile.TemporaryDirectory() as tmp_dir:
             e01_path = Path(tmp_dir) / "case.E01"
             e01_path.write_bytes(b"EVF")
-            with patch("rapidtriage.core.e01.native_e01_available", return_value=False):
+            with patch("rapidtriage.core.e01.extraction.native_e01_available", return_value=False):
                 with self.assertRaises(E01ExtractionError) as context:
                     extract_e01_to_directory(
                         e01_path,
@@ -1001,7 +1001,7 @@ Units are in 512-byte sectors
             source = root / "synthetic.E01"
             source.write_bytes(b"EVF")
             with (
-                patch("rapidtriage.core.e01.native_e01_available", return_value=True),
+                patch("rapidtriage.core.e01.extraction.native_e01_available", return_value=True),
                 patch("rapidtriage.core.e01_native.extract_e01_native", return_value=fake),
             ):
                 result = extract_e01_to_directory(
@@ -1657,7 +1657,7 @@ Units are in 512-byte sectors
             def resolver(name):
                 return None if name == "ewfmount" else f"/usr/bin/{name}"
 
-            with patch("rapidtriage.core.e01.native_e01_available", return_value=False):
+            with patch("rapidtriage.core.e01.extraction.native_e01_available", return_value=False):
                 with self.assertRaises(E01ExtractionError) as context:
                     extract_e01_to_directory(
                         e01_path,
