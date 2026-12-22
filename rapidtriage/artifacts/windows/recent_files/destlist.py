@@ -50,10 +50,12 @@ def parse_destlist_entries_strict(
     """Decode every DestList entry with the version's documented layout.
 
     v1 (Windows 7/8): fixed 0x72 bytes, path length u16 at 0x70.
-    v3+ (Windows 10/11): fixed 0x82 bytes (access count u32 at 0x74), path
-    length u16 at 0x80, UTF-16 path, then a 4-byte trailer.
-    Returns ``None`` when the stream does not follow the layout so callers can
-    fall back to the legacy candidate scan (and say so).
+    v2+ (Windows 10/11): fixed 0x82 bytes (access count u32 at 0x74), path
+    length u16 at 0x80, UTF-16 path, u32 property store size, property store.
+    Entries before one that does not follow the layout are kept (the declared
+    count then discloses the rest). Returns ``None`` when not even the first
+    entry follows it, so callers can fall back to the legacy candidate scan
+    (and say so).
     """
     if version == 1:
         fixed_size, trailer, layout_name = DESTLIST_V1_FIXED_SIZE, 0, "win7-win8-fixed114"
@@ -66,7 +68,8 @@ def parse_destlist_entries_strict(
     while offset + fixed_size <= len(data):
         path_chars = read_u16(data, offset + fixed_size - 2)
         path_end = offset + fixed_size + path_chars * 2
-        entry_end = path_end + trailer
+        property_store_size = read_u32(data, path_end) if trailer else 0
+        entry_end = path_end + trailer + property_store_size
         if path_chars > DESTLIST_MAX_PATH_CHARS or entry_end > len(data):
             return None
         raw_path = data[offset + fixed_size : path_end]
@@ -137,7 +140,8 @@ def parse_destlist_entries_strict(
         if version >= 2:
             entry["access_count"] = read_u32(data, offset + 0x74)
             entry["unknown_u32_0x70"] = read_u32(data, offset + 0x70)
-            entry["trailer_hex"] = data[path_end:entry_end].hex()
+            entry["trailer_hex"] = data[path_end : path_end + trailer].hex()
+            entry["property_store_size"] = property_store_size
         else:
             entry["access_count_float_v1"] = round(struct.unpack_from("<f", data, offset + 0x60)[0], 3)
         entries.append(entry)

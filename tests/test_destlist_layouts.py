@@ -1,0 +1,60 @@
+"""DestList entries of Jump Lists: property stores, damaged entries and stream names.
+
+Layout: EricZimmerman/JumpList ``DestList.cs`` and ``DestListEntry.cs``; libyal dtformats "Jump lists format"
+(entry number at 88, last modification at 100, pin status at 108, numbered streams are hexadecimal).
+"""
+
+from __future__ import annotations
+
+import struct
+import unittest
+from datetime import datetime, timezone
+
+from rapidtriage.artifacts.windows.recent_files import parse_destlist_metadata
+from tests.test_parser_quality_prefetch_lnk import destlist_v3_entry
+
+
+def entry(number: int, *, property_store: bytes = b"") -> bytes:
+    """One version 2+ entry: fixed part and path, then a u32 size and that many bytes of property store."""
+    raw = destlist_v3_entry(
+        number=number,
+        host=b"host",
+        path=f"C:\\d\\{number}.txt",
+        modified=datetime(2024, 1, number, tzinfo=timezone.utc),
+        pin=-1 if number % 2 else number,
+        access_count=number,
+    )
+    return raw[:-4] + struct.pack("<I", len(property_store)) + property_store
+
+
+def parse(entries: list[bytes], *, version: int = 6, declared: int | None = None, streams: tuple[str, ...] = ()) -> dict:
+    header = struct.pack("<II", version, len(entries) if declared is None else declared).ljust(32, b"\0")
+    data = header + b"".join(entries)
+    sources = [{"name": "DestList", "path": "DestList", "index": 1, "size": len(data), "start_sector": 0, "data": data}]
+    sources += [{"name": name, "path": name, "index": 2, "size": 0, "start_sector": 0, "data": b""} for name in streams]
+    return parse_destlist_metadata(sources)
+
+
+class DestListLayoutTests(unittest.TestCase):
+    def test_entries_after_a_property_store_are_read(self) -> None:
+        store = struct.pack("<I4s16sI", 28, b"1SPS", bytes(range(16)), 0) + bytes(4)
+        for version in (2, 3, 4, 5, 6):
+            with self.subTest(version=version):
+                metadata = parse([entry(1, property_store=store), entry(2), entry(3, property_store=store)], version=version)
+                self.assertEqual(metadata["destlist_layout_status"], f"decoded-destlist-v{version}")
+                self.assertEqual(metadata["destlist_entry_coverage"], "complete")
+                self.assertEqual(
+                    [
+                        (item["entry_number"], item["path"], item["last_modified_at"], item["pin_status"], item["access_count"], item["property_store_size"])
+                        for item in metadata["destlist_entries_all"]
+                    ],
+                    [
+                        (1, "C:\\d\\1.txt", "2024-01-01T00:00:00+00:00", -1, 1, 32),
+                        (2, "C:\\d\\2.txt", "2024-01-02T00:00:00+00:00", 2, 2, 0),
+                        (3, "C:\\d\\3.txt", "2024-01-03T00:00:00+00:00", -1, 3, 32),
+                    ],
+                )
+
+
+if __name__ == "__main__":
+    unittest.main()
