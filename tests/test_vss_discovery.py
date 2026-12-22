@@ -343,20 +343,23 @@ class CollectorTests(unittest.TestCase):
         self.assertEqual(by_type(rows, SHADOW_COPY_TYPE), [])
         details = by_type(rows, CATALOG_TYPE)[0].details
         self.assertEqual(details["catalog_parse_status"], "catalog-file-not-found")
-        self.assertEqual(details["shadow_copy_count"], 0)
+        self.assertIsNone(details["shadow_copy_count"])
         self.assertEqual(details["orphan_store_file_count"], 1)
         self.assertEqual(details["orphan_store_identifiers"], [fx.STORE_A])
         self.assertEqual(details["vss_volume_header_status"], "boot-file-not-found")
         self.assertNotIn("risk_flags", {key: value for key, value in details.items() if value})
 
     def test_corrupt_catalog_writes_no_shadow_copy_row(self) -> None:
+        """CFReDS 2015 PC image: one shadow copy, but the catalog file has $DATA initialized size 0 (istat), so its
+        extracted copy is 65,536 zeros. The number of shadow copies is unknown then, not 0."""
         with tempfile.TemporaryDirectory() as temp:
             root = write_volume(Path(temp) / "C", catalog=b"\x11" * BLOCK_BYTES)
             rows = rows_of(root)
         self.assertEqual(by_type(rows, SHADOW_COPY_TYPE), [])
         details = by_type(rows, CATALOG_TYPE)[0].details
         self.assertEqual(details["catalog_parse_status"], "not-a-vss-catalog")
-        self.assertEqual(details["shadow_copy_count"], 0)
+        self.assertIsNone(details["shadow_copy_count"])
+        self.assertIn("쉐도 복사본 수 확인 불가", details["raw_preview"])
 
     def test_empty_catalog_says_there_are_no_shadow_copies(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
@@ -431,7 +434,7 @@ class BootOnlyVolumeTests(unittest.TestCase):
         details = by_type(rows, CATALOG_TYPE)[0].details
         self.assertEqual(details["catalog_parse_status"], "catalog-not-read-from-image")
         self.assertEqual(details["vss_catalog_offset"], 0x5000)
-        self.assertEqual(details["shadow_copy_count"], 0)
+        self.assertIsNone(details["shadow_copy_count"])
         self.assertEqual(details["risk_flags"], ["vss-catalog-not-collected"])
         self.assertEqual(details["vss_volume_header_status"], "parsed")
 

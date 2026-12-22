@@ -215,7 +215,7 @@ def build_mailbox_record(
     source_hashes: dict[str, str],
     *,
     source_format: str,
-    message_count: int,
+    message_count: int | None,
     validation_checks: dict[str, object],
     extra_details: dict[str, object] | None = None,
 ) -> ArtifactRecord:
@@ -252,7 +252,7 @@ def build_mailbox_record(
             source_hashes=source_hashes,
             primary_evidence=[
                 f"mailbox={path.name}",
-                f"message_count={message_count}",
+                f"message_count={'not-decoded' if message_count is None else message_count}",
                 f"source_format={source_format}",
             ],
         ),

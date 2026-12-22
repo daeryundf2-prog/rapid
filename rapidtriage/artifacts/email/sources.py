@@ -212,7 +212,8 @@ def collect_mail_container(
         path,
         source_hashes,
         source_format=source_format,
-        message_count=0,
+        # WHY: evidence: the messages of a PST, OST or MSG container are not decoded here; 0 would call it empty.
+        message_count=None,
         validation_checks={
             "bounded_scan_bytes": min(len(blob), CONTAINER_SCAN_LIMIT),
             "email_candidate_count": len(emails),

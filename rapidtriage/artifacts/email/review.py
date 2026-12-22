@@ -68,7 +68,7 @@ def email_mailbox_strategy_profile(
     source_format: str,
     *,
     source_path: Path,
-    message_count: int,
+    message_count: int | None,
     attachment_count: int,
     validation_checks: Mapping[str, object],
 ) -> dict[str, object]:
@@ -97,7 +97,7 @@ def email_mailbox_strategy_profile(
         "selected_track": EMAIL_MAILBOX_STRATEGY_TRACKS.get(source_format, "generic-mailbox-inventory-validation"),
         "native_object_decode_available": bool(profile["native_decode"]),
         "bounded_inventory_only": native_container,
-        "message_count": int(message_count),
+        "message_count": message_count,
         "attachment_count": int(attachment_count),
         "required_tools": EMAIL_REQUIRED_TOOLS_BY_FORMAT.get(source_format, ["format-specific trusted parser/export"]),
         "message_content_reportable": False,
