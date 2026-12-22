@@ -269,6 +269,11 @@ def apply_row_truncation_warnings(
             # A capped scan is "N of M files not scanned", not a truncated row.
             _add_step_warning(row, _scan_coverage_message(str(kind), coverage), cap=f"scan-coverage:{kind}")
             disclosure = _without_scan_cap_flags(disclosure)
+        flags = disclosure.get("flag_counts")
+        if isinstance(flags, Mapping) and NTFS_METADATA_SCAN_FLAGS.keys() & flags.keys():
+            _add_step_warning(row, _bounded_ntfs_scan_message(flags), cap=f"ntfs-scan:{kind}")
+            others = {name: count for name, count in flags.items() if name not in NTFS_METADATA_SCAN_FLAGS}
+            disclosure = {**disclosure, "flag_counts": others, "rows_with_truncation": sum(others.values())}
         if int(disclosure.get("rows_with_truncation") or 0) or disclosure.get("count_fields"):
             _add_step_warning(row, _row_truncation_message(str(kind), disclosure), cap=f"row-truncation:{kind}")
         elif int(disclosure.get("preview_only_rows") or 0) or disclosure.get("preview_count_fields"):
@@ -289,6 +294,17 @@ def apply_row_truncation_warnings(
             count = int(status_counts.get(status) or 0)
             if count:
                 _add_step_warning(docs_row, f"문서 {count}건: {label} ({status})", cap=f"docs:{status}")
+
+
+NTFS_METADATA_SCAN_FLAGS = {"mft-file.scan_truncated": "$MFT", "usn-journal-file.scan_truncated": "$UsnJrnl"}
+
+
+def _bounded_ntfs_scan_message(flags: Mapping[str, object]) -> str:
+    names = "·".join(label for flag, label in NTFS_METADATA_SCAN_FLAGS.items() if flags.get(flag))
+    return (
+        f"{names}: 앞부분의 기록만 읽음 — 타임라인과 목록에 나머지 기록이 없음. "
+        "전체는 콘솔의 'NTFS 메타 분석'이나 `rapidtriage ntfs-meta`로 확인하세요"
+    )
 
 
 def _add_step_warning(row: dict[str, object], message: str, *, cap: str) -> None:
