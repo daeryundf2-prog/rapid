@@ -7,7 +7,11 @@ from collections.abc import Iterable, Mapping
 from pathlib import Path
 
 from ....core.models import ArtifactRecord
-from ..common import isoformat_from_webkit_micros, open_sqlite_snapshot
+from ..common import (
+    isoformat_from_timestamp,
+    isoformat_from_webkit_micros,
+    open_sqlite_snapshot,
+)
 from .row_records import BrowserRowContext, browser_row_record
 from .urls import extract_query_hint, normalize_host, safe_parse_url
 from .values import (
@@ -175,6 +179,9 @@ def extract_chromium_downloads(connection: sqlite3.Connection) -> list[dict[str,
     if "id" not in columns:
         return []
 
+    # WHY: format: Chrome 8 to 25 has the file and the address in full_path and url, and Unix seconds in start_time.
+    legacy = "full_path" in columns
+    start_iso = isoformat_from_timestamp if legacy else isoformat_from_webkit_micros
     url_chains: dict[int, list[str]] = {}
     if sqlite_table_exists(connection, "downloads_url_chains"):
         for row in connection.execute(
@@ -189,7 +196,7 @@ def extract_chromium_downloads(connection: sqlite3.Connection) -> list[dict[str,
                 "target_path", "current_path", "tab_url", "total_bytes", "state", "start_time", "end_time",
                 "received_bytes", "referrer", "tab_referrer_url", "site_url", "danger_type", "interrupt_reason",
                 "mime_type", "original_mime_type", "opened", "last_access_time", "guid", "by_ext_id", "by_ext_name",
-                "http_method", "last_modified",
+                "http_method", "last_modified", "full_path", "url",
             )
         ),
     ]
@@ -199,7 +206,7 @@ def extract_chromium_downloads(connection: sqlite3.Connection) -> list[dict[str,
     rows: list[dict[str, object]] = []
     for row in connection.execute(query):
         download_id = int(row["id"])
-        target_path = row["target_path"] or row["current_path"] or ""
+        target_path = row["target_path"] or row["current_path"] or row["full_path"] or ""
         url_chain = url_chains.get(download_id, [])
         total_bytes = int(row["total_bytes"] or 0)
         state = int(row["state"] or 0)
@@ -208,12 +215,12 @@ def extract_chromium_downloads(connection: sqlite3.Connection) -> list[dict[str,
             {
                 "source_table": "downloads",
                 "source_row_id": download_id,
-                "source_url": url_chain[0] if url_chain else row["tab_url"] or "",
+                "source_url": url_chain[0] if url_chain else row["tab_url"] or row["url"] or "",
                 "target_path": str(target_path),
                 "tab_url": row["tab_url"] or "",
                 "total_bytes": total_bytes,
                 "state": state,
-                "started_at": isoformat_from_webkit_micros(row["start_time"]),
+                "started_at": start_iso(row["start_time"] or None),
                 "ended_at": isoformat_from_webkit_micros(row["end_time"]),
                 "current_path": str(row["current_path"] or ""),
                 "received_bytes": int(row["received_bytes"] or 0),
