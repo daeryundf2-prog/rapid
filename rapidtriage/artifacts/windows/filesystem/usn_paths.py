@@ -116,8 +116,7 @@ def usn_bounded_mft_path_correlation(
         source = "file-reference-cache"
         status = "matched-file-reference-cache"
     elif isinstance(parent, Mapping) and parent.get("path") and file_name and not parent_sequence_mismatch:
-        parent_path = str(parent.get("path") or "").rstrip("\\")
-        path_candidate = f"{parent_path}\\{file_name}" if parent_path else file_name
+        path_candidate = f"{str(parent['path']).rstrip(chr(92))}\\{file_name}"
         source = "parent-reference-cache-plus-usn-name"
         status = "combined-parent-cache-and-usn-name"
     elif isinstance(parent, Mapping) and parent.get("path") and not parent_sequence_mismatch:
@@ -193,8 +192,7 @@ def usn_parent_name_path_candidate(
         "unresolved-parent-sequence-mismatch" if parent_sequence_mismatch else "no-parent-frn-path-cache-match"
     )
     if parent_path and file_name:
-        stripped_parent = parent_path.rstrip("\\")
-        path_candidate = f"{stripped_parent}\\{file_name}" if stripped_parent else file_name
+        path_candidate = f"{parent_path.rstrip(chr(92))}\\{file_name}"
         status = "parent-cache-plus-usn-name"
     elif parent_path:
         path_candidate = parent_path

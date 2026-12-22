@@ -178,7 +178,8 @@ def resolve_mft_bounded_path(record_number: int, nodes: Mapping[int, Mapping[str
 
     ordered = list(reversed(chain))
     parts = [str(item.get("name") or "") for item in ordered if str(item.get("name") or "") not in {"", "."}]
-    path = "\\" + "\\".join(parts) if parts else str(chain[0].get("name") or "") if chain else ""
+    # WHY: Record format: the root directory is a file named "." whose parent is itself.
+    path = "\\" + "\\".join(parts) if parts or any(item.get("name") == "." for item in chain) else ""
     return {
         "profile_version": "mft-bounded-parent-path-v1",
         "status": status,

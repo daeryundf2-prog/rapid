@@ -315,5 +315,20 @@ class NtfsMetaRowTests(unittest.TestCase):
         self.assertEqual([(item["path_candidate"], item["file_reference_link"]["file_sequence_match"]) for item in found], [("\\plans\\a.txt", True), ("", True)])
 
 
+    def test_file_in_the_root_directory(self) -> None:
+        """libfsntfs: record 5 is the root directory; its $FILE_NAME is "." and it is its own parent."""
+        root = synth.reference(5, 5)
+        specs = [
+            synth.MftSpec(5, sequence=5, directory=True, names=[(".", synth.WIN32_AND_DOS, root)]),
+            synth.MftSpec(40, sequence=7, names=[("pagefile.sys", synth.WIN32, root)]),
+        ]
+        journal = synth.usn_v2("pagefile.sys", 0x100, synth.reference(40, 7), root, 0, synth.ticks(1)) + synth.usn_v2("gone.txt", 0x200, synth.reference(41, 1), root, 1, synth.ticks(2))
+        rows = self.rows(specs, journal)
+        self.assertEqual([row["path"] for row in rows], ["\\", "\\pagefile.sys", "\\pagefile.sys", "\\gone.txt"])
+        cache = filesystem.build_mft_bounded_path_cache(filesystem.parse_mft_record_headers(synth.build_mft(specs)))
+        found = [filesystem.usn_bounded_mft_path_correlation(record, cache)["path_candidate"] for record in filesystem.parse_usn_record_scan(journal)["records"]]
+        self.assertEqual(found, ["\\pagefile.sys", "\\gone.txt"])
+
+
 if __name__ == "__main__":
     unittest.main()
