@@ -382,5 +382,35 @@ class DamagedOctetTests(CollectorTestCase):
         self.assertEqual((row["display_value"], row["binary_payload_byte_count"]), ("hex:43,1ff,00", 0))
 
 
+class TruncatedDataTests(CollectorTestCase):
+    def damaged(self) -> bytes:
+        root = Key("ROOT")
+        root.path("Short").value("Blob", REG_BINARY, bytes(range(64)))
+        root.path("List").value("a", REG_DWORD, dword(1)).value("b", REG_DWORD, dword(2))
+        blob = bytearray(HiveWriter().build(root))
+        hive = NativeRegistryHive.from_bytes(bytes(blob))
+        assert hive is not None
+        value = hive.values(hive.open_key("Short"))[0]
+        struct.pack_into("<I", blob, 4096 + int(value.offset) + 8, 4000)  # declared size; the cell holds 64 bytes
+        struct.pack_into("<I", blob, 4096 + int(hive.open_key("List").offset) + 4 + 36, 50)  # value count; list of 2
+        hive.close()
+        return bytes(blob)
+
+    def test_data_and_lists_cut_by_their_cell_are_counted(self) -> None:
+        """regf "Key value"/"Key values list": the cell must hold ``data size`` bytes and ``number of values`` offsets."""
+        for engine in engines():
+            with self.subTest(engine=engine):
+                hive = open_engine(self.damaged(), engine)
+                self.assertEqual(len(hive.values(hive.open_key("List"))), 2)
+                (value,) = hive.values(hive.open_key("Short"))
+                self.assertEqual(hive.value_bytes(value)[:64], bytes(range(64)))
+                self.assertEqual(dict(hive.errors), {"value-list-truncated": 1, "value-data-truncated": 1})
+                hive.close()
+
+    def test_hive_with_a_cut_value_list_is_not_complete(self) -> None:
+        (row,) = self.hive_rows("Windows/System32/config/DRIVERS", self.damaged())["registry-hive"]
+        self.assertEqual((row["hive_completeness_status"], row["key_tree_status"]), ("incomplete", "partial"))
+
+
 if __name__ == "__main__":
     unittest.main()

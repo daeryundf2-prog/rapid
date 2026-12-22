@@ -339,6 +339,8 @@ class NativeRegistryHive:
         if cell is None:
             return []
         start, length, _allocated = cell
+        if count > length // 4:
+            self.errors["value-list-truncated"] += 1
         result: list[NativeRegistryValue] = []
         for index in range(min(count, length // 4)):
             value = self.value_at(self._u32(start + index * 4))
@@ -447,7 +449,11 @@ class NativeRegistryHive:
                 remaining -= take
                 if remaining <= 0:
                     break
+            if remaining > 0:
+                self.errors["value-data-truncated"] += 1
             return b"".join(parts)
+        if size > length:
+            self.errors["value-data-truncated"] += 1
         return bytes(self._data[start : start + min(size, length)])  # type: ignore[index]
 
     def value_data(self, value: NativeRegistryValue) -> object:

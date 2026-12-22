@@ -287,6 +287,9 @@ impl<'a> Hive<'a> {
         let Some((start, length, _allocated)) = self.cell(value_list_offset, errors) else {
             return Vec::new();
         };
+        if value_count as usize > length / 4 {
+            errors.push("value-list-truncated");
+        }
         let count = (value_count as usize).min(length / 4);
         (0..count)
             .filter_map(|index| self.value_at(self.u32_at(start + index * 4), errors))
@@ -409,7 +412,13 @@ impl<'a> Hive<'a> {
                     break;
                 }
             }
+            if remaining > 0 {
+                errors.push("value-data-truncated");
+            }
             return joined;
+        }
+        if size > length {
+            errors.push("value-data-truncated");
         }
         slice(self.data, start, start + size.min(length)).to_vec()
     }
