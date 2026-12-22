@@ -320,26 +320,43 @@ class DateReceivedSkew(Rule):
 
 
 class _OwnerDomainRule(Rule):
-    """Rules that need the mailbox owner's domain (most common From domain of the mailbox)."""
+    """Rules that need the mailbox owner's domain.
+
+    It is the domain of the Sent folder's most common sender, else of the account address in the
+    container name, else the domain most often seen on both sides of the mailbox's messages. A
+    domain that only sends to the mailbox (a newsletter) is never the owner's.
+    """
 
     selector = MESSAGES
 
     def __init__(self, params=None) -> None:
         super().__init__(params)
-        self.domains: dict[str, Counter[str]] = defaultdict(Counter)
+        self.sent_domains: dict[str, Counter[str]] = defaultdict(Counter)
+        self.from_domains: dict[str, Counter[str]] = defaultdict(Counter)
+        self.to_domains: dict[str, Counter[str]] = defaultdict(Counter)
         self.messages: list[tuple[RowRef, str, str, list[str]]] = []
 
     def apply(self, row: RowView, ctx: FlagContext) -> RuleResult | None:
         mailbox = row.text("source_path") or row.path()
         sender = org_domain(from_domain(row))
+        targets = recipients(row)
         if sender:
-            self.domains[mailbox][sender] += 1
-        self.messages.append((row.ref, mailbox, sender, recipients(row)))
+            self.from_domains[mailbox][sender] += 1
+            if folder_is_sent(row.text("folder", "mailbox_folder")):
+                self.sent_domains[mailbox][sender] += 1
+        self.to_domains[mailbox].update({org_domain(target.rsplit("@", 1)[-1]) for target in targets})
+        self.messages.append((row.ref, mailbox, sender, targets))
         return None
 
     def owner(self, mailbox: str) -> str:
-        counts = self.domains.get(mailbox)
-        return counts.most_common(1)[0][0] if counts else ""
+        sent = self.sent_domains.get(mailbox)
+        if sent:
+            return sent.most_common(1)[0][0]
+        account = account_address(mailbox)
+        if account:
+            return org_domain(account.rsplit("@", 1)[-1])
+        both_sides = self.from_domains[mailbox] & self.to_domains[mailbox]
+        return both_sides.most_common(1)[0][0] if both_sides else ""
 
 
 @register("email.external_forward_auto")

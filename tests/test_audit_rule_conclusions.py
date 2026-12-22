@@ -442,6 +442,21 @@ class RemoteDesktopTests(unittest.TestCase):
             flags, _ = run_rows({"eventlog": collect_events([client, used])})
             self.assertEqual(len(flags.get("rdp.outbound", [])), flagged, server)
 
+def mail_row(sender: str, to: str, *, mailbox: str = "mail/archive.mbox", **fields: object) -> dict[str, object]:
+    return {"artifact_type": "email-message", "path": mailbox, "details": {"source_path": mailbox, "from": sender, "to": to, **fields}}
+
+
+class MailboxOwnerTests(unittest.TestCase):
+    def test_sender_of_a_newsletter_is_not_the_mailbox_owner(self) -> None:
+        """RFC 5322 3.6.2: From names the author; a domain that never receives in this mailbox is not its owner's."""
+        rows = [mail_row("news@shop.example", "kim@naver.com", mailbox="mail/received.eml")]
+        rows += [mail_row("news@shop.example", "kim@corp.example, kim@naver.com", mailbox="mail/inbox.mbox") for _ in range(30)]
+        rows += [mail_row("lee@corp.example", "kim@corp.example", mailbox="mail/inbox.mbox")]
+        rows += [mail_row("kim@corp.example", "kim@naver.com", mailbox="mail/inbox.mbox")]
+        flags, _ = run_rows({"email": rows})
+        self.assertNotIn("email.external_forward_auto", flags)
+        self.assertEqual([(flag["index"], flag["evidence"]["owner_domain"]) for flag in flags["email.bcc_self_or_personal"]], [(32, "corp.example")])
+
 
 if __name__ == "__main__":
     unittest.main()
