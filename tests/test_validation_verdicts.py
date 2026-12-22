@@ -138,6 +138,28 @@ class TrustedDiffVerdictTests(_TempCase):
             with self.subTest(recovery, case="reference recovered it"):
                 self.assertEqual(self.diff(expected=truth, rapid=honest).status, "FAIL")
 
+    def test_both_tools_agreeing_on_a_result_the_manifest_rules_out_is_a_failure(self) -> None:
+        """A recovered negative control is a false positive although the reference made the same one."""
+        failed = {"size_bytes": None, "sha256": None, "recovery_mode": "none"}
+        for recovery, item_status, changes in (
+            ("must_not_recover", "deleted_unrecoverable", ({}, {"observed_status": "partial"}, {"observed_status": "error", **failed})),
+            ("expected_unsupported", "unsupported", ({}, {"observed_status": "not_found", **failed})),
+            ("expected_inconclusive", "inconclusive", ({}, {"observed_status": "not_found", **failed})),
+            ("must_list_metadata", "metadata_only", tuple({"observed_status": s, **failed} for s in ("error", "not_found", "unsupported"))),
+        ):
+            truth = _set(expected_recovery=recovery, expected_status=item_status, expected_recovery_mode="none", expected_failure_reason="r")
+            for change in changes:
+                with self.subTest(recovery, both=change.get("observed_status", "recovered")):
+                    both = _set(**change)
+                    self.assert_verdict(self.diff(expected=truth, rapid=both, trusted=both), "FAIL", "METADATA_MISMATCH")
+
+    def test_agreed_nonrecovery_or_listing_still_passes(self) -> None:
+        listed = _set(observed_status="listed_metadata", sha256=None, recovery_mode="metadata")
+        for recovery, item_status in (("must_not_recover", "deleted_unrecoverable"), ("must_list_metadata", "metadata_only")):
+            truth = _set(expected_recovery=recovery, expected_status=item_status, expected_recovery_mode="none", expected_failure_reason="r")
+            with self.subTest(recovery):
+                self.assertEqual(self.diff(expected=truth, rapid=listed, trusted=listed).status, "PASS")
+
     PARTIAL_TRUTH = staticmethod(_set(expected_recovery="may_recover_partial", expected_status="partially_overwritten", expected_failure_reason="r"))
     PARTIAL = staticmethod(_set(observed_status="partial"))
     PARTIAL_CHANGES = (

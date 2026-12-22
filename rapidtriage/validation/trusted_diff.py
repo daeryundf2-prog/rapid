@@ -14,7 +14,10 @@ from rapidtriage.validation.known_answer_types import (
     JsonObject,
     ManifestValidationError,
 )
-from rapidtriage.validation.manifest_truth import expected_truth_issue
+from rapidtriage.validation.manifest_truth import (
+    agreed_status_contradicts_truth,
+    expected_truth_issue,
+)
 from rapidtriage.validation.trusted_diff_result import (
     DiffEntry,
     TrustedDiffResult,
@@ -194,6 +197,8 @@ def _diff_for_path(
         return _entry("HASH_MISMATCH", "critical", rapid_item, trusted_item, "review_required", "sha256 differs between RapidForensic and trusted reference")
     if rapid_item.size_bytes != trusted_item.size_bytes or rapid_item.observed_status != trusted_item.observed_status:
         return _entry("METADATA_MISMATCH", "critical", rapid_item, trusted_item, "review_required", "status or size differs between outputs")
+    if agreed_status_contradicts_truth(rapid_item.observed_status, expected_item):
+        return _entry("METADATA_MISMATCH", "critical", rapid_item, trusted_item, "review_required", "both outputs contradict the recovery expected by manifest truth")
     return _entry("MATCH", "info", rapid_item, trusted_item, "none", "RapidForensic and trusted reference match")
 
 
