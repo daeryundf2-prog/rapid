@@ -6,7 +6,6 @@ import csv
 import errno
 import io
 import json
-import re
 from collections.abc import Generator, Iterable, Mapping
 from contextlib import closing
 from pathlib import Path
@@ -17,6 +16,10 @@ from ....core.models import ArtifactRecord
 from ....core.ntfs_indx import ARTIFACT_TYPE_ALLOCATED, ARTIFACT_TYPE_SLACK
 from ..row_values import first_value, normalized_fields
 from .constants import NTFS_FILESYSTEM_CAPABILITIES, PARSER_VERSION, PROVIDER_NAME
+from .mftecmd_exports import (
+    is_other_mftecmd_output,
+    mftecmd_family,
+)
 from .review import (
     mft_full_parser_profile,
     ntfs_analyst_review_profile,
@@ -41,17 +44,12 @@ from .values import (
 )
 
 SUPPORTED_SUFFIXES = {".csv", ".json", ".jsonl", ".ndjson"}
-# WHY: Default output names of MFTECmd (GetOutName) all hold "mft": the $ part names the format of the rows.
-MFTECMD_OUTPUT = re.compile(r"mftecmd_\$(mft|j|i30|boot|sds|logfile)_output")
-MFTECMD_FAMILIES = {"mft": "mft", "j": "usn", "i30": "indx"}
 MFT_HINTS = ("mft", "mftexcmd", "$mft")
 USN_HINTS = ("usn", "usnjrnl", "$j")
 
 
 def artifact_family(path: Path) -> str:
     lowered = str(path).lower()
-    if output := MFTECMD_OUTPUT.search(path.name.lower()):
-        return MFTECMD_FAMILIES.get(output[1], "")
     if any(hint in lowered for hint in MFT_HINTS):
         return "mft"
     if any(hint in lowered for hint in USN_HINTS):
@@ -138,6 +136,8 @@ def _collect_import_records(path: Path, family: str, root: Path) -> Iterable[Art
                     for index, row in enumerate(rows):
                         if index < next_index:
                             continue
+                        if is_other_mftecmd_output(normalized_fields(row)):
+                            return
                         if not hashes and index > start:
                             hashes = file_hashes(snapshot)
                         if not _import_paths_match(path, source_path, version):
@@ -209,8 +209,8 @@ def build_filesystem_record(
 ) -> ArtifactRecord:
     resolved = str(source_path if source_path is not None else path.resolve())
     lowered = normalized_fields(row)
-    # WHY: MFTECmd writes these columns in one format only, so they outrank a file name chosen with --csvf.
-    family = "indx" if "fromslack" in lowered else "usn" if "updatereasons" in lowered else family
+    # WHY: Every MFTECmd output name holds "mft", so the export format is known from its columns, not from the file name.
+    family = mftecmd_family(lowered, family)
     if family == "indx":
         return build_index_export_record(path, resolved, row, lowered, index, source_hashes)
     artifact_type = "mft-record" if family == "mft" else "usn-record"

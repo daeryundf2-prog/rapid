@@ -126,10 +126,25 @@ class MftecmdExportTests(unittest.TestCase):
                     (row,) = self.rows("mft.json", json.dumps(document, indent=indent))
                     self.assertEqual(row["record_number"], "50")
 
-    def test_other_outputs_are_not_mft_records(self) -> None:
-        for kind in ("$Boot", "$SDS", "$LogFile"):
-            with self.subTest(kind=kind):
-                self.assertEqual(self.rows(f"20240101000000_MFTECmd_{kind}_Output.csv", "EntryNumber,FileName\r\n50,a.txt\r\n"), [])
+    def test_other_outputs_are_known_by_their_columns(self) -> None:
+        """LogFileOut.cs, SdsOut.cs, BootOut.cs: some columns have the names of $MFT columns."""
+        columns = {
+            "$LogFile": "Lsn,TransactionId,RedoOperation,UndoOperation,TargetEntryNumber,EntryNumber,SequenceNumber,FileName,ParentPath,CreatedOn",
+            "$SDS": "Hash,Id,Offset,OwnerSid,GroupSid,Control,SaclAceCount,UniqueSaclAceTypes,DaclAceCount,FileOffset,SourceFile",
+            "$Boot": "EntryPoint,Signature,BytesPerSector,SectorsPerCluster,MftClusterBlockNumber,MftEntrySize,IndexEntrySize,SourceFile",
+        }
+        for kind, header in columns.items():
+            for name in (f"20240101000000_MFTECmd_{kind}_Output", "my-mft-export"):
+                with self.subTest(kind=kind, name=name):
+                    names = header.split(",")
+                    self.assertEqual(self.rows(f"{name}.csv", header + "\r\n" + ",".join("1" for _ in names) + "\r\n"), [])
+                    self.assertEqual(self.rows(f"{name}.json", json.dumps(dict.fromkeys(names, "1")) + "\r\n"), [])
+
+    def test_columns_outrank_the_name_of_another_output(self) -> None:
+        for name in ("20240101000000_MFTECmd_$Boot_Output.csv", "usn-list.csv"):
+            with self.subTest(name=name):
+                (row,) = self.table(name, MFT_COLUMNS, MFT)
+                self.assertEqual((row["artifact_type"], row["record_number"]), ("mft-record", "50"))
 
 
 if __name__ == "__main__":
