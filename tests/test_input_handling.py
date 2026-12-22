@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import functools
+import io
 import json
+import ntpath
 import os
 import shutil
 import subprocess
@@ -139,6 +142,85 @@ class LinkTests(unittest.TestCase):
                     rows = [json.loads(line) for line in lines] or payload["artifacts"]
                     users = {row["details"]["user"] for row in rows if "history" in row["artifact_type"]}
                     self.assertEqual(users, {"kim", "alias"})
+
+
+UNC_FORMS = (r"\\rt-host\share\Users\kim\a.txt", "//rt-host/share/a.txt", r"\\?\UNC\rt-host\share\a.txt", r"\\.\pipe\rt-host")
+
+
+@unittest.skipUnless(os.name == "nt", "UNC paths")
+class PathTextTests(unittest.TestCase):
+    """Paths in rows of a source are compared by their spelling; only the roots of the run are opened."""
+
+    def setUp(self) -> None:
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name).resolve()
+        self.opened: list[str] = []
+        self.reachable = False
+        for owner, name in ((ntpath, "_getfinalpathname"), (os, "stat"), (os, "lstat"), (os, "open"), (io, "open")):
+            original = getattr(owner, name)
+            patcher = mock.patch.object(owner, name, functools.partial(self.watch, original))
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def watch(self, original, path, *args, **kwargs):
+        text = "" if isinstance(path, int) else os.fsdecode(path).lower().replace("/", "\\")
+        if text.startswith("\\\\") and "rt-host" in text:
+            self.opened.append(os.fsdecode(path))
+            if self.reachable:
+                return path
+            raise FileNotFoundError(2, "no such host", os.fsdecode(path))
+        return original(path, *args, **kwargs)
+
+    def test_source_lookup(self) -> None:
+        from rapidtriage.core.source_paths import (
+            candidate_source_paths,
+            resolve_source_path_in_roots,
+            source_path_resolution_diagnostics,
+        )
+
+        copy = self.root / "Users" / "kim" / "a.txt"
+        copy.parent.mkdir(parents=True)
+        copy.write_text("x", encoding="utf-8")
+        for text in UNC_FORMS:
+            with self.subTest(text):
+                for candidate in candidate_source_paths(text, [self.root]):
+                    self.assertTrue(candidate.is_relative_to(self.root), candidate)
+                resolve_source_path_in_roots(text, [self.root])
+                source_path_resolution_diagnostics(text, [self.root])
+        self.assertEqual(self.opened, [])
+        self.assertEqual(resolve_source_path_in_roots(UNC_FORMS[0], [self.root]), copy)
+
+    def test_source_lookup_on_a_run_root(self) -> None:
+        """Sources may lie on a file server."""
+        from rapidtriage.core.source_paths import candidate_source_paths
+
+        self.reachable = True
+        candidates = candidate_source_paths(r"\\rt-host\share\case\a.txt", [Path(r"\\RT-HOST\share\case")])
+        self.assertIn(Path(r"\\rt-host\share\case\a.txt"), candidates)
+
+    def test_case_database_import(self) -> None:
+        from rapidtriage.core.case_db.database import CaseDatabase
+
+        database = CaseDatabase(self.root / "case.sqlite")
+        for text in UNC_FORMS:
+            self.assertIsNone(database._file_id_for(text))
+        self.assertEqual(self.opened, [])
+
+    def test_extension_locale(self) -> None:
+        """Chrome for Developers, "chrome.i18n": default_locale names a folder below ``_locales``."""
+        from rapidtriage.artifacts.windows.browser.chromium_profile import (
+            resolve_extension_message,
+        )
+
+        extension = self.root / "extension"
+        outside = self.root / "other"
+        for folder, message in ((outside, "outside"), (extension / "_locales/pt_BR", "inside")):
+            folder.mkdir(parents=True)
+            (folder / "messages.json").write_text(json.dumps({"n": {"message": message}}), encoding="utf-8")
+        found = [resolve_extension_message("__MSG_n__", extension, name) for name in ("pt_BR", "../../other", str(outside), r"\\rt-host\share")]
+        self.assertEqual(found, ["inside", "__MSG_n__", "__MSG_n__", "__MSG_n__"])
+        self.assertEqual(self.opened, [])
 
 
 if __name__ == "__main__":
