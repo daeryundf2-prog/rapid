@@ -49,7 +49,7 @@ class V8ScalarTests(unittest.TestCase):
             with self.subTest(raw=raw):
                 value, end = carving.decode_v8_value(raw + b"next", 0)
                 self.assertEqual((value, type(value), end), (expected, type(expected), len(raw)))
-        long = "x" * 300  # length 300 = varint AC 02
+        long = "x" * 300  # WHY: V8 format: length 300 = varint AC 02
         self.assertEqual(carving.decode_v8_value(b'"\xac\x02' + long.encode(), 0), (long, 303))
 
     def test_impossible_values_are_missing(self) -> None:
@@ -101,7 +101,7 @@ class V8ScalarTests(unittest.TestCase):
         self.assertEqual(carving.localstorage_text(b"\x00" + "값x".encode("utf-16-le")), "값x")
         self.assertEqual(carving.localstorage_text(b"\x01caf\xe9"), "café")
         self.assertEqual(carving.localstorage_text(b"plain"), "plain")
-        # A lone high surrogate is no UTF-16: the bytes are shown, nothing is raised or replaced.
+        # WHY: a lone high surrogate is no UTF-16: the bytes are shown, nothing is raised or replaced.
         self.assertEqual(carving.localstorage_text(b"\x00\x00\xd8"), "\x00\x00\xd8")
 
 

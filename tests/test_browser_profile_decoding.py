@@ -52,7 +52,7 @@ class EpochTests(unittest.TestCase):
         self.assertGreater(WEBKIT_US, 2**53)
         self.assertEqual(values.webkit_micros_to_iso(WEBKIT_US + 123_457), "2023-11-14T22:13:20.123457+00:00")
         self.assertEqual(values.webkit_micros_to_iso(str(WEBKIT_US + 1)), "2023-11-14T22:13:20.000001+00:00")
-        # PRTime (nsprpub prtime.h) is us since 1970, Date.now() is ms since 1970.
+        # WHY: timestamp units: PRTime (nsprpub prtime.h) is us since 1970, Date.now() is ms since 1970.
         self.assertEqual(values.unix_micros_to_iso(UNIX_S * 1_000_000 + 1), "2023-11-14T22:13:20.000001+00:00")
         self.assertEqual(values.unix_millis_to_iso(UNIX_S * 1000 + 7), "2023-11-14T22:13:20.007000+00:00")
         self.assertEqual(values.unix_seconds_to_iso(UNIX_S), INSTANT)
@@ -91,7 +91,7 @@ class EpochTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp) / "big.db"
             path.write_bytes(b"abc")
-            # FIPS 180-2 appendix B.1 vector for "abc".
+            # WHY: SHA-256 vector for "abc" of FIPS 180-2 appendix B.1.
             self.assertEqual(
                 values.safe_browser_file_hashes(path)["sha256"],
                 "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
@@ -134,7 +134,7 @@ class LocalStateTests(_Temp):
         self.assertEqual((first["timestamp"], first["timestamp_kind"]), ("2023-11-14T22:13:20.500000+00:00", "profile-last-active"))
         self.assertEqual((first["profile"], first["profile_name"]), ("Default", "Work"))
         self.assertEqual((first["account_emails"], first["gaia_name"], first["gaia_id"]), (["sample@example.test"], "Sample Person", "1234"))
-        # The damaged neighbour is dropped, the next profile is not, and neither account nor time leaks into it.
+        # WHY: evidence of the damaged profile must not leak into the next one: neither account nor time.
         self.assertEqual((second["profile"], second["profile_name"]), ("Profile 2", "Second"))
         self.assertEqual((second["account_emails"], second["timestamp"], second["timestamp_kind"]), ([], None, ""))
 
@@ -234,7 +234,7 @@ class SessionFileTests(_Temp):
         leaves a half-written last command, which must not hide or alter the complete ones."""
         url = "https://example.test/한글"
         data = self.HEADER + command(6, navigation(5, 0, url, "처음", WEBKIT_US))
-        data += command(2, b"\x00" * 9)  # another command id
+        data += command(2, b"\x00" * 9)
         data += command(6, navigation(5, 1, "https://example.test/next", "다음", WEBKIT_US + 2_000_000))
         data += command(6, navigation(5, 0, url, "마지막", WEBKIT_US + 1_000_000))
         data += command(6, navigation(9, 0, "https://cut.example/", "cut", WEBKIT_US))[:-3]
@@ -265,10 +265,10 @@ class SessionFileTests(_Temp):
         self.assertEqual((cut["url"], cut["title"], cut["timestamp"]), ("https://example.test/", "", None))
         without_time = chromium_profile.snss_parse_navigation(payload[:-8])
         self.assertEqual((without_time["title"], without_time["timestamp"]), ("title", None))
-        # A negative or overlong string length (damage) is not a navigation.
+        # WHY: a negative or overlong byte length (damage) is not a navigation.
         self.assertIsNone(chromium_profile.snss_parse_navigation(payload[:12] + struct.pack("<i", -5) + payload[16:]))
         self.assertIsNone(chromium_profile.snss_parse_navigation(payload[:12] + struct.pack("<i", 1 << 20) + payload[16:]))
-        # A pickle that declares fewer bytes than present ends there: the time behind it is foreign data.
+        # WHY: a pickle that declares fewer bytes than present ends there: the time behind it is foreign data.
         declared = struct.pack("<I", len(payload) - 4 - 8) + payload[4:]
         self.assertIsNone(chromium_profile.snss_parse_navigation(declared)["timestamp"])
 
