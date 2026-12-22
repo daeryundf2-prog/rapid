@@ -67,16 +67,16 @@ families:
   - key: hostname
     semantic: device
     label: 호스트 이름
-  - key: droid_volume_id
+  - key: tracker_data.droid_volume_identifier
     label: Droid 볼륨 ID
     format: mono
-  - key: droid_file_id
+  - key: tracker_data.droid_file_identifier
     label: Droid 파일 ID
     format: mono
-  - key: birth_droid_volume_id
+  - key: tracker_data.birth_droid_volume_identifier
     label: 최초 Droid 볼륨 ID
     format: mono
-  - key: birth_droid_file_id
+  - key: tracker_data.birth_droid_file_identifier
     label: 최초 Droid 파일 ID
     format: mono
   - key: tracker_droid_file_mac_address
@@ -270,7 +270,7 @@ rules:
   - https://forensics.wiki/jump_lists/
   - https://www.it-connect.tech/windows-forensics-jump-lists/
   - https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-shllink/
-  version: 1
+  version: 2
   status: verified
   params: {}
 - id: lnk.network_target
@@ -280,7 +280,7 @@ rules:
   rationale_ko: 'LNK 대상이 UNC·네트워크 드라이브: 공유 접근·횡이동.'
   false_positive_ko: 정상 공유 폴더. 공유 호스트가 이 컴퓨터 자신(컴퓨터 이름)인 경우는 제외.
   sources: *id001
-  version: 2
+  version: 3
   status: verified
   params: {}
 - id: lnk.target_missing
@@ -290,7 +290,7 @@ rules:
   rationale_ko: 'LNK 대상 경로가 같은 폴더의 다른 파일은 있는데 파일 목록에 없음: 접근 후 삭제.'
   false_positive_ko: 이동식 매체 분리, 수집 범위 밖.
   sources: *id001
-  version: 1
+  version: 2
   status: verified
   params: {}
 - id: lnk.user_path_exec
@@ -300,7 +300,7 @@ rules:
   rationale_ko: 'LNK 대상이 Temp/Downloads/AppData/Public의 실행 파일·스크립트: 사용자 실행 흔적.'
   false_positive_ko: 정상 설치 파일 실행.
   sources: *id001
-  version: 1
+  version: 2
   status: verified
   params: {}
 - id: lnk.foreign_machine
@@ -310,7 +310,7 @@ rules:
   rationale_ko: 'LNK Tracker의 MachineID(NetBIOS)가 이 증거의 컴퓨터 이름과 다름: 피싱 LNK·외부 복사.'
   false_positive_ko: 이미지 복제·이름 변경된 PC. Windows/Program Files 대상(기본 PowerShell 시작 메뉴 바로 가기 등)은 제외.
   sources: *id001
-  version: 2
+  version: 3
   status: verified
   params: {}
 - id: lnk.timestamp_anomaly
@@ -320,7 +320,7 @@ rules:
   rationale_ko: '대상 생성 시각이 바로 가기 기록 시각보다 늦거나, LinkInfo가 있는데 대상 시각이 모두 0: 조작·복사.'
   false_positive_ko: 복사된 LNK.
   sources: *id001
-  version: 1
+  version: 2
   status: verified
   params:
     tolerance_minutes: 1

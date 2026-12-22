@@ -28,7 +28,7 @@ def windows_edb_semantics_warning(artifact_scope: str) -> str:
     if artifact_scope == "table-candidate":
         return "Table candidate is inferred from marker strings, not from decoded ESE catalog metadata."
     if artifact_scope == "row-candidate":
-        return "Row candidate correlates path/URL/content strings on a page; native ESE row ownership, timestamp, and deleted state are not decoded."
+        return "Row candidate is one path, URL or content string; the other strings of its page, native ESE row ownership, timestamp, and deleted state are not decoded."
     return "Windows.edb evidence is validation-gated until native ESE row decoding or trusted parser diff evidence is attached."
 
 

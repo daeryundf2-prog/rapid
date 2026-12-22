@@ -10,7 +10,7 @@ from ..._shared import file_hashes
 from ..common import build_forensic_review
 from ..ese_native import RECORD_STRUCTURE_INVALID, TABLE_CATALOG_INCOMPLETE
 from ..os_account import decode_sid
-from ..srum_ese import is_srum_data_table, iter_srudb_schema_rows
+from ..srum_ese import is_srum_data_table, iter_srudb_schema_rows, srum_row_limits
 from .constants import MAX_NATIVE_SRUM_SCHEMA_ROWS, PARSER_VERSION, PROVIDER_NAME
 from .srum_evidence import srum_candidate_risk_flags
 from .validation import execution_report_grade_assessment, execution_validation_matrix
@@ -18,7 +18,7 @@ from .validation import execution_report_grade_assessment, execution_validation_
 
 def srum_schema_row_coverage(catalog: Mapping[str, object]) -> dict[str, object]:
     """How many decoded table rows become ``srum-schema-row`` records, and which tables the row limit cuts."""
-    remaining = MAX_NATIVE_SRUM_SCHEMA_ROWS
+    limits = _table_row_limits(catalog)
     total = 0
     cut: list[dict[str, object]] = []
     for table in catalog.get("tables") or []:  # type: ignore[attr-defined]
@@ -26,8 +26,7 @@ def srum_schema_row_coverage(catalog: Mapping[str, object]) -> dict[str, object]
         if not is_srum_data_table(name):
             continue
         rows = int(table.get("row_count") or 0)
-        emitted = min(rows, remaining)
-        remaining -= emitted
+        emitted = min(rows, limits[name])
         total += rows
         if emitted < rows:
             cut.append({"table_name": name, "row_count": rows, "emitted_row_count": emitted})
@@ -37,6 +36,11 @@ def srum_schema_row_coverage(catalog: Mapping[str, object]) -> dict[str, object]
         "schema_rows_truncated": bool(cut),
         "schema_row_tables_cut": cut,
     }
+
+
+def _table_row_limits(catalog: Mapping[str, object]) -> dict[str, int]:
+    counts = {str(table.get("name") or ""): int(table.get("row_count") or 0) for table in catalog.get("tables") or []}  # type: ignore[attr-defined]
+    return srum_row_limits(counts, MAX_NATIVE_SRUM_SCHEMA_ROWS)
 
 
 def build_srum_schema_row_records(path: Path, inventory_details: Mapping[str, object]) -> Iterable[ArtifactRecord]:
@@ -51,13 +55,9 @@ def build_srum_schema_row_records(path: Path, inventory_details: Mapping[str, ob
         if isinstance(table, Mapping)
     }
     source_hashes = file_hashes(path)
-    emitted = 0
-    for entry in iter_srudb_schema_rows(path):
-        if emitted >= MAX_NATIVE_SRUM_SCHEMA_ROWS:
-            break
+    for index, entry in enumerate(iter_srudb_schema_rows(path, row_limits=_table_row_limits(catalog))):
         entry = {**entry, "table_walk_status": walk_status.get(str(entry.get("table_name") or ""), "")}
-        yield build_srum_schema_row_record(path, source_hashes, entry, emitted)
-        emitted += 1
+        yield build_srum_schema_row_record(path, source_hashes, entry, index)
 
 
 def build_srum_schema_row_record(

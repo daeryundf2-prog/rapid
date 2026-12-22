@@ -126,7 +126,7 @@ class FileEntryTests(unittest.TestCase):
         self.assertEqual(shell_item_dos_datetime(44 << 9 | 2 << 5 | 30, 0), "")
 
     def test_extension_block_cut_before_its_name_keeps_the_short_name(self) -> None:
-        block = beef0004(9, "보고서.docx", CREATED, ACCESSED, reference=7)[:0x20]
+        block = beef0004(9, "보고서.docx", CREATED, ACCESSED, reference=0x0001_0000_0000_0007)[:0x20]
         decoded = decode_shell_item_entry(file_entry(0x32, b"REPORT~1.DOC\x00", extension=block))
         self.assertEqual((decoded["name"], decoded["long_name"]), ("REPORT~1.DOC", ""))
         self.assertEqual((decoded["created_at"], decoded["mft_entry"]), ("2019-12-31T01:02:04+00:00", 7))

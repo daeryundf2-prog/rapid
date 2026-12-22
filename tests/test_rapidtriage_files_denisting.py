@@ -6,12 +6,18 @@ import tempfile
 import unittest
 import zipfile
 from pathlib import Path
+from unittest.mock import patch
 
 from rapidtriage.cli import main
 from rapidtriage.core.files import run_files_scan
-from rapidtriage.core.files.known_good import parse_known_good_hash_feed
+from rapidtriage.core.files.known_good import (
+    build_known_good_index_payload,
+    load_known_good_hash_feeds,
+    parse_known_good_hash_feed,
+)
 from rapidtriage.core.hash_cache import reset_hash_cache
 from rapidtriage.core.search import run_unified_search
+from rapidtriage.core.search_index.hashsets import create_hash_set
 
 
 class FileKnownGoodSuppressionTests(unittest.TestCase):
@@ -178,6 +184,38 @@ class FileKnownGoodSuppressionTests(unittest.TestCase):
         self.assertEqual(profile["feed_summaries"][0]["format"], "nsrl-rds-csv")
         self.assertTrue(profile["feed_summaries"][0]["nsrl_rds_header_detected"])
         self.assertEqual(profile["feed_summaries"][0]["row_count"], 1)
+
+    def test_nsrl_rows_marked_malicious_are_not_known_good(self) -> None:
+        """NIST, Data Formats of the NSRL RDS, FILE record: SpecialCode "" normal, "M" malicious file, "S" special file."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "case"
+            root.mkdir()
+            lines = ['"SHA-1","MD5","CRC32","FileName","FileSize","ProductCode","OpSystemCode","SpecialCode"']
+            for name, code in (("tool.txt", "M"), ("help.txt", ""), ("disk.txt", "S")):
+                body = f"content of {name}".encode()
+                (root / name).write_bytes(body)
+                lines.append(f'"{hashlib.sha1(body).hexdigest()}","{hashlib.md5(body).hexdigest()}","0","{name}",9,1,"WIN","{code}"')
+                if code == "M":
+                    lines.append(lines[-1].replace('"M"', '""'))
+            feed = Path(tmp) / "NSRLFile.txt"
+            feed.write_text("\n".join(lines) + "\n", encoding="utf-8")
+            index = Path(tmp) / "index.json"
+            index.write_text(json.dumps(build_known_good_index_payload([feed])), encoding="utf-8")
+            for source in (feed, index):
+                with self.subTest(source.name):
+                    reset_hash_cache()
+                    payload = run_files_scan(root, categories=["documents"], known_good_hash_feeds=[source], hide_known_good=True)
+                    self.assertEqual([row["name"] for row in payload["candidates"]], ["tool.txt"])
+                    self.assertEqual(payload["candidates"][0]["known_good_status"], "not-known-good")
+            summary = load_known_good_hash_feeds([feed])["feed_summaries"][0]
+            self.assertEqual((summary["accepted_hash_count"], summary["malicious_hash_count"]), (4, 2))
+
+            data = feed.read_bytes()
+            with patch.dict("os.environ", {"RAPIDTRIAGE_DATA_DIR": tmp}):
+                good = create_hash_set(name="good", label="known-good", data=data, filename="NSRLFile.txt")
+                bad = create_hash_set(name="all", label="custom", data=data, filename="NSRLFile.txt")
+            self.assertEqual((good["count"], bad["count"]), (4, 6))
+            self.assertEqual([row["line"] for row in good["rejected_lines"]], [2, 3])
 
     def test_nsrl_rds_txt_feed_is_parsed_as_structured_csv(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

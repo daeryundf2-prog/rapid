@@ -88,21 +88,21 @@ def build_bam_dam_string_candidate_record(
     """A program path found only as a string of a SYSTEM hive without decodable BAM/DAM rows."""
     source_path = str(path.resolve())
     source_format = "system-hive-native-bam-dam-scan"
-    source_key = str(cluster.get("source_key") or "SYSTEM\\CurrentControlSet\\Services\\bam\\State\\UserSettings")
+    # WHY: evidence attribution: strings of a whole-hive scan name neither the key, the user nor a time of the path.
+    source_key = ""
+    user_sid = ""
+    timestamp = ""
+    timestamp_source = "not_available_native_string_pivot"
     executable_path = str(cluster.get("executable_path") or "")
     device_path = execution_device_path(executable_path)
-    user_sid = str(cluster.get("user_sid") or "")
     source_offset = int(cluster.get("source_offset") or 0)
     metadata_candidates = cluster_texts(cluster, "nearby_metadata_candidates")
-    timestamp_candidates = cluster_texts(cluster, "timestamp_candidates")
-    timestamp = timestamp_candidates[0] if timestamp_candidates else ""
-    timestamp_source = "native-bam-dam-nearby-string-timestamp-candidate" if timestamp else "not_available_native_string_pivot"
     risk_flags = execution_risk_flags("bam-entry", executable_path, {})
     validation_checks = {
         "has_executable_path": bool(executable_path),
-        "has_user_or_sid": bool(user_sid),
-        "has_user": bool(user_sid),
-        "has_timestamp": bool(timestamp),
+        "has_user_or_sid": False,
+        "has_user": False,
+        "has_timestamp": False,
         "has_source_offset": cluster.get("source_offset") is not None,
         "has_nearby_metadata_candidates": bool(metadata_candidates),
         "requires_correlation": True,
@@ -186,14 +186,12 @@ def build_bam_dam_string_candidate_record(
             "source_format": source_format,
             "source_hashes": source_hashes,
             "source_index": index,
-            "source_key": source_key,
             "source_offset": source_offset,
             "source_encoding": cluster.get("source_encoding", ""),
             "executable_path": executable_path,
             "device_path": device_path,
-            "user_sid": user_sid,
-            "timestamp_candidate": timestamp,
-            "timestamp_source": timestamp_source,
+            "nearby_sid_candidates": cluster_texts(cluster, "nearby_sid_candidates"),
+            "nearby_timestamp_candidates": cluster_texts(cluster, "timestamp_candidates"),
             "nearby_metadata_candidates": metadata_candidates,
             "bam_dam_evidence": bam_dam_entry_evidence(
                 key=source_key,
@@ -212,7 +210,6 @@ def build_bam_dam_string_candidate_record(
             "bam_dam_row_manifest_hash": manifest["manifest_sha256"],
             "bam_dam_report_citation_manifest": citation_manifest,
             "bam_dam_report_citation_manifest_hash": citation_manifest["manifest_sha256"],
-            "evidence_strength": "recent-execution-indicator-candidate",
             "parser_confidence": float(cluster.get("parser_confidence") or 0.54),
             "validation_required": True,
             "validation_checks": validation_checks,
@@ -240,9 +237,6 @@ def build_bam_dam_string_candidate_record(
                 evidence_fields={
                     "executable_path": executable_path,
                     "device_path": device_path,
-                    "user_sid": user_sid,
-                    "timestamp": timestamp,
-                    "source_key": source_key,
                     "source_offset": source_offset,
                 },
             ),

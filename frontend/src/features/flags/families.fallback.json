@@ -1,5 +1,5 @@
 {
- "version": "151392b422947546",
+ "version": "eb3f2d6ff81374be",
  "families": [
   {
    "id": "sam-account",
@@ -77,10 +77,10 @@
      "format": "number"
     },
     {
-     "key": "acb_flags_labels_ko",
+     "key": "acb_flag_labels_ko",
      "label": "계정 플래그(UAC)",
      "aliases": [
-      "acb_flags_names",
+      "acb_flag_names",
       "acb_flags_hex",
       "acb_flags",
       "uac_flags"
@@ -230,12 +230,17 @@
     {
      "key": "member_names",
      "semantic": "account",
-     "label": "구성원",
+     "label": "구성원 이름(이 하이브의 계정)"
+    },
+    {
+     "key": "member_sids",
+     "semantic": "account",
+     "label": "구성원 SID",
      "aliases": [
-      "member_sids",
       "member_rids",
       "members"
-     ]
+     ],
+     "format": "mono"
     },
     {
      "key": "member_count",
@@ -357,6 +362,10 @@
     {
      "key": "principals",
      "label": "주체"
+    },
+    {
+     "key": "enabled",
+     "label": "사용"
     },
     {
      "key": "hidden",
@@ -4199,12 +4208,6 @@
      "format": "mono"
     },
     {
-     "key": "x_originating_ip",
-     "semantic": "device",
-     "label": "발신 IP (X-Originating-IP)",
-     "format": "mono"
-    },
-    {
      "key": "thread_parent_id",
      "label": "상위 메시지 (In-Reply-To)",
      "aliases": [
@@ -5317,20 +5320,24 @@
      "key": "rule_title",
      "label": "탐지 규칙",
      "aliases": [
-      "rule_name",
+      "rule.title",
       "matchedRules"
      ]
     },
     {
      "key": "rule_id",
      "label": "규칙 ID",
+     "aliases": [
+      "rule.id"
+     ],
      "format": "mono"
     },
     {
      "key": "severity",
      "label": "탐지 심각도",
      "aliases": [
-      "rule_level"
+      "rule_level",
+      "rule.level"
      ],
      "format": "detectionSeverity"
     },
@@ -5338,11 +5345,11 @@
      "key": "mitre_tags",
      "label": "공격 기법 (MITRE ATT&CK)",
      "aliases": [
-      "mitre_attack"
+      "rule.mitre_tags"
      ]
     },
     {
-     "key": "rule_description",
+     "key": "rule.description",
      "label": "규칙 설명"
     },
     {
@@ -6977,7 +6984,7 @@
      "format": "path"
     },
     {
-     "key": "source_index",
+     "key": "source_offset",
      "label": "이력 줄 번호",
      "format": "number"
     },
@@ -7004,7 +7011,7 @@
    "core_columns": [
     {
      "key": "timestamp_hint",
-     "label": "로그 시각(연도 없음)",
+     "label": "로그 시각(원문)",
      "format": "mono",
      "width": 140
     },
@@ -7015,6 +7022,7 @@
       "ssh-accepted": "SSH 로그인 성공",
       "ssh-failed": "SSH 로그인 실패",
       "sudo-command": "sudo 명령",
+      "sudo-denied": "sudo 거부(실행 안 됨)",
       "user-added": "사용자 추가",
       "cron-command": "cron 명령"
      }
@@ -7049,6 +7057,31 @@
    ],
    "aux_columns": [
     {
+     "key": "timestamp",
+     "label": "로그 시각(시간대가 적힌 로그만)",
+     "format": "time",
+     "ts_kind": "event"
+    },
+    {
+     "key": "years_before_last_line",
+     "label": "로그 끝까지 남은 해 바뀜 횟수",
+     "format": "number"
+    },
+    {
+     "key": "run_as",
+     "label": "sudo 대상 계정",
+     "format": "mono"
+    },
+    {
+     "key": "denied_reason",
+     "label": "sudo 거부 사유"
+    },
+    {
+     "key": "repeat_count",
+     "label": "반복 횟수",
+     "format": "number"
+    },
+    {
      "key": "message",
      "label": "로그 원문"
     },
@@ -7064,7 +7097,7 @@
      "format": "path"
     },
     {
-     "key": "source_index",
+     "key": "source_offset",
      "label": "로그 줄 번호",
      "format": "number"
     },
@@ -7112,6 +7145,12 @@
      "format": "path"
     },
     {
+     "key": "command_line",
+     "label": "명령줄 (EXECVE·PROCTITLE)",
+     "format": "mono",
+     "width": 320
+    },
+    {
      "key": "name",
      "label": "대상 경로",
      "format": "path"
@@ -7147,6 +7186,16 @@
      "format": "path"
     },
     {
+     "key": "acct",
+     "label": "대상 계정 (acct)",
+     "format": "mono"
+    },
+    {
+     "key": "addr",
+     "label": "원격 주소 (addr)",
+     "format": "mono"
+    },
+    {
      "key": "ses",
      "label": "세션 ID",
      "format": "mono"
@@ -7166,7 +7215,7 @@
      "format": "path"
     },
     {
-     "key": "source_index",
+     "key": "source_offset",
      "label": "로그 줄 번호",
      "format": "number"
     },
@@ -7219,7 +7268,7 @@
    ],
    "aux_columns": [
     {
-     "key": "source_index",
+     "key": "source_offset",
      "label": "파일 줄 번호",
      "format": "number"
     },
@@ -7336,9 +7385,19 @@
    ],
    "aux_columns": [
     {
+     "key": "fingerprint_sha256",
+     "label": "공개키 지문 (SHA256)",
+     "format": "mono"
+    },
+    {
      "key": "key_sha256",
      "semantic": "hash",
      "label": "공개키 SHA-256",
+     "format": "mono"
+    },
+    {
+     "key": "marker",
+     "label": "known_hosts 표시(@revoked 등)",
      "format": "mono"
     },
     {
@@ -7347,7 +7406,7 @@
      "format": "path"
     },
     {
-     "key": "source_index",
+     "key": "source_offset",
      "label": "파일 줄 번호",
      "format": "number"
     },
@@ -7424,8 +7483,8 @@
      "format": "path"
     },
     {
-     "key": "source_index",
-     "label": "원본 줄 번호",
+     "key": "source_offset",
+     "label": "로그 줄 번호",
      "format": "number"
     }
    ],
@@ -7548,7 +7607,7 @@
      "format": "path"
     },
     {
-     "key": "source_index",
+     "key": "source_offset",
      "label": "passwd 줄 번호",
      "format": "number"
     },
@@ -7786,22 +7845,22 @@
      "label": "호스트 이름"
     },
     {
-     "key": "droid_volume_id",
+     "key": "tracker_data.droid_volume_identifier",
      "label": "Droid 볼륨 ID",
      "format": "mono"
     },
     {
-     "key": "droid_file_id",
+     "key": "tracker_data.droid_file_identifier",
      "label": "Droid 파일 ID",
      "format": "mono"
     },
     {
-     "key": "birth_droid_volume_id",
+     "key": "tracker_data.birth_droid_volume_identifier",
      "label": "최초 Droid 볼륨 ID",
      "format": "mono"
     },
     {
-     "key": "birth_droid_file_id",
+     "key": "tracker_data.birth_droid_file_identifier",
      "label": "최초 Droid 파일 ID",
      "format": "mono"
     },
@@ -8298,8 +8357,16 @@
      "label": "실행 인자"
     },
     {
+     "key": "start_conditions",
+     "label": "자동 시작 조건"
+    },
+    {
      "key": "run_at_load",
-     "label": "로그인 시 자동 실행"
+     "label": "등록 즉시 실행 (RunAtLoad)"
+    },
+    {
+     "key": "disabled",
+     "label": "사용 안 함 (Disabled)"
     },
     {
      "key": "owner",
@@ -8320,6 +8387,10 @@
     }
    ],
    "aux_columns": [
+    {
+     "key": "run_as_user",
+     "label": "실행 계정 (UserName)"
+    },
     {
      "key": "coverage_status",
      "label": "해석 상태",
@@ -9195,15 +9266,6 @@
     {
      "key": "reaction",
      "label": "반응"
-    },
-    {
-     "key": "server_timestamp",
-     "label": "서버 시각",
-     "aliases": [
-      "receipt_server_timestamp"
-     ],
-     "format": "time",
-     "ts_kind": "server"
     },
     {
      "key": "app_version",
@@ -10356,11 +10418,8 @@
      "label": "디렉터리"
     },
     {
-     "key": "used_size",
+     "key": "file_size",
      "label": "크기",
-     "aliases": [
-      "allocated_size"
-     ],
      "format": "bytes"
     }
    ],
@@ -10379,11 +10438,16 @@
      ]
     },
     {
-     "key": "file_attributes_names",
+     "key": "file_attribute_names",
      "label": "파일 속성",
      "aliases": [
       "file_attributes"
      ]
+    },
+    {
+     "key": "used_size",
+     "label": "FILE 레코드 사용 크기",
+     "format": "bytes"
     },
     {
      "key": "time_stomping_suspected",
@@ -12189,7 +12253,6 @@
      "label": "문자열",
      "aliases": [
       "candidate_value",
-      "decoded_string",
       "string_value",
       "value",
       "path"
@@ -12409,7 +12472,6 @@
      "label": "규칙",
      "aliases": [
       "rule_name",
-      "matched_rule",
       "rule_id"
      ]
     },
@@ -17639,7 +17701,7 @@
     "https://attack.mitre.org/techniques/T1561/",
     "https://www.sans.org/blog/digital-forensics-application-execution/"
    ],
-   "version": 1,
+   "version": 2,
    "status": "provisional",
    "params": {
     "signatures": [
@@ -17859,7 +17921,7 @@
     "https://attack.mitre.org/techniques/T1561/",
     "https://www.sans.org/blog/digital-forensics-application-execution/"
    ],
-   "version": 1,
+   "version": 2,
    "status": "provisional",
    "params": {
     "signatures": [
@@ -18257,7 +18319,7 @@
     "https://attack.mitre.org/techniques/T1053/003/",
     "https://attack.mitre.org/techniques/T1543/002/"
    ],
-   "version": 1,
+   "version": 2,
    "status": "verified",
    "params": {}
   },
@@ -18272,7 +18334,7 @@
     "https://attack.mitre.org/techniques/T1543/001/",
     "https://developer.apple.com/library/archive/documentation/MacOSX/Conceptual/BPSystemStartup/Chapters/CreatingLaunchdJobs.html"
    ],
-   "version": 1,
+   "version": 2,
    "status": "verified",
    "params": {}
   },
@@ -18618,7 +18680,7 @@
     "https://research.chalmers.se/publication/521711",
     "https://docs.velociraptor.app/exchange/artifacts/pages/detection.application.cursedchrome/"
    ],
-   "version": 1,
+   "version": 2,
    "status": "verified",
    "params": {}
   },
@@ -18906,7 +18968,7 @@
     "https://exiftool.org/forum/index.php?msg=90811",
     "https://support.apple.com/en-qa/108306"
    ],
-   "version": 1,
+   "version": 2,
    "status": "verified",
    "params": {
     "window_minutes": 10,
@@ -18925,7 +18987,7 @@
     "https://exiftool.org/forum/index.php?msg=90811",
     "https://support.apple.com/en-qa/108306"
    ],
-   "version": 1,
+   "version": 2,
    "status": "verified",
    "params": {}
   },
@@ -18941,7 +19003,7 @@
     "https://exiftool.org/forum/index.php?msg=90811",
     "https://support.apple.com/en-qa/108306"
    ],
-   "version": 1,
+   "version": 2,
    "status": "provisional",
    "params": {
     "baseline_logins": 5
@@ -18959,7 +19021,7 @@
     "https://exiftool.org/forum/index.php?msg=90811",
     "https://support.apple.com/en-qa/108306"
    ],
-   "version": 1,
+   "version": 2,
    "status": "verified",
    "params": {
     "window_minutes": 60
@@ -18977,7 +19039,7 @@
     "https://exiftool.org/forum/index.php?msg=90811",
     "https://support.apple.com/en-qa/108306"
    ],
-   "version": 1,
+   "version": 2,
    "status": "verified",
    "params": {
     "max_gap_days": 30
@@ -19031,7 +19093,7 @@
     "https://github.com/ydkhatri/OneDrive",
     "https://help.dropbox.com/installs/sync-overview"
    ],
-   "version": 2,
+   "version": 3,
    "status": "provisional",
    "params": {
     "window_minutes": 60,
@@ -19515,7 +19577,7 @@
     "https://technet.microsoft.com/en-us/library/cc815404(v=office.14)",
     "https://mxtoolbox.com/dmarc/spf/spf-alignment"
    ],
-   "version": 1,
+   "version": 2,
    "status": "provisional",
    "params": {
     "min_count": 20
@@ -19534,7 +19596,7 @@
     "https://technet.microsoft.com/en-us/library/cc815404(v=office.14)",
     "https://mxtoolbox.com/dmarc/spf/spf-alignment"
    ],
-   "version": 1,
+   "version": 2,
    "status": "verified",
    "params": {
     "personal_domains": [
@@ -19620,7 +19682,7 @@
     "https://detection.fyi/sigmahq/sigma/windows/builtin/system/microsoft_windows_eventlog/win_system_eventlog_cleared/",
     "https://www.manageengine.com/products/active-directory-audit/kb/system-events/event-id-7045.html"
    ],
-   "version": 1,
+   "version": 2,
    "status": "verified",
    "params": {
     "window_minutes": 5,
@@ -19640,7 +19702,7 @@
     "https://detection.fyi/sigmahq/sigma/windows/builtin/system/microsoft_windows_eventlog/win_system_eventlog_cleared/",
     "https://www.manageengine.com/products/active-directory-audit/kb/system-events/event-id-7045.html"
    ],
-   "version": 1,
+   "version": 2,
    "status": "verified",
    "params": {
     "window_minutes": 5,
@@ -19678,7 +19740,7 @@
     "https://detection.fyi/sigmahq/sigma/windows/builtin/system/microsoft_windows_eventlog/win_system_eventlog_cleared/",
     "https://www.manageengine.com/products/active-directory-audit/kb/system-events/event-id-7045.html"
    ],
-   "version": 1,
+   "version": 2,
    "status": "provisional",
    "params": {
     "min_gap": 10
@@ -19718,7 +19780,7 @@
     "https://detection.fyi/sigmahq/sigma/windows/builtin/system/microsoft_windows_eventlog/win_system_eventlog_cleared/",
     "https://www.manageengine.com/products/active-directory-audit/kb/system-events/event-id-7045.html"
    ],
-   "version": 1,
+   "version": 2,
    "status": "verified",
    "params": {
     "min_char_casts": 10
@@ -19799,7 +19861,7 @@
     "https://detection.fyi/sigmahq/sigma/windows/builtin/system/microsoft_windows_eventlog/win_system_eventlog_cleared/",
     "https://www.manageengine.com/products/active-directory-audit/kb/system-events/event-id-7045.html"
    ],
-   "version": 1,
+   "version": 2,
    "status": "provisional",
    "params": {
     "tz_offset_hours": 9,
@@ -19851,7 +19913,7 @@
     "https://detection.fyi/sigmahq/sigma/windows/builtin/system/microsoft_windows_eventlog/win_system_eventlog_cleared/",
     "https://www.manageengine.com/products/active-directory-audit/kb/system-events/event-id-7045.html"
    ],
-   "version": 1,
+   "version": 2,
    "status": "verified",
    "params": {
     "min_channel_events": 100
@@ -19867,7 +19929,7 @@
    "sources": [
     "https://learn.microsoft.com/en-us/defender-endpoint/troubleshoot-microsoft-defender-antivirus"
    ],
-   "version": 1,
+   "version": 2,
    "status": "provisional",
    "params": {}
   },
@@ -19876,13 +19938,13 @@
    "family": "eventlog-event",
    "grade": "B",
    "label_ko": "시스템 시간 변경(4616)",
-   "rationale_ko": "4616 시스템 시간 변경: 타임스탬프 위조, 로그 순서 교란에 쓰임. ProcessName이 w32time이면 시간 동기화로 보고 제외, 그 외에는 모두 집계하고 확인 불가를 밝힌다.",
+   "rationale_ko": "4616 시스템 시간 변경: 타임스탬프 위조, 로그 순서 교란에 쓰임. LOCAL SERVICE(S-1-5-19) 권한의 svchost.exe이면 Windows 시간 서비스로 보고 제외, 그 외에는 모두 집계하고 확인 불가를 밝힌다.",
    "false_positive_ko": "정상적인 시간 동기화(w32time)로 ProcessName이 남지 않는 환경.",
    "sources": [
     "https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/auditing/event-4616",
     "https://attack.mitre.org/techniques/T1070/006/"
    ],
-   "version": 1,
+   "version": 2,
    "status": "provisional",
    "params": {}
   },
@@ -19911,7 +19973,7 @@
     "https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/about/about_logging_windows",
     "https://attack.mitre.org/techniques/T1059/001/"
    ],
-   "version": 1,
+   "version": 2,
    "status": "provisional",
    "params": {}
   },
@@ -19943,7 +20005,7 @@
     "https://www.magnetforensics.com/blog/srum-forensic-analysis-of-windows-system-resource-utilization-monitor/",
     "https://docs.velociraptor.app/exchange/artifacts/pages/evidenceofexecution/"
    ],
-   "version": 1,
+   "version": 2,
    "status": "verified",
    "params": {
     "exclude_markers": [
@@ -19987,7 +20049,7 @@
     "https://www.magnetforensics.com/blog/srum-forensic-analysis-of-windows-system-resource-utilization-monitor/",
     "https://docs.velociraptor.app/exchange/artifacts/pages/evidenceofexecution/"
    ],
-   "version": 1,
+   "version": 2,
    "status": "verified",
    "params": {}
   },
@@ -20004,7 +20066,7 @@
     "https://www.magnetforensics.com/blog/srum-forensic-analysis-of-windows-system-resource-utilization-monitor/",
     "https://docs.velociraptor.app/exchange/artifacts/pages/evidenceofexecution/"
    ],
-   "version": 1,
+   "version": 2,
    "status": "verified",
    "params": {}
   },
@@ -20021,7 +20083,7 @@
     "https://www.magnetforensics.com/blog/srum-forensic-analysis-of-windows-system-resource-utilization-monitor/",
     "https://docs.velociraptor.app/exchange/artifacts/pages/evidenceofexecution/"
    ],
-   "version": 1,
+   "version": 2,
    "status": "provisional",
    "params": {}
   },
@@ -20065,7 +20127,7 @@
     "https://www.magnetforensics.com/blog/srum-forensic-analysis-of-windows-system-resource-utilization-monitor/",
     "https://docs.velociraptor.app/exchange/artifacts/pages/evidenceofexecution/"
    ],
-   "version": 1,
+   "version": 2,
    "status": "verified",
    "params": {
     "min_sources": 3
@@ -20109,7 +20171,7 @@
     "https://www.it-connect.tech/windows-forensics-jump-lists/",
     "https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-shllink/"
    ],
-   "version": 1,
+   "version": 2,
    "status": "verified",
    "params": {}
   },
@@ -20126,7 +20188,7 @@
     "https://www.it-connect.tech/windows-forensics-jump-lists/",
     "https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-shllink/"
    ],
-   "version": 2,
+   "version": 3,
    "status": "verified",
    "params": {}
   },
@@ -20143,7 +20205,7 @@
     "https://www.it-connect.tech/windows-forensics-jump-lists/",
     "https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-shllink/"
    ],
-   "version": 1,
+   "version": 2,
    "status": "verified",
    "params": {}
   },
@@ -20160,7 +20222,7 @@
     "https://www.it-connect.tech/windows-forensics-jump-lists/",
     "https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-shllink/"
    ],
-   "version": 1,
+   "version": 2,
    "status": "verified",
    "params": {}
   },
@@ -20177,7 +20239,7 @@
     "https://www.it-connect.tech/windows-forensics-jump-lists/",
     "https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-shllink/"
    ],
-   "version": 2,
+   "version": 3,
    "status": "verified",
    "params": {}
   },
@@ -20194,7 +20256,7 @@
     "https://www.it-connect.tech/windows-forensics-jump-lists/",
     "https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-shllink/"
    ],
-   "version": 1,
+   "version": 2,
    "status": "verified",
    "params": {
     "tolerance_minutes": 1
@@ -20332,7 +20394,7 @@
     "https://exiftool.org/forum/index.php?msg=85494",
     "https://exiftool.org/TagNames/Composite.html"
    ],
-   "version": 2,
+   "version": 3,
    "status": "verified",
    "params": {
     "max_distance": 8,
@@ -20404,7 +20466,7 @@
     "https://exiftool.org/forum/index.php?msg=85494",
     "https://exiftool.org/TagNames/Composite.html"
    ],
-   "version": 1,
+   "version": 2,
    "status": "provisional",
    "params": {}
   },
@@ -20607,7 +20669,7 @@
     "https://www.forensicfocus.com/webinars/cracking-the-code-of-ios-messages-a-guide-to-storage-and-analysis-techniques-for-forensic-examiners/",
     "https://dfrws.org/wp-content/uploads/2025/03/Forensic-analysis-of-Telegram-Messeng_2025_Forensic-Science-International-D.pdf"
    ],
-   "version": 1,
+   "version": 2,
    "status": "provisional",
    "params": {
     "tz_offset_hours": 9,
@@ -20632,7 +20694,7 @@
     "https://www.forensicfocus.com/webinars/cracking-the-code-of-ios-messages-a-guide-to-storage-and-analysis-techniques-for-forensic-examiners/",
     "https://dfrws.org/wp-content/uploads/2025/03/Forensic-analysis-of-Telegram-Messeng_2025_Forensic-Science-International-D.pdf"
    ],
-   "version": 1,
+   "version": 2,
    "status": "verified",
    "params": {}
   },
@@ -20742,7 +20804,7 @@
     "https://www.magnetforensics.com/blog/android-messaging-forensics-sms-mms-and-beyond/",
     "https://epochconverter.com/coredata"
    ],
-   "version": 1,
+   "version": 2,
    "status": "verified",
    "params": {
     "window_minutes": 30,
@@ -20880,16 +20942,13 @@
    "family": "mft",
    "grade": "B",
    "label_ko": "$FN 시각 조작 의심",
-   "rationale_ko": "USN RENAME_NEW_NAME 이후에도 $FN 변경 시각이 이름 변경보다 앞섬: 고급 타임스톰핑.",
-   "false_positive_ko": "정상 이동, USN 보존 범위.",
+   "rationale_ko": "이름이 바뀐 파일의 $FN 생성 시각이 USN에 기록된 생성(FILE_CREATE)보다 앞섬: 이름 변경 때 $SI 시각이 $FN에 복사되므로, 그 전에 $SI 생성 시각이 과거로 설정됨.",
+   "false_positive_ko": "원본 시각을 넣은 뒤 이름을 바꾸는 압축 해제·설치·동기화 프로그램, 같은 이름을 15초 안에 다시 만든 파일(터널링).",
    "sources": [
-    "https://www.inversecos.com/2022/04/defence-evasion-technique-timestomping.html",
-    "https://opus.bibliothek.uni-augsburg.de/opus4/117569",
-    "https://andreafortuna.org/2017/10/18/windows-forensics-usn-journal/",
-    "https://www.sans.org/blog/ntfs-i30-index-attributes-evidence-of-deleted-and-overwritten-files/",
-    "https://andreafortuna.org/2019/09/26/windows-forensics-analysis-of-recycle-bin-artifacts/"
+    "https://doi.org/10.1145/3465481.3470016",
+    "https://www.inversecos.com/2022/04/defence-evasion-technique-timestomping.html"
    ],
-   "version": 1,
+   "version": 2,
    "status": "provisional",
    "params": {
     "tolerance_seconds": 2
@@ -21030,7 +21089,7 @@
     "https://www.sans.org/blog/ntfs-i30-index-attributes-evidence-of-deleted-and-overwritten-files/",
     "https://andreafortuna.org/2019/09/26/windows-forensics-analysis-of-recycle-bin-artifacts/"
    ],
-   "version": 1,
+   "version": 2,
    "status": "verified",
    "params": {
     "window_seconds": 60,
@@ -21157,7 +21216,7 @@
     "https://andreafortuna.org/2019/03/27/remote-desktop-connections-forensics/",
     "https://www.cybertriage.com/?p=26680"
    ],
-   "version": 1,
+   "version": 2,
    "status": "verified",
    "params": {
     "window_seconds": 120
@@ -21176,7 +21235,7 @@
     "https://andreafortuna.org/2019/03/27/remote-desktop-connections-forensics/",
     "https://www.cybertriage.com/?p=26680"
    ],
-   "version": 1,
+   "version": 2,
    "status": "provisional",
    "params": {}
   },
@@ -21193,7 +21252,7 @@
     "https://andreafortuna.org/2019/03/27/remote-desktop-connections-forensics/",
     "https://www.cybertriage.com/?p=26680"
    ],
-   "version": 1,
+   "version": 2,
    "status": "verified",
    "params": {
     "window_minutes": 5
@@ -21327,7 +21386,7 @@
     "https://forensics.wiki/usb_history_viewing/",
     "https://andreafortuna.org/2019/05/15/windows-forensics-program-execution-artifacts/"
    ],
-   "version": 2,
+   "version": 3,
    "status": "verified",
    "params": {
     "ignore_extensions": [
@@ -21352,7 +21411,7 @@
     "https://forensics.wiki/usb_history_viewing/",
     "https://andreafortuna.org/2019/05/15/windows-forensics-program-execution-artifacts/"
    ],
-   "version": 1,
+   "version": 2,
    "status": "verified",
    "params": {}
   },

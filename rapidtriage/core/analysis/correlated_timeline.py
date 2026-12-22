@@ -62,9 +62,9 @@ def build_correlated_timeline(
     events.sort(key=lambda item: (*timestamp_order(str(item["timestamp"])), str(item["source"]), str(item["path"])))
     original_event_count = len(events)
     truncated = len(events) > max_events
-    events = events[:max_events]
     instants = [event["timestamp"] for event in events if timestamp_timezone_label(str(event["timestamp"])) != "missing"]
     buckets = Counter(str(event["timestamp"])[:10] for event in events if str(event.get("timestamp")))
+    events = events[:max_events]
     correlation_profile = build_timeline_correlation_profile(
         events=events,
         original_event_count=original_event_count,
@@ -80,6 +80,7 @@ def build_correlated_timeline(
     return {
         "summary": {
             "event_count": len(events),
+            "original_event_count": original_event_count,
             "date_bucket_count": len(buckets),
             "earliest_event_at": instants[0] if instants else None,
             "latest_event_at": instants[-1] if instants else None,

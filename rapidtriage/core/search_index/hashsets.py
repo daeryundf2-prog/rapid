@@ -22,11 +22,8 @@ import uuid
 from collections import Counter
 from pathlib import Path
 
-from ..files import (
-    HASH_TOKEN_RE,
-    is_nsrl_malicious_record,
-    parse_known_good_hash_feed,
-)
+from ..files import HASH_TOKEN_RE, parse_known_good_hash_feed
+from ..files.known_good import nsrl_malicious_hashes
 from .textutil import normalize_hash
 
 DATA_DIR_ENV = "RAPIDTRIAGE_DATA_DIR"
@@ -93,19 +90,15 @@ def _parse_csv(data: bytes, filename: str, label: str) -> tuple[list[tuple[str, 
         parsed = parse_known_good_hash_feed(path)
     records = parsed.get("records") if isinstance(parsed.get("records"), list) else []
     hashes: list[tuple[str, str]] = []
-    malicious: set[tuple[str, str]] = set()
-    malicious_rows: set[int] = set()
     rows_with_hash: set[int] = set()
+    malicious = nsrl_malicious_hashes(records) if label == "known-good" else set()
     for record in records:
         if not isinstance(record, dict):
             continue
         normalized = normalize_hash(str(record.get("token") or ""))
-        if normalized is None:
+        if normalized is None or normalized in malicious:
             continue
         hashes.append(normalized)
-        if label == "known-good" and is_nsrl_malicious_record(record):
-            malicious.add(normalized)
-            malicious_rows.add(int(record["source"].get("row_number") or 0))
         source = record.get("source") if isinstance(record.get("source"), dict) else {}
         if isinstance(source.get("row_number"), int):
             rows_with_hash.add(int(source["row_number"]))
@@ -114,12 +107,10 @@ def _parse_csv(data: bytes, filename: str, label: str) -> tuple[list[tuple[str, 
     row_count = int(parsed.get("row_count") or 0)
     if rows_with_hash:
         for number in range(2, row_count + 2):
-            if number not in rows_with_hash or number in malicious_rows:
+            if number not in rows_with_hash:
                 rejected_count += 1
                 if len(rejected) < MAX_REJECTED:
-                    reason = "NSRL SpecialCode M(악성 파일)이라 known-good에 넣지 않았습니다" if number in malicious_rows else "해시 열에 해시가 없습니다"
-                    rejected.append({"line": number, "reason": reason})
-    hashes = [item for item in hashes if item not in malicious]
+                    rejected.append({"line": number, "reason": "해시 열에 해시가 없거나 NSRL이 악성(SpecialCode M)으로 표시한 파일입니다"})
     return hashes, rejected, rejected_count, str(parsed.get("format") or "csv")
 
 

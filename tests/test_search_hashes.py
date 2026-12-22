@@ -144,7 +144,7 @@ class HashSearchTests(unittest.TestCase):
         data = "\n".join(lines).encode("utf-8")
         summary = create_hash_set(name="NSRL", label="known-good", data=data, filename="NSRLFile.txt")
         self.assertEqual(summary["count_by_algorithm"], {"md5": 2, "sha1": 2})
-        self.assertEqual([(row["line"], "SpecialCode M" in row["reason"]) for row in summary["rejected_lines"]], [(3, True)])
+        self.assertEqual([(row["line"], "SpecialCode M" in row["reason"]) for row in summary["rejected_lines"]], [(3, True), (4, True)])
         self.assertEqual(self.query_total(f"hashset:{summary['id']}"), 2)
         self.assertEqual(create_hash_set(name="NSRL", label="known-bad", data=data, filename="NSRLFile.txt")["count_by_algorithm"], {"md5": 3, "sha1": 3})
 

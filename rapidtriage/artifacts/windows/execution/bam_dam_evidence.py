@@ -169,7 +169,7 @@ def bam_dam_row_cluster_evidence(cluster: Mapping[str, object]) -> dict[str, obj
         "source_offset": int(cluster.get("source_offset") or 0),
         "source_encoding": str(cluster.get("source_encoding") or ""),
         "cluster_window_bytes": BAM_DAM_ROW_CLUSTER_WINDOW_BYTES,
-        "user_sid": str(cluster.get("user_sid") or ""),
+        "nearby_sid_candidates": cluster_texts(cluster, "nearby_sid_candidates")[:25],
         "nearby_string_count": int(cluster.get("nearby_string_count") or 0),
         "nearby_offsets": cluster_offsets(cluster),
         "timestamp_candidates": cluster_texts(cluster, "timestamp_candidates")[:25],
@@ -183,7 +183,7 @@ def bam_dam_row_cluster_evidence(cluster: Mapping[str, object]) -> dict[str, obj
         "validation_required": True,
         "report_grade_ready": False,
         "reportability_warning": (
-            "Native BAM/DAM string clusters preserve SID/path/timestamp pivots only. "
+            "Strings that lie near each other in the SYSTEM hive, not one BAM/DAM value. "
             "Report-grade recent-execution claims need native SYSTEM hive binary value decoding, "
             "ControlSet validation, and cross-artifact correlation."
         ),
@@ -436,22 +436,12 @@ def collect_bam_dam_candidate_clusters(occurrences: Sequence[Mapping[str, object
             continue
         source_offset = int(item.get("offset") or 0)
         nearby = nearby_occurrences(source_offset)
-        user_sid = next(
-            (
+        sids = list(
+            unique_preserve_order(
                 match.group(0)
                 for candidate in nearby
                 for match in re.finditer(r"S-\d(?:-\d+)+", str(candidate.get("text") or ""))
-            ),
-            "",
-        )
-        source_key = next(
-            (
-                str(candidate.get("text") or "")
-                for candidate in nearby
-                if "\\services\\bam\\" in str(candidate.get("text") or "").lower()
-                or "\\services\\dam\\" in str(candidate.get("text") or "").lower()
-            ),
-            "SYSTEM\\CurrentControlSet\\Services\\bam\\State\\UserSettings",
+            )
         )
         timestamp_candidates = nearby_timestamps(nearby, source_offset)
         metadata_candidates = bam_dam_metadata_candidates(executable_path, nearby)
@@ -461,8 +451,7 @@ def collect_bam_dam_candidate_clusters(occurrences: Sequence[Mapping[str, object
             "normalized_path": normalized_path,
             "source_offset": source_offset,
             "source_encoding": str(item.get("encoding") or ""),
-            "source_key": source_key,
-            "user_sid": user_sid,
+            "nearby_sid_candidates": sids,
             "nearby_string_count": len(nearby),
             "nearby_offsets": nearby_offsets(nearby),
             "timestamp_candidates": timestamp_candidates,
@@ -470,14 +459,14 @@ def collect_bam_dam_candidate_clusters(occurrences: Sequence[Mapping[str, object
             "parser_confidence": min(
                 0.72,
                 0.5
-                + (0.08 if user_sid else 0)
+                + (0.08 if sids else 0)
                 + (0.06 if timestamp_candidates else 0)
                 + (0.04 if normalized_path.startswith("\\device\\") else 0),
             ),
         }
-        if existing is None or bool(user_sid) > bool(existing.get("user_sid")):
+        if existing is None or bool(sids) > bool(existing.get("nearby_sid_candidates")):
             clusters[normalized_path] = cluster
-    return sorted(clusters.values(), key=lambda row: (str(row.get("user_sid") or ""), int(row.get("source_offset") or 0)))[:100]
+    return sorted(clusters.values(), key=lambda row: int(row.get("source_offset") or 0))[:100]
 
 
 def bam_dam_metadata_candidates(executable_path: str, nearby: Sequence[Mapping[str, object]]) -> list[str]:

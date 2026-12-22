@@ -31,7 +31,7 @@ class InstalledProgramRowsTest(unittest.TestCase):
         ]
         execution_rows = [
             {
-                "artifact_type": "amcache-entry",
+                "artifact_type": "userassist-schema-entry",
                 "executable_path": r"C:\Program Files\AnyDesk\AnyDesk.exe",
                 "run_counter": 5,
                 "timestamp": "2023-02-01T00:00:00Z",
@@ -48,6 +48,20 @@ class InstalledProgramRowsTest(unittest.TestCase):
         self.assertEqual(row.linked_trace_count, 1)
         self.assertIn(RISK_TAG_REMOTE_ACCESS, row.risk_tags)
         self.assertFalse(row.is_system_component)
+
+    def test_presence_rows_give_no_run_time(self) -> None:
+        """Amcache ``timestamp`` is a key's last write and ShimCache's the file's modified time; neither is a run."""
+        path = r"C:\Program Files\AnyDesk\AnyDesk.exe"
+        registry_rows = [{"display_name": "AnyDesk", "install_location": path}]
+        presence = [
+            {"artifact_type": kind, "executable_path": path, "timestamp": "2025-01-01T00:00:00+00:00"}
+            for kind in ("amcache-schema-row", "shimcache-schema-entry")
+        ]
+        [row] = build_installed_program_rows(registry_rows, presence)
+        self.assertEqual((row.last_run, row.run_count, row.linked_trace_count), ("", 0, 2))
+        run = {"artifact_type": "bam-schema-entry", "executable_path": path, "timestamp": "2024-06-01T00:00:00+00:00"}
+        [row] = build_installed_program_rows(registry_rows, [*presence, run])
+        self.assertEqual((row.last_run, row.linked_trace_count), ("2024-06-01T00:00:00+00:00", 3))
 
     def test_removed_program_status_from_explicit_uninstall_evidence(self) -> None:
         registry_rows = [

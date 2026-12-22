@@ -1494,7 +1494,7 @@ rules:
   rationale_ko: '다운로드 대상 경로가 같은 폴더의 다른 파일은 있는데 목록에 없음: 삭제·이동.'
   false_positive_ko: 이동·정리.
   sources: *id001
-  version: 1
+  version: 2
   status: verified
   params: {}
 - id: browser.incognito_gap

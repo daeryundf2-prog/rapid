@@ -2,14 +2,16 @@
 
 from __future__ import annotations
 
+import codecs
 import hashlib
+import re
 import uuid
 from collections.abc import Iterator
 from pathlib import Path
 
 from ....core.models import ArtifactRecord
 from ..._shared import read_prefix
-from ..common import isoformat_from_timestamp
+from ..common import evidence_profile_folder, isoformat_from_timestamp
 
 PARSER = "windows-system-extras"
 PARSER_VERSION = "system-extras-v1"
@@ -17,7 +19,6 @@ MAX_KEY_FILE_BYTES = 1024 * 1024
 MAX_CONFIG_BYTES = 4 * 1024 * 1024
 MAX_JSON_BYTES = 16 * 1024 * 1024
 MAX_HASH_BYTES = 256 * 1024 * 1024
-MAX_DIR_FILES = 2_000
 
 APPDATA_ROAMING = ("AppData", "Roaming")
 APPDATA_LOCAL = ("AppData", "Local")
@@ -25,8 +26,8 @@ APPDATA_LOCAL = ("AppData", "Local")
 
 
 def folder_entries(folder: Path) -> list[Path]:
-    """Direct children of ``folder`` in case-insensitive name order, at most ``MAX_DIR_FILES``."""
-    return sorted(folder.iterdir(), key=lambda item: item.name.lower())[:MAX_DIR_FILES]
+    """Direct children of ``folder`` in case-insensitive name order; the row limit per type bounds the output."""
+    return sorted(folder.iterdir(), key=lambda item: item.name.lower())
 
 
 def file_size(path: Path) -> int | None:
@@ -65,7 +66,8 @@ def decode_text(data: bytes) -> str:
     if len(data) >= 4 and data[1] == 0 and data[3] == 0 and data[0] != 0:
         return data.decode("utf-16-le", errors="replace")
     try:
-        return data.decode("utf-8")
+        # WHY: evidence encoding: a read that stops inside a character is still UTF-8, not cp949.
+        return codecs.getincrementaldecoder("utf-8")("strict").decode(data)
     except UnicodeDecodeError:
         return data.decode("cp949", errors="replace")
 
@@ -75,16 +77,12 @@ def read_text(path: Path, limit: int = MAX_CONFIG_BYTES) -> str:
 
 
 def user_of(path: Path, root: Path) -> str:
+    """Evidence user of ``path``: the profile folder below ``root`` (:func:`evidence_profile_folder`)."""
     try:
-        parts = path.resolve().relative_to(root.resolve()).parts
-    except (OSError, ValueError):
+        profile = evidence_profile_folder(path.resolve(), root.resolve())
+    except OSError:
         return ""
-    lowered = [part.lower() for part in parts]
-    if "users" in lowered:
-        index = lowered.index("users")
-        if index + 1 < len(parts):
-            return parts[index + 1]
-    return ""
+    return profile.name if profile is not None else ""
 
 
 def base_details(path: Path, *, source_format: str, recovery_method: str = "parsed", hashes: bool = True) -> dict[str, object]:
@@ -108,7 +106,8 @@ def make_record(provider: str, artifact_type: str, path: Path, details: dict[str
 
 
 def iter_lines(text: str, limit: int = 100_000) -> Iterator[tuple[int, str]]:
-    yield from enumerate(text.splitlines()[:limit], start=1)
+    """Lines numbered as an editor numbers them: only CR LF, LF or CR ends one (U+2028, U+0085, form feed do not)."""
+    yield from enumerate(re.split(r"\r\n|\n|\r", text)[:limit], start=1)
 
 
 def _is_guid(name: str) -> bool:

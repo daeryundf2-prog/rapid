@@ -7,6 +7,7 @@ Sources: libfsntfs "New Technologies File System (NTFS)", [MS-FSCC], winioctl.h 
 from __future__ import annotations
 
 import hashlib
+import os
 import struct
 import tempfile
 import unittest
@@ -15,13 +16,17 @@ from pathlib import Path
 
 from rapidtriage.artifacts.windows import filesystem
 from rapidtriage.core import ntfs_unalloc, ntfs_volume
+from rapidtriage.core.files import classify_file_categories
 from rapidtriage.core.ntfs_logfile import LogFileScan, iter_logfile_rows
 from tests import ntfs_r3_fixtures as log
 from tests import ntfs_synthetic as synth
 from tests import test_rapidtriage_ntfs_indx as indx
 from tests.test_rapid_ntfs_parity import run_ntfs_meta
+from tests.triage_cases import row_refs, run_case
 
 USERS = synth.reference(64, 2)
+ROOT = synth.reference(5, 5)
+ROOT_RECORD = synth.MftSpec(5, sequence=5, directory=True, names=[(".", synth.WIN32_AND_DOS, ROOT)])
 
 
 def large_sector_record(attributes: list[bytes]) -> bytes:
@@ -67,6 +72,15 @@ class FixupStrideTests(unittest.TestCase):
             mft.write_bytes(bytes(3 * 4096) + record)
             fields = ntfs_volume.read_volume_information(boot, mft)
         self.assertEqual((fields["bytes_per_sector"], fields["mft_record_size"], fields["volume_label"]), (4096, 4096, label))
+
+    def test_volume_record_of_a_4kn_disk_without_its_boot_sector(self) -> None:
+        """libfsntfs, "MFT entry header": offset 28 holds the total entry size (without $Boot, 1,024 was assumed)."""
+        volume = large_sector_record([synth._resident(0x60, "자료".encode("utf-16-le"), attribute_id=1)])
+        with tempfile.TemporaryDirectory() as tmp:
+            mft = Path(tmp, "$MFT")
+            mft.write_bytes(large_sector_record([]) * 3 + volume)
+            fields = ntfs_volume.read_volume_information(None, mft)
+        self.assertEqual((fields["volume_record_status"], fields.get("volume_label")), ("parsed", "자료"))
 
     def test_first_run_across_a_block_end_of_a_4kn_record(self) -> None:
         padding = synth._resident(0x50, bytes(344), attribute_id=1)
@@ -147,7 +161,7 @@ class MftNameTests(unittest.TestCase):
             synth.MftSpec(41, resident_data=note),
             synth.MftSpec(42, names=[("secret.docx", synth.WIN32, synth.reference(5, 5))], resident_data=note),
         )
-        self.assertEqual([rows[number]["file_path"] for number in ("40", "41", "42")], ["todo.txt", "", "C:\\Users\\kim\\secret.docx"])
+        self.assertEqual([rows[number]["file_path"] for number in ("40", "41", "42")], ["\\todo.txt", "", "\\secret.docx"])
         self.assertEqual(rows["40"]["path_candidates"], ["C:\\Users\\kim\\secret.docx"])
         self.assertEqual(rows["40"]["mft_path_reconstruction_profile"]["best_available_path"], "\\todo.txt")
         self.assertEqual(rows["41"]["mft_bounded_parent_path"]["path"], "")
@@ -161,7 +175,7 @@ class MftNameTests(unittest.TestCase):
             synth.MftSpec(39, directory=True, names=[("DOCUME~1", synth.DOS, root), ("Documents and Settings", synth.WIN32, root)]),
             synth.MftSpec(40, names=[("SALARY~1.XLS", synth.DOS, documents), ("Salary table 2024.xlsx", synth.WIN32, documents)]),
         )
-        self.assertEqual(rows["40"]["file_path"], "Salary table 2024.xlsx")
+        self.assertEqual(rows["40"]["file_path"], "\\Documents and Settings\\Salary table 2024.xlsx")
         profile = rows["40"]["mft_path_reconstruction_profile"]
         self.assertEqual((profile["best_file_name"], profile["best_available_path"]), ("Salary table 2024.xlsx", "\\Documents and Settings\\Salary table 2024.xlsx"))
         self.assertEqual([entry["file_name"] for entry in rows["40"]["file_name_entries"]], ["SALARY~1.XLS", "Salary table 2024.xlsx"])
@@ -589,6 +603,11 @@ class LogFileInventoryTests(unittest.TestCase):
         self.assertEqual((hint["operation_candidate"], hint["operation_keyword_hits"], hint["confidence"]), ("unknown", [], "low"))
 
 
+def live_streams(listing) -> unittest.mock._patch:
+    """A live NTFS volume whose streams are ``listing(path)``."""
+    return unittest.mock.patch.multiple(filesystem.ads, _streams_supported=lambda root: True, named_streams=listing)
+
+
 class AlternateStreamTests(unittest.TestCase):
     """The stream rows of the windows-filesystem collector; exported streams are files named ``host:stream``."""
 
@@ -597,8 +616,7 @@ class AlternateStreamTests(unittest.TestCase):
             host = Path(tmp, "note.txt")
             host.write_bytes(b"note")
             Path(f"{host}:{stream}:$DATA").write_bytes(content)
-            found = [{"FileName": str(host), "Stream": stream, "Length": len(content)}]
-            with unittest.mock.patch.object(filesystem.ads, "_live_ads_rows", return_value=found):
+            with live_streams(lambda path: [(stream, len(content))] if path == host else []):
                 (row,) = filesystem.ads.collect_native_ads_stream_artifacts(Path(tmp))
         return row.details
 
@@ -607,7 +625,6 @@ class AlternateStreamTests(unittest.TestCase):
         details = self.live_row(content, "svc.bin")
         self.assertEqual((details["source_size"], details["source_hashes"]), (len(content), {"sha256": hashlib.sha256(content).hexdigest()}))
 
-
     def test_download_address_is_not_cut(self) -> None:
         """[MS-FSCC] 5.6.1: Zone.Identifier is a text of key=value lines; it sets no length for the values."""
         url = "https://bucket.s3.amazonaws.com/report.docx?X-Amz-Security-Token=" + "A" * 3_000 + "&X-Amz-Signature=" + "b" * 64
@@ -615,15 +632,44 @@ class AlternateStreamTests(unittest.TestCase):
         details = self.live_row(f"[ZoneTransfer]\r\nZoneId=3\r\nReferrerUrl={referrer}\r\nHostUrl={url}\r\n".encode(), "Zone.Identifier")
         self.assertEqual((details["zone_id"], details["referrer_url"], details["host_url"]), ("3", referrer, url))
 
-
     def test_stream_behind_the_ten_thousandth_file_is_listed(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             sidecar = Path(tmp, "z.docx.Zone.Identifier")
             sidecar.write_bytes(b"[ZoneTransfer]\r\nZoneId=3\r\n")
             files = [Path(tmp, f"{index}.txt") for index in range(10_000)] + [sidecar]
-            with unittest.mock.patch.object(filesystem.ads, "sorted_evidence_files", return_value=files), unittest.mock.patch.object(filesystem.ads, "_live_ads_rows", return_value=[]):
+            with unittest.mock.patch.object(filesystem.ads, "sorted_evidence_files", return_value=files), live_streams(lambda path: []):
                 rows = list(filesystem.ads.collect_ads_stream_artifacts(Path(tmp)))
         self.assertEqual([row.details["zone_id"] for row in rows], ["3"])
+
+    @unittest.skipUnless(os.name == "nt", "alternate streams of a live NTFS volume")
+    def test_streams_of_folders_are_listed(self) -> None:
+        """MS-FSCC 2.4.44: a directory can have named $DATA streams; it has no unnamed one."""
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp, "보고 o'brien $(calc)")
+            folder.mkdir()
+            Path(folder, "plain.txt").write_bytes(b"no stream")
+            Path(f"{folder}:notes").write_bytes(b"MZ hidden")
+            Path(f"{folder / 'plain.txt'}:second.txt").write_bytes(b"two")
+            rows = [row.details for row in filesystem.ads.collect_native_ads_stream_artifacts(Path(tmp))]
+        self.assertEqual(
+            {(row["host_file_name"], row["stream_name"], row["source_size"], row["host_is_directory"], row["bounded_preview"]) for row in rows},
+            {(folder.name, "notes", 9, True, "MZ hidden"), ("plain.txt", "second.txt", 3, False, "two")},
+        )
+        self.assertEqual({row["source_hashes"]["sha256"] for row in rows}, {hashlib.sha256(content).hexdigest() for content in (b"MZ hidden", b"two")})
+
+    def test_unfinished_scan_says_so(self) -> None:
+        def listing(path: Path) -> list[tuple[str, int]]:
+            if path.name == "locked.txt":
+                raise PermissionError(5, "denied")
+            return []
+
+        with tempfile.TemporaryDirectory() as tmp:
+            for name in ("a.txt", "locked.txt"):
+                Path(tmp, name).write_bytes(b"x")
+            for seconds, counts in ((300, (3, 1)), (-1, (0, 0))):
+                with self.subTest(seconds=seconds), live_streams(listing), unittest.mock.patch.object(filesystem.ads, "ADS_SCAN_SECONDS", seconds):
+                    (row,) = filesystem.ads.collect_native_ads_stream_artifacts(Path(tmp))
+                    self.assertEqual((row.artifact_type, row.details["examined_path_count"], row.details["unreadable_path_count"]), ("collection-error", *counts))
 
 
 class InventoryLimitTests(unittest.TestCase):
@@ -639,10 +685,23 @@ class InventoryLimitTests(unittest.TestCase):
         whole = self.inventory("$MFT", synth.bench_mft(3))
         self.assertEqual((whole["record_limit_reached"], whole["scan_truncated"]), (False, False))
 
-    def test_journal_behind_a_long_hole_is_not_exhausted(self) -> None:
-        """winioctl.h FSCTL_CREATE_USN_JOURNAL: the start of $J is freed, so an export begins with a hole of zeros."""
-        details = self.inventory("$J", bytes(17 * 1024 * 1024) + synth.usn_v2("a.txt", 0x100, 1, 2, 3, synth.ticks(1)))
-        self.assertEqual((details["native_record_count"], details["scan_metadata"]["scan_truncated"], details["next_cursor_available"]), (0, True, True))
+    def test_journal_that_starts_with_a_hole_is_read_from_its_first_page(self) -> None:
+        """winioctl.h, FSCTL_CREATE_USN_JOURNAL: the start of $J is freed; USN_RECORD_V2.Usn is the offset of the record in $J."""
+        hole = 17 * 1024 * 1024 + 8_192
+        journal = b"".join(synth.usn_v2(f"{index:06d}.txt", 0x100, synth.reference(40, 1), USERS, hole + 80 * index, synth.ticks(1)) for index in range(3))
+        self.assertEqual(len(journal), 240)
+        inventory, *rows = [spec["row"]["details"] for spec in collected({"$J": bytes(hole) + journal + bytes(4096 - 240)})]
+        self.assertEqual([row["file_name"] for row in rows], ["000000.txt", "000001.txt", "000002.txt"])
+        self.assertEqual([row["record_offset"] for row in rows], [row["usn"] for row in rows])
+        self.assertEqual((inventory["scan_start_offset"], inventory["scan_end_offset"], inventory["scan_bytes"]), (hole, hole + 4096, 4096))
+        self.assertEqual((inventory["scan_metadata"]["scan_truncated"], inventory["scan_metadata"]["first_record_offset"]), (False, hole))
+
+    def test_journal_longer_than_the_limit_is_not_exhausted(self) -> None:
+        hole = 8_192
+        journal = synth.usn_v2("a.txt", 0x100, 1, 2, hole, synth.ticks(1)) + bytes(16 * 1024 * 1024)
+        details = self.inventory("$J", bytes(hole) + journal)
+        self.assertEqual((details["native_record_count"], details["scan_start_offset"], details["scan_end_offset"]), (1, hole, hole + 16 * 1024 * 1024))
+        self.assertTrue(details["scan_metadata"]["scan_truncated"] and details["next_cursor_available"])
         self.assertEqual(details["cursor_window_profile"]["window_boundary_reason"], "more-bytes-after-window")
         self.assertFalse(details["validation_checks"]["full_journal_pagination_validated"])
 
@@ -693,6 +752,134 @@ class UnreadableRecordTests(unittest.TestCase):
             details = next(iter(filesystem.collect_native_ntfs_artifacts(Path(tmp)))).details
         self.assertEqual((details["native_record_count"], details["unreadable_record_count"]), (3, 2))
 
+def collected(files: dict[str, bytes]) -> list[dict[str, object]]:
+    """Rows of the native collector for an evidence folder with ``files``, as a run stores them."""
+    with tempfile.TemporaryDirectory() as tmp:
+        for name, content in files.items():
+            Path(tmp, name).parent.mkdir(parents=True, exist_ok=True)
+            Path(tmp, name).write_bytes(content)
+        return [{"kind": "windows-filesystem", "row": row.to_dict()} for row in filesystem.collect_native_ntfs_artifacts(Path(tmp))]
+
+
+def flagged_paths(rows: list[dict[str, object]], rule: str) -> list[str]:
+    refs, _expected, summary = run_case({"rows": rows}, rule)
+    assert not summary["rule_errors"]
+    return [spec["row"]["details"]["file_path"] for spec, ref in zip(rows, row_refs(rows)) if ref in refs]
+
+
+class CollectorRowRuleTests(unittest.TestCase):
+    def test_time_rules_read_the_rows_of_the_native_collector(self) -> None:
+        """The rows hold the times one level deeper ("timestamps") than the rules looked, so no rule could match."""
+        old, new = (synth.BASE_FILETIME - 400 * 86_400 * 10_000_000,) * 4, (synth.ticks(1),) * 4
+        mft = synth.build_mft([ROOT_RECORD, synth.MftSpec(40, names=[("svc.exe", synth.WIN32, ROOT)], si_times=old, fn_times=new)])
+        rows = collected({"$MFT": mft})
+        for rule in ("ntfs.si_before_fn", "ntfs.zero_subsecond"):
+            with self.subTest(rule=rule):
+                self.assertEqual([path.rsplit("\\", 1)[-1] for path in flagged_paths(rows, rule)], ["svc.exe"])
+
+
+class SeveralVolumesTests(unittest.TestCase):
+    """MFT_SEGMENT_REFERENCE: a file reference is a record number and a sequence number of one volume."""
+
+    def backdated(self, name: str) -> bytes:
+        old = (synth.ticks(-400 * 86_400),) * 4
+        return synth.build_mft([ROOT_RECORD, synth.MftSpec(40, names=[(name, synth.WIN32, ROOT)], si_times=old)])
+
+    def test_journal_is_not_named_from_the_mft_of_another_volume(self) -> None:
+        journal = synth.usn_v2("report.docx", 0x8000_8000, synth.reference(40, 1), ROOT, 8, synth.ticks(1))
+        backdated, other = self.backdated("report.docx"), self.backdated("holiday.jpg")
+        for files, path, flagged in (
+            ({"C/$MFT": backdated, "C/$Extend/$UsnJrnl/$J": journal}, "\\report.docx", ["\\report.docx"]),
+            ({"C/$MFT": backdated, "C/$J": journal}, "\\report.docx", ["\\report.docx"]),
+            ({"$MFT": other, "D/$Extend/$J": journal}, "", []),
+            ({"C/$MFT": other, "D/$MFT": self.backdated("report.docx"), "C/x/$Extend/$J": journal}, "", []),
+        ):
+            with self.subTest(files=list(files)):
+                rows = collected(files)
+                (row,) = [spec["row"]["details"] for spec in rows if spec["row"]["artifact_type"] == "usn-record"]
+                self.assertEqual(row["usn_bounded_mft_path"]["path_candidate"], path)
+                self.assertEqual(flagged_paths(rows, "ntfs.usn_basic_info_change"), flagged)
+
+
+class KnownPathTests(unittest.TestCase):
+    """libfsntfs, "The file name attribute": a $FILE_NAME holds the name and the reference of the parent directory."""
+
+    def test_rows_name_the_file_by_its_path_when_every_folder_is_known(self) -> None:
+        plans = synth.MftSpec(50, directory=True, names=[("plans", synth.WIN32, ROOT)])
+        lost = synth.MftSpec(41, names=[("lost.txt", synth.WIN32, synth.reference(9_000, 1))])
+        mft = synth.build_mft([ROOT_RECORD, synth.MftSpec(40, names=[("a.txt", synth.WIN32, synth.reference(50, 1))]), lost, plans])
+        journal = b"".join(
+            synth.usn_v2(name, 0x100, synth.reference(number, 1), synth.reference(parent, 1), 8, synth.ticks(1))
+            for name, number, parent in (("a.txt", 40, 50), ("lost.txt", 41, 9_000))
+        )
+        rows = [spec["row"]["details"] for spec in collected({"$MFT": mft, "$J": journal})]
+        found = {(row["artifact_family"], row["record_number"]): row for row in rows if row.get("record_number")}
+        self.assertEqual([found["mft", number]["file_path"] for number in ("40", "41")], ["\\plans\\a.txt", "lost.txt"])
+        self.assertEqual([found["mft", number]["path_status"] for number in ("40", "41")], ["reconstructed-bounded-parent-cache", "partial-parent-outside-bounded-scan"])
+        self.assertEqual([(found["usn", number]["file_path"], found["usn", number]["file_name"]) for number in ("40", "41")], [("\\plans\\a.txt", "a.txt"), ("lost.txt", "lost.txt")])
+
+    def test_inventory_reads_the_path_texts_after_the_fixups(self) -> None:
+        """libfsntfs, "The fix-up values": the last two bytes of each 512-byte block are kept in the record header."""
+        text = "C:\\Users\\kim\\Documents\\" + "salary-" * 20 + "2024.xlsx"
+        mft = synth.build_mft([synth.MftSpec(0, names=[("list.txt", synth.WIN32, ROOT)], resident_data=(text + "\0").encode("utf-16le"))])
+        self.assertEqual(collected({"$MFT": mft})[0]["row"]["details"]["path_candidates"], [text])
+
+
+class TrustedDiffTests(unittest.TestCase):
+    def test_rows_without_a_common_value_do_not_pass(self) -> None:
+        """The rows are paired by record number and path; with every other field blank nothing was compared."""
+        rapid = {"record_number": "40", "file_path": "\\a.txt", "timestamp": "2024-01-01T00:00:00Z"}
+        named = {"EntryNumber": "40", "file_path": "\\a.txt"}
+        for trusted, status, matched, coverage in (
+            (named, "diffs-present", 0, {"blank-in-trusted": 1}),
+            ({**named, "timestamp": rapid["timestamp"]}, "pass", 1, {"equal": 1}),
+        ):
+            with self.subTest(trusted=trusted):
+                result = filesystem.build_mft_trusted_diff([rapid], [trusted], trusted_tool="MFTECmd")
+                self.assertEqual((result["status"], result["matched_count"], result["commercial_grade_evidence"]), (status, matched, status == "pass"))
+                self.assertEqual((result["uncompared_count"], result["field_comparison_counts"]["timestamp"]), (1 - matched, coverage))
+                self.assertEqual(result["field_comparison_counts"]["resident_data_sha256"], {"blank-in-both": 1})
+
+
+class FileSizeTests(unittest.TestCase):
+    def test_row_has_the_size_and_attributes_of_the_file(self) -> None:
+        """libfsntfs: the "used size" of an entry (offset 24) is that of the FILE record; a file's size is in its unnamed $DATA."""
+        big = synth.MftSpec(40, names=[("big.bin", synth.WIN32, ROOT)], nonresident_runlist=synth.RUNLIST_MIXED)
+        small = synth.MftSpec(41, names=[("small.txt", synth.WIN32, ROOT)], resident_data=b"meeting at nine")
+        stream = synth.MftSpec(42, names=[("only.txt", synth.WIN32, ROOT)], extra_attribute=synth._resident(0x80, b"x" * 26, attribute_id=6, name="s"))
+        rows = [spec["row"]["details"] for spec in collected({"$MFT": synth.build_mft([ROOT_RECORD, big, small, stream])})]
+        found = {row["record_number"]: row for row in rows if row.get("record_number")}
+        self.assertEqual([found[number]["file_size"] for number in ("5", "40", "41", "42")], [None, 123_457, 15, None])
+        self.assertEqual(found["41"]["file_attribute_names"], ["ARCHIVE"])
+
+
+class ContentSignatureTests(unittest.TestCase):
+    """PE format, "MS-DOS Stub" (64-byte MZ header); ISO 32000-1, 7.5.2 (the first line of a PDF is the header %PDF-1.n)."""
+
+    def test_text_is_not_a_program_or_a_pdf(self) -> None:
+        cases = {
+            "MZ generation": ("MZ세대 소비 동향 보고서\r\n1. 개요\r\n".encode() * 4, "text"),
+            "MZ in the Korean code page": ("MZ세대 회의록\r\n".encode("cp949"), "text"),
+            "script that names the header": (b'if (head.startsWith("%PDF-1.4")) return "pdf";\n', "text"),
+            "DOS header": (b"MZ\x90\x00\x03\x00\x00\x00\x04\x00" + bytes(54), "windows-pe"),
+            "PDF behind a mail header": (b"Content-Type: application/pdf\r\n\r\n%PDF-1.7\r\n%\xe2\xe3\xcf\xd3\r\n", "pdf"),
+        }
+        for name, (content, kind) in cases.items():
+            with self.subTest(name):
+                self.assertEqual(filesystem.sniff_content_kind(content)["kind"], kind)
+
+    def test_text_stream_is_not_an_executable_stream(self) -> None:
+        stream = filesystem.ads.ads_risk_flags("note", "MZ세대 메모".encode(), filesystem.ads.detect_file_signature("MZ세대 메모".encode()), {}, True)
+        self.assertEqual(stream, ["alternate-data-stream-candidate"])
+
+    def test_logfile_is_not_a_hibernation_file(self) -> None:
+        """libfsntfs, "$LogFile": the restart page header begins with "RSTR" and the fix-up values offset (30)."""
+        with tempfile.TemporaryDirectory() as tmp:
+            journal, resumed = Path(tmp, "$LogFile"), Path(tmp, "hiber")
+            journal.write_bytes(log.logfile())
+            resumed.write_bytes(b"RSTR" + bytes(4092))
+            found = [classify_file_categories(path, root=Path(tmp))[0] for path in (journal, resumed)]
+        self.assertEqual(found, [["other"], ["memory-dumps"]])
 
 if __name__ == "__main__":
     unittest.main()

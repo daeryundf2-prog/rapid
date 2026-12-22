@@ -7,6 +7,7 @@ from collections.abc import Iterable, Sequence
 from pathlib import Path
 
 from ....core.models import ArtifactRecord
+from ..._export_rows import ExportRows
 from ..._shared import SNAPSHOT_MEMORY_LIMIT, hashed_source_or_refusal
 from ..._walk import iter_evidence_paths
 from ..system import build_activity_style_row_records
@@ -20,7 +21,7 @@ from .constants import (
     WINDOWS_SEARCH_EDB_BLOCKERS,
 )
 from .edb_candidates import build_edb_candidate_records
-from .exports import build_search_index_entry, iter_csv_rows, iter_json_rows
+from .exports import build_search_index_entry
 from .inventory import build_edb_inventory_record, build_windows_db_inventory_record
 
 
@@ -78,12 +79,12 @@ class WindowsSearchIndexProvider:
                 records.append(snapshot)
                 continue
             with snapshot:
-                if path.suffix.lower() == ".csv":
-                    rows = iter_csv_rows(snapshot.open())
-                else:
-                    rows = iter_json_rows(snapshot.read(), json_lines=path.suffix.lower() in {".jsonl", ".ndjson"})
+                rows = ExportRows(snapshot.open(), path.suffix)
                 for index, row in enumerate(rows):
-                    records.append(build_search_index_entry(path, row, index, snapshot.hashes))
+                    records.append(build_search_index_entry(path, row, index, snapshot.hashes, rows.encoding))
+                error = rows.error_record(self.name, path)
+                if error is not None:
+                    records.append(error)
 
         yield from records
         summary = build_search_index_summary(root, records)

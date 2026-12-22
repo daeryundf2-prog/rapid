@@ -5,9 +5,11 @@ from __future__ import annotations
 import datetime as dt
 from collections import defaultdict
 from collections.abc import Iterator, Mapping
+from pathlib import PureWindowsPath
 
 from ..content_signatures import WINDOWS_PE_KIND
 from ..ntfs_timestamps import SI_BEFORE_FN_MIN_DELTA_SECONDS
+from ..ntfs_volume import volume_folder
 from .base import (
     FlagContext,
     RowRef,
@@ -25,6 +27,7 @@ from .base import (
 
 MFT_TYPES = frozenset({"mft-record", "mft-file"})
 USN_TYPES = frozenset({"usn-record"})
+IMPORT_PARSER = "windows-filesystem-import"
 MFT_ROWS = select(collections={"artifacts", "analysis"}, kinds={"ntfs-meta", "windows-filesystem"})
 TIME_NAMES = ("created_at", "modified_at", "mft_modified_at", "accessed_at")
 
@@ -40,21 +43,30 @@ def row_source(row: RowView) -> str:
     return ""
 
 
+def _attribute_times(attribute: object) -> Mapping[str, object]:
+    times = attribute.get("timestamps") if isinstance(attribute, Mapping) else None
+    return times if isinstance(times, Mapping) else {}
+
+
 def mft_times(row: RowView) -> dict[str, dt.datetime | None]:
     """``si_*`` / ``fn_*`` times of an MFT row (analysis rows: flat keys; artifact rows: nested attributes)."""
     times: dict[str, dt.datetime | None] = {}
-    si = row.get("standard_information")
-    fn_entries = as_list(row.get("file_name_entries"))
-    fn = fn_entries[0] if fn_entries and isinstance(fn_entries[0], Mapping) else {}
+    si, fn = _attribute_times(row.get("standard_information")), _attribute_times(next(iter(as_list(row.get("file_name_entries"))), None))
     for name in TIME_NAMES:
-        times[f"si_{name}"] = parse_time(row.get(f"si_{name}")) or (parse_time(si.get(name)) if isinstance(si, Mapping) else None)
+        times[f"si_{name}"] = parse_time(row.get(f"si_{name}")) or parse_time(si.get(name))
         times[f"fn_{name}"] = parse_time(row.get(f"fn_{name}")) or parse_time(fn.get(name))
     return times
 
 
-def entry_key(row: RowView) -> tuple[str, int] | None:
-    number = row.number("entry_number", "record_number")
-    return (row.kind, int(number)) if number is not None else None
+VolumeKey = tuple[str, str, bool]
+EntryKey = tuple[VolumeKey, int]
+
+
+def volume_key(row: RowView) -> VolumeKey:
+    """The volume of an NTFS row: the analysis (one volume each), or the evidence folder that the metadata file is the root of."""
+    if row.collection == "analysis":
+        return row.kind, "", False
+    return row.kind, str(volume_folder(PureWindowsPath(row.text("source_path")))).lower(), row.text("parser") == IMPORT_PARSER
 
 
 def usn_reasons(row: RowView) -> str:
@@ -104,25 +116,31 @@ class ZeroSubsecond(Rule):
 
 
 class _UsnMftJoin(Rule):
-    """MFT rows and USN rows of the same source joined on the MFT entry and its generation in :meth:`joined`."""
+    """MFT rows and USN rows of one volume joined on the MFT entry and its generation in :meth:`joined`."""
 
     selector = MFT_ROWS
 
     def __init__(self, params=None) -> None:
         super().__init__(params)
-        self.mft: dict[tuple[str, int], tuple[dict[str, dt.datetime | None], float | None]] = {}
-        self.usn: list[tuple[RowRef, tuple[str, int], float | None, dt.datetime, str, str]] = []
+        self.mft: dict[EntryKey, tuple[dict[str, dt.datetime | None], float | None]] = {}
+        self.usn: list[tuple[RowRef, EntryKey, float | None, dt.datetime, str, str]] = []
+        self.sources: dict[tuple[VolumeKey, str], set[str]] = defaultdict(set)
 
     def apply(self, row: RowView, ctx: FlagContext) -> RuleResult | None:
         source = row_source(row)
-        key = entry_key(row)
-        if key is None:
+        number = row.number("entry_number", "record_number")
+        if not source or number is None:
             return None
+        key = volume_key(row), int(number)
+        self.sources[key[0], source].add(row.text("source_path"))
         if source == "mft":
+            times = mft_times(row)
             sequence = row.number("sequence_number")
             # WHY: Record format: the sequence number is incremented when a record is freed, so the file that was
             # deleted from a free record had the number before it.
-            self.mft[key] = (mft_times(row), sequence - 1 if sequence and row.flag("in_use") is False else sequence)
+            freed = row.flag("in_use") is False or row.flag("deleted_hint") is True
+            if any(times.values()):
+                self.mft[key] = (times, sequence - 1 if sequence and freed else sequence)
         elif source == "usn":
             moment = row.time("timestamp")
             reasons = usn_reasons(row)
@@ -130,9 +148,13 @@ class _UsnMftJoin(Rule):
                 self.usn.append((row.ref, key, row.number("sequence_number"), moment, reasons, mft_path(row)))
         return None
 
-    def joined(self) -> Iterator[tuple[RowRef, tuple[str, int], dt.datetime, str, str, dict[str, dt.datetime | None]]]:
+    def joined(self) -> Iterator[tuple[RowRef, EntryKey, dt.datetime, str, str, dict[str, dt.datetime | None]]]:
         """USN rows with the times of their file's MFT row; a record reused by another file is left out."""
         for ref, key, sequence, moment, reasons, path in self.usn:
+            volume = key[0]
+            if volume[2] and any(len(self.sources[volume, source]) > 1 for source in ("mft", "usn")):
+                # WHY: Export format: neither export names its volume, so with two of a kind in one folder the source is unknown.
+                continue
             times, mft_sequence = self.mft.get(key, ({}, None))
             if times and (sequence is None or mft_sequence is None or sequence == mft_sequence):
                 yield ref, key, moment, reasons, path, times
@@ -143,20 +165,31 @@ class _UsnMftJoin(Rule):
 
 @register("ntfs.fn_manipulation")
 class FnManipulation(_UsnMftJoin):
-    """After a USN RENAME_NEW_NAME the $FN change time should follow the rename; a $FN time far from it suggests $FN timestomping."""
+    """$FN Created of a renamed file earlier than its creation in the journal: $SI was set back before the rename.
+
+    A rename copies the $SI times, as they were before it, to $FN; they lie before the rename for every file. Only a
+    creation time that is also earlier than the USN FILE_CREATE of the file was set by a program.
+    """
 
     def wants(self, reasons: str) -> bool:
-        return "RENAME_NEW_NAME" in reasons
+        return "FILE_CREATE" in reasons or "RENAME_NEW_NAME" in reasons
 
     def finalize(self, ctx: FlagContext) -> Iterator[tuple[RowRef, RuleResult]]:
         tolerance = dt.timedelta(seconds=float(self.param("tolerance_seconds", 2)))
-        latest: dict[tuple[str, int], tuple[RowRef, dt.datetime, str, dt.datetime | None]] = {}
-        for ref, key, moment, _reasons, path, times in self.joined():
-            if key not in latest or moment > latest[key][1]:
-                latest[key] = (ref, moment, path, times.get("fn_mft_modified_at"))
-        for ref, moment, path, fn_changed in latest.values():
-            if fn_changed is not None and fn_changed < moment - tolerance:
-                yield ref, RuleResult(evidence(path=path, rename_at=moment, fn_mft_modified_at=fn_changed), note="마지막 이름 변경보다 $FN 변경 시각이 앞섬")
+        created: dict[EntryKey, dt.datetime] = {}
+        renamed: dict[EntryKey, tuple[RowRef, dt.datetime, str, dt.datetime | None]] = {}
+        for ref, key, moment, reasons, path, times in self.joined():
+            if "FILE_CREATE" in reasons:
+                created[key] = min(moment, created.get(key, moment))
+            if "RENAME_NEW_NAME" in reasons and (key not in renamed or moment > renamed[key][1]):
+                renamed[key] = (ref, moment, path, times.get("fn_created_at"))
+        for key, (ref, moment, path, fn_created) in renamed.items():
+            usn_created = created.get(key)
+            if usn_created is not None and fn_created is not None and usn_created <= moment and fn_created < usn_created - tolerance:
+                yield ref, RuleResult(
+                    evidence(path=path, usn_created_at=usn_created, rename_at=moment, fn_created_at=fn_created),
+                    note="USN에 기록된 파일 생성보다 $FN 생성 시각이 앞섬",
+                )
 
 
 @register("ntfs.usn_basic_info_change")

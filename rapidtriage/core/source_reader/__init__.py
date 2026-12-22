@@ -6,6 +6,7 @@ from .citation import build_source_locator
 from .constants import (
     AMBIGUOUS_ENTRY_MESSAGE,
     ARCHIVED_SOURCE_SEPARATOR,
+    ZIP_DOS_TIMEZONE,
     SourceReadError,
 )
 from .locate import find_zip_entry, parse_archived_source_request, zip_info_modified_at
@@ -18,6 +19,7 @@ from .values import is_probably_binary, is_probably_binary_bytes
 __all__ = [
     "AMBIGUOUS_ENTRY_MESSAGE",
     "ARCHIVED_SOURCE_SEPARATOR",
+    "ZIP_DOS_TIMEZONE",
     "SourceReadError",
     "build_archived_source_preview",
     "build_source_locator",

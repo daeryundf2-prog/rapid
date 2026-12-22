@@ -54,6 +54,17 @@ def unreadable_mft_slots(blob: bytes, record_size: int) -> int:
     return sum(signature not in (b"FILE", b"\x00\x00\x00\x00") for signature in signatures)
 
 
+def repaired_mft_blob(blob: bytes, records: Sequence[Mapping[str, object]]) -> bytes:
+    """``blob`` with the last two bytes of every 512-byte block of its ``records`` restored."""
+    repaired = bytearray(blob)
+    for record in records:
+        if mapping_field(record, "usa_fixup_application").get("applied"):
+            offset = int(record["record_offset"])
+            end = min(len(blob), offset + int(record["record_size_used_for_slot"]))
+            repaired[offset:end] = apply_mft_update_sequence_fixup(blob[offset:end])[0]
+    return bytes(repaired)
+
+
 def _owns_its_slot(record: Mapping[str, object]) -> bool:
     size = int(record["record_size_used_for_slot"])
     return (

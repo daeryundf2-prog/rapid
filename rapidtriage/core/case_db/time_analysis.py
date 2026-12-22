@@ -6,7 +6,12 @@ import datetime as dt
 import sqlite3
 from collections.abc import Mapping, Sequence
 
-from ..filetime import LOCAL_TIMEZONE_LABELS, event_timestamp_utc_ticks
+from ..filetime import (
+    LOCAL_TIMEZONE_LABELS,
+    datetime_to_filetime,
+    event_timestamp_utc_ticks,
+    filetime_to_iso_7,
+)
 from .constants import (
     CLOCK_SKEW_ANALYSIS_GAP_ID,
     CLOCK_SKEW_REPORT_GRADE_BLOCKERS,
@@ -337,10 +342,12 @@ def build_timezone_validation(
     for row in rows:
         timestamp = str(row["timestamp"] or "")
         timezone = str(row["timezone"] or "")
-        if not timezone:
+        has_offset = event_timestamp_utc_ticks(timestamp)[1] == "iso-offset"
+        zone_basis = timezone or ("offset-in-timestamp" if has_offset else "")
+        if not zone_basis:
             missing += 1
         else:
-            timezone_counts[timezone] = timezone_counts.get(timezone, 0) + 1
+            timezone_counts[zone_basis] = timezone_counts.get(zone_basis, 0) + 1
         normalized = parse_event_timestamp(timestamp)
         wall_clock = is_wall_clock(timestamp, timezone)
         if len(samples) < 20:
@@ -349,13 +356,15 @@ def build_timezone_validation(
                     {
                         "timestamp": timestamp,
                         "timezone": timezone,
-                        "normalized_utc": normalized.isoformat() if normalized and not wall_clock else "",
+                        "normalized_utc": _utc_instant(timestamp, normalized)[1] if normalized and not wall_clock else "",
                         "timestamp_parse_status": "parsed" if normalized else "unparsed",
                         "parser_assumption": (
                             "wall-clock-zone-undetermined-not-converted"
                             if wall_clock
                             else "source-timezone-preserved"
                             if timezone
+                            else "timestamp-offset-applied"
+                            if has_offset
                             else "assume-utc-because-source-timezone-missing"
                         ),
                         "timestamp_kind": str(row["timestamp_kind"] or ""),
@@ -450,6 +459,9 @@ def build_timezone_validation(
     }
 
 
+CLOCK_SKEW_WARNING_EXPORT_LIMIT = 100
+
+
 def attach_clock_skew_warning_row_hash(warning: Mapping[str, object]) -> dict[str, object]:
     row = dict(warning)
     row["clock_skew_warning_row_hash"] = stable_payload_sha256(
@@ -481,7 +493,7 @@ def build_clock_skew_baseline_manifest(
         "item_number": 98,
         "parsed_timestamp_count": parsed_timestamp_count,
         "warning_count": len(warnings),
-        "warning_row_hashes": [str(item.get("clock_skew_warning_row_hash") or "") for item in warnings],
+        "warning_row_hashes": [str(item.get("clock_skew_warning_row_hash") or "") for item in warnings[:CLOCK_SKEW_WARNING_EXPORT_LIMIT]],
         "earliest_timestamp": earliest,
         "latest_timestamp": latest,
         "clock_skew_range_matrix": range_matrix,
@@ -675,7 +687,7 @@ def build_clock_skew_analysis(
     ).fetchall()
     warnings = []
     parsed_count = 0
-    instants: list[dt.datetime] = []
+    instants: list[tuple[int, str]] = []
     now = dt.datetime.now(dt.timezone.utc)
     for row in rows:
         parsed = parse_event_timestamp(str(row["timestamp"] or ""))
@@ -683,7 +695,7 @@ def build_clock_skew_analysis(
             continue
         parsed_count += 1
         if not is_wall_clock(str(row["timestamp"]), str(row["timezone"] or "")):
-            instants.append(parsed)
+            instants.append(_utc_instant(str(row["timestamp"]), parsed))
         if parsed.year < 1980:
             warnings.append(
                 attach_clock_skew_warning_row_hash(
@@ -701,19 +713,19 @@ def build_clock_skew_analysis(
     blockers = []
     if trusted_diff.get("status") != "pass":
         blockers.append(CLOCK_SKEW_TRUSTED_DIFF_BLOCKER_98)
-    earliest = min((value.isoformat() for value in instants), default="")
-    latest = max((value.isoformat() for value in instants), default="")
-    warnings_for_report = warnings[:100]
+    earliest = min(instants, default=(0, ""))[1]
+    latest = max(instants, default=(0, ""))[1]
+    warnings_for_report = warnings[:CLOCK_SKEW_WARNING_EXPORT_LIMIT]
     clock_manifest = build_clock_skew_baseline_manifest(
         parsed_timestamp_count=parsed_count,
-        warnings=warnings_for_report,
+        warnings=warnings,
         earliest=earliest,
         latest=latest,
         trusted_diff=trusted_diff,
     )
     report_grade_validation_plan = build_clock_skew_report_grade_validation_plan(
         parsed_timestamp_count=parsed_count,
-        warnings=warnings_for_report,
+        warnings=warnings,
         earliest=earliest,
         latest=latest,
         clock_manifest=clock_manifest,
@@ -735,6 +747,7 @@ def build_clock_skew_analysis(
             "event_count": len(rows),
             "parsed_timestamp_count": parsed_count,
             "warning_count": len(warnings),
+            "exported_warning_count": len(warnings_for_report),
             "earliest_timestamp": earliest,
             "latest_timestamp": latest,
             "clock_skew_baseline_manifest_hash": clock_manifest["manifest_hash"],
@@ -766,7 +779,7 @@ def build_clock_skew_analysis(
             "clock_skew_report_grade_blocking_slot_count": report_grade_validation_plan["blocking_slot_count"],
             "core_accuracy_gates": clock_skew_core_accuracy_gates(
                 parsed_timestamp_count=parsed_count,
-                warnings=warnings_for_report,
+                warnings=warnings,
                 earliest=earliest,
                 latest=latest,
                 clock_manifest=clock_manifest,
@@ -783,6 +796,14 @@ def build_clock_skew_analysis(
 def is_wall_clock(timestamp: str, timezone: str) -> bool:
     """A time without an offset whose zone the evidence does not establish: it has no UTC instant."""
     return timezone in LOCAL_TIMEZONE_LABELS and event_timestamp_utc_ticks(timestamp)[1] != "iso-offset"
+
+
+def _utc_instant(timestamp: str, parsed: dt.datetime) -> tuple[int, str]:
+    """``(100 ns ticks, UTC text)`` of a parsed time; the text has 7 digits when the source keeps the seventh."""
+    ticks = event_timestamp_utc_ticks(timestamp)[0]
+    if ticks is not None and ticks % 10:
+        return ticks, str(filetime_to_iso_7(ticks))
+    return datetime_to_filetime(parsed) if ticks is None else ticks, parsed.isoformat()
 
 
 def parse_event_timestamp(value: str) -> dt.datetime | None:

@@ -109,7 +109,7 @@ def build_submission_bundle(
     missing = missing_submission_message(manifest)
     if missing:
         raise BundleError(missing)
-    zip_path = output_dir.with_suffix(".zip")
+    zip_path = output_dir.with_name(f"{output_dir.name}.zip")
     previous_version = keep_previous_version([output_dir, zip_path], history_dir, move=True) if history_dir else None
     attribution = {"generated_by": generated_by} if generated_by else {}
     output_dir.mkdir(parents=True, exist_ok=True)

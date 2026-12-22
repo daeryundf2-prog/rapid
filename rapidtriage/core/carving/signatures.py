@@ -92,8 +92,6 @@ def _validate_sqlite(probe: bytes) -> str | None:
     # Byte 20 (reserved space) and 21-23 (payload fractions) have fixed ranges.
     if probe[21] != 64 or probe[22] != 32 or probe[23] != 32:
         return "invalid-sqlite-payload-fractions"
-    if int.from_bytes(probe[28:32], "big") < 1:
-        return "invalid-sqlite-page-count"
     return None
 
 
@@ -102,7 +100,9 @@ def _sqlite_size_hint(probe: bytes) -> int | None:
     if page_size is None:
         return None
     page_count = int.from_bytes(probe[28:32], "big")
-    if page_count < 1:
+    # WHY: SQLite file format 1.3.7: the size is valid only when it is non-zero and the change counter (24)
+    # equals the version-valid-for number (92); a writer older than 3.7.0 leaves it stale or zero.
+    if page_count < 1 or probe[24:28] != probe[92:96]:
         return None
     declared = page_size * page_count
     # The in-header size is only trustworthy when it does not exceed a
@@ -131,7 +131,9 @@ def _validate_7z(probe: bytes) -> str | None:
 def _validate_rar(probe: bytes) -> str | None:
     if len(probe) < 8:
         return "truncated-rar-header"
-    if probe[6:8] not in (b"\x00\x07", b"\x00\x00", b"\x01\x00"):
+    # WHY: the RAR 4 marker is 7 bytes (52 61 72 21 1A 07 00) and the CRC of the archive header follows it;
+    # the RAR 5 marker is 8 bytes and ends in 01 00.
+    if probe[6] != 0 and probe[6:8] != b"\x01\x00":
         return "invalid-rar-version"
     return None
 
@@ -169,9 +171,9 @@ MIB = formats.MIB
 ZIP_CONTAINER_PROBE_BYTES = 256 * 1024
 
 SIGNATURES: tuple[CarvingSignature, ...] = (
-    CarvingSignature("jpeg", ".jpg", b"\xff\xd8\xff", b"\xff\xd9", validator=_validate_jpeg),
+    CarvingSignature("jpeg", ".jpg", b"\xff\xd8\xff", None, validator=_validate_jpeg, walker=formats.walk_jpeg),
     CarvingSignature("png", ".png", b"\x89PNG\r\n\x1a\n", b"IEND\xaeB`\x82", validator=_validate_png),
-    CarvingSignature("pdf", ".pdf", b"%PDF-", b"%%EOF", validator=_validate_pdf),
+    CarvingSignature("pdf", ".pdf", b"%PDF-", None, validator=_validate_pdf, walker=formats.walk_pdf),
     CarvingSignature(
         "zip", ".zip", b"PK\x03\x04", None, validator=_validate_zip, group="zip", claims_range=False, fallback=True
     ),
@@ -183,7 +185,7 @@ SIGNATURES: tuple[CarvingSignature, ...] = (
         validator=_validate_sqlite,
         size_hint=_sqlite_size_hint,
     ),
-    CarvingSignature("gif", ".gif", b"GIF8", b"\x3b", validator=_validate_gif),
+    CarvingSignature("gif", ".gif", b"GIF8", None, validator=_validate_gif, walker=formats.walk_gif),
     CarvingSignature("7z", ".7z", b"7z\xbc\xaf\x27\x1c", None, validator=_validate_7z),
     CarvingSignature("rar", ".rar", b"Rar!\x1a\x07", None, validator=_validate_rar),
     # R3: audio/video, Office/HWP, e-mail, executables, event logs (validators: carving_formats).

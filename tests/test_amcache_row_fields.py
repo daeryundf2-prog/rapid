@@ -80,6 +80,20 @@ class LegacyAmcacheTests(unittest.TestCase):
         )
 
 
+class AmcacheHashScopeTests(unittest.TestCase):
+    def test_a_hash_of_the_first_31457280_bytes_says_so(self) -> None:
+        """NVISO Labs, "Amcache contains SHA-1 Hash - It Depends!" (2022): RegistryExplorer.exe (larger than 31,457,280
+        bytes) is stored as 0f487a4b..., the SHA-1 of its first 31,457,280 bytes; the whole file is E50B8FA6..."""
+        stored = "0f487a4beec16dba123cbc860638223abb51d432"
+        for size, partial in ((31_457_280, False), (31_457_281, True)):
+            with self.subTest(size=size):
+                root = Key("ROOT")
+                entry = root.path("Root\\InventoryApplicationFile\\registryexplorer|1234567890abcdef")
+                entry.value("FileId", REG_SZ, sz("0000" + stored)).value("Size", REG_QWORD, size.to_bytes(8, "little"))
+                [row] = rows_of(root)
+                self.assertEqual((row["sha1"], row["size_bytes"], "31,457,280" in row["sha1_note"]), (stored, str(size), partial))
+
+
 class AmcacheExportTests(unittest.TestCase):
     def test_exported_inventory_entry_keeps_path_and_hash(self) -> None:
         """AmcacheParser ``AmcacheNew.cs``: LowerCaseLongPath is the file, ProgramId its program, FileId ``0000`` + SHA-1."""

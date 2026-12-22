@@ -8,6 +8,7 @@ from collections.abc import Iterable, Mapping
 from pathlib import Path
 
 from ....core.models import ArtifactRecord
+from ....core.zip_names import ZIP_DIRECTORY_ERRORS
 from ..._shared import hashed_source_or_refusal, stable_json_sha256
 from ..._walk import sorted_evidence_files
 from ...cloud.values import zip_datetime_iso
@@ -123,7 +124,7 @@ def collect_ai_service_export_archive_artifacts(
                 )
                 if record:
                     yield record
-    except (OSError, zipfile.BadZipFile, zipfile.LargeZipFile):
+    except (OSError, *ZIP_DIRECTORY_ERRORS):
         return
 
 

@@ -163,14 +163,6 @@
     1,
     "Legacy incremental reader needs a shared descriptor while retaining row caps and per-file errors."
   ],
-  "split-open|rapidtriage/artifacts/windows/execution/srum_export.py|collect_srum_imports|5978008628c0720b62ca": [
-    1,
-    "Legacy incremental reader needs a shared descriptor while retaining row caps and per-file errors."
-  ],
-  "split-open|rapidtriage/artifacts/windows/execution/srum_export.py|collect_srum_imports|da3e151d01601c1e31b7": [
-    1,
-    "Legacy incremental reader needs a shared descriptor while retaining row caps and per-file errors."
-  ],
   "split-open|rapidtriage/artifacts/windows/filesystem/ads.py|collect_ads_stream_artifacts|3997ea2201b96659ff2c": [
     1,
     "Bounded header inventory records a whole-file digest; a streaming snapshot must retain the prefix limit."

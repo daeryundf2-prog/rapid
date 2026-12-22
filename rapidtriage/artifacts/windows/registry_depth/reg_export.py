@@ -7,7 +7,11 @@ from collections.abc import Iterable, Sequence
 from pathlib import Path
 
 from ....core.models import ArtifactRecord
-from ..._shared import hashed_source_or_refusal, unreadable_source_record
+from ..._shared import (
+    hashed_source_or_refusal,
+    parse_hex_bytes,
+    unreadable_source_record,
+)
 from .constants import MAX_EXPORT_BYTES, MAX_EXPORT_VALUE_CHARS
 from .rows import DepthStats
 from .sources import ExportKeySource
@@ -39,12 +43,19 @@ def split_export_key(key: str) -> tuple[str, str, str, str] | None:
     return None
 
 
-def decode_export_value(raw: str) -> object:
-    """A ``.reg`` value literal as the hive reader would decode it (str, int, list, bytes)."""
+def unescape_reg_string(text: str) -> str:
+    """Text of a quoted ``.reg`` name or string: ``\\\\`` is one backslash and ``\\"`` one quote."""
+    return re.sub(r'\\([\\"])', r"\1", text)
+
+
+def decode_export_value(raw: str, *, ansi: bool = False) -> object:
+    """A ``.reg`` value literal as the hive reader would decode it (str, int, list, bytes).
+
+    ``ansi``: string octets of a ``REGEDIT4`` file, which are in the ANSI code page instead of UTF-16LE.
+    """
     value = raw.strip()
     if value.startswith('"'):
-        body = value[1:-1] if value.endswith('"') and len(value) >= 2 else value[1:]
-        return body.replace('\\"', '"').replace("\\\\", "\\")
+        return unescape_reg_string(value[1:-1] if value.endswith('"') and len(value) >= 2 else value[1:])
     lowered = value.casefold()
     if lowered.startswith("dword:"):
         try:
@@ -53,64 +64,79 @@ def decode_export_value(raw: str) -> object:
             return value
     if lowered.startswith("hex"):
         type_text, _, body = value.partition(":")
-        cleaned = re.sub(r"[^0-9a-fA-F]", "", body)
-        cleaned = cleaned[: len(cleaned) - (len(cleaned) % 2)]
-        try:
-            data = bytes.fromhex(cleaned)
-        except ValueError:
-            return b""
+        data = parse_hex_bytes(body)
+        if not data and body.strip(" ,\\"):
+            # WHY: dropping a damaged octet ("1ff") would shift every later byte; the literal is shown instead.
+            return value
         value_type = type_text[4:-1] if type_text.casefold().startswith("hex(") else ""
+        if ansi and value_type in {"1", "2", "7"}:
+            data = data.decode("cp949", errors="replace").encode("utf-16-le")
         if value_type in {"1", "2"}:
             return text(data)
         if value_type == "7":
             even = data[: len(data) - (len(data) % 2)]
             return [item for item in even.decode("utf-16-le", errors="replace").split("\x00") if item]
-        if value_type.casefold() == "b":
+        if value_type.casefold() == "b" and len(data) >= 8:
             return int.from_bytes(data[:8], "little")
-        if value_type == "4":
+        if value_type == "4" and len(data) >= 4:
             return int.from_bytes(data[:4], "little")
+        if value_type == "5" and len(data) >= 4:
+            return int.from_bytes(data[:4], "big")
         return data
     return value
+
+
+def iter_logical_lines(lines: Sequence[str]) -> Iterable[tuple[int, str | None]]:
+    """``(line number, text)`` of a ``.reg`` text with ``\\`` continuation lines joined into their value.
+
+    Parts are collected in a list and joined once (no quadratic re-concatenation). A value whose text
+    exceeds :data:`MAX_EXPORT_VALUE_CHARS` is dropped: its text is ``None``. A key or value line ends a
+    value cut off in the middle, so a damaged value never takes the next key with it.
+    """
+    parts: list[str] = []
+    parts_chars = 0
+    number = 0
+    for number, line in enumerate(lines, start=1):
+        stripped = line.strip()
+        if parts:
+            if not stripped:
+                continue  # blank line inside a continued value (CR CR LF line ends)
+            if stripped.startswith(("[", '"', "@")):
+                yield number - 1, "".join(parts) if parts_chars <= MAX_EXPORT_VALUE_CHARS else None
+                parts, parts_chars = [], 0
+            else:
+                continued = stripped.endswith("\\")
+                piece = stripped[:-1] if continued else stripped
+                parts_chars += len(piece)
+                if parts_chars <= MAX_EXPORT_VALUE_CHARS:
+                    parts.append(piece)
+                if not continued:
+                    yield number, "".join(parts) if parts_chars <= MAX_EXPORT_VALUE_CHARS else None
+                    parts, parts_chars = [], 0
+                continue
+        if stripped.endswith("\\") and "=" in stripped and not stripped.startswith("["):
+            parts, parts_chars = [stripped[:-1]], len(stripped) - 1
+            continue
+        yield number, stripped
+    if parts:
+        yield number, "".join(parts) if parts_chars <= MAX_EXPORT_VALUE_CHARS else None
 
 
 def iter_export_keys(
     lines: Sequence[str], stats: DepthStats | None = None
 ) -> Iterable[tuple[str, dict[str, object], int]]:
-    """``(key, decoded values, line number)`` of a ``.reg`` text; ``\\`` continuation lines are joined.
+    """``(key, decoded values, line number)`` of a ``.reg`` text.
 
-    Continuation parts are collected in a list and joined once (no quadratic re-concatenation);
-    a value whose text exceeds :data:`MAX_EXPORT_VALUE_CHARS` is dropped and disclosed in
-    ``stats.oversized_values``.
+    A value dropped by :func:`iter_logical_lines` is disclosed in ``stats.oversized_values``.
     """
     current = ""
     current_line = 0
     values: dict[str, object] = {}
-    parts: list[str] = []
-    parts_chars = 0
-    oversized = False
-    for number, line in enumerate([*lines, ""], start=1):
-        stripped = line.strip()
-        if parts and not stripped and number <= len(lines):
-            continue  # blank line inside a continued value (CR CR LF line ends)
-        if parts:
-            continued = stripped.endswith("\\")
-            piece = stripped[:-1] if continued else stripped
-            if not oversized:
-                parts.append(piece)
-                parts_chars += len(piece)
-                oversized = parts_chars > MAX_EXPORT_VALUE_CHARS
-            if continued:
-                continue
-            stripped = "".join(parts)
-            parts, parts_chars = [], 0
-            if oversized:
-                oversized = False
-                if stats is not None:
-                    stats.oversized_values.append(f"{current}:{number}"[:300])
-                continue
-        elif stripped.endswith("\\") and "=" in stripped and not stripped.startswith("["):
-            parts, parts_chars = [stripped[:-1]], len(stripped) - 1
-            oversized = parts_chars > MAX_EXPORT_VALUE_CHARS
+    ansi = next((line.strip() for line in lines if line.strip()), "") == "REGEDIT4"
+    for number, stripped in iter_logical_lines(lines):
+        if stripped is None:
+            if stats is not None:
+                stats.oversized_values.append(f"{current}:{number}"[:300])
             continue
         if stripped.startswith("[") and stripped.endswith("]"):
             if current:
@@ -127,12 +153,12 @@ def iter_export_keys(
             match = re.match(r'^"((?:[^"\\]|\\.)*)"=(.*)$', stripped)
             if not match:
                 continue
-            name, literal = match.group(1).replace('\\"', '"').replace("\\\\", "\\"), match.group(2)
+            name, literal = unescape_reg_string(match.group(1)), match.group(2)
         else:
             continue
         if literal.strip() == "-":
             continue
-        values[name] = decode_export_value(literal)
+        values[name] = decode_export_value(literal, ansi=ansi)
     if current:
         yield current, values, current_line
 

@@ -51,6 +51,11 @@ def build_unified_timeline_export(
     the result goes to ``assumed_utc``/``assumed_timezone`` and decides the
     range, and the source ``timestamp`` stays as written.
     """
+    if limit < 0:
+        raise TimelineExportError("limit must be 0 (every event) or a positive number of events")
+    for name, bound in (("start", start), ("end", end)):
+        if bound and event_utc_ticks({"timestamp": bound}) is None:
+            raise TimelineExportError(f"{name} is not an ISO 8601 time: {bound!r}")
     summary = load_run_summary(run_output)
     outputs = summary.get("outputs") if isinstance(summary.get("outputs"), Mapping) else {}
     timeline_path = Path(str(outputs.get("timeline") or ""))
@@ -101,6 +106,7 @@ def build_unified_timeline_export(
     # Integer UTC 100 ns ticks decide order (string order of ISO text with
     # different fraction lengths/offsets is not time order).
     events.sort(key=_range_sort_key)
+    matched_count = len(events)
     if limit:
         events = events[:limit]
     for event in (*events, *undetermined):
@@ -114,6 +120,9 @@ def build_unified_timeline_export(
         "filters": filters,
         "summary": {
             "event_count": len(events),
+            "matched_event_count": matched_count,
+            "omitted_by_limit_count": matched_count - len(events),
+            "unreadable_event_count": sum(1 for event in raw_events if not isinstance(event, Mapping)),
             "source_counts": count_by(events, "source"),
             "event_type_counts": count_by(events, "event_type"),
             "earliest_event_at": _range_endpoint(events),

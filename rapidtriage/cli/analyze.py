@@ -105,6 +105,8 @@ def handle_timeline_export(args: argparse.Namespace, parser: argparse.ArgumentPa
         else:
             print(f"Saved timeline export JSON: {output}")
             print(f"Events: {payload['summary']['event_count']}")
+            if payload["summary"]["omitted_by_limit_count"]:
+                print(f"Left out by --limit: {payload['summary']['omitted_by_limit_count']}")
         return 0
 
 

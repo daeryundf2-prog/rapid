@@ -6,7 +6,7 @@ from collections.abc import Iterable, Iterator
 from pathlib import Path
 
 from ....core.models import ArtifactRecord
-from ..._shared import read_prefix
+from ..._shared import guarded_records, read_prefix
 from ..common import iter_windows_user_homes
 from .values import (
     APPDATA_ROAMING,
@@ -87,8 +87,11 @@ def shortcut_fields(path: Path) -> dict[str, object]:
 
 def collect_startup_folder_items(root: Path, provider: str) -> Iterable[ArtifactRecord]:
     for folder, scope, user in startup_folders(root):
-        if not folder.is_dir():
-            continue
+        yield from guarded_records(provider, folder, _startup_folder_items(folder, provider, scope, user))
+
+
+def _startup_folder_items(folder: Path, provider: str, scope: str, user: str) -> Iterable[ArtifactRecord]:
+    if folder.is_dir():
         for path in folder_entries(folder):
             if not path.is_file() or path.name.lower() in STARTUP_SKIP_NAMES:
                 continue

@@ -91,5 +91,10 @@ def string_candidate_fields(total: int) -> dict[str, object]:
         "string_candidate_total": total,
         "string_candidate_limit": STRING_CANDIDATE_LIMIT,
         "string_candidate_truncated": total > STRING_CANDIDATE_LIMIT,
+        # WHY: evidence attribution: the scan covers the whole hive, so neither the key nor the entry of a string is known.
+        "source_key": "",
+        "source_key_status": "unknown-string-found-in-whole-hive-scan",
+        "evidence_strength": "string-in-hive-not-evidence",
+        "nearby_strings_note": "주변 문자열(SID·시각·해시)은 위치가 가까울 뿐이며 이 경로와 같은 항목의 값인지 알 수 없습니다.",
         "string_candidate_note": "구조 디코드 행이 없을 때만 내보내는 문자열 피벗입니다. 타임라인·실행 증거로 쓰지 않습니다.",
     }

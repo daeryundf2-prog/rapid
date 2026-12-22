@@ -12,8 +12,8 @@ from .values import decode_registry_sz, filetime_to_iso_ticks, registry_text
 
 USB_DEVICE_PROPERTY_GUID = "{83da6326-97a6-4088-9453-a1923f573b29}"
 USB_DEVICE_PROPERTY_FIELDS = {
-    0x64: "first_install_at",
-    0x65: "install_at",
+    0x64: "install_at",
+    0x65: "first_install_at",
     0x66: "last_arrival_at",
     0x67: "last_removal_at",
 }
@@ -182,7 +182,8 @@ def usb_and_mounted_device_records(context: NativeHiveRowContext, ccs: str) -> I
     for device_class in hive.subkeys(usbstor) if usbstor is not None else []:
         for instance in hive.subkeys(device_class):
             serial = str(instance.name)
-            needle = f"#{serial.lower()}#"
+            # WHY: evidence attribution: an instance ID is unique only below its device ID; cheap devices share serials.
+            needle = f"usbstor#{device_class.name}#{serial}#".lower()
             mounts = [item for item in mounted if needle in str(item.get("device_path") or "").lower()]
             for item in mounts:
                 matched_mounts[str(item["mount_name"])] = serial

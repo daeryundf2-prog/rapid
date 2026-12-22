@@ -299,6 +299,21 @@ pub fn collection_size(attrs: &[Rc<Attr>]) -> Res<i128> {
     Ok(sorted[0].file_size)
 }
 
+/// The valid data length ("initialized size") of the stream `find` returned: `size` for resident
+/// data and for a length outside the stream.
+pub fn collection_valid_length(attrs: &[Rc<Attr>], size: i128) -> i128 {
+    if attrs.first().is_none_or(|first| first.resident) {
+        return size;
+    }
+    let lead = &sorted_nonresident(attrs)[0];
+    let valid = u64_at(&lead.data, lead.offset + 0x38) as i128;
+    if valid < size {
+        valid
+    } else {
+        size
+    }
+}
+
 fn sorted_nonresident(attrs: &[Rc<Attr>]) -> Vec<Rc<Attr>> {
     let mut sorted: Vec<Rc<Attr>> = attrs.iter().filter(|a| !a.resident).cloned().collect();
     sorted.sort_by_key(|a| a.lowest_vcn);

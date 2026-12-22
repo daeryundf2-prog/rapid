@@ -11,6 +11,7 @@ import unittest
 from pathlib import Path
 from typing import ClassVar
 
+from rapidtriage.api.app.sqlite.database import sqlite_wal_sidecar_info
 from rapidtriage.core.sqlite_wal.btree import (
     read_sqlite_varint,
     sqlite_page_profile,
@@ -20,7 +21,12 @@ from rapidtriage.core.sqlite_wal.freelist import (
     sqlite_freelist_deleted_table_rows,
     sqlite_freelist_profile,
 )
-from rapidtriage.core.sqlite_wal.schema import sqlite_database_header_profile
+from rapidtriage.core.sqlite_wal.schema import (
+    sqlite_cell_schema_mapping,
+    sqlite_database_header_profile,
+    sqlite_schema_profile,
+    sqlite_schema_rootpage_map,
+)
 from rapidtriage.core.sqlite_wal.trusted_diff import (
     sqlite_candidate_matches_trusted_row,
 )
@@ -56,6 +62,16 @@ def values_of(record: dict) -> list[object]:
 
 def write_wal_header(page_size: int = PAGE, magic: int = 0x377F0682) -> bytes:
     return struct.pack(">IIIIIIII", magic, 3007000, page_size, 7, 0x11111111, 0x22222222, 0, 0)
+
+
+def wal_checksum(data: bytes, order: str, seed: tuple[int, int] = (0, 0)) -> tuple[int, int]:
+    """File format 4.2: the running sums over pairs of 32-bit words."""
+    s0, s1 = seed
+    words = struct.unpack(f"{order}{len(data) // 4}I", data)
+    for first, second in zip(words[::2], words[1::2]):
+        s0 = (s0 + first + s1) & 0xFFFFFFFF
+        s1 = (s1 + second + s0) & 0xFFFFFFFF
+    return s0, s1
 
 
 class DatabaseCase(unittest.TestCase):
@@ -147,6 +163,25 @@ class RecordDecodingTests(DatabaseCase):
         self.assertEqual((second["preview_hex"], second["size_bytes"], second["truncated"]), (blob[:128].hex(), 200, True))
         self.assertEqual(second["sha256"], hashlib.sha256(blob).hexdigest())
 
+    def test_a_cut_preview_ends_at_a_whole_character(self) -> None:
+        """The stored text has no U+FFFD, so its shortened preview must not show one."""
+        for encoding, codec in (("UTF-8", "utf-8"), ("UTF-16le", "utf-16-le"), ("UTF-16be", "utf-16-be")):
+            for text in ("\ud55c\uae00" * 60, "a" + "\U0001f600" * 60, "u" * 300):
+                with self.subTest(encoding=encoding, text=text[:2]):
+                    self.path.unlink(missing_ok=True)
+                    with contextlib.closing(open_database(self.path, encoding)) as connection:
+                        connection.execute("CREATE TABLE t(a)")
+                        connection.execute("INSERT INTO t VALUES(?)", (text,))
+                    cell = sqlite_page_profile(
+                        page_number=2, page=page_of(self.path.read_bytes(), 2), page_size=PAGE, text_encoding=codec
+                    )["cell_profile"]["cells"][0]
+                    value = cell["record_profile"]["values_preview"][0]
+                    self.assertEqual(text[: len(value["text_preview"])], value["text_preview"])
+                    self.assertGreater(len(value["text_preview"].encode(codec)), 124)
+                    self.assertTrue(value["truncated"])
+        damaged = sqlite_record_preview(bytes([2, 23]) + b"\xff" + "\uae00".encode()[:2] + b"ab")
+        self.assertEqual(values_of(damaged), ["\ufffd\ufffdab"])
+
     def test_large_payload_keeps_the_local_part_and_names_the_first_overflow_page(self) -> None:
         """1.6: with P > X = U-35 a cell keeps K or M bytes, then a 4-byte page number; U excludes the reserved bytes."""
         for reserved in (0, 32):
@@ -202,6 +237,42 @@ class RecordDecodingTests(DatabaseCase):
         page[3:5] = (0xFFFF).to_bytes(2, "big")
         damaged = sqlite_page_profile(page_number=2, page=bytes(page), page_size=PAGE)
         self.assertEqual(damaged["cell_profile"]["anomalies"], ["cell-pointer-array-out-of-range"])
+
+
+class ColumnMappingTests(DatabaseCase):
+    """The columns of a table are matched to record values by position (file format 2.3 and 2.4)."""
+
+    def first_row(self, *statements: str) -> dict[str, dict]:
+        with contextlib.closing(open_database(self.path)) as connection:
+            for statement in statements:
+                connection.execute(statement)
+        table = next(iter(sqlite_schema_rootpage_map(sqlite_schema_profile(self.path)).values()))
+        page = page_of(self.path.read_bytes(), table["rootpage"])
+        cell = sqlite_page_profile(page_number=2, page=page, page_size=PAGE)["cell_profile"]["cells"][0]
+        mapping = sqlite_cell_schema_mapping(cell, table)
+        self.assertEqual(mapping["anomalies"], [])
+        return {column["name"]: column for column in mapping["columns"]}
+
+    def test_stored_generated_column_does_not_shift_the_next_one(self) -> None:
+        """gencol.html 2.1: a STORED generated column is in the record, a VIRTUAL one is not."""
+        columns = self.first_row(
+            "CREATE TABLE t(sender TEXT, tag TEXT AS (sender || '!') STORED, n INT AS (7), receiver TEXT)",
+            "INSERT INTO t(sender, receiver) VALUES('kim', 'lee')",
+        )
+        self.assertEqual({name: c["value_preview"]["text_preview"] for name, c in columns.items()},
+                         {"sender": "kim", "tag": "kim!", "receiver": "lee"})
+
+    def test_only_an_integer_primary_key_is_the_rowid(self) -> None:
+        """File format 2.3: the NULL of an INTEGER PRIMARY KEY stands for the rowid; other NULL keys are NULL."""
+        for name, definition, alias in (
+            ("rowid alias", "k INTEGER PRIMARY KEY, v", 41), ("text key", "k TEXT PRIMARY KEY, v", None),
+            ("int key", "k INT PRIMARY KEY, v", None), ("two columns", "k INTEGER, v, PRIMARY KEY(k, v)", None),
+        ):
+            with self.subTest(name):
+                self.path = self.root / f"{name}.db"
+                columns = self.first_row(f"CREATE TABLE t({definition})", "INSERT INTO t(rowid, v) VALUES(41, 'x')")
+                self.assertEqual(columns["k"]["value_preview"]["type"], "null")
+                self.assertEqual(columns["k"].get("rowid_alias_value"), alias)
 
 
 class FreeblockTests(DatabaseCase):
@@ -442,6 +513,64 @@ class WalFrameTests(DatabaseCase):
         ]
         self.assertEqual(history, [[], [(5, None, "first")], [(5, None, "second")]])
         self.assertEqual(frames[-1]["commit_db_size_pages"], 2)
+
+    def wal_of_a_database(self) -> bytes:
+        with contextlib.closing(open_database(self.path)) as connection:
+            if connection.execute("PRAGMA journal_mode=WAL").fetchone()[0] != "wal":
+                self.skipTest("no WAL support on this file system")
+            connection.execute("PRAGMA wal_autocheckpoint=0")
+            connection.execute("CREATE TABLE t(id INTEGER PRIMARY KEY, a TEXT)")
+            connection.execute("INSERT INTO t VALUES(5, 'first')")
+            self.main_file = self.path.read_bytes()
+            return Path(f"{self.path}-wal").read_bytes()
+
+    def test_frames_that_sqlite_would_not_apply_are_marked(self) -> None:
+        """4.2: a frame is valid when its salts match and the running checksum of all frames up to it matches."""
+        data = self.wal_of_a_database()
+        size = 24 + PAGE
+        count = (len(data) - 32) // size
+        self.assertGreater(count, 2)
+        wal = self.root / "x-wal"
+
+        def states(content: bytes) -> tuple[bool, list[bool]]:
+            wal.write_bytes(content)
+            parsed = parse_sqlite_wal_file(wal, max_frames=50)
+            return parsed["header"]["checksum_valid"], [frame["checksum_valid"] for frame in parsed["frames"]]
+
+        self.assertEqual(states(data), (True, [True] * count))
+        damaged = bytearray(data)
+        damaged[32 + size + 24 + 500] ^= 0x01
+        self.assertEqual(states(bytes(damaged)), (True, [True] + [False] * (count - 1)))
+        swapped = data[:32] + data[32 + size : 32 + 2 * size] + data[32 : 32 + size] + data[32 + 2 * size :]
+        self.assertEqual(states(swapped), (True, [False] * count))
+        header = bytearray(data)
+        header[15] ^= 0x01
+        self.assertEqual(states(bytes(header)), (False, [False] * count))
+
+        # WHY: the reference is SQLite itself: it recovers the database from the frames before the damage.
+        database = self.root / "x"
+        for content, rows in ((data, [(5, "first")]), (bytes(damaged), None)):
+            database.write_bytes(self.main_file)
+            wal.write_bytes(content)
+            (self.root / "x-shm").unlink(missing_ok=True)
+            with contextlib.closing(sqlite3.connect(database)) as connection:
+                if rows is None:
+                    with self.assertRaises(sqlite3.OperationalError):
+                        connection.execute("SELECT id, a FROM t").fetchall()
+                else:
+                    self.assertEqual(connection.execute("SELECT id, a FROM t").fetchall(), rows)
+
+    def test_damaged_page_size_gives_no_frames(self) -> None:
+        """4.1: the page size field is the size itself (65536 included); SQLite ignores a WAL with another value."""
+        wal = self.root / "x-wal"
+        for size, status, frames in ((65536, "parsed", 1), (0, "invalid-page-size", 0), (1000, "invalid-page-size", 0), (1, "invalid-page-size", 0)):
+            with self.subTest(size=size):
+                wal.write_bytes(write_wal_header(size) + bytes(24 + 65536))
+                parsed = parse_sqlite_wal_file(wal, max_frames=3)
+                self.assertEqual((parsed["status"], len(parsed["frames"]), parsed["header"]["page_size"]), (status, frames, size))
+                self.assertEqual(parsed["estimated_frame_count"], frames)
+                side = sqlite_wal_sidecar_info(wal)["header"]
+                self.assertEqual((side["status"], side["page_size"], side["estimated_frame_count"]), (status, size, frames))
 
     def test_text_uses_the_encoding_of_the_database_header(self) -> None:
         """1.3.13: the header field at offset 56 is 1 for UTF-8, 2 for UTF-16le and 3 for UTF-16be."""

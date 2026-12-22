@@ -184,6 +184,9 @@ def decode_srudb_ese_catalog(path: Path, *, max_bytes: int = SRUM_NATIVE_DECODE_
     }
 
 
+SRUM_ID_MAP_TABLE = "SruDbIdMapTable"
+
+
 def is_srum_data_table(name: str) -> bool:
     """Tables whose rows are emitted. MSys* tables are ESE catalog metadata; ``{FEE4E14F-...}LT`` is the
     long-term Energy Usage table, not a long-value tree (those are catalog objects, never tables)."""
@@ -191,18 +194,36 @@ def is_srum_data_table(name: str) -> bool:
 
 
 def srum_id_map(tables: Iterable[EseTable], db: EseDatabase) -> dict[int, dict[str, object]]:
-    """``IdIndex`` -> SruDbIdMapTable row: what the AppId and UserId numbers of the usage tables point at."""
-    entries: dict[int, dict[str, object]] = {}
+    """``IdIndex`` -> SruDbIdMapTable row (a live row before a deleted one): what AppId and UserId numbers point at."""
+    live: dict[int, dict[str, object]] = {}
+    deleted: dict[int, dict[str, object]] = {}
     for table in tables:
-        if table.name == "SruDbIdMapTable":
-            for _node, row, _markers in db.iter_table_rows(table):
+        if table.name == SRUM_ID_MAP_TABLE:
+            for node, row, _markers in db.iter_table_rows(table):
                 index = row.get("IdIndex")
                 if isinstance(index, int):
-                    entries.setdefault(index, row)
-    return entries
+                    (deleted if node.deleted else live).setdefault(index, row)
+    return deleted | live
 
 
-def iter_srudb_schema_rows(path: Path, *, max_bytes: int = SRUM_NATIVE_DECODE_MAX_BYTES) -> Iterable[dict[str, object]]:
+def srum_row_limits(row_counts: Mapping[str, int], limit: int) -> dict[str, int]:
+    """Rows to list of each SRUM table: ``limit`` rows shared by the usage tables and as many of SruDbIdMapTable.
+
+    Each usage table gets an equal share; what a short table leaves goes to the longer ones, so a table with many
+    rows never hides another table. The id map only names what the usage rows point at and has its own limit."""
+    limits = {SRUM_ID_MAP_TABLE: limit}
+    usage = sorted((count, name) for name, count in row_counts.items() if is_srum_data_table(name) and name != SRUM_ID_MAP_TABLE)
+    remaining = limit
+    for position, (count, name) in enumerate(usage):
+        limits[name] = min(count, remaining // (len(usage) - position))
+        remaining -= limits[name]
+    return limits
+
+
+def iter_srudb_schema_rows(
+    path: Path, *, row_limits: Mapping[str, int], max_bytes: int = SRUM_NATIVE_DECODE_MAX_BYTES
+) -> Iterable[dict[str, object]]:
+    """Rows of the SRUM tables, up to ``row_limits`` of each table (:func:`srum_row_limits`)."""
     try:
         stat_result = path.stat()
         if stat_result.st_size > max_bytes:
@@ -213,9 +234,7 @@ def iter_srudb_schema_rows(path: Path, *, max_bytes: int = SRUM_NATIVE_DECODE_MA
     db = EseDatabase(blob)
     id_map = srum_id_map(db.tables, db)
     for table in db.tables:
-        if not is_srum_data_table(table.name):
-            continue
-        for node, row, markers in db.iter_table_rows(table):
+        for node, row, markers in islice(db.iter_table_rows(table), row_limits.get(table.name, 0)):
             yield {
                 "table_name": table.name,
                 "table_root_page": table.root_page,
@@ -341,9 +360,9 @@ def build_srum_row_candidates(string_hits: list[dict[str, object]]) -> list[dict
             continue
         source_offset = int(hit.get("offset") or 0)
         nearby = nearby_string_hits(string_hits, source_offset, SRUM_ROW_CLUSTER_WINDOW_BYTES)
-        combined_value = " ".join(str(item.get("value") or "") for item in nearby)
-        fields = extract_candidate_fields(combined_value)
-        table_family = classify_row_table_family(combined_value)
+        # WHY: evidence attribution: only one string is known to belong together; its neighbours are context, not fields.
+        fields = extract_candidate_fields(value)
+        table_family = classify_row_table_family(value)
         key = (
             table_family,
             str(fields.get("app_id") or fields.get("executable_path") or ""),
@@ -357,7 +376,7 @@ def build_srum_row_candidates(string_hits: list[dict[str, object]]) -> list[dict
         counters = {
             name: fields[name]
             for name in ("bytes_sent", "bytes_received", "energy_usage", "cpu_time")
-            if fields.get(name) not in ("", 0)
+            if fields.get(name) is not None
         }
         candidates.append(
             {
@@ -376,15 +395,12 @@ def build_srum_row_candidates(string_hits: list[dict[str, object]]) -> list[dict
                 "timestamp": str(fields.get("timestamp") or ""),
                 "url": str(fields.get("url") or ""),
                 "counter_candidates": counters,
-                "bytes_sent": fields.get("bytes_sent", 0),
-                "bytes_received": fields.get("bytes_received", 0),
-                "energy_usage": fields.get("energy_usage", 0),
-                "cpu_time": fields.get("cpu_time", 0),
+                **{name: counters.get(name, "") for name in ("bytes_sent", "bytes_received", "energy_usage", "cpu_time")},
                 "interface_luid": str(fields.get("interface_luid") or ""),
                 "network_profile": str(fields.get("network_profile") or ""),
                 "field_presence_profile": srum_field_presence_profile(fields),
                 "candidate_confidence": row_candidate_confidence(fields, table_family),
-                "raw_candidate": combined_value[:2000],
+                "raw_candidate": value[:2000],
             }
         )
     return candidates[:100]
@@ -492,8 +508,8 @@ def srum_field_presence_profile(fields: Mapping[str, object]) -> dict[str, bool]
         "user_sid": bool(fields.get("user_sid")),
         "timestamp": bool(fields.get("timestamp")),
         "url": bool(fields.get("url")),
-        "network_counters": bool(fields.get("bytes_sent") or fields.get("bytes_received")),
-        "resource_counters": bool(fields.get("energy_usage") or fields.get("cpu_time")),
+        "network_counters": fields.get("bytes_sent") is not None or fields.get("bytes_received") is not None,
+        "resource_counters": fields.get("energy_usage") is not None or fields.get("cpu_time") is not None,
         "network_context": bool(fields.get("interface_luid") or fields.get("network_profile")),
     }
 
@@ -551,10 +567,11 @@ def first_key_value(values: Mapping[str, str], *keys: str) -> str:
     return ""
 
 
-def int_key_value(values: Mapping[str, str], *keys: str) -> int:
+def int_key_value(values: Mapping[str, str], *keys: str) -> int | None:
+    """The number under one of ``keys``; None when the text has none (a written 0 stays 0)."""
     raw_value = first_key_value(values, *keys).replace(",", "")
     match = re.search(r"\d+", raw_value)
-    return int(match.group(0)) if match else 0
+    return int(match.group(0)) if match else None
 
 
 def normalize_key(value: str) -> str:

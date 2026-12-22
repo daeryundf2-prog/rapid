@@ -250,7 +250,6 @@ def build_native_amcache_records(path: Path, *, hive: object = None) -> Iterable
             index,
             cluster=clusters_by_path.get(normalize_execution_path(candidate), {}),
             candidate_total=len(path_candidates),
-            hive_sha1_candidates=sha1_candidates,
         )
 
 
@@ -289,7 +288,6 @@ def build_amcache_hive_record(
     """The one row that describes the hive itself: decode counts, candidates, and recovery candidates."""
     source_path = str(path.resolve())
     first_path = path_candidates[0] if path_candidates else ""
-    first_sha1 = sha1_candidates[0] if sha1_candidates else ""
     timestamp_source = "not_available_native_string_pivot"
     risk_flags = sorted({flag for value in path_candidates for flag in execution_path_risk_flags(value)})
     validation_checks = {
@@ -313,7 +311,8 @@ def build_amcache_hive_record(
         executable_path=first_path,
         execution_fields={
             "program_name": display_name_for_execution_key(first_path),
-            "sha1": first_sha1,
+            # WHY: evidence attribution: the hive lists paths and hashes apart; the first of each are no pair.
+            "sha1": "",
         },
         timestamp_source=timestamp_source,
         decoded_values={},
@@ -396,7 +395,7 @@ def build_amcache_hive_record(
                 validation_checks=validation_checks,
                 report_grade=report_grade,
                 executable_path=first_path,
-                sha1=first_sha1,
+                sha1="",
             ),
             "parser_confidence": 0.46,
             "evidence_strength": "amcache-native-string-pivot",
@@ -447,24 +446,22 @@ def build_amcache_string_candidate_record(
     *,
     cluster: Mapping[str, object],
     candidate_total: int,
-    hive_sha1_candidates: Sequence[str],
 ) -> ArtifactRecord:
-    """A program path found only as a string of an undecodable hive, with its neighbouring hashes and times."""
+    """A program path found only as a string of an undecodable hive; neighbouring hashes and times are listed apart."""
     source_path = str(path.resolve())
     program_name = display_name_for_execution_key(candidate)
     source_offset = int(cluster.get("source_offset") or 0)
-    sha1_candidates = sorted({*cluster_texts(cluster, "sha1_candidates"), *hive_sha1_candidates})[:100]
-    first_sha1 = sha1_candidates[0] if sha1_candidates else ""
-    timestamp_candidates = cluster_texts(cluster, "timestamp_candidates")
-    timestamp = timestamp_candidates[0] if timestamp_candidates else ""
-    timestamp_source = "native-amcache-nearby-string-timestamp-candidate" if timestamp else "not_available_native_string_pivot"
+    # WHY: evidence attribution: a hash or time that only lies near the path string is not a value of that program.
+    sha1_candidates: list[str] = []
+    timestamp = ""
+    timestamp_source = "not_available_native_string_pivot"
     risk_flags = execution_path_risk_flags(candidate)
     validation_checks = {
         "has_executable_path": bool(candidate),
         "has_hash_candidates": bool(sha1_candidates),
         "has_row_cluster_candidate": bool(cluster),
         "has_source_offset": cluster.get("source_offset") is not None,
-        "has_timestamp_candidate": bool(timestamp_candidates),
+        "has_timestamp_candidate": False,
         "has_nearby_metadata_candidates": bool(cluster.get("metadata_candidates")),
         "native_schema_decoding_available": False,
         "requires_second_parser_validation": True,
@@ -478,7 +475,7 @@ def build_amcache_string_candidate_record(
         extra_blockers=["native-amcache-schema-decoding-required", "row-level-timestamp-extraction-required"],
     )
     row_cluster_evidence = amcache_row_cluster_evidence(cluster)
-    execution_fields = {"program_name": program_name, "sha1": first_sha1}
+    execution_fields = {"program_name": program_name, "sha1": ""}
     schema_version = amcache_schema_version_profile(
         source_format="amcache-hive",
         source_key="Amcache.hve",
@@ -512,7 +509,7 @@ def build_amcache_string_candidate_record(
             "source_format": "amcache-hive",
             "executable_path": candidate,
             "program_name": program_name,
-            "sha1_candidates": hive_sha1_candidates,
+            "sha1_candidates": sha1_candidates,
             "amcache_row_manifest_hash": manifest["manifest_sha256"],
             "validation_checks": validation_checks,
         },
@@ -548,7 +545,8 @@ def build_amcache_string_candidate_record(
             "source_index": index,
             "executable_path": candidate,
             "program_name": program_name,
-            "sha1_candidates": sha1_candidates,
+            "nearby_sha1_candidates": cluster_texts(cluster, "sha1_candidates"),
+            "nearby_timestamp_candidates": cluster_texts(cluster, "timestamp_candidates"),
             "amcache_row_cluster_evidence": row_cluster_evidence,
             "amcache_evidence": amcache_entry_evidence(
                 source_format="amcache-hive",
@@ -566,19 +564,16 @@ def build_amcache_string_candidate_record(
                 validation_checks=validation_checks,
                 report_grade=report_grade,
                 executable_path=candidate,
-                sha1=first_sha1,
+                sha1="",
             ),
             "amcache_schema_version_profile": schema_version,
             "amcache_row_manifest": manifest,
             "amcache_row_manifest_hash": manifest["manifest_sha256"],
             "amcache_report_citation_manifest": citation_manifest,
-            "timestamp_candidate": timestamp,
-            "timestamp_source": timestamp_source,
             "source_offset": source_offset,
             "source_encoding": cluster.get("source_encoding", ""),
             "nearby_metadata_candidates": cluster.get("metadata_candidates", []),
             "artifact_family": "amcache",
-            "evidence_strength": "program-presence-or-execution-candidate",
             "parser_confidence": float(cluster.get("parser_confidence") or 0.44),
             "validation_required": True,
             "validation_checks": validation_checks,

@@ -57,6 +57,7 @@ def build_run_artifact_export(
         iter_artifact_output_rows,
         read_artifact_output_head,
     )
+    from ....core.json_stream import JsonStreamError
     from ..helpers import default_artifact_export_path
 
     job = get_finished_job(store, run_id)
@@ -64,25 +65,33 @@ def build_run_artifact_export(
     outputs = outputs if isinstance(outputs, Mapping) else {}
 
     type_sources: list[ArtifactTypeSource] = []
+    unread: list[str] = []
     total_rows = 0
     for output_name, raw_path in outputs.items():
         if not str(output_name).startswith("artifacts_"):
             continue
         path = Path(str(raw_path)).expanduser().resolve()
+        kind = str(output_name).removeprefix("artifacts_")
         if not path.is_file():
+            unread.append(f"{kind}: 파일 없음")
             continue
-        head = read_artifact_output_head(path)
         # WHY: legacy inline evidence can lack a row count and only later records may have
         # matched_rules or ioc_hits. Count the stream and keep just its keys before writing headers.
         fields: set[str] = set()
+        head: Mapping[str, object] = {}
         row_count = 0
-        for row_count, row in enumerate(iter_artifact_output_rows(path), start=1):
-            fields.update(row)
-            if progress is not None and row_count % 5000 == 0:
-                progress(0)  # WHY: allow cancellation while scanning evidence before any rows are written.
+        try:
+            head = read_artifact_output_head(path)
+            for row_count, row in enumerate(iter_artifact_output_rows(path), start=1):
+                fields.update(row)
+                if progress is not None and row_count % 5000 == 0:
+                    progress(0)  # WHY: allow cancellation while scanning evidence before any rows are written.
+        except (JsonStreamError, UnicodeDecodeError, OSError) as exc:
+            # WHY: one damaged artifact output must not stop the export; the rows before the damage go in and the cover names the output.
+            unread.append(f"{kind}: {row_count}행까지만 읽음 ({type(exc).__name__})")
         if not row_count:
             continue
-        type_id = str(head.get("kind") or str(output_name).removeprefix("artifacts_"))
+        type_id = str(head.get("kind") or kind)
         header_pairs = infer_header_pairs(dict.fromkeys(fields))
         rows = iter_artifact_output_rows(path)
         type_sources.append(ArtifactTypeSource(type_id, rows, row_count, header_pairs))
@@ -100,6 +109,7 @@ def build_run_artifact_export(
         evidence_name=evidence_name,
         evidence_integrity_state=evidence_integrity_state,
     )
+    cover["읽지 못한 산출물"] = "; ".join(unread) or "없음"
     output_path = default_artifact_export_path(store, run_id)
     # WHY: the background artifact-export job (analysis_kinds.py) reads this per-row callback to advance its progress.
     stats = build_artifact_export_workbook(output_path, cover=cover, type_sources=type_sources, progress=progress)
@@ -119,4 +129,5 @@ def build_run_artifact_export(
         "generated_at": generated_at,
         "generated_by": generated_by,
         "stats": stats,
+        "unread_outputs": unread,
     }

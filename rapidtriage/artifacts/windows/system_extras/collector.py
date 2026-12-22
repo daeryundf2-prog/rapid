@@ -7,6 +7,7 @@ from collections.abc import Callable, Iterable
 from pathlib import Path
 
 from ....core.models import ArtifactRecord
+from ..._shared import collection_error_record, guarded_records
 from ..._walk import iter_evidence_paths
 from .credential_stores import collect_credential_store_presence
 from .mcafee import MCAFEE_LOG_NAMES, mcafee_log_records
@@ -55,9 +56,11 @@ class _Counter:
 
     def __init__(self) -> None:
         self.counts: Counter[str] = Counter()
+        self.dropped: Counter[str] = Counter()
 
     def allow(self, artifact_type: str) -> bool:
         if self.counts[artifact_type] >= MAX_ROWS_PER_TYPE:
+            self.dropped[artifact_type] += 1
             return False
         self.counts[artifact_type] += 1
         return True
@@ -80,13 +83,18 @@ def collect_system_extras(root: Path, provider: str) -> Iterable[ArtifactRecord]
         collect_ahnlab_v3,
     )
     for collector in collectors:
-        try:
-            for record in collector(root, provider):
-                if counter.allow(record.artifact_type):
-                    yield record
-        except Exception:  # pragma: no cover - one collector failing never stops the others
-            continue
-
+        for record in guarded_records(provider, root, collector(root, provider), collector=collector.__name__):
+            if counter.allow(record.artifact_type):
+                yield record
+    for artifact_type, dropped in sorted(counter.dropped.items()):
+        yield collection_error_record(
+            provider,
+            root,
+            f"{artifact_type}: {dropped} rows above the limit of {MAX_ROWS_PER_TYPE} are not listed",
+            reason="row-limit-reached",
+            limited_artifact_type=artifact_type,
+            omitted_row_count=dropped,
+        )
 
 
 def collect_walk_dispatched(root: Path, provider: str) -> Iterable[ArtifactRecord]:

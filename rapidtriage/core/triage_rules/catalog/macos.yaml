@@ -133,8 +133,12 @@ families:
     format: path
   - key: program_arguments
     label: 실행 인자
+  - key: start_conditions
+    label: 자동 시작 조건
   - key: run_at_load
-    label: 로그인 시 자동 실행
+    label: 등록 즉시 실행 (RunAtLoad)
+  - key: disabled
+    label: 사용 안 함 (Disabled)
   - key: owner
     semantic: account
     label: 소유자
@@ -147,6 +151,8 @@ families:
     label: plist 경로
     format: path
   aux_columns:
+  - key: run_as_user
+    label: 실행 계정 (UserName)
   - key: coverage_status
     label: 해석 상태
     value_labels:

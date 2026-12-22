@@ -60,8 +60,14 @@ def task_xml(command: str, arguments: str = "") -> str:
     return f"<Task><Actions><Exec><Command>{command}</Command>{args}</Exec></Actions></Task>"
 
 
+def engine_started(host_application: str) -> dict[str, object]:
+    """Event 400 of the classic log: three values without names, the host's command line inside the third."""
+    context = f"\tNewEngineState=Available\r\n\tPreviousEngineState=None\r\n\r\n\tHostName=ConsoleHost\r\n\tHostApplication={host_application}\r\n"
+    return {"data_1": "Available", "data_2": "None", "data_3": context}
+
+
 def defender_5007(new_value: str) -> dict[str, object]:
-    return event("5007", "Microsoft-Windows-Windows Defender/Operational", "Microsoft-Windows-Windows Defender", event_data={"NewValue": new_value})
+    return event("5007", "Microsoft-Windows-Windows Defender/Operational", "Microsoft-Windows-Windows Defender", event_data={"Product Name": "Microsoft Defender Antivirus", "New Value": new_value})
 
 
 def bits_transfer(url: str) -> dict[str, object]:
@@ -210,7 +216,7 @@ CASES = {
     "eventlog.system_time_changed": {
         "positive": {"rows": [security_data("4616", ProcessName=r"C:\Users\user01\Desktop\clock.exe", SubjectUserName="user01")], "flagged": [0]},
         # WHY: look-alike evidence: the Windows Time service correcting the clock.
-        "negative": {"rows": [security_data("4616", ProcessName=r"C:\Windows\System32\svchost.exe (w32time)", SubjectUserName="LOCAL SERVICE")], "flagged": []},
+        "negative": {"rows": [security_data("4616", ProcessName=r"C:\Windows\System32\svchost.exe", SubjectUserSid="S-1-5-19", SubjectUserName="LOCAL SERVICE")], "flagged": []},
     },
     "eventlog.bits_non_microsoft_transfer": {
         "positive": {"rows": [bits_transfer("https://files.example.net/stage/update.bin")], "flagged": [0]},
@@ -219,11 +225,11 @@ CASES = {
     },
     "eventlog.suspicious_powershell": {
         "positive": {
-            "rows": [event("400", "Windows PowerShell", "PowerShell", event_data={"HostApplication": "powershell.exe -NonInteractive -w hidden -Command Get-Content x"})],
+            "rows": [event("400", "Windows PowerShell", "PowerShell", event_data=engine_started("powershell.exe -NonInteractive -w hidden -Command Get-Content x"))],
             "flagged": [0],
         },
         # WHY: look-alike evidence: an interactive administrator session with no hiding or download.
-        "negative": {"rows": [event("400", "Windows PowerShell", "PowerShell", event_data={"HostApplication": "powershell.exe -NoLogo"})], "flagged": []},
+        "negative": {"rows": [event("400", "Windows PowerShell", "PowerShell", event_data=engine_started("powershell.exe -NoLogo"))], "flagged": []},
     },
     "eventlog.account_deleted": {
         "positive": {"rows": [security_data("4726", TargetUserName="temp01", SubjectUserName="admin01")], "flagged": [0]},

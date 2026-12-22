@@ -14,8 +14,8 @@ import threading
 import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
-from pathlib import Path
 
+from ..core.audit import try_lock_file
 from ..core.jobs import default_state_path
 
 HEALTH_PATH = "/api/health"
@@ -89,27 +89,6 @@ def port_is_free(host: str, port: int) -> bool:
     return True
 
 
-def _lock(path: Path) -> int | None:
-    """A descriptor holding the lock on ``path`` until closed (or this process ends); ``None`` when it is held."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    descriptor = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
-    try:
-        if os.name == "nt":
-            import msvcrt
-
-            msvcrt.locking(descriptor, msvcrt.LK_NBLCK, 1)
-        else:
-            import fcntl
-
-            fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except OSError as exc:
-        os.close(descriptor)
-        if exc.errno in {errno.EACCES, errno.EAGAIN, errno.EDEADLK}:
-            return None
-        raise
-    return descriptor
-
-
 @contextmanager
 def claimed_address(host: str, port: int) -> Iterator[None]:
     """Hold ``host``:``port`` for this process, or raise :class:`ServerAlreadyRunning`.
@@ -121,7 +100,7 @@ def claimed_address(host: str, port: int) -> Iterator[None]:
     deadline = time.monotonic() + START_WAIT_SECONDS
     while True:
         try:
-            descriptor = _lock(default_state_path().with_name(f"web-{port}.lock"))
+            descriptor = try_lock_file(default_state_path().with_name(f"web-{port}.lock"))
         except OSError:
             descriptor = -1
         if descriptor is not None:

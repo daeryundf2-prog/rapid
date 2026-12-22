@@ -183,7 +183,8 @@ class RunBriefingTests(unittest.TestCase):
             encoding="utf-8",
         )
         payload = self.client.get(f"/api/runs/{run_id}/briefing").json()
-        self.assertLessEqual(len(payload["lines"]), 20)
+        self.assertEqual(len(payload["lines"]), 20)
+        self.assertEqual(payload["lines"][-1], {"severity": "정보", "text": "그 밖의 항목 6종은 여기에 표시하지 않음", "route": None})
 
     def test_requires_auth_token(self) -> None:
         client = TestClient(create_app(RunJobStore(), auth_token=TOKEN))

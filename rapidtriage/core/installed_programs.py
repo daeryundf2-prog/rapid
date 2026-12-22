@@ -129,10 +129,22 @@ def _execution_executable_name_and_path(row: Mapping[str, object]) -> tuple[str,
     return _basename(name) or _basename(path), path
 
 
+# WHY: evidence semantics: only these rows record a run. The time of an Amcache row is its key's last write and that of a
+# ShimCache row is the program file's modified time.
+RUN_TIME_FIELDS: dict[str, str] = {
+    "prefetch-file": "timestamp",
+    "userassist-schema-entry": "timestamp",
+    "bam-schema-entry": "timestamp",
+    "bam-entry": "timestamp",
+    "execution-pca": "last_run_at",
+}
+
+
 def _execution_run_count_and_last_run(row: Mapping[str, object]) -> tuple[int, str]:
-    run_count = int(row.get("run_counter") or row.get("run_count") or 0)
-    last_run = _norm(row.get("timestamp") or row.get("last_run"))
-    return run_count, last_run
+    time_field = RUN_TIME_FIELDS.get(_norm(row.get("artifact_type")))
+    if time_field is None:
+        return 0, ""
+    return int(row.get("run_counter") or row.get("run_count") or 0), _norm(row.get(time_field))
 
 
 @dataclass

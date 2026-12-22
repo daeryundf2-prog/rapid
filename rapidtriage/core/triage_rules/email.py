@@ -320,26 +320,43 @@ class DateReceivedSkew(Rule):
 
 
 class _OwnerDomainRule(Rule):
-    """Rules that need the mailbox owner's domain (most common From domain of the mailbox)."""
+    """Rules that need the mailbox owner's domain.
+
+    It is the domain of the Sent folder's most common sender, else of the account address in the
+    container name, else the domain most often seen on both sides of the mailbox's messages. A
+    domain that only sends to the mailbox (a newsletter) is never the owner's.
+    """
 
     selector = MESSAGES
 
     def __init__(self, params=None) -> None:
         super().__init__(params)
-        self.domains: dict[str, Counter[str]] = defaultdict(Counter)
-        self.messages: list[tuple[RowRef, str, str, list[str]]] = []
+        self.sent_domains: dict[str, Counter[str]] = defaultdict(Counter)
+        self.from_domains: dict[str, Counter[str]] = defaultdict(Counter)
+        self.to_domains: dict[str, Counter[str]] = defaultdict(Counter)
+        self.messages: list[tuple[RowRef, str, str, list[str], str]] = []
 
     def apply(self, row: RowView, ctx: FlagContext) -> RuleResult | None:
         mailbox = row.text("source_path") or row.path()
         sender = org_domain(from_domain(row))
+        targets = recipients(row)
         if sender:
-            self.domains[mailbox][sender] += 1
-        self.messages.append((row.ref, mailbox, sender, recipients(row)))
+            self.from_domains[mailbox][sender] += 1
+            if folder_is_sent(row.text("folder", "mailbox_folder")):
+                self.sent_domains[mailbox][sender] += 1
+        self.to_domains[mailbox].update({org_domain(target.rsplit("@", 1)[-1]) for target in targets})
+        self.messages.append((row.ref, mailbox, sender, targets, message_key(row) or f"{row.ref[0]}#{row.ref[1]}"))
         return None
 
     def owner(self, mailbox: str) -> str:
-        counts = self.domains.get(mailbox)
-        return counts.most_common(1)[0][0] if counts else ""
+        sent = self.sent_domains.get(mailbox)
+        if sent:
+            return sent.most_common(1)[0][0]
+        account = account_address(mailbox)
+        if account:
+            return org_domain(account.rsplit("@", 1)[-1])
+        both_sides = self.from_domains[mailbox] & self.to_domains[mailbox]
+        return both_sides.most_common(1)[0][0] if both_sides else ""
 
 
 @register("email.external_forward_auto")
@@ -347,18 +364,19 @@ class ExternalForward(_OwnerDomainRule):
     """≥ ``min_count`` messages from the owner's domain to one external address (auto/bulk forwarding)."""
 
     def finalize(self, ctx: FlagContext) -> Iterator[tuple[RowRef, RuleResult]]:
-        sent: dict[tuple[str, str], list[RowRef]] = defaultdict(list)
-        for ref, mailbox, sender, targets in self.messages:
+        sent: dict[tuple[str, str], list[tuple[RowRef, str]]] = defaultdict(list)
+        for ref, mailbox, sender, targets, key in self.messages:
             owner = self.owner(mailbox)
             if not owner or sender != owner:
                 continue
             for target in set(targets):
                 if org_domain(target.rsplit("@", 1)[-1]) != owner:
-                    sent[(mailbox, target)].append(ref)
-        for (_mailbox, target), refs in sent.items():
-            if len(refs) >= int(self.param("min_count", 20)):
-                for ref in refs:
-                    yield ref, RuleResult(evidence(external_recipient=target, messages=len(refs)))
+                    sent[(mailbox, target)].append((ref, key))
+        for (_mailbox, target), copies in sent.items():
+            messages = len({key for _ref, key in copies})  # WHY: copies of one message in several folders are one evidence item.
+            if messages >= int(self.param("min_count", 20)):
+                for ref, _key in copies:
+                    yield ref, RuleResult(evidence(external_recipient=target, messages=messages))
 
 
 @register("email.bcc_self_or_personal")
@@ -367,7 +385,7 @@ class PersonalRecipient(_OwnerDomainRule):
 
     def finalize(self, ctx: FlagContext) -> Iterator[tuple[RowRef, RuleResult]]:
         personal = {str(item).lower() for item in self.param("personal_domains", [])}
-        for ref, mailbox, sender, targets in self.messages:
+        for ref, mailbox, sender, targets, _key in self.messages:
             owner = self.owner(mailbox)
             if not owner or sender != owner or owner in personal:
                 continue

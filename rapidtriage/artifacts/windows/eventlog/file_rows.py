@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import datetime as dt
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 
 from ....core.models import ArtifactRecord
@@ -234,9 +234,10 @@ def etl_trace_families(provider_hints: Sequence[str], strings: Sequence[str]) ->
     return families
 
 
-def record_sequence_gaps(record_ids_by_channel: Mapping[str, Sequence[int]], limit: int = 50) -> list[dict[str, object]]:
+def record_sequence_gaps(record_ids_by_log: Mapping[tuple[str, str], Iterable[int]]) -> list[dict[str, object]]:
+    """Jumps in the record numbers of each ``(channel, computer)``: every computer numbers its own log."""
     gaps: list[dict[str, object]] = []
-    for channel, record_ids in sorted(record_ids_by_channel.items()):
+    for (channel, computer), record_ids in sorted(record_ids_by_log.items()):
         unique_ids = sorted(set(record_ids))
         for previous, current in zip(unique_ids, unique_ids[1:]):
             if current - previous <= 1:
@@ -244,11 +245,10 @@ def record_sequence_gaps(record_ids_by_channel: Mapping[str, Sequence[int]], lim
             gaps.append(
                 {
                     "channel": channel,
+                    "computer": computer,
                     "after_record_id": previous,
                     "before_record_id": current,
                     "missing_count": current - previous - 1,
                 }
             )
-            if len(gaps) >= limit:
-                return gaps
     return gaps

@@ -7,6 +7,7 @@ import {
   setCatalog,
 } from "../../flags/catalog";
 import fallbackJson from "../../flags/families.fallback.json";
+import { sheetForRow } from "../../viewer/fieldSheets/catalog";
 import { emptyColumnIds, uniformColumns } from "../gridUtils";
 import type { ColumnSpec } from "../types";
 import { artifactColumnsForKind, KIND_COLUMNS } from "./artifacts";
@@ -270,5 +271,28 @@ describe("KIND_COLUMNS entries of kinds a catalogue family claims", () => {
     expect(headers).toContain("가로");
     expect(headers).toContain("세로");
     expect(headers).not.toContain("해상도");
+  });
+});
+
+describe("$MFT rows: the size is that of the file, not of its FILE record", () => {
+  const file = row("windows-filesystem", "mft-record", {
+    file_path: "\\plans\\a.docx",
+    file_size: 123_457,
+    file_attribute_names: ["HIDDEN", "SYSTEM"],
+    used_size: 416,
+    allocated_size: 1024,
+  });
+
+  it("column and record sheet read file_size and file_attribute_names", () => {
+    setCatalog(BUNDLED, "server");
+    const columns = artifactColumnsForKind("windows-filesystem", ["mft-record"]);
+    const read = (header: string) => columns.find((c) => c.header === header)?.value(file);
+    expect([read("크기"), read("FILE 레코드 사용 크기")]).toEqual([123_457, 416]);
+    expect(String(read("파일 속성"))).toContain("HIDDEN");
+    const sheet = sheetForRow(file).core.filter((field) => ["크기", "파일 속성"].includes(field.label));
+    expect(sheet.map((field) => field.key)).toEqual([
+      ["file_size"],
+      ["file_attribute_names", "file_attributes"],
+    ]);
   });
 });

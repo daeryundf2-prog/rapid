@@ -3370,10 +3370,8 @@ class RapidTriageWindowsArtifactsTests(unittest.TestCase):
             self.assertEqual(native_amcache_entry["details"]["evidence_class"], "string-candidate-not-evidence")
             native_manifest = native_amcache_entry["details"]["amcache_report_citation_manifest"]
             self.assertEqual(native_manifest["source"]["format"], "amcache-hive")
-            self.assertIn(
-                native_manifest["row_identity"]["timestamp_source"],
-                {"native-amcache-nearby-string-timestamp-candidate", "not_available_native_string_pivot"},
-            )
+            self.assertEqual(native_manifest["row_identity"]["timestamp_source"], "not_available_native_string_pivot")
+            self.assertEqual(native_manifest["row_identity"]["sha1_candidates"], [])
             self.assertIn("amcache-timestamp-semantics", {row["kind"] for row in native_manifest["citation_refs"]})
             self.assertFalse(native_manifest["reportability"]["standalone_execution_proof"])
             native_hive_uplift = native_amcache_hive["details"]["commercial_uplift_evidence"]
@@ -3467,10 +3465,11 @@ class RapidTriageWindowsArtifactsTests(unittest.TestCase):
             )
             self.assertTrue(bam_uplift["large_data_controls"]["native_binary_layout_required_for_commercial_claims"])
             self.assertTrue(native_bam["details"]["executable_path"].endswith("evil.exe"))
-            self.assertEqual(native_bam["details"]["user_sid"], "S-1-5-21-1000")
-            # String candidates expose ``timestamp_candidate`` only (never a timeline ``timestamp``).
-            self.assertNotIn("timestamp", native_bam["details"])
-            self.assertEqual(native_bam["details"]["timestamp_candidate"], "2024-04-01T06:07:08+00:00")
+            # WHY: evidence attribution: a string of the whole hive names no key, user or time; what lies near it is listed apart.
+            self.assertFalse({"user_sid", "timestamp", "timestamp_candidate"} & set(native_bam["details"]))
+            self.assertEqual((native_bam["details"]["source_key"], native_bam["details"]["evidence_strength"]), ("", "string-in-hive-not-evidence"))
+            self.assertEqual(native_bam["details"]["nearby_sid_candidates"], ["S-1-5-21-1000"])
+            self.assertEqual(native_bam["details"]["nearby_timestamp_candidates"][0], "2024-04-01T06:07:08+00:00")
             self.assertEqual(
                 native_bam["details"]["bam_dam_evidence"]["native_scan_status"],
                 "bounded-path-sid-cluster",
@@ -3481,11 +3480,11 @@ class RapidTriageWindowsArtifactsTests(unittest.TestCase):
             )
             native_bam_manifest = native_bam["details"]["bam_dam_report_citation_manifest"]
             self.assertEqual(native_bam_manifest["source"]["format"], "system-hive-native-bam-dam-scan")
-            self.assertEqual(native_bam_manifest["row_identity"]["user_sid"], "S-1-5-21-1000")
+            self.assertEqual(native_bam_manifest["row_identity"]["user_sid"], "")
             self.assertFalse(native_bam_manifest["reportability"]["standalone_execution_proof"])
             native_bam_row_manifest = native_bam["details"]["bam_dam_row_manifest"]
             self.assertEqual(native_bam_row_manifest["source"]["format"], "system-hive-native-bam-dam-scan")
-            self.assertEqual(native_bam_row_manifest["row_identity"]["artifact_scope"], "bam")
+            self.assertEqual(native_bam_row_manifest["row_identity"]["artifact_scope"], "bam-dam")
             self.assertEqual(native_bam["details"]["bam_dam_row_manifest_hash"], native_bam_row_manifest["manifest_sha256"])
             self.assertEqual(
                 native_bam["details"]["bam_dam_report_citation_manifest_hash"],
@@ -3575,10 +3574,11 @@ class RapidTriageWindowsArtifactsTests(unittest.TestCase):
             )
             self.assertTrue(shimcache_uplift["large_data_controls"]["native_binary_layout_required_for_commercial_claims"])
             self.assertTrue(native_shimcache["details"]["executable_path"].endswith("legacy.exe"))
-            self.assertEqual(native_shimcache["details"]["cache_order"], 0)
+            self.assertFalse({"cache_order", "timestamp_candidate"} & set(native_shimcache["details"]))
+            self.assertEqual(native_shimcache["details"]["source_key"], "")
             self.assertGreaterEqual(native_shimcache["details"]["source_offset"], 0)
             self.assertNotIn("timestamp", native_shimcache["details"])
-            self.assertEqual(native_shimcache["details"].get("timestamp_candidate"), "2024-04-01T03:04:05+00:00")
+            self.assertIn("2024-04-01T03:04:05+00:00", native_shimcache["details"]["nearby_timestamp_candidates"])
             self.assertEqual(
                 native_shimcache["details"]["shimcache_evidence"]["native_scan_status"],
                 "bounded-path-cluster",
@@ -3589,7 +3589,7 @@ class RapidTriageWindowsArtifactsTests(unittest.TestCase):
             )
             native_shimcache_manifest = native_shimcache["details"]["shimcache_report_citation_manifest"]
             self.assertEqual(native_shimcache_manifest["source"]["format"], "system-hive-native-shimcache-scan")
-            self.assertEqual(native_shimcache_manifest["row_identity"]["cache_order"], 0)
+            self.assertIsNone(native_shimcache_manifest["row_identity"]["cache_order"])
             self.assertFalse(native_shimcache_manifest["reportability"]["standalone_execution_proof"])
             self.assertEqual(
                 native_shimcache["details"]["shimcache_report_citation_manifest_hash"],
@@ -3603,9 +3603,9 @@ class RapidTriageWindowsArtifactsTests(unittest.TestCase):
                 "bounded native AppCompatCache path provenance",
                 native_shimcache["details"]["core_accuracy_gates"][0]["satisfied_checks"],
             )
-            self.assertIn(
-                "cache order preservation",
-                native_shimcache["details"]["core_accuracy_gates"][0]["satisfied_checks"],
+            self.assertFalse(
+                {"cache order preservation", "entry order preservation", "path/timestamp/flag decoding", "OS layout selection"}
+                & set(native_shimcache["details"]["core_accuracy_gates"][0]["satisfied_checks"])
             )
             self.assertEqual(srum_rows[0]["details"]["app_id"], "powershell.exe")
             self.assertEqual(srum_rows[0]["details"]["bytes_received"], 2048)
@@ -5058,19 +5058,19 @@ class RapidTriageWindowsArtifactsTests(unittest.TestCase):
             self.assertTrue(any(item["details"]["file_name"] == "Incident Notes.docx" for item in edb_row_candidates))
             row_candidate = next(item for item in edb_row_candidates if item["details"]["file_name"] == "Incident Notes.docx")
             self.assertEqual(row_candidate["details"]["item_path"], r"C:\Users\alice\Documents\Incident Notes.docx")
-            self.assertIn("encoded powershell", row_candidate["details"]["content_snippet"])
-            self.assertTrue(row_candidate["details"]["page_local_correlation"])
+            self.assertEqual((row_candidate["details"]["content_snippet"], row_candidate["details"]["url"]), ("", ""))
+            self.assertEqual(row_candidate["details"]["string_kind"], "path")
             self.assertGreaterEqual(row_candidate["details"]["page_offset"], 0)
             self.assertEqual(len(row_candidate["details"]["page_sha256"]), 64)
             self.assertTrue(row_candidate["details"]["field_presence_profile"]["item_path"])
-            self.assertTrue(row_candidate["details"]["field_presence_profile"]["content_snippet"])
-            self.assertEqual(row_candidate["details"]["deleted_state"], "candidate-marker-present")
+            self.assertEqual(row_candidate["details"]["deleted_state"], "not-decoded")
             self.assertEqual(row_candidate["details"]["timestamp_source"], "not-decoded-native-edb")
             self.assertEqual(
                 row_candidate["details"]["candidate_basis"]["correlation_method"],
-                "page-local-path-url-content-correlation",
+                "single-string-on-page",
             )
-            self.assertIn("search-index-suspicious-row-text", row_candidate["details"]["risk_flags"])
+            suspicious = [item["details"] for item in edb_row_candidates if "search-index-suspicious-row-text" in item["details"]["risk_flags"]]
+            self.assertTrue(any("encoded powershell" in details["content_snippet"] for details in suspicious))
             self.assertTrue(row_candidate["details"]["validation_required"])
             self.assertFalse(row_candidate["details"]["commercial_grade_ready"])
             self.assertIn("#11", row_candidate["details"]["search_index_report_grade_assessment"]["commercial_gap_ids"])
@@ -5084,13 +5084,13 @@ class RapidTriageWindowsArtifactsTests(unittest.TestCase):
             self.assertIn("Windows.edb semantics warning", row_gate["satisfied_checks"])
             row_manifest = row_candidate["details"]["windows_edb_report_citation_manifest"]
             self.assertEqual(row_manifest["row_identity"]["artifact_scope"], "row-candidate")
-            self.assertEqual(row_manifest["row_identity"]["deleted_state"], "candidate-marker-present")
+            self.assertEqual(row_manifest["row_identity"]["deleted_state"], "not-decoded")
             self.assertEqual(
                 row_candidate["details"]["windows_edb_report_citation_manifest_hash"],
                 row_manifest["manifest_sha256"],
             )
             self.assertTrue(row_manifest["row_identity"]["field_presence_profile"]["item_path"])
-            self.assertIn("Row candidate correlates", row_manifest["reportability"]["semantics_warning"])
+            self.assertIn("Row candidate is one path, URL or content string", row_manifest["reportability"]["semantics_warning"])
             self.assertIn("windows-edb-row-cluster", {row["kind"] for row in row_manifest["citation_refs"]})
             self.assertEqual(len(row_manifest["manifest_sha256"]), 64)
             self.assertFalse(row_manifest["reportability"]["standalone_decoded_row_fact"])
@@ -5100,7 +5100,7 @@ class RapidTriageWindowsArtifactsTests(unittest.TestCase):
             row_review_profile = row_candidate["details"]["windows_search_analyst_review_profile"]
             self.assertEqual(row_review_profile["severity"], "high")
             self.assertEqual(row_review_profile["source_field_values"]["file_name"], "Incident Notes.docx")
-            self.assertEqual(row_review_profile["source_field_values"]["deleted_state"], "candidate-marker-present")
+            self.assertEqual(row_review_profile["source_field_values"]["deleted_state"], "not-decoded")
             self.assertIn("Document viewer", row_review_profile["correlation_targets"])
             self.assertIn("final deleted state", row_review_profile["not_proof_of"])
             self.assertEqual(summary["details"]["entry_count"], 1)

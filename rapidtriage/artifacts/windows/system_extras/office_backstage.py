@@ -8,11 +8,11 @@ from collections.abc import Iterable, Iterator, Mapping
 from pathlib import Path
 
 from ....core.models import ArtifactRecord
+from ..._shared import guarded_records
 from ..._walk import iter_evidence_paths
 from ..common import iter_windows_user_homes
 from .values import (
     APPDATA_LOCAL,
-    MAX_DIR_FILES,
     MAX_JSON_BYTES,
     base_details,
     file_size,
@@ -31,15 +31,18 @@ BACKSTAGE_MODIFIED_BY_KEYS = ("lastmodifiedby", "modifiedby", "editor", "author"
 
 def collect_office_backstage(root: Path, provider: str) -> Iterable[ArtifactRecord]:
     for home in iter_windows_user_homes(root):
-        office = home.joinpath(*APPDATA_LOCAL, "Microsoft", "Office")
-        if not office.is_dir():
-            continue
+        yield from guarded_records(provider, home, _home_backstage(home, provider))
+
+
+def _home_backstage(home: Path, provider: str) -> Iterable[ArtifactRecord]:
+    office = home.joinpath(*APPDATA_LOCAL, "Microsoft", "Office")
+    if office.is_dir():
         for version in sorted(office.iterdir(), key=lambda item: item.name):
             cache = version / "BackstageInAppNavCache"
             if not cache.is_dir():
                 continue
             files = sorted((item for item in iter_evidence_paths(cache, "*.json") if item.is_file()), key=lambda item: str(item).lower())
-            for path in files[:MAX_DIR_FILES]:
+            for path in files:
                 yield from parse_backstage_json(path, provider, user=home.name, office_version=version.name)
 
 
@@ -52,10 +55,11 @@ def _first(mapping: Mapping[str, object], keys: tuple[str, ...]) -> str:
     return ""
 
 
-def _modified(mapping: Mapping[str, object]) -> str:
+def _item_time(mapping: Mapping[str, object], words: tuple[str, ...]) -> str:
+    """ISO text of the first field whose name holds one of ``words``."""
     for key, value in mapping.items():
         lowered = str(key).casefold()
-        if isinstance(value, str) and ("modified" in lowered or "lastaccess" in lowered or "lastused" in lowered) and "by" not in lowered:
+        if isinstance(value, str) and any(word in lowered for word in words) and "by" not in lowered:
             if re.match(r"^\d{4}-\d{2}-\d{2}", value.strip()):
                 return value.strip()
     return ""
@@ -85,9 +89,9 @@ def iter_backstage_items(document: object) -> Iterator[tuple[str, Mapping[str, o
 def parse_backstage_json(path: Path, provider: str, *, user: str, office_version: str) -> Iterable[ArtifactRecord]:
     size = file_size(path) or 0
     details_base = base_details(path, source_format="office-backstage-json")
-    if size > MAX_JSON_BYTES:
-        return
     try:
+        if size > MAX_JSON_BYTES:
+            raise ValueError(f"file is larger than the {MAX_JSON_BYTES} byte limit ({size} bytes)")
         document = json.loads(read_text(path, MAX_JSON_BYTES))
     except (ValueError, RecursionError) as exc:
         details = dict(details_base)
@@ -105,7 +109,8 @@ def parse_backstage_json(path: Path, provider: str, *, user: str, office_version
         return
     for where, item in iter_backstage_items(document):
         location = _first(item, BACKSTAGE_LOCATION_KEYS)
-        modified = _modified(item)
+        modified = _item_time(item, ("modified",))
+        used = _item_time(item, ("lastaccess", "lastused"))
         kind = "url" if location.lower().startswith(("http://", "https://")) else "local-path"
         details = dict(details_base)
         details.update(
@@ -124,8 +129,9 @@ def parse_backstage_json(path: Path, provider: str, *, user: str, office_version
                 "host": re.sub(r"^https?://([^/]+).*$", r"\1", location) if kind == "url" else "",
                 "modified_at": modified,
                 "modified_by": _first(item, BACKSTAGE_MODIFIED_BY_KEYS)[:200],
-                "timestamp": modified,
-                "timestamp_kind": "modified" if modified else "",
+                "last_used_at": used,
+                "timestamp": modified or used,
+                "timestamp_kind": "modified" if modified else "last-used" if used else "",
                 "field_extraction": "heuristic-keys",
                 "label": "Office Backstage 항목",
                 "evidence_note": "Office 열기/저장 화면(Backstage)이 캐시한 폴더·파일 목록입니다. 필드 이름은 버전마다 다를 수 있어 키 이름으로 찾습니다.",

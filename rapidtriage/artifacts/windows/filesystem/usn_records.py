@@ -4,9 +4,12 @@ from __future__ import annotations
 
 import re
 from collections.abc import Mapping
+from pathlib import Path
 
+from ....core import collection_index
 from ..._shared import flag_names, stable_json_sha256
 from .constants import (
+    NATIVE_SCAN_LIMIT,
     NTFS_FILE_ATTRIBUTE_NAMES,
     USN_RECORD_SCAN_LIMIT,
     USN_V4_EXTENT_PREVIEW_LIMIT,
@@ -15,6 +18,13 @@ from .values import filetime_to_iso, int_from, split_mft_reference
 
 _USN_NONZERO_BYTE = re.compile(rb"[^\x00]")
 USN_LARGE_RECORD_THRESHOLD = 512
+USN_PAGE_SIZE = 4096
+USN_FILE_OFFSETS = frozenset(
+    {
+        "record_offset", "record_cursor", "next_record_cursor", "record_end_offset", "scan_start_offset", "scan_end_offset", "scan_stop_offset",
+        "last_scanned_offset", "first_record_offset", "last_record_offset", "next_cursor_offset", "resume_start_offset",
+    }
+)
 USN_REASON_FLAGS = {
     0x00000001: "DATA_OVERWRITE",
     0x00000002: "DATA_EXTEND",
@@ -146,8 +156,46 @@ def usn_scan_cursor_window_profile(scan_metadata: Mapping[str, object]) -> dict[
     return profile
 
 
-def parse_usn_records(blob: bytes) -> list[dict[str, object]]:
-    return list(parse_usn_record_scan(blob)["records"])
+def scan_usn_journal(path: Path, prefix: bytes, start: int | None = None) -> tuple[bytes, dict[str, object]]:
+    """``(bytes read, scan)`` of the first part of a journal that holds data; offsets in the scan are those of the file.
+
+    ``prefix`` is the start of the file; ``start`` is the offset that an earlier call found.
+    """
+    blob = prefix
+    try:
+        if start is None:
+            start = _journal_data_offset(path, prefix)
+        if start:
+            with collection_index.open_content(path) as handle:
+                handle.seek(start)
+                blob = handle.read(NATIVE_SCAN_LIMIT)
+    except OSError:
+        start = 0
+    scan = parse_usn_record_scan(blob)
+    for item in (scan, *scan["records"]):
+        for name in USN_FILE_OFFSETS & item.keys():
+            if item[name] is not None:
+                item[name] += start
+    for record in scan["records"]:
+        for extent in record.get("v4_extents") or []:
+            extent["source_offset"] += start
+    scan["cursor_window_profile"] = usn_scan_cursor_window_profile(scan)
+    return blob, scan
+
+
+def _journal_data_offset(path: Path, prefix: bytes) -> int:
+    """Offset of the first page that is not all zeros."""
+    # WHY: Stream format: NTFS frees the start of $J, so an export begins with a hole of up to many GiB before the records.
+    if prefix[:USN_PAGE_SIZE].strip(b"\x00") or not prefix:
+        return 0
+    offset = 0
+    with collection_index.open_content(path) as handle:
+        while chunk := handle.read(NATIVE_SCAN_LIMIT):
+            found = _USN_NONZERO_BYTE.search(chunk)
+            if found is not None:
+                return (offset + found.start()) // USN_PAGE_SIZE * USN_PAGE_SIZE
+            offset += len(chunk)
+    return offset
 
 
 def parse_usn_record_scan(

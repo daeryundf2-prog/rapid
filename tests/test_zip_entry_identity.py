@@ -5,11 +5,17 @@ import unittest
 import zipfile
 from pathlib import Path
 
+from rapidtriage.artifacts.cloud.collection import collect_cloud_archive
+from rapidtriage.artifacts.generic.archive import collect_archive_inventory
+from rapidtriage.artifacts.windows.browser.ai_exports import (
+    collect_ai_service_export_archive_artifacts,
+)
 from rapidtriage.core.archive_entry import (
     ArchiveEntryError,
     list_archive_entries,
     resolve_archive_entry,
 )
+from rapidtriage.core.doc_text.hwp import extract_hwpx_text
 from rapidtriage.core.source_reader import (
     SourceReadError,
     build_archived_source_preview,
@@ -67,3 +73,49 @@ class ZipEntryIdentityTests(unittest.TestCase):
                 build_archived_source_preview(path, entry_name="NOTES.txt", max_chars=100, hex_bytes=20)
             _, metadata = build_archived_source_preview(path, entry_name="OTHER.txt", max_chars=100, hex_bytes=20)
             self.assertEqual(metadata["archive_entry_index"], 2)
+
+    def test_korean_names_written_without_the_utf8_flag(self):
+        """APPNOTE appendix D: without flag bit 11 the name is in the writer's code page; Korean Windows writes cp949."""
+        name = "수사보고서/진술 조서.hwp"
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "explorer.zip"
+            info = zipfile.ZipInfo("X" * len(name.encode("cp949")))
+            with zipfile.ZipFile(path, "w") as archive:
+                archive.writestr(info, "body")
+                archive.writestr("plain.txt", "other")
+            path.write_bytes(path.read_bytes().replace(info.filename.encode(), name.encode("cp949")))
+            page = list_archive_entries(path, offset=0, limit=10, name_contains="보고서")
+            self.assertEqual([(entry["name"], entry["name_encoding"]) for entry in page["entries"]], [(name, "cp949")])
+            located = page["entries"][0]["path"].split("::", 1)[1]
+            self.assertEqual(resolve_archive_entry(path, located).size, 4)
+            everything = list_archive_entries(path, offset=0, limit=10)
+            self.assertEqual([entry["name"] for entry in everything["entries"]], [name, "plain.txt"])
+
+    def test_a_directory_python_refuses_does_not_stop_the_inventory(self):
+        """APPNOTE 4.4.3 and 4.4.4: a version-needed or UTF-8 flag that does not hold is damage of one archive."""
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            good = root / "z-good.zip"
+            with zipfile.ZipFile(good, "w") as archive:
+                archive.writestr("\u00e9.txt", "x")
+            entry = good.read_bytes().index(b"PK\x01\x02")
+            for name, offset, value in (("a-version.zip", 6, 99), ("b-name.zip", 46, 0xFF)):
+                data = bytearray(good.read_bytes())
+                data[entry + offset] = value
+                (root / name).write_bytes(bytes(data))
+                with self.subTest(name):
+                    self.assertEqual(list(collect_cloud_archive(root / name)), [])
+                    self.assertEqual(list(collect_ai_service_export_archive_artifacts(root / name, root=root)), [])
+                    self.assertEqual(extract_hwpx_text(root / name).status, "error")
+                with self.subTest(name), self.assertRaises(ArchiveEntryError):
+                    list_archive_entries(root / name, offset=0, limit=1)
+                with self.subTest(name), self.assertRaises(SourceReadError):
+                    build_archived_source_preview(root / name, entry_name="x", max_chars=9, hex_bytes=9)
+            rows = {Path(row.path).name: row.details for row in collect_archive_inventory(root)}
+            self.assertEqual(
+                {name: details["coverage_status"] for name, details in rows.items()},
+                {"a-version.zip": "zip-open-failed", "b-name.zip": "zip-open-failed", "z-good.zip": "zip-central-directory-parsed"},
+            )
+            for name in ("a-version.zip", "b-name.zip"):
+                self.assertIn("archive-open-failed", rows[name]["risk_flags"])
+                self.assertTrue(rows[name]["archive_inventory_profile"]["open_error"])

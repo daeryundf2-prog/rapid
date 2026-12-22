@@ -35,6 +35,10 @@ def sqlite_cell_schema_mapping(cell: dict[str, object], table: dict[str, object]
     serial_types = record_profile.get("serial_types")
     if not isinstance(values, list) or not isinstance(serial_types, list):
         return {"status": "record-values-unavailable", "table_name": table.get("name")}
+    # WHY: SQLite file format 2.3: only a sole INTEGER PRIMARY KEY is an alias of the rowid; in every other key a
+    # NULL is the stored value.
+    keys = [column for column in columns if isinstance(column, dict) and column.get("primary_key")]
+    rowid_alias = keys[0] if len(keys) == 1 and str(keys[0].get("type") or "").upper() == "INTEGER" else None
     mapped_columns = []
     for index, column in enumerate(columns):
         if not isinstance(column, dict):
@@ -49,7 +53,7 @@ def sqlite_cell_schema_mapping(cell: dict[str, object], table: dict[str, object]
             "serial_type": serial_type,
             "value_preview": value_preview,
         }
-        if mapped["primary_key"] and value_preview.get("type") == "null" and "rowid" in cell:
+        if column is rowid_alias and value_preview.get("type") == "null" and "rowid" in cell:
             mapped["rowid_alias_value"] = cell.get("rowid")
         mapped_columns.append(mapped)
     return {
@@ -173,7 +177,9 @@ def sqlite_schema_profile(database_path: Path) -> dict[str, object]:
 
 def sqlite_table_columns(connection: sqlite3.Connection, table_name: str) -> list[dict[str, object]]:
     quoted_name = '"' + table_name.replace('"', '""') + '"'
-    rows = connection.execute(f"PRAGMA table_info({quoted_name})").fetchall()
+    # WHY: a SQLite record holds a value for each STORED generated column (hidden 3) but none for a VIRTUAL one (hidden 2),
+    # and table_info lists neither, so its positions shift from the first STORED column on.
+    rows = connection.execute(f"PRAGMA table_xinfo({quoted_name})").fetchall()
     return [
         {
             "cid": row["cid"],
@@ -184,4 +190,5 @@ def sqlite_table_columns(connection: sqlite3.Connection, table_name: str) -> lis
             "primary_key": bool(row["pk"]),
         }
         for row in rows
+        if row["hidden"] != 2
     ]
