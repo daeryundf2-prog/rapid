@@ -8,9 +8,9 @@ import sqlite3
 from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 
-from ....core.audit import compute_sha256
 from ....core.models import ArtifactRecord
-from ..._shared import read_prefix, regex_candidates
+from ....core.sqlite_snapshot import DatabaseCopy
+from ..._shared import hashed_source_or_refusal, read_prefix, regex_candidates
 from ..._walk import sorted_evidence_files
 from ..common import isoformat_from_timestamp, open_sqlite_snapshot
 from .constants import PROVIDER_NAME
@@ -42,12 +42,23 @@ def collect_bits_qmgr_artifacts(root: Path) -> Iterable[ArtifactRecord]:
         ):
             continue
         stat_result = path.stat()
-        source_hashes = {"sha256": compute_sha256(path)}
-        blob = read_prefix(path, BITS_QMGR_SCAN_LIMIT)
+        database_copy = DatabaseCopy()
+        sqlite_profile, blob = bits_qmgr_sqlite_profile(path, database_copy)
+        if database_copy.hashes:
+            citation: dict[str, object] = {
+                "source_hashes": {"sha256": database_copy.hashes["sha256"]}, **database_copy.citation(),
+            }
+        else:
+            source = hashed_source_or_refusal(
+                PROVIDER_NAME, path, algorithms=("sha256",), retain=BITS_QMGR_SCAN_LIMIT
+            )
+            if isinstance(source, ArtifactRecord):
+                yield source
+                continue
+            blob, citation = source.read(), {"source_hashes": source.hashes}
         strings = unique_strings([*extract_ascii_strings(blob), *extract_utf16_strings(blob)])
         urls = regex_candidates(strings, URL_RE)[:30]
         paths = regex_candidates(strings, WINDOWS_PATH_RE)[:30]
-        sqlite_profile = bits_qmgr_sqlite_profile(path)
         yield ArtifactRecord(
             provider=PROVIDER_NAME,
             artifact_type="bits-qmgr-transfer-candidate",
@@ -55,7 +66,7 @@ def collect_bits_qmgr_artifacts(root: Path) -> Iterable[ArtifactRecord]:
             supported=True,
             details={
                 **source_details(path, "bits-qmgr-file"),
-                "source_hashes": source_hashes,
+                **citation,
                 "size": stat_result.st_size,
                 "modified_at": isoformat_from_timestamp(stat_result.st_mtime),
                 "timestamp": isoformat_from_timestamp(stat_result.st_mtime),
@@ -95,7 +106,7 @@ def collect_bits_qmgr_artifacts(root: Path) -> Iterable[ArtifactRecord]:
                 supported=True,
                 details={
                     **source_details(path, "bits-qmgr-sqlite-row"),
-                    "source_hashes": source_hashes,
+                    **citation,
                     "timestamp": isoformat_from_timestamp(stat_result.st_mtime),
                     "timestamp_source": "qmgr_file_modified_at",
                     "bits_qmgr_sqlite_row": candidate,
@@ -131,7 +142,9 @@ def collect_bits_qmgr_artifacts(root: Path) -> Iterable[ArtifactRecord]:
             )
 
 
-def bits_qmgr_sqlite_profile(path: Path) -> dict[str, object]:
+def bits_qmgr_sqlite_profile(path: Path, database_copy: DatabaseCopy) -> tuple[dict[str, object], bytes]:
+    """The queue tables and the first bytes of one private copy, which ``database_copy`` then describes."""
+    blob = b""
     profile: dict[str, object] = {
         "profile_version": "bits-qmgr-sqlite-profile-v1",
         "opened_readonly": False,
@@ -144,9 +157,10 @@ def bits_qmgr_sqlite_profile(path: Path) -> dict[str, object]:
         "values_are_candidates": True,
     }
     if read_prefix(path, 16) != b"SQLite format 3\x00":
-        return profile
+        return profile, blob
     try:
-        with open_sqlite_snapshot(path) as connection:
+        with open_sqlite_snapshot(path, database_copy=database_copy) as connection:
+            blob = read_prefix(database_copy.path, BITS_QMGR_SCAN_LIMIT)
             table_names = [
                 str(row[0])
                 for row in connection.execute(
@@ -200,7 +214,7 @@ def bits_qmgr_sqlite_profile(path: Path) -> dict[str, object]:
     except (sqlite3.Error, OSError) as exc:
         profile["open_status"] = "sqlite-open-failed"
         profile["sqlite_error"] = str(exc)[:240]
-    return profile
+    return profile, blob
 
 
 def bits_qmgr_row_candidate(table_name: str, selected: list[str], row: sqlite3.Row) -> dict[str, object]:

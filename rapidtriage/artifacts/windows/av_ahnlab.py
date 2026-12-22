@@ -41,7 +41,7 @@ from pathlib import Path
 
 from ...core.link_safe_walk import entry_is_directory_link
 from ...core.models import ArtifactRecord
-from ...core.sqlite_snapshot import open_sqlite_snapshot
+from ...core.sqlite_snapshot import DatabaseCopy, open_sqlite_snapshot
 from .._shared import quote_sqlite_identifier
 from .._walk import iter_evidence_paths
 from .system_extras import (
@@ -726,10 +726,11 @@ def sqlite_detection_records(
     limit = MAX_ROWS_PER_TYPE if limit is None else limit
     if limit <= 0:
         return records, matched
-    hashes = sha256_of(path)
+    database_copy = DatabaseCopy()
     template = _detection_details(path, context, source_format="ahnlab-sqlite-log", extraction="heuristic-sqlite")
     resolved = str(path.resolve())
-    with open_sqlite_snapshot(path) as connection:
+    with open_sqlite_snapshot(path, database_copy=database_copy) as connection:
+        citation = {"source_hashes": {"sha256": database_copy.hashes["sha256"]}, **database_copy.citation()}
         tables = [
             str(row[0])
             for row in connection.execute("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name LIMIT ?", (MAX_SQLITE_TABLES,))
@@ -759,7 +760,7 @@ def sqlite_detection_records(
                 details["risk_flags"] = list(template["risk_flags"])  # type: ignore[call-overload]
                 details.update(
                     {
-                        "source_hashes": hashes,
+                        **citation,
                         "source_table": table,
                         "source_rowid": row[0],
                         "source_offset": row[0],

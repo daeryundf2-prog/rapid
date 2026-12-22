@@ -7,6 +7,7 @@ from pathlib import Path
 
 from ....core.link_safe_walk import RootLinkGuard
 from ....core.models import ArtifactRecord
+from ....core.sqlite_snapshot import DatabaseCopy
 from ..browser_cache import MAX_CACHE_ENTRIES, CacheBudget
 from ..browser_webstorage import MAX_WEB_STORAGE_ENTRIES, WebStorageBudget
 from ..common import iter_windows_user_homes
@@ -119,7 +120,10 @@ class WindowsBrowserArtifactsProvider:
                 places_path = profile_dir / "places.sqlite"
                 # WHY: a partial Firefox collection can contain independent SQLite
                 # files for cookies, forms and legacy downloads without places.sqlite.
-                history_rows = extract_firefox_history(places_path) if places_path.is_file() else []
+                database_copy = DatabaseCopy()
+                history_rows = (
+                    extract_firefox_history(places_path, database_copy=database_copy) if places_path.is_file() else []
+                )
                 if history_rows:
                     yield from build_browser_artifacts(
                         provider=self.name,
@@ -128,6 +132,7 @@ class WindowsBrowserArtifactsProvider:
                         browser="firefox",
                         profile=profile_dir.name,
                         source_path=places_path,
+                        database_copy=database_copy,
                         history_rows=history_rows,
                         download_rows=[],
                     )
@@ -152,10 +157,13 @@ class WindowsBrowserArtifactsProvider:
         history_path = profile_dir / "History"
         history_rows: list[dict[str, object]] = []
         download_rows: list[dict[str, object]] = []
+        database_copy = DatabaseCopy()
         if history_path.is_file():
             # Snapshot/SQLite failures are reported as browser-parse-error
             # rows by collect_chromium_profile_rows below.
-            history_rows, download_rows = extract_chromium_history_and_downloads(history_path)
+            history_rows, download_rows = extract_chromium_history_and_downloads(
+                history_path, database_copy=database_copy
+            )
             yield from collect_sqlite_deleted_record_rows(provider=self.name, source_path=history_path)
         if not history_rows and not download_rows:
             # An unreadable or empty History must not hide the rest of
@@ -175,6 +183,7 @@ class WindowsBrowserArtifactsProvider:
                 browser=browser_name,
                 profile=profile_dir.name,
                 source_path=history_path,
+                database_copy=database_copy,
                 history_rows=history_rows,
                 download_rows=download_rows,
             )

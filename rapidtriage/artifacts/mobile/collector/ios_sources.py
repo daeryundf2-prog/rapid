@@ -8,7 +8,7 @@ from collections.abc import Iterable, Mapping
 from pathlib import Path
 
 from ....core.models import ArtifactRecord
-from ....core.sqlite_snapshot import open_sqlite_snapshot
+from ....core.sqlite_snapshot import DatabaseCopy, open_sqlite_snapshot
 from ....core.submission import compute_hashes
 from ..constants import MAX_IOS_BACKUP_FILES, MAX_SQLITE_TABLES
 from ..helpers import (
@@ -42,7 +42,7 @@ def collect_ios_backup_metadata(path: Path) -> Iterable[ArtifactRecord]:
 
 
 def collect_ios_manifest_db(path: Path) -> Iterable[ArtifactRecord]:
-    source_hashes = compute_hashes(path)
+    database_copy = DatabaseCopy()
     emitted = 0
     manifest_rows: list[dict[str, object]] = []
     validation = {
@@ -54,7 +54,7 @@ def collect_ios_manifest_db(path: Path) -> Iterable[ArtifactRecord]:
     snapshot_provenance: dict[str, object] = {}
     try:
         # Private working copy: evidence is never opened in place (no -wal/-shm).
-        with open_sqlite_snapshot(path, provenance=snapshot_provenance) as connection:
+        with open_sqlite_snapshot(path, provenance=snapshot_provenance, database_copy=database_copy) as connection:
             validation["opened_readonly"] = True
             columns = sqlite_columns(connection, "Files")
             validation["files_table_present"] = bool(columns)
@@ -70,13 +70,14 @@ def collect_ios_manifest_db(path: Path) -> Iterable[ArtifactRecord]:
                             path,
                             artifact_type="ios-backup-file",
                             source_index=index,
-                            source_hashes=source_hashes,
+                            source_hashes=database_copy.hashes,
                             source_format="ios-manifest-db",
                             source_tool="ios-backup",
                             details=normalize_ios_backup_file(row_dict, validation),
                         )
     except sqlite3.Error as error:
         validation["sqlite_error"] = str(error)[:240]
+    source_hashes = database_copy.hashes or compute_hashes(path)
     root_profile = build_ios_backup_root_profile(path, manifest_rows, validation)
     scope_profile = build_ios_backup_scope_profile(manifest_rows, validation)
     deep_parser_manifest = build_ios_backup_deep_parser_manifest(
@@ -167,7 +168,7 @@ def collect_ios_plist_metadata(path: Path) -> ArtifactRecord:
 
 
 def collect_ios_keychain_inventory(path: Path) -> ArtifactRecord:
-    source_hashes = compute_hashes(path)
+    database_copy = DatabaseCopy()
     table_summaries: list[dict[str, object]] = []
     validation: dict[str, object] = {
         "keychain_candidate": True,
@@ -178,7 +179,7 @@ def collect_ios_keychain_inventory(path: Path) -> ArtifactRecord:
     snapshot_provenance: dict[str, object] = {}
     try:
         # Private working copy: evidence is never opened in place (no -wal/-shm).
-        with open_sqlite_snapshot(path, provenance=snapshot_provenance) as connection:
+        with open_sqlite_snapshot(path, provenance=snapshot_provenance, database_copy=database_copy) as connection:
             validation["opened_readonly"] = True
             for table_name in sqlite_table_names(connection)[:MAX_SQLITE_TABLES]:
                 columns = sqlite_columns(connection, table_name)[:50]
@@ -196,6 +197,7 @@ def collect_ios_keychain_inventory(path: Path) -> ArtifactRecord:
                 )
     except sqlite3.Error as error:
         validation["sqlite_error"] = str(error)[:240]
+    source_hashes = database_copy.hashes or compute_hashes(path)
     keychain_scope_profile = build_ios_keychain_scope_profile(table_summaries, validation)
     keychain_authority_gate = build_ios_keychain_authority_gate(table_summaries, validation)
     keychain_deep_manifest = build_ios_keychain_deep_inventory_manifest(

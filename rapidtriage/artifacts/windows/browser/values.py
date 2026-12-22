@@ -8,6 +8,7 @@ import sqlite3
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
+from ....core.sqlite_snapshot import DatabaseCopy
 from .constants import MAX_BROWSER_DEEP_FILE_HASH_BYTES
 
 SQLITE_HEADER = b"SQLite format 3\x00"
@@ -97,6 +98,24 @@ def safe_browser_file_hashes(path: Path) -> dict[str, str]:
             return file_hashes(path)
         except OSError:
             pass
+    return _unhashed_browser_file(path, size)
+
+
+def browser_database_citation(path: Path, database_copy: DatabaseCopy) -> dict[str, object]:
+    """``source_hashes`` of the copy the rows were read from, and ``source_snapshot`` when a WAL was read too.
+
+    Without a copy (not SQLite, or the snapshot failed) no row was read and the file itself is hashed.
+    """
+    if not database_copy.hashes:
+        hashes = safe_browser_file_hashes(path)
+    elif database_copy.size > MAX_BROWSER_DEEP_FILE_HASH_BYTES:
+        hashes = _unhashed_browser_file(path, database_copy.size)
+    else:
+        hashes = dict(database_copy.hashes)
+    return {"source_hashes": hashes, **database_copy.citation()}
+
+
+def _unhashed_browser_file(path: Path, size: int) -> dict[str, str]:
     return {
         "md5": "",
         "sha1": "",

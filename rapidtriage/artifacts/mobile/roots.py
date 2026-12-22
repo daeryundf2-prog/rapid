@@ -101,6 +101,15 @@ def _read_head(path: Path, size: int = _HEAD_BYTES) -> bytes:
         return b""
 
 
+def _sqlite_or_unreadable(path: Path) -> bool:
+    """An unreadable ``Manifest.db`` keeps its backup root, so that collecting it reports the failure."""
+    try:
+        with path.open("rb") as handle:
+            return handle.read(len(_SQLITE_MAGIC)) == _SQLITE_MAGIC
+    except OSError:
+        return True
+
+
 def _vendor_from_text(text: str) -> str:
     lowered = text.lower()
     for vendor, tokens in _VENDOR_TOKENS:
@@ -147,7 +156,7 @@ def _file_signature(path: Path, walk_root: Path) -> MobileAcquisitionRoot | None
     suffix = path.suffix.lower()
     parent = path.parent
     if name in _IOS_MANIFEST_NAMES:
-        if name == "manifest.db" and not _read_head(path, 16).startswith(_SQLITE_MAGIC):
+        if name == "manifest.db" and not _sqlite_or_unreadable(path):
             return None
         siblings = {child.name.lower() for child in _safe_iterdir(parent)}
         if siblings & _IOS_COMPANION_NAMES:

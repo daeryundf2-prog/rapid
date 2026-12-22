@@ -2,13 +2,18 @@
 
 from __future__ import annotations
 
+import hashlib
 from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
 from itertools import chain
 from pathlib import Path
 
 from ....core.models import ArtifactRecord
-from ..._shared import file_hashes, stable_json_sha256_lossy
+from ..._shared import (
+    hashed_source_or_refusal,
+    stable_json_sha256_lossy,
+    unreadable_source_record,
+)
 from ..._walk import iter_evidence_paths
 from ..registry_depth import (
     DepthStats,
@@ -108,21 +113,21 @@ def collect_registry_hive(
     """Full native walk of one hive: key tree rows, typed plugin rows, free-cell candidates, inventory."""
     try:
         stat_result = path.stat()
-    except OSError:
+    except OSError as exc:
+        yield unreadable_source_record(PROVIDER_NAME, path, exc)
         return
-    source_hashes = file_hashes(path)
     hive = NativeRegistryHive.open(path)
     if hive is None:
-        try:
-            with path.open("rb") as handle:
-                header = handle.read(4096)
-        except OSError:
+        source = hashed_source_or_refusal(PROVIDER_NAME, path, algorithms=("sha256",), retain=4096)
+        if isinstance(source, ArtifactRecord):
+            yield source
             return
-        metadata = parse_registry_hive_header(header)
+        metadata = parse_registry_hive_header(source.read())
         metadata["transaction_log_evidence"] = registry_transaction_log_evidence(path, hive_metadata=metadata)
-        yield build_registry_hive_record(path, stat_result.st_size, metadata, source_hashes)
+        yield build_registry_hive_record(path, stat_result.st_size, metadata, source.hashes)
         return
     try:
+        source_hashes = {"sha256": hashlib.sha256(hive._data).hexdigest()}
         metadata: dict[str, object] = dict(hive.header)
         transaction_log_evidence = registry_transaction_log_evidence(path, hive_metadata=metadata)
         replay_validation_profile = registry_transaction_replay_validation_profile(metadata, transaction_log_evidence)

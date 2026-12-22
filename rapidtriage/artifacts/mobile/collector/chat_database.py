@@ -6,7 +6,7 @@ import sqlite3
 from pathlib import Path
 
 from ....core.models import ArtifactRecord
-from ....core.sqlite_snapshot import open_sqlite_snapshot
+from ....core.sqlite_snapshot import DatabaseCopy, open_sqlite_snapshot
 from ....core.submission import compute_hashes
 from ..constants import MAX_SQLITE_TABLES
 from ..detect import chat_profile_message_tables, detect_chat_service, service_family
@@ -35,7 +35,7 @@ from .records import build_record
 
 def collect_chat_app_database_inventory(path: Path, *, hint: Path | None = None) -> ArtifactRecord:
     service = detect_chat_service({}, hint if hint is not None else Path(path.name)) or "Mobile chat app"
-    source_hashes = compute_hashes(path)
+    database_copy = DatabaseCopy()
     table_summaries: list[dict[str, object]] = []
     validation: dict[str, object] = {
         "chat_database_candidate": True,
@@ -48,7 +48,7 @@ def collect_chat_app_database_inventory(path: Path, *, hint: Path | None = None)
     snapshot_provenance: dict[str, object] = {}
     try:
         # Private working copy: evidence is never opened in place (no -wal/-shm).
-        with open_sqlite_snapshot(path, provenance=snapshot_provenance) as connection:
+        with open_sqlite_snapshot(path, provenance=snapshot_provenance, database_copy=database_copy) as connection:
             validation["opened_readonly"] = True
             profile_tables = chat_profile_message_tables(service)
             for table_name in sqlite_table_names(connection)[:MAX_SQLITE_TABLES]:
@@ -81,7 +81,7 @@ def collect_chat_app_database_inventory(path: Path, *, hint: Path | None = None)
         path,
         artifact_type="mobile-chat-database",
         source_index=0,
-        source_hashes=source_hashes,
+        source_hashes=database_copy.hashes or compute_hashes(path),
         source_format="sqlite-chat-database",
         source_tool="authorized-app-backup",
         details={
