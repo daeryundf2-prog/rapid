@@ -10,7 +10,7 @@ from .psd import parse_psd_xmp
 XMP_APP1_HEADER = b"http://ns.adobe.com/xap/1.0/\x00"
 PHOTOSHOP_APP13_HEADER = b"Photoshop 3.0\x00"
 IPTC_RESOURCE_ID = 0x0404
-# IPTC-IIM 4.2, record 2: Date/Time Created (55, 60) and Digital Creation Date/Time (62, 63).
+# WHY: record numbers of the format, IPTC-IIM 4.2, record 2: Date/Time Created (55, 60) and Digital Creation Date/Time (62, 63).
 IPTC_DATE_DATASETS = {"iptc_date_created": (55, 60), "iptc_digital_creation_date": (62, 63)}
 
 

@@ -190,10 +190,10 @@ def ole_object_storages(stream_names: Sequence[str]) -> set[str]:
     return {match.group(0) for match in found if match}
 
 
-# [MS-DOC] 2.5.6 FibRgFcLcb97 (at 0x9A, fc and lcb pairs): the Plcfld of the main text, headers, footnotes, comments,
-# endnotes, text boxes and header text boxes.
+# WHY: the format lists fields per text part, [MS-DOC] 2.5.6 FibRgFcLcb97 (at 0x9A, fc and lcb pairs): the Plcfld of
+# WHY: the main text, headers, footnotes, comments, endnotes, text boxes and header text boxes (byte offsets).
 WORD_FIELD_TABLES = (16, 17, 18, 19, 48, 57, 59)
-WORD_DDE_FIELD_TYPES = (0x2D, 0x2E)  # flt DDE and DDEAUTO
+WORD_DDE_FIELD_TYPES = (0x2D, 0x2E)  # WHY: flt values of the format for DDE and DDEAUTO
 
 
 def word_dde_fields(compound: CompoundFile) -> bool | None:
