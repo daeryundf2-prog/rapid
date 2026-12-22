@@ -555,7 +555,7 @@ class RunJobStore:
             try:
                 hook(self, job)
             except Exception:  # a hook never changes the run outcome
-                logging.getLogger(__name__).exception("run completion hook failed for %s", job.run_id)
+                logging.getLogger("rapidtriage.core.jobs").exception("run completion hook failed for %s", job.run_id)
 
     def submit(
         self,
