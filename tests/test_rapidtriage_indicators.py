@@ -1,11 +1,14 @@
 from __future__ import annotations
 
 import json
+import os
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from rapidtriage.cli import build_parser, main
+from rapidtriage.core import indicator_kernel
 from rapidtriage.core.analysis.entities import ENTITY_PATTERNS
 from rapidtriage.core.case_db import open_case_database
 from rapidtriage.core.indicators import (
@@ -408,6 +411,42 @@ def add_indicator_fixture_content(root: Path) -> Path:
         encoding="utf-8",
     )
     return payload_installer
+
+
+class IndicatorPayloadHeadTests(unittest.TestCase):
+    """``docs/rapidtriage-output-schemas.md``, *indicators.json*: only evidence-derived fields are scanned."""
+
+    def collect(self, name: str, payload: dict[str, object]) -> dict[str, dict[tuple[str, str], list[str]]]:
+        """``(type, value) -> source pointers`` of each way an output is read."""
+        rows = payload.get("artifacts", [])
+        found = {}
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            path = Path(tmp_dir) / "output.json"
+            modes = [("memory", payload, "0"), ("stream", payload, "0")]
+            if name.startswith("artifacts_"):
+                path.with_suffix(".jsonl").write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
+                split = {**payload, "artifacts": [], "records_file": "output.jsonl"}
+                modes.append(("jsonl", split, "0"))
+                if indicator_kernel.worker_path():
+                    modes.append(("rust", split, "1"))
+            for mode, body, switch in modes:
+                path.write_text(json.dumps(body), encoding="utf-8")
+                with mock.patch.dict(os.environ, {"RAPIDTRIAGE_RUST_INDICATORS": switch}):
+                    result = build_indicator_summary(
+                        {"outputs": {name: str(path)}}, streamed_outputs={name} if mode == "stream" else (), max_indicators=None
+                    )
+                found[mode] = {
+                    (row["type"], row["value"]): sorted(source["pointer"] for source in row["sources"])
+                    for row in result["indicators"]
+                }
+        return found
+
+    def test_a_rule_value_is_no_indicator_in_the_streamed_reader_either(self) -> None:
+        """``ioc_hits`` hold values of the analyst's rules; they are scanner hits, in memory as in a stream."""
+        hit = {"rule_id": "r", "type": "url", "value": "https://rule.example/a", "count": 1}
+        for mode, found in self.collect("artifacts_x", {"artifacts": [{"details": {"note": "x"}, "ioc_hits": [hit]}]}).items():
+            with self.subTest(mode=mode):
+                self.assertEqual(found, {})
 
 
 def write_indicator_rule_file(directory: Path, payload_installer: Path) -> Path:

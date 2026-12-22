@@ -344,8 +344,6 @@ def _iter_stream_events(
                 hit_pointer = f"{pointer}/ioc_hits/{index}"
                 if isinstance(hit, Mapping):
                     hits.append((hit_pointer, hit))
-                for scalar_pointer, scalar_text, scalar_context in iter_scalar_contexts(hit, hit_pointer):
-                    yield "scalar", scalar_pointer, scalar_text, scalar_context
         else:
             # Lazy containers must be consumed while the parent members()
             # cursor is positioned on them — deferring past the loop leaves
