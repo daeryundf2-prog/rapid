@@ -13,6 +13,7 @@ from ..row_values import (
     normalized_fields,
     normalized_int_text,
 )
+from .values import exported_file_path
 
 MFT_TRUSTED_TOOLS = {"mftecmd", "tsk", "sleuthkit", "fls", "istat", "velociraptor"}
 USN_TRUSTED_TOOLS = {"mftecmd", "usnjrnl2csv", "usnparser", "velociraptor", "tsk", "sleuthkit"}
@@ -100,10 +101,12 @@ def index_mft_rows(rows: Sequence[Mapping[str, object]]) -> dict[str, dict[str, 
         )
         path = normalized_diff_value(
             first_present(
-                first_value(fields, "file_path", "full_path", "path", "filename", "name", "fullpath"),
+                first_value(fields, "file_path") or exported_file_path(fields),
                 first_value(path_evidence, "primary_path", "file_path", "path"),
             )
         )
+        # WHY: Export format: "." is the volume root in the paths of MFTECmd, which other parsers leave empty.
+        path = path[1:] if path.startswith("./") else path
         attribute_types = normalized_diff_list(
             first_present(
                 first_value(fields, "attribute_types", "attributes", "attribute_type_names", "attribute_list"),

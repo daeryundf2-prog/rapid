@@ -33,13 +33,13 @@ from .mobile import (
 )
 from .normalize import (
     first_value,
+    mft_path_value,
     normalize_email_message_id,
     normalize_key,
     normalize_mobile_identifier,
     normalize_ntfs_file_name,
     normalize_registry_numeric_string,
     ntfs_int_value,
-    ntfs_path_value,
     registry_path_value,
     value_for_key,
 )
@@ -116,7 +116,7 @@ def composite_candidate_keys(row: Mapping[str, object]) -> list[str]:
         composites.extend(cloud_api_key_variants(row))
 
     mft_record_number = ntfs_int_value(row, MFT_FIELD_ALIASES["record_number"])
-    mft_path = ntfs_path_value(row, MFT_FIELD_ALIASES["file_path"])
+    mft_path = mft_path_value(row, MFT_FIELD_ALIASES["file_path"])
     mft_offset = ntfs_int_value(row, MFT_FIELD_ALIASES["record_offset"])
     if mft_record_number and mft_path:
         composites.append(normalize_key(f"mft-record:{mft_record_number}:{mft_path}"))

@@ -176,6 +176,15 @@ def ntfs_path_value(row: Mapping[str, object], aliases: Iterable[str]) -> str:
     return normalize_ntfs_path(str(raw))
 
 
+def mft_path_value(row: Mapping[str, object], aliases: Iterable[str]) -> str:
+    """Path of an MFT row; MFTECmd writes the name and its ``ParentPath`` (``.`` is the volume root) in two columns."""
+    path = ntfs_path_value(row, aliases)
+    parent = ntfs_path_value(row, ("ParentPath",))
+    if parent and path and path == ntfs_path_value(row, ("FileName",)):
+        path = f"{parent}/{path}"
+    return path[1:] if path.startswith("./") else path
+
+
 def normalize_ntfs_path(value: str) -> str:
     text = str(value or "").strip().replace("\\", "/")
     if not text:
