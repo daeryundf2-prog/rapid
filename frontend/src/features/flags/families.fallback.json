@@ -1,5 +1,5 @@
 {
- "version": "9b5c6a0137764e52",
+ "version": "9d84b8a2262bd980",
  "families": [
   {
    "id": "sam-account",
@@ -17641,7 +17641,7 @@
     "https://attack.mitre.org/techniques/T1561/",
     "https://www.sans.org/blog/digital-forensics-application-execution/"
    ],
-   "version": 1,
+   "version": 2,
    "status": "provisional",
    "params": {
     "signatures": [
@@ -17861,7 +17861,7 @@
     "https://attack.mitre.org/techniques/T1561/",
     "https://www.sans.org/blog/digital-forensics-application-execution/"
    ],
-   "version": 1,
+   "version": 2,
    "status": "provisional",
    "params": {
     "signatures": [
@@ -18259,7 +18259,7 @@
     "https://attack.mitre.org/techniques/T1053/003/",
     "https://attack.mitre.org/techniques/T1543/002/"
    ],
-   "version": 1,
+   "version": 2,
    "status": "verified",
    "params": {}
   },
@@ -18274,7 +18274,7 @@
     "https://attack.mitre.org/techniques/T1543/001/",
     "https://developer.apple.com/library/archive/documentation/MacOSX/Conceptual/BPSystemStartup/Chapters/CreatingLaunchdJobs.html"
    ],
-   "version": 1,
+   "version": 2,
    "status": "verified",
    "params": {}
   },
@@ -18620,7 +18620,7 @@
     "https://research.chalmers.se/publication/521711",
     "https://docs.velociraptor.app/exchange/artifacts/pages/detection.application.cursedchrome/"
    ],
-   "version": 1,
+   "version": 2,
    "status": "verified",
    "params": {}
   },
@@ -18908,7 +18908,7 @@
     "https://exiftool.org/forum/index.php?msg=90811",
     "https://support.apple.com/en-qa/108306"
    ],
-   "version": 1,
+   "version": 2,
    "status": "verified",
    "params": {
     "window_minutes": 10,
@@ -18927,7 +18927,7 @@
     "https://exiftool.org/forum/index.php?msg=90811",
     "https://support.apple.com/en-qa/108306"
    ],
-   "version": 1,
+   "version": 2,
    "status": "verified",
    "params": {}
   },
@@ -18943,7 +18943,7 @@
     "https://exiftool.org/forum/index.php?msg=90811",
     "https://support.apple.com/en-qa/108306"
    ],
-   "version": 1,
+   "version": 2,
    "status": "provisional",
    "params": {
     "baseline_logins": 5
@@ -18961,7 +18961,7 @@
     "https://exiftool.org/forum/index.php?msg=90811",
     "https://support.apple.com/en-qa/108306"
    ],
-   "version": 1,
+   "version": 2,
    "status": "verified",
    "params": {
     "window_minutes": 60
@@ -18979,7 +18979,7 @@
     "https://exiftool.org/forum/index.php?msg=90811",
     "https://support.apple.com/en-qa/108306"
    ],
-   "version": 1,
+   "version": 2,
    "status": "verified",
    "params": {
     "max_gap_days": 30
@@ -19033,7 +19033,7 @@
     "https://github.com/ydkhatri/OneDrive",
     "https://help.dropbox.com/installs/sync-overview"
    ],
-   "version": 2,
+   "version": 3,
    "status": "provisional",
    "params": {
     "window_minutes": 60,
@@ -19517,7 +19517,7 @@
     "https://technet.microsoft.com/en-us/library/cc815404(v=office.14)",
     "https://mxtoolbox.com/dmarc/spf/spf-alignment"
    ],
-   "version": 1,
+   "version": 2,
    "status": "provisional",
    "params": {
     "min_count": 20
@@ -19536,7 +19536,7 @@
     "https://technet.microsoft.com/en-us/library/cc815404(v=office.14)",
     "https://mxtoolbox.com/dmarc/spf/spf-alignment"
    ],
-   "version": 1,
+   "version": 2,
    "status": "verified",
    "params": {
     "personal_domains": [
@@ -19622,7 +19622,7 @@
     "https://detection.fyi/sigmahq/sigma/windows/builtin/system/microsoft_windows_eventlog/win_system_eventlog_cleared/",
     "https://www.manageengine.com/products/active-directory-audit/kb/system-events/event-id-7045.html"
    ],
-   "version": 1,
+   "version": 2,
    "status": "verified",
    "params": {
     "window_minutes": 5,
@@ -19642,7 +19642,7 @@
     "https://detection.fyi/sigmahq/sigma/windows/builtin/system/microsoft_windows_eventlog/win_system_eventlog_cleared/",
     "https://www.manageengine.com/products/active-directory-audit/kb/system-events/event-id-7045.html"
    ],
-   "version": 1,
+   "version": 2,
    "status": "verified",
    "params": {
     "window_minutes": 5,
@@ -19680,7 +19680,7 @@
     "https://detection.fyi/sigmahq/sigma/windows/builtin/system/microsoft_windows_eventlog/win_system_eventlog_cleared/",
     "https://www.manageengine.com/products/active-directory-audit/kb/system-events/event-id-7045.html"
    ],
-   "version": 1,
+   "version": 2,
    "status": "provisional",
    "params": {
     "min_gap": 10
@@ -19720,7 +19720,7 @@
     "https://detection.fyi/sigmahq/sigma/windows/builtin/system/microsoft_windows_eventlog/win_system_eventlog_cleared/",
     "https://www.manageengine.com/products/active-directory-audit/kb/system-events/event-id-7045.html"
    ],
-   "version": 1,
+   "version": 2,
    "status": "verified",
    "params": {
     "min_char_casts": 10
@@ -19801,7 +19801,7 @@
     "https://detection.fyi/sigmahq/sigma/windows/builtin/system/microsoft_windows_eventlog/win_system_eventlog_cleared/",
     "https://www.manageengine.com/products/active-directory-audit/kb/system-events/event-id-7045.html"
    ],
-   "version": 1,
+   "version": 2,
    "status": "provisional",
    "params": {
     "tz_offset_hours": 9,
@@ -19853,7 +19853,7 @@
     "https://detection.fyi/sigmahq/sigma/windows/builtin/system/microsoft_windows_eventlog/win_system_eventlog_cleared/",
     "https://www.manageengine.com/products/active-directory-audit/kb/system-events/event-id-7045.html"
    ],
-   "version": 1,
+   "version": 2,
    "status": "verified",
    "params": {
     "min_channel_events": 100
@@ -19869,7 +19869,7 @@
    "sources": [
     "https://learn.microsoft.com/en-us/defender-endpoint/troubleshoot-microsoft-defender-antivirus"
    ],
-   "version": 1,
+   "version": 2,
    "status": "provisional",
    "params": {}
   },
@@ -19878,13 +19878,13 @@
    "family": "eventlog-event",
    "grade": "B",
    "label_ko": "시스템 시간 변경(4616)",
-   "rationale_ko": "4616 시스템 시간 변경: 타임스탬프 위조, 로그 순서 교란에 쓰임. ProcessName이 w32time이면 시간 동기화로 보고 제외, 그 외에는 모두 집계하고 확인 불가를 밝힌다.",
+   "rationale_ko": "4616 시스템 시간 변경: 타임스탬프 위조, 로그 순서 교란에 쓰임. LOCAL SERVICE(S-1-5-19) 권한의 svchost.exe이면 Windows 시간 서비스로 보고 제외, 그 외에는 모두 집계하고 확인 불가를 밝힌다.",
    "false_positive_ko": "정상적인 시간 동기화(w32time)로 ProcessName이 남지 않는 환경.",
    "sources": [
     "https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/auditing/event-4616",
     "https://attack.mitre.org/techniques/T1070/006/"
    ],
-   "version": 1,
+   "version": 2,
    "status": "provisional",
    "params": {}
   },
@@ -19913,7 +19913,7 @@
     "https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/about/about_logging_windows",
     "https://attack.mitre.org/techniques/T1059/001/"
    ],
-   "version": 1,
+   "version": 2,
    "status": "provisional",
    "params": {}
   },
@@ -19945,7 +19945,7 @@
     "https://www.magnetforensics.com/blog/srum-forensic-analysis-of-windows-system-resource-utilization-monitor/",
     "https://docs.velociraptor.app/exchange/artifacts/pages/evidenceofexecution/"
    ],
-   "version": 1,
+   "version": 2,
    "status": "verified",
    "params": {
     "exclude_markers": [
@@ -19989,7 +19989,7 @@
     "https://www.magnetforensics.com/blog/srum-forensic-analysis-of-windows-system-resource-utilization-monitor/",
     "https://docs.velociraptor.app/exchange/artifacts/pages/evidenceofexecution/"
    ],
-   "version": 1,
+   "version": 2,
    "status": "verified",
    "params": {}
   },
@@ -20006,7 +20006,7 @@
     "https://www.magnetforensics.com/blog/srum-forensic-analysis-of-windows-system-resource-utilization-monitor/",
     "https://docs.velociraptor.app/exchange/artifacts/pages/evidenceofexecution/"
    ],
-   "version": 1,
+   "version": 2,
    "status": "verified",
    "params": {}
   },
@@ -20023,7 +20023,7 @@
     "https://www.magnetforensics.com/blog/srum-forensic-analysis-of-windows-system-resource-utilization-monitor/",
     "https://docs.velociraptor.app/exchange/artifacts/pages/evidenceofexecution/"
    ],
-   "version": 1,
+   "version": 2,
    "status": "provisional",
    "params": {}
   },
@@ -20067,7 +20067,7 @@
     "https://www.magnetforensics.com/blog/srum-forensic-analysis-of-windows-system-resource-utilization-monitor/",
     "https://docs.velociraptor.app/exchange/artifacts/pages/evidenceofexecution/"
    ],
-   "version": 1,
+   "version": 2,
    "status": "verified",
    "params": {
     "min_sources": 3
@@ -20111,7 +20111,7 @@
     "https://www.it-connect.tech/windows-forensics-jump-lists/",
     "https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-shllink/"
    ],
-   "version": 1,
+   "version": 2,
    "status": "verified",
    "params": {}
   },
@@ -20128,7 +20128,7 @@
     "https://www.it-connect.tech/windows-forensics-jump-lists/",
     "https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-shllink/"
    ],
-   "version": 2,
+   "version": 3,
    "status": "verified",
    "params": {}
   },
@@ -20145,7 +20145,7 @@
     "https://www.it-connect.tech/windows-forensics-jump-lists/",
     "https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-shllink/"
    ],
-   "version": 1,
+   "version": 2,
    "status": "verified",
    "params": {}
   },
@@ -20162,7 +20162,7 @@
     "https://www.it-connect.tech/windows-forensics-jump-lists/",
     "https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-shllink/"
    ],
-   "version": 1,
+   "version": 2,
    "status": "verified",
    "params": {}
   },
@@ -20179,7 +20179,7 @@
     "https://www.it-connect.tech/windows-forensics-jump-lists/",
     "https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-shllink/"
    ],
-   "version": 2,
+   "version": 3,
    "status": "verified",
    "params": {}
   },
@@ -20196,7 +20196,7 @@
     "https://www.it-connect.tech/windows-forensics-jump-lists/",
     "https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-shllink/"
    ],
-   "version": 1,
+   "version": 2,
    "status": "verified",
    "params": {
     "tolerance_minutes": 1
@@ -20334,7 +20334,7 @@
     "https://exiftool.org/forum/index.php?msg=85494",
     "https://exiftool.org/TagNames/Composite.html"
    ],
-   "version": 2,
+   "version": 3,
    "status": "verified",
    "params": {
     "max_distance": 8,
@@ -20406,7 +20406,7 @@
     "https://exiftool.org/forum/index.php?msg=85494",
     "https://exiftool.org/TagNames/Composite.html"
    ],
-   "version": 1,
+   "version": 2,
    "status": "provisional",
    "params": {}
   },
@@ -20609,7 +20609,7 @@
     "https://www.forensicfocus.com/webinars/cracking-the-code-of-ios-messages-a-guide-to-storage-and-analysis-techniques-for-forensic-examiners/",
     "https://dfrws.org/wp-content/uploads/2025/03/Forensic-analysis-of-Telegram-Messeng_2025_Forensic-Science-International-D.pdf"
    ],
-   "version": 1,
+   "version": 2,
    "status": "provisional",
    "params": {
     "tz_offset_hours": 9,
@@ -20634,7 +20634,7 @@
     "https://www.forensicfocus.com/webinars/cracking-the-code-of-ios-messages-a-guide-to-storage-and-analysis-techniques-for-forensic-examiners/",
     "https://dfrws.org/wp-content/uploads/2025/03/Forensic-analysis-of-Telegram-Messeng_2025_Forensic-Science-International-D.pdf"
    ],
-   "version": 1,
+   "version": 2,
    "status": "verified",
    "params": {}
   },
@@ -20744,7 +20744,7 @@
     "https://www.magnetforensics.com/blog/android-messaging-forensics-sms-mms-and-beyond/",
     "https://epochconverter.com/coredata"
    ],
-   "version": 1,
+   "version": 2,
    "status": "verified",
    "params": {
     "window_minutes": 30,
@@ -21029,7 +21029,7 @@
     "https://www.sans.org/blog/ntfs-i30-index-attributes-evidence-of-deleted-and-overwritten-files/",
     "https://andreafortuna.org/2019/09/26/windows-forensics-analysis-of-recycle-bin-artifacts/"
    ],
-   "version": 1,
+   "version": 2,
    "status": "verified",
    "params": {
     "window_seconds": 60,
@@ -21156,7 +21156,7 @@
     "https://andreafortuna.org/2019/03/27/remote-desktop-connections-forensics/",
     "https://www.cybertriage.com/?p=26680"
    ],
-   "version": 1,
+   "version": 2,
    "status": "verified",
    "params": {
     "window_seconds": 120
@@ -21175,7 +21175,7 @@
     "https://andreafortuna.org/2019/03/27/remote-desktop-connections-forensics/",
     "https://www.cybertriage.com/?p=26680"
    ],
-   "version": 1,
+   "version": 2,
    "status": "provisional",
    "params": {}
   },
@@ -21192,7 +21192,7 @@
     "https://andreafortuna.org/2019/03/27/remote-desktop-connections-forensics/",
     "https://www.cybertriage.com/?p=26680"
    ],
-   "version": 1,
+   "version": 2,
    "status": "verified",
    "params": {
     "window_minutes": 5
@@ -21326,7 +21326,7 @@
     "https://forensics.wiki/usb_history_viewing/",
     "https://andreafortuna.org/2019/05/15/windows-forensics-program-execution-artifacts/"
    ],
-   "version": 2,
+   "version": 3,
    "status": "verified",
    "params": {
     "ignore_extensions": [
@@ -21351,7 +21351,7 @@
     "https://forensics.wiki/usb_history_viewing/",
     "https://andreafortuna.org/2019/05/15/windows-forensics-program-execution-artifacts/"
    ],
-   "version": 1,
+   "version": 2,
    "status": "verified",
    "params": {}
   },
