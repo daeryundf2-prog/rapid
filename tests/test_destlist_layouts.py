@@ -66,6 +66,12 @@ class DestListLayoutTests(unittest.TestCase):
             ("decoded-destlist-v6", "partial", 2),
         )
 
+    def test_scanned_candidates_use_the_field_offsets_and_hexadecimal_stream_names(self) -> None:
+        """A stream of an unknown version is only scanned; entry 16 is stream "10", entry 10 is stream "a"."""
+        [candidate] = parse([entry(16)], version=0, streams=("10", "16"))["destlist_entry_candidates"]
+        self.assertEqual((candidate["entry_id_candidate"], candidate["pin_status_candidate"]), (16, 16))
+        self.assertEqual({item["stream_name_candidate"] for item in candidate["matched_lnk_stream_candidates"]}, {"10"})
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -369,8 +369,8 @@ def best_destlist_entry_candidate(
     prefix = data[offset : offset + fixed_size]
     matched_streams = matched_lnk_stream_candidates(prefix, lnk_stream_names)
     filetime_candidates = destlist_filetime_candidates(prefix)
-    entry_id_candidate = read_u32(prefix, 4) if len(prefix) >= 8 else None
-    pin_status_candidate = read_u32(prefix, 8) if len(prefix) >= 12 else None
+    entry_id_candidate = read_u32(prefix, 0x58)
+    pin_status_candidate = struct.unpack_from("<i", prefix, 0x6C)[0]
     validation_status = "candidate-linked-lnk-stream" if matched_streams else "candidate-unlinked"
     citation = {
         **source,
@@ -405,9 +405,9 @@ def best_destlist_entry_candidate(
         "path_candidate": path_candidate_value,
         "path_char_count_candidate": int(selected_layout["path_char_count_candidate"]),
         "entry_id_candidate": entry_id_candidate,
-        "entry_id_candidate_offset": 4,
+        "entry_id_candidate_offset": 0x58,
         "pin_status_candidate": pin_status_candidate,
-        "pin_status_candidate_offset": 8,
+        "pin_status_candidate_offset": 0x6C,
         "destlist_entry_semantics_warning": (
             "entry_id/pin_status candidates read from documented DestList fixed-header offsets; "
             "OS-version layout confirmation and JLECmd trusted diff still required before report use"
@@ -472,8 +472,8 @@ def destlist_numeric_candidates(prefix: bytes, lnk_stream_names: set[str]) -> li
         if value == 0 or value > 10_000_000:
             continue
         item: dict[str, object] = {"offset": offset, "u32_candidate": value}
-        if str(value) in lnk_stream_names:
-            item["matches_lnk_stream_name"] = str(value)
+        if f"{value:x}" in lnk_stream_names:
+            item["matches_lnk_stream_name"] = f"{value:x}"
         candidates.append(item)
         if len(candidates) >= MAX_DESTLIST_NUMERIC_CANDIDATES:
             break
@@ -484,7 +484,7 @@ def matched_lnk_stream_candidates(prefix: bytes, lnk_stream_names: set[str]) -> 
     matches: list[dict[str, object]] = []
     for offset in range(0, len(prefix) - 3, 4):
         value = read_u32(prefix, offset)
-        stream_name = str(value)
+        stream_name = f"{value:x}"
         if stream_name in lnk_stream_names:
             matches.append({"field_offset": offset, "field_value": value, "stream_name_candidate": stream_name})
     return matches
