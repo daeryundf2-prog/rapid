@@ -118,7 +118,9 @@ def run_source_search(
         "archive_entry": source_payload.get("archive_entry", {}),
         "keywords": normalized,
         "searchable": searchable,
-        "truncated": bool(preview.get("truncated")) or len(matches) >= normalized_limit,
+        "truncated": bool(preview.get("truncated"))
+        or len(matches) >= normalized_limit
+        or bool(sqlite_summary.get("sqlite_scan_truncated")),
         "summary": {
             "match_count": len(matches),
             "limit": normalized_limit,
@@ -286,6 +288,7 @@ def search_sqlite_source(
     scanned_tables = 0
     scanned_rows = 0
     searchable_columns = 0
+    scan_truncated = False
     provenance: dict[str, object] = {}
     with contextlib.ExitStack() as stack:
         try:
@@ -313,10 +316,13 @@ def search_sqlite_source(
             }
         for table_row in table_rows:
             if len(matches) >= normalized_limit or scanned_rows >= max_rows:
+                scan_truncated = True
                 break
             table = str(table_row["name"])
-            columns = sqlite_searchable_columns(connection, table, max_rows=max_rows - scanned_rows)
+            row_budget = max_rows - scanned_rows
+            columns = sqlite_searchable_columns(connection, table, max_rows=row_budget)
             if not columns:
+                scan_truncated = scan_truncated or _sqlite_has_more_rows(connection, table, row_budget)
                 continue
             scanned_tables += 1
             searchable_columns += len(columns)
@@ -329,12 +335,15 @@ def search_sqlite_source(
                 rows = connection.execute(
                     f"SELECT {rowid_select}{select_columns} "
                     f"FROM {quote_sqlite_identifier(table)} LIMIT ?",
-                    (max_rows - scanned_rows,),
+                    (row_budget + 1,),
                 )
             except sqlite3.Error:
                 continue
             try:
                 for row in rows:
+                    if scanned_rows >= max_rows:
+                        scan_truncated = True
+                        break
                     scanned_rows += 1
                     rowid = row["__rapid_rowid"] if has_rowid and "__rapid_rowid" in row.keys() else ""
                     for column in columns:
@@ -366,7 +375,8 @@ def search_sqlite_source(
                                 break
                         if len(matches) >= normalized_limit:
                             break
-                    if len(matches) >= normalized_limit or scanned_rows >= max_rows:
+                    if len(matches) >= normalized_limit:
+                        scan_truncated = True
                         break
             finally:
                 # A mid-iteration cursor keeps the snapshot file locked on
@@ -379,8 +389,16 @@ def search_sqlite_source(
         "sqlite_scanned_rows": scanned_rows,
         "sqlite_searchable_columns": searchable_columns,
         "sqlite_row_scan_limit": max_rows,
+        "sqlite_scan_truncated": scan_truncated,
         "sqlite_snapshot": provenance,
     }
+
+
+def _sqlite_has_more_rows(connection: sqlite3.Connection, table: str, rows: int) -> bool:
+    try:
+        return connection.execute(f"SELECT 1 FROM {quote_sqlite_identifier(table)} LIMIT 1 OFFSET ?", (rows,)).fetchone() is not None
+    except sqlite3.Error:
+        return True
 
 
 def sqlite_searchable_columns(connection: sqlite3.Connection, table: str, *, max_rows: int) -> dict[str, bool]:

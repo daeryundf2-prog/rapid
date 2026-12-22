@@ -235,6 +235,18 @@ class KeywordSearchTests(_DatabaseCase):
         found, _ = search_sqlite_source(self.path, ["needle"], relative_path="t.db", limit=9, context=10, row_scan_limit=3)
         self.assertEqual([m["table"] for m in found], ["b"])
 
+    def test_source_search_says_when_rows_were_left_unread(self) -> None:
+        self.create("CREATE TABLE a (n INTEGER); CREATE TABLE b (v TEXT)", "a", [(n,) for n in range(5)] + [("needle",)])
+        for limit, lines, truncated in ((6, ["a"], True), (5, [], True), (100, ["a"], False)):
+            with self.subTest(row_scan_limit=limit):
+                found, summary = search_sqlite_source(self.path, ["needle"], relative_path="t.db", limit=9, context=0, row_scan_limit=limit)
+                self.assertEqual(([m["table"] for m in found], summary["sqlite_scan_truncated"]), (lines, truncated))
+        self.create("DROP TABLE a; INSERT INTO b VALUES ('x'), ('y'), ('needle')")
+        for limit, count, truncated in ((3, 1, False), (2, 0, True)):
+            with self.subTest(text_rows=limit):
+                found, summary = search_sqlite_source(self.path, ["needle"], relative_path="t.db", limit=9, context=0, row_scan_limit=limit)
+                self.assertEqual((len(found), summary["sqlite_scan_truncated"]), (count, truncated))
+
     def test_text_behind_the_row_limit_of_a_number_table_is_reached_by_resuming(self) -> None:
         self.create("CREATE TABLE a (n INTEGER)", "a", [(n,) for n in range(9)] + [("needle",)])
         self.assertEqual(self.drain(row_scan_limit=4), [("a:10", "n")])
