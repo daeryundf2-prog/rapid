@@ -16,13 +16,7 @@ import { ZoneTime } from "../../components/ZoneTime";
 import type { Route } from "../../router";
 import { useRoute, useTimezone } from "../../state/hooks";
 import { formatGridTime, headerZone } from "../../utils/time";
-import {
-  DERIVED_TABLE_IDS,
-  type DerivedSort,
-  type DerivedTableId,
-  derivedErrorText,
-  isDerivedTable,
-} from "./api";
+import { DERIVED_TABLE_IDS, type DerivedSort, type DerivedTableId, errorText, isDerivedTable } from "./api";
 import { OriginalRows } from "./OriginalRows";
 import { useDerivedStore } from "./store";
 import {
@@ -195,9 +189,7 @@ function DerivedTablePane() {
   }
 
   if (meta.isError || !source) {
-    const reason = meta.isError
-      ? derivedErrorText(meta.error)
-      : (meta.data?.reason ?? "통합 보기 결과가 없습니다.");
+    const reason = meta.isError ? errorText(meta.error) : (meta.data?.reason ?? "통합 보기 결과가 없습니다.");
     return (
       <section className="derived-pane" data-testid="derived-pane" aria-labelledby={headingId}>
         <h2 id={headingId} className="derived-title">
@@ -404,7 +396,7 @@ function DerivedTablePane() {
           {pages.isPending ? <p className="derived-hint">값을 불러오는 중…</p> : null}
           {pages.isError ? (
             <p className="derived-notice" role="alert">
-              {derivedErrorText(pages.error)}
+              {errorText(pages.error)}
             </p>
           ) : null}
           {!pages.isPending && !pages.isError && rows.length === 0 ? (

@@ -5,7 +5,7 @@ import {
   type DerivedRow,
   type DerivedSample,
   type DerivedTableId,
-  derivedErrorText,
+  errorText,
   fetchDerivedValueRows,
 } from "./api";
 import { DerivedGraph } from "./DerivedGraph";
@@ -115,7 +115,7 @@ export function OriginalRows({
       {detail.isPending && row && !graphMode ? <p className="derived-hint">원본 행을 불러오는 중…</p> : null}
       {detail.isError && !graphMode ? (
         <p className="derived-notice" role="alert">
-          {derivedErrorText(detail.error)}
+          {errorText(detail.error)}
         </p>
       ) : null}
       {samples.length && !graphMode ? (

@@ -4,7 +4,6 @@ export {
   MAX_CURSOR_QUERIES_PER_RUN,
   MAX_CURSORS_PER_QUERY,
   resetArtifactCountsCache,
-  resetCrossKindCursors,
 } from "./artifactPagingCache";
 export {
   fetchArtifactRecord,

@@ -110,7 +110,3 @@ export function effectiveView(requested: ExplorerView | undefined, scope: ViewSc
   const view = requested ?? defaultExplorerView(scope.id, scope.kind);
   return viewDisabledReason(view, scope) ? "columns" : view;
 }
-
-export function viewLabel(view: ExplorerView): string {
-  return VIEW_DEFS.find((def) => def.id === view)?.label ?? "열 보기";
-}

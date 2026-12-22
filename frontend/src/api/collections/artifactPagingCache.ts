@@ -41,10 +41,6 @@ export function artifactPagingCacheStats(): { runs: number; cursorQueries: numbe
   return { runs: artifactPagingCaches.size, cursorQueries };
 }
 
-export function resetCrossKindCursors(): void {
-  for (const cache of artifactPagingCaches.values()) cache.cursors.clear();
-}
-
 export function resetArtifactCountsCache(runId?: string): void {
   if (runId === undefined) artifactPagingCaches.clear();
   else artifactPagingCaches.delete(runId);

@@ -173,7 +173,7 @@ export function startDerivedAnalysis(runId: string): Promise<{ analysis_id: stri
   });
 }
 
-export function derivedErrorText(error: unknown): string {
+export function errorText(error: unknown): string {
   if (error instanceof ApiError) return error.message;
   return error instanceof Error ? error.message : "통합 보기를 불러오지 못했습니다";
 }
