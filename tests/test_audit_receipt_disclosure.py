@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 import pytest
@@ -41,3 +42,18 @@ def test_inventory_counts_what_it_could_not_read(tmp_path: Path, monkeypatch: py
 
     assert record["file_count"] == 2
     assert record["inventory_unreadable_count"] == 1
+
+
+def test_inventory_digest_tells_names_apart_that_are_not_valid_unicode(tmp_path: Path) -> None:
+    digests = set()
+    for index, name in enumerate(("doc\ud800.txt", "doc\ud801.txt")):
+        root = tmp_path / str(index)
+        root.mkdir()
+        try:
+            (root / name).write_bytes(b"x")
+        except (OSError, UnicodeEncodeError):
+            pytest.skip("this file system refuses names with a lone surrogate")
+        os.utime(root / name, (1_700_000_000, 1_700_000_000))
+        digests.add(audit.build_input_root_record(root)["inventory_sha256"])
+
+    assert len(digests) == 2

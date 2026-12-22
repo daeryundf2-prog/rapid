@@ -65,7 +65,7 @@ def build_input_root_record(
             gaps["unreadable"] += 1
             continue
         relative = path.relative_to(input_root.root_path).as_posix()
-        digest.update(relative.encode("utf-8", errors="ignore"))
+        digest.update(relative.encode("utf-8", errors="surrogatepass"))
         digest.update(b"\0")
         digest.update(str(stat_result.st_size).encode("ascii"))
         digest.update(b"\0")
