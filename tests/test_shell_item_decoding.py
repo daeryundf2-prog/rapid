@@ -170,6 +170,39 @@ class VirtualFolderTests(unittest.TestCase):
         decoded = decode_shell_item_entry(item(b"\x61\x80\x00\x00" + utf16z("ftp://files.example.com/pub")))
         self.assertEqual((decoded["item_kind"], decoded["name"]), ("uri", "ftp://files.example.com/pub"))
 
+    def test_uri_string_follows_flag_and_data_size(self) -> None:
+        """libfwsi "URI shell item": flags at 3 (0x80 = UTF-16), data size at 4, the data, then the URI string."""
+
+        def sized(text: str, encoding: str) -> bytes:
+            raw = (text + "\x00").encode(encoding)
+            raw += bytes(-len(raw) % 4)
+            return struct.pack("<I", len(raw)) + raw
+
+        uri, extension = "ftp://files.example.com/공개", struct.pack("<HHI", 12, 0, 0xBEEF0014) + bytes(4)
+        for flags, encoding in ((0x03, "cp949"), (0x83, "utf-16-le")):
+            text = (uri + "\x00").encode(encoding)
+            data = bytes(36) + sized("files.example.com", encoding) + sized("a-long-user-name-of-this-server", encoding) + sized("secret", encoding)
+            with_data = struct.pack("<BBH", 0x61, flags, len(data)) + data
+            cases = {
+                "no data": (struct.pack("<BBH", 0x61, flags, 0) + text, uri, "uri-string"),
+                "data": (with_data + text + b"\x00\x00", uri, "uri-string"),
+                "extension": (with_data + text + b"\x00\x00" + extension, uri, "uri-string"),
+                "host only": (with_data, "files.example.com", "uri-host"),
+                "host and extension": (with_data + extension, "files.example.com", "uri-host"),
+                "neither": (struct.pack("<BBH", 0x61, flags, 0), "<URI>", "unresolved"),
+                "data past the item": (struct.pack("<BBH", 0x61, flags, 500) + text, "<URI>", "unresolved"),
+            }
+            for name, (body, expected, method) in cases.items():
+                with self.subTest(flags=flags, case=name):
+                    decoded = decode_shell_item_entry(item(body))
+                    self.assertEqual((decoded["name"], decoded["decode_method"]), (expected, method))
+
+    def test_network_location_flags_are_at_offset_4(self) -> None:
+        """libfwsi "Network location shell item": 3 unknown, 4 flags (0x80 = has description), 5 location."""
+        decoded = decode_shell_item_entry(item(b"\x42\x00\x80\\\\SRV\x00Desc\x00"))
+        self.assertEqual((decoded["network_flags"], decoded["network_path"]), (0x80, "\\\\SRV"))
+        self.assertEqual(decode_shell_item_entry(item(b"\xc3\x01\xc5\\\\SRV\\share\x00"))["network_flags"], 0xC5)
+
 
 class PropertyStoreTests(unittest.TestCase):
     def test_strings_carry_their_format_id_and_property_id(self) -> None:

@@ -98,6 +98,23 @@ def shell_item_utf16(raw: bytes) -> str:
     return raw[:cursor].decode("utf-16-le", errors="replace")
 
 
+def shell_item_uri(item: bytes) -> tuple[str, str]:
+    """URI of a 0x61 item, or the FTP host of its data block when the URI is not stored, and which of them it is."""
+    if len(item) < 6:
+        return "", "unresolved"
+    read = shell_item_utf16 if item[3] & 0x80 else shell_item_ansi
+    data_end = 6 + int.from_bytes(item[4:6], "little")
+    extension = item.find(b"\x14\x00\xef\xbe", data_end)
+    uri = read(item[data_end : max(data_end, extension - 4)] if extension >= 0 else item[data_end:])
+    if uri:
+        return uri, "uri-string"
+    # WHY: libfwsi "URI shell item": 36 bytes of times and unknown fields precede the sized host, user and password.
+    data = item[6:data_end]
+    host_end = 40 + int.from_bytes(data[36:40], "little")
+    host = read(data[40:host_end]) if data_end <= len(item) and host_end <= len(data) else ""
+    return (host, "uri-host") if host else ("", "unresolved")
+
+
 def shell_item_dos_datetime(date_value: int, time_value: int) -> str:
     """FAT date/time from a shell item; Explorer stores these in UTC."""
     if not date_value:
@@ -236,7 +253,8 @@ def decode_shell_item_entry(item: bytes) -> dict[str, object]:
     if 0x30 <= item_type <= 0x3F or item_type == 0xB1:
         return decode_shell_file_entry(item, result)
     if 0x40 <= item_type <= 0x4F or item_type == 0xC3:
-        flags = item[3] if len(item) > 3 else 0
+        # WHY: libfwsi "Network location shell item": offset 3 is unknown, the flags are at 4, the location at 5.
+        flags = item[4] if len(item) > 4 else 0
         name = shell_item_ansi(item[5:]) if len(item) > 5 else ""
         result.update(item_kind="network", name=name or "<네트워크>", network_flags=flags, decode_method="network-ansi")
         if name.startswith("\\\\"):
@@ -250,8 +268,8 @@ def decode_shell_item_entry(item: bytes) -> dict[str, object]:
         result["name"] = known or (f"{{{guid}}}" if guid else "<제어판>")
         return result
     if item_type == 0x61:
-        name = shell_item_longest_utf16(item[4:], min_chars=4) or shell_item_ansi(item[8:])
-        result.update(item_kind="uri", name=name or "<URI>", decode_method="uri-string")
+        name, method = shell_item_uri(item)
+        result.update(item_kind="uri", name=name or "<URI>", decode_method=method)
         return result
     if item_type == 0x74 or signature == b"CFSF" or item[4:8] == b"CFSF":
         result.update(item_kind="delegate")
