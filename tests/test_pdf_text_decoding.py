@@ -278,6 +278,56 @@ class DocumentStructureTests(unittest.TestCase):
         self.assertTrue(broken.warnings)
 
 
+class IncrementalUpdateTests(unittest.TestCase):
+    """7.5.6: changes are appended and the older objects stay in the file, so the last definition of a number counts."""
+
+    PAGE = b"<< /Type /Page /Contents %d 0 R /Resources << /Font << /F1 5 0 R >> >> >>"
+
+    @staticmethod
+    def show(text: bytes) -> bytes:
+        return stream(b"BT /F1 10 Tf 72 720 Td (" + text + b") Tj ET")
+
+    def file(self, *revisions: dict[int, bytes]) -> bytes:
+        first, *later = revisions
+        return pdf({5: WIN_FONT, **first}) + b"".join(pdf(objects).removeprefix(b"%PDF-1.5\n") for objects in later)
+
+    def test_latest_revision_wins_wherever_its_objects_lie(self) -> None:
+        old, new = {4: self.show(b"old text")}, {6: self.show(b"new text")}
+        for name, before, after in (
+            ("two object streams", {**old, 10: object_stream({3: self.PAGE % 4})}, {**new, 11: object_stream({3: self.PAGE % 6})}),
+            ("object stream after a plain object", {**old, 3: self.PAGE % 4}, {**new, 11: object_stream({3: self.PAGE % 6})}),
+            ("plain object after an object stream", {**old, 10: object_stream({3: self.PAGE % 4})}, {**new, 3: self.PAGE % 6}),
+            ("replaced content stream", {**old, 3: self.PAGE % 4}, {4: self.show(b"new text")}),
+        ):
+            with self.subTest(name=name):
+                found = extract(self.file(before, after))
+                self.assertEqual((found.status, found.text), ("ok", "new text"))
+                self.assertIn("이전 저장본", found.reason)
+
+    def test_update_that_changes_no_text_is_not_reported(self) -> None:
+        first = {3: self.PAGE % 4, 4: self.show(b"same text")}
+        for name, update in (("same page", {3: self.PAGE % 4}), ("annotated page", {3: (self.PAGE % 4)[:-2] + b"/Annots [] >>"}), ("rewritten stream", {4: self.show(b"same  text")})):
+            with self.subTest(name=name):
+                found = extract(self.file(first, update))
+                self.assertEqual((found.text, found.reason), ("same text", ""))
+
+    def test_page_removed_from_the_page_tree_is_disclosed(self) -> None:
+        """7.7.3.2: the pages of a document are the leaves of the tree under the catalog's Pages entry."""
+        first = {
+            1: b"<< /Type /Catalog /Pages 2 0 R >>",
+            2: b"<< /Type /Pages /Kids [3 0 R 7 0 R] /Count 2 >>",
+            3: self.PAGE % 4,
+            4: self.show(b"first page"),
+            7: self.PAGE % 8,
+            8: self.show(b"second page"),
+        }
+        self.assertEqual(extract(self.file(first)).reason, "")
+        found = extract(self.file(first, {2: b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>"}))
+        self.assertEqual(found.text, "first page\nsecond page")
+        self.assertIn("페이지 1개의 텍스트", found.reason)
+        self.assertEqual(extract(self.file(first, {2: b"<< /Type /Pages /Kids [3 0 R 99 0 R] /Count 2 >>"})).reason, "")
+
+
 PADDING = bytes.fromhex("28bf4e5e4e758a4164004e56fffa01082e2e00b6d0683e802f0ca9fe6453697a")
 
 

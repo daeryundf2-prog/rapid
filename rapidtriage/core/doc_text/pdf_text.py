@@ -8,9 +8,9 @@ from dataclasses import replace
 from pathlib import Path
 
 from .decoding import DocumentText, clean_extracted_text, finalize
-from .inflate import MAX_DECOMPRESSED_STREAM_BYTES
+from .inflate import MAX_DECOMPRESSED_STREAM_BYTES, TextTooLarge
 from .ole import read_document_bytes
-from .pdf_document import _PdfDocument
+from .pdf_document import _PDF_NOT_TEXT_RE, _PDF_PAGE_RE, _PdfDocument
 from .pdf_fonts import _UNKNOWN_FONT, _pdf_font_map, _pdf_global_font_map, _PdfFont
 from .pdf_syntax import (
     _PDF_REF_RE,
@@ -197,6 +197,33 @@ def _pdf_form_texts(
     return texts
 
 
+def _pdf_has_older_text(doc: _PdfDocument, pages: Iterable[_PdfObject], fonts: Mapping[bytes, _PdfFont], default_font: _PdfFont, body: str) -> bool:
+    """Whether content an incremental update replaced (ISO 32000-1 7.5.6) still shows text that ``body`` lacks."""
+    if not doc.superseded:
+        return False
+    current = {ref for page in pages for ref in _pdf_content_refs(doc, page.dictionary)}
+    old = {ref for page in doc.superseded if _PDF_PAGE_RE.search(page.dictionary) for ref in _pdf_content_refs(doc, page.dictionary)}
+    streams = [doc.get(ref) for ref in sorted(old - current)]
+    streams += [
+        obj
+        for obj in doc.superseded
+        if obj.stream is not None and (obj.number in current or obj.number in old or re.search(rb"/Subtype\s*/Form", obj.dictionary))
+    ]
+    shown = " ".join(body.split())
+    for obj in streams:
+        if obj is None:
+            continue
+        try:
+            content = doc.stream_bytes(obj)
+        except TextTooLarge:
+            continue
+        # WHY: a PDF text object can begin in an earlier stream of the page, so this one is read as a continuation.
+        text = " ".join(_pdf_content_text([None, content], fonts, default_font).split())
+        if text and text not in shown:
+            return True
+    return False
+
+
 def extract_pdf_document_text(path: Path, *, max_stream_bytes: int = MAX_DECOMPRESSED_STREAM_BYTES) -> DocumentText:
     data = read_document_bytes(path)
     if not data.lstrip()[:5].startswith(b"%PDF"):
@@ -216,6 +243,8 @@ def extract_pdf_document_text(path: Path, *, max_stream_bytes: int = MAX_DECOMPR
     global_fonts = _pdf_global_font_map(doc)
     texts: list[str] = []
     pages = doc.pages()
+    removed_pages = {id(page) for page in doc.removed_pages()}
+    removed_with_text = 0
     image_only_pages = 0
     unread_streams: set[int] = set()
     for page in pages:
@@ -227,11 +256,13 @@ def extract_pdf_document_text(path: Path, *, max_stream_bytes: int = MAX_DECOMPR
         text = "\n".join(item for item in page_text if item)
         if not text.strip() and b"/XObject" in resources and unread_streams.isdisjoint(obj.number for obj in streams):
             image_only_pages += 1
+        if text.strip() and id(page) in removed_pages:
+            removed_with_text += 1
         texts.append(text)
     if not pages:
         # Malformed/linearized-only PDFs: scan every non-image stream with text objects.
         for obj in doc.objects.values():
-            if obj.stream is None or re.search(rb"/Subtype\s*/Image|/Length1|/FontFile|/Type\s*/(XRef|ObjStm|Metadata)", obj.dictionary):
+            if obj.stream is None or _PDF_NOT_TEXT_RE.search(obj.dictionary):
                 continue
             content = doc.stream_bytes(obj)
             if content and b"BT" in content:
@@ -249,14 +280,25 @@ def extract_pdf_document_text(path: Path, *, max_stream_bytes: int = MAX_DECOMPR
         if unread_streams
         else ""
     )
-    notes = [note for note in (glyph_note, unread_note) if note]
+    warnings = doc.warnings[:5]
+    older_note = (
+        "이전 저장본의 텍스트가 파일에 남아 있음(증분 저장): 본문은 최신 저장본이며 이전 텍스트는 검색되지 않음"
+        if _pdf_has_older_text(doc, pages, global_fonts, default_font, body)
+        else ""
+    )
+    removed_note = (
+        f"현재 페이지 목록에 없는 페이지 {removed_with_text:,}개의 텍스트가 본문에 들어 있음(증분 저장으로 지운 페이지일 수 있음)"
+        if removed_with_text
+        else ""
+    )
+    notes = [note for note in (glyph_note, unread_note, older_note, removed_note) if note]
     reason = ""
     if not clean_extracted_text(body):
         image_note = f"텍스트 레이어 없음(이미지 전용 페이지 {image_only_pages}/{len(pages)}): OCR 필요" if image_only_pages else ""
         reason = " · ".join(item for item in (glyph_note or image_note, unread_note) if item)
         reason = reason or "텍스트 객체 없음 또는 ToUnicode 없는 CID 글꼴"
-    warnings = doc.warnings[:5] + notes
-    result = finalize(body, method="pdf-native", empty_reason=reason, warnings=warnings)
+        reason = f"{reason} · {older_note}" if older_note else reason
+    result = finalize(body, method="pdf-native", empty_reason=reason, warnings=warnings + notes)
     if notes and result.status == "ok":
         # WHY: what the PDF text leaves out travels with the document row (docs collection, search
         # index) so a search miss is not read as the text's absence.
