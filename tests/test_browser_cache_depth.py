@@ -546,7 +546,7 @@ class R2FixRegressionTests(unittest.TestCase):
         def run() -> None:
             result["value"] = database.get_long_value(Table(), b"\x00\x00\x00\x01")  # type: ignore[arg-type]
 
-        with mock.patch.object(ese_native, "EseNode", Node):
+        with mock.patch.object(ese_native.database, "EseNode", Node):
             worker = threading.Thread(target=run, daemon=True)
             worker.start()
             worker.join(5)
