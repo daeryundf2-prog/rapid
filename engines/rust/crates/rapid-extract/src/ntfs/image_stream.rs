@@ -74,6 +74,73 @@ impl<M: Media> Ntfs<M> {
         u64::try_from(first.size()).map_err(|_| "negative unnamed data size".into())
     }
 
+    /// Checks one extent of the unnamed data stream that has to start at `next_vcn`; returns the VCN
+    /// after it. `only` tells whether the stream has no other extent.
+    fn check_image_extent(
+        &self,
+        attr: &Attr,
+        only: bool,
+        size: i128,
+        mut next_vcn: i128,
+    ) -> Res<i128> {
+        if attr.flags & 0x4000 != 0 {
+            return Err("encrypted file data is unsupported".into());
+        }
+        let length = u32_at(&attr.data, attr.offset + 4) as usize;
+        let end = attr.offset + length;
+        if end > attr.data.len() {
+            return Err("invalid data attribute bounds".into());
+        }
+        if attr.resident {
+            if !only || attr.value_offset < 24 || attr.value_offset as i128 + size > length as i128
+            {
+                return Err("invalid resident data bounds".into());
+            }
+        } else {
+            if length < 64
+                || attr.lowest_vcn as i128 != next_vcn
+                || attr.mapping_offset < 64
+                || attr.mapping_offset >= length
+            {
+                return Err("invalid data extent".into());
+            }
+            // Verify that the existing run decoder will stay inside this attribute.
+            let mut pos = attr.offset + attr.mapping_offset;
+            loop {
+                let tag = *attr
+                    .data
+                    .get(pos..end)
+                    .and_then(|s| s.first())
+                    .ok_or("unterminated runs")?;
+                if tag == 0 {
+                    break;
+                }
+                let width = (tag & 15) as usize;
+                let delta = (tag >> 4) as usize;
+                if width == 0 || width > 8 || delta > 8 {
+                    return Err("invalid run length".into());
+                }
+                pos += 1 + width + delta;
+            }
+            for (lcn, count) in attr.dataruns()? {
+                if count <= 0
+                    || lcn.is_some_and(|n| {
+                        n < 0
+                            || (n + count) * self.cluster_size
+                                > i128::from(self.vol.borrow().size())
+                    })
+                {
+                    return Err("data run outside image".into());
+                }
+                next_vcn += count;
+            }
+            if next_vcn > 0 && u64_at(&attr.data, attr.offset + 0x18) as i128 != next_vcn - 1 {
+                return Err("highest VCN does not match data runs".into());
+            }
+        }
+        Ok(next_vcn)
+    }
+
     /// Read a selected image file using its real and initialized sizes. Unlike the recovery
     /// walk, a read here must never return slack or attribute extents owned by another file.
     pub(crate) fn image_data_stream(&self, record: &Record) -> Res<(Stream, i128)> {
@@ -99,63 +166,7 @@ impl<M: Media> Ntfs<M> {
         }
         let mut next_vcn = 0;
         for attr in &data {
-            if attr.flags & 0x4000 != 0 {
-                return Err("encrypted file data is unsupported".into());
-            }
-            let length = u32_at(&attr.data, attr.offset + 4) as usize;
-            let end = attr.offset + length;
-            if end > attr.data.len() {
-                return Err("invalid data attribute bounds".into());
-            }
-            if attr.resident {
-                if data.len() != 1
-                    || attr.value_offset < 24
-                    || attr.value_offset as i128 + size > length as i128
-                {
-                    return Err("invalid resident data bounds".into());
-                }
-            } else {
-                if length < 64
-                    || attr.lowest_vcn as i128 != next_vcn
-                    || attr.mapping_offset < 64
-                    || attr.mapping_offset >= length
-                {
-                    return Err("invalid data extent".into());
-                }
-                // Verify that the existing run decoder will stay inside this attribute.
-                let mut pos = attr.offset + attr.mapping_offset;
-                loop {
-                    let tag = *attr
-                        .data
-                        .get(pos..end)
-                        .and_then(|s| s.first())
-                        .ok_or("unterminated runs")?;
-                    if tag == 0 {
-                        break;
-                    }
-                    let width = (tag & 15) as usize;
-                    let delta = (tag >> 4) as usize;
-                    if width == 0 || width > 8 || delta > 8 {
-                        return Err("invalid run length".into());
-                    }
-                    pos += 1 + width + delta;
-                }
-                for (lcn, count) in attr.dataruns()? {
-                    if count <= 0
-                        || lcn.is_some_and(|n| {
-                            n < 0
-                                || (n + count) * self.cluster_size
-                                    > i128::from(self.vol.borrow().size())
-                        })
-                    {
-                        return Err("data run outside image".into());
-                    }
-                    next_vcn += count;
-                }
-                if next_vcn > 0 && u64_at(&attr.data, attr.offset + 0x18) as i128 != next_vcn - 1 {
-                    return Err("highest VCN does not match data runs".into());
-                }
-            }
+            next_vcn = self.check_image_extent(attr, data.len() == 1, size, next_vcn)?;
         }
         if !first.resident && next_vcn * self.cluster_size < size {
             return Err("incomplete data stream".into());

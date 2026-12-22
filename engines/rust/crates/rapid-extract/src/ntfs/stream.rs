@@ -132,135 +132,162 @@ impl Stream {
 
     /// First cluster this stream reads from (orders copy jobs by image position).
     pub fn first_lcn(&self) -> i128 {
-        let runs = match &self.kind {
-            Kind::Resident(_) => return -1,
-            Kind::Runlist { runs, .. } => runs.iter().collect::<Vec<_>>(),
-            Kind::Compressed { cu_blocks, .. } => cu_blocks.iter().flatten().collect(),
+        let first = match &self.kind {
+            Kind::Resident(_) => None,
+            Kind::Runlist { runs, .. } => runs.iter().find_map(|(lcn, _)| *lcn),
+            Kind::Compressed { cu_blocks, .. } => {
+                cu_blocks.iter().flatten().find_map(|(lcn, _)| *lcn)
+            }
         };
-        runs.into_iter().find_map(|(lcn, _)| *lcn).unwrap_or(-1)
+        first.unwrap_or(-1)
     }
 
     /// The subclass `_read(offset, length)`.
     fn raw_read<V: VolRead>(&self, vol: &mut V, offset: i128, length: i128) -> Res<Vec<u8>> {
         match &self.kind {
-            Kind::Resident(bytes) => {
-                let read_len = if self.size != 0 {
-                    length.min(self.size - offset)
-                } else {
-                    length
-                };
-                if offset < 0 || read_len <= 0 || offset as usize >= bytes.len() {
-                    return Ok(Vec::new());
-                }
-                let from = offset as usize;
-                let to = (from as i128 + read_len).min(bytes.len() as i128) as usize;
-                Ok(bytes[from..to].to_vec())
-            }
+            Kind::Resident(bytes) => Ok(self.read_resident(bytes, offset, length)),
             Kind::Runlist { runs, offsets } => {
-                let bs = self.block_size;
-                let mut out = Vec::new();
-                let mut offset = offset;
-                let mut length = length;
-                let mut run_idx = bisect_right(offsets, offset.div_euclid(bs));
-                while length > 0 {
-                    if run_idx >= runs.len() {
-                        break;
-                    }
-                    let run_block_pos = if run_idx == 0 {
-                        0
-                    } else {
-                        offsets[run_idx - 1]
-                    };
-                    let (lcn, count) = runs[run_idx];
-                    let run_size = count * bs;
-                    let run_pos = offset - run_block_pos * bs;
-                    let run_remaining = run_size - run_pos;
-                    if run_remaining < 0 {
-                        break;
-                    }
-                    let read_count = (self.size - offset).min(run_remaining.min(length));
-                    match lcn {
-                        None => {
-                            if read_count > 0 {
-                                out.resize(out.len() + read_count as usize, 0);
-                            }
-                        }
-                        Some(lcn) => {
-                            let start = lcn * bs + run_pos;
-                            if start < 0 {
-                                return Err("negative seek position".into());
-                            }
-                            if read_count < 0 {
-                                return Err(
-                                    "unbounded read past a run (negative read count)".into()
-                                );
-                            }
-                            out.extend(self.volume_read(vol, start, read_count)?);
-                        }
-                    }
-                    offset += read_count;
-                    length -= read_count;
-                    run_idx += 1;
-                }
-                Ok(out)
+                self.read_runlist(vol, runs, offsets, offset, length)
             }
             Kind::Compressed {
                 cu_blocks,
                 cu_size,
                 classify_full_unit,
-            } => {
-                let cu_size = *cu_size;
-                let mut out = Vec::new();
-                let mut cu_block = offset.div_euclid(cu_size);
-                let cu_offset = cu_block * cu_size;
-                let mut total_remaining = self.size - cu_offset;
-                let mut length = length;
-                while length > 0 {
-                    let block = usize::try_from(cu_block)
-                        .ok()
-                        .and_then(|i| cu_blocks.get(i))
-                        .ok_or_else(|| "compression unit index out of range".to_string())?;
-                    let mut buf: Vec<Vec<u8>> = Vec::new();
-                    let mut buf_len: i128 = 0;
-                    let mut compressed = false;
-                    for (lcn, run_count) in block {
-                        let Some(lcn) = lcn else {
-                            compressed = true;
-                            continue;
-                        };
-                        let run_len = run_count * self.block_size;
-                        let start = lcn * self.block_size;
-                        if start < 0 {
-                            return Err("negative seek position".into());
-                        }
-                        buf.push(self.volume_read(vol, start, run_len)?);
-                        buf_len += run_len;
-                        // The recovery reader reproduces dissect's logical-EOF shortcut.
-                        // Selected image reads inspect the trailing sparse runs as well: they
-                        // identify a compressed unit even when a partial unit fills one cluster.
-                        if !classify_full_unit && buf_len == total_remaining {
-                            break;
-                        }
-                    }
-                    if buf.is_empty() {
-                        out.resize(out.len() + cu_size as usize, 0);
-                    } else if compressed {
-                        let mut joined: Vec<u8> = buf.concat();
-                        joined.extend_from_slice(&[0u8; 64]);
-                        let mut data = lznt1::decompress(&joined)
-                            .map_err(|_| "Decompression failed".to_string())?;
-                        data.truncate(cu_size as usize);
-                        out.extend(data);
-                    } else {
-                        out.extend(buf.concat());
-                    }
-                    length -= cu_size;
-                    total_remaining -= cu_size;
-                    cu_block += 1;
-                }
-                Ok(out)
-            }
+            } => self.read_compressed(
+                vol,
+                cu_blocks,
+                *cu_size,
+                *classify_full_unit,
+                offset,
+                length,
+            ),
         }
+    }
+
+    fn read_resident(&self, bytes: &[u8], offset: i128, length: i128) -> Vec<u8> {
+        let read_len = if self.size != 0 {
+            length.min(self.size - offset)
+        } else {
+            length
+        };
+        if offset < 0 || read_len <= 0 || offset as usize >= bytes.len() {
+            return Vec::new();
+        }
+        let from = offset as usize;
+        let to = (from as i128 + read_len).min(bytes.len() as i128) as usize;
+        bytes[from..to].to_vec()
+    }
+
+    fn read_runlist<V: VolRead>(
+        &self,
+        vol: &mut V,
+        runs: &[Run],
+        offsets: &[i128],
+        mut offset: i128,
+        mut length: i128,
+    ) -> Res<Vec<u8>> {
+        let bs = self.block_size;
+        let mut out = Vec::new();
+        let mut run_idx = bisect_right(offsets, offset.div_euclid(bs));
+        while length > 0 {
+            if run_idx >= runs.len() {
+                break;
+            }
+            let run_block_pos = if run_idx == 0 {
+                0
+            } else {
+                offsets[run_idx - 1]
+            };
+            let (lcn, count) = runs[run_idx];
+            let run_size = count * bs;
+            let run_pos = offset - run_block_pos * bs;
+            let run_remaining = run_size - run_pos;
+            if run_remaining < 0 {
+                break;
+            }
+            let read_count = (self.size - offset).min(run_remaining.min(length));
+            match lcn {
+                None => {
+                    if read_count > 0 {
+                        out.resize(out.len() + read_count as usize, 0);
+                    }
+                }
+                Some(lcn) => {
+                    let start = lcn * bs + run_pos;
+                    if start < 0 {
+                        return Err("negative seek position".into());
+                    }
+                    if read_count < 0 {
+                        return Err("unbounded read past a run (negative read count)".into());
+                    }
+                    out.extend(self.volume_read(vol, start, read_count)?);
+                }
+            }
+            offset += read_count;
+            length -= read_count;
+            run_idx += 1;
+        }
+        Ok(out)
+    }
+
+    fn read_compressed<V: VolRead>(
+        &self,
+        vol: &mut V,
+        cu_blocks: &[Vec<Run>],
+        cu_size: i128,
+        classify_full_unit: bool,
+        offset: i128,
+        mut length: i128,
+    ) -> Res<Vec<u8>> {
+        let mut out = Vec::new();
+        let mut cu_block = offset.div_euclid(cu_size);
+        let cu_offset = cu_block * cu_size;
+        let mut total_remaining = self.size - cu_offset;
+        while length > 0 {
+            let block = usize::try_from(cu_block)
+                .ok()
+                .and_then(|i| cu_blocks.get(i))
+                .ok_or_else(|| "compression unit index out of range".to_string())?;
+            let mut stored: Vec<u8> = Vec::new();
+            let mut any_run = false;
+            let mut buf_len: i128 = 0;
+            let mut compressed = false;
+            for (lcn, run_count) in block {
+                let Some(lcn) = lcn else {
+                    compressed = true;
+                    continue;
+                };
+                let run_len = run_count * self.block_size;
+                let start = lcn * self.block_size;
+                if start < 0 {
+                    return Err("negative seek position".into());
+                }
+                stored.extend(self.volume_read(vol, start, run_len)?);
+                any_run = true;
+                buf_len += run_len;
+                // The recovery reader reproduces dissect's logical-EOF shortcut.
+                // Selected image reads inspect the trailing sparse runs as well: they
+                // identify a compressed unit even when a partial unit fills one cluster.
+                if !classify_full_unit && buf_len == total_remaining {
+                    break;
+                }
+            }
+            if !any_run {
+                out.resize(out.len() + cu_size as usize, 0);
+            } else if compressed {
+                stored.extend_from_slice(&[0u8; 64]);
+                let mut data =
+                    lznt1::decompress(&stored).map_err(|_| "Decompression failed".to_string())?;
+                data.truncate(cu_size as usize);
+                out.extend(data);
+            } else {
+                out.extend(stored);
+            }
+            length -= cu_size;
+            total_remaining -= cu_size;
+            cu_block += 1;
+        }
+        Ok(out)
     }
 
     /// `AlignedStream.read(n)` after `seek(pos)`.

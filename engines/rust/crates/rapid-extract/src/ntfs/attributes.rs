@@ -180,7 +180,6 @@ pub struct Attr {
     pub lowest_vcn: u64,
     pub(super) mapping_offset: usize,
     compression_unit: u8,
-    allocated: i128,
     file_size: i128,
     pub parsed: Parsed,
 }
@@ -341,8 +340,36 @@ pub fn collection_open<M: Media>(ntfs: &Ntfs<M>, attrs: &[Rc<Attr>]) -> Res<Stre
             lead.compression_unit,
         ));
     }
-    let _ = lead.allocated;
     Ok(Stream::runlist(runs, lead.file_size, ntfs.cluster_size))
+}
+
+/// The stricter layout a selected image read demands of the attribute at `offset`, whose record is
+/// used up to `limit`.
+fn check_attribute_bounds(
+    data: &[u8],
+    offset: usize,
+    limit: usize,
+    record_length: usize,
+    resident: bool,
+) -> Res<()> {
+    let header = if resident { 24 } else { 64 };
+    if record_length < header || !record_length.is_multiple_of(8) || record_length > limit - offset
+    {
+        return Err("invalid attribute bounds".into());
+    }
+    let name_length = data[offset + 9] as usize;
+    let name_offset = u16_at(data, offset + 10) as usize;
+    if name_length != 0 && (name_offset < header || name_offset + 2 * name_length > record_length) {
+        return Err("invalid attribute name bounds".into());
+    }
+    if resident {
+        let start = u16_at(data, offset + 0x14) as usize;
+        let size = u32_at(data, offset + 0x10) as usize;
+        if start < header || start > record_length || size > record_length - start {
+            return Err("invalid resident attribute value".into());
+        }
+    }
+    Ok(())
 }
 
 impl<M: Media> Ntfs<M> {
@@ -394,39 +421,18 @@ impl<M: Media> Ntfs<M> {
             }
             let resident = data[offset + 8] == 0;
             if image_bounds {
-                let header = if resident { 24 } else { 64 };
-                if record_length < header
-                    || !record_length.is_multiple_of(8)
-                    || record_length > limit - offset
-                {
-                    return Err("invalid attribute bounds".into());
-                }
-                let name_length = data[offset + 9] as usize;
-                let name_offset = u16_at(data, offset + 10) as usize;
-                if name_length != 0
-                    && (name_offset < header || name_offset + 2 * name_length > record_length)
-                {
-                    return Err("invalid attribute name bounds".into());
-                }
-                if resident {
-                    let start = u16_at(data, offset + 0x14) as usize;
-                    let size = u32_at(data, offset + 0x10) as usize;
-                    if start < header || start > record_length || size > record_length - start {
-                        return Err("invalid resident attribute value".into());
-                    }
-                }
+                check_attribute_bounds(data, offset, limit, record_length, resident)?;
             }
             // The recovery reader exposes the dissect-compatible header view. An image
             // resident attribute can legitimately have only its 24-byte header at this offset.
-            let (lowest_vcn, mapping_offset, compression_unit, allocated, file_size) =
+            let (lowest_vcn, mapping_offset, compression_unit, file_size) =
                 if image_bounds && resident {
-                    (0, 0, 0, 0, 0)
+                    (0, 0, 0, 0)
                 } else {
                     (
                         u64_at(data, offset + 0x10),
                         u16_at(data, offset + 0x20) as usize,
                         data[offset + 0x22],
-                        u64_at(data, offset + 0x28) as i64 as i128,
                         u64_at(data, offset + 0x30) as i64 as i128,
                     )
                 };
@@ -443,7 +449,6 @@ impl<M: Media> Ntfs<M> {
                 lowest_vcn,
                 mapping_offset,
                 compression_unit,
-                allocated,
                 file_size,
                 parsed: Parsed::Other,
             };
@@ -513,7 +518,6 @@ mod tests {
             lowest_vcn: 0,
             mapping_offset: 0x48,
             compression_unit: 0,
-            allocated: 0,
             file_size: 0,
             parsed: Parsed::Other,
         };

@@ -167,30 +167,32 @@ impl<M: Media> Ntfs<M> {
         ntfs.mft = collection_open(&ntfs, &data)?.for_metadata();
         if let Some(list) = base_attrs.get(0x20).first() {
             if let Parsed::AttrList(segments) = &list.parsed {
-                let mut seen = HashSet::from([0u64]);
-                for segment in segments.clone() {
-                    if segment == 0 || !seen.insert(segment) {
-                        continue;
-                    }
-                    let record = ntfs.mft_record(segment)?;
-                    let attrs = ntfs.attributes(&record)?;
-                    let mut extra = Vec::new();
-                    for (_, group) in &attrs.groups {
-                        for attr in group {
-                            if attr.type_code == 0x80 {
-                                extra.extend(attr.dataruns()?);
-                            }
-                        }
-                    }
-                    if let Kind::Runlist { runs, .. } = &ntfs.mft.kind {
-                        let mut all = runs.clone();
-                        all.extend(extra);
-                        ntfs.mft = Stream::runlist(all, ntfs.mft.size, cluster_size).for_metadata();
-                    }
-                }
+                ntfs.extend_mft(segments)?;
             }
         }
         Ok(ntfs)
+    }
+
+    /// Appends the `$DATA` runs of the attribute-list extension records to the `$MFT` stream.
+    fn extend_mft(&mut self, segments: &[u64]) -> Res<()> {
+        let mut seen = HashSet::from([0u64]);
+        for &segment in segments {
+            if !seen.insert(segment) {
+                continue;
+            }
+            let record = self.mft_record(segment)?;
+            let attrs = self.attributes(&record)?;
+            let mut extra = Vec::new();
+            for attr in attrs.get(0x80) {
+                extra.extend(attr.dataruns()?);
+            }
+            if let Kind::Runlist { runs, .. } = &self.mft.kind {
+                let mut all = runs.clone();
+                all.extend(extra);
+                self.mft = Stream::runlist(all, self.mft.size, self.cluster_size).for_metadata();
+            }
+        }
+        Ok(())
     }
 
     pub fn mft_size(&self) -> i128 {

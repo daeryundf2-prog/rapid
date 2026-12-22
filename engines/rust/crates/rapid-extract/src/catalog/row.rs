@@ -3,6 +3,7 @@
 use std::path::PathBuf;
 
 use md5::Md5;
+use rapid_ntfs::bytes::hex;
 use sha1::Sha1;
 use sha2::{Digest, Sha256};
 
@@ -90,14 +91,6 @@ fn json_string(value: &str) -> String {
     out
 }
 
-fn hex(bytes: &[u8]) -> String {
-    let mut out = String::with_capacity(bytes.len() * 2);
-    for byte in bytes {
-        out.push_str(&format!("{byte:02x}"));
-    }
-    out
-}
-
 /// The three digests plus a leading slice of the file's bytes, fed incrementally so a large
 /// file never needs to be held whole in memory: [`HEAD_BYTES`] by default, grown once (as soon
 /// as that many bytes are in hand) to the PE extended-head rule's `e_lfanew + 4` when the file
@@ -171,50 +164,42 @@ pub(super) fn finish_row(
     outcome: Result<(), String>,
     skipped: bool,
 ) -> Row {
-    match outcome {
-        // A head read that stopped short read the record's every byte (its runs end there, past the
-        // volume): its digests are complete, so it is an ordinary row of the bytes produced.
-        Ok(()) if skipped && produced >= job.size.min(MAX_PE_HEAD as i128) => {
-            let (_md5, _sha1, _sha256, head_hex) = hashers.finish();
-            Row {
-                path: job.key.0.clone(),
-                size: job.size,
-                md5: String::new(),
-                sha1: String::new(),
-                sha256: String::new(),
-                head_hex,
-                error: None,
-                times: job.times,
-                hash_skipped: true,
-            }
-        }
-        Ok(()) => {
-            let (md5, sha1, sha256, head_hex) = hashers.finish();
-            Row {
-                path: job.key.0.clone(),
-                // The bytes actually produced, same as `extract::copy_into`'s return value: a run
-                // past the volume's end truncates the file short of the attribute's declared size.
-                size: produced,
-                md5,
-                sha1,
-                sha256,
-                head_hex,
-                error: None,
-                times: job.times,
-                hash_skipped: false,
-            }
-        }
-        Err(message) => Row {
-            path: job.key.0.clone(),
-            size: job.size,
-            md5: String::new(),
-            sha1: String::new(),
-            sha256: String::new(),
-            head_hex: String::new(),
+    let row = Row {
+        path: job.key.0.clone(),
+        size: job.size,
+        md5: String::new(),
+        sha1: String::new(),
+        sha256: String::new(),
+        head_hex: String::new(),
+        error: None,
+        times: job.times,
+        hash_skipped: false,
+    };
+    if let Err(message) = outcome {
+        return Row {
             error: Some(message),
-            times: job.times,
-            hash_skipped: false,
-        },
+            ..row
+        };
+    }
+    let (md5, sha1, sha256, head_hex) = hashers.finish();
+    // A head read that stopped short read the record's every byte (its runs end there, past the
+    // volume): its digests are complete, so it is an ordinary row of the bytes produced.
+    if skipped && produced >= job.size.min(MAX_PE_HEAD as i128) {
+        return Row {
+            head_hex,
+            hash_skipped: true,
+            ..row
+        };
+    }
+    Row {
+        // The bytes actually produced, same as `extract::copy_into`'s return value: a run
+        // past the volume's end truncates the file short of the attribute's declared size.
+        size: produced,
+        md5,
+        sha1,
+        sha256,
+        head_hex,
+        ..row
     }
 }
 

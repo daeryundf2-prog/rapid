@@ -133,6 +133,57 @@ impl<'a, M: Media> Walker<'a, M> {
         (self.progress)(&self.stats).map_err(Raised::Fatal)
     }
 
+    /// Whether selective extraction keeps the entry's file out of the output tree.
+    fn withheld(&self, entry: usize) -> bool {
+        if self.skip_extensions.is_empty() {
+            return false;
+        }
+        let base_name = self.names.base(entry).to_lowercase();
+        !NEVER_SKIP_NAMES.contains(&base_name.as_str())
+            && Path::new(&base_name).extension().is_some_and(|ext| {
+                self.skip_extensions
+                    .contains(ext.to_string_lossy().as_ref())
+            })
+    }
+
+    fn count_unresolved(&mut self, entry: usize) {
+        self.names
+            .unresolved(entry, &mut self.stats.name_collisions_unresolved);
+        self.stats.errors += 1;
+    }
+
+    /// Adds `job` to the plan and counts it as its known outcome.
+    fn plan_job(&mut self, job: Job) {
+        // Not run yet: planned as copied, with the times restored when the record has them.
+        match self.known.get(&job.key).copied() {
+            None => {
+                self.stats.files += 1;
+                self.stats.time_restore_skips += i128::from(job.times.is_none());
+            }
+            Some(JobOutcome::Copied(bytes, restored)) => {
+                self.stats.files += 1;
+                self.stats.bytes += bytes;
+                self.stats.time_restore_skips += i128::from(!restored);
+            }
+            Some(JobOutcome::ReadFailed) => self.stats.errors += 1,
+        }
+        if let Some(plan) = self.plan.as_mut() {
+            plan.push(job);
+        }
+    }
+
+    /// The `except Exception` around one entry: a counted failure lets the walk go on.
+    fn settle(&mut self, outcome: Result<(), Raised>) -> Result<(), String> {
+        match outcome {
+            Ok(()) => Ok(()),
+            Err(Raised::Counted) => {
+                self.stats.errors += 1;
+                Ok(())
+            }
+            Err(Raised::Fatal(message)) => Err(message),
+        }
+    }
+
     /// `_dump_ntfs_record`.
     fn dump(&mut self, record: &Record, entry: usize) -> Result<(), Raised> {
         let size = match self.ntfs.data_size(record) {
@@ -142,18 +193,10 @@ impl<'a, M: Media> Walker<'a, M> {
                 return Ok(());
             }
         };
-        if !self.skip_extensions.is_empty() {
-            let base_name = self.names.base(entry).to_lowercase();
-            let extension = Path::new(&base_name)
-                .extension()
-                .map(|ext| ext.to_string_lossy().into_owned());
-            if !NEVER_SKIP_NAMES.contains(&base_name.as_str())
-                && extension.is_some_and(|ext| self.skip_extensions.contains(&ext))
-            {
-                self.stats.skipped_files += 1;
-                self.stats.skipped_bytes += size;
-                return Ok(());
-            }
+        if self.withheld(entry) {
+            self.stats.skipped_files += 1;
+            self.stats.skipped_bytes += size;
+            return Ok(());
         }
         self.reserve_space(size).map_err(Raised::Fatal)?;
         let parent = self
@@ -164,9 +207,7 @@ impl<'a, M: Media> Walker<'a, M> {
             )
             .map_err(|_| Raised::Counted)?;
         let Some(parent) = parent else {
-            self.names
-                .unresolved(entry, &mut self.stats.name_collisions_unresolved);
-            self.stats.errors += 1;
+            self.count_unresolved(entry);
             return Ok(());
         };
         if self.check_paths {
@@ -185,33 +226,15 @@ impl<'a, M: Media> Walker<'a, M> {
                 self.names
                     .plan_file(entry, &parent, &mut self.stats.name_collision_renames);
             let Some(path) = planned else {
-                self.names
-                    .unresolved(entry, &mut self.stats.name_collisions_unresolved);
-                self.stats.errors += 1;
+                self.count_unresolved(entry);
                 return Ok(());
             };
-            let key: JobKey = (path, record.segment);
-            // Not run yet: planned as copied, with the times restored when the record has them.
-            match self.known.get(&key).copied() {
-                None => {
-                    self.stats.files += 1;
-                    self.stats.time_restore_skips += i128::from(times.is_none());
-                }
-                Some(JobOutcome::Copied(bytes, restored)) => {
-                    self.stats.files += 1;
-                    self.stats.bytes += bytes;
-                    self.stats.time_restore_skips += i128::from(!restored);
-                }
-                Some(JobOutcome::ReadFailed) => self.stats.errors += 1,
-            }
-            if let Some(plan) = self.plan.as_mut() {
-                plan.push(Job {
-                    key,
-                    stream,
-                    size,
-                    times,
-                });
-            }
+            self.plan_job(Job {
+                key: (path, record.segment),
+                stream,
+                size,
+                times,
+            });
             return Ok(());
         }
         let created =
@@ -223,9 +246,7 @@ impl<'a, M: Media> Walker<'a, M> {
                     .map(|copied| (copied, restore_times(&file, times)))
             }
             Ok(None) => {
-                self.names
-                    .unresolved(entry, &mut self.stats.name_collisions_unresolved);
-                self.stats.errors += 1;
+                self.count_unresolved(entry);
                 return Ok(());
             }
             Err(error) => Err(error.to_string()),
@@ -311,11 +332,7 @@ impl<'a, M: Media> Walker<'a, M> {
                 }
                 Ok(())
             })();
-            match outcome {
-                Ok(()) => {}
-                Err(Raised::Counted) => self.stats.errors += 1,
-                Err(Raised::Fatal(message)) => return Err(message),
-            }
+            self.settle(outcome)?;
         }
         Ok(())
     }
@@ -365,10 +382,7 @@ impl<'a, M: Media> Walker<'a, M> {
     /// walk gets what is left); only the free-space reserve stops them.
     fn recover_priority(&mut self, patterns: &[String]) -> Result<(), String> {
         for pattern in patterns {
-            let root = match self.ntfs.mft_record(5) {
-                Ok(root) => root,
-                Err(message) => return Err(format!("root record unreadable: {message}")),
-            };
+            let root = root_record(self.ntfs)?;
             for (chain, record) in self.priority_targets(root, pattern) {
                 self.ntfs.check_refused()?;
                 let mut target = ROOT;
@@ -393,11 +407,7 @@ impl<'a, M: Media> Walker<'a, M> {
                     }
                     Ok(())
                 })();
-                match outcome {
-                    Ok(()) => {}
-                    Err(Raised::Counted) => self.stats.errors += 1,
-                    Err(Raised::Fatal(message)) => return Err(message),
-                }
+                self.settle(outcome)?;
             }
         }
         Ok(())
@@ -524,14 +534,17 @@ pub(super) fn new_walker<'a, M: Media>(
     }
 }
 
+fn root_record<M: Media>(ntfs: &Ntfs<M>) -> Result<Record, String> {
+    ntfs.mft_record(5)
+        .map_err(|message| format!("root record unreadable: {message}"))
+}
+
 pub(super) fn walk_all<M: Media>(
     walker: &mut Walker<'_, M>,
     ntfs: &Ntfs<M>,
     options: &Options<'_>,
 ) -> Result<(), String> {
-    let root = ntfs
-        .mft_record(5)
-        .map_err(|m| format!("root record unreadable: {m}"))?;
+    let root = root_record(ntfs)?;
     walker.recover_priority(&options.priority_paths)?;
     let limit = walker.stats.file_limit;
     walker.walk_dir(&root, ROOT, 0, limit, false)?;

@@ -52,6 +52,20 @@ fn pread(file: &File, offset: u64, buf: &mut [u8]) -> std::io::Result<usize> {
     }
 }
 
+/// Up to `len` bytes at `offset`, short only at the end of the file.
+fn read_file(file: &File, offset: u64, len: usize) -> std::io::Result<Vec<u8>> {
+    let mut buf = vec![0u8; len];
+    let mut done = 0;
+    while done < len {
+        match pread(file, offset + done as u64, &mut buf[done..])? {
+            0 => break,
+            n => done += n,
+        }
+    }
+    buf.truncate(done);
+    Ok(buf)
+}
+
 /// Media reads served in Rust when the container is understood, else by the Python handle.
 pub(super) enum Source {
     Ewf(EwfImage),
@@ -81,21 +95,7 @@ impl Media for AnyMedia {
             Source::Ewf(image) => image.read_at(offset, len).ok(),
             Source::Raw(file, size) => {
                 let want = (len as u64).min(size.saturating_sub(offset)) as usize;
-                let mut buf = vec![0u8; want];
-                let mut done = 0;
-                let mut ok = true;
-                while done < want {
-                    match pread(file, offset + done as u64, &mut buf[done..]) {
-                        Ok(0) => break,
-                        Ok(n) => done += n,
-                        Err(_) => {
-                            ok = false;
-                            break;
-                        }
-                    }
-                }
-                buf.truncate(done);
-                ok.then_some(buf)
+                read_file(file, offset, want).ok()
             }
             Source::Python => None,
         };
@@ -151,9 +151,7 @@ pub(super) fn open_catalog_source(
     size: u64,
 ) -> Result<crate::ntfs::Volume<CatalogMedia>, String> {
     let media = match EwfImage::open(segments, 1) {
-        Ok(image) if image.media_size() == base + size || image.media_size() >= base + size => {
-            CatalogMedia::Ewf(image)
-        }
+        Ok(image) if image.media_size() >= base + size => CatalogMedia::Ewf(image),
         _ => {
             let [path] = segments else {
                 return Err(
@@ -176,19 +174,7 @@ impl Media for CatalogMedia {
     fn read_at(&self, offset: u64, len: usize) -> Res<Vec<u8>> {
         match self {
             CatalogMedia::Ewf(image) => image.read_at(offset, len),
-            CatalogMedia::Raw(file) => {
-                let mut buf = vec![0u8; len];
-                let mut done = 0;
-                while done < len {
-                    match pread(file, offset + done as u64, &mut buf[done..]) {
-                        Ok(0) => break,
-                        Ok(n) => done += n,
-                        Err(e) => return Err(e.to_string()),
-                    }
-                }
-                buf.truncate(done);
-                Ok(buf)
-            }
+            CatalogMedia::Raw(file) => read_file(file, offset, len).map_err(|e| e.to_string()),
         }
     }
 }

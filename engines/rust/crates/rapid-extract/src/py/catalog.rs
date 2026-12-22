@@ -3,7 +3,7 @@
 use std::collections::{HashMap, HashSet};
 use std::fs::File;
 use std::path::PathBuf;
-use std::sync::Mutex;
+use std::sync::{Mutex, MutexGuard};
 
 use pyo3::exceptions::PyRuntimeError;
 use pyo3::prelude::*;
@@ -12,6 +12,36 @@ use pyo3::types::{PyBytes, PyDict};
 use super::media::{open_catalog_source, CatalogMedia};
 use crate::extract::{catch_panic, Options};
 use crate::ntfs::Ntfs;
+
+fn open_catalog_ntfs(
+    segments: &[PathBuf],
+    partition_offset: u64,
+    partition_size: u64,
+) -> Result<Ntfs<CatalogMedia>, String> {
+    Ntfs::open(open_catalog_source(
+        segments,
+        partition_offset,
+        partition_size,
+    )?)
+}
+
+/// The planning walk of every catalog call: relative paths, no caps and nothing written.
+fn catalog_options(include_deleted: bool) -> Options<'static> {
+    Options {
+        extract_dir: PathBuf::new(),
+        limit: i128::MAX,
+        include_deleted,
+        priority_paths: Vec::new(),
+        progress: Box::new(|_| Ok(())),
+        progress_every: u64::MAX,
+        threads: 1,
+        space: None,
+        // WHY: the catalog pass always covers every file, regardless of selective
+        // extraction's skip set, so collection_index can serve a catalog-only file's
+        // listing/content for a path the extraction walk never writes.
+        skip_extensions: HashSet::new(),
+    }
+}
 
 /// The single physical-order catalog pass (step R1,
 /// `engines/rust/crates/rapid-extract/src/catalog.rs`): opens the NTFS volume at
@@ -40,22 +70,8 @@ pub(super) fn catalog(
     let stats = py
         .allow_threads(move || {
             catch_panic(move || {
-                let volume = open_catalog_source(&segments, partition_offset, partition_size)?;
-                let ntfs = Ntfs::open(volume)?;
-                let options = Options {
-                    extract_dir: PathBuf::new(),
-                    limit: i128::MAX,
-                    include_deleted,
-                    priority_paths: Vec::new(),
-                    progress: Box::new(|_| Ok(())),
-                    progress_every: u64::MAX,
-                    threads: 1,
-                    space: None,
-                    // WHY: the catalog pass always covers every file, regardless of selective
-                    // extraction's skip set, so collection_index can serve a catalog-only file's
-                    // listing/content for a path the extraction walk never writes.
-                    skip_extensions: HashSet::new(),
-                };
+                let ntfs = open_catalog_ntfs(&segments, partition_offset, partition_size)?;
+                let options = catalog_options(include_deleted);
                 crate::catalog::run(
                     &ntfs,
                     &options,
@@ -95,19 +111,8 @@ pub(super) fn read_cataloged(
     let data = py
         .allow_threads(move || {
             catch_panic(move || {
-                let volume = open_catalog_source(&segments, partition_offset, partition_size)?;
-                let ntfs = Ntfs::open(volume)?;
-                let options = Options {
-                    extract_dir: PathBuf::new(),
-                    limit: i128::MAX,
-                    include_deleted: false,
-                    priority_paths: Vec::new(),
-                    progress: Box::new(|_| Ok(())),
-                    progress_every: u64::MAX,
-                    threads: 1,
-                    space: None,
-                    skip_extensions: HashSet::new(),
-                };
+                let ntfs = open_catalog_ntfs(&segments, partition_offset, partition_size)?;
+                let options = catalog_options(false);
                 crate::catalog::read_one(&ntfs, &options, &relative_path, offset.into(), length)
             })
         })
@@ -140,6 +145,14 @@ struct CatalogState {
     entries: Vec<CatalogEntry>,
 }
 
+impl CatalogImage {
+    fn locked(&self) -> Result<MutexGuard<'_, CatalogState>, String> {
+        self.state
+            .lock()
+            .map_err(|_| "catalog image lock poisoned".to_string())
+    }
+}
+
 #[pymethods]
 impl CatalogImage {
     #[new]
@@ -155,19 +168,8 @@ impl CatalogImage {
         // catalog pass this open overlaps, keep running meanwhile.
         py.allow_threads(move || {
             catch_panic(move || -> Result<Self, String> {
-                let volume = open_catalog_source(&segments, partition_offset, partition_size)?;
-                let ntfs = Ntfs::open(volume)?;
-                let options = Options {
-                    extract_dir: PathBuf::new(),
-                    limit: i128::MAX,
-                    include_deleted,
-                    priority_paths: Vec::new(),
-                    progress: Box::new(|_| Ok(())),
-                    progress_every: u64::MAX,
-                    threads: 1,
-                    space: None,
-                    skip_extensions: HashSet::new(),
-                };
+                let ntfs = open_catalog_ntfs(&segments, partition_offset, partition_size)?;
+                let options = catalog_options(include_deleted);
                 let (jobs, dirs, _stats, _collisions) = crate::extract::plan(&ntfs, &options)?;
                 let mut entries = Vec::with_capacity(dirs.len() + jobs.len());
                 for dir in &dirs {
@@ -205,13 +207,8 @@ impl CatalogImage {
     /// Every planned directory and file: (relative forward-slash path, is_dir, size,
     /// modified_ticks, accessed_ticks), directories before their own contents.
     fn entries(&self, py: Python<'_>) -> PyResult<Vec<CatalogEntry>> {
-        py.allow_threads(|| {
-            self.state
-                .lock()
-                .map(|state| state.entries.clone())
-                .map_err(|_| "catalog image lock poisoned".to_string())
-        })
-        .map_err(PyRuntimeError::new_err)
+        py.allow_threads(|| self.locked().map(|state| state.entries.clone()))
+            .map_err(PyRuntimeError::new_err)
     }
 
     /// `length` bytes at `offset` of the file `relative_path` (`entries`'s own path spelling):
@@ -226,10 +223,7 @@ impl CatalogImage {
     ) -> PyResult<Py<PyBytes>> {
         let data = py
             .allow_threads(|| -> Result<Vec<u8>, String> {
-                let state = self
-                    .state
-                    .lock()
-                    .map_err(|_| "catalog image lock poisoned".to_string())?;
+                let state = self.locked()?;
                 let job = state.jobs.get(relative_path).ok_or_else(|| {
                     format!("no cataloged file at relative path {relative_path:?}")
                 })?;
@@ -243,10 +237,7 @@ impl CatalogImage {
     /// does through dissect, stopping at the first short read; returns the bytes written.
     fn write_mft(&self, py: Python<'_>, path: PathBuf) -> PyResult<u64> {
         py.allow_threads(|| -> Result<u64, String> {
-            let state = self
-                .state
-                .lock()
-                .map_err(|_| "catalog image lock poisoned".to_string())?;
+            let state = self.locked()?;
             let ntfs = &state.ntfs;
             let mut out = std::io::BufWriter::new(File::create(&path).map_err(|e| e.to_string())?);
             let mut position: i128 = 0;

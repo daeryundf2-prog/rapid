@@ -130,6 +130,59 @@ fn copy_job<V: VolRead>(
     })
 }
 
+/// Creates the planned directories in walk order; `Err` names the first one that cannot be made or
+/// that the output drive folds into an earlier one.
+fn create_folders(dirs: &[PathBuf]) -> Result<(), String> {
+    let mut folders: HashMap<FileId, &Path> = HashMap::new();
+    for dir in dirs {
+        let made = fs::create_dir_all(dir).and_then(|()| target_id(dir));
+        let reason = match made {
+            Err(error) => Some(error.to_string()),
+            Ok(id) => folders
+                .insert(id, dir)
+                .map(|other| format!("the folder of {} too", other.display())),
+        };
+        if let Some(reason) = reason {
+            return Err(format!(
+                "output path collision at {}: {reason}",
+                dir.display()
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Job indices grouped by folded target path, each group in walk order, the groups in image order.
+fn copy_units(jobs: &[Job]) -> Vec<Vec<usize>> {
+    let mut units: Vec<Vec<usize>> = Vec::new();
+    let mut unit_of: HashMap<String, usize> = HashMap::new();
+    for (index, job) in jobs.iter().enumerate() {
+        let unit = *unit_of.entry(fold_key(&job.key.0)).or_insert_with(|| {
+            units.push(Vec::new());
+            units.len() - 1
+        });
+        units[unit].push(index);
+    }
+    units.sort_by_cached_key(|unit| jobs[unit[0]].stream.first_lcn());
+    units
+}
+
+/// `Err` once the drive can no longer take `still_to_write` bytes above its reserve.
+fn check_reserve(space: Option<&SpaceReserve>, still_to_write: i128) -> Result<(), String> {
+    let Some(space) = space.filter(|space| space.free_at_start >= 0) else {
+        return Ok(());
+    };
+    let free = (space.probe)();
+    if free >= 0 && free - still_to_write < space.min_free {
+        return Err(format!(
+            "{SPACE_RESERVE_ERROR}: the output drive has {free} bytes free with \
+             {still_to_write} still to write, below its {}-byte reserve",
+            space.min_free
+        ));
+    }
+    Ok(())
+}
+
 /// What the parallel copies did: each job's outcome, or why they cannot stand in for the
 /// sequential walk (an output path collision).
 type Executed = Result<Vec<JobOutcome>, String>;
@@ -154,32 +207,10 @@ pub(super) fn execute<M: Media>(
     space: Option<&SpaceReserve>,
     existing: &HashSet<PathBuf>,
 ) -> Result<Executed, String> {
-    let mut folders: HashMap<FileId, &Path> = HashMap::new();
-    for dir in dirs {
-        let made = fs::create_dir_all(dir).and_then(|()| target_id(dir));
-        let reason = match made {
-            Err(error) => Some(error.to_string()),
-            Ok(id) => folders
-                .insert(id, dir)
-                .map(|other| format!("the folder of {} too", other.display())),
-        };
-        if let Some(reason) = reason {
-            return Ok(Err(format!(
-                "output path collision at {}: {reason}",
-                dir.display()
-            )));
-        }
+    if let Err(collision) = create_folders(dirs) {
+        return Ok(Err(collision));
     }
-    let mut units: Vec<Vec<usize>> = Vec::new();
-    let mut unit_of: HashMap<String, usize> = HashMap::new();
-    for (index, job) in jobs.iter().enumerate() {
-        let unit = *unit_of.entry(fold_key(&job.key.0)).or_insert_with(|| {
-            units.push(Vec::new());
-            units.len() - 1
-        });
-        units[unit].push(index);
-    }
-    units.sort_by_cached_key(|unit| jobs[unit[0]].stream.first_lcn());
+    let units = copy_units(jobs);
     let vol = ntfs.vol.borrow();
     let direct = vol.direct();
     let next = AtomicUsize::new(0);
@@ -256,22 +287,8 @@ pub(super) fn execute<M: Media>(
             let mut snapshot = stats.clone();
             snapshot.files = copied_files.load(Ordering::Relaxed) as i128;
             snapshot.bytes = bytes.load(Ordering::Relaxed) as i128;
-            let checked = progress(&snapshot).and_then(|()| match space {
-                Some(space) if space.free_at_start >= 0 => {
-                    let free = (space.probe)();
-                    let still_to_write = planned_bytes - snapshot.bytes;
-                    if free >= 0 && free - still_to_write < space.min_free {
-                        Err(format!(
-                            "{SPACE_RESERVE_ERROR}: the output drive has {free} bytes free with \
-                             {still_to_write} still to write, below its {}-byte reserve",
-                            space.min_free
-                        ))
-                    } else {
-                        Ok(())
-                    }
-                }
-                _ => Ok(()),
-            });
+            let checked = progress(&snapshot)
+                .and_then(|()| check_reserve(space, planned_bytes - snapshot.bytes));
             if let Err(message) = checked {
                 stop(None, Some(message));
                 break;

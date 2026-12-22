@@ -210,36 +210,18 @@ pub fn extract<'a, M: Media>(
             space.as_ref(),
             &before,
         )?;
-        let mut progress = std::mem::replace(&mut planner.progress, Box::new(|_| Ok(())));
         match executed {
             Err(collision) => rerun_reason = Some(collision),
             Ok(outcomes) => {
-                if outcomes
-                    .iter()
-                    .all(|outcome| matches!(outcome, JobOutcome::Copied(..)))
-                {
-                    planner.stats.bytes = outcomes
-                        .iter()
-                        .map(|o| {
-                            if let JobOutcome::Copied(n, _) = o {
-                                *n
-                            } else {
-                                0
-                            }
-                        })
-                        .sum();
+                if let Some((bytes, time_restore_skips)) = copied_totals(&outcomes) {
+                    planner.stats.bytes = bytes;
                     // Every planned file was written: the skips are the copies that kept their
                     // extraction time (the plan only counted records without times).
-                    planner.stats.time_restore_skips = outcomes
-                        .iter()
-                        .filter(|o| matches!(o, JobOutcome::Copied(_, false)))
-                        .count() as i128;
-                    planner.plan = None;
-                    planner.progress = progress;
-                    planner.flush_progress().map_err(fatal_message)?;
+                    planner.stats.time_restore_skips = time_restore_skips;
+                    let (stats, collisions) = finish(planner)?;
                     return Ok(Outcome {
-                        stats: planner.stats,
-                        collisions: planner.names.report,
+                        stats,
+                        collisions,
                         walk_seconds,
                         copy_seconds: copying.elapsed().as_secs_f64(),
                         rerun_reason: None,
@@ -251,6 +233,7 @@ pub fn extract<'a, M: Media>(
                     .map(|(job, outcome)| (job.key.clone(), *outcome))
                     .collect();
                 let unique = known.len() == jobs.len();
+                let progress = std::mem::replace(&mut planner.progress, Box::new(|_| Ok(())));
                 let mut replay = fresh(progress, true, known);
                 let replayed = if unique {
                     walk_all(&mut replay, ntfs, &options)
@@ -264,11 +247,10 @@ pub fn extract<'a, M: Media>(
                             && again.iter().zip(&jobs).all(|(a, b)| a.key == b.key)
                     });
                 if same_plan {
-                    replay.plan = None;
-                    replay.flush_progress().map_err(fatal_message)?;
+                    let (stats, collisions) = finish(replay)?;
                     return Ok(Outcome {
-                        stats: replay.stats,
-                        collisions: replay.names.report,
+                        stats,
+                        collisions,
                         walk_seconds,
                         copy_seconds: copying.elapsed().as_secs_f64(),
                         rerun_reason: None,
@@ -278,24 +260,42 @@ pub fn extract<'a, M: Media>(
                     Err(message) => message,
                     Ok(()) => "a failed copy changed the walk's later decisions".to_string(),
                 });
-                progress = replay.progress;
+                planner.progress = replay.progress;
             }
         }
         discard_new_paths(&options.extract_dir, &before);
-        options.progress = progress;
+        options.progress = planner.progress;
     }
     let sequential = Instant::now();
     let progress = std::mem::replace(&mut options.progress, Box::new(|_| Ok(())));
     let mut walker = fresh(progress, false, HashMap::new());
     walk_all(&mut walker, ntfs, &options)?;
-    walker.flush_progress().map_err(fatal_message)?;
+    let (stats, collisions) = finish(walker)?;
     Ok(Outcome {
-        stats: walker.stats,
-        collisions: walker.names.report,
+        stats,
+        collisions,
         walk_seconds: sequential.elapsed().as_secs_f64(),
         copy_seconds: 0.0,
         rerun_reason,
     })
+}
+
+/// Bytes written and files left without the record's times; `None` when a copy failed.
+fn copied_totals(outcomes: &[JobOutcome]) -> Option<(i128, i128)> {
+    outcomes
+        .iter()
+        .try_fold((0, 0), |(bytes, skips), outcome| match *outcome {
+            JobOutcome::Copied(copied, restored) => {
+                Some((bytes + copied, skips + i128::from(!restored)))
+            }
+            JobOutcome::ReadFailed => None,
+        })
+}
+
+/// Reports the last progress of a completed walk and takes its results.
+fn finish<M: Media>(mut walker: Walker<'_, M>) -> Result<(Stats, Vec<Collision>), String> {
+    walker.flush_progress().map_err(fatal_message)?;
+    Ok((walker.stats, walker.names.report))
 }
 
 #[cfg(test)]
