@@ -9,6 +9,7 @@ from pathlib import Path
 
 from rapidtriage.cli import main
 from rapidtriage.core.files import run_files_scan
+from rapidtriage.core.files.known_good import parse_known_good_hash_feed
 from rapidtriage.core.hash_cache import reset_hash_cache
 from rapidtriage.core.search import run_unified_search
 
@@ -102,6 +103,29 @@ class FileKnownGoodSuppressionTests(unittest.TestCase):
         self.assertEqual(payload["summary"]["candidate_count"], 1)
         self.assertEqual(payload["summary"]["known_good_suppressed_count"], 1)
         self.assertEqual(payload["known_good_suppression_profile"]["feed_count"], 1)
+
+    def test_csv_row_ends_only_at_a_line_break(self) -> None:
+        """RFC 4180: records end at a line break outside quotes; U+2028, U+0085 and form feed are field text."""
+        name = "a\u2028b\x85c\x0cd\r\ne.txt"
+        text = f'"SHA-1","MD5","FileName","ProductCode"\r\n"{"a" * 40}","{"b" * 32}","{name}","7"\r\n"{"c" * 40}","{"d" * 32}",f\u2028.txt,8\r\n'
+        with tempfile.TemporaryDirectory() as tmp:
+            plain, member = Path(tmp) / "nsrl.csv", Path(tmp) / "nsrl.zip"
+            listing = Path(tmp) / "nsrl.txt"
+            for path in (plain, listing):
+                path.write_bytes(text.encode())
+            with zipfile.ZipFile(member, "w") as archive:
+                archive.writestr("NSRLFile.txt", text.encode())
+            for path in (plain, listing, member):
+                with self.subTest(feed=path.name):
+                    parsed = parse_known_good_hash_feed(path)
+                    rows = [
+                        (record["token"][0], record["source"]["row_number"], record["source"]["nsrl_file_name"], record["source"]["nsrl_product_code"])
+                        for record in parsed["records"]
+                    ]
+                    self.assertEqual(parsed["row_count"], 2)
+                    self.assertEqual([row[0::3] for row in rows], [("a", "7"), ("b", "7"), ("c", "8"), ("d", "8")])
+                    self.assertEqual([row[1] for row in rows], [2, 2, 3, 3])
+                    self.assertEqual([row[2] for row in rows], [name, name, "f\u2028.txt", "f\u2028.txt"])
 
     def test_nsrl_rds_csv_feed_marks_rows_with_source_traceability(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

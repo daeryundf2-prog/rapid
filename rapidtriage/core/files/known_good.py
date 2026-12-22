@@ -6,6 +6,7 @@ import contextlib
 import csv
 import datetime as dt
 import hashlib
+import io
 import json
 import re
 import zipfile
@@ -276,7 +277,7 @@ def _parse_known_good_stream(path: Path, stream: BinaryIO) -> dict[str, object]:
         text = stream.read().decode("utf-8-sig", errors="replace")
         return parse_known_good_csv_text(path, text)
     text = stream.read().decode("utf-8", errors="replace")
-    header = next(csv.reader(text.splitlines()), [])
+    header = next(csv.reader(io.StringIO(text, newline="")), [])
     if is_nsrl_rds_csv_headers(header):
         return parse_known_good_csv_text(path, text)
     records = [
@@ -420,7 +421,7 @@ def parse_known_good_member_text(path: Path, archive_member: str, suffix: str, t
             "row_count": 0,
             "nsrl_rds_header_detected": False,
         }
-    header = next(csv.reader(text.splitlines()), [])
+    header = next(csv.reader(io.StringIO(text, newline="")), [])
     if suffix == ".csv" or is_nsrl_rds_csv_headers(header):
         return parse_known_good_csv_text(path, text, archive_member=archive_member)
     records = [
@@ -439,7 +440,7 @@ def parse_known_good_member_text(path: Path, archive_member: str, suffix: str, t
 
 def parse_known_good_csv_text(path: Path, text: str, *, archive_member: str | None = None) -> dict[str, object]:
     records = []
-    reader = csv.DictReader(text.splitlines())
+    reader = csv.DictReader(io.StringIO(text, newline=""))
     header_fields = [str(field or "") for field in (reader.fieldnames or [])]
     hash_column_fields: list[str] = []
     row_count = 0
