@@ -11,6 +11,15 @@ from pathlib import Path
 from xml.sax.saxutils import escape, quoteattr
 
 from rapidtriage.artifacts.windows.eventlog import WindowsEventLogProvider
+from rapidtriage.artifacts.windows.execution.amcache import (
+    build_amcache_schema_row_record,
+)
+from rapidtriage.artifacts.windows.execution.bam_dam import (
+    build_bam_dam_schema_entry_record,
+)
+from rapidtriage.artifacts.windows.execution.shimcache import (
+    build_shimcache_schema_entry_record,
+)
 from rapidtriage.artifacts.windows.registry import WindowsRegistryProvider
 from rapidtriage.core.triage_rules.engine import (
     FLAGS_FILE_NAME,
@@ -220,6 +229,45 @@ class ShadowCopyDeletionTests(unittest.TestCase):
             rows = collect_events([event_xml(4688, 5, 0, data)])
             ids = [row["details"]["rule"]["id"] for row in rows if row["artifact_type"] == "eventlog-detection"]
             self.assertEqual(ids, ["RT-EVTX-VSC-DELETION"], command)
+
+class ExecutionTraceTests(unittest.TestCase):
+    HIVE = Path("SYSTEM")
+
+    def rows(self, path: str, *, prefetch: str = "") -> dict[str, list[dict[str, object]]]:
+        """Hive rows as the native decoders name them, plus one Prefetch row."""
+        amcache = {"section": "InventoryApplicationFile", "key_name": "tool", "values": {"LowerCaseLongPath": path.lower()}}
+        kernel_path = path.replace("C:", r"\Device\HarddiskVolume3")
+        records = [
+            build_amcache_schema_row_record(self.HIVE, {}, amcache, 0),
+            build_shimcache_schema_entry_record(self.HIVE, {}, {"executable_path": path, "last_mod_date": "2020-01-01T00:00:00Z"}, 1),
+            build_bam_dam_schema_entry_record(self.HIVE, {}, {"executable_path": kernel_path, "timestamp": "2024-05-01T10:00:00Z"}, 2),
+        ]
+        name = path.rsplit("\\", 1)[-1].upper()
+        volume = r"\VOLUME{01d9a0b1c2d3e4f5-1a2b3c4d}"
+        details = {"executable_hint": name[:29], "executable_reference_path": volume + (prefetch or path[2:]).upper()}
+        return {
+            "windows-execution": [record.to_dict() for record in records],
+            "windows-prefetch": [{"artifact_type": "prefetch-file", "path": f"{name}.pf", "details": details}],
+        }
+
+    def test_hive_rows_reach_the_execution_rules(self) -> None:
+        """A SYSTEM/Amcache hive gives *-schema-* rows (the *-entry types only come from .reg exports)."""
+        flags, _ = run_rows(self.rows(r"C:\Users\kim\Downloads\synctool.exe"))
+        suspicious = {flag["evidence"]["source"]: flag for flag in flags["execution.suspicious_path"]}
+        self.assertEqual(sorted(suspicious), ["amcache", "bam", "prefetch", "shimcache"])
+        self.assertEqual(suspicious["bam"]["evidence"]["last_run_at"], "2024-05-01T10:00:00Z")
+        # libyal AppCompatCache: the entry's FILETIME is the file's modification time.
+        self.assertNotIn("last_run_at", suspicious["shimcache"]["evidence"])
+        self.assertEqual(suspicious["shimcache"]["evidence"]["timestamp_label"], "file_last_modified")
+        self.assertEqual({tuple(flag["evidence"]["sources"]) for flag in flags["execution.multi_source"]}, {("amcache", "bam", "prefetch")})
+
+    def test_long_name_cut_by_prefetch_is_not_missing_there(self) -> None:
+        """libscca: the executable name of the header holds 29 characters, so a longer name is stored cut."""
+        rows = self.rows(r"C:\Users\kim\Desktop\a_very_long_name_of_a_portable_tool.exe")
+        rows["windows-execution"] = rows["windows-execution"][1:2]
+        self.assertNotIn("execution.cross_mismatch", run_rows(rows)[0])
+        rows["windows-prefetch"][0]["details"]["executable_hint"] = "OTHER.EXE"
+        self.assertEqual(len(run_rows(rows)[0]["execution.cross_mismatch"]), 1)
 
 
 if __name__ == "__main__":
