@@ -240,7 +240,10 @@ def walk_mp3_sync(window: bytes) -> Boundary | str:
 # --- m4a / mp4 ------------------------------------------------------------------------
 
 M4A_BRANDS = frozenset({b"M4A ", b"M4B ", b"M4P "})
-NON_AV_BRANDS = frozenset({b"heic", b"heix", b"hevc", b"heim", b"heis", b"mif1", b"msf1", b"avif", b"avis", b"jp2 ", b"jpx ", b"crx "})
+NON_AV_BRANDS = frozenset(
+    {b"heic", b"heix", b"hevc", b"hevx", b"heim", b"heis", b"hevm", b"hevs", b"mif1", b"mif2", b"msf1", b"avci", b"avcs", b"avif", b"avis",
+     b"jp2 ", b"jpx ", b"crx "}
+)
 _BRAND = re.compile(rb"^[0-9A-Za-z ._-]{4}$")
 MP4_TOP_LEVEL = frozenset(
     {b"ftyp", b"moov", b"mdat", b"free", b"skip", b"wide", b"uuid", b"meta", b"pdin", b"moof", b"mfra",

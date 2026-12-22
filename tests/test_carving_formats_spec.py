@@ -63,5 +63,13 @@ class ZipWalkTests(unittest.TestCase):
             self.assertEqual(formats.walk_zip(content[second:]), "no-structure:zip-member-inside-archive")
 
 
+class BmffBrandTests(unittest.TestCase):
+    def test_heif_image_is_not_a_video(self) -> None:
+        for brand in (b"avci", b"avcs", b"hevx", b"hevm", b"hevs", b"mif2"):
+            with self.subTest(brand):
+                box = struct.pack(">I", 20) + b"ftyp" + brand + bytes(4) + b"mif1" + struct.pack(">I", 8) + b"mdat"
+                self.assertEqual(formats.validate_mp4(box), f"other-subtype:{brand.decode()}")
+
+
 if __name__ == "__main__":
     unittest.main()
