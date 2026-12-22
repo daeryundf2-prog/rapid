@@ -161,5 +161,13 @@ class MftNameTests(unittest.TestCase):
         self.assertEqual([entry["file_name"] for entry in rows["40"]["file_name_entries"]], ["SALARY~1.XLS", "Salary table 2024.xlsx"])
 
 
+    def test_path_text_across_a_block_end_is_whole(self) -> None:
+        path = "C:\\Users\\kim\\Documents\\2024\\contract-final-version.docx"
+        blob = synth.build_mft([synth.MftSpec(40, names=[("a.txt", synth.WIN32, USERS)], resident_data=bytes(180) + path.encode("utf-16le"))])
+        self.assertFalse(path.encode("utf-16le") in blob)
+        (record,) = filesystem.parse_mft_record_headers(blob)
+        self.assertEqual(record["path_candidates"], [path])
+
+
 if __name__ == "__main__":
     unittest.main()

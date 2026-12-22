@@ -114,11 +114,11 @@ def _parse_mft_record(blob: bytes, offset: int, volume_record_size: int | None) 
         blob, offset, allocated_size, volume_record_size
     )
     record_blob = blob[offset : min(len(blob), offset + record_size)]
-    path_candidates = extract_path_candidates(extract_utf16_strings(record_blob))
     first_attribute_offset = int_from(blob, offset + 0x14, 2)
     used_size = int_from(blob, offset + 0x18, 4)
     sequence_validation = validate_mft_update_sequence(record_blob)
     repaired_record_blob, usa_fixup_application = apply_mft_update_sequence_fixup(record_blob)
+    path_candidates = extract_path_candidates(extract_utf16_strings(repaired_record_blob))
     attributes = parse_mft_attributes(repaired_record_blob, first_attribute_offset, used_size)
     timestamp_validation = mft_timestamp_validation(attributes)
     validation_warnings = mft_validation_warnings(

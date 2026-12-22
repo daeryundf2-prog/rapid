@@ -203,7 +203,7 @@ fn parse_record(blob: &[u8], offset: usize, volume_record_size: Option<usize>) -
         "validation_warnings" => validation_warnings,
         "validation_checks" => validation_checks,
         "parser_confidence" => parser_confidence,
-        "path_candidates" => path_candidates(record),
+        "path_candidates" => path_candidates(&repaired),
     }
 }
 
