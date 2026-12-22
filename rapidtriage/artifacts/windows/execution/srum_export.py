@@ -7,7 +7,8 @@ from collections.abc import Iterable, Mapping
 from pathlib import Path
 
 from ....core.models import ArtifactRecord
-from ..._shared import file_hashes, iter_csv_rows, normalize_key
+from ..._export_rows import ExportRows
+from ..._shared import file_hashes, normalize_key, unreadable_source_record
 from ..._walk import sorted_evidence_files
 from ..common import build_forensic_review
 from ..row_values import first_value
@@ -74,13 +75,21 @@ def collect_srum_imports(root: Path) -> Iterable[ArtifactRecord]:
             continue
         if "srum" not in str(path).lower() and "srudb" not in str(path).lower():
             continue
-        rows = iter_csv_rows(path) if path.suffix.lower() == ".csv" else iter_json_rows(path)
-        source_hashes: dict[str, str] | None = None
-        for index, row in enumerate(rows):
-            if isinstance(row, Mapping) and srum_export_row_has_required_columns(row):
-                if source_hashes is None:
-                    source_hashes = file_hashes(path)
-                yield build_srum_record(path, source_hashes, row, index)
+        try:
+            with path.open("rb") as stream:
+                rows = ExportRows(stream, path.suffix)
+                source_hashes: dict[str, str] | None = None
+                for index, row in enumerate(rows):
+                    if srum_export_row_has_required_columns(row):
+                        if source_hashes is None:
+                            source_hashes = file_hashes(path)
+                        yield build_srum_record(path, source_hashes, row, index, rows.encoding)
+        except OSError as exc:
+            yield unreadable_source_record(PROVIDER_NAME, path, exc)
+            continue
+        error = rows.error_record(PROVIDER_NAME, path)
+        if error is not None:
+            yield error
 
 
 def srum_export_counters(
@@ -119,7 +128,7 @@ def srum_export_counters(
 
 
 def build_srum_record(
-    path: Path, source_hashes: Mapping[str, str], row: Mapping[str, object], index: int
+    path: Path, source_hashes: Mapping[str, str], row: Mapping[str, object], index: int, source_encoding: str
 ) -> ArtifactRecord:
     source_path = str(path.resolve())
     source_format = path.suffix.lower().lstrip(".")
@@ -217,6 +226,7 @@ def build_srum_record(
         "reportability": "triage",
         "source_path": source_path,
         "source_format": source_format,
+        "source_encoding": source_encoding,
         "source_hashes": source_hashes,
         "source_index": index,
         "app_id": app_id,
@@ -302,33 +312,6 @@ def build_srum_record(
         supported=True,
         details=details,
     )
-
-
-def iter_json_rows(path: Path) -> Iterable[Mapping[str, object]]:
-    try:
-        text = path.read_text(encoding="utf-8-sig")
-    except (OSError, UnicodeError):
-        return
-    if path.suffix.lower() in {".jsonl", ".ndjson"}:
-        for line in text.split("\n"):
-            line = line.strip()
-            if not line:
-                continue
-            try:
-                row = json.loads(line)
-            except json.JSONDecodeError:
-                continue
-            if isinstance(row, Mapping):
-                yield row
-        return
-    try:
-        payload = json.loads(text)
-    except json.JSONDecodeError:
-        return
-    rows = payload.get("rows") if isinstance(payload, Mapping) else payload
-    for row in rows if isinstance(rows, list) else []:
-        if isinstance(row, Mapping):
-            yield row
 
 
 def counter_presence_state(value: object) -> str:

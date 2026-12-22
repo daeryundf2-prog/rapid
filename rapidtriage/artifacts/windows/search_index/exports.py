@@ -2,15 +2,12 @@
 
 from __future__ import annotations
 
-import csv
-import io
 import json
-from collections.abc import Iterable, Mapping
+from collections.abc import Mapping
 from pathlib import Path
-from typing import BinaryIO
 
 from ....core.models import ArtifactRecord
-from ..._shared import CSV_EXTRA_FIELDS_KEY, normalize_key
+from ..._shared import normalize_key
 from ..row_values import first_value
 from .citation import windows_edb_report_citation_manifest
 from .constants import PARSER_VERSION, PROVIDER_NAME, WINDOWS_SEARCH_CAPABILITIES
@@ -28,6 +25,7 @@ def build_search_index_entry(
     row: Mapping[str, object],
     index: int,
     source_hashes: Mapping[str, str],
+    source_encoding: str,
 ) -> ArtifactRecord:
     source_path = str(path.resolve())
     source_format = path.suffix.lower().lstrip(".")
@@ -73,6 +71,7 @@ def build_search_index_entry(
         "reportability": "triage",
         "source_path": source_path,
         "source_format": source_format,
+        "source_encoding": source_encoding,
         "source_hashes": dict(source_hashes),
         "source_index": index,
         "entry_id": entry_id,
@@ -140,38 +139,3 @@ def build_search_index_entry(
         supported=True,
         details=details,
     )
-
-
-def iter_csv_rows(stream: BinaryIO) -> Iterable[Mapping[str, object]]:
-    try:
-        with io.TextIOWrapper(stream, encoding="utf-8-sig", newline="") as handle:
-            yield from csv.DictReader(handle, restkey=CSV_EXTRA_FIELDS_KEY)
-    except (OSError, UnicodeError, csv.Error):
-        return
-
-
-def iter_json_rows(data: bytes, *, json_lines: bool) -> Iterable[Mapping[str, object]]:
-    try:
-        text = data.decode("utf-8-sig")
-    except UnicodeError:
-        return
-    if json_lines:
-        for line in io.StringIO(text, newline=""):
-            line = line.strip()
-            if not line:
-                continue
-            try:
-                row = json.loads(line)
-            except json.JSONDecodeError:
-                continue
-            if isinstance(row, Mapping):
-                yield row
-        return
-    try:
-        payload = json.loads(text)
-    except json.JSONDecodeError:
-        return
-    rows = payload.get("rows") if isinstance(payload, Mapping) else payload
-    for row in rows if isinstance(rows, list) else []:
-        if isinstance(row, Mapping):
-            yield row
