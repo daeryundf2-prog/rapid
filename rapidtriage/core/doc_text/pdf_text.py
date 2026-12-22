@@ -15,6 +15,7 @@ from .pdf_fonts import _UNKNOWN_FONT, _pdf_font_map, _pdf_global_font_map, _PdfF
 from .pdf_syntax import (
     _PDF_REF_RE,
     _pdf_dict_value,
+    _pdf_literal_end,
     _pdf_number,
     _pdf_ref,
     _pdf_string_bytes,
@@ -22,9 +23,13 @@ from .pdf_syntax import (
 )
 
 _PDF_TOKEN_RE = re.compile(
-    rb"\((?:\\.|[^\\()]|\((?:\\.|[^\\()])*\))*\)|<[0-9A-Fa-f\s]*>|\[|\]|/[^\s/<>\[\]()%]+|[-+]?\d*\.?\d+|[A-Za-z'\"*]+|%[^\r\n]*",
+    rb"\((?:\\.|[^\\()]|\((?:\\.|[^\\()])*\))*\)|<[0-9A-Fa-f\s]*>|\[|\]|/[^\s/<>\[\]()%]+|[-+]?\d*\.?\d+|[A-Za-z'\"*]+|%[^\r\n]*|\(",
     re.DOTALL,
 )
+# WHY: ISO 32000-1 Annex C allows 32,767 bytes in a content stream string (four escape bytes each at most); parentheses
+# that never close are looked up this far and this often in one stream, then skipped, so damaged data stays linear.
+_PDF_LITERAL_MAX_BYTES = 4 * 32_767
+_PDF_UNCLOSED_LITERALS = 64
 
 
 class _TextLayout:
@@ -95,8 +100,19 @@ def _pdf_content_tokens(contents: Iterable[bytes | None]) -> Iterator[bytes]:
             continue
         if not in_text and b"BT" not in content and b"Tf" not in content:
             continue
-        for match in _PDF_TOKEN_RE.finditer(content):
+        position = unclosed = 0
+        while match := _PDF_TOKEN_RE.search(content, position):
             token = match.group(0)
+            position = match.end()
+            if token == b"(":
+                # WHY: the PDF token pattern takes one inner pair of parentheses; deeper nesting is balanced by hand.
+                start = match.start()
+                end = _pdf_literal_end(content, start, start + _PDF_LITERAL_MAX_BYTES) if unclosed < _PDF_UNCLOSED_LITERALS else -1
+                if end < 0:
+                    unclosed += 1
+                    continue
+                token = content[start:end]
+                position = end
             if token == b"BT":
                 in_text = True
             elif token == b"ET":

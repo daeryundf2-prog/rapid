@@ -17,6 +17,7 @@ from .pdf_syntax import (
     _PDF_STREAM_SPLIT_RE,
     _pdf_dict_value,
     _pdf_int,
+    _pdf_literal_end,
     _pdf_ref,
     _pdf_string_at,
     _pdf_string_bytes,
@@ -91,9 +92,10 @@ class _PdfSecurity:
 def _pdf_file_id(data: bytes) -> bytes:
     for match in reversed(list(re.finditer(rb"/ID\s*\[\s*", data))):
         rest = data[match.end() : match.end() + 600]
-        token = re.match(rb"<[0-9A-Fa-f\s]*>|\((?:\\.|[^\\()])*\)", rest, re.DOTALL)
-        if token:
-            return _pdf_string_bytes(token.group(0))
+        token = re.match(rb"<[0-9A-Fa-f\s]*>", rest)
+        end = token.end() if token else _pdf_literal_end(rest, 0, len(rest)) if rest.startswith(b"(") else -1
+        if end > 0:
+            return _pdf_string_bytes(rest[:end])
     return b""
 
 

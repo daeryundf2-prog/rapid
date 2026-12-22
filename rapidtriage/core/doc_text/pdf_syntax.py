@@ -60,6 +60,23 @@ def _pdf_ref(value: bytes | None) -> int | None:
     return int(match.group(1)) if match else None
 
 
+_PDF_LITERAL_MARK_RE = re.compile(rb"\\.|[()]", re.DOTALL)
+
+
+def _pdf_literal_end(data: bytes, start: int, stop: int) -> int:
+    """Offset behind the parenthesis that closes the literal string opened at ``start``, -1 when none does before ``stop``."""
+    depth = 0
+    for match in _PDF_LITERAL_MARK_RE.finditer(data, start, stop):
+        mark = match.group(0)
+        if mark == b"(":
+            depth += 1
+        elif mark == b")":
+            depth -= 1
+            if depth == 0:
+                return match.end()
+    return -1
+
+
 def _pdf_string_at(dictionary: bytes, key: bytes) -> bytes | None:
     """Raw bytes of a literal ``(...)`` or hex ``<...>`` string value of ``key``."""
     match = re.search(rb"/" + re.escape(key) + rb"(?![A-Za-z0-9])\s*", dictionary)
@@ -71,21 +88,8 @@ def _pdf_string_at(dictionary: bytes, key: bytes) -> bytes | None:
         return _pdf_string_bytes(dictionary[start : end + 1]) if end > start else None
     if dictionary[start : start + 1] != b"(":
         return None
-    depth = 0
-    index = start
-    while index < len(dictionary):
-        char = dictionary[index : index + 1]
-        if char == b"\\":
-            index += 2
-            continue
-        if char == b"(":
-            depth += 1
-        elif char == b")":
-            depth -= 1
-            if depth == 0:
-                return _pdf_literal_bytes(dictionary[start : index + 1])
-        index += 1
-    return None
+    end = _pdf_literal_end(dictionary, start, len(dictionary))
+    return _pdf_literal_bytes(dictionary[start:end]) if end > start else None
 
 
 def _pdf_int(dictionary: bytes, key: bytes, default: int = 0) -> int:

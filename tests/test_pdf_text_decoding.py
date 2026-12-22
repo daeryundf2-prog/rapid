@@ -9,7 +9,7 @@ import unittest
 import zlib
 from pathlib import Path
 
-from rapidtriage.core.doc_text.pdf_document import _rc4
+from rapidtriage.core.doc_text.pdf_document import _pdf_file_id, _rc4
 from rapidtriage.core.doc_text.pdf_syntax import (
     _pdf_dict_value,
     _pdf_string_at,
@@ -62,6 +62,19 @@ class StringTests(unittest.TestCase):
         ):
             with self.subTest(token=token):
                 self.assertEqual(_pdf_string_bytes(token), expected)
+
+    def test_balanced_parentheses_nest_to_any_depth(self) -> None:
+        """7.3.4.2: "Balanced pairs of parentheses within a string require no special treatment"."""
+        for text in (b"a (b (c) d) e", b"((((x))))", b"(1) (2 (3) (4 (5)))", rb"(\( (\) (z)))"):
+            with self.subTest(text=text):
+                expected = text.replace(b"\\", b"").decode()
+                self.assertEqual(one_page(b"BT /F1 10 Tf 72 720 Td (" + text + b") Tj 0 -20 Td (next) Tj ET"), expected + "\nnext")
+        damaged = b"BT /F1 10 Tf 72 720 Td " + b"(a (b (c " * 40_000 + b"Tj (kept) Tj ET"
+        self.assertEqual(one_page(damaged), "kept")
+
+    def test_file_identifier_with_nested_parentheses(self) -> None:
+        self.assertEqual(_pdf_file_id(rb"/ID [ (a(b(c))\)) <00> ]"), b"a(b(c)))")
+        self.assertEqual(_pdf_file_id(b"/ID [ (never closed"), b"")
 
     def test_hexadecimal_strings(self) -> None:
         """7.3.4.3: white space is ignored and an odd last digit is followed by an assumed 0 (<901FA> is 90 1F A0)."""
