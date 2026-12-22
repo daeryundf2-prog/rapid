@@ -16,6 +16,8 @@ from .constants import (
     DEFAULT_CLOUD_API_TIMEOUT_SECONDS,
     FUNCTIONAL_EXPANSION_BATCH_ID,
 )
+from .pagination import pagination_execution_profiles
+from .values import mapping_field
 
 
 def cloud_api_analyst_review_profile(
@@ -181,7 +183,7 @@ def cloud_api_commercial_uplift_evidence(
     report_grade_validation_plan: Mapping[str, object] | None = None,
 ) -> dict[str, object]:
     matrix = cloud_api_validation_matrix(summary, credential_handling)
-    trusted_diff = summary.get("cloud_api_trusted_diff") if isinstance(summary.get("cloud_api_trusted_diff"), Mapping) else {}
+    trusted_diff = mapping_field(summary, "cloud_api_trusted_diff")
     report_grade_validation_plan = report_grade_validation_plan or {}
     passed_validation_matrix_ids = [str(item.get("id")) for item in matrix if item.get("passed")]
     failed_validation_matrix_ids = [str(item.get("id")) for item in matrix if not item.get("passed")]
@@ -290,11 +292,7 @@ def cloud_api_acquisition_functional_profile(
         if isinstance(row.get("credential_handling"), Mapping)
         and row.get("credential_handling", {}).get("sensitive_values_redacted")
     )
-    pagination_profiles = [
-        row.get("pagination_execution_profile")
-        for row in request_rows
-        if isinstance(row.get("pagination_execution_profile"), Mapping)
-    ]
+    pagination_profiles = pagination_execution_profiles(request_rows)
     pagination_executed_count = sum(1 for profile in pagination_profiles if profile.get("executed"))
     pagination_page_count = sum(int(profile.get("page_count") or 0) for profile in pagination_profiles)
     failed_checks = [

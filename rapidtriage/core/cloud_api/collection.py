@@ -53,6 +53,112 @@ from .transport import CloudApiCollectionError, redact_headers
 from .validation_plan import cloud_api_report_grade_validation_plan
 
 
+def dry_run_request_row(
+    index: int,
+    prepared: Mapping[str, object],
+    *,
+    output_dir: Path,
+    max_response_bytes: int,
+    timeout_seconds: int,
+) -> dict[str, object]:
+    """Redacted row of a validated request that is not sent."""
+    row: dict[str, object] = {
+        "index": index,
+        "name": prepared["name"],
+        "service": prepared["service"],
+        "method": prepared["method"],
+        "url": redact_url(str(prepared["url"]), placeholder=REDACTED_VALUE),
+        "url_sha256": hashlib.sha256(str(prepared["url"]).encode("utf-8")).hexdigest(),
+        "dry_run": True,
+        "headers": redact_headers(prepared["headers"]),
+        "credential_handling": request_credential_handling(prepared),
+        "request_acquisition_profile": cloud_api_request_acquisition_profile(prepared),
+    }
+    row["cloud_api_response_parser_manifest"] = cloud_api_response_parser_manifest(
+        row,
+        output_dir=output_dir,
+        max_response_bytes=max_response_bytes,
+        timeout_seconds=timeout_seconds,
+    )
+    return row
+
+
+def collection_credential_handling(
+    *,
+    manifest: Mapping[str, object],
+    manifest_path: Path,
+    bearer_token_env: str,
+    provider_scope_profile: Mapping[str, object],
+    requests: list[dict[str, object]],
+) -> dict[str, object]:
+    """#41 credential storage boundary of the run with its authority, validation and review records."""
+    credential_handling = {
+        "bearer_token_env": bearer_token_env,
+        "tokens_written_to_output": False,
+        "headers_redacted": True,
+        "credential_storage": "environment-variable-only",
+        "commercial_gap_ids": ["#41"],
+        "scope_capture_status": "not-captured",
+        "controlled_reveal_policy": "disabled-by-default",
+        "raw_secret_reveal_allowed": False,
+        "secure_token_vault_integrated": False,
+        "token_rotation_audit_present": False,
+        "audit_required": True,
+        "legal_warning": "Use only with authorized cloud accounts/API scopes; do not paste tokens into manifests or reports.",
+    }
+    credential_handling["credential_strategy_profile"] = cloud_credential_strategy_profile(credential_handling)
+    credential_handling["credential_security_assessment"] = cloud_credential_security_assessment(credential_handling)
+    credential_handling["credential_authority_manifest"] = cloud_credential_authority_manifest(
+        manifest=manifest,
+        manifest_path=manifest_path,
+        provider_scope_profile=provider_scope_profile,
+        credential_handling=credential_handling,
+        requests=requests,
+    )
+    credential_handling["forensic_review"] = cloud_api_forensic_review(
+        gap_id="#41",
+        artifact_goal="Cloud token/credential handling, redaction, storage boundary, and audit readiness",
+        primary_evidence=[
+            f"credential_storage={credential_handling['credential_storage']}",
+            f"headers_redacted={credential_handling['headers_redacted']}",
+            f"tokens_written_to_output={credential_handling['tokens_written_to_output']}",
+            f"secure_token_vault_integrated={credential_handling['secure_token_vault_integrated']}",
+        ],
+        report_grade_assessment=credential_handling["credential_security_assessment"],
+        blockers=CLOUD_CREDENTIAL_SECURITY_BLOCKERS,
+        caveats=[
+            "Environment-variable token handling is safer than manifest tokens but is not an enterprise token vault.",
+            "Provider OAuth consent, scopes, rotation, revocation, and legal authority must be recorded for report-grade use.",
+        ],
+    )
+    credential_handling["credential_authority_profile"] = cloud_credential_authority_profile(
+        credential_handling=credential_handling,
+        provider_scope_profile=provider_scope_profile,
+        requests=requests,
+    )
+    credential_report_grade_validation_plan = cloud_credential_report_grade_validation_plan(
+        manifest_path=manifest_path,
+        credential_handling=credential_handling,
+        provider_scope_profile=provider_scope_profile,
+        requests=requests,
+    )
+    credential_handling["credential_report_grade_validation_plan"] = credential_report_grade_validation_plan
+    credential_handling["credential_report_grade_validation_plan_hash"] = credential_report_grade_validation_plan[
+        "validation_plan_sha256"
+    ]
+    credential_handling["core_accuracy_gates"] = cloud_credential_core_accuracy_gates(
+        manifest_path=manifest_path,
+        credential_handling=credential_handling,
+        requests=requests,
+    )
+    credential_handling["commercial_uplift_evidence"] = cloud_credential_commercial_uplift_evidence(
+        manifest_path=manifest_path,
+        credential_handling=credential_handling,
+        requests=requests,
+    )
+    return credential_handling
+
+
 def run_cloud_api_collection(
     manifest_path: Path,
     *,
@@ -85,26 +191,14 @@ def run_cloud_api_collection(
             allow_insecure_http=allow_insecure_http,
         )
         if dry_run:
-            dry_run_row = {
-                "index": index,
-                "name": prepared["name"],
-                "service": prepared["service"],
-                "method": prepared["method"],
-                "url": redact_url(str(prepared["url"]), placeholder=REDACTED_VALUE),
-                "url_sha256": hashlib.sha256(str(prepared["url"]).encode("utf-8")).hexdigest(),
-                "dry_run": True,
-                "headers": redact_headers(prepared["headers"]),
-                "credential_handling": request_credential_handling(prepared),
-                "request_acquisition_profile": cloud_api_request_acquisition_profile(prepared),
-            }
-            dry_run_row["cloud_api_response_parser_manifest"] = cloud_api_response_parser_manifest(
-                dry_run_row,
-                output_dir=output_dir,
-                max_response_bytes=max_response_bytes,
-                timeout_seconds=timeout_seconds,
-            )
             collected.append(
-                dry_run_row
+                dry_run_request_row(
+                    index,
+                    prepared,
+                    output_dir=output_dir,
+                    max_response_bytes=max_response_bytes,
+                    timeout_seconds=timeout_seconds,
+                )
             )
             continue
         row = execute_request(
@@ -128,68 +222,11 @@ def run_cloud_api_collection(
     provider_scope_profile = cloud_api_provider_scope_profile(manifest)
     summary["provider_scope_profile_present"] = True
     summary["provider_scope_inventory_captured"] = bool(provider_scope_profile.get("scope_inventory_captured"))
-    credential_handling = {
-        "bearer_token_env": bearer_token_env,
-        "tokens_written_to_output": False,
-        "headers_redacted": True,
-        "credential_storage": "environment-variable-only",
-        "commercial_gap_ids": ["#41"],
-        "scope_capture_status": "not-captured",
-        "controlled_reveal_policy": "disabled-by-default",
-        "raw_secret_reveal_allowed": False,
-        "secure_token_vault_integrated": False,
-        "token_rotation_audit_present": False,
-        "audit_required": True,
-        "legal_warning": "Use only with authorized cloud accounts/API scopes; do not paste tokens into manifests or reports.",
-    }
-    credential_handling["credential_strategy_profile"] = cloud_credential_strategy_profile(credential_handling)
-    credential_handling["credential_security_assessment"] = cloud_credential_security_assessment(credential_handling)
-    credential_handling["credential_authority_manifest"] = cloud_credential_authority_manifest(
+    credential_handling = collection_credential_handling(
         manifest=manifest,
         manifest_path=manifest_path,
+        bearer_token_env=bearer_token_env,
         provider_scope_profile=provider_scope_profile,
-        credential_handling=credential_handling,
-        requests=collected,
-    )
-    credential_handling["forensic_review"] = cloud_api_forensic_review(
-        gap_id="#41",
-        artifact_goal="Cloud token/credential handling, redaction, storage boundary, and audit readiness",
-        primary_evidence=[
-            f"credential_storage={credential_handling['credential_storage']}",
-            f"headers_redacted={credential_handling['headers_redacted']}",
-            f"tokens_written_to_output={credential_handling['tokens_written_to_output']}",
-            f"secure_token_vault_integrated={credential_handling['secure_token_vault_integrated']}",
-        ],
-        report_grade_assessment=credential_handling["credential_security_assessment"],
-        blockers=CLOUD_CREDENTIAL_SECURITY_BLOCKERS,
-        caveats=[
-            "Environment-variable token handling is safer than manifest tokens but is not an enterprise token vault.",
-            "Provider OAuth consent, scopes, rotation, revocation, and legal authority must be recorded for report-grade use.",
-        ],
-    )
-    credential_handling["credential_authority_profile"] = cloud_credential_authority_profile(
-        credential_handling=credential_handling,
-        provider_scope_profile=provider_scope_profile,
-        requests=collected,
-    )
-    credential_report_grade_validation_plan = cloud_credential_report_grade_validation_plan(
-        manifest_path=manifest_path,
-        credential_handling=credential_handling,
-        provider_scope_profile=provider_scope_profile,
-        requests=collected,
-    )
-    credential_handling["credential_report_grade_validation_plan"] = credential_report_grade_validation_plan
-    credential_handling["credential_report_grade_validation_plan_hash"] = credential_report_grade_validation_plan[
-        "validation_plan_sha256"
-    ]
-    credential_handling["core_accuracy_gates"] = cloud_credential_core_accuracy_gates(
-        manifest_path=manifest_path,
-        credential_handling=credential_handling,
-        requests=collected,
-    )
-    credential_handling["commercial_uplift_evidence"] = cloud_credential_commercial_uplift_evidence(
-        manifest_path=manifest_path,
-        credential_handling=credential_handling,
         requests=collected,
     )
     api_report_grade = cloud_api_report_grade_assessment()
@@ -303,13 +340,9 @@ def run_cloud_api_collection(
         ),
         "import_guidance": "Run `rapidtriage artifacts OUTPUT_DIR/responses --kind cloud-export` to normalize supported JSON responses.",
     }
-    output_path = output_dir / "rapidtriage-cloud-collect.json"
-    if not dry_run:
-        output_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    else:
-        (output_dir / "rapidtriage-cloud-collect.dry-run.json").write_text(
-            json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
-            encoding="utf-8",
-        )
-    payload["output"] = str((output_dir / ("rapidtriage-cloud-collect.dry-run.json" if dry_run else "rapidtriage-cloud-collect.json")).resolve())
+    output_path = output_dir / (
+        "rapidtriage-cloud-collect.dry-run.json" if dry_run else "rapidtriage-cloud-collect.json"
+    )
+    output_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    payload["output"] = str(output_path.resolve())
     return payload

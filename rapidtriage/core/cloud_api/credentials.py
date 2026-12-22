@@ -13,7 +13,7 @@ from .constants import (
     CLOUD_CREDENTIAL_TRUSTED_TOOLS,
 )
 from .transport import is_sensitive_header
-from .values import stable_cloud_api_json_sha256, text_value
+from .values import mapping_field, stable_cloud_api_json_sha256, text_value
 
 
 def request_credential_handling(prepared: Mapping[str, object]) -> dict[str, object]:
@@ -93,25 +93,25 @@ def cloud_credential_security_assessment(credential_handling: Mapping[str, objec
     }
 
 
+def sensitive_header_names(requests: Iterable[Mapping[str, object]]) -> list[str]:
+    """Sorted distinct credential-bearing header names of the collected requests."""
+    return sorted(
+        {
+            str(header)
+            for request in requests
+            for header in mapping_field(request, "credential_handling").get("sensitive_header_names", [])
+            if str(header)
+        }
+    )
+
+
 def cloud_credential_authority_profile(
     *,
     credential_handling: Mapping[str, object],
     provider_scope_profile: Mapping[str, object],
     requests: Iterable[Mapping[str, object]],
 ) -> dict[str, object]:
-    request_rows = list(requests)
-    sensitive_headers = sorted(
-        {
-            str(header)
-            for request in request_rows
-            for header in (
-                request.get("credential_handling", {}).get("sensitive_header_names", [])
-                if isinstance(request.get("credential_handling"), Mapping)
-                else []
-            )
-            if str(header)
-        }
-    )
+    sensitive_headers = sensitive_header_names(requests)
     return {
         "profile_version": "cloud-credential-authority-v1",
         "selected_track": "redacted-env-token-with-external-authority-records",
@@ -158,19 +158,7 @@ def cloud_credential_authority_manifest(
     credential_handling: Mapping[str, object],
     requests: Iterable[Mapping[str, object]],
 ) -> dict[str, object]:
-    request_rows = list(requests)
-    sensitive_headers = sorted(
-        {
-            str(header)
-            for request in request_rows
-            for header in (
-                request.get("credential_handling", {}).get("sensitive_header_names", [])
-                if isinstance(request.get("credential_handling"), Mapping)
-                else []
-            )
-            if str(header)
-        }
-    )
+    sensitive_headers = sensitive_header_names(requests)
     oauth_consent_record = text_value(
         manifest.get("oauth_consent_record")
         or manifest.get("consent_record_id")
@@ -270,9 +258,7 @@ def cloud_credential_authority_manifest(
         ],
         "ready_for_court_report": False,
     }
-    manifest_payload["authority_manifest_sha256"] = stable_cloud_api_json_sha256(
-        {key: value for key, value in manifest_payload.items() if key != "authority_manifest_sha256"}
-    )
+    manifest_payload["authority_manifest_sha256"] = stable_cloud_api_json_sha256(manifest_payload)
     return manifest_payload
 
 
@@ -283,26 +269,10 @@ def cloud_credential_commercial_uplift_evidence(
     requests: list[dict[str, object]],
 ) -> dict[str, object]:
     assessment = cloud_credential_security_assessment(credential_handling)
-    authority_profile = (
-        credential_handling.get("credential_authority_profile")
-        if isinstance(credential_handling.get("credential_authority_profile"), Mapping)
-        else {}
-    )
-    authority_manifest = (
-        credential_handling.get("credential_authority_manifest")
-        if isinstance(credential_handling.get("credential_authority_manifest"), Mapping)
-        else {}
-    )
-    report_grade_validation_plan = (
-        credential_handling.get("credential_report_grade_validation_plan")
-        if isinstance(credential_handling.get("credential_report_grade_validation_plan"), Mapping)
-        else {}
-    )
-    trusted_diff = (
-        credential_handling.get("credential_trusted_diff")
-        if isinstance(credential_handling.get("credential_trusted_diff"), Mapping)
-        else {}
-    )
+    authority_profile = mapping_field(credential_handling, "credential_authority_profile")
+    authority_manifest = mapping_field(credential_handling, "credential_authority_manifest")
+    report_grade_validation_plan = mapping_field(credential_handling, "credential_report_grade_validation_plan")
+    trusted_diff = mapping_field(credential_handling, "credential_trusted_diff")
     request_sensitive_headers = [
         header
         for request in requests

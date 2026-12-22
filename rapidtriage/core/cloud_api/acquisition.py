@@ -18,7 +18,8 @@ from .constants import (
     FUNCTIONAL_EXPANSION_BATCH_ID,
     RETRYABLE_HTTP_STATUS,
 )
-from .values import stable_cloud_api_json_sha256, text_value
+from .pagination import pagination_execution_profiles
+from .values import mapping_field, stable_cloud_api_json_sha256, text_value
 
 
 def cloud_api_collection_strategy_profile(
@@ -42,11 +43,7 @@ def cloud_api_collection_strategy_profile(
         and int(row.get("request_acquisition_profile", {}).get("retry_max_attempts") or 1) > 1
         for row in request_rows
     )
-    pagination_profiles = [
-        row.get("pagination_execution_profile")
-        for row in request_rows
-        if isinstance(row.get("pagination_execution_profile"), Mapping)
-    ]
+    pagination_profiles = pagination_execution_profiles(request_rows)
     pagination_executed = any(profile.get("executed") for profile in pagination_profiles)
     pagination_page_count = sum(int(profile.get("page_count") or 0) for profile in pagination_profiles)
     delta_token_hash_count = sum(len(profile.get("delta_token_sha256s") or []) for profile in pagination_profiles)
@@ -128,8 +125,8 @@ def cloud_api_provider_scope_profile(manifest: Mapping[str, object]) -> dict[str
 
 
 def cloud_api_request_acquisition_profile(prepared: Mapping[str, object]) -> dict[str, object]:
-    retry = prepared.get("retry") if isinstance(prepared.get("retry"), Mapping) else {}
-    pagination = prepared.get("pagination") if isinstance(prepared.get("pagination"), Mapping) else {}
+    retry = mapping_field(prepared, "retry")
+    pagination = mapping_field(prepared, "pagination")
     parsed = urllib.parse.urlparse(str(prepared.get("url") or ""))
     return {
         "profile_version": "cloud-api-request-acquisition-v1",
@@ -161,6 +158,11 @@ def cloud_api_request_acquisition_profile(prepared: Mapping[str, object]) -> dic
     }
 
 
+def response_status(row: Mapping[str, object]) -> int:
+    status = row.get("status") or 0
+    return int(status) if str(status).isdigit() else 0
+
+
 def cloud_api_response_parser_manifest(
     row: Mapping[str, object],
     *,
@@ -171,16 +173,8 @@ def cloud_api_response_parser_manifest(
     response_path = text_value(row.get("response_path") or "")
     response_sha256 = text_value(row.get("response_sha256") or "")
     response_size = int(row.get("response_size") or 0)
-    acquisition_profile = (
-        row.get("request_acquisition_profile")
-        if isinstance(row.get("request_acquisition_profile"), Mapping)
-        else {}
-    )
-    pagination_execution = (
-        row.get("pagination_execution_profile")
-        if isinstance(row.get("pagination_execution_profile"), Mapping)
-        else {}
-    )
+    acquisition_profile = mapping_field(row, "request_acquisition_profile")
+    pagination_execution = mapping_field(row, "pagination_execution_profile")
     dry_run = bool(row.get("dry_run"))
     parsed_status = "dry-run-no-response" if dry_run else "response-captured" if response_sha256 else "response-missing"
     source_locator = {
@@ -201,7 +195,7 @@ def cloud_api_response_parser_manifest(
         "service": text_value(row.get("service") or ""),
         "method": text_value(row.get("method") or ""),
         "url_sha256": text_value(row.get("url_sha256") or ""),
-        "status": int(row.get("status") or 0) if str(row.get("status") or "").isdigit() else 0,
+        "status": response_status(row),
         "content_type": text_value(row.get("content_type") or ""),
         "response_path": response_path,
         "response_sha256": response_sha256,
@@ -214,7 +208,7 @@ def cloud_api_response_parser_manifest(
             "citation_id": f"cloud-api-response-{int(row.get('index') or 0):03d}",
             "source_sha256": response_sha256,
             "url_sha256": text_value(row.get("url_sha256") or ""),
-            "status": int(row.get("status") or 0) if str(row.get("status") or "").isdigit() else 0,
+            "status": response_status(row),
             "response_path": response_path,
             "parser_version": "cloud-api-response-parser-manifest-v1",
         },
@@ -273,9 +267,7 @@ def cloud_api_response_parser_manifest(
             "legal-hold-record-required",
         ],
     }
-    manifest["manifest_sha256"] = stable_cloud_api_json_sha256(
-        {key: value for key, value in manifest.items() if key != "manifest_sha256"}
-    )
+    manifest["manifest_sha256"] = stable_cloud_api_json_sha256(manifest)
     return manifest
 
 
@@ -294,21 +286,9 @@ def cloud_api_acquisition_manifest(
     request_locators = []
     response_manifest_hashes = []
     for row in request_rows[:1000]:
-        acquisition_profile = (
-            row.get("request_acquisition_profile")
-            if isinstance(row.get("request_acquisition_profile"), Mapping)
-            else {}
-        )
-        response_manifest = (
-            row.get("cloud_api_response_parser_manifest")
-            if isinstance(row.get("cloud_api_response_parser_manifest"), Mapping)
-            else {}
-        )
-        pagination_execution = (
-            row.get("pagination_execution_profile")
-            if isinstance(row.get("pagination_execution_profile"), Mapping)
-            else {}
-        )
+        acquisition_profile = mapping_field(row, "request_acquisition_profile")
+        response_manifest = mapping_field(row, "cloud_api_response_parser_manifest")
+        pagination_execution = mapping_field(row, "pagination_execution_profile")
         if response_manifest.get("manifest_sha256"):
             response_manifest_hashes.append(text_value(response_manifest.get("manifest_sha256") or ""))
         request_locators.append(
@@ -320,7 +300,7 @@ def cloud_api_acquisition_manifest(
                 "url_sha256": text_value(row.get("url_sha256") or ""),
                 "response_path": text_value(row.get("response_path") or ""),
                 "response_sha256": text_value(row.get("response_sha256") or ""),
-                "status": int(row.get("status") or 0) if str(row.get("status") or "").isdigit() else 0,
+                "status": response_status(row),
                 "error": text_value(row.get("error") or ""),
                 "attempt_count": int(row.get("attempt_count") or 0),
                 "pagination_mode": text_value(acquisition_profile.get("pagination_mode") or ""),
@@ -382,7 +362,5 @@ def cloud_api_acquisition_manifest(
         ],
         "validation_status": "implemented-usable-validation-required",
     }
-    manifest["manifest_sha256"] = stable_cloud_api_json_sha256(
-        {key: value for key, value in manifest.items() if key != "manifest_sha256"}
-    )
+    manifest["manifest_sha256"] = stable_cloud_api_json_sha256(manifest)
     return manifest

@@ -43,7 +43,7 @@ from .transport import (
     url_origin,
     validate_url,
 )
-from .values import text_value
+from .values import mapping_field, text_value
 
 
 def load_manifest(path: Path) -> Mapping[str, object]:
@@ -115,12 +115,12 @@ def execute_request(
         "credential_handling": request_credential_handling(prepared),
         "request_acquisition_profile": cloud_api_request_acquisition_profile(prepared),
     }
-    retry = prepared.get("retry") if isinstance(prepared.get("retry"), Mapping) else {}
+    retry = mapping_field(prepared, "retry")
     max_attempts = int(retry.get("max_attempts") or DEFAULT_CLOUD_API_MAX_RETRY_ATTEMPTS)
     retry_statuses = {int(status) for status in retry.get("retry_statuses", []) or []}
     backoff_seconds = float(retry.get("backoff_seconds") or 0)
     attempts: list[dict[str, object]] = []
-    pagination = prepared.get("pagination") if isinstance(prepared.get("pagination"), Mapping) else {}
+    pagination = mapping_field(prepared, "pagination")
     pagination_profile = new_pagination_execution_profile(pagination)
     original_url = str(prepared["url"])
     original_origin = url_origin(original_url)
@@ -297,40 +297,25 @@ def fetch_cloud_api_page(
                     "reason": exc.reason,
                     "attempts": attempts,
                 }
-        except urllib.error.URLError as exc:
-            retryable = attempt < max_attempts
-            attempts.append(
-                {
-                    "page": page_number,
-                    "attempt": attempt,
-                    "error": "url-error",
-                    "reason": str(exc.reason),
-                    "retryable": retryable,
-                }
-            )
-            if not retryable:
-                return {
-                    "page": page_number,
-                    "error": "url-error",
-                    "reason": str(exc.reason),
-                    "attempts": attempts,
-                }
         except OSError as exc:
+            is_url_error = isinstance(exc, urllib.error.URLError)
+            error = "url-error" if is_url_error else "io-error"
+            reason = str(exc.reason if is_url_error else exc)
             retryable = attempt < max_attempts
             attempts.append(
                 {
                     "page": page_number,
                     "attempt": attempt,
-                    "error": "io-error",
-                    "reason": str(exc),
+                    "error": error,
+                    "reason": reason,
                     "retryable": retryable,
                 }
             )
             if not retryable:
                 return {
                     "page": page_number,
-                    "error": "io-error",
-                    "reason": str(exc),
+                    "error": error,
+                    "reason": reason,
                     "attempts": attempts,
                 }
         if attempt < max_attempts and backoff_seconds:

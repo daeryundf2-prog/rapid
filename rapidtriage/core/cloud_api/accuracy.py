@@ -15,7 +15,7 @@ from .constants import (
     CLOUD_CREDENTIAL_TRUSTED_DIFF_BLOCKER,
     CLOUD_CREDENTIAL_TRUSTED_TOOLS,
 )
-from .values import text_value
+from .values import mapping_field, text_value
 
 
 def cloud_api_core_accuracy_gates(
@@ -44,21 +44,13 @@ def cloud_api_core_accuracy_gates(
             evidence_refs.append(f"response_sha256:{request['response_sha256']}")
         if request.get("response_path"):
             evidence_refs.append(f"response_path:{request['response_path']}")
-        response_manifest = (
-            request.get("cloud_api_response_parser_manifest")
-            if isinstance(request.get("cloud_api_response_parser_manifest"), Mapping)
-            else {}
-        )
+        response_manifest = mapping_field(request, "cloud_api_response_parser_manifest")
         if response_manifest.get("manifest_sha256"):
             evidence_refs.append(f"response_parser_manifest_sha256:{response_manifest['manifest_sha256']}")
-        pagination_profile = (
-            request.get("pagination_execution_profile")
-            if isinstance(request.get("pagination_execution_profile"), Mapping)
-            else {}
-        )
+        pagination_profile = mapping_field(request, "pagination_execution_profile")
         if pagination_profile.get("profile_sha256"):
             evidence_refs.append(f"pagination_profile_sha256:{pagination_profile['profile_sha256']}")
-    trusted_diff = summary.get("cloud_api_trusted_diff") if isinstance(summary.get("cloud_api_trusted_diff"), Mapping) else {}
+    trusted_diff = mapping_field(summary, "cloud_api_trusted_diff")
     if trusted_diff:
         evidence_refs.append(f"trusted_diff_status:{trusted_diff.get('status', '')}")
         evidence_refs.append(f"trusted_tool:{trusted_diff.get('trusted_tool', '')}")
@@ -192,7 +184,7 @@ def cloud_credential_core_accuracy_gates(
         f"bearer_token_env:{credential_handling.get('bearer_token_env', '')}",
     ]
     for request in requests[:5]:
-        handling = request.get("credential_handling") if isinstance(request.get("credential_handling"), Mapping) else {}
+        handling = mapping_field(request, "credential_handling")
         if handling.get("sensitive_header_names"):
             evidence_refs.append(f"sensitive_headers:{','.join(str(item) for item in handling['sensitive_header_names'])}")
 
@@ -209,19 +201,11 @@ def cloud_credential_core_accuracy_gates(
         satisfied.append("legal authority warning")
     if credential_handling.get("credential_strategy_profile"):
         satisfied.append("credential strategy profile")
-    authority_profile = (
-        credential_handling.get("credential_authority_profile")
-        if isinstance(credential_handling.get("credential_authority_profile"), Mapping)
-        else {}
-    )
+    authority_profile = mapping_field(credential_handling, "credential_authority_profile")
     if authority_profile:
         satisfied.append("credential authority profile")
         evidence_refs.append(f"authority_profile_version:{authority_profile.get('profile_version', '')}")
-    authority_manifest = (
-        credential_handling.get("credential_authority_manifest")
-        if isinstance(credential_handling.get("credential_authority_manifest"), Mapping)
-        else {}
-    )
+    authority_manifest = mapping_field(credential_handling, "credential_authority_manifest")
     if authority_manifest:
         satisfied.append("credential authority manifest")
         evidence_refs.append(
@@ -229,11 +213,7 @@ def cloud_credential_core_accuracy_gates(
         )
         if authority_manifest.get("raw_secret_values_stored") is False:
             satisfied.append("authority manifest stores no raw secrets")
-    report_grade_validation_plan = (
-        credential_handling.get("credential_report_grade_validation_plan")
-        if isinstance(credential_handling.get("credential_report_grade_validation_plan"), Mapping)
-        else {}
-    )
+    report_grade_validation_plan = mapping_field(credential_handling, "credential_report_grade_validation_plan")
     if report_grade_validation_plan:
         satisfied.append("credential report-grade validation plan")
         evidence_refs.append(
@@ -245,11 +225,7 @@ def cloud_credential_core_accuracy_gates(
         credential_handling.get("raw_secret_reveal_allowed")
     ):
         satisfied.append("controlled reveal disabled by default")
-    trusted_diff = (
-        credential_handling.get("credential_trusted_diff")
-        if isinstance(credential_handling.get("credential_trusted_diff"), Mapping)
-        else {}
-    )
+    trusted_diff = mapping_field(credential_handling, "credential_trusted_diff")
     if trusted_diff:
         evidence_refs.append(f"trusted_diff_status:{trusted_diff.get('status', '')}")
         evidence_refs.append(f"trusted_tool:{trusted_diff.get('trusted_tool', '')}")

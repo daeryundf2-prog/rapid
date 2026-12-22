@@ -44,12 +44,14 @@ def normalize_pagination_config(value: object) -> dict[str, object]:
     }
 
 
-def cloud_api_pagination_summary(requests: Iterable[Mapping[str, object]]) -> dict[str, object]:
-    profiles = [
-        row.get("pagination_execution_profile")
-        for row in requests
-        if isinstance(row.get("pagination_execution_profile"), Mapping)
+def pagination_execution_profiles(requests: Iterable[Mapping[str, object]]) -> list[Mapping[str, object]]:
+    return [
+        profile for row in requests if isinstance(profile := row.get("pagination_execution_profile"), Mapping)
     ]
+
+
+def cloud_api_pagination_summary(requests: Iterable[Mapping[str, object]]) -> dict[str, object]:
+    profiles = pagination_execution_profiles(requests)
     return {
         "pagination_profile_count": len(profiles),
         "pagination_executed_count": sum(1 for profile in profiles if profile.get("executed")),
