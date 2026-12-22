@@ -12,6 +12,7 @@ from ..constants import (
     EVIDENCE_SELECTION_REPORT_GRADE_VALIDATION_PLAN_VERSION,
 )
 from ..helpers import parse_json_list, parse_json_object, stable_payload_sha256
+from ..validation_plans import external_slot, ready_slot
 from .uplift import case_report_commercial_uplift_evidence
 
 
@@ -230,47 +231,41 @@ def build_evidence_selection_history_report_grade_validation_plan(
 ) -> dict[str, object]:
     history_rows = list(history_rows)
     ready_slots = [
-        {
-            "slot_id": "evidence-history-version-rows",
-            "status": "complete",
-            "evidence": {"history_row_count": int(history_manifest.get("history_row_count") or 0)},
-        },
-        {
-            "slot_id": "evidence-history-changed-fields",
-            "status": "complete",
-            "evidence": {"changed_field_counts": dict(integrity_profile.get("changed_field_counts") or {})},
-        },
-        {
-            "slot_id": "evidence-history-previous-current-state",
-            "status": "complete",
-            "evidence": {
+        ready_slot(
+            "evidence-history-version-rows",
+            {"history_row_count": int(history_manifest.get("history_row_count") or 0)},
+        ),
+        ready_slot(
+            "evidence-history-changed-fields",
+            {"changed_field_counts": dict(integrity_profile.get("changed_field_counts") or {})},
+        ),
+        ready_slot(
+            "evidence-history-previous-current-state",
+            {
                 "rows_with_previous_or_current": sum(
                     1
                     for row in history_rows
                     if row.get("previous") is not None or row.get("current") is not None
                 )
             },
-        },
-        {
-            "slot_id": "evidence-history-report-inclusion-changes",
-            "status": "complete",
-            "evidence": {
+        ),
+        ready_slot(
+            "evidence-history-report-inclusion-changes",
+            {
                 "include_in_report_change_count": int(integrity_profile.get("include_in_report_change_count") or 0)
             },
-        },
-        {
-            "slot_id": "evidence-history-row-hashes-and-chain",
-            "status": "complete",
-            "evidence": {
+        ),
+        ready_slot(
+            "evidence-history-row-hashes-and-chain",
+            {
                 "row_hash_count": int(integrity_profile.get("row_hash_count") or 0),
                 "history_head_hash": integrity_profile.get("head_hash"),
                 "manifest_hash": history_manifest.get("manifest_hash"),
             },
-        },
-        {
-            "slot_id": "evidence-history-source-locators-and-local-append-only",
-            "status": "complete",
-            "evidence": {
+        ),
+        ready_slot(
+            "evidence-history-source-locators-and-local-append-only",
+            {
                 "history_viewer_locator_count": int(history_manifest.get("history_viewer_locator_count") or 0),
                 "database_enforced_append_only": bool(
                     (history_manifest.get("append_only_enforcement") or {}).get("database_enforced_append_only")
@@ -278,45 +273,39 @@ def build_evidence_selection_history_report_grade_validation_plan(
                     else False
                 ),
             },
-        },
+        ),
     ]
     blocking_slots = [
-        {
-            "slot_id": "evidence-history-signed-multi-user-history",
-            "status": "external-required",
-            "blocker": "signed-multi-user-history-required",
-            "required_evidence": "signed multi-user history export with user identity, timestamps, and immutable history proofs",
-        },
-        {
-            "slot_id": "evidence-history-trusted-diff",
-            "status": "external-required",
-            "blocker": "trusted-evidence-history-diff-required",
-            "required_evidence": "trusted history manifest diff against independently generated review-history output",
-        },
-        {
-            "slot_id": "evidence-history-conflict-handling",
-            "status": "external-required",
-            "blocker": "multi-user-conflict-handling-required",
-            "required_evidence": "multi-user conflict creation, resolution, replay, and audit evidence",
-        },
-        {
-            "slot_id": "evidence-history-database-trigger-review",
-            "status": "external-required",
-            "blocker": "database-trigger-enforcement-review-required",
-            "required_evidence": "independent review proving update/delete trigger enforcement for history rows",
-        },
-        {
-            "slot_id": "evidence-history-reviewer-identity-rbac",
-            "status": "external-required",
-            "blocker": "reviewer-identity-rbac-corpus-required",
-            "required_evidence": "RBAC/reviewer identity corpus linking history rows to authenticated analysts",
-        },
-        {
-            "slot_id": "evidence-history-replay-corpus",
-            "status": "external-required",
-            "blocker": "history-replay-corpus-required",
-            "required_evidence": "known-answer replay corpus for report inclusion, status, tags, notes, assignee, and priority changes",
-        },
+        external_slot(
+            "evidence-history-signed-multi-user-history",
+            "signed-multi-user-history-required",
+            "signed multi-user history export with user identity, timestamps, and immutable history proofs",
+        ),
+        external_slot(
+            "evidence-history-trusted-diff",
+            "trusted-evidence-history-diff-required",
+            "trusted history manifest diff against independently generated review-history output",
+        ),
+        external_slot(
+            "evidence-history-conflict-handling",
+            "multi-user-conflict-handling-required",
+            "multi-user conflict creation, resolution, replay, and audit evidence",
+        ),
+        external_slot(
+            "evidence-history-database-trigger-review",
+            "database-trigger-enforcement-review-required",
+            "independent review proving update/delete trigger enforcement for history rows",
+        ),
+        external_slot(
+            "evidence-history-reviewer-identity-rbac",
+            "reviewer-identity-rbac-corpus-required",
+            "RBAC/reviewer identity corpus linking history rows to authenticated analysts",
+        ),
+        external_slot(
+            "evidence-history-replay-corpus",
+            "history-replay-corpus-required",
+            "known-answer replay corpus for report inclusion, status, tags, notes, assignee, and priority changes",
+        ),
     ]
     plan_core: dict[str, object] = {
         "profile_version": EVIDENCE_SELECTION_REPORT_GRADE_VALIDATION_PLAN_VERSION,

@@ -16,6 +16,7 @@ from ..trusted_diffs import (
     missing_integrity_trusted_diff,
     report_reproducibility_core_accuracy_gates,
 )
+from ..validation_plans import blocked_slot, external_slot, ready_slot
 
 
 def build_report_replay_manifest(
@@ -148,129 +149,107 @@ def build_report_reproducibility_report_grade_validation_plan(
 ) -> dict[str, object]:
     trusted_status = str(trusted_diff.get("status") or "missing") if trusted_diff else "missing"
     ready_slots = [
-        {
-            "slot_id": "report-stable-payload-hash",
-            "status": "complete",
-            "evidence": {"stable_payload_sha256": stable_hash},
-        },
-        {
-            "slot_id": "report-deterministic-ordering",
-            "status": "complete",
-            "evidence": {"deterministic_sort": deterministic_sort},
-        },
-        {
-            "slot_id": "report-item-citation-row-hashes",
-            "status": "complete",
-            "evidence": {
+        ready_slot("report-stable-payload-hash", {"stable_payload_sha256": stable_hash}),
+        ready_slot("report-deterministic-ordering", {"deterministic_sort": deterministic_sort}),
+        ready_slot(
+            "report-item-citation-row-hashes",
+            {
                 "item_count": item_count,
                 "citation_count": citation_count,
                 "item_row_hash_count": len(report_replay_manifest.get("item_row_hashes") or []),
                 "citation_row_hash_count": len(report_replay_manifest.get("citation_row_hashes") or []),
             },
-        },
-        {
-            "slot_id": "report-replay-manifest",
-            "status": "complete",
-            "evidence": {
+        ),
+        ready_slot(
+            "report-replay-manifest",
+            {
                 "manifest_hash": report_replay_manifest.get("manifest_hash"),
                 "row_hash_set_hash": report_replay_manifest.get("row_hash_set_hash"),
             },
-        },
-        {
-            "slot_id": "report-replay-contract",
-            "status": "complete",
-            "evidence": {
+        ),
+        ready_slot(
+            "report-replay-contract",
+            {
                 "replay_contract_hash": report_replay_manifest.get("replay_contract_hash"),
                 "volatile_fields": list(volatile_fields),
             },
-        },
-        {
-            "slot_id": "report-reproducibility-trusted-diff-disclosure",
-            "status": "complete",
-            "evidence": {
+        ),
+        ready_slot(
+            "report-reproducibility-trusted-diff-disclosure",
+            {
                 "trusted_diff_status": trusted_status,
                 "trusted_tool": str((trusted_diff or {}).get("trusted_tool") or ""),
             },
-        },
+        ),
     ]
     blocking_slots: list[dict[str, object]] = []
     if not stable_hash:
         blocking_slots.append(
-            {
-                "slot_id": "report-stable-payload-hash-present",
-                "status": "blocked",
-                "blocker": "stable-payload-hash-required",
-                "required_evidence": "stable payload SHA-256 for the deterministic report export",
-            }
+            blocked_slot(
+                "report-stable-payload-hash-present",
+                "stable-payload-hash-required",
+                "stable payload SHA-256 for the deterministic report export",
+            )
         )
     if len(report_replay_manifest.get("item_row_hashes") or []) != item_count:
         blocking_slots.append(
-            {
-                "slot_id": "report-item-row-hash-completeness",
-                "status": "blocked",
-                "blocker": "report-item-row-hash-completeness-required",
-                "required_evidence": "row hash for every stable report item",
-            }
+            blocked_slot(
+                "report-item-row-hash-completeness",
+                "report-item-row-hash-completeness-required",
+                "row hash for every stable report item",
+            )
         )
     if len(report_replay_manifest.get("citation_row_hashes") or []) != citation_count:
         blocking_slots.append(
-            {
-                "slot_id": "report-citation-row-hash-completeness",
-                "status": "blocked",
-                "blocker": "report-citation-row-hash-completeness-required",
-                "required_evidence": "row hash for every citation index row",
-            }
+            blocked_slot(
+                "report-citation-row-hash-completeness",
+                "report-citation-row-hash-completeness-required",
+                "row hash for every citation index row",
+            )
         )
     if not report_replay_manifest.get("manifest_hash") or not report_replay_manifest.get("replay_contract_hash"):
         blocking_slots.append(
-            {
-                "slot_id": "report-replay-manifest-complete",
-                "status": "blocked",
-                "blocker": "report-replay-manifest-completeness-required",
-                "required_evidence": "report replay manifest hash and replay contract hash",
-            }
+            blocked_slot(
+                "report-replay-manifest-complete",
+                "report-replay-manifest-completeness-required",
+                "report replay manifest hash and replay contract hash",
+            )
         )
     if trusted_status != "pass":
         blocking_slots.append(
-            {
-                "slot_id": "report-trusted-replay-manifest-diff",
-                "status": "external-required",
-                "blocker": REPORT_REPRODUCIBILITY_TRUSTED_DIFF_BLOCKER_89,
-                "required_evidence": "trusted report replay manifest diff over stable hash, counts, row hashes, and replay contract",
-            }
+            external_slot(
+                "report-trusted-replay-manifest-diff",
+                REPORT_REPRODUCIBILITY_TRUSTED_DIFF_BLOCKER_89,
+                "trusted report replay manifest diff over stable hash, counts, row hashes, and replay contract",
+            )
         )
     blocking_slots.extend(
         [
-            {
-                "slot_id": "cross-platform-byte-for-byte-replay",
-                "status": "external-required",
-                "blocker": "cross-platform-byte-for-byte-replay-required",
-                "required_evidence": "same input produces byte-equivalent JSON/Markdown/report artifacts on supported OS targets",
-            },
-            {
-                "slot_id": "same-input-repeat-run-log",
-                "status": "external-required",
-                "blocker": "same-input-repeat-run-log-required",
-                "required_evidence": "two or more same-input rerun logs showing identical stable payload/replay manifest hashes",
-            },
-            {
-                "slot_id": "report-template-version-lock",
-                "status": "external-required",
-                "blocker": "report-template-version-lock-required",
-                "required_evidence": "versioned report templates and schema version lock for the shipped build",
-            },
-            {
-                "slot_id": "volatile-field-normalization-review",
-                "status": "external-required",
-                "blocker": "volatile-field-normalization-review-required",
-                "required_evidence": "review of generated_at, path, environment, and case-updated fields excluded or normalized for replay",
-            },
-            {
-                "slot_id": "release-build-replay-evidence",
-                "status": "external-required",
-                "blocker": "release-build-replay-evidence-required",
-                "required_evidence": "release-build replay evidence tied to the final packaged binary/version",
-            },
+            external_slot(
+                "cross-platform-byte-for-byte-replay",
+                "cross-platform-byte-for-byte-replay-required",
+                "same input produces byte-equivalent JSON/Markdown/report artifacts on supported OS targets",
+            ),
+            external_slot(
+                "same-input-repeat-run-log",
+                "same-input-repeat-run-log-required",
+                "two or more same-input rerun logs showing identical stable payload/replay manifest hashes",
+            ),
+            external_slot(
+                "report-template-version-lock",
+                "report-template-version-lock-required",
+                "versioned report templates and schema version lock for the shipped build",
+            ),
+            external_slot(
+                "volatile-field-normalization-review",
+                "volatile-field-normalization-review-required",
+                "review of generated_at, path, environment, and case-updated fields excluded or normalized for replay",
+            ),
+            external_slot(
+                "release-build-replay-evidence",
+                "release-build-replay-evidence-required",
+                "release-build replay evidence tied to the final packaged binary/version",
+            ),
         ]
     )
     plan_core: dict[str, object] = {

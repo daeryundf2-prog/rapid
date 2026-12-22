@@ -14,6 +14,7 @@ from ..constants import (
     SOURCE_PROVENANCE_TRUSTED_DIFF_BLOCKER_90,
 )
 from ..helpers import stable_payload_sha256
+from ..validation_plans import blocked_slot, external_slot, ready_slot
 from .comparison import (
     integrity_trusted_diff_result,
     missing_integrity_trusted_diff,
@@ -99,170 +100,151 @@ def build_source_provenance_report_grade_validation_plan(
         else {}
     )
     ready_slots = [
-        {
-            "slot_id": "source-path-and-locator",
-            "status": "complete",
-            "evidence": {
+        ready_slot(
+            "source-path-and-locator",
+            {
                 "source_path": str(provenance.get("source_path") or ""),
                 "source_locator_hash": str(provenance.get("source_locator_hash") or ""),
                 "source_locator_present": bool(source_locator),
                 "source_viewer_locator_present": bool(source_viewer_locator),
             },
-        },
-        {
-            "slot_id": "source-and-record-hashes",
-            "status": "complete",
-            "evidence": {
+        ),
+        ready_slot(
+            "source-and-record-hashes",
+            {
                 "source_hash_algorithms": sorted(str(key) for key in hashes.keys()),
                 "record_hash_algorithms": sorted(str(key) for key in record_hashes.keys()),
                 "row_citation_hash": str(provenance.get("row_citation_hash") or ""),
             },
-        },
-        {
-            "slot_id": "parser-identity-and-confidence",
-            "status": "complete",
-            "evidence": {
+        ),
+        ready_slot(
+            "parser-identity-and-confidence",
+            {
                 "parser": str(provenance.get("parser") or ""),
                 "parser_version": str(provenance.get("parser_version") or ""),
                 "parser_confidence": provenance.get("parser_confidence"),
                 "parser_manifest_hash_count": len(parser_manifest_hashes),
             },
-        },
-        {
-            "slot_id": "offset-source-index-and-citation",
-            "status": "complete",
-            "evidence": {
+        ),
+        ready_slot(
+            "offset-source-index-and-citation",
+            {
                 "record_offset": provenance.get("record_offset"),
                 "source_index": provenance.get("source_index"),
                 "source_citation_package_hash": str(provenance.get("source_citation_package_hash") or ""),
                 "source_read_citation_id": str(provenance.get("source_read_citation_id") or ""),
             },
-        },
-        {
-            "slot_id": "review-and-reportability-state",
-            "status": "complete",
-            "evidence": {
+        ),
+        ready_slot(
+            "review-and-reportability-state",
+            {
                 "review_status": str(provenance.get("review_status") or ""),
                 "verification_status": str(provenance.get("verification_status") or ""),
                 "reportability": str(provenance.get("reportability") or ""),
                 "evidence_strength": str(provenance.get("evidence_strength") or ""),
             },
-        },
-        {
-            "slot_id": "provenance-row-and-field-presence-manifest",
-            "status": "complete",
-            "evidence": {
+        ),
+        ready_slot(
+            "provenance-row-and-field-presence-manifest",
+            {
                 "provenance_row_hash": str(provenance_manifest.get("provenance_row_hash") or ""),
                 "manifest_hash": str(provenance_manifest.get("manifest_hash") or ""),
                 "field_presence_hash": str(provenance_manifest.get("field_presence_hash") or ""),
                 "completeness_score": provenance_manifest.get("completeness_score"),
             },
-        },
-        {
-            "slot_id": "trusted-provenance-diff-disclosure",
-            "status": "complete",
-            "evidence": {
+        ),
+        ready_slot(
+            "trusted-provenance-diff-disclosure",
+            {
                 "trusted_diff_status": trusted_status,
                 "trusted_tool": str((trusted_diff or {}).get("trusted_tool") or ""),
             },
-        },
+        ),
     ]
     blocking_slots: list[dict[str, object]] = []
     if not provenance.get("source_path") and not source_locator:
         blocking_slots.append(
-            {
-                "slot_id": "source-path-or-locator",
-                "status": "blocked",
-                "blocker": "source-path-or-locator-required",
-                "required_evidence": "source path or structured source locator for every report item",
-            }
+            blocked_slot(
+                "source-path-or-locator",
+                "source-path-or-locator-required",
+                "source path or structured source locator for every report item",
+            )
         )
     if not hashes and not record_hashes:
         blocking_slots.append(
-            {
-                "slot_id": "source-or-record-hash",
-                "status": "blocked",
-                "blocker": "source-or-record-hash-required",
-                "required_evidence": "source SHA-256 or record/content hash for every report item",
-            }
+            blocked_slot(
+                "source-or-record-hash",
+                "source-or-record-hash-required",
+                "source SHA-256 or record/content hash for every report item",
+            )
         )
     if not provenance.get("parser") or not provenance.get("parser_version"):
         blocking_slots.append(
-            {
-                "slot_id": "parser-version",
-                "status": "blocked",
-                "blocker": "parser-version-required",
-                "required_evidence": "parser name and parser version for every report item",
-            }
+            blocked_slot(
+                "parser-version",
+                "parser-version-required",
+                "parser name and parser version for every report item",
+            )
         )
     if not provenance.get("review_status") or not provenance.get("reportability"):
         blocking_slots.append(
-            {
-                "slot_id": "review-reportability",
-                "status": "blocked",
-                "blocker": "review-reportability-required",
-                "required_evidence": "review status and reportability decision for every report item",
-            }
+            blocked_slot(
+                "review-reportability",
+                "review-reportability-required",
+                "review status and reportability decision for every report item",
+            )
         )
     if not provenance_manifest.get("manifest_hash") or not provenance_manifest.get("provenance_row_hash"):
         blocking_slots.append(
-            {
-                "slot_id": "provenance-manifest-complete",
-                "status": "blocked",
-                "blocker": "provenance-manifest-completeness-required",
-                "required_evidence": "provenance row hash, field-presence hash, and manifest hash",
-            }
+            blocked_slot(
+                "provenance-manifest-complete",
+                "provenance-manifest-completeness-required",
+                "provenance row hash, field-presence hash, and manifest hash",
+            )
         )
     if float(provenance_manifest.get("completeness_score") or 0.0) < 1.0:
         blocking_slots.append(
-            {
-                "slot_id": "required-field-completeness",
-                "status": "blocked",
-                "blocker": "provenance-required-field-completeness-required",
-                "required_evidence": "all required provenance fields present in each row manifest",
-            }
+            blocked_slot(
+                "required-field-completeness",
+                "provenance-required-field-completeness-required",
+                "all required provenance fields present in each row manifest",
+            )
         )
     if trusted_status != "pass":
         blocking_slots.append(
-            {
-                "slot_id": "trusted-report-provenance-manifest-diff",
-                "status": "external-required",
-                "blocker": SOURCE_PROVENANCE_TRUSTED_DIFF_BLOCKER_90,
-                "required_evidence": "trusted provenance manifest diff over source path, hashes, parser, offset, review, and reportability fields",
-            }
+            external_slot(
+                "trusted-report-provenance-manifest-diff",
+                SOURCE_PROVENANCE_TRUSTED_DIFF_BLOCKER_90,
+                "trusted provenance manifest diff over source path, hashes, parser, offset, review, and reportability fields",
+            )
         )
     blocking_slots.extend(
         [
-            {
-                "slot_id": "all-parser-provenance-corpus",
-                "status": "external-required",
-                "blocker": "all-parser-provenance-corpus-required",
-                "required_evidence": "fixture corpus proving provenance completeness across every parser family",
-            },
-            {
-                "slot_id": "final-report-template-provenance-review",
-                "status": "external-required",
-                "blocker": "final-report-template-provenance-review-required",
-                "required_evidence": "final report template review proving source provenance is visible for every cited item",
-            },
-            {
-                "slot_id": "source-citation-viewer-roundtrip",
-                "status": "external-required",
-                "blocker": "source-citation-viewer-roundtrip-required",
-                "required_evidence": "source viewer round-trip from report citation back to original source and hash",
-            },
-            {
-                "slot_id": "offset-locator-trusted-diff",
-                "status": "external-required",
-                "blocker": "offset-locator-trusted-diff-required",
-                "required_evidence": "trusted diff for parser offsets, source indexes, and viewer locators",
-            },
-            {
-                "slot_id": "parser-version-release-lock",
-                "status": "external-required",
-                "blocker": "parser-version-release-lock-required",
-                "required_evidence": "release-build parser/version inventory locked to the report export",
-            },
+            external_slot(
+                "all-parser-provenance-corpus",
+                "all-parser-provenance-corpus-required",
+                "fixture corpus proving provenance completeness across every parser family",
+            ),
+            external_slot(
+                "final-report-template-provenance-review",
+                "final-report-template-provenance-review-required",
+                "final report template review proving source provenance is visible for every cited item",
+            ),
+            external_slot(
+                "source-citation-viewer-roundtrip",
+                "source-citation-viewer-roundtrip-required",
+                "source viewer round-trip from report citation back to original source and hash",
+            ),
+            external_slot(
+                "offset-locator-trusted-diff",
+                "offset-locator-trusted-diff-required",
+                "trusted diff for parser offsets, source indexes, and viewer locators",
+            ),
+            external_slot(
+                "parser-version-release-lock",
+                "parser-version-release-lock-required",
+                "release-build parser/version inventory locked to the report export",
+            ),
         ]
     )
     plan_core: dict[str, object] = {

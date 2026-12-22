@@ -13,6 +13,7 @@ from ..constants import (
     PARSER_CONFIDENCE_TRUSTED_DIFF_BLOCKER_91,
 )
 from ..helpers import optional_float, stable_payload_sha256
+from ..validation_plans import blocked_slot, external_slot, ready_slot
 
 
 def parser_confidence_band(parser_confidence: object) -> str:
@@ -126,103 +127,88 @@ def build_parser_confidence_report_grade_validation_plan(
         else {}
     )
     ready_slots = [
-        {
-            "slot_id": "parser-confidence-band-and-score",
-            "status": "complete",
-            "evidence": {
+        ready_slot(
+            "parser-confidence-band-and-score",
+            {
                 "parser_confidence": confidence_score,
                 "confidence_band": str(confidence_manifest.get("confidence_band") or ""),
             },
-        },
-        {
-            "slot_id": "reportability-and-score",
-            "status": "complete",
-            "evidence": {
+        ),
+        ready_slot(
+            "reportability-and-score",
+            {
                 "reportability": reportability,
                 "reportability_score": confidence_manifest.get("reportability_score"),
             },
-        },
-        {
-            "slot_id": "coverage-warning-evidence-strength",
-            "status": "complete",
-            "evidence": {
+        ),
+        ready_slot(
+            "coverage-warning-evidence-strength",
+            {
                 "coverage_status": coverage_status,
                 "warning_count": len(warnings),
                 "evidence_strength": evidence_strength,
             },
-        },
-        {
-            "slot_id": "calibration-manifest",
-            "status": "complete",
-            "evidence": {
+        ),
+        ready_slot(
+            "calibration-manifest",
+            {
                 "manifest_hash": str(confidence_manifest.get("manifest_hash") or ""),
                 "calibration_field_presence_hash": str(
                     confidence_manifest.get("calibration_field_presence_hash") or ""
                 ),
             },
-        },
-        {
-            "slot_id": "calibration-basis",
-            "status": "complete",
-            "evidence": {
+        ),
+        ready_slot(
+            "calibration-basis",
+            {
                 "basis": list(confidence_manifest.get("calibration_basis") or []),
                 "field_presence": dict(calibration_field_presence),
             },
-        },
-        {
-            "slot_id": "trusted-calibration-diff-disclosure",
-            "status": "complete",
-            "evidence": {
+        ),
+        ready_slot(
+            "trusted-calibration-diff-disclosure",
+            {
                 "trusted_diff_status": trusted_status,
                 "trusted_tool": str((trusted_diff or {}).get("trusted_tool") or ""),
             },
-        },
+        ),
     ]
     blocking_slots: list[dict[str, object]] = []
     if confidence_score is None:
         blocking_slots.append(
-            {
-                "slot_id": "parser-confidence-present",
-                "status": "blocked",
-                "blocker": "parser-confidence-required",
-                "required_evidence": "parser confidence value for every report item",
-            }
+            blocked_slot(
+                "parser-confidence-present",
+                "parser-confidence-required",
+                "parser confidence value for every report item",
+            )
         )
     if not reportability:
         blocking_slots.append(
-            {
-                "slot_id": "reportability-state",
-                "status": "blocked",
-                "blocker": "reportability-state-required",
-                "required_evidence": "reportability decision for every report item",
-            }
+            blocked_slot(
+                "reportability-state",
+                "reportability-state-required",
+                "reportability decision for every report item",
+            )
         )
     if not coverage_status:
         blocking_slots.append(
-            {
-                "slot_id": "coverage-status",
-                "status": "blocked",
-                "blocker": "coverage-status-required",
-                "required_evidence": "parser coverage status for every report item",
-            }
+            blocked_slot("coverage-status", "coverage-status-required", "parser coverage status for every report item")
         )
     if not evidence_strength:
         blocking_slots.append(
-            {
-                "slot_id": "evidence-strength",
-                "status": "blocked",
-                "blocker": "evidence-strength-required",
-                "required_evidence": "evidence-strength classification for every report item",
-            }
+            blocked_slot(
+                "evidence-strength",
+                "evidence-strength-required",
+                "evidence-strength classification for every report item",
+            )
         )
     if not confidence_manifest.get("manifest_hash") or not confidence_manifest.get("calibration_field_presence_hash"):
         blocking_slots.append(
-            {
-                "slot_id": "confidence-calibration-manifest-complete",
-                "status": "blocked",
-                "blocker": "parser-confidence-calibration-manifest-required",
-                "required_evidence": "calibration manifest hash and field-presence hash",
-            }
+            blocked_slot(
+                "confidence-calibration-manifest-complete",
+                "parser-confidence-calibration-manifest-required",
+                "calibration manifest hash and field-presence hash",
+            )
         )
     missing_fields = [key for key, present in calibration_field_presence.items() if not present]
     if missing_fields:
@@ -237,45 +223,39 @@ def build_parser_confidence_report_grade_validation_plan(
         )
     if trusted_status != "pass":
         blocking_slots.append(
-            {
-                "slot_id": "trusted-parser-confidence-calibration-diff",
-                "status": "external-required",
-                "blocker": PARSER_CONFIDENCE_TRUSTED_DIFF_BLOCKER_91,
-                "required_evidence": "trusted calibration manifest diff over confidence, band, score, reportability, coverage, warnings, and evidence strength",
-            }
+            external_slot(
+                "trusted-parser-confidence-calibration-diff",
+                PARSER_CONFIDENCE_TRUSTED_DIFF_BLOCKER_91,
+                "trusted calibration manifest diff over confidence, band, score, reportability, coverage, warnings, and evidence strength",
+            )
         )
     blocking_slots.extend(
         [
-            {
-                "slot_id": "parser-specific-calibration-table",
-                "status": "external-required",
-                "blocker": "parser-specific-calibration-table-required",
-                "required_evidence": "per-parser confidence calibration table and threshold rationale",
-            },
-            {
-                "slot_id": "cross-tool-confidence-validation",
-                "status": "external-required",
-                "blocker": "cross-tool-confidence-validation-required",
-                "required_evidence": "cross-tool confidence comparison for representative parser families",
-            },
-            {
-                "slot_id": "low-confidence-fp-fn-corpus",
-                "status": "external-required",
-                "blocker": "low-confidence-fp-fn-corpus-required",
-                "required_evidence": "false-positive/false-negative corpus covering low and medium confidence bands",
-            },
-            {
-                "slot_id": "reportability-threshold-review",
-                "status": "external-required",
-                "blocker": "reportability-threshold-review-required",
-                "required_evidence": "reviewed thresholds mapping confidence bands to reportability wording",
-            },
-            {
-                "slot_id": "release-parser-confidence-policy-lock",
-                "status": "external-required",
-                "blocker": "release-parser-confidence-policy-lock-required",
-                "required_evidence": "release-build parser confidence policy/version lock",
-            },
+            external_slot(
+                "parser-specific-calibration-table",
+                "parser-specific-calibration-table-required",
+                "per-parser confidence calibration table and threshold rationale",
+            ),
+            external_slot(
+                "cross-tool-confidence-validation",
+                "cross-tool-confidence-validation-required",
+                "cross-tool confidence comparison for representative parser families",
+            ),
+            external_slot(
+                "low-confidence-fp-fn-corpus",
+                "low-confidence-fp-fn-corpus-required",
+                "false-positive/false-negative corpus covering low and medium confidence bands",
+            ),
+            external_slot(
+                "reportability-threshold-review",
+                "reportability-threshold-review-required",
+                "reviewed thresholds mapping confidence bands to reportability wording",
+            ),
+            external_slot(
+                "release-parser-confidence-policy-lock",
+                "release-parser-confidence-policy-lock-required",
+                "release-build parser confidence policy/version lock",
+            ),
         ]
     )
     plan_core: dict[str, object] = {

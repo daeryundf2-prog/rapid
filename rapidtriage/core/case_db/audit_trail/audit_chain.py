@@ -18,6 +18,7 @@ from ..trusted_diffs import (
     immutable_audit_core_accuracy_gates,
     missing_integrity_trusted_diff,
 )
+from ..validation_plans import blocked_slot, external_slot, ready_slot
 
 
 def build_audit_hash_chain_manifest(events: Sequence[Mapping[str, object]], *, head_hash: str) -> dict[str, object]:
@@ -138,136 +139,120 @@ def build_immutable_audit_report_grade_validation_plan(
         if item.get("actor") and item.get("action") and item.get("target_type") and item.get("timestamp")
     )
     ready_slots = [
-        {
-            "slot_id": "audit-event-inventory",
-            "status": "complete",
-            "evidence": {
+        ready_slot(
+            "audit-event-inventory",
+            {
                 "event_count": len(events),
                 "events_with_actor_action_time": events_with_actor_action_time,
             },
-        },
-        {
-            "slot_id": "audit-event-hash-chain",
-            "status": "complete",
-            "evidence": {
+        ),
+        ready_slot(
+            "audit-event-hash-chain",
+            {
                 "events_with_event_hash": events_with_hash,
                 "events_with_previous_hash": events_with_previous,
                 "head_hash": head_hash,
             },
-        },
-        {
-            "slot_id": "audit-hash-chain-manifest",
-            "status": "complete",
-            "evidence": {
+        ),
+        ready_slot(
+            "audit-hash-chain-manifest",
+            {
                 "manifest_hash": audit_hash_chain_manifest.get("manifest_hash"),
                 "actor_action_matrix_hash": audit_hash_chain_manifest.get("actor_action_matrix_hash"),
             },
-        },
-        {
-            "slot_id": "audit-replay-manifest",
-            "status": "complete",
-            "evidence": {
+        ),
+        ready_slot(
+            "audit-replay-manifest",
+            {
                 "manifest_hash": audit_replay_manifest.get("manifest_hash"),
                 "replay_matrix_hash": audit_replay_manifest.get("replay_matrix_hash"),
                 "chain_valid": bool(audit_replay_manifest.get("chain_valid")),
             },
-        },
-        {
-            "slot_id": "audit-replay-head-validation",
-            "status": "complete",
-            "evidence": {
+        ),
+        ready_slot(
+            "audit-replay-head-validation",
+            {
                 "expected_head_hash": audit_replay_manifest.get("expected_head_hash"),
                 "recomputed_head_hash": audit_replay_manifest.get("recomputed_head_hash"),
                 "head_hash_matches": bool(audit_replay_manifest.get("head_hash_matches")),
             },
-        },
-        {
-            "slot_id": "audit-trusted-diff-disclosure",
-            "status": "complete",
-            "evidence": {
+        ),
+        ready_slot(
+            "audit-trusted-diff-disclosure",
+            {
                 "trusted_diff_status": trusted_status,
                 "trusted_tool": str((trusted_diff or {}).get("trusted_tool") or ""),
             },
-        },
+        ),
     ]
     blocking_slots: list[dict[str, object]] = []
     if not events:
         blocking_slots.append(
-            {
-                "slot_id": "audit-events-present",
-                "status": "blocked",
-                "blocker": "audit-event-chain-required",
-                "required_evidence": "append-only audit events for review, export, report, and settings changes",
-            }
+            blocked_slot(
+                "audit-events-present",
+                "audit-event-chain-required",
+                "append-only audit events for review, export, report, and settings changes",
+            )
         )
     if events_with_hash != len(events) or events_with_previous != len(events) or not head_hash:
         blocking_slots.append(
-            {
-                "slot_id": "audit-hash-chain-completeness",
-                "status": "blocked",
-                "blocker": "audit-hash-chain-completeness-required",
-                "required_evidence": "event_hash, previous_event_hash, and head hash for every audit chain export",
-            }
+            blocked_slot(
+                "audit-hash-chain-completeness",
+                "audit-hash-chain-completeness-required",
+                "event_hash, previous_event_hash, and head hash for every audit chain export",
+            )
         )
     if events_with_actor_action_time != len(events):
         blocking_slots.append(
-            {
-                "slot_id": "audit-actor-action-time-completeness",
-                "status": "blocked",
-                "blocker": "audit-actor-action-time-completeness-required",
-                "required_evidence": "actor, action, target, and timestamp on every audit event",
-            }
+            blocked_slot(
+                "audit-actor-action-time-completeness",
+                "audit-actor-action-time-completeness-required",
+                "actor, action, target, and timestamp on every audit event",
+            )
         )
     if not bool(audit_replay_manifest.get("chain_valid")):
         blocking_slots.append(
-            {
-                "slot_id": "audit-replay-chain-valid",
-                "status": "blocked",
-                "blocker": "audit-replay-chain-validation-required",
-                "required_evidence": "replayed event hash chain must match stored head hash",
-            }
+            blocked_slot(
+                "audit-replay-chain-valid",
+                "audit-replay-chain-validation-required",
+                "replayed event hash chain must match stored head hash",
+            )
         )
     if trusted_status != "pass":
         blocking_slots.append(
-            {
-                "slot_id": "audit-trusted-hash-chain-manifest-diff",
-                "status": "external-required",
-                "blocker": IMMUTABLE_AUDIT_TRUSTED_DIFF_BLOCKER_88,
-                "required_evidence": "trusted audit hash-chain manifest diff covering chain manifest, replay manifest, actor/action matrix, and replay matrix",
-            }
+            external_slot(
+                "audit-trusted-hash-chain-manifest-diff",
+                IMMUTABLE_AUDIT_TRUSTED_DIFF_BLOCKER_88,
+                "trusted audit hash-chain manifest diff covering chain manifest, replay manifest, actor/action matrix, and replay matrix",
+            )
         )
     blocking_slots.extend(
         [
-            {
-                "slot_id": "database-level-audit-append-only",
-                "status": "external-required",
-                "blocker": "database-level-audit-append-only-required",
-                "required_evidence": "database constraints/triggers or storage policy preventing audit_event update/delete after creation",
-            },
-            {
-                "slot_id": "external-audit-chain-notarization",
-                "status": "external-required",
-                "blocker": "external-audit-chain-notarization-required",
-                "required_evidence": "external timestamp, signing, or notarization proof for the exported audit chain head",
-            },
-            {
-                "slot_id": "signed-audit-export-bundle",
-                "status": "external-required",
-                "blocker": "signed-audit-export-bundle-required",
-                "required_evidence": "signed bundle containing audit export, manifests, hashes, and replay proof",
-            },
-            {
-                "slot_id": "multi-user-identity-binding",
-                "status": "external-required",
-                "blocker": "multi-user-identity-binding-required",
-                "required_evidence": "authenticated user identity mapping and role source for every audit actor",
-            },
-            {
-                "slot_id": "audit-retention-policy",
-                "status": "external-required",
-                "blocker": "audit-retention-policy-required",
-                "required_evidence": "case/lab retention policy for audit logs, export bundles, and notarization proofs",
-            },
+            external_slot(
+                "database-level-audit-append-only",
+                "database-level-audit-append-only-required",
+                "database constraints/triggers or storage policy preventing audit_event update/delete after creation",
+            ),
+            external_slot(
+                "external-audit-chain-notarization",
+                "external-audit-chain-notarization-required",
+                "external timestamp, signing, or notarization proof for the exported audit chain head",
+            ),
+            external_slot(
+                "signed-audit-export-bundle",
+                "signed-audit-export-bundle-required",
+                "signed bundle containing audit export, manifests, hashes, and replay proof",
+            ),
+            external_slot(
+                "multi-user-identity-binding",
+                "multi-user-identity-binding-required",
+                "authenticated user identity mapping and role source for every audit actor",
+            ),
+            external_slot(
+                "audit-retention-policy",
+                "audit-retention-policy-required",
+                "case/lab retention policy for audit logs, export bundles, and notarization proofs",
+            ),
         ]
     )
     plan_core: dict[str, object] = {

@@ -20,6 +20,7 @@ from ..trusted_diffs import (
     parser_confidence_core_accuracy_gates,
     validation_warning_ux_core_accuracy_gates,
 )
+from ..validation_plans import blocked_slot, external_slot, ready_slot
 from .parser_confidence import (
     build_parser_confidence_calibration_manifest,
     build_parser_confidence_report_grade_validation_plan,
@@ -141,132 +142,116 @@ def build_validation_warning_report_grade_validation_plan(
         else []
     )
     ready_slots = [
-        {
-            "slot_id": "warning-reasons-and-details",
-            "status": "complete",
-            "evidence": {
+        ready_slot(
+            "warning-reasons-and-details",
+            {
                 "warning_count": len(warnings),
                 "detail_count": len(warning_details),
             },
-        },
-        {
-            "slot_id": "severity-and-category-counts",
-            "status": "complete",
-            "evidence": {
+        ),
+        ready_slot(
+            "severity-and-category-counts",
+            {
                 "severity_counts": dict(severity_counts),
                 "category_counts": dict(category_counts),
             },
-        },
-        {
-            "slot_id": "warning-ux-badges",
-            "status": "complete",
-            "evidence": {
+        ),
+        ready_slot(
+            "warning-ux-badges",
+            {
                 "ux_badges": list(ux_badges),
                 "badge_count": len(ux_badges),
             },
-        },
-        {
-            "slot_id": "warning-action-matrix",
-            "status": "complete",
-            "evidence": {
+        ),
+        ready_slot(
+            "warning-action-matrix",
+            {
                 "warning_action_matrix_hash": str(warning_manifest.get("warning_action_matrix_hash") or ""),
                 "action_count": len(action_matrix),
             },
-        },
-        {
-            "slot_id": "validation-required-state",
-            "status": "complete",
-            "evidence": {
+        ),
+        ready_slot(
+            "validation-required-state",
+            {
                 "validation_required": bool(warning_manifest.get("validation_required")),
                 "commercial_claim_allowed": bool(warning_manifest.get("commercial_claim_allowed")),
             },
-        },
-        {
-            "slot_id": "warning-checklist-manifest",
-            "status": "complete",
-            "evidence": {
+        ),
+        ready_slot(
+            "warning-checklist-manifest",
+            {
                 "manifest_hash": str(warning_manifest.get("manifest_hash") or ""),
                 "trusted_checklist_required": bool(warning_manifest.get("trusted_checklist_required")),
             },
-        },
-        {
-            "slot_id": "trusted-warning-checklist-diff-disclosure",
-            "status": "complete",
-            "evidence": {
+        ),
+        ready_slot(
+            "trusted-warning-checklist-diff-disclosure",
+            {
                 "trusted_diff_status": trusted_status,
                 "trusted_tool": str((trusted_diff or {}).get("trusted_tool") or ""),
             },
-        },
+        ),
     ]
     blocking_slots: list[dict[str, object]] = []
     if len(warning_details) != len(warnings):
         blocking_slots.append(
-            {
-                "slot_id": "warning-detail-completeness",
-                "status": "blocked",
-                "blocker": "warning-detail-completeness-required",
-                "required_evidence": "warning detail metadata for every warning reason",
-            }
+            blocked_slot(
+                "warning-detail-completeness",
+                "warning-detail-completeness-required",
+                "warning detail metadata for every warning reason",
+            )
         )
     if warnings and not ux_badges:
         blocking_slots.append(
-            {
-                "slot_id": "warning-badge-presence",
-                "status": "blocked",
-                "blocker": "warning-badge-presence-required",
-                "required_evidence": "UX badge for every validation warning family",
-            }
+            blocked_slot(
+                "warning-badge-presence",
+                "warning-badge-presence-required",
+                "UX badge for every validation warning family",
+            )
         )
     if not warning_manifest.get("manifest_hash") or not warning_manifest.get("warning_action_matrix_hash"):
         blocking_slots.append(
-            {
-                "slot_id": "warning-checklist-manifest-complete",
-                "status": "blocked",
-                "blocker": "validation-warning-checklist-manifest-required",
-                "required_evidence": "warning checklist manifest hash and action matrix hash",
-            }
+            blocked_slot(
+                "warning-checklist-manifest-complete",
+                "validation-warning-checklist-manifest-required",
+                "warning checklist manifest hash and action matrix hash",
+            )
         )
     if trusted_status != "pass":
         blocking_slots.append(
-            {
-                "slot_id": "trusted-validation-warning-checklist-diff",
-                "status": "external-required",
-                "blocker": VALIDATION_WARNING_TRUSTED_DIFF_BLOCKER_92,
-                "required_evidence": "trusted warning checklist diff over warning reasons, badges, actions, and severity/category counts",
-            }
+            external_slot(
+                "trusted-validation-warning-checklist-diff",
+                VALIDATION_WARNING_TRUSTED_DIFF_BLOCKER_92,
+                "trusted warning checklist diff over warning reasons, badges, actions, and severity/category counts",
+            )
         )
     blocking_slots.extend(
         [
-            {
-                "slot_id": "all-table-warning-badge-coverage",
-                "status": "external-required",
-                "blocker": "all-table-warning-badge-coverage-required",
-                "required_evidence": "warning badges visible in every artifact/search/report table that can expose partial evidence",
-            },
-            {
-                "slot_id": "warning-ux-e2e",
-                "status": "external-required",
-                "blocker": "warning-ux-e2e-required",
-                "required_evidence": "end-to-end UX checks proving warnings persist from table row to detail view to report export",
-            },
-            {
-                "slot_id": "report-template-warning-rendering-review",
-                "status": "external-required",
-                "blocker": "report-template-warning-rendering-review-required",
-                "required_evidence": "final report template review proving warning badges/text are visible and not collapsed away",
-            },
-            {
-                "slot_id": "warning-action-playbook-review",
-                "status": "external-required",
-                "blocker": "warning-action-playbook-review-required",
-                "required_evidence": "forensic lead review of recommended actions and escalation wording per warning family",
-            },
-            {
-                "slot_id": "accessibility-warning-badge-review",
-                "status": "external-required",
-                "blocker": "accessibility-warning-badge-review-required",
-                "required_evidence": "accessibility review for warning badge color, text, and keyboard/screen-reader exposure",
-            },
+            external_slot(
+                "all-table-warning-badge-coverage",
+                "all-table-warning-badge-coverage-required",
+                "warning badges visible in every artifact/search/report table that can expose partial evidence",
+            ),
+            external_slot(
+                "warning-ux-e2e",
+                "warning-ux-e2e-required",
+                "end-to-end UX checks proving warnings persist from table row to detail view to report export",
+            ),
+            external_slot(
+                "report-template-warning-rendering-review",
+                "report-template-warning-rendering-review-required",
+                "final report template review proving warning badges/text are visible and not collapsed away",
+            ),
+            external_slot(
+                "warning-action-playbook-review",
+                "warning-action-playbook-review-required",
+                "forensic lead review of recommended actions and escalation wording per warning family",
+            ),
+            external_slot(
+                "accessibility-warning-badge-review",
+                "accessibility-warning-badge-review-required",
+                "accessibility review for warning badge color, text, and keyboard/screen-reader exposure",
+            ),
         ]
     )
     plan_core: dict[str, object] = {

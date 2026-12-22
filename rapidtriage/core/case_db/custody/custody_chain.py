@@ -19,6 +19,7 @@ from ..trusted_diffs import (
     custody_workflow_core_accuracy_gates,
     missing_integrity_trusted_diff,
 )
+from ..validation_plans import blocked_slot, external_slot, ready_slot
 
 
 def build_custody_workflow(
@@ -288,149 +289,132 @@ def build_custody_report_grade_validation_plan(
     event_actor_coverage = sum(1 for item in custody_events if item.get("actor"))
     event_timestamp_coverage = sum(1 for item in custody_events if item.get("timestamp"))
     ready_slots = [
-        {
-            "slot_id": "custody-evidence-source-inventory",
-            "status": "complete",
-            "evidence": {
+        ready_slot(
+            "custody-evidence-source-inventory",
+            {
                 "evidence_source_count": len(evidence_sources),
                 "source_hash_coverage_count": source_hash_coverage,
                 "source_citation_coverage_count": source_citation_coverage,
             },
-        },
-        {
-            "slot_id": "custody-event-inventory",
-            "status": "complete",
-            "evidence": {
+        ),
+        ready_slot(
+            "custody-event-inventory",
+            {
                 "custody_event_count": len(custody_events),
                 "event_actor_coverage_count": event_actor_coverage,
                 "event_timestamp_coverage_count": event_timestamp_coverage,
             },
-        },
-        {
-            "slot_id": "custody-event-manifest",
-            "status": "complete",
-            "evidence": {
+        ),
+        ready_slot(
+            "custody-event-manifest",
+            {
                 "manifest_hash": custody_event_manifest.get("manifest_hash"),
                 "evidence_source_hash_count": len(custody_event_manifest.get("evidence_source_hashes") or []),
                 "custody_event_hash_count": len(custody_event_manifest.get("custody_event_hashes") or []),
             },
-        },
-        {
-            "slot_id": "custody-chain-manifest",
-            "status": "complete",
-            "evidence": {
+        ),
+        ready_slot(
+            "custody-chain-manifest",
+            {
                 "manifest_hash": custody_chain_manifest.get("manifest_hash"),
                 "hash_chain_head": custody_chain_manifest.get("hash_chain_head"),
                 "row_hash_count": custody_chain_manifest.get("row_hash_count"),
             },
-        },
-        {
-            "slot_id": "custody-completeness-matrix",
-            "status": "complete",
-            "evidence": {
+        ),
+        ready_slot(
+            "custody-completeness-matrix",
+            {
                 "matrix_hash": custody_chain_manifest.get("custody_completeness_matrix_hash"),
                 "missing_stage_names": missing_stages,
             },
-        },
-        {
-            "slot_id": "custody-trusted-diff-disclosure",
-            "status": "complete",
-            "evidence": {
+        ),
+        ready_slot(
+            "custody-trusted-diff-disclosure",
+            {
                 "trusted_diff_status": trusted_status,
                 "trusted_tool": str((trusted_diff or {}).get("trusted_tool") or ""),
             },
-        },
+        ),
     ]
     blocking_slots: list[dict[str, object]] = []
     if not evidence_sources:
         blocking_slots.append(
-            {
-                "slot_id": "custody-evidence-source-inventory-present",
-                "status": "blocked",
-                "blocker": "custody-evidence-source-inventory-required",
-                "required_evidence": "at least one evidence_source row linked to the exported case",
-            }
+            blocked_slot(
+                "custody-evidence-source-inventory-present",
+                "custody-evidence-source-inventory-required",
+                "at least one evidence_source row linked to the exported case",
+            )
         )
     if source_hash_coverage != len(evidence_sources):
         blocking_slots.append(
-            {
-                "slot_id": "custody-source-hash-completeness",
-                "status": "blocked",
-                "blocker": "custody-source-hash-completeness-required",
-                "required_evidence": "SHA-256 or source hash for every evidence source row",
-            }
+            blocked_slot(
+                "custody-source-hash-completeness",
+                "custody-source-hash-completeness-required",
+                "SHA-256 or source hash for every evidence source row",
+            )
         )
     if source_citation_coverage != len(evidence_sources):
         blocking_slots.append(
-            {
-                "slot_id": "custody-source-citation-completeness",
-                "status": "blocked",
-                "blocker": "custody-source-citation-completeness-required",
-                "required_evidence": "stable citation_id for every evidence source row",
-            }
+            blocked_slot(
+                "custody-source-citation-completeness",
+                "custody-source-citation-completeness-required",
+                "stable citation_id for every evidence source row",
+            )
         )
     if not custody_events:
         blocking_slots.append(
-            {
-                "slot_id": "custody-event-log-present",
-                "status": "blocked",
-                "blocker": "custody-event-log-required",
-                "required_evidence": "acquisition, transfer, review, export, and report custody events",
-            }
+            blocked_slot(
+                "custody-event-log-present",
+                "custody-event-log-required",
+                "acquisition, transfer, review, export, and report custody events",
+            )
         )
     if event_actor_coverage != len(custody_events) or event_timestamp_coverage != len(custody_events):
         blocking_slots.append(
-            {
-                "slot_id": "custody-event-actor-timestamp-completeness",
-                "status": "blocked",
-                "blocker": "custody-event-actor-timestamp-completeness-required",
-                "required_evidence": "actor and timestamp for every custody event row",
-            }
+            blocked_slot(
+                "custody-event-actor-timestamp-completeness",
+                "custody-event-actor-timestamp-completeness-required",
+                "actor and timestamp for every custody event row",
+            )
         )
     if missing_stages:
         blocking_slots.append(
-            {
-                "slot_id": "custody-lifecycle-stage-coverage",
-                "status": "blocked",
-                "blocker": "custody-lifecycle-stage-coverage-required",
-                "required_evidence": ", ".join(missing_stages),
-            }
+            blocked_slot(
+                "custody-lifecycle-stage-coverage",
+                "custody-lifecycle-stage-coverage-required",
+                ", ".join(missing_stages),
+            )
         )
     if trusted_status != "pass":
         blocking_slots.append(
-            {
-                "slot_id": "custody-trusted-event-manifest-diff",
-                "status": "external-required",
-                "blocker": CUSTODY_TRUSTED_DIFF_BLOCKER_86,
-                "required_evidence": "trusted custody-event manifest diff covering evidence source rows, custody events, manifest hash, and completeness matrix hash",
-            }
+            external_slot(
+                "custody-trusted-event-manifest-diff",
+                CUSTODY_TRUSTED_DIFF_BLOCKER_86,
+                "trusted custody-event manifest diff covering evidence source rows, custody events, manifest hash, and completeness matrix hash",
+            )
         )
     blocking_slots.extend(
         [
-            {
-                "slot_id": "custody-signed-handoff",
-                "status": "external-required",
-                "blocker": "signed-custody-handoff-required",
-                "required_evidence": "signed custody handoff or receipt form for acquisition, transfer, and report delivery",
-            },
-            {
-                "slot_id": "custody-acquisition-device-metadata",
-                "status": "external-required",
-                "blocker": "acquisition-device-metadata-required",
-                "required_evidence": "acquisition workstation/device, examiner, clock, source device, and collection context metadata",
-            },
-            {
-                "slot_id": "custody-write-blocker-metadata",
-                "status": "external-required",
-                "blocker": "write-blocker-metadata-required",
-                "required_evidence": "write-blocker or source-protection device serial, firmware/version, and validation result",
-            },
-            {
-                "slot_id": "custody-lab-policy",
-                "status": "external-required",
-                "blocker": "lab-custody-policy-required",
-                "required_evidence": "lab-approved custody policy or SOP revision used for the case",
-            },
+            external_slot(
+                "custody-signed-handoff",
+                "signed-custody-handoff-required",
+                "signed custody handoff or receipt form for acquisition, transfer, and report delivery",
+            ),
+            external_slot(
+                "custody-acquisition-device-metadata",
+                "acquisition-device-metadata-required",
+                "acquisition workstation/device, examiner, clock, source device, and collection context metadata",
+            ),
+            external_slot(
+                "custody-write-blocker-metadata",
+                "write-blocker-metadata-required",
+                "write-blocker or source-protection device serial, firmware/version, and validation result",
+            ),
+            external_slot(
+                "custody-lab-policy",
+                "lab-custody-policy-required",
+                "lab-approved custody policy or SOP revision used for the case",
+            ),
         ]
     )
     plan_core: dict[str, object] = {

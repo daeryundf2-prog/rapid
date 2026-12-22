@@ -18,6 +18,7 @@ from .constants import (
 from .helpers import (
     count_rows,
 )
+from .validation_plans import blocked_slot
 
 # Unicode note: FTS5 ``unicode61`` folds case and strips diacritics but does not
 # compose Hangul jamo, so NFD Korean (macOS names/text) never matches an NFC
@@ -496,42 +497,36 @@ def case_db_large_sqlite_fts_report_grade_validation_plan(
         },
     ]
     blocking_slots: list[dict[str, object]] = [
-        {
-            "slot_id": "trusted-case-db-query-plan-diff",
-            "status": "blocked",
-            "blocker": "trusted-case-db-sqlite-fts-query-plan-diff-missing",
-            "required_evidence": "trusted Case DB SQLite/FTS query-plan manifest diff",
-        },
-        {
-            "slot_id": "10m-row-query-plan-regression",
-            "status": "blocked",
-            "blocker": "10m-row-query-plan-regression-required",
-            "required_evidence": "10M-row Case DB query-plan and latency regression evidence",
-        },
-        {
-            "slot_id": "deleted-row-wal-replay",
-            "status": "blocked",
-            "blocker": "deleted-row-wal-replay-validation-required",
-            "required_evidence": "source SQLite WAL/deleted-row replay validation before claiming recovery completeness",
-        },
-        {
-            "slot_id": "large-source-db-corpus",
-            "status": "blocked",
-            "blocker": "large-source-db-corpus-required",
-            "required_evidence": "large source SQLite and Case DB corpus covering multi-GB evidence",
-        },
-        {
-            "slot_id": "browser-pagination-query-plan-e2e",
-            "status": "blocked",
-            "blocker": "browser-pagination-query-plan-e2e-required",
-            "required_evidence": "browser E2E evidence that large query/table views remain paginated and bounded",
-        },
-        {
-            "slot_id": "index-maintenance-vacuum-regression",
-            "status": "blocked",
-            "blocker": "index-maintenance-vacuum-regression-required",
-            "required_evidence": "index maintenance, PRAGMA optimize, vacuum, and rebuild regression logs",
-        },
+        blocked_slot(
+            "trusted-case-db-query-plan-diff",
+            "trusted-case-db-sqlite-fts-query-plan-diff-missing",
+            "trusted Case DB SQLite/FTS query-plan manifest diff",
+        ),
+        blocked_slot(
+            "10m-row-query-plan-regression",
+            "10m-row-query-plan-regression-required",
+            "10M-row Case DB query-plan and latency regression evidence",
+        ),
+        blocked_slot(
+            "deleted-row-wal-replay",
+            "deleted-row-wal-replay-validation-required",
+            "source SQLite WAL/deleted-row replay validation before claiming recovery completeness",
+        ),
+        blocked_slot(
+            "large-source-db-corpus",
+            "large-source-db-corpus-required",
+            "large source SQLite and Case DB corpus covering multi-GB evidence",
+        ),
+        blocked_slot(
+            "browser-pagination-query-plan-e2e",
+            "browser-pagination-query-plan-e2e-required",
+            "browser E2E evidence that large query/table views remain paginated and bounded",
+        ),
+        blocked_slot(
+            "index-maintenance-vacuum-regression",
+            "index-maintenance-vacuum-regression-required",
+            "index maintenance, PRAGMA optimize, vacuum, and rebuild regression logs",
+        ),
     ]
     plan_core = {
         "profile_version": LARGE_SQLITE_FTS_REPORT_GRADE_VALIDATION_PLAN_VERSION,

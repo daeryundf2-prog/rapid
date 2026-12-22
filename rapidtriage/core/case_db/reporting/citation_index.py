@@ -11,6 +11,7 @@ from ..constants import (
 )
 from ..helpers import stable_payload_sha256
 from ..review import build_source_review_handoff, source_citation_package_hash
+from ..validation_plans import external_slot, ready_slot
 from .candidate_citations import citation_source_reference_has_hash
 from .uplift import case_report_commercial_uplift_evidence
 
@@ -279,85 +280,73 @@ def build_report_citation_report_grade_validation_plan(
 ) -> dict[str, object]:
     citation_index = list(citation_index)
     ready_slots = [
-        {
-            "slot_id": "report-citation-review-source-pairs",
-            "status": "complete",
-            "evidence": {
+        ready_slot(
+            "report-citation-review-source-pairs",
+            {
                 "review_decision_count": int(citation_index_manifest.get("review_decision_count") or 0),
                 "source_record_count": int(citation_index_manifest.get("source_record_count") or 0),
             },
-        },
-        {
-            "slot_id": "report-citation-copy-safe-strings",
-            "status": "complete",
-            "evidence": {"copy_safe_citation_count": int(coverage_profile.get("copy_safe_citation_count") or 0)},
-        },
-        {
-            "slot_id": "report-citation-row-hashes",
-            "status": "complete",
-            "evidence": {"citation_row_hash_count": int(citation_index_manifest.get("citation_row_hash_count") or 0)},
-        },
-        {
-            "slot_id": "report-citation-source-viewer-locators",
-            "status": "complete",
-            "evidence": {"source_viewer_locator_count": int(citation_index_manifest.get("source_viewer_locator_count") or 0)},
-        },
-        {
-            "slot_id": "report-citation-source-reference-coverage-profile",
-            "status": "complete",
-            "evidence": {
+        ),
+        ready_slot(
+            "report-citation-copy-safe-strings",
+            {"copy_safe_citation_count": int(coverage_profile.get("copy_safe_citation_count") or 0)},
+        ),
+        ready_slot(
+            "report-citation-row-hashes",
+            {"citation_row_hash_count": int(citation_index_manifest.get("citation_row_hash_count") or 0)},
+        ),
+        ready_slot(
+            "report-citation-source-viewer-locators",
+            {"source_viewer_locator_count": int(citation_index_manifest.get("source_viewer_locator_count") or 0)},
+        ),
+        ready_slot(
+            "report-citation-source-reference-coverage-profile",
+            {
                 "source_reference_count": int(coverage_profile.get("source_reference_count") or 0),
                 "source_hash_present_count": int(coverage_profile.get("source_hash_present_count") or 0),
                 "parser_version_present_count": int(coverage_profile.get("parser_version_present_count") or 0),
             },
-        },
-        {
-            "slot_id": "report-citation-index-manifest",
-            "status": "complete",
-            "evidence": {
+        ),
+        ready_slot(
+            "report-citation-index-manifest",
+            {
                 "manifest_version": citation_index_manifest.get("manifest_version"),
                 "manifest_hash": citation_index_manifest.get("manifest_hash"),
                 "citation_rows_head_hash": citation_index_manifest.get("citation_rows_head_hash"),
             },
-        },
+        ),
     ]
     blocking_slots = [
-        {
-            "slot_id": "report-citation-source-hash-completeness",
-            "status": "external-required",
-            "blocker": "source-hash-completeness-validation-required",
-            "required_evidence": "trusted per-parser source-hash completeness matrix for every reported source row",
-        },
-        {
-            "slot_id": "report-citation-parser-version-completeness",
-            "status": "external-required",
-            "blocker": "parser-version-completeness-validation-required",
-            "required_evidence": "trusted parser-version completeness matrix covering every citation source row",
-        },
-        {
-            "slot_id": "report-citation-trusted-index-diff",
-            "status": "external-required",
-            "blocker": "trusted-citation-index-diff-required",
-            "required_evidence": "trusted citation-index manifest diff against an independently produced report checklist",
-        },
-        {
-            "slot_id": "report-citation-exhibit-numbering-ui",
-            "status": "external-required",
-            "blocker": "exhibit-numbering-ui-required",
-            "required_evidence": "analyst UI evidence for exhibit numbering, renumbering, and citation preservation",
-        },
-        {
-            "slot_id": "report-citation-jurisdiction-template-review",
-            "status": "external-required",
-            "blocker": "jurisdiction-template-review-required",
-            "required_evidence": "jurisdiction-specific citation wording/template review and signoff",
-        },
-        {
-            "slot_id": "report-citation-reviewer-signoff-corpus",
-            "status": "external-required",
-            "blocker": "reviewer-signoff-corpus-required",
-            "required_evidence": "reviewer signoff corpus proving citation text, source locators, hashes, and limitations are reproducible",
-        },
+        external_slot(
+            "report-citation-source-hash-completeness",
+            "source-hash-completeness-validation-required",
+            "trusted per-parser source-hash completeness matrix for every reported source row",
+        ),
+        external_slot(
+            "report-citation-parser-version-completeness",
+            "parser-version-completeness-validation-required",
+            "trusted parser-version completeness matrix covering every citation source row",
+        ),
+        external_slot(
+            "report-citation-trusted-index-diff",
+            "trusted-citation-index-diff-required",
+            "trusted citation-index manifest diff against an independently produced report checklist",
+        ),
+        external_slot(
+            "report-citation-exhibit-numbering-ui",
+            "exhibit-numbering-ui-required",
+            "analyst UI evidence for exhibit numbering, renumbering, and citation preservation",
+        ),
+        external_slot(
+            "report-citation-jurisdiction-template-review",
+            "jurisdiction-template-review-required",
+            "jurisdiction-specific citation wording/template review and signoff",
+        ),
+        external_slot(
+            "report-citation-reviewer-signoff-corpus",
+            "reviewer-signoff-corpus-required",
+            "reviewer signoff corpus proving citation text, source locators, hashes, and limitations are reproducible",
+        ),
     ]
     plan_core: dict[str, object] = {
         "profile_version": REPORT_CITATION_REPORT_GRADE_VALIDATION_PLAN_VERSION,

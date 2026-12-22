@@ -17,6 +17,7 @@ from ..trusted_diffs import (
     legal_limitation_core_accuracy_gates,
     missing_report_quality_trusted_diff,
 )
+from ..validation_plans import blocked_slot, external_slot, ready_slot
 
 
 def build_report_item_legal_limitations(enriched: Mapping[str, object]) -> list[str]:
@@ -142,134 +143,118 @@ def build_legal_limitation_report_grade_validation_plan(
         else []
     )
     ready_slots = [
-        {
-            "slot_id": "artifact-limitation-text-and-details",
-            "status": "complete",
-            "evidence": {
+        ready_slot(
+            "artifact-limitation-text-and-details",
+            {
                 "limitation_count": len(limitations),
                 "detail_count": len(limitation_details),
             },
-        },
-        {
-            "slot_id": "category-and-scope-counts",
-            "status": "complete",
-            "evidence": {
+        ),
+        ready_slot(
+            "category-and-scope-counts",
+            {
                 "category_counts": dict(category_counts),
                 "scope_counts": dict(scope_counts),
             },
-        },
-        {
-            "slot_id": "jurisdiction-and-analyst-review-caveats",
-            "status": "complete",
-            "evidence": {
+        ),
+        ready_slot(
+            "jurisdiction-and-analyst-review-caveats",
+            {
                 "jurisdiction_review_required": bool(limitation_manifest.get("jurisdiction_review_required")),
                 "analyst_review_required": bool(limitation_manifest.get("analyst_review_required")),
             },
-        },
-        {
-            "slot_id": "wording-matrix",
-            "status": "complete",
-            "evidence": {
+        ),
+        ready_slot(
+            "wording-matrix",
+            {
                 "limitation_wording_matrix_hash": str(
                     limitation_manifest.get("limitation_wording_matrix_hash") or ""
                 ),
                 "wording_count": len(wording_matrix),
             },
-        },
-        {
-            "slot_id": "legal-limitation-manifest",
-            "status": "complete",
-            "evidence": {
+        ),
+        ready_slot(
+            "legal-limitation-manifest",
+            {
                 "manifest_hash": str(limitation_manifest.get("manifest_hash") or ""),
                 "profile_version": str(limitation_manifest.get("profile_version") or ""),
             },
-        },
-        {
-            "slot_id": "commercial-claim-boundary",
-            "status": "complete",
-            "evidence": {
+        ),
+        ready_slot(
+            "commercial-claim-boundary",
+            {
                 "commercial_claim_allowed": bool(limitation_manifest.get("commercial_claim_allowed")),
                 "commercial_gap_ids": list(limitation_manifest.get("commercial_gap_ids") or []),
             },
-        },
-        {
-            "slot_id": "trusted-legal-wording-diff-disclosure",
-            "status": "complete",
-            "evidence": {
+        ),
+        ready_slot(
+            "trusted-legal-wording-diff-disclosure",
+            {
                 "trusted_diff_status": trusted_status,
                 "trusted_tool": str((trusted_diff or {}).get("trusted_tool") or ""),
             },
-        },
+        ),
     ]
     blocking_slots: list[dict[str, object]] = []
     if len(limitation_details) != len(limitations):
         blocking_slots.append(
-            {
-                "slot_id": "limitation-detail-completeness",
-                "status": "blocked",
-                "blocker": "limitation-detail-completeness-required",
-                "required_evidence": "limitation detail metadata for every artifact limitation string",
-            }
+            blocked_slot(
+                "limitation-detail-completeness",
+                "limitation-detail-completeness-required",
+                "limitation detail metadata for every artifact limitation string",
+            )
         )
     if not limitations:
         blocking_slots.append(
-            {
-                "slot_id": "artifact-limitation-text-present",
-                "status": "blocked",
-                "blocker": "artifact-limitation-text-required",
-                "required_evidence": "at least one artifact-specific legal limitation statement per report item",
-            }
+            blocked_slot(
+                "artifact-limitation-text-present",
+                "artifact-limitation-text-required",
+                "at least one artifact-specific legal limitation statement per report item",
+            )
         )
     if not limitation_manifest.get("manifest_hash") or not limitation_manifest.get("limitation_wording_matrix_hash"):
         blocking_slots.append(
-            {
-                "slot_id": "legal-limitation-manifest-complete",
-                "status": "blocked",
-                "blocker": "legal-limitation-manifest-required",
-                "required_evidence": "legal limitation manifest hash and wording matrix hash",
-            }
+            blocked_slot(
+                "legal-limitation-manifest-complete",
+                "legal-limitation-manifest-required",
+                "legal limitation manifest hash and wording matrix hash",
+            )
         )
     if trusted_status != "pass":
         blocking_slots.append(
-            {
-                "slot_id": "trusted-legal-limitation-wording-diff",
-                "status": "external-required",
-                "blocker": LEGAL_LIMITATION_TRUSTED_DIFF_BLOCKER_93,
-                "required_evidence": "trusted legal wording diff over limitation text, categories, scopes, manifest hash, and wording matrix",
-            }
+            external_slot(
+                "trusted-legal-limitation-wording-diff",
+                LEGAL_LIMITATION_TRUSTED_DIFF_BLOCKER_93,
+                "trusted legal wording diff over limitation text, categories, scopes, manifest hash, and wording matrix",
+            )
         )
     blocking_slots.extend(
         [
-            {
-                "slot_id": "jurisdiction-approved-wording",
-                "status": "external-required",
-                "blocker": "jurisdiction-approved-wording-required",
-                "required_evidence": "jurisdiction-specific approved limitation wording for shipped report templates",
-            },
-            {
-                "slot_id": "formal-legal-review-signoff",
-                "status": "external-required",
-                "blocker": "formal-legal-review-signoff-required",
-                "required_evidence": "formal legal or forensic lead signoff for wording, scope, and admissibility caveats",
-            },
-            {
-                "slot_id": "artifact-family-limitation-corpus",
-                "status": "external-required",
-                "blocker": "artifact-family-limitation-corpus-required",
-                "required_evidence": "fixture corpus proving every artifact family receives an appropriate limitation statement",
-            },
-            {
-                "slot_id": "report-template-limitation-rendering-review",
-                "status": "external-required",
-                "blocker": "report-template-limitation-rendering-review-required",
-                "required_evidence": "final report template review proving limitation text remains visible next to cited artifacts",
-            },
-            {
-                "slot_id": "analyst-limitation-acknowledgement",
-                "status": "external-required",
-                "blocker": "analyst-limitation-acknowledgement-required",
-                "required_evidence": "analyst workflow evidence requiring acknowledgement before final report export",
-            },
+            external_slot(
+                "jurisdiction-approved-wording",
+                "jurisdiction-approved-wording-required",
+                "jurisdiction-specific approved limitation wording for shipped report templates",
+            ),
+            external_slot(
+                "formal-legal-review-signoff",
+                "formal-legal-review-signoff-required",
+                "formal legal or forensic lead signoff for wording, scope, and admissibility caveats",
+            ),
+            external_slot(
+                "artifact-family-limitation-corpus",
+                "artifact-family-limitation-corpus-required",
+                "fixture corpus proving every artifact family receives an appropriate limitation statement",
+            ),
+            external_slot(
+                "report-template-limitation-rendering-review",
+                "report-template-limitation-rendering-review-required",
+                "final report template review proving limitation text remains visible next to cited artifacts",
+            ),
+            external_slot(
+                "analyst-limitation-acknowledgement",
+                "analyst-limitation-acknowledgement-required",
+                "analyst workflow evidence requiring acknowledgement before final report export",
+            ),
         ]
     )
     plan_core: dict[str, object] = {

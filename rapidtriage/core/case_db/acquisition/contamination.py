@@ -21,6 +21,7 @@ from ..trusted_diffs import (
     contamination_warning_core_accuracy_gates,
     missing_contamination_warning_trusted_diff,
 )
+from ..validation_plans import blocked_slot, external_slot, ready_slot
 
 
 def attach_contamination_warning_row_hash(warning: Mapping[str, object]) -> dict[str, object]:
@@ -175,31 +176,27 @@ def build_contamination_report_grade_validation_plan(
     trusted_status = str(trusted_diff.get("status") or "missing")
     warning_row_hashes = [str(warning.get("contamination_warning_row_hash") or "") for warning in warnings]
     ready_slots = [
-        {
-            "slot_id": "contamination-warning-records",
-            "status": "complete",
-            "evidence": {
+        ready_slot(
+            "contamination-warning-records",
+            {
                 "warning_count": len(warnings),
                 "evidence_source_count": evidence_source_count,
             },
-        },
-        {
-            "slot_id": "contamination-warning-row-hashes",
-            "status": "complete",
-            "evidence": {
+        ),
+        ready_slot(
+            "contamination-warning-row-hashes",
+            {
                 "warning_row_hash_count": sum(1 for value in warning_row_hashes if value),
                 "warning_count": len(warnings),
             },
-        },
-        {
-            "slot_id": "contamination-checklist-manifest",
-            "status": "complete",
-            "evidence": {"manifest_hash": str(contamination_manifest.get("manifest_hash") or "")},
-        },
-        {
-            "slot_id": "warning-review-matrix",
-            "status": "complete",
-            "evidence": {
+        ),
+        ready_slot(
+            "contamination-checklist-manifest",
+            {"manifest_hash": str(contamination_manifest.get("manifest_hash") or "")},
+        ),
+        ready_slot(
+            "warning-review-matrix",
+            {
                 "matrix_hash": str(contamination_manifest.get("warning_review_matrix_hash") or ""),
                 "warning_count": int(
                     (
@@ -210,118 +207,104 @@ def build_contamination_report_grade_validation_plan(
                     or 0
                 ),
             },
-        },
-        {
-            "slot_id": "contamination-acquisition-context-manifest",
-            "status": "complete",
-            "evidence": {
+        ),
+        ready_slot(
+            "contamination-acquisition-context-manifest",
+            {
                 "manifest_hash": str(acquisition_context_manifest.get("manifest_hash") or ""),
                 "missing_write_blocker_count": int(
                     acquisition_context_manifest.get("missing_write_blocker_count") or 0
                 ),
             },
-        },
-        {
-            "slot_id": "write-blocker-limitation-disclosure",
-            "status": "complete",
-            "evidence": {
+        ),
+        ready_slot(
+            "write-blocker-limitation-disclosure",
+            {
                 "write_blocker_integration": str(contamination_manifest.get("write_blocker_integration") or ""),
                 "operator_warning": str(acquisition_context_manifest.get("operator_warning") or ""),
             },
-        },
-        {
-            "slot_id": "trusted-contamination-diff-disclosure",
-            "status": "complete",
-            "evidence": {
+        ),
+        ready_slot(
+            "trusted-contamination-diff-disclosure",
+            {
                 "trusted_diff_status": trusted_status,
                 "trusted_tool": str(trusted_diff.get("trusted_tool") or ""),
             },
-        },
+        ),
     ]
     blocking_slots: list[dict[str, object]] = []
     if evidence_source_count == 0:
         blocking_slots.append(
-            {
-                "slot_id": "evidence-sources-present",
-                "status": "blocked",
-                "blocker": "evidence-sources-present-required",
-                "required_evidence": "at least one evidence source before contamination review",
-            }
+            blocked_slot(
+                "evidence-sources-present",
+                "evidence-sources-present-required",
+                "at least one evidence source before contamination review",
+            )
         )
     if len([value for value in warning_row_hashes if value]) != len(warnings):
         blocking_slots.append(
-            {
-                "slot_id": "contamination-warning-row-hash-completeness",
-                "status": "blocked",
-                "blocker": "contamination-warning-row-hash-completeness-required",
-                "required_evidence": "row hash for every exported contamination warning",
-            }
+            blocked_slot(
+                "contamination-warning-row-hash-completeness",
+                "contamination-warning-row-hash-completeness-required",
+                "row hash for every exported contamination warning",
+            )
         )
     if not contamination_manifest.get("manifest_hash") or not contamination_manifest.get("warning_review_matrix_hash"):
         blocking_slots.append(
-            {
-                "slot_id": "contamination-checklist-manifest-complete",
-                "status": "blocked",
-                "blocker": "contamination-checklist-manifest-required",
-                "required_evidence": "contamination checklist manifest hash and warning-review matrix hash",
-            }
+            blocked_slot(
+                "contamination-checklist-manifest-complete",
+                "contamination-checklist-manifest-required",
+                "contamination checklist manifest hash and warning-review matrix hash",
+            )
         )
     if not acquisition_context_manifest.get("manifest_hash"):
         blocking_slots.append(
-            {
-                "slot_id": "contamination-acquisition-context-manifest-complete",
-                "status": "blocked",
-                "blocker": "contamination-acquisition-context-manifest-required",
-                "required_evidence": "acquisition-context manifest linking warnings to acquisition metadata/write-blocker fields",
-            }
+            blocked_slot(
+                "contamination-acquisition-context-manifest-complete",
+                "contamination-acquisition-context-manifest-required",
+                "acquisition-context manifest linking warnings to acquisition metadata/write-blocker fields",
+            )
         )
     if trusted_status != "pass":
         blocking_slots.append(
-            {
-                "slot_id": "trusted-contamination-checklist-diff",
-                "status": "external-required",
-                "blocker": CONTAMINATION_WARNING_TRUSTED_DIFF_BLOCKER_99,
-                "required_evidence": "trusted contamination checklist diff covering warnings, manifests, review matrix, and acquisition context",
-            }
+            external_slot(
+                "trusted-contamination-checklist-diff",
+                CONTAMINATION_WARNING_TRUSTED_DIFF_BLOCKER_99,
+                "trusted contamination checklist diff covering warnings, manifests, review matrix, and acquisition context",
+            )
         )
     blocking_slots.extend(
         [
-            {
-                "slot_id": "acquisition-time-mtime-baseline",
-                "status": "external-required",
-                "blocker": "acquisition-time-mtime-baseline-required",
-                "required_evidence": "acquisition-time source mtime baseline and post-run comparison for each evidence source",
-            },
-            {
-                "slot_id": "write-blocker-integration",
-                "status": "external-required",
-                "blocker": "write-blocker-integration-required",
-                "required_evidence": "write-blocker device/log integration proving source media was not writable during acquisition/review",
-            },
-            {
-                "slot_id": "source-read-only-proof",
-                "status": "external-required",
-                "blocker": "source-read-only-proof-required",
-                "required_evidence": "read-only mount/device policy proof for every original evidence source",
-            },
-            {
-                "slot_id": "output-path-policy-enforcement",
-                "status": "external-required",
-                "blocker": "output-path-policy-enforcement-required",
-                "required_evidence": "enforced output path policy preventing generated files under evidence roots",
-            },
-            {
-                "slot_id": "contamination-known-answer-corpus",
-                "status": "external-required",
-                "blocker": "contamination-known-answer-corpus-required",
-                "required_evidence": "known-answer corpus for writable source, output-under-evidence, zero-byte, stat-failure, mtime-change, and missing write-blocker cases",
-            },
-            {
-                "slot_id": "reviewer-signoff-workflow",
-                "status": "external-required",
-                "blocker": "reviewer-signoff-workflow-required",
-                "required_evidence": "analyst/reviewer signoff on contamination warnings before report submission",
-            },
+            external_slot(
+                "acquisition-time-mtime-baseline",
+                "acquisition-time-mtime-baseline-required",
+                "acquisition-time source mtime baseline and post-run comparison for each evidence source",
+            ),
+            external_slot(
+                "write-blocker-integration",
+                "write-blocker-integration-required",
+                "write-blocker device/log integration proving source media was not writable during acquisition/review",
+            ),
+            external_slot(
+                "source-read-only-proof",
+                "source-read-only-proof-required",
+                "read-only mount/device policy proof for every original evidence source",
+            ),
+            external_slot(
+                "output-path-policy-enforcement",
+                "output-path-policy-enforcement-required",
+                "enforced output path policy preventing generated files under evidence roots",
+            ),
+            external_slot(
+                "contamination-known-answer-corpus",
+                "contamination-known-answer-corpus-required",
+                "known-answer corpus for writable source, output-under-evidence, zero-byte, stat-failure, mtime-change, and missing write-blocker cases",
+            ),
+            external_slot(
+                "reviewer-signoff-workflow",
+                "reviewer-signoff-workflow-required",
+                "analyst/reviewer signoff on contamination warnings before report submission",
+            ),
         ]
     )
     plan_core: dict[str, object] = {
