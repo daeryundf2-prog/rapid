@@ -5,9 +5,11 @@ from __future__ import annotations
 import datetime as dt
 from collections import defaultdict
 from collections.abc import Iterator, Mapping
+from pathlib import PureWindowsPath
 
 from ..content_signatures import WINDOWS_PE_KIND
 from ..ntfs_timestamps import SI_BEFORE_FN_MIN_DELTA_SECONDS
+from ..ntfs_volume import volume_folder
 from .base import (
     FlagContext,
     RowRef,
@@ -25,6 +27,7 @@ from .base import (
 
 MFT_TYPES = frozenset({"mft-record", "mft-file"})
 USN_TYPES = frozenset({"usn-record"})
+IMPORT_PARSER = "windows-filesystem-import"
 MFT_ROWS = select(collections={"artifacts", "analysis"}, kinds={"ntfs-meta", "windows-filesystem"})
 TIME_NAMES = ("created_at", "modified_at", "mft_modified_at", "accessed_at")
 
@@ -55,9 +58,15 @@ def mft_times(row: RowView) -> dict[str, dt.datetime | None]:
     return times
 
 
-def entry_key(row: RowView) -> tuple[str, int] | None:
-    number = row.number("entry_number", "record_number")
-    return (row.kind, int(number)) if number is not None else None
+VolumeKey = tuple[str, str, bool]
+EntryKey = tuple[VolumeKey, int]
+
+
+def volume_key(row: RowView) -> VolumeKey:
+    """The volume of an NTFS row: the analysis (one volume each), or the evidence folder that the metadata file is the root of."""
+    if row.collection == "analysis":
+        return row.kind, "", False
+    return row.kind, str(volume_folder(PureWindowsPath(row.text("source_path")))).lower(), row.text("parser") == IMPORT_PARSER
 
 
 def usn_reasons(row: RowView) -> str:
@@ -107,25 +116,31 @@ class ZeroSubsecond(Rule):
 
 
 class _UsnMftJoin(Rule):
-    """MFT rows and USN rows of the same source joined on the MFT entry and its generation in :meth:`joined`."""
+    """MFT rows and USN rows of one volume joined on the MFT entry and its generation in :meth:`joined`."""
 
     selector = MFT_ROWS
 
     def __init__(self, params=None) -> None:
         super().__init__(params)
-        self.mft: dict[tuple[str, int], tuple[dict[str, dt.datetime | None], float | None]] = {}
-        self.usn: list[tuple[RowRef, tuple[str, int], float | None, dt.datetime, str, str]] = []
+        self.mft: dict[EntryKey, tuple[dict[str, dt.datetime | None], float | None]] = {}
+        self.usn: list[tuple[RowRef, EntryKey, float | None, dt.datetime, str, str]] = []
+        self.sources: dict[tuple[VolumeKey, str], set[str]] = defaultdict(set)
 
     def apply(self, row: RowView, ctx: FlagContext) -> RuleResult | None:
         source = row_source(row)
-        key = entry_key(row)
-        if key is None:
+        number = row.number("entry_number", "record_number")
+        if not source or number is None:
             return None
+        key = volume_key(row), int(number)
+        self.sources[key[0], source].add(row.text("source_path"))
         if source == "mft":
+            times = mft_times(row)
             sequence = row.number("sequence_number")
             # WHY: Record format: the sequence number is incremented when a record is freed, so the file that was
             # deleted from a free record had the number before it.
-            self.mft[key] = (mft_times(row), sequence - 1 if sequence and row.flag("in_use") is False else sequence)
+            freed = row.flag("in_use") is False or row.flag("deleted_hint") is True
+            if any(times.values()):
+                self.mft[key] = (times, sequence - 1 if sequence and freed else sequence)
         elif source == "usn":
             moment = row.time("timestamp")
             reasons = usn_reasons(row)
@@ -133,9 +148,13 @@ class _UsnMftJoin(Rule):
                 self.usn.append((row.ref, key, row.number("sequence_number"), moment, reasons, mft_path(row)))
         return None
 
-    def joined(self) -> Iterator[tuple[RowRef, tuple[str, int], dt.datetime, str, str, dict[str, dt.datetime | None]]]:
+    def joined(self) -> Iterator[tuple[RowRef, EntryKey, dt.datetime, str, str, dict[str, dt.datetime | None]]]:
         """USN rows with the times of their file's MFT row; a record reused by another file is left out."""
         for ref, key, sequence, moment, reasons, path in self.usn:
+            volume = key[0]
+            if volume[2] and any(len(self.sources[volume, source]) > 1 for source in ("mft", "usn")):
+                # WHY: Export format: neither export names its volume, so with two of a kind in one folder the source is unknown.
+                continue
             times, mft_sequence = self.mft.get(key, ({}, None))
             if times and (sequence is None or mft_sequence is None or sequence == mft_sequence):
                 yield ref, key, moment, reasons, path, times
@@ -153,7 +172,7 @@ class FnManipulation(_UsnMftJoin):
 
     def finalize(self, ctx: FlagContext) -> Iterator[tuple[RowRef, RuleResult]]:
         tolerance = dt.timedelta(seconds=float(self.param("tolerance_seconds", 2)))
-        latest: dict[tuple[str, int], tuple[RowRef, dt.datetime, str, dt.datetime | None]] = {}
+        latest: dict[EntryKey, tuple[RowRef, dt.datetime, str, dt.datetime | None]] = {}
         for ref, key, moment, _reasons, path, times in self.joined():
             if key not in latest or moment > latest[key][1]:
                 latest[key] = (ref, moment, path, times.get("fn_mft_modified_at"))

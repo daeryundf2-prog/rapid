@@ -245,6 +245,7 @@ def build_filesystem_record(
         "source_index": index,
         "artifact_family": family,
         "record_number": record_number,
+        "sequence_number": whole_number(first_value(lowered, "sequencenumber")),
         "parent_reference": parent_reference,
         "file_path": file_path,
         "timestamp": timestamp,

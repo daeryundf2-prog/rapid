@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from pathlib import Path
 
 from ..._shared import mapping_field
 from .values import count_values, mapping_items
@@ -14,24 +13,6 @@ def same_mft_generation(referenced: int, sequence: int, in_use: object) -> bool:
     # WHY: Record format: the sequence number is incremented when a record is freed, so a free record is one ahead of
     # the references to the file it last held.
     return sequence == referenced or (in_use is False and sequence == referenced + 1)
-
-
-def nearest_mft_path_cache(
-    path: Path,
-    caches_by_volume: Mapping[Path, Mapping[int, Mapping[str, object]]],
-) -> Mapping[int, Mapping[str, object]]:
-    resolved = path.resolve()
-    best_root: Path | None = None
-    best_cache: Mapping[int, Mapping[str, object]] = {}
-    for volume_root, cache in caches_by_volume.items():
-        try:
-            resolved.relative_to(volume_root)
-        except ValueError:
-            continue
-        if best_root is None or len(str(volume_root)) > len(str(best_root)):
-            best_root = volume_root
-            best_cache = cache
-    return best_cache
 
 
 def build_mft_bounded_path_cache(records: Sequence[Mapping[str, object]]) -> dict[int, dict[str, object]]:

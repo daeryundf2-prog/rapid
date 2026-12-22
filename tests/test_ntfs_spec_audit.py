@@ -721,5 +721,28 @@ class CollectorRowRuleTests(unittest.TestCase):
             with self.subTest(rule=rule):
                 self.assertEqual([path.rsplit("\\", 1)[-1] for path in flagged_paths(rows, rule)], ["svc.exe"])
 
+
+class SeveralVolumesTests(unittest.TestCase):
+    """MFT_SEGMENT_REFERENCE: a file reference is a record number and a sequence number of one volume."""
+
+    def backdated(self, name: str) -> bytes:
+        old = (synth.ticks(-400 * 86_400),) * 4
+        return synth.build_mft([ROOT_RECORD, synth.MftSpec(40, names=[(name, synth.WIN32, ROOT)], si_times=old)])
+
+    def test_journal_is_not_named_from_the_mft_of_another_volume(self) -> None:
+        journal = synth.usn_v2("report.docx", 0x8000_8000, synth.reference(40, 1), ROOT, 8, synth.ticks(1))
+        backdated, other = self.backdated("report.docx"), self.backdated("holiday.jpg")
+        for files, path, flagged in (
+            ({"C/$MFT": backdated, "C/$Extend/$UsnJrnl/$J": journal}, "\\report.docx", ["report.docx"]),
+            ({"C/$MFT": backdated, "C/$J": journal}, "\\report.docx", ["report.docx"]),
+            ({"$MFT": other, "D/$Extend/$J": journal}, "", []),
+            ({"C/$MFT": other, "D/$MFT": self.backdated("report.docx"), "C/x/$Extend/$J": journal}, "", []),
+        ):
+            with self.subTest(files=list(files)):
+                rows = collected(files)
+                (row,) = [spec["row"]["details"] for spec in rows if spec["row"]["artifact_type"] == "usn-record"]
+                self.assertEqual(row["usn_bounded_mft_path"]["path_candidate"], path)
+                self.assertEqual(flagged_paths(rows, "ntfs.usn_basic_info_change"), flagged)
+
 if __name__ == "__main__":
     unittest.main()

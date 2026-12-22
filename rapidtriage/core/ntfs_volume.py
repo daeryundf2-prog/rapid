@@ -9,7 +9,7 @@ re-exports these names) and the ``ntfs-meta`` analysis, which writes one
 
 from __future__ import annotations
 
-from pathlib import Path
+from pathlib import Path, PurePath
 
 VBR_OEM_NTFS = b"NTFS    "
 BOOT_SECTOR_BYTES = 512
@@ -18,6 +18,14 @@ VOLUME_RECORD_NUMBER = 3
 # WHY: Record format: the update sequence array holds one word per 512 bytes on every volume, 4Kn disks too (libfsntfs
 # "fix-up values", TSK NTFS_UPDATE_SEQ_STRIDE), so the sector size of the disk is not the stride.
 FIXUP_STRIDE = 512
+
+
+def volume_folder(source: PurePath) -> PurePath:
+    """The exported volume root of an NTFS metadata file: ``X`` of ``X/$MFT`` and of ``X/$Extend/$UsnJrnl/$J``."""
+    folder = source.parent
+    while folder.name.lower() in {"$extend", "$usnjrnl"}:
+        folder = folder.parent
+    return folder
 
 
 def parse_ntfs_vbr(boot: bytes) -> dict[str, object]:
