@@ -449,6 +449,65 @@ class SecurityTests(unittest.TestCase):
                 self.assertEqual((found.status, found.text, found.encrypted), ("encrypted", "", True))
 
 
+class RichTextTests(unittest.TestCase):
+    """RTF specification, "Unicode RTF", "Font Table" and "Special Characters"."""
+
+    def rtf(self, body: bytes, head: bytes = b"\\ansi\\ansicpg949") -> str:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "a.rtf"
+            path.write_bytes(b"{\\rtf1" + head + body + b"}")
+            return extract_text(path, "rtf")
+
+    def test_bytes_in_the_ansi_code_page(self) -> None:
+        """\\ansicpgN is the code page of the \\'hh bytes; the second byte of a pair may be written as a plain letter."""
+        for page, codec, text in ((949, "cp949", "\uacc4\uc57d"), (932, "cp932", "\u898b\u7a4d"), (1251, "cp1251", "\u0414\u0430"), (65001, "utf-8", "\uacc4")):
+            with self.subTest(page=page):
+                escaped = "".join(f"\\'{byte:02x}" for byte in text.encode(codec)).encode()
+                self.assertEqual(self.rtf(b" " + escaped, b"\\ansi\\ansicpg%d" % page), text)
+        self.assertEqual("\ub620".encode("cp949"), b"\x8cc")
+        self.assertEqual(self.rtf(b" \\'8cc"), "\ub620")
+        self.assertEqual(self.rtf(b" \\'93a\\'94", b"\\ansi"), "\u201ca\u201d")
+        self.assertEqual(self.rtf(b" a\\'e9b", b"\\ansi\\ansicpg9999"), "a\ufffdb")
+
+    def test_unicode_characters_and_the_fallback_after_them(self) -> None:
+        """\\uN is signed 16-bit, "values greater than 32767 must be expressed as negative numbers"; the \\ucN characters
+        after it are skipped (default 1, an escape counts as one, a brace ends them), and a group restores N."""
+        for body, expected in (
+            (b"\\uc1\\li-360 \\'b0\\'e8\\'be\\'e0 \\u44228?\\u50557? \\u-21308?", "\uacc4\uc57d \uacc4\uc57d \uacc4"),
+            (b" Lab\\u915Gvalue", "Lab\u0393value"),
+            (b"\\uc2\\u44228\\'b0\\'e8\\u50557\\'be\\'e0.", "\uacc4\uc57d."),
+            (b"{\\uc0\\u44228 x}\\u50557?y", "\uacc4x \uc57dy"),
+            (b"\\uc3 {\\u44228 a}bcd", "\uacc4 bcd"),
+            (b"\\u-10179?\\u-8704?!", "\U0001f600!"),
+            (b"\\u-10179?!", "\ufffd!"),
+            (b"\\u44228\\u50557?", "\uacc4\uc57d"),
+            (b"\\u99999999999999999999?z", "\ufffdz"),
+        ):
+            with self.subTest(body=body):
+                self.assertEqual(self.rtf(body), expected)
+
+    def test_font_character_set_wins_over_the_code_page(self) -> None:
+        """A document written on an English system keeps Korean runs in a font with \\fcharset129."""
+        fonts = b"{\\fonttbl{\\f0\\fcharset0 Arial;}{\\f1\\fcharset129 Batang;}{\\f2\\fcharset2 Symbol;}}"
+        head = b"\\ansi\\ansicpg1252\\deff0" + fonts
+        self.assertEqual(self.rtf(b"\\f0 \\'e9{\\f1 \\'b0\\'e8}\\'e9\\f1 \\'b0\\'e8\\plain \\'e9\\f2 \\'b7", head).split()[3:], ["\u00e9", "\uacc4", "\u00e9", "\uacc4", "\u00e9", "\ufffd"])
+
+    def test_control_symbols_line_ends_and_binary_data(self) -> None:
+        for body, expected in (
+            (rb" C:\\Users \{x\} a\~b\_c d\-e", "C:\\Users {x} a b-c de"),
+            (b" \\'b0\r\n\\'e8\r\n\\u50557?\r\n\\'bc\\'ad", "\uacc4\uc57d\uc11c"),
+            (b" one\r\ntwo\\par three\\li-360 four", "one two three four"),
+            (b" a\\bin4 {{\\\\b\\bin999999 c", "a b c"),
+            (b" a\\'zz b", "a\ufffdzz b"),
+        ):
+            with self.subTest(body=body):
+                self.assertEqual(self.rtf(body), expected)
+
+    def test_unescaped_text_of_other_writers(self) -> None:
+        self.assertEqual(self.rtf(" \uacc4\uc57d x".encode()), "\uacc4\uc57d x")
+        self.assertEqual(self.rtf(" \uacc4\uc57d x".encode("cp949")), "\uacc4\uc57d x")
+
+
 class FallbackTests(unittest.TestCase):
     """The string scan behind files the PDF reader refuses (bytes before the ``%PDF`` header and no page object)."""
 
