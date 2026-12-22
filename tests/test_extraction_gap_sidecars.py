@@ -22,6 +22,7 @@ from rapidtriage.core.extraction_failures import (
     LONG_PATH_MAP_NAME,
     LONG_PATH_SOURCE_ID,
     ZERO_BYTE_SOURCE_ID,
+    classify_listing_entry,
     parse_fls_listing_bytes,
     recover_long_path_files,
 )
@@ -51,6 +52,22 @@ class TempCase(unittest.TestCase):
         self.stage = Path(temp.name) / "_e01"
         self.root = self.stage / "fs"
         self.root.mkdir(parents=True)
+
+
+class ListingClassTests(unittest.TestCase):
+    def test_a_stream_on_a_directory_is_a_stream(self) -> None:
+        """tsk_fs_name_print: a $DATA attribute of a directory is printed as ``d/r``, the directory itself as ``d/d``."""
+        for meta, name, expected in (
+            ("d/r 45-128-6", "Users/dir:hidden.exe", "ads"),
+            ("d/r * 45-128-6", "Users/dir:hidden.exe", "deleted"),
+            ("d/r 11-128-6", "$Extend/$RmMetadata:x", "metafile"),
+            ("d/d 45-144-1", "Users/dir", "directory"),
+            ("d/d 45-160-4", "Users/dir:other", "directory"),
+            ("d/r 45", "Users/reused", "directory"),
+        ):
+            with self.subTest(meta=meta, name=name):
+                (entry,) = parse_fls_listing_bytes(fls_row(meta, name, 9))
+                self.assertEqual(classify_listing_entry(entry), expected)
 
 
 class LossyNameTests(TempCase):
@@ -99,7 +116,7 @@ class LossyNameTests(TempCase):
 
 
 class GapRecoverySidecarTests(TempCase):
-    CONTENT: ClassVar[dict[str, bytes]] = {"70": b"long!", "64-128-5": b"[ZoneTransfer]\r\nZoneId=3\r\n", "72": b"cut", "64-128-9": b"partial"}
+    CONTENT: ClassVar[dict[str, bytes]] = {"70": b"long!", "64-128-5": b"[ZoneTransfer]\r\nZoneId=3\r\n", "72": b"cut", "64-128-9": b"partial", "30-128-7": b"in a folder"}
     FAILED: ClassVar[set[str]] = {"64-128-9"}
 
     def run_recovery(self) -> dict[str, object]:
@@ -109,6 +126,7 @@ class GapRecoverySidecarTests(TempCase):
             fls_row("r/r 64-128-4", "Users/evidence.txt", 13, ts=times),
             fls_row("r/r 64-128-5", "Users/evidence.txt:Zone.Identifier", 26),
             fls_row("r/r 64-128-9", "Users/evidence.txt:damaged", 700),
+            fls_row("d/r 30-128-7", "Users:payload", 11),
             fls_row("r/r 70-128-4", LONG_REL, 5),
             fls_row("r/r 71-128-4", "Users/empty.docx", 0),
             fls_row("r/r 72-128-4", LONG_REL.replace("report", "shorter"), 9),
@@ -137,6 +155,7 @@ class GapRecoverySidecarTests(TempCase):
                 (LONG_PATH_SOURCE_ID, LONG_REL.replace("report", "shorter")): (72, 3),
                 (ZERO_BYTE_SOURCE_ID, "Users/empty.docx"): (71, 0),
                 (ADS_SOURCE_ID, "Users/evidence.txt:Zone.Identifier"): (64, 26),
+                (ADS_SOURCE_ID, "Users:payload"): (30, 11),
             },
         )
         for key, address in (((LONG_PATH_SOURCE_ID, LONG_REL), "70"), ((ADS_SOURCE_ID, "Users/evidence.txt:Zone.Identifier"), "64-128-5")):
@@ -144,7 +163,7 @@ class GapRecoverySidecarTests(TempCase):
             self.assertEqual(row.sha256, hashlib.sha256(self.CONTENT[address]).hexdigest())
             self.assertEqual(Path(row.content_path).read_bytes(), self.CONTENT[address])
             self.assertEqual(row.modified_at, "2024-10-07T22:23:30+00:00")
-        self.assertEqual([row["stream_name"] for row in iter_recovered_ads_rows(self.root)], ["Zone.Identifier"])
+        self.assertEqual([row["stream_name"] for row in iter_recovered_ads_rows(self.root)], ["Zone.Identifier", "payload"])
         self.assertEqual(load_extraction_inode_index(self.root), {"users/evidence.txt": 64})
 
     def test_damaged_sidecar_files_keep_the_readable_rows(self) -> None:
