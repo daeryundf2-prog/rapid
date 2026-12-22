@@ -10,6 +10,24 @@ from ....core.audit import compute_sha256
 from ..._walk import sorted_evidence_files
 
 
+class ProfileAttributions:
+    """:func:`windows_user_profile_attribution` for many files; the SIDs of a profile are looked up once."""
+
+    def __init__(self, root: Path) -> None:
+        self._root = root
+        self._profiles: dict[Path, dict[str, object]] = {}
+
+    def of(self, path: Path) -> dict[str, object]:
+        resolved = path.resolve()
+        for profile, attribution in self._profiles.items():
+            if profile in resolved.parents:
+                return {**attribution, "relative_path": str(resolved.relative_to(profile))}
+        attribution = windows_user_profile_attribution(path, root=self._root)
+        if attribution["profile_name"] and attribution["relative_path"]:
+            self._profiles[Path(str(attribution["profile_root"])).resolve()] = attribution
+        return attribution
+
+
 def windows_user_profile_attribution(path: Path, *, root: Path | None = None) -> dict[str, object]:
     resolved_path = path.resolve()
     if root is not None:

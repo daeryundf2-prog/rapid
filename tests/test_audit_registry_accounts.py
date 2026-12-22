@@ -905,5 +905,21 @@ class NetworkKeyClassificationTests(unittest.TestCase):
             self.assertEqual(found["category"], "network-share")
 
 
+class CollectorLimitTests(CollectorTestCase):
+    def test_every_app_package_folder_has_a_row(self) -> None:
+        """Windows keeps one folder per user and package below ``AppData\\Local\\Packages``; five users pass 500 folders."""
+        from rapidtriage.artifacts.windows.system import (
+            collect_activity_notification_uwp_artifacts,
+        )
+
+        for user in ("kim", "lee"):
+            for number in range(260):
+                (self.root / f"Users/{user}/AppData/Local/Packages/App{number:03}_8wekyb3d8bbwe").mkdir(parents=True)
+        rows = [record.details for record in collect_activity_notification_uwp_artifacts(self.root)]
+        self.assertEqual(len(rows), 520)
+        self.assertEqual({row["profile_attribution"]["profile_name"] for row in rows}, {"kim", "lee"})
+        self.assertEqual(rows[-1]["profile_attribution"]["relative_path"], str(Path("AppData/Local/Packages/App259_8wekyb3d8bbwe")))
+
+
 if __name__ == "__main__":
     unittest.main()
