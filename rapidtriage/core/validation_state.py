@@ -9,6 +9,24 @@ NOT_VALIDATED_REASON = (
 )
 
 
+# WHY: these slots count what an analysis found; 0 is a result there, not missing evidence.
+FINDING_SLOTS = frozenset(
+    {
+        "artifact-limitation-text-and-details",
+        "category-and-scope-counts",
+        "clock-skew-warning-records",
+        "contamination-warning-records",
+        "contamination-warning-row-hashes",
+        "evidence-history-changed-fields",
+        "evidence-history-report-inclusion-changes",
+        "severity-and-category-counts",
+        "validation-required-state",
+        "warning-reasons-and-details",
+        "warning-ux-badges",
+    }
+)
+
+
 def not_validated(field: str = "validated") -> dict[str, object]:
     """``{field: None, field_reason: ...}``: neither passed nor failed, because no check ran on this output."""
     return {field: None, f"{field}_reason": NOT_VALIDATED_REASON}
@@ -28,7 +46,7 @@ def move_unrecorded_slots(ready_slots: list[dict[str, object]], blocking_slots: 
 def _has_evidence(slot: Mapping[str, object]) -> bool:
     evidence = slot.get("evidence")
     if isinstance(evidence, Mapping):
-        if "disclosure" in str(slot.get("slot_id")):
-            return True  # WHY: an evidence count of 0 is what such a slot discloses.
+        if "disclosure" in str(slot.get("slot_id")) or slot.get("slot_id") in FINDING_SLOTS:
+            return True  # WHY: an evidence count of 0 is what such a slot reports.
         return any(bool(value) for value in evidence.values())
     return slot.get("evidence_hash") != ""

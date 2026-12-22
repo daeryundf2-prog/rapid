@@ -106,6 +106,12 @@ class ReadySlotTests(unittest.TestCase):
         self.assertEqual([slot["slot_id"] for slot in ready], ["b"])
         self.assertEqual([slot["blocker"] for slot in blocking], ["a-not-recorded", "c-not-recorded"])
 
+    def test_no_warning_is_a_result_of_the_analysis(self) -> None:
+        ready = [{"slot_id": "clock-skew-warning-records", "status": "complete", "evidence": {"warning_count": 0}}]
+        blocking: list[dict[str, object]] = []
+        move_unrecorded_slots(ready, blocking)
+        self.assertEqual((len(ready), blocking), (1, []))
+
     def test_an_empty_exhibit_index_does_not_report_complete_exhibit_rows(self) -> None:
         index = build_court_exhibit_index(manifest={}, selected={"items": []}, output_paths=[])
         plan = index["court_exhibit_report_grade_validation_plan"]
