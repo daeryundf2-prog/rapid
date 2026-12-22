@@ -9,6 +9,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import stat
 import tempfile
 import unittest
 from datetime import datetime, timezone
@@ -96,6 +97,15 @@ class CatalogOnlyTests(unittest.TestCase):
         self.assertEqual(datetime.fromtimestamp(info.st_atime, timezone.utc), datetime(2024, 1, 17, 21, 21, 1, tzinfo=timezone.utc))
         self.assertTrue(index.entry_for(str(self.fs / "Users" / "kim")).is_dir())
         self.assertFalse((self.fs / "Users" / "kim").exists())
+
+    def test_times_keep_every_tick(self) -> None:
+        """[MS-DTYP] 2.3.3: one FILETIME tick is 100 ns."""
+        for ticks in (133_500_000_001_234_567, 116_444_736_000_000_001, 1):
+            with self.subTest(ticks=ticks):
+                index = self.build(catalog_row("a.bin", b"x", modified_ticks=ticks, accessed_ticks=ticks + 1))
+                info = index.entry_for(str(self.fs / "a.bin")).stat()
+                expected = (ticks - 116_444_736_000_000_000) * 100
+                self.assertEqual((info.st_mtime_ns, info.st_atime_ns, info[stat.ST_MTIME]), (expected, expected + 100, expected // 10**9))
 
     def test_a_damaged_line_costs_only_its_own_file(self) -> None:
         with self.assertLogs(collect.index.LOGGER, "WARNING") as logs:

@@ -18,10 +18,8 @@ from ..link_safe_walk import REPARSE_TAG_NAME_SURROGATE, info_is_link
 _FILETIME_EPOCH_DELTA_TICKS = 116_444_736_000_000_000
 
 
-def _ticks_to_epoch(ticks: object) -> float:
-    if ticks is None:
-        return 0.0
-    return (int(ticks) - _FILETIME_EPOCH_DELTA_TICKS) / 10_000_000.0
+def _ticks_to_epoch_ns(ticks: object) -> int:
+    return 0 if ticks is None else (int(ticks) - _FILETIME_EPOCH_DELTA_TICKS) * 100
 
 
 def _os_error(code: int, path: str) -> OSError:
@@ -213,12 +211,13 @@ def _synthetic_stat_result(*, is_dir: bool, size: int, modified_ticks: object, a
     """A fabricated ``os.stat_result`` for a path that exists only in a catalog row: not backed
     by any real inode, so its device/inode are 0 (never aliased to a real file's identity)."""
     mode = (stat.S_IFDIR | 0o755) if is_dir else (stat.S_IFREG | 0o644)
-    mtime = _ticks_to_epoch(modified_ticks)
-    atime = _ticks_to_epoch(accessed_ticks) if accessed_ticks is not None else mtime
-    base = (mode, 0, 0, 1, 0, 0, size, int(atime), int(mtime), int(mtime))
+    mtime_ns = _ticks_to_epoch_ns(modified_ticks)
+    atime_ns = _ticks_to_epoch_ns(accessed_ticks) if accessed_ticks is not None else mtime_ns
+    atime, mtime = atime_ns / 1e9, mtime_ns / 1e9
+    base = (mode, 0, 0, 1, 0, 0, size, atime_ns // 1_000_000_000, mtime_ns // 1_000_000_000, mtime_ns // 1_000_000_000)
     extra = {
         "st_atime": atime, "st_mtime": mtime, "st_ctime": mtime,
-        "st_atime_ns": int(atime * 1e9), "st_mtime_ns": int(mtime * 1e9), "st_ctime_ns": int(mtime * 1e9),
+        "st_atime_ns": atime_ns, "st_mtime_ns": mtime_ns, "st_ctime_ns": mtime_ns,
     }
     return os.stat_result(base, extra)
 
