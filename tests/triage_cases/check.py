@@ -13,7 +13,11 @@ from . import run_case
 def check(module_name: str) -> int:
     module = importlib.import_module(f"tests.triage_cases.{module_name}")
     family_module = importlib.import_module(f"rapidtriage.core.triage_rules.{module_name}")
-    expected_rules = sorted(rule_id for rule_id, cls in RULE_CLASSES.items() if cls.__module__ == family_module.__name__)
+    expected_rules = sorted(
+        rule_id
+        for rule_id, cls in RULE_CLASSES.items()
+        if f"{cls.__module__}.".startswith(f"{family_module.__name__}.")
+    )
     cases = getattr(module, "CASES", {})
     failures = 0
     missing = [rule_id for rule_id in expected_rules if rule_id not in cases or set(cases[rule_id]) != {"positive", "negative"}]
