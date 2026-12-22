@@ -28,6 +28,7 @@ from ....core.source_reader import SourceReadError, build_source_locator
 from ....core.source_reader import (
     build_archived_source_preview as build_archived_source_read_preview,
 )
+from ..archive_entries import entry_in_memory, resolve_entry_or_raise
 from ..constants import (
     DOCUMENT_PREVIEW_MAX_BYTES,
     HEX_PREVIEW_MAX_BYTES,
@@ -223,6 +224,10 @@ def build_archived_source_api_preview(run_id: str, archive_path: Path, entry_nam
         payload[kind] = {"mime_type": mime_type}
         if kind == "image":
             payload["image"].update(entry_image_size(resolve_archive_entry(archive_path, displayed_entry)))
+    if suffix in {".eml", ".mbox"}:
+        mail = entry_in_memory(resolve_entry_or_raise(archive_path, displayed_entry))
+        payload.update(build_email_preview(mail, suffix, run_id=run_id))
+        payload["viewer_metadata"].update(entry_metadata)
     if suffix in {".json", ".jsonl", ".ndjson"} and preview.get("preview_type") == "text":
         # The entry's own text: the JSON builder masks it (and its parsed strings) and sets `redacted`.
         payload.update(build_json_preview_from_text(entry_text, suffix, path=entry_path))

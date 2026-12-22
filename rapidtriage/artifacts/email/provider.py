@@ -19,6 +19,7 @@ from ..email_clients import (
     is_extensionless_mbox,
 )
 from ..email_pst import collect_ics_file
+from .archives import collect_zip_mail
 from .constants import CONTAINER_SCAN_LIMIT, EMAIL_SUFFIXES, PROVIDER_NAME
 from .sources import (
     collect_email_path,
@@ -34,7 +35,7 @@ from .sources import (
 class EmailArtifactsProvider:
     collector_kind = "email"
     name = PROVIDER_NAME
-    description = "Email EML/MBOX parsing and PST/OST/MSG bounded mailbox inventory"
+    description = "Email EML/MBOX parsing (also inside ZIP files) and PST/OST/MSG bounded mailbox inventory"
     target_platform = "any"
 
     def __init__(self) -> None:
@@ -77,6 +78,8 @@ class EmailArtifactsProvider:
             yield from collect_outlook_rows(path, source_hashes=source.hashes)
         elif path.is_file() and path.suffix.lower() in EMAIL_SUFFIXES:
             yield from collect_email_path(path)
+        elif path.is_file() and path.suffix.lower() == ".zip":
+            yield from collect_zip_mail(path)
         elif path.is_file() and path.suffix.lower() == ".ics":
             yield from collect_ics_file(path)
         elif path.is_file() and is_maildir_message(path):

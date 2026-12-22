@@ -18,6 +18,7 @@ from typing import BinaryIO
 from ..collection_scope import current_scope, evidence_scratch
 from ..e01_lazy import lazy_requested
 from ..link_safe_walk import info_is_link
+from ..memory_file import MemoryFile
 from .checked_read import (
     CHANGED_DURING_COLLECTION,
     HEAD_BYTES,
@@ -330,6 +331,8 @@ def indexed_stat(path: Path) -> os.stat_result:
 
 
 def validate_content(path: Path) -> os.stat_result | None:
+    if isinstance(path, MemoryFile):
+        return None
     physical, expected = read_expectation(path)
     if expected is not None:
         index = index_for(path)
@@ -345,6 +348,10 @@ def validate_content(path: Path) -> os.stat_result | None:
 
 @contextmanager
 def open_content(path: Path):
+    if isinstance(path, MemoryFile):
+        with path.open() as stream:
+            yield stream
+        return
     data = catalog_only_bytes(path)
     if data is not None:
         with io.BytesIO(data) as stream:

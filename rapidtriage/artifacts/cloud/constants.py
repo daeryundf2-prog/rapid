@@ -18,7 +18,7 @@ CLOUD_ARCHIVE_RATIO_FREE_BYTES = 64 * 1024 * 1024
 CLOUD_ARCHIVE_MAX_RATIO = 200
 CLOUD_ARCHIVE_TOTAL_FREE_BYTES = 1024 * 1024 * 1024
 CLOUD_ARCHIVE_PARSED_SUFFIXES = {".mbox", ".json", ".csv"}
-CLOUD_ARCHIVE_UNPARSED_MAIL_SUFFIXES = {".pst", ".ost", ".msg", ".eml", ".emlx", ".ics"}
+CLOUD_ARCHIVE_UNPARSED_MAIL_SUFFIXES = {".pst", ".ost", ".msg", ".ics"}
 CloudGap = tuple[list[str], str]
 CLOUD_NATIVE_CAPABILITIES = {
     "google_takeout_location_activity_import": True,

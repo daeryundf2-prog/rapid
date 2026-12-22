@@ -164,6 +164,9 @@ def build_artifact_summary(artifact_type: str, artifact_path: str, context: Mapp
         return " · ".join(str(item) for item in (
             "macOS 통합 로그", context.get("event_type"), context.get("process"), context.get("message"),
         ) if item)
+    if artifact_type in {"email-message", "cloud-mail"}:
+        people = " → ".join(str(item) for item in (context.get("from"), context.get("to")) if item)
+        return f"메일 발송: {' · '.join(item for item in (str(context.get('subject') or '(제목 없음)'), people) if item)}"
     if artifact_type == "linux-journald-entry":
         return f"journald #{context.get('sequence_number', '')}"
     if artifact_type in EVENTLOG_TYPES:

@@ -23,6 +23,7 @@ from pathlib import Path
 from ..case_db.database import CaseDatabase, iter_output_member
 from ..case_db.run_attribution import RUN_IMPORTED_ACTION, attributed_evidence_source_id
 from ..docs import extract_document_text
+from ..docs.archive_members import ZipDocuments
 
 CASE_DB_FILE_NAME = "rapidtriage-case.db"
 DOCS_TEXT_SPOOL_NAME = "rapidtriage-docs-text.tmp.jsonl"
@@ -110,21 +111,22 @@ def _resume_document_texts(
     outputs: Mapping[str, object], stored: Iterator[sqlite3.Row] | None,
 ) -> Iterator[tuple[str, str, str]]:
     """Recover the prior indexed text of a reused document or extract its current candidate."""
+    archives = ZipDocuments()
     for row in iter_output_member(outputs, "docs", "candidates"):
         if not isinstance(row, Mapping):
             continue
-        path = Path(str(row.get("path") or ""))
+        source = str(row.get("path") or "")
         kind = str(row.get("kind") or "")
         previous = next(stored, None) if stored is not None else None
-        if previous is not None and previous["path"] == str(path) and previous["field_name"] == kind:
-            yield str(path), previous["body"], previous["error"]
+        if previous is not None and previous["path"] == source and previous["field_name"] == kind:
+            yield source, previous["body"], previous["error"]
             continue
         try:
-            result = extract_document_text(path, kind)
+            result = extract_document_text(Path(source), kind, archives=archives)
         except Exception as exc:
-            yield str(path), "", f"{type(exc).__name__}: {exc}"
+            yield source, "", f"{type(exc).__name__}: {exc}"
         else:
-            yield str(path), result.text, result.not_indexed
+            yield source, result.text, result.not_indexed
 
 
 def remove_case_db_files(db_path: Path) -> None:

@@ -23,7 +23,7 @@ def test_page_allocations_are_bounded_after_zip_metadata_is_loaded():
         yield LoadedArchive()
 
     with (
-        patch("rapidtriage.core.archive_entry._open_zip", open_loaded),
+        patch("rapidtriage.core.archive_entry.open_zip_archive", open_loaded),
         patch("rapidtriage.core.archive_entry.entry_kind", lambda *_a, **_kw: "document"),
     ):
         tracemalloc.start()

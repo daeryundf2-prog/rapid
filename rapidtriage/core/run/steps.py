@@ -289,6 +289,35 @@ def apply_row_truncation_warnings(
             count = int(status_counts.get(status) or 0)
             if count:
                 _add_step_warning(docs_row, f"문서 {count}건: {label} ({status})", cap=f"docs:{status}")
+    if docs_row is not None and isinstance(summary, Mapping):
+        _add_archive_and_attachment_warnings(docs_row, summary)
+
+
+UNREAD_ATTACHMENT_STATUSES: dict[str, str] = {
+    "archive": "압축 파일",
+    "encrypted": "암호화",
+    "error": "추출 실패",
+    "too-large": "크기 상한 초과",
+    "binary-rejected": "비인쇄 문자 비율 초과",
+}
+
+
+def _add_archive_and_attachment_warnings(row: dict[str, object], summary: Mapping[str, object]) -> None:
+    archives = summary.get("archives")
+    if isinstance(archives, Mapping):
+        if archives.get("unreadable_count"):
+            _add_step_warning(row, f"ZIP {archives['unreadable_count']:,}개를 열지 못해 안의 문서를 확인하지 못함", cap="docs:zip-unreadable")
+        nested = (archives.get("unread_member_kind_counts") or {}).get("archive")
+        if nested:
+            _add_step_warning(
+                row, f"ZIP 안의 압축 파일 {nested:,}개는 열지 않음 — 압축을 푼 폴더를 다시 분석해야 함", cap="docs:zip-nested"
+            )
+    attachments = summary.get("attachments")
+    counts = attachments.get("not_indexed_status_counts") if isinstance(attachments, Mapping) else None
+    unread = {name: int(counts.get(name) or 0) for name in UNREAD_ATTACHMENT_STATUSES} if isinstance(counts, Mapping) else {}
+    if any(unread.values()):
+        reasons = ", ".join(f"{UNREAD_ATTACHMENT_STATUSES[name]} {count:,}" for name, count in unread.items() if count)
+        _add_step_warning(row, f"메일 첨부 {sum(unread.values()):,}개의 본문을 색인하지 못함 ({reasons})", cap="docs:attachments")
 
 
 def _add_step_warning(row: dict[str, object], message: str, *, cap: str) -> None:

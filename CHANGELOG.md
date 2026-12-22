@@ -73,6 +73,11 @@
   internet or administrator rights needed. `check-rapidtriage.bat` checks the files and runs
   doctor. `installer.iss` builds a per-user installer from it.
 - `rapidtriage --version`; `/api/health` and doctor show the version too.
+- Mails (EML, EMLX, mbox) and documents inside ZIP files are read without unpacking them: mail
+  rows, search text, timeline events and the viewer use the path `archive.zip::member`. What a ZIP
+  keeps unread (encrypted, damaged, Outlook or nested archives) is reported.
+- The text of mail attachments is searchable, including documents in attached ZIP files. The report
+  counts the attachments and says why the others were not read.
 - The `herdr-sessions` collector reads terminal layouts, named sessions and recovery
   copies. Each pane identifies its workspace, tab, working directory, worktree and
   detected agent from `session.json`, its `session-snapshots/` and `session-backups/`
@@ -747,6 +752,8 @@
 - Rapid starts from a folder with Korean characters in its path on Python 3.11.
 - One user folder that cannot be read no longer ends a collector: the next user is collected and
   the folder is reported.
+- Mails appear in the timeline. Mail headers and bodies stored as Korean bytes without a charset
+  label are readable, and named or inline parts without `Content-Disposition` count as attachments.
 - Event logs no longer crash the program on Python 3.11.0–3.11.4. `mmap.find` in those releases
   reads one byte past the searched range (CPython gh-105235), which killed the process on an
   undamaged EVTX whose last 64 KiB chunk was preallocated and empty, on records whose declared

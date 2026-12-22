@@ -77,6 +77,52 @@ def document_index_counts(documents: Mapping[str, object]) -> dict[str, object]:
     }
 
 
+DOCUMENT_STATUS_TEXT = {
+    "archive": "압축 파일",
+    "audio": "음성",
+    "binary-rejected": "비인쇄 문자 비율 초과",
+    "database": "데이터베이스",
+    "document": "설정·마크업 문서",
+    "email": "메일 보관 파일",
+    "empty": "빈 첨부",
+    "encrypted": "암호화",
+    "error": "추출 실패",
+    "executable": "실행 파일",
+    "image": "이미지",
+    "no-text": "본문 텍스트 없음",
+    "other": "기타",
+    "too-large": "크기 상한 초과",
+    "unsupported": "지원하지 않는 형식",
+    "video": "영상",
+}
+
+
+def attachment_and_archive_lines(documents: Mapping[str, object]) -> str:
+    """Report lines for the mail attachments and the ZIP members, with what was not read (``""`` without either)."""
+
+    def counts_text(counts: object) -> str:
+        rows = counts.items() if isinstance(counts, Mapping) else ()
+        return ", ".join(f"{DOCUMENT_STATUS_TEXT.get(str(name), name)} {count:,}" for name, count in rows)
+
+    lines = ""
+    attachments = documents.get("attachments")
+    if isinstance(attachments, Mapping) and attachments.get("count"):
+        unread = counts_text(attachments.get("not_indexed_status_counts"))
+        missing = int(attachments["count"]) - int(attachments["indexed_count"])
+        lines += (
+            f"\n- 메일 첨부: {attachments['count']:,} (텍스트 색인 {attachments['indexed_count']:,},"
+            f" 미색인 {missing:,}{f' [{unread}]' if unread else ''})"
+        )
+    archives = documents.get("archives")
+    if isinstance(archives, Mapping) and archives.get("archive_count"):
+        unread = counts_text(archives.get("unread_member_kind_counts"))
+        lines += (
+            f"\n- ZIP 파일: {archives['archive_count']:,} (안의 문서·메일 {archives['document_count']:,}개를 문서 후보에 포함,"
+            f" 열지 못한 ZIP {archives['unreadable_count']:,}{f', 읽지 않은 항목 [{unread}]' if unread else ''})"
+        )
+    return lines
+
+
 def format_status_counts(counts: Mapping[str, object]) -> str:
     """``binary-rejected 2, encrypted 1`` (empty string without counts)."""
     return ", ".join(f"{status} {count}" for status, count in counts.items())
@@ -102,6 +148,7 @@ def apply_report_disclosures(markdown: str, summary_payload: Mapping[str, object
             f" (텍스트 색인 {counts['indexed_count'] if counts else '?'},"
             f" 미색인 {counts['not_indexed_count'] if counts else '?'}{f' [{reasons}]' if reasons else ''},"
             f" 암호화 {documents.get('encrypted_count', '?')}, 키워드 일치 {match.group(1)})"
+            f"{attachment_and_archive_lines(documents)}"
         )
 
     markdown = _DOC_MATCH_LINE_RE.sub(doc_line, markdown, count=1)

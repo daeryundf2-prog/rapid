@@ -1035,7 +1035,9 @@ class RapidTriageDocsTests(unittest.TestCase):
             text_length=4, matched=True, matched_keywords=["계약", "서류"], modified_at_origin="listing",
         )
         row = candidate.to_dict()
-        self.assertEqual(list(row.items()), list(asdict(candidate).items()))
+        expected = asdict(candidate)
+        self.assertEqual(expected.pop("attachments"), [])  # only a mail with attachments lists them
+        self.assertEqual(list(row.items()), list(expected.items()))
         candidate.matched_keywords.clear()
         self.assertEqual(row["matched_keywords"], ["계약", "서류"])
 

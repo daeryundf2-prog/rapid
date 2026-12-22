@@ -116,6 +116,9 @@ def build_run_disclosures(
             # Why the documents without text were not indexed, by text_status (D26 #6).
             "not_indexed_status_counts": not_indexed_document_status_counts(docs_payload),
             # Text-extraction byte caps (core/docs.py build_docs_size_cap_disclosure).
+            # Mail attachments and ZIP members, which are no files of the scan themselves.
+            "attachments": dict(docs_summary.get("attachments") or {}),
+            "archives": dict(docs_summary.get("archives") or {}),
             "size_caps": dict(docs_summary["size_caps"]) if isinstance(docs_summary.get("size_caps"), Mapping) else None,
         },
         "indicators": {
