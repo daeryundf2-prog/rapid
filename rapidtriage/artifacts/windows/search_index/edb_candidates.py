@@ -26,7 +26,6 @@ from .review import (
 )
 from .row_candidates import (
     build_search_row_candidates,
-    detect_search_table_families,
     page_candidate_confidence,
 )
 from .values import extension_from_name, filename_from_path
@@ -444,13 +443,14 @@ def build_edb_row_candidate_records(path: Path, inventory_details: Mapping[str, 
     source_hashes = inventory_details["source_hashes"]
     source_path = str(path.resolve())
     row_candidates = build_search_row_candidates(inventory_details)
-    table_families = list(dict.fromkeys(str(value) for value in detect_search_table_families(inventory_details)))
-    deleted_state = "candidate-marker-present" if "deleted-state" in table_families else "not-decoded"
+    # WHY: evidence claim: no row is decoded, so no string has a deleted state; table names are those of its page.
+    deleted_state = "not-decoded"
     records: list[ArtifactRecord] = []
     for index, candidate in enumerate(row_candidates):
         item_path = str(candidate.get("item_path") or "")
         url = str(candidate.get("url") or "")
         content_snippet = str(candidate.get("content_snippet") or "")
+        table_families = list(candidate.get("page_table_marker_hits") or {})
         file_name = str(candidate.get("file_name") or "") or filename_from_path(item_path)
         validation_checks = {
             "has_source_path_or_url": bool(item_path or url),
@@ -488,7 +488,7 @@ def build_edb_row_candidate_records(path: Path, inventory_details: Mapping[str, 
                     {
                     "parser": "windows-search-edb-row-candidate",
                     "parser_version": PARSER_VERSION,
-                    "coverage_status": "native-ese-correlated-string-row-candidate",
+                    "coverage_status": "native-ese-single-string-candidate",
                     "reportability": "triage",
                     "source_path": source_path,
                     "source_format": "ese-edb",
@@ -497,7 +497,7 @@ def build_edb_row_candidate_records(path: Path, inventory_details: Mapping[str, 
                     "page_index": candidate.get("page_index", ""),
                     "page_offset": candidate.get("page_offset", ""),
                     "page_sha256": candidate.get("page_sha256", ""),
-                    "page_local_correlation": bool(candidate.get("page_local_correlation")),
+                    "string_kind": candidate.get("string_kind", ""),
                     "item_path": item_path,
                     "file_name": file_name,
                     "extension": extension_from_name(file_name or item_path),
@@ -510,12 +510,7 @@ def build_edb_row_candidate_records(path: Path, inventory_details: Mapping[str, 
                     "deleted_state": deleted_state,
                     "timestamp": "",
                     "timestamp_source": "not-decoded-native-edb",
-                    "candidate_basis": {
-                        "path_source": candidate.get("path_source", ""),
-                        "url_source": candidate.get("url_source", ""),
-                        "content_source": candidate.get("content_source", ""),
-                        "correlation_method": candidate.get("correlation_method", ""),
-                    },
+                    "candidate_basis": {"correlation_method": candidate.get("correlation_method", "")},
                     "windows_edb_report_citation_manifest": windows_edb_report_citation_manifest(
                         source_path=source_path,
                         source_hashes=source_hashes,
@@ -542,9 +537,9 @@ def build_edb_row_candidate_records(path: Path, inventory_details: Mapping[str, 
                         report_grade=report_grade,
                     ),
                     "parser_confidence": candidate.get("parser_confidence", 0.45),
-                    "evidence_strength": "windows-search-correlated-native-string-candidate",
+                    "evidence_strength": "windows-search-single-string-candidate",
                     "validation_required": True,
-                    "validation_guidance": "This row correlates native Windows.edb path, URL, and content strings for triage search/review. It is not a decoded ESE row; validate timestamps, deleted state, and table columns with a dedicated Windows Search EDB parser.",
+                    "validation_guidance": "This is one string (path, URL or text) found in Windows.edb; other strings of the page are not known to belong to the same item. It is not a decoded ESE row; validate timestamps, deleted state, and table columns with a dedicated Windows Search EDB parser.",
                     "validation_checks": validation_checks,
                     "core_accuracy_gates": [],
                     "search_index_validation_matrix": validation_matrix,
@@ -568,7 +563,7 @@ def build_edb_row_candidate_records(path: Path, inventory_details: Mapping[str, 
                     "commercial_uplift_evidence": {},
                     "forensic_review": build_forensic_review(
                         gap_id="#11",
-                        artifact_goal="Windows.edb correlated row candidate",
+                        artifact_goal="Windows.edb single string candidate",
                         primary_evidence=[
                             f"path={item_path}" if item_path else "",
                             f"url={url}" if url else "",

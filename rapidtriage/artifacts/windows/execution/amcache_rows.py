@@ -34,6 +34,10 @@ AMCACHE_LEGACY_VALUE_NAMES = {
 }
 
 
+AMCACHE_SHA1_BYTES = 31_457_280
+AMCACHE_PARTIAL_SHA1_NOTE = "파일 앞 31,457,280바이트의 SHA-1입니다. 파일이 더 커서 파일 전체의 SHA-1과 다릅니다."
+
+
 def amcache_file_id_sha1(file_id: str) -> str:
     """SHA-1 of a ``FileId`` (``0000`` + 40 hexadecimal digits, or the bare digits)."""
     if len(file_id) == 44 and file_id.startswith("0000"):
@@ -52,12 +56,16 @@ def amcache_schema_row_fields(row: Mapping[str, object]) -> dict[str, str]:
         values = {**values, **{name: value for name, value in named.items() if value}}  # type: ignore[dict-item]
     file_id = str(values.get("FileId") or "")
     sha1 = amcache_file_id_sha1(file_id)
+    size = str(values.get("Size") or "")
+    # WHY: evidence semantics: Windows hashes at most this many bytes (NVISO Labs, 2022-03-07, measured on Windows 10).
+    partial = bool(sha1) and section == "InventoryApplicationFile" and size.isdecimal() and int(size) > AMCACHE_SHA1_BYTES
     return {
         "executable_path": str(values.get("LowerCaseLongPath") or values.get("FullPath") or ""),
         "program_name": str(values.get("Name") or ""),
         "sha1": sha1,
+        "sha1_note": AMCACHE_PARTIAL_SHA1_NOTE if partial else "",
         "file_id": file_id,
-        "size_bytes": str(values.get("Size") or ""),
+        "size_bytes": size,
         "link_date_raw": str(values.get("LinkDate") or ""),
         "product_name": str(values.get("ProductName") or ""),
         "version": str(values.get("ProductVersion") or values.get("Version") or ""),

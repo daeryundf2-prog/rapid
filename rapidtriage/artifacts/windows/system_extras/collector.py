@@ -55,9 +55,11 @@ class _Counter:
 
     def __init__(self) -> None:
         self.counts: Counter[str] = Counter()
+        self.dropped: Counter[str] = Counter()
 
     def allow(self, artifact_type: str) -> bool:
         if self.counts[artifact_type] >= MAX_ROWS_PER_TYPE:
+            self.dropped[artifact_type] += 1
             return False
         self.counts[artifact_type] += 1
         return True
@@ -84,8 +86,24 @@ def collect_system_extras(root: Path, provider: str) -> Iterable[ArtifactRecord]
             for record in collector(root, provider):
                 if counter.allow(record.artifact_type):
                     yield record
-        except Exception:  # pragma: no cover - one collector failing never stops the others
-            continue
+        except Exception as exc:
+            # WHY: evidence completeness: a stopped collector is reported and the others still run.
+            yield _collection_error(root, provider, f"{type(exc).__name__}: {exc}"[:500], reason="collector-stopped", collector=collector.__name__)
+    for artifact_type, dropped in sorted(counter.dropped.items()):
+        yield _collection_error(
+            root,
+            provider,
+            f"{artifact_type}: {dropped} rows above the limit of {MAX_ROWS_PER_TYPE} are not listed",
+            reason="row-limit-reached",
+            limited_artifact_type=artifact_type,
+            omitted_row_count=dropped,
+        )
+
+
+def _collection_error(root: Path, provider: str, error: str, **fields: object) -> ArtifactRecord:
+    path = str(root.resolve())
+    details = {"source_path": path, "parser_error": True, "error": error, "collection_status": "unreadable-partial", **fields}
+    return ArtifactRecord(provider=provider, artifact_type="collection-error", path=path, supported=True, details=details)
 
 
 

@@ -12,10 +12,12 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from rapidtriage.artifacts.windows.ese_native import EseDatabase
 from rapidtriage.artifacts.windows.execution import (
     collect_srum_dat_inventory,
     srum_schema_rows,
 )
+from rapidtriage.artifacts.windows.srum_ese import srum_id_map
 from tests.test_d19_formats import ESE_PAGE, ese_catalog_entry, ese_page, id_map_row
 from tests.windows_artifact_fixtures import _minimal_ese_database_with_catalog
 
@@ -62,6 +64,12 @@ def id_map(*rows: bytes) -> tuple[str, list[tuple[str, int, int]], list[bytes]]:
     return "SruDbIdMapTable", ID_MAP_COLUMNS, list(rows)
 
 
+def srum_id_map_of(page: bytes) -> dict[int, dict[str, object]]:
+    data = _minimal_ese_database_with_catalog()[: 5 * ESE_PAGE] + catalog([("SruDbIdMapTable", ID_MAP_COLUMNS)]) + page
+    database = EseDatabase(data)
+    return srum_id_map(database.tables, database)
+
+
 class SrumUsageRowTests(unittest.TestCase):
     MAP = id_map(
         id_map_row(0, 7, "!!cmd.exe!2024/01/01:10:00:00!1a2b!svc".encode("utf-16le")),
@@ -87,6 +95,13 @@ class SrumUsageRowTests(unittest.TestCase):
         self.assertEqual((row["app_id_status"], row["user_id_status"]), ("id-map-entry-without-value", "not-in-id-map"))
         self.assertFalse(row["validation_checks"]["has_app_identity"])
 
+    def test_a_deleted_id_map_row_does_not_name_a_number_in_use_again(self) -> None:
+        """libesedb: the top three bits of a page tag offset are flags; 0x2 marks a deleted value."""
+        page = bytearray(ese_page(0x802, [id_map_row(0, 7, "old.exe".encode("utf-16le")), id_map_row(0, 7, "cmd.exe".encode("utf-16le"))]))
+        page[ESE_PAGE - 5] |= 0x2 << 5
+        entries = srum_id_map_of(bytes(page))
+        self.assertEqual({number: (row["IdBlob"].decode("utf-16le")) for number, row in entries.items()}, {7: "cmd.exe"})
+
     def test_time_stamp_is_utc(self) -> None:
         """Microsoft Learn, "Date Data Type": 45292.75 is 2024-01-01 18:00; SRUM stores UTC (dissect sru.py, SrumECmd)."""
         self.assertEqual(self.usage(7, 9)["timestamp"], "2024-01-01T18:00:00+00:00")
@@ -97,15 +112,24 @@ class SrumUsageRowTests(unittest.TestCase):
         [row] = [row for row in rows if row["table_name"] == ENERGY_USAGE_LONG_TERM]
         self.assertEqual((row["app_identity"], row["row_fields"]["AutoIncId"]), ("cmd.exe", 3))
 
+    def test_usage_rows_resolve_through_id_map_rows_that_the_limit_cuts(self) -> None:
+        tables = [self.MAP, (NETWORK_USAGE, USAGE_COLUMNS, [usage_row(1, 45292.75, 7, 9)])]
+        with mock.patch.object(srum_schema_rows, "MAX_NATIVE_SRUM_SCHEMA_ROWS", 1):
+            inventory, rows = collect(tables)
+        self.assertEqual([cut["table_name"] for cut in inventory["schema_row_tables_cut"]], ["SruDbIdMapTable"])
+        [usage] = [row for row in rows if row["table_name"] == NETWORK_USAGE]
+        self.assertEqual((usage["app_identity"], usage["app_id_status"], usage["user_id_status"]), ("cmd.exe", "resolved", "resolved"))
+
     def test_rows_cut_by_the_limit_are_disclosed(self) -> None:
         tables = [self.MAP, (NETWORK_USAGE, USAGE_COLUMNS, [usage_row(number, 45292.75, 7, 9) for number in range(1, 6)])]
-        with mock.patch.object(srum_schema_rows, "MAX_NATIVE_SRUM_SCHEMA_ROWS", 5):
+        with mock.patch.object(srum_schema_rows, "MAX_NATIVE_SRUM_SCHEMA_ROWS", 3):
             inventory, rows = collect(tables)
-        self.assertEqual(len(rows), 5)
-        self.assertEqual((inventory["schema_row_total"], inventory["schema_row_limit"]), (8, 5))
+        self.assertEqual((inventory["schema_row_total"], inventory["schema_row_limit"]), (8, 3))
+        usage = [row for row in rows if row["table_name"] == NETWORK_USAGE]
+        self.assertEqual((len(rows), len(usage)), (6, 3))
         self.assertTrue(inventory["schema_rows_truncated"])
         self.assertEqual(
-            inventory["schema_row_tables_cut"], [{"table_name": NETWORK_USAGE, "row_count": 5, "emitted_row_count": 2}]
+            inventory["schema_row_tables_cut"], [{"table_name": NETWORK_USAGE, "row_count": 5, "emitted_row_count": 3}]
         )
         inventory, rows = collect(tables)
         self.assertEqual((len(rows), inventory["schema_rows_truncated"], inventory["schema_row_tables_cut"]), (8, False, []))

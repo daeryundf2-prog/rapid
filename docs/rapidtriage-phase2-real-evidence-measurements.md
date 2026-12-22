@@ -264,9 +264,10 @@ the hive `nk`/`vk` cells, locates `ControlSet*\Control\Session
 Manager\AppCompatCache`, reads the (potentially `db`-segmented) binary
 value, detects the Win8/8.1/10/10-Creators `00ts`/`10ts` layouts, and
 emits `shimcache-schema-entry` records with ordered
-(`cache_order`, path, last-mod FILETIME) rows. NT5.2/NT6.1/XP magics
-are detected but reported `detected-unsupported-layout` rather than
-silently misparsed.
+(`cache_order`, path, last-mod FILETIME) rows. At the time of this
+measurement the NT5.2/NT6.1/XP caches were reported
+`detected-unsupported-layout`; they are decoded now (libyal winreg-kb and
+AppCompatCacheParser layouts).
 
 Final result on the real hive:
 
@@ -283,8 +284,8 @@ not independently validated; ShimCache presence remains
 presence-not-execution and schema-entry records stay
 `reportability: review` with
 `shimcache-entry-semantic-validation-required` /
-`os-build-layout-validation-required` blockers. NT5.2/NT6.1/XP layouts
-are detected but not decoded. regipy is an engineering reference, not
+`os-build-layout-validation-required` blockers. The measured hive has no
+NT5.2/NT6.1/XP cache. regipy is an engineering reference, not
 a recognized trusted tool.
 
 Report: `D:\devin\trusted-ref\shimcache-diff-report.json`.
@@ -375,10 +376,14 @@ branch/leaf traversal, MSysObjects catalog bootstrap, fixed/variable/
 tagged record fields, text/int/GUID/binary/OLE-date values). It feeds
 `analyze_srudb_native` (`native_ese_catalog`) and emits bounded
 `srum-schema-row` records (`MAX_NATIVE_SRUM_SCHEMA_ROWS = 20,000`,
-system `MSys*`/`*LT` tables excluded, per-row `record_file_offset`).
+system `MSys*` tables excluded, per-row `record_file_offset`).
+Correction: `{FEE4E14F-02A9-4550-B5CE-5FA2DA202E37}LT` was excluded as a
+system table; it is the long-term Energy Usage table and its rows are
+emitted now. The limit applies to the usage tables; `SruDbIdMapTable`
+rows have a limit of their own.
 
-Comparison target: real `SRUDB.dat` (104 MB, dirty state=3, 4096-byte
-pages) against `dissect.esedb` row decode
+Comparison target: real `SRUDB.dat` (104 MB, database state 3 = clean
+shutdown, 4096-byte pages) against `dissect.esedb` row decode
 (`scripts/srum-reference-diff.py`).
 
 | Metric | Result |
@@ -395,9 +400,10 @@ final tagged-field boundary (`data_end == len(record)` is legal).
 Automation double → ISO string; dissect returns the raw int64, so the
 diff normalizes both sides column-aware.
 
-Limitations (kept as blockers/caveats): the database is dirty
-(state=3) and **no transaction-log replay** is performed, so tail rows
-may be missing; long-value (`TAGFLD_SEPARATED`) and compressed tagged
+Limitations (kept as blockers/caveats): **no transaction-log replay** is
+performed, so tail rows of a dirty database may be missing (an earlier
+version of this page called state 3 dirty: JET_dbstateDirtyShutdown is 2,
+JET_dbstateCleanShutdown is 3); long-value (`TAGFLD_SEPARATED`) and compressed tagged
 payloads are surfaced as markers, not resolved; SRUM table GUID →
 semantic family mapping still requires independent validation;
 `srum-schema-row` records stay `reportability: review` with

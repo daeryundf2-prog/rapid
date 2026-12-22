@@ -53,7 +53,7 @@ def rapid_side(path: Path) -> dict[str, object]:
         rows.append(
             {
                 "order": int(details.get("cache_order") or 0),
-                "path": _canon_path(details.get("executable_path")),
+                "path": _canon_path(details.get("raw_preview")),
                 "ts": canon_utc_ms(details.get("timestamp")),
             }
         )
