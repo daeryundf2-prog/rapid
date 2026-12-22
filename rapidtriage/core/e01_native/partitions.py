@@ -12,6 +12,8 @@ from .media import EwfSectorReader, NativeImageError, ewf_sector_size, open_imag
 GPT_HEADER_SIGNATURE = b"EFI PART"
 MBR_BOOT_SIGNATURE = 0xAA55  # bytes 55 AA read as little-endian u16
 MBR_GPT_PROTECTIVE = 0xEE
+MBR_EXTENDED_TYPES = frozenset({0x05, 0x0F, 0x85})
+MAX_LOGICAL_PARTITIONS = 1024
 
 # GPT partition-type GUIDs → mmls-style description strings (the strings are
 # matched by guess_partition_filesystem / is_supported_mmls_description).
@@ -144,33 +146,65 @@ def _guid_le(raw: bytes) -> str:
     return str(uuid.UUID(bytes_le=raw))
 
 
-def _mbr_partitions(sector0: bytes, sector_size: int) -> list[dict[str, object]]:
-    parts: list[dict[str, object]] = []
+def _mbr_entries(sector: bytes) -> list[tuple[int, int, int, int, bool]]:
+    """``(slot, type, start, sector count, active)`` of the used entries of an MBR or extended boot record."""
+    entries = []
     for index in range(4):
-        entry = sector0[0x1BE + index * 16 : 0x1BE + (index + 1) * 16]
-        ptype = entry[4]
-        start_lba, count = struct.unpack_from("<II", entry, 8)
-        if ptype == 0 or count == 0:
-            continue
-        if ptype == MBR_GPT_PROTECTIVE:
-            continue  # real layout lives in the GPT
-        description = MBR_TYPE_DESCRIPTIONS.get(ptype, f"0x{ptype:02x}")
-        if ptype in (0x05, 0x0F):
-            continue  # extended container; logical drives parsed separately
-        parts.append(
-            {
-                "slot": index,
-                "partition_number": index,
-                "start_sector": start_lba,
-                "sector_count": count,
-                "sector_size_bytes": sector_size,
-                "byte_offset": start_lba * sector_size,
-                "size_bytes": count * sector_size,
-                "description": description,
-                "boot_flag": entry[0] == 0x80,
-            }
-        )
-    return parts
+        entry = sector[0x1BE + index * 16 : 0x1BE + (index + 1) * 16]
+        start, count = struct.unpack_from("<II", entry, 8)
+        if entry[4] and count:
+            entries.append((index, entry[4], start, count, entry[0] == 0x80))
+    return entries
+
+
+def extended_boot_records(reader: EwfSectorReader, sector0: bytes, sector_size: int) -> list[tuple[int, bytes]]:
+    """``(sector, bytes)`` of every extended boot record, in chain order; a damaged link ends the chain.
+
+    The link of a record counts from the start of the extended partition, its logical drive from the record itself.
+    """
+    records: list[tuple[int, bytes]] = []
+    for _slot, ptype, base, _count, _active in _mbr_entries(sector0):
+        seen: set[int] = set()
+        current: int | None = base if ptype in MBR_EXTENDED_TYPES else None
+        while current is not None and current not in seen and len(seen) < MAX_LOGICAL_PARTITIONS:
+            seen.add(current)
+            reader.seek(current * sector_size)
+            sector = reader.read(sector_size)
+            if len(sector) < sector_size or struct.unpack_from("<H", sector, 510)[0] != MBR_BOOT_SIGNATURE:
+                break
+            records.append((current, sector))
+            links = [start for _index, kind, start, _size, _flag in _mbr_entries(sector) if kind in MBR_EXTENDED_TYPES]
+            current = base + links[0] if links else None
+    return records
+
+
+def _mbr_partitions(reader: EwfSectorReader, sector0: bytes, sector_size: int) -> list[dict[str, object]]:
+    # WHY: numbered as Linux and mmls do: four primary slots, then the logical drives in chain order.
+    found = [
+        (slot, ptype, start, count, active)
+        for slot, ptype, start, count, active in _mbr_entries(sector0)
+        if ptype not in MBR_EXTENDED_TYPES and ptype != MBR_GPT_PROTECTIVE  # real layout lives in the GPT
+    ]
+    number = 4
+    for ebr, sector in extended_boot_records(reader, sector0, sector_size):
+        for _slot, ptype, start, count, active in _mbr_entries(sector):
+            if ptype not in MBR_EXTENDED_TYPES:
+                found.append((number, ptype, ebr + start, count, active))
+                number += 1
+    return [
+        {
+            "slot": slot,
+            "partition_number": slot,
+            "start_sector": start,
+            "sector_count": count,
+            "sector_size_bytes": sector_size,
+            "byte_offset": start * sector_size,
+            "size_bytes": count * sector_size,
+            "description": MBR_TYPE_DESCRIPTIONS.get(ptype, f"0x{ptype:02x}"),
+            "boot_flag": active,
+        }
+        for slot, ptype, start, count, active in found
+    ]
 
 
 def _gpt_partitions(reader: EwfSectorReader, sector_size: int) -> list[dict[str, object]]:
@@ -239,7 +273,7 @@ def native_partition_table(handle: Any) -> tuple[list[dict[str, object]], int]:
         ], sector_size
     parts = _gpt_partitions(reader, sector_size)
     if not parts:
-        parts = _mbr_partitions(sector0, sector_size)
+        parts = _mbr_partitions(reader, sector0, sector_size)
     return parts, sector_size
 
 
