@@ -82,6 +82,12 @@ def normalize_mobile_row(artifact_type: str, row: Mapping[str, object], path: Pa
     return {"event_type": "mobile-row", "timestamp": normalize_timestamp(first_value(row, TIMESTAMP_KEYS)), "raw": dict(row)}
 
 
+# WHY: normalized column names of the message schema: WhatsApp receipt_server_timestamp, Signal date_server / server_timestamp.
+# A column of the time the device received the message is no server time.
+SERVER_TIMESTAMP_KEYS = ("servertimestamp", "servertime", "serverdate", "dateserver", "receiptservertimestamp")
+DISAPPEARING_TIMER_KEYS = ("expiresin", "expiretimer", "ephemeralduration", "disappearing", "disappearingtimer", "ttl")
+
+
 def normalize_message(row: Mapping[str, object], path: Path) -> dict[str, object]:
     text = optional_text(first_value(row, ("messagetext", "messagebody", "body", "message", "content", "text", "snippet", "chat")))
     # Participant lists establish membership, not who sent or received this record.
@@ -96,6 +102,11 @@ def normalize_message(row: Mapping[str, object], path: Path) -> dict[str, object
         if path.suffix.lower() == ".csv"
         else {"timestamp": normalize_timestamp(source_timestamp)}
     )
+    server_value = first_value(row, SERVER_TIMESTAMP_KEYS)
+    server_timestamp = (
+        csv_message_timestamp(server_value)["timestamp"] if path.suffix.lower() == ".csv" else normalize_timestamp(server_value)
+    )
+    disappearing_timer = optional_text(first_value(row, DISAPPEARING_TIMER_KEYS))
     raw_timestamp = optional_text(source_timestamp)
     if raw_timestamp:
         timestamp.setdefault("timestamp_raw", raw_timestamp)
@@ -138,6 +149,8 @@ def normalize_message(row: Mapping[str, object], path: Path) -> dict[str, object
     return {
         "event_type": "message",
         **timestamp,
+        **({"server_timestamp": server_timestamp} if server_timestamp else {}),
+        **({"disappearing_timer": disappearing_timer} if disappearing_timer else {}),
         "service": service,
         "service_family": service_family(service),
         "schema_version": optional_text(first_value(row, ("schemaversion", "dbversion", "exportversion", "appversion"))),

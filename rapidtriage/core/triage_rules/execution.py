@@ -17,6 +17,7 @@ from .base import (
     as_list,
     base_name,
     evidence,
+    extension,
     parse_time,
     register,
     select,
@@ -41,6 +42,8 @@ TRACE_SOURCES = {
     "bam-entry": "bam",
     "recent-apps-entry": "recent-apps",
 }
+SUPERFETCH_PATH = "superfetch-path-candidate"
+RUNNABLE_EXTENSIONS = frozenset({"exe", "com", "scr", "bat", "cmd", "ps1", "msi"})
 TRACES = select(types=TRACE_SOURCES, kinds={"windows-prefetch", "windows-execution", "windows-registry"})
 SUSPICIOUS_EXEC_MARKERS = (
     "\\temp\\",
@@ -95,7 +98,7 @@ def prefetch_executable_path(row: RowView) -> str:
 def trace_path(row: RowView) -> str:
     if row.type == "prefetch-file":
         return prefetch_executable_path(row)
-    return row.text("executable_path", "decoded_name", "display_path", "full_path")
+    return row.text("executable_path", "decoded_name", "display_path", "full_path", "path_candidate")
 
 
 def trace_name(row: RowView) -> str:
@@ -112,11 +115,11 @@ def source_label(row: RowView) -> str:
 class SuspiciousPath(Rule):
     """Executed from Temp/Downloads/AppData/Public/Recycle Bin or a removable drive."""
 
-    selector = TRACES
+    selector = select(types={*TRACE_SOURCES, SUPERFETCH_PATH}, kinds=TRACES.kinds)
 
     def apply(self, row: RowView, ctx: FlagContext) -> RuleResult | None:
         path = trace_path(row)
-        if not path:
+        if not path or (row.type == SUPERFETCH_PATH and extension(path) not in RUNNABLE_EXTENSIONS):
             return None
         lowered = "\\" + split_windows_path(path)[1]
         if any(str(prefix).lower() in lowered for prefix in self.param("exclude_markers", [])):
@@ -124,6 +127,8 @@ class SuspiciousPath(Rule):
         reason = user_writable_marker(path, SUSPICIOUS_EXEC_MARKERS) or removable_or_network(path, removable_letters(ctx))
         if not reason:
             return None
+        if row.type == SUPERFETCH_PATH:
+            return RuleResult(evidence(source="superfetch", path=path, reason=reason), note="SuperFetch 문자열 후보: 실행 시각과 횟수가 없음")
         source = source_label(row)
         if source in {"amcache", "shimcache"}:
             # WHY: their timestamp is the key's last write or the file's modification, and neither proves a run.
@@ -180,6 +185,7 @@ class DeletedExecutable(Rule):
     selector = select(
         types=[name for name, source in TRACE_SOURCES.items() if source != "shimcache"], kinds=TRACES.kinds
     )
+    needs = "file-listing"
 
     def apply(self, row: RowView, ctx: FlagContext) -> RuleResult | None:
         path = trace_path(row)

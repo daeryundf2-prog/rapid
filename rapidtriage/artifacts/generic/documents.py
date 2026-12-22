@@ -21,6 +21,15 @@ from .pdf import pdf_document_profile
 from .values import decode_ansi_text, safe_source_hashes, safe_stat
 from .zip_document import zip_document_profile
 
+DOCUMENT_CONTENT_KEYS = (
+    "incremental_update_count",
+    "tracked_change_authors",
+    "comment_authors",
+    "ole_object_count",
+    "dde_present",
+    "content_parts_not_read",
+)
+
 
 def collect_document_metadata_risk(root: Path) -> Iterable[ArtifactRecord]:
     for path in sorted_evidence_files(root):
@@ -48,6 +57,7 @@ def collect_document_metadata_risk(root: Path) -> Iterable[ArtifactRecord]:
                 "document_family": profile.get("document_family", ""),
                 "container_format": profile.get("container_format", ""),
                 **document_top_level_fields(profile),
+                **{key: profile[key] for key in DOCUMENT_CONTENT_KEYS if key in profile},
                 "metadata_profile": profile,
                 "author_candidates": profile.get("author_candidates", []),
                 "timestamp_candidates": profile.get("timestamp_candidates", {}),

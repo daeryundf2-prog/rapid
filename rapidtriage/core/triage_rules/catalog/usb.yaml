@@ -129,10 +129,10 @@ rules:
   family: usb
   grade: B
   label_ko: USB 연결 전후 대량 파일 열람
-  rationale_ko: 'USB 저장 장치 연결 시각 전후에 바로 가기·ShellBag 기록이 임계값 이상: 유출 정황.'
+  rationale_ko: 'USB 저장 장치 연결 시각 전후에 바로 가기·ShellBag 기록이 임계값 이상: 유출 정황. 바로 가기의 기록 시각은 이미지 목록에 있을 때만 셈.'
   false_positive_ko: 백업 작업.
   sources: *id001
-  version: 1
+  version: 2
   status: verified
   params:
     window_minutes: 60

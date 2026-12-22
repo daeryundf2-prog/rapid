@@ -168,7 +168,7 @@ class DisclosureSectionTests(unittest.TestCase):
 
     def test_nothing_known_is_said_so(self) -> None:
         text = self.lines()
-        for expected in ("- 증거 시스템 시간대: 레지스트리에서 확인되지 않음", "- 누락 도구: 없음", "- 상한/절단 적용 단계: 없음"):
+        for expected in ("- 증거 시스템 시간대: 레지스트리에서 확인되지 않음", "- 누락 도구: 확인 기록 없음", "- 상한/절단 적용 단계: 기록 없음"):
             self.assertIn(expected, text)
 
 

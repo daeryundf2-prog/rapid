@@ -22,6 +22,7 @@ TRACE_TYPES = frozenset(
         "execution-pca",
         "execution-feature-usage",
         "recent-apps-entry",
+        "superfetch-path-candidate",
     }
 )
 COMMAND_TYPES = frozenset({"powershell-history-command"})
@@ -42,6 +43,7 @@ SOURCE_LABELS = {
     "execution-pca": "PCA",
     "execution-feature-usage": "FeatureUsage",
     "recent-apps-entry": "RecentApps",
+    "superfetch-path-candidate": "SuperFetch 문자열 후보",
     "powershell-history-command": "PowerShell 히스토리",
     "eventlog-event": "이벤트 로그(프로세스 생성)",
     "file": "파일 이름",
@@ -134,7 +136,7 @@ def row_candidates(row: RowView) -> tuple[list[str], list[str], list[str], list[
     elif kind == "prefetch-file":
         executables.append(row.text("executable_hint", "header_executable_name", "filename_executable_hint").casefold())
     elif kind in TRACE_TYPES:
-        executables.append(base_name(row.text("executable_path", "decoded_name", "display_path", "full_path", "application")))
+        executables.append(base_name(row.text("executable_path", "decoded_name", "display_path", "full_path", "application", "path_candidate")))
     elif kind in COMMAND_TYPES:
         commands.append(row.text("command", "command_line", "activity_value"))
     elif kind == "eventlog-event":

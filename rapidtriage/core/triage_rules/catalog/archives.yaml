@@ -68,10 +68,10 @@ rules:
   family: archive
   grade: B
   label_ko: 파일 목록 암호화 압축
-  rationale_ko: '압축 파일 목록 자체가 암호화(ZIP 중앙 디렉터리 암호화, 7z -mhe): 의도적 은닉.'
+  rationale_ko: '압축 파일 목록 자체가 암호화(EGG, RAR -hp, 7z -mhe): 의도적 은닉. ZIP 중앙 디렉터리 암호화는 확인하지 않음.'
   false_positive_ko: 보안 관행.
   sources: *id001
-  version: 1
+  version: 2
   status: verified
   params: {}
 - id: archives.high_entropy_no_sig
@@ -105,8 +105,8 @@ rules:
   rationale_ko: '압축 중첩이 3단계 이상: 탐지 회피.'
   false_positive_ko: 설치 파일.
   sources: *id001
-  version: 1
-  status: provisional
+  version: 2
+  status: unsupported
   params:
     min_depth: 3
 - id: archives.zip_bomb_ratio

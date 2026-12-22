@@ -98,6 +98,9 @@ class WiperRunAfterIncident(Rule):
         end = ctx.incident_end or parse_time(self.param("incident_end"))
         self.until = end + dt.timedelta(days=float(self.param("grace_days", 30))) if end is not None else None
 
+    def missing_input(self, ctx: FlagContext) -> str:
+        return "incident-window" if self.start is None else ""
+
     def apply(self, row: RowView, ctx: FlagContext) -> RuleResult | None:
         if self.start is None:
             return None

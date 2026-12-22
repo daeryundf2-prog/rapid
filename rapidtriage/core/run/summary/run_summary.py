@@ -6,6 +6,7 @@ import datetime as dt
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
+from .... import __version__
 from ...rules import RuleSet, rule_set_record, summarize_payload_annotations
 from ...run_workflow import build_run_workflow_contract
 from ...silent_failure import build_silent_failure_report
@@ -138,6 +139,7 @@ def build_run_summary(
         "command": "run",
         "mode": profile.mode,
         "generated_at": dt.datetime.now(dt.timezone.utc).isoformat(),
+        "tool_version": __version__,
         "root": str(root),
         "source": dict(source or {}),
         "scan_scope_root": str(files_payload.get("scan_scope_root") or docs_payload.get("scan_scope_root") or root),

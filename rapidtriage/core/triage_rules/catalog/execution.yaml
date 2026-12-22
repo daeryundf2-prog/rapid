@@ -693,7 +693,7 @@ rules:
   - https://belkasoft.com/windows-prefetch-forensics
   - https://www.magnetforensics.com/blog/srum-forensic-analysis-of-windows-system-resource-utilization-monitor/
   - https://docs.velociraptor.app/exchange/artifacts/pages/evidenceofexecution/
-  version: 2
+  version: 3
   status: verified
   params:
     exclude_markers:

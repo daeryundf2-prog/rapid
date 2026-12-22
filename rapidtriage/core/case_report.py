@@ -84,7 +84,7 @@ def build_case_report_markdown(
             [
                 "## Executive summary",
                 "",
-                "This report highlights reviewed evidence selected for decision-makers. Technical hash details remain attached to each evidence item.",
+                "This report lists the evidence items of the submission manifest with their recorded review status and hashes.",
                 "",
             ]
         )
@@ -154,6 +154,8 @@ def build_case_report_markdown(
             markdown_text(conclusion),
             "",
             "## 8. 첨부 산출물",
+            "",
+            "아래 파일은 만들어진 경우 산출물 디렉터리에 있다. 이 보고서는 파일이 있는지 확인하지 않는다.",
             "",
             "- `rapidtriage-case.json`: 검토/북마크/분류 기록",
             "- `rapidtriage-submission-manifest.json`: 제출 후보 증거 해시 목록",
@@ -267,7 +269,7 @@ def _technical_appendix_lines(run_summary: Mapping[str, object]) -> list[str]:
         f"- Highest warning level: {markdown_code(processing.get('highest_warning_level', 'none'))}",
         f"- Max extract bytes: {markdown_code(caps.get('max_extract_size_bytes', 0))}",
         f"- Max extract files: {markdown_code(caps.get('max_file_count', 0))}",
-        f"- Source kind: {markdown_code(source.get('kind', ''))}",
+        f"- Source kind: {markdown_code(source.get('type', ''))}",
         f"- Source path: {markdown_code(source.get('source_path', ''))}",
         f"- Scan scope root: {markdown_code(run_summary.get('scan_scope_root', ''))}",
         "",
@@ -321,9 +323,9 @@ def template_noise_policy(template: str) -> str:
     policies = {
         "executive-summary": "decision-maker view; parser paths and low-level step output are intentionally summarized.",
         "legal-handoff": "balanced handoff; includes procedure and evidence hashes while avoiding raw JSON dumps.",
-        "technical-appendix": "fuller technical appendix; includes processing caps, warnings, source path, and parser context.",
+        "technical-appendix": "fuller technical appendix; includes processing caps, warnings, and source path.",
         "hash-only": "hash appendix only; omits narrative analysis and most metadata.",
-        "korean-expert": "court-submission draft; 감정서 structure with CoC, tool validation, legal checklist, and limitations.",
+        "korean-expert": "court-submission draft; 감정서 structure with the recorded source handling, tool versions, legal checklist, and limitations.",
     }
     return policies.get(template, policies["legal-handoff"])
 

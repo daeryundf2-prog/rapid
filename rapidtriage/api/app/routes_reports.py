@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import sqlite3
 import threading
 import time
 import weakref
@@ -26,11 +27,14 @@ from ...core.case import (
     load_case_payload,
     save_case_payload,
 )
+from ...core.case_db import CaseDatabaseError
+from ...core.case_db.run_locator import canonical_run_case
 from ...core.case_report import (
     case_report_export_paths,
     write_case_report_exports,
 )
 from ...core.jobs import RunJobStore
+from ...core.source_handling import acquisition_records
 from ...core.submission import REPORT_MAX_ITEMS
 from .analyses import ACTIVE_STATUSES, ANALYSIS_RUNNER, public_state, run_scope
 from .analysis_kinds import ARTIFACT_EXPORT_KIND
@@ -145,6 +149,22 @@ def _build_reviewer_bundle(store: RunJobStore, run_id: str, *, include_all: bool
         raise HTTPException(status_code=400, detail=str(exc))
 
 
+def recorded_source_handling(store: RunJobStore, run_id: str, workspace: CaseWorkspace) -> dict[str, object]:
+    """Acquisition records of the run's case and the hash check of the evidence item the run belongs to."""
+    job = get_finished_job(store, run_id)
+    handling: dict[str, object] = {"acquisitions": acquisition_records(*canonical_run_case(job.summary, run_id))}
+    if workspace.path().is_file():
+        try:
+            snapshot = workspace.intake.get_snapshot(run_id)
+            if snapshot and snapshot["evidence_citation_id"]:
+                handling["verification"] = workspace.present_evidence(
+                    workspace.intake.get_evidence(str(snapshot["case_id"]), str(snapshot["evidence_citation_id"]))
+                )
+        except (CaseDatabaseError, sqlite3.Error, OSError):
+            pass  # WHY: the report then prints the evidence hash check as not recorded.
+    return handling
+
+
 def generate_case_report(
     store: RunJobStore, run_id: str, request: CaseReportCreateRequest, workspace: CaseWorkspace
 ) -> dict[str, object]:
@@ -158,7 +178,9 @@ def generate_case_report(
         report_path = default_case_report_path(store, run_id)
         generated_by = recorded_actor()
         with run_deliverable_lock(run_id):
-            draft = build_run_case_report(store, run_id, request)
+            draft = build_run_case_report(
+                store, run_id, request, source_handling=recorded_source_handling(store, run_id, workspace)
+            )
             # The report it replaces (with its audit record naming its author) stays as a version.
             previous = keep_previous_version(
                 [*case_report_export_paths(report_path).values(), audit_path_for(report_path)],
@@ -180,7 +202,7 @@ def generate_case_report(
     }
 
 
-def case_report_file(store: RunJobStore, run_id: str, format_name: str) -> FileResponse:
+def case_report_file(store: RunJobStore, run_id: str, format_name: str, workspace: CaseWorkspace) -> FileResponse:
     """The case report in one format, generated first when the run has none."""
     normalized = format_name.lower()
     media_types = {
@@ -199,7 +221,9 @@ def case_report_file(store: RunJobStore, run_id: str, format_name: str) -> FileR
         # is missing now. An explicit POST, not a download, can replace that generation.
         if not any(os.path.lexists(path) for path in (*export_paths.values(), audit_path_for(report_path))):
             request = CaseReportCreateRequest()
-            draft = build_run_case_report(store, run_id, request)
+            draft = build_run_case_report(
+                store, run_id, request, source_handling=recorded_source_handling(store, run_id, workspace)
+            )
             actor = recorded_actor()
             write_case_report_exports(draft.markdown, report_path, generated_by=actor)
             write_case_report_audit(store, run_id, report_path, request, generated_by=actor)
@@ -352,13 +376,13 @@ def _register_case_report_routes(router: APIRouter, store: RunJobStore) -> None:
 
 
     @router.get("/api/runs/{run_id}/case-report/file")
-    def download_case_report(run_id: str) -> FileResponse:
-        return case_report_file(store, run_id, "md")
+    def download_case_report(run_id: str, http_request: Request) -> FileResponse:
+        return case_report_file(store, run_id, "md", http_request.app.state.case_workspace)
 
 
     @router.get("/api/runs/{run_id}/case-report/file/{format_name}")
-    def download_case_report_format(run_id: str, format_name: str) -> FileResponse:
-        return case_report_file(store, run_id, format_name)
+    def download_case_report_format(run_id: str, format_name: str, http_request: Request) -> FileResponse:
+        return case_report_file(store, run_id, format_name, http_request.app.state.case_workspace)
 
 
     @router.post("/api/runs/{run_id}/reviewer-bundle")

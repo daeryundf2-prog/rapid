@@ -586,7 +586,7 @@ def tree_flags_section(output_dir: Path | None) -> tuple[dict[str, object] | Non
     """``/tree`` ``flags`` section and the summary it came from (``(None, None)`` when the run has no flag set).
 
     ``{total, by_grade, by_rule: [{id, label, grade, status, count}], policy: [{id, label, count, note}],
-    versions: {rule id: version}, catalog_version, source: {status, analysis_id, generated_at, …}}``;
+    not_evaluated: [{id, label, grade, reason, reason_ko}] | None, versions: {rule id: version}, catalog_version, source: {status, analysis_id, generated_at, …}}``;
     ``total``/``by_grade`` count rows by their strongest flag, ``by_rule`` rows per rule.
     """
     join = flags_join(output_dir, build_index=False)
@@ -609,11 +609,18 @@ def tree_flags_section(output_dir: Path | None) -> tuple[dict[str, object] | Non
                 }
             )
     rules.sort(key=lambda item: (GRADE_RANK.get(str(item["grade"]), len(GRADES)), -int(item["count"]), str(item["id"])))
+    not_evaluated: list[dict[str, object]] = []
+    for entry in summary.get("not_evaluated") or []:
+        spec = catalog.specs.get(str(entry.get("id"))) if isinstance(entry, Mapping) else None
+        if spec is not None:
+            not_evaluated.append({**entry, "label": spec.label_ko, "grade": spec.grade})
     policy = summary.get("policy_sources")
     section: dict[str, object] = {
         "total": int(summary.get("flagged_rows") or 0),
         "by_grade": _grade_counts(summary.get("rows_by_best_grade")),
         "by_rule": rules,
+        # WHY: ``None`` marks an evidence flag set whose summary has no such field.
+        "not_evaluated": not_evaluated if isinstance(summary.get("not_evaluated"), list) else None,
         "policy": [dict(item) for item in policy if isinstance(item, Mapping)] if isinstance(policy, list) else [],
         "versions": dict(summary.get("rule_versions") or {}) if isinstance(summary.get("rule_versions"), Mapping) else {},
         "catalog_version": summary.get("catalog_version"),

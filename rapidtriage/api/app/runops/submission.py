@@ -94,6 +94,8 @@ def build_run_case_report(
     store: RunJobStore,
     run_id: str,
     request: CaseReportCreateRequest,
+    *,
+    source_handling: Mapping[str, object] | None = None,
 ) -> CaseReportDraft:
     """Case report markdown of the run's review payload.
 
@@ -125,7 +127,7 @@ def build_run_case_report(
     metadata = apply_case_notes_to_report_metadata(dict(model_to_dict(request)), case_path.parent)
     markdown = build_case_report_markdown(
         run_summary=job.summary,
-        case_payload=case_payload,
+        case_payload={**case_payload, "source_handling": dict(source_handling)} if source_handling else case_payload,
         submission_manifest=manifest,
         metadata=metadata,
     )

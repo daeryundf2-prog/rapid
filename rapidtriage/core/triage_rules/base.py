@@ -244,6 +244,8 @@ class Rule:
 
     rule_id: ClassVar[str] = ""
     selector: ClassVar[Select] = select()
+    # WHY: evidence input the rule cannot judge without: ``incident-window``, ``file-listing`` or ``host-name``.
+    needs: ClassVar[str] = ""
 
     def __init__(self, params: Mapping[str, Any] | None = None) -> None:
         self.params: dict[str, Any] = dict(params or {})
@@ -254,6 +256,15 @@ class Rule:
 
     def accepts(self, collection: str, source_kind: str, artifact_type: str) -> bool:
         return self.selector.accepts(collection, source_kind, artifact_type)
+
+    def missing_input(self, ctx: FlagContext) -> str:
+        """The run-wide input this rule needed and did not get (``needs``), read after the pass; empty when it had all."""
+        given = {
+            "incident-window": ctx.has_incident_window,
+            "file-listing": ctx.file_paths_known,
+            "host-name": any(ctx.hostnames),
+        }
+        return self.needs if self.needs and not given[self.needs] else ""
 
     def prepare(self, ctx: FlagContext) -> None:
         """Called once before the pass."""
@@ -302,6 +313,15 @@ class FlagContext:
             return False
         parent = rest.rsplit("\\", 1)[0] if "\\" in rest else ""
         return True if parent and parent in self.file_dirs else None
+
+
+def shortcut_key(path: str) -> str:
+    return path.replace("/", "\\").casefold()
+
+
+def shortcut_written(row: RowView, ctx: FlagContext) -> dt.datetime | None:
+    """When a shortcut file was last written: its own time, else the time the file listing of the image gives."""
+    return row.time("modified_at") or parse_time((ctx.shared.get("shortcut_times") or {}).get(shortcut_key(row.path())))
 
 
 # --- value helpers -------------------------------------------------------------------
