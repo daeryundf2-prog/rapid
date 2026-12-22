@@ -18,7 +18,12 @@ from .constants import (
     MAX_CONTAINER_CANDIDATES,
     MAX_MBOX_MESSAGES,
 )
-from .values import email_blockers, email_format_profile, stable_email_sha256
+from .values import (
+    email_blockers,
+    email_format_profile,
+    mapping_field,
+    stable_email_sha256,
+)
 
 
 def build_email_mailbox_parser_manifest(
@@ -30,25 +35,11 @@ def build_email_mailbox_parser_manifest(
 ) -> dict[str, object]:
     """#36 source manifest for mailbox/message review and court-citation boundaries."""
     artifact_type = str(details.get("artifact_type") or "email-mailbox")
-    validation = details.get("validation_checks") if isinstance(details.get("validation_checks"), Mapping) else {}
-    citation_manifest = (
-        details.get("email_expansion_citation_manifest")
-        if isinstance(details.get("email_expansion_citation_manifest"), Mapping)
-        else {}
-    )
-    attachment_locator_profile = (
-        details.get("email_attachment_locator_profile")
-        if isinstance(details.get("email_attachment_locator_profile"), Mapping)
-        else {}
-    )
-    thread_profile = (
-        details.get("email_thread_profile") if isinstance(details.get("email_thread_profile"), Mapping) else {}
-    )
-    mapi_profile = (
-        details.get("mapi_container_review_profile")
-        if isinstance(details.get("mapi_container_review_profile"), Mapping)
-        else {}
-    )
+    validation = mapping_field(details, "validation_checks")
+    citation_manifest = mapping_field(details, "email_expansion_citation_manifest")
+    attachment_locator_profile = mapping_field(details, "email_attachment_locator_profile")
+    thread_profile = mapping_field(details, "email_thread_profile")
+    mapi_profile = mapping_field(details, "mapi_container_review_profile")
     email_candidates = details.get("email_candidates") if isinstance(details.get("email_candidates"), list) else []
     subject_candidates = details.get("subject_candidates") if isinstance(details.get("subject_candidates"), list) else []
     message_payload = {
@@ -174,71 +165,44 @@ def build_email_mailbox_parser_manifest(
         ],
         "reporting_status": "email-review-ready-not-commercial-grade",
     }
-    manifest["manifest_sha256"] = stable_email_sha256(
-        {key: value for key, value in manifest.items() if key != "manifest_sha256"}
-    )
+    manifest["manifest_sha256"] = stable_email_sha256(manifest)
     return manifest
 
 
-def build_email_report_grade_validation_plan(
+def _evidence_slot(
+    slot_id: str,
+    status: str,
     *,
+    description: str,
+    evidence_ref: str = "",
+    blocking: bool = False,
+    blocker_id: str = "",
+) -> dict[str, object]:
+    return {
+        "id": slot_id,
+        "status": status,
+        "description": description,
+        "evidence_ref": evidence_ref,
+        "blocking": blocking,
+        "blocker_id": blocker_id,
+    }
+
+
+def _report_evidence_slots(
+    *,
+    artifact_type: str,
     source_format: str,
-    source_path: Path,
     source_hashes: Mapping[str, str],
     details: Mapping[str, object],
-) -> dict[str, object]:
-    """Report-grade evidence contract for #36 without overstating native mailbox support."""
-    artifact_type = str(details.get("artifact_type") or "email-mailbox")
-    validation = details.get("validation_checks") if isinstance(details.get("validation_checks"), Mapping) else {}
-    mailbox_manifest = (
-        details.get("email_mailbox_parser_manifest")
-        if isinstance(details.get("email_mailbox_parser_manifest"), Mapping)
-        else {}
-    )
-    citation_manifest = (
-        details.get("email_expansion_citation_manifest")
-        if isinstance(details.get("email_expansion_citation_manifest"), Mapping)
-        else {}
-    )
-    thread_profile = (
-        details.get("email_thread_profile") if isinstance(details.get("email_thread_profile"), Mapping) else {}
-    )
-    attachment_locator_profile = (
-        details.get("email_attachment_locator_profile")
-        if isinstance(details.get("email_attachment_locator_profile"), Mapping)
-        else {}
-    )
-    mapi_profile = (
-        details.get("mapi_container_review_profile")
-        if isinstance(details.get("mapi_container_review_profile"), Mapping)
-        else {}
-    )
-    row_citation = mailbox_manifest.get("row_citation") if isinstance(mailbox_manifest.get("row_citation"), Mapping) else {}
-    row_locator = (
-        row_citation.get("source_viewer_locator")
-        if isinstance(row_citation.get("source_viewer_locator"), Mapping)
-        else {}
-    )
+    mailbox_manifest: Mapping[str, object],
+) -> list[dict[str, object]]:
+    """What a report-grade claim about the row needs, and whether the row already carries it."""
+    validation = mapping_field(details, "validation_checks")
+    thread_profile = mapping_field(details, "email_thread_profile")
+    mapi_profile = mapping_field(details, "mapi_container_review_profile")
+    row_citation = mapping_field(mailbox_manifest, "row_citation")
+    row_locator = mapping_field(row_citation, "source_viewer_locator")
     native_container = source_format in {"pst", "ost", "msg"}
-
-    def slot(
-        slot_id: str,
-        status: str,
-        *,
-        description: str,
-        evidence_ref: str = "",
-        blocking: bool = False,
-        blocker_id: str = "",
-    ) -> dict[str, object]:
-        return {
-            "id": slot_id,
-            "status": status,
-            "description": description,
-            "evidence_ref": evidence_ref,
-            "blocking": blocking,
-            "blocker_id": blocker_id,
-        }
-
     row_hash = str(row_citation.get("row_hash") or "")
     message_or_candidate_present = bool(
         validation.get("headers_parsed")
@@ -250,60 +214,59 @@ def build_email_report_grade_validation_plan(
     thread_slot_status = "complete" if thread_profile else ("not-applicable" if artifact_type == "email-mailbox" else "missing")
     mapi_slot_status = "complete" if native_container and mapi_profile else ("not-applicable" if not native_container else "missing")
     body_hash_policy_ready = bool(
-        isinstance(mailbox_manifest.get("large_data_controls"), Mapping)
-        and mailbox_manifest.get("large_data_controls", {}).get("body_preview_hash_only_for_reporting")
+        mapping_field(mailbox_manifest, "large_data_controls").get("body_preview_hash_only_for_reporting")
     )
-    attachment_locator_count = int(attachment_locator_profile.get("locator_count") or 0)
-    evidence_slots = [
-        slot(
+    attachment_locator_count = int(mapping_field(details, "email_attachment_locator_profile").get("locator_count") or 0)
+    return [
+        _evidence_slot(
             "source-mailbox-hash-integrity",
             "complete" if source_hashes.get("sha256") else "missing",
             description="Original message/mailbox source hash is recorded for report provenance.",
             evidence_ref=f"source_sha256:{source_hashes.get('sha256', '')}",
         ),
-        slot(
+        _evidence_slot(
             "message-or-mailbox-row-citation",
             "complete" if row_hash else "missing",
             description="Stable row citation hash and source viewer locator are available.",
             evidence_ref=f"row_hash:{row_hash}",
         ),
-        slot(
+        _evidence_slot(
             "header-body-attachment-inventory",
             "complete" if message_or_candidate_present else "missing",
             description="Headers/body hash/attachment metadata or bounded mailbox candidates are inventoried.",
             evidence_ref=f"validation_checks:{stable_email_sha256(dict(validation)) if validation else ''}",
         ),
-        slot(
+        _evidence_slot(
             "thread-participant-profile",
             thread_slot_status,
             description="Message-ID, References/In-Reply-To, normalized subject, participants, and UTC date are available for threaded review where applicable.",
             evidence_ref=f"thread_root_id:{thread_profile.get('thread_root_id', '')}",
         ),
-        slot(
+        _evidence_slot(
             "bounded-mapi-inventory-boundary",
             mapi_slot_status,
             description="PST/OST/MSG native decode is not claimed; bounded MAPI candidate inventory and limitation state are explicit.",
             evidence_ref=f"mapi_profile:{mapi_profile.get('profile_version', '')}",
         ),
-        slot(
+        _evidence_slot(
             "source-viewer-locator",
             "complete" if row_locator else "missing",
             description="Reviewer can jump back to the message row or bounded mailbox inventory row.",
             evidence_ref=f"viewer:{row_locator.get('viewer', '')}",
         ),
-        slot(
+        _evidence_slot(
             "hash-only-body-policy",
             "complete" if body_hash_policy_ready else "missing",
             description="Body preview is treated as review aid; reporting should carry hashes/citations rather than raw bulk content by default.",
             evidence_ref=f"mailbox_manifest:{mailbox_manifest.get('manifest_sha256', '')}",
         ),
-        slot(
+        _evidence_slot(
             "attachment-source-locator",
             "complete" if attachment_locator_count else ("not-applicable" if artifact_type == "email-mailbox" else "missing"),
             description="Attachment source-viewer locators and bounded preview hashes are available when attachments exist.",
             evidence_ref=f"attachment_locator_count:{attachment_locator_count}",
         ),
-        slot(
+        _evidence_slot(
             "trusted-mailbox-export-native-diff",
             "pending-cross-tool-validate",
             description="Rapid rows must match libpff/readpst/Outlook/Purview/native mailbox rows before report-grade claims.",
@@ -311,7 +274,7 @@ def build_email_report_grade_validation_plan(
             blocking=True,
             blocker_id="trusted-email-mailbox-export-native-diff-required",
         ),
-        slot(
+        _evidence_slot(
             "native-mapi-object-decoding",
             "external-native-parser-required" if native_container else "not-applicable",
             description="PST/OST/MSG folder tree, message flags, properties, embedded attachments, and sync state need native or trusted-export decoding.",
@@ -319,7 +282,7 @@ def build_email_report_grade_validation_plan(
             blocking=native_container,
             blocker_id="native-mapi-object-decoding-or-trusted-export-required" if native_container else "",
         ),
-        slot(
+        _evidence_slot(
             "deleted-item-recovery-corpus",
             "external-corpus-required",
             description="Deleted/recoverable/orphaned item behavior must be validated with known-answer mailboxes.",
@@ -327,7 +290,7 @@ def build_email_report_grade_validation_plan(
             blocking=True,
             blocker_id="deleted-item-recovery-corpus-required",
         ),
-        slot(
+        _evidence_slot(
             "thread-dedup-timezone-corpus",
             "external-corpus-required",
             description="Thread graph, duplicate handling, and timezone interpretation need known-answer validation.",
@@ -335,7 +298,7 @@ def build_email_report_grade_validation_plan(
             blocking=True,
             blocker_id="thread-dedup-timezone-corpus-required",
         ),
-        slot(
+        _evidence_slot(
             "attachment-byte-validation",
             "external-corpus-required",
             description="Attachment bytes, nested messages, hashes, and extraction paths need trusted mailbox validation.",
@@ -343,7 +306,7 @@ def build_email_report_grade_validation_plan(
             blocking=True,
             blocker_id="attachment-byte-validation-required",
         ),
-        slot(
+        _evidence_slot(
             "auth-signature-crypto-validation",
             "external-corpus-required",
             description="DKIM/ARC/SPF plus S/MIME/OpenPGP state must be validated before authentication or crypto conclusions.",
@@ -351,7 +314,7 @@ def build_email_report_grade_validation_plan(
             blocking=True,
             blocker_id="auth-signature-crypto-validation-required",
         ),
-        slot(
+        _evidence_slot(
             "privilege-scope-review",
             "legal-review-required",
             description="Mailbox content may be privileged or out of scope; authority and redaction review must be attached.",
@@ -359,7 +322,7 @@ def build_email_report_grade_validation_plan(
             blocking=True,
             blocker_id="privilege-scope-review-required",
         ),
-        slot(
+        _evidence_slot(
             "independent-mailbox-review",
             "external-review-required",
             description="Independent reviewer/lab signoff is required for commercial-grade mailbox claims.",
@@ -368,6 +331,26 @@ def build_email_report_grade_validation_plan(
             blocker_id="independent-mailbox-review-required",
         ),
     ]
+
+
+def build_email_report_grade_validation_plan(
+    *,
+    source_format: str,
+    source_path: Path,
+    source_hashes: Mapping[str, str],
+    details: Mapping[str, object],
+) -> dict[str, object]:
+    """Report-grade evidence contract for #36 without overstating native mailbox support."""
+    artifact_type = str(details.get("artifact_type") or "email-mailbox")
+    mailbox_manifest = mapping_field(details, "email_mailbox_parser_manifest")
+    citation_manifest = mapping_field(details, "email_expansion_citation_manifest")
+    evidence_slots = _report_evidence_slots(
+        artifact_type=artifact_type,
+        source_format=source_format,
+        source_hashes=source_hashes,
+        details=details,
+        mailbox_manifest=mailbox_manifest,
+    )
     ready_slot_count = sum(1 for item in evidence_slots if item["status"] == "complete")
     blocking_slot_count = sum(1 for item in evidence_slots if item.get("blocking"))
     plan: dict[str, object] = {
@@ -425,7 +408,5 @@ def build_email_report_grade_validation_plan(
             "Carry source hash, row citation hash, parser version, trusted diff, and privilege review into report exhibits.",
         ],
     }
-    plan["manifest_sha256"] = stable_email_sha256(
-        {key: value for key, value in plan.items() if key != "manifest_sha256"}
-    )
+    plan["manifest_sha256"] = stable_email_sha256(plan)
     return plan

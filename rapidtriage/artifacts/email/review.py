@@ -13,7 +13,7 @@ from .constants import (
     EMAIL_REQUIRED_TOOLS_BY_FORMAT,
     EMAIL_TRUSTED_DIFF_BLOCKER,
 )
-from .values import email_blockers, email_format_profile
+from .values import email_blockers, email_format_profile, mapping_field
 
 
 def email_risk_flags(subject: str, body: str, attachments: list[dict[str, object]]) -> list[str]:
@@ -192,23 +192,11 @@ def email_analyst_review_profile(
     source_path: str,
     details: Mapping[str, object],
 ) -> dict[str, object]:
-    parser_manifest = (
-        details.get("email_mailbox_parser_manifest")
-        if isinstance(details.get("email_mailbox_parser_manifest"), Mapping)
-        else {}
-    )
-    citation_manifest = (
-        details.get("email_expansion_citation_manifest")
-        if isinstance(details.get("email_expansion_citation_manifest"), Mapping)
-        else {}
-    )
-    row_citation = parser_manifest.get("row_citation") if isinstance(parser_manifest.get("row_citation"), Mapping) else {}
-    viewer_locator = (
-        row_citation.get("source_viewer_locator")
-        if isinstance(row_citation.get("source_viewer_locator"), Mapping)
-        else {}
-    )
-    validation_checks = details.get("validation_checks") if isinstance(details.get("validation_checks"), Mapping) else {}
+    parser_manifest = mapping_field(details, "email_mailbox_parser_manifest")
+    citation_manifest = mapping_field(details, "email_expansion_citation_manifest")
+    row_citation = mapping_field(parser_manifest, "row_citation")
+    viewer_locator = mapping_field(row_citation, "source_viewer_locator")
+    validation_checks = mapping_field(details, "validation_checks")
     risk_flags = details.get("risk_flags") if isinstance(details.get("risk_flags"), list) else []
     return {
         "profile_version": "email-analyst-review-profile-v1",

@@ -18,7 +18,7 @@ from .constants import (
     MAX_MBOX_MESSAGES,
 )
 from .review import email_issue_matrix, email_validation_matrix
-from .values import email_blockers, email_format_profile
+from .values import email_blockers, email_format_profile, mapping_field
 
 
 def email_commercial_uplift_evidence(
@@ -28,27 +28,11 @@ def email_commercial_uplift_evidence(
     details: dict[str, object],
 ) -> dict[str, object]:
     validation = details.get("validation_checks") if isinstance(details.get("validation_checks"), dict) else {}
-    trusted_diff = details.get("email_trusted_diff") if isinstance(details.get("email_trusted_diff"), Mapping) else {}
-    citation_manifest = (
-        details.get("email_expansion_citation_manifest")
-        if isinstance(details.get("email_expansion_citation_manifest"), Mapping)
-        else {}
-    )
-    mailbox_manifest = (
-        details.get("email_mailbox_parser_manifest")
-        if isinstance(details.get("email_mailbox_parser_manifest"), Mapping)
-        else {}
-    )
-    report_plan = (
-        details.get("email_report_grade_validation_plan")
-        if isinstance(details.get("email_report_grade_validation_plan"), Mapping)
-        else {}
-    )
-    attachment_locator_profile = (
-        details.get("email_attachment_locator_profile")
-        if isinstance(details.get("email_attachment_locator_profile"), Mapping)
-        else {}
-    )
+    trusted_diff = mapping_field(details, "email_trusted_diff")
+    citation_manifest = mapping_field(details, "email_expansion_citation_manifest")
+    mailbox_manifest = mapping_field(details, "email_mailbox_parser_manifest")
+    report_plan = mapping_field(details, "email_report_grade_validation_plan")
+    attachment_locator_profile = mapping_field(details, "email_attachment_locator_profile")
     matrix = email_validation_matrix(source_format, validation)
     issue_matrix = email_issue_matrix(source_format)
     passed_validation_matrix_ids = [str(item.get("id")) for item in matrix if item.get("passed")]
@@ -87,11 +71,7 @@ def email_commercial_uplift_evidence(
             f"email_mailbox_parser_manifest_sha256:{mailbox_manifest.get('manifest_sha256', '')}",
             f"email_report_grade_validation_plan_sha256:{report_plan.get('manifest_sha256', '')}",
         ],
-        "email_mailbox_strategy_profile": (
-            dict(details["email_mailbox_strategy_profile"])
-            if isinstance(details.get("email_mailbox_strategy_profile"), Mapping)
-            else {}
-        ),
+        "email_mailbox_strategy_profile": dict(mapping_field(details, "email_mailbox_strategy_profile")),
         "passed_validation_matrix_ids": passed_validation_matrix_ids,
         "failed_validation_matrix_ids": failed_validation_matrix_ids,
         "passed_issue_matrix_ids": passed_issue_matrix_ids,
@@ -116,12 +96,10 @@ def email_commercial_uplift_evidence(
             "email_report_grade_validation_blocking_slot_count": int(report_plan.get("blocking_slot_count") or 0),
             "email_attachment_locator_profile_hash": str(attachment_locator_profile.get("profile_sha256") or ""),
             "email_mailbox_source_row_citation_present": bool(
-                isinstance(mailbox_manifest.get("row_citation"), Mapping)
-                and mailbox_manifest.get("row_citation", {}).get("row_hash")
+                mapping_field(mailbox_manifest, "row_citation").get("row_hash")
             ),
             "email_mailbox_viewer_controls_present": bool(
-                isinstance(mailbox_manifest.get("large_data_controls"), Mapping)
-                and mailbox_manifest.get("large_data_controls", {}).get("viewer_default")
+                mapping_field(mailbox_manifest, "large_data_controls").get("viewer_default")
             ),
             "email_attachment_locator_count": int(attachment_locator_profile.get("locator_count") or 0),
             "citation_row_count": int(citation_manifest.get("message_citation_count") or 0)
@@ -155,26 +133,10 @@ def email_expansion_functional_profile(
         failed_checks.append("email-known-answer-corpus-not-attached")
     if trusted_diff.get("status") != "pass":
         failed_checks.append(EMAIL_TRUSTED_DIFF_BLOCKER)
-    citation_manifest = (
-        details.get("email_expansion_citation_manifest")
-        if isinstance(details.get("email_expansion_citation_manifest"), Mapping)
-        else {}
-    )
-    mailbox_manifest = (
-        details.get("email_mailbox_parser_manifest")
-        if isinstance(details.get("email_mailbox_parser_manifest"), Mapping)
-        else {}
-    )
-    report_plan = (
-        details.get("email_report_grade_validation_plan")
-        if isinstance(details.get("email_report_grade_validation_plan"), Mapping)
-        else {}
-    )
-    attachment_locator_profile = (
-        details.get("email_attachment_locator_profile")
-        if isinstance(details.get("email_attachment_locator_profile"), Mapping)
-        else {}
-    )
+    citation_manifest = mapping_field(details, "email_expansion_citation_manifest")
+    mailbox_manifest = mapping_field(details, "email_mailbox_parser_manifest")
+    report_plan = mapping_field(details, "email_report_grade_validation_plan")
+    attachment_locator_profile = mapping_field(details, "email_attachment_locator_profile")
     if not citation_manifest.get("manifest_sha256"):
         failed_checks.append("email-expansion-citation-manifest-not-emitted")
     if not mailbox_manifest.get("manifest_sha256"):
@@ -194,7 +156,7 @@ def email_expansion_functional_profile(
         passed_checks.append("email-mailbox-parser-manifest-emitted")
     if report_plan.get("manifest_sha256"):
         passed_checks.append("email-report-grade-validation-plan-emitted")
-    if isinstance(mailbox_manifest.get("row_citation"), Mapping) and mailbox_manifest.get("row_citation", {}).get("source_viewer_locator"):
+    if mapping_field(mailbox_manifest, "row_citation").get("source_viewer_locator"):
         passed_checks.append("email-mailbox-source-locator-emitted")
     if attachment_locator_profile.get("profile_sha256"):
         passed_checks.append("email-attachment-locator-profile-emitted")
@@ -222,10 +184,7 @@ def email_expansion_functional_profile(
             "email_report_grade_validation_blocking_slot_count": int(report_plan.get("blocking_slot_count") or 0),
             "email_attachment_locator_profile_hash": str(attachment_locator_profile.get("profile_sha256") or ""),
             "email_attachment_locator_count": int(attachment_locator_profile.get("locator_count") or 0),
-            "email_mailbox_row_citation_present": bool(
-                isinstance(mailbox_manifest.get("row_citation"), Mapping)
-                and mailbox_manifest.get("row_citation", {}).get("row_hash")
-            ),
+            "email_mailbox_row_citation_present": bool(mapping_field(mailbox_manifest, "row_citation").get("row_hash")),
             "message_citation_count": int(citation_manifest.get("message_citation_count") or 0),
             "attachment_citation_count": int(citation_manifest.get("attachment_citation_count") or 0),
             "candidate_citation_count": int(citation_manifest.get("candidate_citation_count") or 0),
@@ -302,28 +261,16 @@ def email_core_accuracy_gates(
     ]
     if source_hashes.get("sha256"):
         evidence_refs.append(f"source_sha256:{source_hashes['sha256']}")
-    mailbox_manifest = (
-        details.get("email_mailbox_parser_manifest")
-        if isinstance(details.get("email_mailbox_parser_manifest"), Mapping)
-        else {}
-    )
+    mailbox_manifest = mapping_field(details, "email_mailbox_parser_manifest")
     if mailbox_manifest.get("manifest_sha256"):
         evidence_refs.append(f"email_mailbox_parser_manifest_sha256:{mailbox_manifest['manifest_sha256']}")
-    report_plan = (
-        details.get("email_report_grade_validation_plan")
-        if isinstance(details.get("email_report_grade_validation_plan"), Mapping)
-        else {}
-    )
+    report_plan = mapping_field(details, "email_report_grade_validation_plan")
     if report_plan.get("manifest_sha256"):
         evidence_refs.append(f"email_report_grade_validation_plan_sha256:{report_plan['manifest_sha256']}")
-    attachment_locator_profile = (
-        details.get("email_attachment_locator_profile")
-        if isinstance(details.get("email_attachment_locator_profile"), Mapping)
-        else {}
-    )
+    attachment_locator_profile = mapping_field(details, "email_attachment_locator_profile")
     if attachment_locator_profile.get("profile_sha256"):
         evidence_refs.append(f"email_attachment_locator_profile_sha256:{attachment_locator_profile['profile_sha256']}")
-    trusted_diff = details.get("email_trusted_diff") if isinstance(details.get("email_trusted_diff"), Mapping) else {}
+    trusted_diff = mapping_field(details, "email_trusted_diff")
     if trusted_diff:
         evidence_refs.append(f"trusted_diff_status:{trusted_diff.get('status', '')}")
         evidence_refs.append(f"trusted_tool:{trusted_diff.get('trusted_tool', '')}")
@@ -336,9 +283,9 @@ def email_core_accuracy_gates(
         satisfied.append("email expansion citation manifest")
     if mailbox_manifest:
         satisfied.append("email mailbox parser manifest")
-        if isinstance(mailbox_manifest.get("row_citation"), Mapping) and mailbox_manifest.get("row_citation", {}).get("row_hash"):
+        if mapping_field(mailbox_manifest, "row_citation").get("row_hash"):
             satisfied.append("email mailbox source row citation")
-        if isinstance(mailbox_manifest.get("large_data_controls"), Mapping) and mailbox_manifest.get("large_data_controls", {}).get("viewer_default"):
+        if mapping_field(mailbox_manifest, "large_data_controls").get("viewer_default"):
             satisfied.append("email mailbox review viewer controls")
     if report_plan:
         satisfied.append("email report-grade validation plan")

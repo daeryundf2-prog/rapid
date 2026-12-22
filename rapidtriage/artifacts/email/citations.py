@@ -233,9 +233,7 @@ def build_email_expansion_citation_manifest(
         },
         "validation_status": "implemented-validation-required",
     }
-    manifest["manifest_sha256"] = stable_email_sha256(
-        {key: value for key, value in manifest.items() if key != "manifest_sha256"}
-    )
+    manifest["manifest_sha256"] = stable_email_sha256(manifest)
     return manifest
 
 

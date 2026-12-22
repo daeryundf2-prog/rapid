@@ -41,6 +41,55 @@ from .review import (
 from .values import email_blockers, email_format_profile, header_value
 
 
+def _review_fields(
+    facts: dict[str, object],
+    *,
+    path: Path,
+    source_format: str,
+    source_hashes: dict[str, str],
+    primary_evidence: list[str],
+) -> dict[str, object]:
+    """Manifests, gates and review profiles of a mail row; each one is added to ``facts`` for the next to cite."""
+    source = {"source_format": source_format, "source_path": path, "source_hashes": source_hashes}
+    citation_manifest = build_email_expansion_citation_manifest(**source, details=facts)
+    facts["email_expansion_citation_manifest"] = citation_manifest
+    mailbox_manifest = build_email_mailbox_parser_manifest(**source, details=facts)
+    facts["email_mailbox_parser_manifest"] = mailbox_manifest
+    report_plan = build_email_report_grade_validation_plan(**source, details=facts)
+    facts["email_report_grade_validation_plan"] = report_plan
+    return {
+        "email_mailbox_strategy_profile": facts["email_mailbox_strategy_profile"],
+        "email_expansion_citation_manifest": citation_manifest,
+        "email_expansion_citation_manifest_hash": citation_manifest["manifest_sha256"],
+        "email_mailbox_parser_manifest": mailbox_manifest,
+        "email_mailbox_parser_manifest_hash": mailbox_manifest["manifest_sha256"],
+        "email_report_grade_validation_plan": report_plan,
+        "email_report_grade_validation_plan_hash": report_plan["manifest_sha256"],
+        "email_validation_matrix": email_validation_matrix(source_format, facts["validation_checks"]),
+        "email_report_grade_assessment": email_report_grade_assessment(source_format),
+        "commercial_uplift_evidence": email_commercial_uplift_evidence(
+            source_format=source_format, source_hashes=source_hashes, details=facts
+        ),
+        "email_native_capabilities": dict(EMAIL_NATIVE_CAPABILITIES),
+        "email_format_profile": email_format_profile(source_format),
+        "email_issue_matrix": email_issue_matrix(source_format),
+        "core_accuracy_gates": email_core_accuracy_gates(
+            source_format=source_format, source_hashes=source_hashes, details=facts
+        ),
+        "forensic_review": email_forensic_review(source_format=source_format, primary_evidence=primary_evidence),
+        "email_analyst_review_profile": email_analyst_review_profile(
+            artifact_type=str(facts["artifact_type"]),
+            source_format=source_format,
+            source_hashes=source_hashes,
+            source_path=str(facts["source_path"]),
+            details=facts,
+        ),
+        "commercial_gap_ids": ["#36"],
+        "commercial_grade_ready": False,
+        "commercial_grade_blockers": email_blockers(source_format),
+    }
+
+
 def build_message_record(
     path: Path,
     source_hashes: dict[str, str],
@@ -54,13 +103,15 @@ def build_message_record(
 ) -> ArtifactRecord:
     """``raw`` are the exact bytes ``message`` was parsed from, starting ``raw_offset`` bytes into the source
     file; with them an enclosed message attachment is hashed as stored in the source."""
+    source_path = str(path.resolve())
     body_preview, body_hash, body_truncated = message_body_summary(message)
+    message_id = header_value(message, "Message-ID")
     attachments = attach_email_attachment_locators(
         path,
         source_hashes,
         source_format=source_format,
         message_index=source_index + 1,
-        message_id=header_value(message, "Message-ID"),
+        message_id=message_id,
         attachments=attachment_summaries(message, raw=raw, raw_offset=raw_offset),
     )
     attachment_locator_profile = email_attachment_locator_profile(
@@ -68,10 +119,16 @@ def build_message_record(
         source_hashes=source_hashes,
         source_format=source_format,
         message_index=source_index + 1,
-        message_id=header_value(message, "Message-ID"),
+        message_id=message_id,
         attachments=attachments,
     )
     thread_profile = email_thread_profile(message)
+    subject = header_value(message, "Subject")
+    sender = header_value(message, "From")
+    recipients = header_value(message, "To")
+    copied = header_value(message, "Cc")
+    date = header_value(message, "Date")
+    risk_flags = email_risk_flags(subject, body_preview, attachments)
     validation_checks = {
         "headers_parsed": True,
         "body_present": bool(body_preview),
@@ -79,89 +136,45 @@ def build_message_record(
         "thread_profile_emitted": True,
         "commercial_parser_validated": False,
     }
-    strategy_profile = email_mailbox_strategy_profile(
-        source_format,
-        source_path=path,
-        message_count=1,
-        attachment_count=len(attachments),
-        validation_checks=validation_checks,
-    )
-    citation_manifest = build_email_expansion_citation_manifest(
-        source_format=source_format,
-        source_path=path,
-        source_hashes=source_hashes,
-        details={
-            "source_index": source_index,
-            "message_id": header_value(message, "Message-ID"),
-            "subject": header_value(message, "Subject"),
-            "from": header_value(message, "From"),
-            "to": header_value(message, "To"),
-            "date": header_value(message, "Date"),
-            "body_sha256": body_hash,
-            "attachment_count": len(attachments),
-            "attachments": attachments,
-            "email_thread_profile": thread_profile,
-        },
-    )
-    mailbox_manifest = build_email_mailbox_parser_manifest(
-        source_format=source_format,
-        source_path=path,
-        source_hashes=source_hashes,
-        details={
-            "artifact_type": "email-message",
-            "source_index": source_index,
-            "message_id": header_value(message, "Message-ID"),
-            "subject": header_value(message, "Subject"),
-            "from": header_value(message, "From"),
-            "to": header_value(message, "To"),
-            "cc": header_value(message, "Cc"),
-            "date": header_value(message, "Date"),
-            "body_sha256": body_hash,
-            "attachment_count": len(attachments),
-            "attachments": attachments,
-            "email_attachment_locator_profile": attachment_locator_profile,
-            "email_thread_profile": thread_profile,
-            "email_expansion_citation_manifest": citation_manifest,
-            "validation_checks": validation_checks,
-        },
-    )
-    report_plan = build_email_report_grade_validation_plan(
-        source_format=source_format,
-        source_path=path,
-        source_hashes=source_hashes,
-        details={
-            "artifact_type": "email-message",
-            "source_index": source_index,
-            "message_id": header_value(message, "Message-ID"),
-            "subject": header_value(message, "Subject"),
-            "from": header_value(message, "From"),
-            "to": header_value(message, "To"),
-            "date": header_value(message, "Date"),
-            "body_sha256": body_hash,
-            "attachment_count": len(attachments),
-            "attachments": attachments,
-            "email_attachment_locator_profile": attachment_locator_profile,
-            "email_thread_profile": thread_profile,
-            "email_expansion_citation_manifest": citation_manifest,
-            "email_mailbox_parser_manifest": mailbox_manifest,
-            "validation_checks": validation_checks,
-        },
-    )
+    facts: dict[str, object] = {
+        "artifact_type": "email-message",
+        "source_path": source_path,
+        "source_index": source_index,
+        "message_id": message_id,
+        "subject": subject,
+        "from": sender,
+        "to": recipients,
+        "date": date,
+        "body_sha256": body_hash,
+        "attachment_count": len(attachments),
+        "attachments": attachments,
+        "email_attachment_locator_profile": attachment_locator_profile,
+        "email_thread_profile": thread_profile,
+        "validation_checks": validation_checks,
+        "risk_flags": risk_flags,
+        "email_mailbox_strategy_profile": email_mailbox_strategy_profile(
+            source_format,
+            source_path=path,
+            message_count=1,
+            attachment_count=len(attachments),
+            validation_checks=validation_checks,
+        ),
+    }
     details = {
         "parser": "email-artifacts",
         "parser_version": PARSER_VERSION,
-        "source_path": str(path.resolve()),
+        "source_path": source_path,
         "source_format": source_format,
         "source_index": source_index,
         "source_hashes": source_hashes,
-        "message_id": header_value(message, "Message-ID"),
+        "message_id": message_id,
         "thread_parent_id": header_value(message, "In-Reply-To"),
-        "subject": header_value(message, "Subject"),
-        "from": header_value(message, "From"),
-        "address_type": sender_address_type(header_value(message, "From")),
-        "to": header_value(message, "To"),
-        "cc": header_value(message, "Cc"),
-        "date": header_value(message, "Date"),
+        "subject": subject,
+        "from": sender,
+        "address_type": sender_address_type(sender),
+        "to": recipients,
+        "cc": copied,
+        "date": date,
         "body_preview": body_preview,
         "body_sha256": body_hash,
         "body_truncated": body_truncated,
@@ -171,94 +184,25 @@ def build_message_record(
         "email_attachment_locator_profile": attachment_locator_profile,
         "email_thread_profile": thread_profile,
         "validation_checks": validation_checks,
-        "email_mailbox_strategy_profile": strategy_profile,
-        "email_expansion_citation_manifest": citation_manifest,
-        "email_expansion_citation_manifest_hash": citation_manifest["manifest_sha256"],
-        "email_mailbox_parser_manifest": mailbox_manifest,
-        "email_mailbox_parser_manifest_hash": mailbox_manifest["manifest_sha256"],
-        "email_report_grade_validation_plan": report_plan,
-        "email_report_grade_validation_plan_hash": report_plan["manifest_sha256"],
-        "email_validation_matrix": email_validation_matrix(source_format, {"headers_parsed": True, "body_present": bool(body_preview)}),
-        "email_report_grade_assessment": email_report_grade_assessment(source_format),
-        "commercial_uplift_evidence": email_commercial_uplift_evidence(
+        **_review_fields(
+            facts,
+            path=path,
             source_format=source_format,
             source_hashes=source_hashes,
-            details={
-                "source_path": str(path.resolve()),
-                "source_index": source_index,
-                "message_id": header_value(message, "Message-ID"),
-                "subject": header_value(message, "Subject"),
-                "attachment_count": len(attachments),
-                "email_attachment_locator_profile": attachment_locator_profile,
-                "email_expansion_citation_manifest": citation_manifest,
-                "email_mailbox_parser_manifest": mailbox_manifest,
-                "email_report_grade_validation_plan": report_plan,
-                "email_thread_profile": thread_profile,
-                "validation_checks": validation_checks,
-                "email_mailbox_strategy_profile": strategy_profile,
-            },
-        ),
-        "email_native_capabilities": dict(EMAIL_NATIVE_CAPABILITIES),
-        "email_format_profile": email_format_profile(source_format),
-        "email_issue_matrix": email_issue_matrix(source_format),
-        "core_accuracy_gates": email_core_accuracy_gates(
-            source_format=source_format,
-            source_hashes=source_hashes,
-            details={
-                "source_path": str(path.resolve()),
-                "source_index": source_index,
-                "message_id": header_value(message, "Message-ID"),
-                "subject": header_value(message, "Subject"),
-                "body_sha256": body_hash,
-                "attachments": attachments,
-                "email_attachment_locator_profile": attachment_locator_profile,
-                "email_expansion_citation_manifest": citation_manifest,
-                "email_mailbox_parser_manifest": mailbox_manifest,
-                "email_report_grade_validation_plan": report_plan,
-                "email_thread_profile": thread_profile,
-                "validation_checks": validation_checks,
-                "email_mailbox_strategy_profile": strategy_profile,
-            },
-        ),
-        "forensic_review": email_forensic_review(
-            source_format=source_format,
             primary_evidence=[
-                f"message_id={header_value(message, 'Message-ID')}",
-                f"subject={header_value(message, 'Subject')}",
-                f"from={header_value(message, 'From')}",
+                f"message_id={message_id}",
+                f"subject={subject}",
+                f"from={sender}",
                 f"attachments={len(attachments)}",
             ],
         ),
-        "email_analyst_review_profile": email_analyst_review_profile(
-            artifact_type="email-message",
-            source_format=source_format,
-            source_hashes=source_hashes,
-            source_path=str(path.resolve()),
-            details={
-                "source_index": source_index,
-                "message_id": header_value(message, "Message-ID"),
-                "subject": header_value(message, "Subject"),
-                "from": header_value(message, "From"),
-                "to": header_value(message, "To"),
-                "attachment_count": len(attachments),
-                "email_attachment_locator_profile": attachment_locator_profile,
-                "risk_flags": email_risk_flags(header_value(message, "Subject"), body_preview, attachments),
-                "email_expansion_citation_manifest": citation_manifest,
-                "email_mailbox_parser_manifest": mailbox_manifest,
-                "validation_checks": validation_checks,
-                "email_thread_profile": thread_profile,
-            },
-        ),
-        "commercial_gap_ids": ["#36"],
-        "commercial_grade_ready": False,
-        "commercial_grade_blockers": email_blockers(source_format),
-        "risk_flags": email_risk_flags(header_value(message, "Subject"), body_preview, attachments),
+        "risk_flags": risk_flags,
         **(extra_details or {}),
     }
     return ArtifactRecord(
         provider=PROVIDER_NAME,
         artifact_type="email-message",
-        path=str(path.resolve()),
+        path=source_path,
         supported=True,
         details=details,
     )
@@ -273,138 +217,51 @@ def build_mailbox_record(
     validation_checks: dict[str, object],
     extra_details: dict[str, object] | None = None,
 ) -> ArtifactRecord:
-    strategy_profile = email_mailbox_strategy_profile(
-        source_format,
-        source_path=path,
-        message_count=message_count,
-        attachment_count=int((extra_details or {}).get("attachment_count") or 0),
-        validation_checks=validation_checks,
-    )
-    detail_seed = {
+    extra_details = extra_details or {}
+    source_path = str(path.resolve())
+    facts: dict[str, object] = {
+        "artifact_type": "email-mailbox",
+        "source_path": source_path,
         "mailbox_name": path.name,
         "message_count": message_count,
         "validation_checks": validation_checks,
-        **(extra_details or {}),
+        "email_mailbox_strategy_profile": email_mailbox_strategy_profile(
+            source_format,
+            source_path=path,
+            message_count=message_count,
+            attachment_count=int(extra_details.get("attachment_count") or 0),
+            validation_checks=validation_checks,
+        ),
+        **extra_details,
     }
-    citation_manifest = build_email_expansion_citation_manifest(
-        source_format=source_format,
-        source_path=path,
-        source_hashes=source_hashes,
-        details=detail_seed,
-    )
-    mailbox_manifest = build_email_mailbox_parser_manifest(
-        source_format=source_format,
-        source_path=path,
-        source_hashes=source_hashes,
-        details={
-            "artifact_type": "email-mailbox",
-            "mailbox_name": path.name,
-            "message_count": message_count,
-            "email_expansion_citation_manifest": citation_manifest,
-            "validation_checks": validation_checks,
-            **(extra_details or {}),
-        },
-    )
-    report_plan = build_email_report_grade_validation_plan(
-        source_format=source_format,
-        source_path=path,
-        source_hashes=source_hashes,
-        details={
-            "artifact_type": "email-mailbox",
-            "mailbox_name": path.name,
-            "message_count": message_count,
-            "email_expansion_citation_manifest": citation_manifest,
-            "email_mailbox_parser_manifest": mailbox_manifest,
-            "validation_checks": validation_checks,
-            **(extra_details or {}),
-        },
-    )
     details = {
         "parser": "email-artifacts",
         "parser_version": PARSER_VERSION,
-        "source_path": str(path.resolve()),
+        "source_path": source_path,
         "source_format": source_format,
         "source_hashes": source_hashes,
         "mailbox_name": path.name,
         "message_count": message_count,
         "validation_checks": validation_checks,
-        "email_mailbox_strategy_profile": strategy_profile,
-        "email_expansion_citation_manifest": citation_manifest,
-        "email_expansion_citation_manifest_hash": citation_manifest["manifest_sha256"],
-        "email_mailbox_parser_manifest": mailbox_manifest,
-        "email_mailbox_parser_manifest_hash": mailbox_manifest["manifest_sha256"],
-        "email_report_grade_validation_plan": report_plan,
-        "email_report_grade_validation_plan_hash": report_plan["manifest_sha256"],
-        "email_validation_matrix": email_validation_matrix(source_format, validation_checks),
-        "email_report_grade_assessment": email_report_grade_assessment(source_format),
-        "commercial_uplift_evidence": email_commercial_uplift_evidence(
+        **_review_fields(
+            facts,
+            path=path,
             source_format=source_format,
             source_hashes=source_hashes,
-            details={
-                "source_path": str(path.resolve()),
-                "mailbox_name": path.name,
-                "message_count": message_count,
-                "email_expansion_citation_manifest": citation_manifest,
-                "email_mailbox_parser_manifest": mailbox_manifest,
-                "email_report_grade_validation_plan": report_plan,
-                "validation_checks": validation_checks,
-                "email_mailbox_strategy_profile": strategy_profile,
-                **(extra_details or {}),
-            },
-        ),
-        "email_native_capabilities": dict(EMAIL_NATIVE_CAPABILITIES),
-        "email_format_profile": email_format_profile(source_format),
-        "email_issue_matrix": email_issue_matrix(source_format),
-        "core_accuracy_gates": email_core_accuracy_gates(
-            source_format=source_format,
-            source_hashes=source_hashes,
-            details={
-                "source_path": str(path.resolve()),
-                "mailbox_name": path.name,
-                "message_count": message_count,
-                "email_expansion_citation_manifest": citation_manifest,
-                "email_mailbox_parser_manifest": mailbox_manifest,
-                "email_report_grade_validation_plan": report_plan,
-                "validation_checks": validation_checks,
-                "email_mailbox_strategy_profile": strategy_profile,
-                **(extra_details or {}),
-            },
-        ),
-        "forensic_review": email_forensic_review(
-            source_format=source_format,
             primary_evidence=[
                 f"mailbox={path.name}",
                 f"message_count={message_count}",
                 f"source_format={source_format}",
             ],
         ),
-        "email_analyst_review_profile": email_analyst_review_profile(
-            artifact_type="email-mailbox",
-            source_format=source_format,
-            source_hashes=source_hashes,
-            source_path=str(path.resolve()),
-            details={
-                "mailbox_name": path.name,
-                "message_count": message_count,
-                "email_expansion_citation_manifest": citation_manifest,
-                "email_mailbox_parser_manifest": mailbox_manifest,
-                "validation_checks": validation_checks,
-                "email_mailbox_strategy_profile": strategy_profile,
-                **(extra_details or {}),
-            },
-        ),
-        "commercial_gap_ids": ["#36"],
-        "commercial_grade_ready": False,
-        "commercial_grade_blockers": email_blockers(source_format),
         "legal_warning": "Mailbox artifacts may contain privileged or personal communications. Review authorization and scope before analysis or export.",
         "reporting_guidance": "Use bounded container candidates as triage pivots; validate PST/OST/MSG content with a dedicated mailbox parser before testimony.",
+        **extra_details,
     }
-    if extra_details:
-        details.update(extra_details)
     return ArtifactRecord(
         provider=PROVIDER_NAME,
         artifact_type="email-mailbox",
-        path=str(path.resolve()),
+        path=source_path,
         supported=True,
         details=details,
     )

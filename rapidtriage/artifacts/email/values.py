@@ -11,6 +11,12 @@ from email.message import EmailMessage
 from .constants import EMAIL_FORMAT_PROFILES
 
 
+def mapping_field(row: Mapping[str, object], key: str) -> Mapping[str, object]:
+    """``row[key]`` when it is a mapping, else an empty one."""
+    value = row.get(key)
+    return value if isinstance(value, Mapping) else {}
+
+
 def stable_email_sha256(payload: Mapping[str, object]) -> str:
     encoded = json.dumps(payload, ensure_ascii=False, sort_keys=True, default=str, separators=(",", ":"))
     return hashlib.sha256(encoded.encode("utf-8")).hexdigest()

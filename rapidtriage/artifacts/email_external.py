@@ -95,7 +95,6 @@ def run_email_external_parse(
     limit_exceeded = ""
     free_bytes: int | None = None
     if not source_header_profile["compatible"] and not preferred_tool:
-        status = "blocked"
         error = str(source_header_profile["reason"])
     elif selected["available"]:
         command = build_email_external_command(str(selected["path"] or selected["tool"]), source_path, export_dir, suffix)
@@ -105,23 +104,9 @@ def run_email_external_parse(
             limit_exceeded = "insufficient-free-space"
             error = f"insufficient free space: {free_bytes} bytes free, export cap {export_cap} bytes + reserve {EMAIL_EXTERNAL_FREE_SPACE_RESERVE_BYTES}"
         else:
-            try:
-                if command_runner is None:
-                    completed, limit_exceeded = run_monitored_command(command, timeout=timeout_seconds, watch_dir=export_dir, max_bytes=export_cap)
-                else:
-                    completed = command_runner(command, text=True, capture_output=True, timeout=timeout_seconds, check=False)
-                    if not limit_exceeded and directory_size(export_dir, stop_at=export_cap) > export_cap:
-                        limit_exceeded = "export-size-cap"
-                status = "complete" if completed.returncode == 0 and not limit_exceeded else "failed"
-                if limit_exceeded:
-                    error = f"tool stopped: {limit_exceeded} (export cap {export_cap} bytes, timeout {timeout_seconds}s)"
-            except subprocess.TimeoutExpired:
-                status = "failed"
-                limit_exceeded = "timeout"
-                error = f"tool stopped: timeout after {timeout_seconds}s"
-            except Exception as exc:  # pragma: no cover - external runtime dependent
-                status = "failed"
-                error = str(exc)
+            completed, status, limit_exceeded, error = run_export_tool(
+                command, command_runner, export_dir=export_dir, export_cap=export_cap, timeout_seconds=timeout_seconds
+            )
     exports = inventory_email_external_exports(export_dir)
     export_review_profile = email_external_export_review_profile(
         source_path=source_path,
@@ -221,6 +206,38 @@ def run_email_external_parse(
     write_result(payload, json_path)
     markdown_path.write_text(render_email_external_parse_markdown(payload), encoding="utf-8")
     return payload
+
+
+def run_export_tool(
+    command: list[str],
+    command_runner: Callable[..., subprocess.CompletedProcess[str]] | None,
+    *,
+    export_dir: Path,
+    export_cap: int,
+    timeout_seconds: int,
+) -> tuple[subprocess.CompletedProcess[str] | None, str, str, str]:
+    """Run the tool under the export-size cap: (process, status, exceeded limit, error)."""
+    completed: subprocess.CompletedProcess[str] | None = None
+    limit_exceeded = ""
+    error = ""
+    try:
+        if command_runner is None:
+            completed, limit_exceeded = run_monitored_command(command, timeout=timeout_seconds, watch_dir=export_dir, max_bytes=export_cap)
+        else:
+            completed = command_runner(command, text=True, capture_output=True, timeout=timeout_seconds, check=False)
+            if directory_size(export_dir, stop_at=export_cap) > export_cap:
+                limit_exceeded = "export-size-cap"
+        status = "complete" if completed.returncode == 0 and not limit_exceeded else "failed"
+        if limit_exceeded:
+            error = f"tool stopped: {limit_exceeded} (export cap {export_cap} bytes, timeout {timeout_seconds}s)"
+    except subprocess.TimeoutExpired:
+        status = "failed"
+        limit_exceeded = "timeout"
+        error = f"tool stopped: timeout after {timeout_seconds}s"
+    except Exception as exc:  # pragma: no cover - external runtime dependent
+        status = "failed"
+        error = str(exc)
+    return completed, status, limit_exceeded, error
 
 
 def export_size_cap(source_size: int) -> int:
