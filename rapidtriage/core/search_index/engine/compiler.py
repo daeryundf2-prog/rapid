@@ -244,7 +244,14 @@ class Compiler:
                 raise QueryError("빈 검색어입니다", item.pos or term.pos)
             if not negated and self.mode == "set":
                 self.ctx.text_terms.append((name, literal))
-            if len(items) == 1:
+            digest = normalize_hash(literal)
+            if digest is not None:
+                # WHY: record digests are kept in search_hash and left out of the text index.
+                self.ctx.hash_algorithms.add(digest[0])
+                sql, sql_params = self._hash_clause([digest])
+                parts.append(sql)
+                params.extend(sql_params)
+            elif len(items) == 1:
                 self.add_driver(literal, negated, top)
             extra = ""
             extra_params: list[object] = []

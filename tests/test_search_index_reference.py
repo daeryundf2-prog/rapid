@@ -49,6 +49,18 @@ class IndexedTextTests(IndexedRowsCase):
         self.assertEqual(self.found("접속실패"), [1])
         self.assertEqual(self.found("33.1234567"), [])
 
+    def test_a_digest_shown_in_a_row_is_found_as_a_keyword(self) -> None:
+        digest = "a1" * 32
+        self.build([
+            {"details": {"message": "행", "sha256": digest}},
+            {"details": {"message": f"본문의 {digest} 값"}},
+            {"details": {"message": "행"}},
+        ])
+        for query, expected in ((digest, [0, 1]), (digest.upper(), [0, 1]), (f"행 {digest}", [0]), (f"행 -{digest}", [2])):
+            with self.subTest(query=query):
+                self.assertEqual(self.found(query), expected)
+                self.assertEqual(self.found(query, aggregates=False), expected)
+
 
 class PathQueryTests(IndexedRowsCase):
     def test_a_path_typed_as_shown_matches_with_and_without_its_drive(self) -> None:
