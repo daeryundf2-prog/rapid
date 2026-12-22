@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
+from .._shared import find_bytes
 from .bmff import heif_brand_format, iter_bmff_boxes, mapped_file, parse_ftyp_box
 from .constants import FORMAT_FAMILIES, HEIF_EXIF_SCAN_BYTES
 from .psd import psd_structure
@@ -69,7 +70,7 @@ def jpeg_structure(buf: bytes) -> dict[str, object]:
         if marker == 0xDA:
             # Entropy-coded data never contains FF D9 (FF is byte-stuffed), so
             # the first FF D9 after the first SOS is the primary image's EOI.
-            index = buf.find(b"\xff\xd9", pos + 2 + length)
+            index = find_bytes(buf, b"\xff\xd9", pos + 2 + length)
             if index >= 0:
                 end_offset = index + 2
                 status = "parsed"
@@ -179,13 +180,13 @@ def heif_structure(buf: bytes) -> dict[str, object]:
     # Exif item payloads start with a 4-byte TIFF-header offset followed by
     # "Exif\0\0" and a TIFF header; locate it by signature inside the meta/mdat.
     limit = min(size, HEIF_EXIF_SCAN_BYTES)
-    index = buf.find(b"Exif\x00\x00", 0, limit)
+    index = find_bytes(buf, b"Exif\x00\x00", 0, limit)
     while index >= 0:
         tiff_start = index + 6
         if buf[tiff_start : tiff_start + 4] in (b"II*\x00", b"MM\x00*"):
             exif_range = (tiff_start, size)
             break
-        index = buf.find(b"Exif\x00\x00", index + 1, limit)
+        index = find_bytes(buf, b"Exif\x00\x00", index + 1, limit)
     result: dict[str, object] = {
         "status": status,
         "image_end_offset": end_offset,

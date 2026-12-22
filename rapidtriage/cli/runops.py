@@ -12,6 +12,7 @@ from collections.abc import Mapping
 from pathlib import Path
 
 from ..artifacts.media import MEDIA_HASH_PROFILES
+from ..core.app_log import log_failure
 from ..core.artifacts import (
     ArtifactCollectionError,
     media_hash_audit_files,
@@ -21,6 +22,7 @@ from ..core.audit import audit_path_for, write_audit_record
 from ..core.docs import write_result
 from ..core.doctor import format_doctor_text, run_doctor
 from ..core.enterprise import build_enterprise_policy
+from ..core.failures import UNKNOWN, explain_failure, failure_text
 from ..core.files import MOBILE_INNER_DIR_NAME, path_is_within
 from ..core.input_root import resolve_input_root
 from ..core.jobs import default_run_output_dir
@@ -602,6 +604,17 @@ def _report_run_result(payload: Mapping[str, object], replay_of: Mapping[str, ob
 
 
 def handle_run(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_set) -> int:
+        try:
+            return _run_from_arguments(args, parser, rule_set)
+        except (RunModeError, PlanTargetError) as exc:
+            log_failure(exc, "rapidtriage run was refused or stopped")
+            failure = explain_failure(exc)
+            if failure["code"] != UNKNOWN:
+                print(failure_text(failure), file=sys.stderr)
+            parser.error(str(exc))
+
+
+def _run_from_arguments(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_set) -> int:
         if getattr(args, "replay_audit", None):
             rule_set = apply_replay_audit(args, parser)
         elif not args.mode:
@@ -673,8 +686,6 @@ def handle_run(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_s
                 source_image=source_image,
                 replay_of=replay_of,
             )
-        except (RunModeError, PlanTargetError) as exc:
-            parser.error(str(exc))
         finally:
             _restore_handlers(previous_handlers)
         return _report_run_result(payload, replay_of, output_dir)

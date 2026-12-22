@@ -8,6 +8,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from ..approved_inputs import FileIdentity
+from ..failures import Failure
 from ..files import DEFAULT_KNOWN_GOOD_MAX_HASH_BYTES
 from .cancel_retry_evidence import cancellation_retry_assessment
 from .output_dirs import (
@@ -35,6 +36,13 @@ def string_tuple(value: object) -> tuple[str, ...]:
     if isinstance(value, Sequence):
         return tuple(str(item) for item in value if str(item))
     return ()
+
+
+def _failure_from_record(value: object) -> Failure | None:
+    """The saved ``{code, cause, action}`` of a failed run (``None`` in lists written before it was recorded)."""
+    if not isinstance(value, Mapping):
+        return None
+    return Failure(code=str(value.get("code")), cause=str(value.get("cause")), action=str(value.get("action")))
 
 
 def int_or_default(value: object, default: int) -> int:
@@ -152,6 +160,7 @@ class RunJob:
     completed_at: str | None = None
     error: str | None = None
     error_type: str | None = None
+    failure: Failure | None = None
     summary: dict[str, object] | None = None
     origin: str = "web"
     steps: list[dict[str, object]] = field(default_factory=list)
@@ -193,6 +202,7 @@ class RunJob:
             "completed_at": self.completed_at,
             "error": self.error,
             "error_type": self.error_type,
+            "failure": self.failure,
             "request": self.request.to_dict(),
             "steps": self.steps,
             "cancellation_requested": self.cancellation_requested,
@@ -263,6 +273,7 @@ class RunJob:
             completed_at=str(payload["completed_at"]) if payload.get("completed_at") else None,
             error=str(payload["error"]) if payload.get("error") else None,
             error_type=str(payload["error_type"]) if payload.get("error_type") else None,
+            failure=_failure_from_record(payload.get("failure")),
             summary=dict(summary_payload) if isinstance(summary_payload, Mapping) else None,
             steps=[
                 _normalize_record_spelling(step, ("status",))
