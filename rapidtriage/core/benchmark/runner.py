@@ -35,6 +35,30 @@ from .scale import (
 )
 
 
+def _measure_searches(
+    run_output_dir: Path, keyword: str, *, iterations: int
+) -> tuple[dict[str, object], list[float], int, bool]:
+    """The last search payload, each timed latency, the traced peak memory and whether every pass matched alike."""
+    # Search memory is measured on one traced warm-up pass; the timed
+    # iterations below run untraced so tracemalloc bookkeeping does not
+    # inflate latency (it multiplies allocation-heavy runtime by ~5x).
+    tracemalloc.start()
+    search_payload: dict[str, object] = run_unified_search(
+        run_output_dir, [keyword], include_ocr=False, limit=50
+    )
+    _, search_peak_memory = tracemalloc.get_traced_memory()
+    tracemalloc.stop()
+
+    search_latencies = []
+    match_hashes = {stable_search_sha256(search_payload.get("matches", []))}
+    for _ in range(iterations):
+        started = time.perf_counter()
+        search_payload = run_unified_search(run_output_dir, [keyword], include_ocr=False, limit=50)
+        search_latencies.append(time.perf_counter() - started)
+        match_hashes.add(stable_search_sha256(search_payload.get("matches", [])))
+    return search_payload, search_latencies, search_peak_memory, len(match_hashes) == 1
+
+
 def run_benchmark(
     *,
     output_dir: Path,
@@ -72,23 +96,9 @@ def run_benchmark(
     _, peak_memory = tracemalloc.get_traced_memory()
     tracemalloc.stop()
 
-    # Search memory is measured on one traced warm-up pass; the timed
-    # iterations below run untraced so tracemalloc bookkeeping does not
-    # inflate latency (it multiplies allocation-heavy runtime by ~5x).
-    tracemalloc.start()
-    search_payload: dict[str, object] = run_unified_search(
-        run_output_dir, [keyword], include_ocr=False, limit=50
+    search_payload, search_latencies, search_peak_memory, search_deterministic = _measure_searches(
+        run_output_dir, keyword, iterations=max(1, search_iterations)
     )
-    _, search_peak_memory = tracemalloc.get_traced_memory()
-    tracemalloc.stop()
-
-    search_latencies = []
-    match_hashes = {stable_search_sha256(search_payload.get("matches", []))}
-    for _ in range(max(1, search_iterations)):
-        started = time.perf_counter()
-        search_payload = run_unified_search(run_output_dir, [keyword], include_ocr=False, limit=50)
-        search_latencies.append(time.perf_counter() - started)
-        match_hashes.add(stable_search_sha256(search_payload.get("matches", [])))
 
     json_path = output_dir / "rapidtriage-benchmark.json"
     markdown_path = output_dir / "rapidtriage-benchmark.md"
@@ -97,7 +107,7 @@ def run_benchmark(
         "ingest_seconds": ingest_seconds,
         "memory_peak_bytes": peak_memory,
         "search_memory_peak_bytes": search_peak_memory,
-        "search_deterministic": len(match_hashes) == 1,
+        "search_deterministic": search_deterministic,
         "search_p50_seconds": statistics.median(search_latencies),
         "search_p95_seconds": percentile(search_latencies, 95),
         "run_output_size_bytes": sum(db_sizes.values()),
