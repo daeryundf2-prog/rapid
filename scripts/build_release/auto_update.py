@@ -14,7 +14,12 @@ from .constants import (
     AUTO_UPDATE_REPORT_GRADE_VALIDATION_PLAN_VERSION,
     AUTO_UPDATE_TRUSTED_DIFF_BLOCKER_104,
 )
-from .hashing import build_release_evidence_slot_matrix, stable_release_sha256
+from .evidence_slots import (
+    add_unattached_slots,
+    build_release_evidence_slot_matrix,
+    plan_slots,
+)
+from .hashing import stable_release_sha256
 from .packaging_gates import (
     missing_release_packaging_trusted_diff,
     release_packaging_core_accuracy_gate,
@@ -103,31 +108,7 @@ def build_auto_update_report_grade_validation_plan(
         if isinstance(update_evidence_manifest.get("evidence_slot_matrix"), Mapping)
         else {}
     )
-    ready_slots: list[dict[str, object]] = []
-    blocking_slots: list[dict[str, object]] = []
-
-    def add_ready(slot_id: str, evidence: str, source: str) -> None:
-        ready_slots.append(
-            {
-                "slot_id": slot_id,
-                "status": "ready",
-                "evidence": evidence,
-                "source": source,
-                "commercial_claim_material": False,
-            }
-        )
-
-    def add_blocking(slot_id: str, blocker: str, required_evidence: str, owner: str = "release engineer") -> None:
-        blocking_slots.append(
-            {
-                "slot_id": slot_id,
-                "status": "external-evidence-required",
-                "blocker": blocker,
-                "required_evidence": required_evidence,
-                "owner": owner,
-                "commercial_claim_material": True,
-            }
-        )
+    ready_slots, blocking_slots, add_ready, add_blocking = plan_slots("release engineer")
 
     if artifacts:
         add_ready("release-artifact-inventory", "Release artifact inventory available for update manifest", "artifacts")
@@ -187,10 +168,7 @@ def build_auto_update_report_grade_validation_plan(
             "Enterprise policy smoke proving auto-update can be disabled",
         ),
     }
-    for slot_name, (blocker, required_evidence) in required_external_slots.items():
-        slot = update_evidence_slots.get(slot_name) if isinstance(update_evidence_slots, Mapping) else {}
-        if not isinstance(slot, Mapping) or slot.get("status") != "attached":
-            add_blocking(slot_name, blocker, required_evidence)
+    add_unattached_slots(update_evidence_slots, required_external_slots, add_blocking)
     add_blocking(
         "update-client-implementation",
         "update-client-implementation-required",

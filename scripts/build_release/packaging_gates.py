@@ -19,31 +19,65 @@ from .constants import (
     WINDOWS_SIGNING_TRUSTED_DIFF_BLOCKER_101,
 )
 
+PACKAGING_GAP_IDS = {
+    101: WINDOWS_SIGNED_INSTALLER_GAP_ID,
+    102: MACOS_NOTARIZED_PACKAGE_GAP_ID,
+    103: LINUX_PACKAGE_GAP_ID,
+    104: AUTO_UPDATE_CHANNEL_GAP_ID,
+}
+PACKAGING_TRUSTED_DIFF_BLOCKERS = {
+    101: WINDOWS_SIGNING_TRUSTED_DIFF_BLOCKER_101,
+    102: MACOS_NOTARIZATION_TRUSTED_DIFF_BLOCKER_102,
+    103: LINUX_PACKAGE_TRUSTED_DIFF_BLOCKER_103,
+    104: AUTO_UPDATE_TRUSTED_DIFF_BLOCKER_104,
+}
+PACKAGING_COMPARED_FIELDS = {
+    101: [
+        "windows_signing_evidence_manifest_hash",
+        "signing_slots",
+        "evidence_slot_matrix_hash",
+        "windows_signing_report_grade_validation_plan_hash",
+    ],
+    102: [
+        "macos_notarization_evidence_manifest_hash",
+        "notarization_slots",
+        "evidence_slot_matrix_hash",
+        "macos_notarization_report_grade_validation_plan_hash",
+    ],
+    103: [
+        "linux_package_evidence_manifest_hash",
+        "package_evidence_slots",
+        "evidence_slot_matrix_hash",
+        "linux_package_report_grade_validation_plan_hash",
+    ],
+    104: [
+        "auto_update_evidence_manifest_hash",
+        "update_evidence_slots",
+        "evidence_slot_matrix_hash",
+        "auto_update_report_grade_validation_plan_hash",
+    ],
+}
+# WHY: evidence slot key, evidence name and slot matrix name that word the satisfied checks of each packaging item.
+PACKAGING_EVIDENCE_LABELS = {
+    101: ("signing_slots", "windows signing", "windows"),
+    102: ("notarization_slots", "macos notarization", "macos"),
+    103: ("package_evidence_slots", "linux package", "linux"),
+    104: ("update_evidence_slots", "auto-update", "auto-update"),
+}
+
 
 def missing_release_packaging_trusted_diff(number: int) -> dict[str, object]:
-    blockers = {
-        101: WINDOWS_SIGNING_TRUSTED_DIFF_BLOCKER_101,
-        102: MACOS_NOTARIZATION_TRUSTED_DIFF_BLOCKER_102,
-        103: LINUX_PACKAGE_TRUSTED_DIFF_BLOCKER_103,
-        104: AUTO_UPDATE_TRUSTED_DIFF_BLOCKER_104,
-    }
     trusted_tools = {
         101: "authenticode-signature-log",
         102: "macos-notarization-log",
         103: "linux-package-smoke-log",
         104: "signed-update-channel-log",
     }
-    gap_ids = {
-        101: WINDOWS_SIGNED_INSTALLER_GAP_ID,
-        102: MACOS_NOTARIZED_PACKAGE_GAP_ID,
-        103: LINUX_PACKAGE_GAP_ID,
-        104: AUTO_UPDATE_CHANNEL_GAP_ID,
-    }
     return {
         "status": "missing",
         "trusted_tool": None,
-        "commercial_gap_ids": [gap_ids[number]],
-        "blocker": blockers[number],
+        "commercial_gap_ids": [PACKAGING_GAP_IDS[number]],
+        "blocker": PACKAGING_TRUSTED_DIFF_BLOCKERS[number],
         "required_trusted_tool": trusted_tools[number],
     }
 
@@ -55,55 +89,8 @@ def build_release_packaging_trusted_diff(
     *,
     trusted_tool: str,
 ) -> dict[str, object]:
-    blockers = {
-        101: WINDOWS_SIGNING_TRUSTED_DIFF_BLOCKER_101,
-        102: MACOS_NOTARIZATION_TRUSTED_DIFF_BLOCKER_102,
-        103: LINUX_PACKAGE_TRUSTED_DIFF_BLOCKER_103,
-        104: AUTO_UPDATE_TRUSTED_DIFF_BLOCKER_104,
-    }
-    gap_ids = {
-        101: WINDOWS_SIGNED_INSTALLER_GAP_ID,
-        102: MACOS_NOTARIZED_PACKAGE_GAP_ID,
-        103: LINUX_PACKAGE_GAP_ID,
-        104: AUTO_UPDATE_CHANNEL_GAP_ID,
-    }
     compared_fields = ["status", "required_evidence", "target_outputs", "artifacts", "signature_policy"]
-    if number == 101:
-        compared_fields.extend(
-            [
-                "windows_signing_evidence_manifest_hash",
-                "signing_slots",
-                "evidence_slot_matrix_hash",
-                "windows_signing_report_grade_validation_plan_hash",
-            ]
-        )
-    if number == 102:
-        compared_fields.extend(
-            [
-                "macos_notarization_evidence_manifest_hash",
-                "notarization_slots",
-                "evidence_slot_matrix_hash",
-                "macos_notarization_report_grade_validation_plan_hash",
-            ]
-        )
-    if number == 103:
-        compared_fields.extend(
-            [
-                "linux_package_evidence_manifest_hash",
-                "package_evidence_slots",
-                "evidence_slot_matrix_hash",
-                "linux_package_report_grade_validation_plan_hash",
-            ]
-        )
-    if number == 104:
-        compared_fields.extend(
-            [
-                "auto_update_evidence_manifest_hash",
-                "update_evidence_slots",
-                "evidence_slot_matrix_hash",
-                "auto_update_report_grade_validation_plan_hash",
-            ]
-        )
+    compared_fields.extend(PACKAGING_COMPARED_FIELDS[number])
     mismatches = []
     for field in compared_fields:
         rapid_value = normalize_release_packaging_value(rapid_payload.get(field))
@@ -114,10 +101,10 @@ def build_release_packaging_trusted_diff(
     return {
         "status": status,
         "trusted_tool": trusted_tool,
-        "commercial_gap_ids": [gap_ids[number]],
+        "commercial_gap_ids": [PACKAGING_GAP_IDS[number]],
         "compared_fields": compared_fields,
         "mismatches": mismatches,
-        "blocker": None if status == "pass" else blockers[number],
+        "blocker": None if status == "pass" else PACKAGING_TRUSTED_DIFF_BLOCKERS[number],
     }
 
 
@@ -255,62 +242,21 @@ def release_packaging_core_accuracy_gate(
         ],
     }
     satisfied_checks = list(checks[number])
-    if number == 101 and evidence_manifest:
+    slots_key, evidence_name, matrix_name = PACKAGING_EVIDENCE_LABELS[number]
+    if evidence_manifest:
         if evidence_manifest.get("release_artifact_hashes"):
             satisfied_checks.append("release artifact hashes captured")
         if evidence_manifest.get("manifest_hash"):
-            satisfied_checks.append("windows signing evidence manifest hash emitted")
-        if evidence_manifest.get("signing_slots"):
-            satisfied_checks.append("windows signing evidence slots emitted")
+            satisfied_checks.append(f"{evidence_name} evidence manifest hash emitted")
+        if evidence_manifest.get(slots_key):
+            satisfied_checks.append(f"{evidence_name} evidence slots emitted")
         if evidence_manifest.get("evidence_slot_matrix_hash"):
-            satisfied_checks.append("windows evidence slot matrix hash emitted")
-    if number == 101 and report_grade_validation_plan:
+            satisfied_checks.append(f"{matrix_name} evidence slot matrix hash emitted")
+    if report_grade_validation_plan:
         if report_grade_validation_plan.get("validation_plan_sha256"):
-            satisfied_checks.append("windows signing report-grade validation plan")
+            satisfied_checks.append(f"{evidence_name} report-grade validation plan")
         if int(report_grade_validation_plan.get("ready_slot_count") or 0) > 0:
-            satisfied_checks.append("windows signing report-grade ready slots")
-    if number == 102 and evidence_manifest:
-        if evidence_manifest.get("release_artifact_hashes"):
-            satisfied_checks.append("release artifact hashes captured")
-        if evidence_manifest.get("manifest_hash"):
-            satisfied_checks.append("macos notarization evidence manifest hash emitted")
-        if evidence_manifest.get("notarization_slots"):
-            satisfied_checks.append("macos notarization evidence slots emitted")
-        if evidence_manifest.get("evidence_slot_matrix_hash"):
-            satisfied_checks.append("macos evidence slot matrix hash emitted")
-    if number == 102 and report_grade_validation_plan:
-        if report_grade_validation_plan.get("validation_plan_sha256"):
-            satisfied_checks.append("macos notarization report-grade validation plan")
-        if int(report_grade_validation_plan.get("ready_slot_count") or 0) > 0:
-            satisfied_checks.append("macos notarization report-grade ready slots")
-    if number == 103 and evidence_manifest:
-        if evidence_manifest.get("release_artifact_hashes"):
-            satisfied_checks.append("release artifact hashes captured")
-        if evidence_manifest.get("manifest_hash"):
-            satisfied_checks.append("linux package evidence manifest hash emitted")
-        if evidence_manifest.get("package_evidence_slots"):
-            satisfied_checks.append("linux package evidence slots emitted")
-        if evidence_manifest.get("evidence_slot_matrix_hash"):
-            satisfied_checks.append("linux evidence slot matrix hash emitted")
-    if number == 103 and report_grade_validation_plan:
-        if report_grade_validation_plan.get("validation_plan_sha256"):
-            satisfied_checks.append("linux package report-grade validation plan")
-        if int(report_grade_validation_plan.get("ready_slot_count") or 0) > 0:
-            satisfied_checks.append("linux package report-grade ready slots")
-    if number == 104 and evidence_manifest:
-        if evidence_manifest.get("release_artifact_hashes"):
-            satisfied_checks.append("release artifact hashes captured")
-        if evidence_manifest.get("manifest_hash"):
-            satisfied_checks.append("auto-update evidence manifest hash emitted")
-        if evidence_manifest.get("update_evidence_slots"):
-            satisfied_checks.append("auto-update evidence slots emitted")
-        if evidence_manifest.get("evidence_slot_matrix_hash"):
-            satisfied_checks.append("auto-update evidence slot matrix hash emitted")
-    if number == 104 and report_grade_validation_plan:
-        if report_grade_validation_plan.get("validation_plan_sha256"):
-            satisfied_checks.append("auto-update report-grade validation plan")
-        if int(report_grade_validation_plan.get("ready_slot_count") or 0) > 0:
-            satisfied_checks.append("auto-update report-grade ready slots")
+            satisfied_checks.append(f"{evidence_name} report-grade ready slots")
     if trusted_diff and trusted_diff.get("status") == "pass":
         trusted_checks = {
             101: "trusted Windows Authenticode evidence diff pass",

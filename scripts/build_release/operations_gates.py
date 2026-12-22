@@ -17,6 +17,15 @@ from .constants import (
 )
 from .packaging_gates import normalize_release_packaging_value
 
+OPERATIONS_DOCUMENT_GAP_IDS = {
+    112: RELEASE_NOTES_CHANGELOG_GAP_ID,
+    113: LTS_HOTFIX_POLICY_GAP_ID,
+    114: SUPPORT_SLA_GAP_ID,
+    115: TRAINING_CURRICULUM_GAP_ID,
+    116: ANALYST_QUICKSTART_LAB_GAP_ID,
+    117: ADMIN_DEPLOYMENT_GUIDE_GAP_ID,
+}
+
 
 def missing_operations_document_trusted_diff(number: int) -> dict[str, object]:
     trusted_tools = {
@@ -27,18 +36,10 @@ def missing_operations_document_trusted_diff(number: int) -> dict[str, object]:
         116: "quickstart-lab-run-log",
         117: "admin-deployment-proof",
     }
-    gap_ids = {
-        112: RELEASE_NOTES_CHANGELOG_GAP_ID,
-        113: LTS_HOTFIX_POLICY_GAP_ID,
-        114: SUPPORT_SLA_GAP_ID,
-        115: TRAINING_CURRICULUM_GAP_ID,
-        116: ANALYST_QUICKSTART_LAB_GAP_ID,
-        117: ADMIN_DEPLOYMENT_GUIDE_GAP_ID,
-    }
     return {
         "status": "missing",
         "trusted_tool": None,
-        "commercial_gap_ids": [gap_ids[number]],
+        "commercial_gap_ids": [OPERATIONS_DOCUMENT_GAP_IDS[number]],
         "blocker": OPERATIONS_DOCUMENT_TRUSTED_DIFF_BLOCKERS[number],
         "required_trusted_tool": trusted_tools[number],
     }
@@ -51,14 +52,6 @@ def build_operations_document_trusted_diff(
     *,
     trusted_tool: str,
 ) -> dict[str, object]:
-    gap_ids = {
-        112: RELEASE_NOTES_CHANGELOG_GAP_ID,
-        113: LTS_HOTFIX_POLICY_GAP_ID,
-        114: SUPPORT_SLA_GAP_ID,
-        115: TRAINING_CURRICULUM_GAP_ID,
-        116: ANALYST_QUICKSTART_LAB_GAP_ID,
-        117: ADMIN_DEPLOYMENT_GUIDE_GAP_ID,
-    }
     compared_fields = [
         "status",
         "documents",
@@ -78,7 +71,7 @@ def build_operations_document_trusted_diff(
     return {
         "status": status,
         "trusted_tool": trusted_tool,
-        "commercial_gap_ids": [gap_ids[number]],
+        "commercial_gap_ids": [OPERATIONS_DOCUMENT_GAP_IDS[number]],
         "compared_fields": compared_fields,
         "mismatches": mismatches,
         "blocker": None if status == "pass" else OPERATIONS_DOCUMENT_TRUSTED_DIFF_BLOCKERS[number],

@@ -24,39 +24,6 @@ def stable_release_sha256(payload: object) -> str:
     return hashlib.sha256(json.dumps(payload, ensure_ascii=False, sort_keys=True, default=str).encode("utf-8")).hexdigest()
 
 
-def build_release_evidence_slot_matrix(
-    *,
-    item_number: int,
-    slots: dict[str, object],
-    artifact_hashes: list[dict[str, object]],
-) -> dict[str, object]:
-    rows = []
-    for name, slot in sorted(slots.items()):
-        slot_payload = slot if isinstance(slot, dict) else {}
-        row_core = {
-            "slot_name": name,
-            "status": str(slot_payload.get("status") or ""),
-            "expected_material_hash": stable_release_sha256(str(slot_payload.get("expected_material") or "")),
-            "required_before_commercial_claim": bool(slot_payload.get("required_before_commercial_claim")),
-            "attached": str(slot_payload.get("status") or "") not in {"", "not-attached", "operator-owned"},
-        }
-        rows.append({**row_core, "row_hash": stable_release_sha256(row_core)})
-    matrix: dict[str, object] = {
-        "profile_version": "release-evidence-slot-matrix-v1",
-        "item_number": item_number,
-        "slot_count": len(rows),
-        "rows": rows,
-        "artifact_hash_count": len(artifact_hashes),
-        "artifact_hash_set_hash": stable_release_sha256(artifact_hashes),
-        "missing_required_slot_count": sum(
-            1 for row in rows if row["required_before_commercial_claim"] and not row["attached"]
-        ),
-        "commercial_claim_allowed": False,
-    }
-    matrix["matrix_hash"] = stable_release_sha256(matrix)
-    return matrix
-
-
 def release_file_hash_entry(path: Path) -> dict[str, object]:
     if not path.is_file():
         return {"name": path.name, "present": False, "size_bytes": 0, "sha256": ""}

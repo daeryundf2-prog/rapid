@@ -14,6 +14,7 @@ from .constants import (
     SUPPORT_SLA_REPORT_GRADE_BLOCKERS,
     SUPPORT_SLA_REPORT_GRADE_VALIDATION_PLAN_VERSION,
 )
+from .evidence_slots import document_blocking_slots
 from .hashing import stable_release_sha256
 
 
@@ -84,62 +85,51 @@ def build_release_notes_report_grade_validation_plan(
             "evidence_hash": stable_release_sha256(trusted_diff),
         },
     ]
-    blocking_slots = []
-    if trusted_diff.get("status") != "pass":
-        blocking_slots.append(
-            {
-                "slot_id": "trusted-release-notes-ci-gate-diff",
-                "status": "blocking",
-                "blocker": OPERATIONS_DOCUMENT_TRUSTED_DIFF_BLOCKERS[112],
-                "required_evidence": "trusted CI gate output comparing release notes, known limits, validation state, migration notes, and checksums",
-            }
-        )
-    for slot_id, blocker, required_evidence in (
+    blocking_slots = document_blocking_slots(
+        trusted_diff,
         (
-            "ci-changelog-gate",
-            "ci-changelog-gate-required",
-            "CI job proving release notes include changes, known limits, validation state, migration notes, and checksum references",
+            "trusted-release-notes-ci-gate-diff",
+            OPERATIONS_DOCUMENT_TRUSTED_DIFF_BLOCKERS[112],
+            "trusted CI gate output comparing release notes, known limits, validation state, migration notes, and checksums",
         ),
         (
-            "release-owner-review",
-            "release-owner-review-required",
-            "release owner signoff for changelog completeness and blocked commercial claims",
+            (
+                "ci-changelog-gate",
+                "ci-changelog-gate-required",
+                "CI job proving release notes include changes, known limits, validation state, migration notes, and checksum references",
+            ),
+            (
+                "release-owner-review",
+                "release-owner-review-required",
+                "release owner signoff for changelog completeness and blocked commercial claims",
+            ),
+            (
+                "migration-note-review",
+                "migration-note-review-required",
+                "review proving migration notes are accurate for Case DB and artifact schema changes",
+            ),
+            (
+                "validation-state-review",
+                "validation-state-review-required",
+                "review proving validation status and known limitations match attached release evidence",
+            ),
+            (
+                "checksum-publication-review",
+                "checksum-publication-review-required",
+                "review proving release manifest and SHA256SUMS are published with the release notes",
+            ),
+            (
+                "release-host-smoke-log",
+                "release-host-smoke-log-required",
+                "release-host smoke log attached to the release notes before report-grade distribution claims",
+            ),
+            (
+                "independent-release-notes-review",
+                "independent-release-notes-review-required",
+                "independent reviewer confirmation that release notes do not overclaim validation or commercial parity",
+            ),
         ),
-        (
-            "migration-note-review",
-            "migration-note-review-required",
-            "review proving migration notes are accurate for Case DB and artifact schema changes",
-        ),
-        (
-            "validation-state-review",
-            "validation-state-review-required",
-            "review proving validation status and known limitations match attached release evidence",
-        ),
-        (
-            "checksum-publication-review",
-            "checksum-publication-review-required",
-            "review proving release manifest and SHA256SUMS are published with the release notes",
-        ),
-        (
-            "release-host-smoke-log",
-            "release-host-smoke-log-required",
-            "release-host smoke log attached to the release notes before report-grade distribution claims",
-        ),
-        (
-            "independent-release-notes-review",
-            "independent-release-notes-review-required",
-            "independent reviewer confirmation that release notes do not overclaim validation or commercial parity",
-        ),
-    ):
-        blocking_slots.append(
-            {
-                "slot_id": slot_id,
-                "status": "blocking",
-                "current_attachment_status": "not-attached",
-                "blocker": blocker,
-                "required_evidence": required_evidence,
-            }
-        )
+    )
     blockers = sorted({str(slot["blocker"]) for slot in blocking_slots if slot.get("blocker")})
     plan: dict[str, object] = {
         "profile_version": RELEASE_NOTES_REPORT_GRADE_VALIDATION_PLAN_VERSION,
@@ -215,62 +205,51 @@ def build_lts_hotfix_report_grade_validation_plan(
             "evidence_hash": stable_release_sha256(trusted_diff),
         },
     ]
-    blocking_slots = []
-    if trusted_diff.get("status") != "pass":
-        blocking_slots.append(
-            {
-                "slot_id": "trusted-lts-hotfix-policy-diff",
-                "status": "blocking",
-                "blocker": OPERATIONS_DOCUMENT_TRUSTED_DIFF_BLOCKERS[113],
-                "required_evidence": "trusted LTS/hotfix policy review comparing branch policy, backport validation, and release gating",
-            }
-        )
-    for slot_id, blocker, required_evidence in (
+    blocking_slots = document_blocking_slots(
+        trusted_diff,
         (
-            "maintained-branch-proof",
-            "maintained-branch-proof-required",
-            "operator-maintained LTS branch proof with branch name, protection status, and supported version window",
+            "trusted-lts-hotfix-policy-diff",
+            OPERATIONS_DOCUMENT_TRUSTED_DIFF_BLOCKERS[113],
+            "trusted LTS/hotfix policy review comparing branch policy, backport validation, and release gating",
         ),
         (
-            "hotfix-backport-validation",
-            "hotfix-backport-validation-required",
-            "hotfix backport validation transcript tying patch, tests, and release notes to affected branches",
+            (
+                "maintained-branch-proof",
+                "maintained-branch-proof-required",
+                "operator-maintained LTS branch proof with branch name, protection status, and supported version window",
+            ),
+            (
+                "hotfix-backport-validation",
+                "hotfix-backport-validation-required",
+                "hotfix backport validation transcript tying patch, tests, and release notes to affected branches",
+            ),
+            (
+                "emergency-patch-drill",
+                "emergency-patch-drill-required",
+                "emergency patch drill proving triage, fix, validation, and release timing can meet policy",
+            ),
+            (
+                "release-owner-hotfix-signoff",
+                "release-owner-hotfix-signoff-required",
+                "release owner signoff for hotfix scope, risk, rollback, and customer notice wording",
+            ),
+            (
+                "lts-branch-policy-review",
+                "lts-branch-policy-review-required",
+                "review confirming branch rules, support windows, and backport criteria are current for this release",
+            ),
+            (
+                "release-host-hotfix-smoke",
+                "release-host-hotfix-smoke-required",
+                "release-host smoke log for the hotfix/LTS package path before support claims are made",
+            ),
+            (
+                "independent-lts-policy-review",
+                "independent-lts-policy-review-required",
+                "independent reviewer confirmation of LTS/hotfix policy operation and evidence completeness",
+            ),
         ),
-        (
-            "emergency-patch-drill",
-            "emergency-patch-drill-required",
-            "emergency patch drill proving triage, fix, validation, and release timing can meet policy",
-        ),
-        (
-            "release-owner-hotfix-signoff",
-            "release-owner-hotfix-signoff-required",
-            "release owner signoff for hotfix scope, risk, rollback, and customer notice wording",
-        ),
-        (
-            "lts-branch-policy-review",
-            "lts-branch-policy-review-required",
-            "review confirming branch rules, support windows, and backport criteria are current for this release",
-        ),
-        (
-            "release-host-hotfix-smoke",
-            "release-host-hotfix-smoke-required",
-            "release-host smoke log for the hotfix/LTS package path before support claims are made",
-        ),
-        (
-            "independent-lts-policy-review",
-            "independent-lts-policy-review-required",
-            "independent reviewer confirmation of LTS/hotfix policy operation and evidence completeness",
-        ),
-    ):
-        blocking_slots.append(
-            {
-                "slot_id": slot_id,
-                "status": "blocking",
-                "current_attachment_status": "not-attached",
-                "blocker": blocker,
-                "required_evidence": required_evidence,
-            }
-        )
+    )
     blockers = sorted({str(slot["blocker"]) for slot in blocking_slots if slot.get("blocker")})
     plan: dict[str, object] = {
         "profile_version": LTS_HOTFIX_REPORT_GRADE_VALIDATION_PLAN_VERSION,
@@ -378,67 +357,56 @@ def build_support_sla_report_grade_validation_plan(
             "evidence_hash": stable_release_sha256(trusted_diff),
         },
     ]
-    blocking_slots = []
-    if trusted_diff.get("status") != "pass":
-        blocking_slots.append(
-            {
-                "slot_id": "trusted-support-desk-sla-diff",
-                "status": "blocking",
-                "blocker": OPERATIONS_DOCUMENT_TRUSTED_DIFF_BLOCKERS[114],
-                "required_evidence": "trusted support desk SLA attestation comparing staffing, response targets, secure intake, escalation, and hotfix delivery records",
-            }
-        )
-    for slot_id, blocker, required_evidence in (
+    blocking_slots = document_blocking_slots(
+        trusted_diff,
         (
-            "staffed-support-attestation",
-            "staffed-support-attestation-required",
-            "staffed support desk owner list, coverage window, escalation owners, and on-call acceptance",
+            "trusted-support-desk-sla-diff",
+            OPERATIONS_DOCUMENT_TRUSTED_DIFF_BLOCKERS[114],
+            "trusted support desk SLA attestation comparing staffing, response targets, secure intake, escalation, and hotfix delivery records",
         ),
         (
-            "contractual-sla-execution",
-            "contractual-sla-execution-required",
-            "contractual SLA or internal service commitment proving response and patch-delivery targets are operational",
+            (
+                "staffed-support-attestation",
+                "staffed-support-attestation-required",
+                "staffed support desk owner list, coverage window, escalation owners, and on-call acceptance",
+            ),
+            (
+                "contractual-sla-execution",
+                "contractual-sla-execution-required",
+                "contractual SLA or internal service commitment proving response and patch-delivery targets are operational",
+            ),
+            (
+                "secure-intake-runbook-signoff",
+                "secure-intake-runbook-signoff-required",
+                "secure evidence intake runbook signoff covering authorization, encryption, custody, and retention",
+            ),
+            (
+                "escalation-rota",
+                "escalation-rota-required",
+                "support escalation rota tying Sev1-Sev4 triage to forensic, security, and release owners",
+            ),
+            (
+                "emergency-parser-hotfix-drill",
+                "emergency-parser-hotfix-drill-required",
+                "emergency parser hotfix drill log proving intake, fix, validation, release notes, and rollback timing",
+            ),
+            (
+                "support-ticket-sample",
+                "support-ticket-sample-required",
+                "redacted support ticket sample showing severity assignment, response target, custody warning, and closure evidence",
+            ),
+            (
+                "release-host-support-flow-smoke",
+                "release-host-support-flow-smoke-required",
+                "release-host smoke proving support intake links, SLA wording, and evidence-handling warning are present in shipped artifacts",
+            ),
+            (
+                "independent-support-sla-review",
+                "independent-support-sla-review-required",
+                "independent reviewer confirmation that SLA claims are staffed, enforceable, and do not overclaim commercial support",
+            ),
         ),
-        (
-            "secure-intake-runbook-signoff",
-            "secure-intake-runbook-signoff-required",
-            "secure evidence intake runbook signoff covering authorization, encryption, custody, and retention",
-        ),
-        (
-            "escalation-rota",
-            "escalation-rota-required",
-            "support escalation rota tying Sev1-Sev4 triage to forensic, security, and release owners",
-        ),
-        (
-            "emergency-parser-hotfix-drill",
-            "emergency-parser-hotfix-drill-required",
-            "emergency parser hotfix drill log proving intake, fix, validation, release notes, and rollback timing",
-        ),
-        (
-            "support-ticket-sample",
-            "support-ticket-sample-required",
-            "redacted support ticket sample showing severity assignment, response target, custody warning, and closure evidence",
-        ),
-        (
-            "release-host-support-flow-smoke",
-            "release-host-support-flow-smoke-required",
-            "release-host smoke proving support intake links, SLA wording, and evidence-handling warning are present in shipped artifacts",
-        ),
-        (
-            "independent-support-sla-review",
-            "independent-support-sla-review-required",
-            "independent reviewer confirmation that SLA claims are staffed, enforceable, and do not overclaim commercial support",
-        ),
-    ):
-        blocking_slots.append(
-            {
-                "slot_id": slot_id,
-                "status": "blocking",
-                "current_attachment_status": "not-attached",
-                "blocker": blocker,
-                "required_evidence": required_evidence,
-            }
-        )
+    )
     blockers = sorted({str(slot["blocker"]) for slot in blocking_slots if slot.get("blocker")})
     plan: dict[str, object] = {
         "profile_version": SUPPORT_SLA_REPORT_GRADE_VALIDATION_PLAN_VERSION,

@@ -14,6 +14,7 @@ from .constants import (
     TRAINING_DELIVERY_REPORT_GRADE_BLOCKERS,
     TRAINING_DELIVERY_REPORT_GRADE_VALIDATION_PLAN_VERSION,
 )
+from .evidence_slots import document_blocking_slots
 from .hashing import stable_release_sha256
 
 
@@ -62,67 +63,56 @@ def build_training_delivery_report_grade_validation_plan(
             "evidence_hash": stable_release_sha256(trusted_diff),
         },
     ]
-    blocking_slots = []
-    if trusted_diff.get("status") != "pass":
-        blocking_slots.append(
-            {
-                "slot_id": "trusted-training-delivery-diff",
-                "status": "blocking",
-                "blocker": OPERATIONS_DOCUMENT_TRUSTED_DIFF_BLOCKERS[115],
-                "required_evidence": "trusted training delivery log comparing curriculum, lab execution, rubric results, instructor signoff, and trainee completion records",
-            }
-        )
-    for slot_id, blocker, required_evidence in (
+    blocking_slots = document_blocking_slots(
+        trusted_diff,
         (
-            "training-delivery-log",
-            "training-delivery-log-required",
-            "real analyst/admin training delivery log with date, instructor, attendees, curriculum version, and lab version",
+            "trusted-training-delivery-diff",
+            OPERATIONS_DOCUMENT_TRUSTED_DIFF_BLOCKERS[115],
+            "trusted training delivery log comparing curriculum, lab execution, rubric results, instructor signoff, and trainee completion records",
         ),
         (
-            "scoring-rubric-results",
-            "scoring-rubric-results-required",
-            "completed scoring rubric results for analyst/admin exercises with pass/fail criteria and remediation notes",
+            (
+                "training-delivery-log",
+                "training-delivery-log-required",
+                "real analyst/admin training delivery log with date, instructor, attendees, curriculum version, and lab version",
+            ),
+            (
+                "scoring-rubric-results",
+                "scoring-rubric-results-required",
+                "completed scoring rubric results for analyst/admin exercises with pass/fail criteria and remediation notes",
+            ),
+            (
+                "instructor-signoff",
+                "instructor-signoff-required",
+                "instructor signoff confirming curriculum coverage, lab completion, limitations explained, and evidence handling warnings",
+            ),
+            (
+                "trainee-completion-records",
+                "trainee-completion-records-required",
+                "trainee completion records or redacted roster tied to the delivered curriculum and lab evidence",
+            ),
+            (
+                "lab-environment-proof",
+                "lab-environment-proof-required",
+                "lab environment proof with sample data hashes, tool version, platform, and reproducible setup notes",
+            ),
+            (
+                "admin-training-delivery",
+                "admin-training-delivery-required",
+                "admin training delivery evidence covering install, updates, backup, logging, policy, and security deployment",
+            ),
+            (
+                "validation-exercise-run",
+                "validation-exercise-run-required",
+                "validation exercise run proving ingest, search, review, report, and export workflow against expected outputs",
+            ),
+            (
+                "independent-training-review",
+                "independent-training-review-required",
+                "independent reviewer confirmation that training claims match delivered labs and validation evidence",
+            ),
         ),
-        (
-            "instructor-signoff",
-            "instructor-signoff-required",
-            "instructor signoff confirming curriculum coverage, lab completion, limitations explained, and evidence handling warnings",
-        ),
-        (
-            "trainee-completion-records",
-            "trainee-completion-records-required",
-            "trainee completion records or redacted roster tied to the delivered curriculum and lab evidence",
-        ),
-        (
-            "lab-environment-proof",
-            "lab-environment-proof-required",
-            "lab environment proof with sample data hashes, tool version, platform, and reproducible setup notes",
-        ),
-        (
-            "admin-training-delivery",
-            "admin-training-delivery-required",
-            "admin training delivery evidence covering install, updates, backup, logging, policy, and security deployment",
-        ),
-        (
-            "validation-exercise-run",
-            "validation-exercise-run-required",
-            "validation exercise run proving ingest, search, review, report, and export workflow against expected outputs",
-        ),
-        (
-            "independent-training-review",
-            "independent-training-review-required",
-            "independent reviewer confirmation that training claims match delivered labs and validation evidence",
-        ),
-    ):
-        blocking_slots.append(
-            {
-                "slot_id": slot_id,
-                "status": "blocking",
-                "current_attachment_status": "not-attached",
-                "blocker": blocker,
-                "required_evidence": required_evidence,
-            }
-        )
+    )
     blockers = sorted({str(slot["blocker"]) for slot in blocking_slots if slot.get("blocker")})
     plan: dict[str, object] = {
         "profile_version": TRAINING_DELIVERY_REPORT_GRADE_VALIDATION_PLAN_VERSION,
@@ -196,67 +186,56 @@ def build_quickstart_lab_report_grade_validation_plan(
             "evidence_hash": stable_release_sha256(trusted_diff),
         },
     ]
-    blocking_slots = []
-    if trusted_diff.get("status") != "pass":
-        blocking_slots.append(
-            {
-                "slot_id": "trusted-quickstart-lab-run-diff",
-                "status": "blocking",
-                "blocker": OPERATIONS_DOCUMENT_TRUSTED_DIFF_BLOCKERS[116],
-                "required_evidence": "trusted quickstart lab run log comparing ingest, search, review, report, export, expected outputs, and reviewer bundle hashes",
-            }
-        )
-    for slot_id, blocker, required_evidence in (
+    blocking_slots = document_blocking_slots(
+        trusted_diff,
         (
-            "quickstart-lab-run-log",
-            "quickstart-lab-run-log-required",
-            "real analyst quickstart run log from evidence ingest through report/export completion",
+            "trusted-quickstart-lab-run-diff",
+            OPERATIONS_DOCUMENT_TRUSTED_DIFF_BLOCKERS[116],
+            "trusted quickstart lab run log comparing ingest, search, review, report, export, expected outputs, and reviewer bundle hashes",
         ),
         (
-            "sample-case-expected-output-manifest",
-            "sample-case-expected-output-manifest-required",
-            "expected-output manifest for sample case artifacts, search hits, selected evidence, reports, and bundle hashes",
+            (
+                "quickstart-lab-run-log",
+                "quickstart-lab-run-log-required",
+                "real analyst quickstart run log from evidence ingest through report/export completion",
+            ),
+            (
+                "sample-case-expected-output-manifest",
+                "sample-case-expected-output-manifest-required",
+                "expected-output manifest for sample case artifacts, search hits, selected evidence, reports, and bundle hashes",
+            ),
+            (
+                "reviewer-bundle-verification",
+                "reviewer-bundle-verification-required",
+                "reviewer bundle verification transcript proving manifest, hashes, citations, and selected evidence are reproducible",
+            ),
+            (
+                "analyst-checklist-signoff",
+                "analyst-checklist-signoff-required",
+                "analyst checklist signoff confirming lab steps, findings, limitations, and export verification were completed",
+            ),
+            (
+                "cross-platform-lab-run",
+                "cross-platform-lab-run-required",
+                "lab run evidence for supported macOS/Linux/Windows quickstart paths or explicit platform limitation signoff",
+            ),
+            (
+                "report-export-verification",
+                "report-export-verification-required",
+                "report/export verification proving citations, hashes, evidence selections, and reviewer notes survive export/import",
+            ),
+            (
+                "lab-data-hash-manifest",
+                "lab-data-hash-manifest-required",
+                "sample lab data hash manifest tying source files, generated case DB, report bundle, and expected outputs together",
+            ),
+            (
+                "independent-quickstart-review",
+                "independent-quickstart-review-required",
+                "independent reviewer confirmation that quickstart instructions are usable and expected outputs are reproducible",
+            ),
         ),
-        (
-            "reviewer-bundle-verification",
-            "reviewer-bundle-verification-required",
-            "reviewer bundle verification transcript proving manifest, hashes, citations, and selected evidence are reproducible",
-        ),
-        (
-            "analyst-checklist-signoff",
-            "analyst-checklist-signoff-required",
-            "analyst checklist signoff confirming lab steps, findings, limitations, and export verification were completed",
-        ),
-        (
-            "cross-platform-lab-run",
-            "cross-platform-lab-run-required",
-            "lab run evidence for supported macOS/Linux/Windows quickstart paths or explicit platform limitation signoff",
-        ),
-        (
-            "report-export-verification",
-            "report-export-verification-required",
-            "report/export verification proving citations, hashes, evidence selections, and reviewer notes survive export/import",
-        ),
-        (
-            "lab-data-hash-manifest",
-            "lab-data-hash-manifest-required",
-            "sample lab data hash manifest tying source files, generated case DB, report bundle, and expected outputs together",
-        ),
-        (
-            "independent-quickstart-review",
-            "independent-quickstart-review-required",
-            "independent reviewer confirmation that quickstart instructions are usable and expected outputs are reproducible",
-        ),
-    ):
-        blocking_slots.append(
-            {
-                "slot_id": slot_id,
-                "status": "blocking",
-                "current_attachment_status": "not-attached",
-                "blocker": blocker,
-                "required_evidence": required_evidence,
-            }
-        )
+    )
     blockers = sorted({str(slot["blocker"]) for slot in blocking_slots if slot.get("blocker")})
     plan: dict[str, object] = {
         "profile_version": QUICKSTART_LAB_REPORT_GRADE_VALIDATION_PLAN_VERSION,
@@ -348,67 +327,56 @@ def build_admin_deployment_report_grade_validation_plan(
             "evidence_hash": stable_release_sha256(trusted_diff),
         },
     ]
-    blocking_slots = []
-    if trusted_diff.get("status") != "pass":
-        blocking_slots.append(
-            {
-                "slot_id": "trusted-admin-deployment-proof-diff",
-                "status": "blocking",
-                "blocker": OPERATIONS_DOCUMENT_TRUSTED_DIFF_BLOCKERS[117],
-                "required_evidence": "trusted admin deployment proof comparing install, update, auth/network, backup, logging, policy, and security deployment evidence",
-            }
-        )
-    for slot_id, blocker, required_evidence in (
+    blocking_slots = document_blocking_slots(
+        trusted_diff,
         (
-            "fresh-admin-deployment-proof",
-            "fresh-admin-deployment-proof-required",
-            "fresh-machine deployment proof with OS, package, config, auth/network, backup, logging, and smoke results",
+            "trusted-admin-deployment-proof-diff",
+            OPERATIONS_DOCUMENT_TRUSTED_DIFF_BLOCKERS[117],
+            "trusted admin deployment proof comparing install, update, auth/network, backup, logging, policy, and security deployment evidence",
         ),
         (
-            "operator-acceptance-signoff",
-            "operator-acceptance-signoff-required",
-            "operator acceptance signoff confirming deployment guide usability and environment-specific assumptions",
+            (
+                "fresh-admin-deployment-proof",
+                "fresh-admin-deployment-proof-required",
+                "fresh-machine deployment proof with OS, package, config, auth/network, backup, logging, and smoke results",
+            ),
+            (
+                "operator-acceptance-signoff",
+                "operator-acceptance-signoff-required",
+                "operator acceptance signoff confirming deployment guide usability and environment-specific assumptions",
+            ),
+            (
+                "clean-machine-install-smoke",
+                "clean-machine-install-smoke-required",
+                "clean-machine install smoke transcript for supported desktop/server targets",
+            ),
+            (
+                "upgrade-rollback-drill",
+                "upgrade-rollback-drill-required",
+                "upgrade and rollback drill proving config, case database, backups, and logs survive version movement",
+            ),
+            (
+                "auth-network-configuration-proof",
+                "auth-network-configuration-proof-required",
+                "auth, bind address, firewall, TLS/reverse proxy, and enterprise network deployment proof",
+            ),
+            (
+                "backup-restore-drill",
+                "backup-restore-drill-required",
+                "admin backup/restore drill tied to case DB, evidence metadata, audit logs, and recovery timing",
+            ),
+            (
+                "logging-policy-proof",
+                "logging-policy-proof-required",
+                "logging, retention, redaction, and support bundle policy proof for deployed admin environment",
+            ),
+            (
+                "security-hardening-deployment-review",
+                "security-hardening-deployment-review-required",
+                "security review proving the deployment guide enables least privilege, local-only mode, sandboxing, and safe exports",
+            ),
         ),
-        (
-            "clean-machine-install-smoke",
-            "clean-machine-install-smoke-required",
-            "clean-machine install smoke transcript for supported desktop/server targets",
-        ),
-        (
-            "upgrade-rollback-drill",
-            "upgrade-rollback-drill-required",
-            "upgrade and rollback drill proving config, case database, backups, and logs survive version movement",
-        ),
-        (
-            "auth-network-configuration-proof",
-            "auth-network-configuration-proof-required",
-            "auth, bind address, firewall, TLS/reverse proxy, and enterprise network deployment proof",
-        ),
-        (
-            "backup-restore-drill",
-            "backup-restore-drill-required",
-            "admin backup/restore drill tied to case DB, evidence metadata, audit logs, and recovery timing",
-        ),
-        (
-            "logging-policy-proof",
-            "logging-policy-proof-required",
-            "logging, retention, redaction, and support bundle policy proof for deployed admin environment",
-        ),
-        (
-            "security-hardening-deployment-review",
-            "security-hardening-deployment-review-required",
-            "security review proving the deployment guide enables least privilege, local-only mode, sandboxing, and safe exports",
-        ),
-    ):
-        blocking_slots.append(
-            {
-                "slot_id": slot_id,
-                "status": "blocking",
-                "current_attachment_status": "not-attached",
-                "blocker": blocker,
-                "required_evidence": required_evidence,
-            }
-        )
+    )
     blockers = sorted({str(slot["blocker"]) for slot in blocking_slots if slot.get("blocker")})
     plan: dict[str, object] = {
         "profile_version": ADMIN_DEPLOYMENT_REPORT_GRADE_VALIDATION_PLAN_VERSION,

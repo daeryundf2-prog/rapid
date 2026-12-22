@@ -14,22 +14,20 @@ from .constants import (
     WINDOWS_SIGNING_REPORT_GRADE_VALIDATION_PLAN_VERSION,
     WINDOWS_SIGNING_TRUSTED_DIFF_BLOCKER_101,
 )
-from .hashing import build_release_evidence_slot_matrix, stable_release_sha256
+from .evidence_slots import (
+    add_unattached_slots,
+    build_release_evidence_slot_matrix,
+    plan_slots,
+    release_artifact_hash_rows,
+)
+from .hashing import stable_release_sha256
 
 
 def build_windows_signing_evidence_manifest(
     artifacts: list[dict[str, object]],
     trusted_diff: dict[str, object],
 ) -> dict[str, object]:
-    release_artifact_hashes = [
-        {
-            "name": artifact.get("name"),
-            "size_bytes": artifact.get("size_bytes"),
-            "sha256": artifact.get("sha256"),
-        }
-        for artifact in artifacts
-        if artifact.get("name")
-    ]
+    release_artifact_hashes = release_artifact_hash_rows(artifacts)
     signing_slots = {
         "signature_log": {
             "status": "not-attached",
@@ -151,31 +149,7 @@ def build_windows_signing_report_grade_validation_plan(
         if isinstance(signing_manifest.get("evidence_slot_matrix"), Mapping)
         else {}
     )
-    ready_slots: list[dict[str, object]] = []
-    blocking_slots: list[dict[str, object]] = []
-
-    def add_ready(slot_id: str, evidence: str, source: str) -> None:
-        ready_slots.append(
-            {
-                "slot_id": slot_id,
-                "status": "ready",
-                "evidence": evidence,
-                "source": source,
-                "commercial_claim_material": False,
-            }
-        )
-
-    def add_blocking(slot_id: str, blocker: str, required_evidence: str, owner: str = "release engineer") -> None:
-        blocking_slots.append(
-            {
-                "slot_id": slot_id,
-                "status": "external-evidence-required",
-                "blocker": blocker,
-                "required_evidence": required_evidence,
-                "owner": owner,
-                "commercial_claim_material": True,
-            }
-        )
+    ready_slots, blocking_slots, add_ready, add_blocking = plan_slots("release engineer")
 
     if "rapidtriage-portable.zip" in artifact_names:
         add_ready("portable-payload-present", "rapidtriage-portable.zip included in release artifacts", "artifacts")
@@ -250,10 +224,7 @@ def build_windows_signing_report_grade_validation_plan(
             "Fresh Windows 11 install/run smoke summary and logs",
         ),
     }
-    for slot_name, (blocker, required_evidence) in required_external_slots.items():
-        slot = signing_slots.get(slot_name) if isinstance(signing_slots, Mapping) else {}
-        if not isinstance(slot, Mapping) or slot.get("status") != "attached":
-            add_blocking(slot_name, blocker, required_evidence)
+    add_unattached_slots(signing_slots, required_external_slots, add_blocking)
     workflow_slots = workflow_manifest.get("evidence_slots") if isinstance(workflow_manifest.get("evidence_slots"), Mapping) else {}
     installer_slot = workflow_slots.get("installer_wrapper_log") if isinstance(workflow_slots, Mapping) else {}
     if not isinstance(installer_slot, Mapping) or installer_slot.get("status") != "attached":

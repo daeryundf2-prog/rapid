@@ -18,14 +18,12 @@ from .constants import (
 from .hashing import stable_release_sha256
 
 
-def build_admin_guide_coverage_manifest(repo: Path, output_dir: Path) -> dict[str, object]:
-    document_paths = [
-        "docs/rapidtriage-admin-deployment-guide.md",
-        "docs/rapidtriage-security-policy.md",
-        "docs/rapidtriage-release-checklist.md",
-        "docs/rapidtriage-windows-quickstart.md",
-        "docs/rapidtriage-macos-linux-quickstart.md",
-    ]
+def read_document_corpus(
+    repo: Path,
+    output_dir: Path,
+    document_paths: list[str],
+) -> tuple[list[dict[str, object]], str]:
+    """Hash each document and join their lower-cased text for keyword checks."""
     documents: list[dict[str, object]] = []
     corpus_parts: list[str] = []
     for rel_path in document_paths:
@@ -44,7 +42,28 @@ def build_admin_guide_coverage_manifest(repo: Path, output_dir: Path) -> dict[st
             )
         else:
             documents.append({"path": rel_path, "status": "missing"})
-    corpus = "\n".join(corpus_parts)
+    return documents, "\n".join(corpus_parts)
+
+
+def keyword_checks(corpus: str, requirements: dict[str, list[str]]) -> dict[str, dict[str, object]]:
+    return {
+        name: {
+            "present": all(keyword in corpus for keyword in keywords),
+            "required_keywords": keywords,
+        }
+        for name, keywords in requirements.items()
+    }
+
+
+def build_admin_guide_coverage_manifest(repo: Path, output_dir: Path) -> dict[str, object]:
+    document_paths = [
+        "docs/rapidtriage-admin-deployment-guide.md",
+        "docs/rapidtriage-security-policy.md",
+        "docs/rapidtriage-release-checklist.md",
+        "docs/rapidtriage-windows-quickstart.md",
+        "docs/rapidtriage-macos-linux-quickstart.md",
+    ]
+    documents, corpus = read_document_corpus(repo, output_dir, document_paths)
     coverage_requirements = {
         "install": ["install", "portable", "wheel"],
         "update": ["update", "reinstall", "upgrade"],
@@ -57,13 +76,7 @@ def build_admin_guide_coverage_manifest(repo: Path, output_dir: Path) -> dict[st
         "dependency": ["check-dependencies", "dependency", "sbom"],
         "evidence_handling": ["evidence", "hash", "reviewer bundle"],
     }
-    coverage = {
-        name: {
-            "present": all(keyword in corpus for keyword in keywords),
-            "required_keywords": keywords,
-        }
-        for name, keywords in coverage_requirements.items()
-    }
+    coverage = keyword_checks(corpus, coverage_requirements)
     missing_coverage = sorted(name for name, result in coverage.items() if not result["present"])
     manifest: dict[str, object] = {
         "profile_version": "admin-guide-coverage-manifest-v1",
@@ -105,25 +118,7 @@ def build_support_process_readiness_manifest(repo: Path, output_dir: Path) -> di
         "docs/rapidtriage-security-policy.md",
         "docs/rapidtriage-release-checklist.md",
     ]
-    documents: list[dict[str, object]] = []
-    corpus_parts: list[str] = []
-    for rel_path in document_paths:
-        path = repo / rel_path
-        if not path.is_file():
-            path = output_dir / rel_path
-        if path.is_file():
-            text = path.read_text(encoding="utf-8", errors="replace")
-            corpus_parts.append(text.lower())
-            documents.append(
-                {
-                    "path": rel_path,
-                    "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
-                    "size_bytes": path.stat().st_size,
-                }
-            )
-        else:
-            documents.append({"path": rel_path, "status": "missing"})
-    corpus = "\n".join(corpus_parts)
+    documents, corpus = read_document_corpus(repo, output_dir, document_paths)
     readiness_checks = {
         "severity_levels": ["sev1", "sev2", "sev3", "sev4"],
         "response_targets": ["4 business hours", "1 business day", "3 business days", "5 business days"],
@@ -132,13 +127,7 @@ def build_support_process_readiness_manifest(repo: Path, output_dir: Path) -> di
         "hotfix_gates": ["fixture", "known-answer", "rollback guidance", "validation gap"],
         "release_attachments": ["release manifest", "sha256s", "validation package", "smoke test"],
     }
-    checks = {
-        name: {
-            "present": all(keyword in corpus for keyword in keywords),
-            "required_keywords": keywords,
-        }
-        for name, keywords in readiness_checks.items()
-    }
+    checks = keyword_checks(corpus, readiness_checks)
     missing_checks = sorted(name for name, result in checks.items() if not result["present"])
     manifest: dict[str, object] = {
         "profile_version": "support-process-readiness-manifest-v1",
@@ -175,25 +164,7 @@ def build_release_discipline_manifest(repo: Path, output_dir: Path) -> dict[str,
         "docs/rapidtriage-parser-coverage.md",
         "docs/rapidtriage-lts-hotfix-policy.md",
     ]
-    documents: list[dict[str, object]] = []
-    corpus_parts: list[str] = []
-    for rel_path in document_paths:
-        path = repo / rel_path
-        if not path.is_file():
-            path = output_dir / rel_path
-        if path.is_file():
-            text = path.read_text(encoding="utf-8", errors="replace")
-            corpus_parts.append(text.lower())
-            documents.append(
-                {
-                    "path": rel_path,
-                    "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
-                    "size_bytes": path.stat().st_size,
-                }
-            )
-        else:
-            documents.append({"path": rel_path, "status": "missing"})
-    corpus = "\n".join(corpus_parts)
+    documents, corpus = read_document_corpus(repo, output_dir, document_paths)
     required_release_sections = {
         "supported_inputs_and_limits": ["supported evidence inputs", "limitations"],
         "validation_state": ["validation", "known-answer", "independent"],
@@ -203,13 +174,7 @@ def build_release_discipline_manifest(repo: Path, output_dir: Path) -> dict[str,
         "signing_status": ["signing", "notarization"],
         "hotfix_policy": ["hotfix", "rollback guidance"],
     }
-    section_checks = {
-        name: {
-            "present": all(keyword in corpus for keyword in keywords),
-            "required_keywords": keywords,
-        }
-        for name, keywords in required_release_sections.items()
-    }
+    section_checks = keyword_checks(corpus, required_release_sections)
     required_files = [
         "rapidtriage-portable.zip",
         "dependency-inventory.txt",
