@@ -85,6 +85,7 @@ def build_usn_journal_inventory_record(
             "size": stat_result.st_size,
             "modified_at": dt.datetime.fromtimestamp(stat_result.st_mtime, dt.timezone.utc).isoformat(),
             "scan_bytes": len(blob),
+            "scan_truncated": stat_result.st_size > len(blob) or bool(scan_metadata["record_limit_reached"]),
             "scan_metadata": scan_metadata,
             "usn_replay_inventory_profile": replay_inventory,
             "record_limit": USN_RECORD_SCAN_LIMIT,

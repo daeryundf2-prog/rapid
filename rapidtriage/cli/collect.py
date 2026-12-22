@@ -11,8 +11,14 @@ from ..core.carving import CarvingError, run_bounded_carving
 from ..core.cloud_api import CloudApiCollectionError, run_cloud_api_collection
 from ..core.collect_plan import CollectPlanError, build_collect_plan, run_collect_export
 from ..core.docs import write_result
+from ..core.e01_native import NativeImageError
 from ..core.input_root import resolve_input_root
-from ..core.ntfs_metadata import NTFSMetadataError, extract_ntfs_metadata
+from ..core.ntfs_metadata import (
+        NTFSMetadataError,
+        extract_ntfs_metadata,
+        extract_ntfs_metadata_native,
+        missing_ntfs_metadata_tools,
+)
 from ..core.vsc import (
         VscCompareError,
         compare_vsc_snapshots,
@@ -374,13 +380,14 @@ def handle_carve(args: argparse.Namespace, parser: argparse.ArgumentParser, rule
 def handle_ntfs_meta(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_set) -> int:
         output_dir = resolved_path(args.output_dir)
         try:
-            payload = extract_ntfs_metadata(
+            extract = extract_ntfs_metadata_native if missing_ntfs_metadata_tools() else extract_ntfs_metadata
+            payload = extract(
                 Path(args.image),
                 output_dir,
                 partition_start_sector=args.partition_offset,
                 sparse_journal=not args.full_journal,
             )
-        except (NTFSMetadataError, OSError) as exc:
+        except (NTFSMetadataError, NativeImageError, OSError) as exc:
             parser.error(str(exc))
 
         if args.parse:

@@ -5,6 +5,7 @@ from __future__ import annotations
 PARSER_VERSION = "windows-filesystem-v9"
 PROVIDER_NAME = "windows-filesystem"
 NATIVE_SCAN_LIMIT = 16 * 1024 * 1024
+MFT_RECORD_SCAN_LIMIT = 5000
 USN_RECORD_SCAN_LIMIT = 5000
 USN_V4_EXTENT_PREVIEW_LIMIT = 64
 NTFS_FILE_ATTRIBUTE_NAMES = {
