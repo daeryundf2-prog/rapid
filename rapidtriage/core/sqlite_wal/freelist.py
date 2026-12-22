@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import hashlib
+import os
+from collections.abc import Mapping, Sequence
 from pathlib import Path
+from typing import BinaryIO
 
 from .btree import sqlite_page_profile
 from .constants import (
@@ -43,10 +46,28 @@ def sqlite_freelist_profile(database_path: Path, header_profile: dict[str, objec
     if page_size <= 0:
         return {**profile, "status": "invalid-page-size", "page_size": page_size}
     try:
-        data = database_path.read_bytes()
+        with database_path.open("rb") as handle:
+            walk = _walk_trunk_pages(handle, first_trunk_page, page_size)
     except OSError as exc:
         return {**profile, "status": "io-error", "error": str(exc)}
+    trunk_pages, anomalies = walk
+    return {
+        **profile,
+        "status": "parsed" if not anomalies else "parsed-with-anomalies",
+        "page_size": page_size,
+        "first_trunk_page": first_trunk_page,
+        "total_freelist_pages": total_freelist_pages,
+        "preview_trunk_page_count": len(trunk_pages),
+        "trunk_pages": trunk_pages,
+        "anomalies": anomalies,
+    }
 
+
+def _walk_trunk_pages(
+    handle: BinaryIO, first_trunk_page: int, page_size: int
+) -> tuple[list[dict[str, object]], list[str]]:
+    """The previewed trunk pages of the freelist chain and its anomalies, reading only those pages."""
+    file_size = handle.seek(0, os.SEEK_END)
     trunk_pages = []
     anomalies = []
     seen_pages = set()
@@ -59,11 +80,12 @@ def sqlite_freelist_profile(database_path: Path, header_profile: dict[str, objec
             anomalies.append("freelist-trunk-loop-detected")
             break
         page_offset = (current_page - 1) * page_size
-        if current_page <= 0 or page_offset < 0 or page_offset + 8 > len(data):
+        if current_page <= 0 or page_offset < 0 or page_offset + 8 > file_size:
             anomalies.append("freelist-trunk-page-out-of-range")
             break
         seen_pages.add(current_page)
-        page = data[page_offset : page_offset + page_size]
+        handle.seek(page_offset)
+        page = handle.read(page_size)
         next_trunk_page = int.from_bytes(page[0:4], "big")
         leaf_pointer_count = int.from_bytes(page[4:8], "big")
         max_leaf_slots = max(0, (len(page) - 8) // 4)
@@ -88,16 +110,7 @@ def sqlite_freelist_profile(database_path: Path, header_profile: dict[str, objec
         if "freelist-leaf-count-exceeds-page" in trunk_anomalies:
             break
         current_page = next_trunk_page
-    return {
-        **profile,
-        "status": "parsed" if not anomalies else "parsed-with-anomalies",
-        "page_size": page_size,
-        "first_trunk_page": first_trunk_page,
-        "total_freelist_pages": total_freelist_pages,
-        "preview_trunk_page_count": len(trunk_pages),
-        "trunk_pages": trunk_pages,
-        "anomalies": anomalies,
-    }
+    return trunk_pages, anomalies
 
 
 def sqlite_freelist_deleted_table_rows(
@@ -116,23 +129,36 @@ def sqlite_freelist_deleted_table_rows(
     page_size = int(header_profile.get("page_size") or 0)
     if page_size <= 0:
         return []
-    try:
-        data = database_path.read_bytes()
-    except OSError:
-        return []
     rootpage_map = sqlite_schema_rootpage_map(sqlite_schema_profile(database_path))
     leaf_pages: list[int] = []
     for trunk in freelist_profile.get("trunk_pages", []):
         if isinstance(trunk, dict):
             leaf_pages.extend(int(leaf) for leaf in trunk.get("leaf_pages_preview", []) or [])
+    try:
+        with database_path.open("rb") as handle:
+            return _deleted_rows_of_pages(handle, leaf_pages, page_size, rootpage_map, max_rows=max_rows)
+    except OSError:
+        return []
+
+
+def _deleted_rows_of_pages(
+    handle: BinaryIO,
+    leaf_pages: Sequence[int],
+    page_size: int,
+    rootpage_map: Mapping[int, dict[str, object]],
+    *,
+    max_rows: int,
+) -> list[dict[str, object]]:
+    file_size = handle.seek(0, os.SEEK_END)
     rows: list[dict[str, object]] = []
     for page_number in leaf_pages:
         if len(rows) >= max_rows:
             break
         page_offset = (page_number - 1) * page_size
-        if page_offset < 0 or page_offset + page_size > len(data):
+        if page_offset < 0 or page_offset + page_size > file_size:
             continue
-        page_bytes = data[page_offset : page_offset + page_size]
+        handle.seek(page_offset)
+        page_bytes = handle.read(page_size)
         page_profile = sqlite_page_profile(page_number=page_number, page=page_bytes, page_size=page_size)
         cell_profile = page_profile.get("cell_profile")
         if page_profile.get("page_type") != "leaf-table-btree-page" or not isinstance(cell_profile, dict):

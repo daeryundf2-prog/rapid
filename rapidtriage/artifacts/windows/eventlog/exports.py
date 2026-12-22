@@ -30,6 +30,13 @@ from .constants import (
     PROVIDER_NAME,
 )
 from .evtx_regions import open_evtx_binary_view
+from .json_export_stream import (
+    EVENT_LIST_KEYS,
+    NotStreamable,
+    find_event_list,
+    iter_event_list,
+    utf8_error,
+)
 from .normalize import details_from_mapping, normalize_event_details
 from .values import (
     channel_hint_from_path,
@@ -414,15 +421,34 @@ def iter_json_rows(path: Path, stats: dict[str, object]) -> Iterable[tuple[int |
     JSONL/NDJSON lines are numbered from 1 on ``\\n`` boundaries; a line that
     is not a JSON object is recorded in ``stats`` with its line number, a
     whole-file read/decode error as the file's read error.
+
+    Lines and the event list of a file above ``JSON_WHOLE_READ_BYTES`` are
+    decoded one at a time; the file is checked first, so a damaged one yields
+    no rows, as when it is read whole.
     """
     try:
-        text = path.read_text(encoding="utf-8-sig")
-    except (OSError, UnicodeError) as exc:
+        if error := utf8_error(path):
+            stats.update(error_type="UnicodeDecodeError", error=error)
+            return
+        if path.suffix.lower() in {".jsonl", ".ndjson"}:
+            yield from _iter_json_lines(path, stats)
+            return
+        rows = _event_list(path)
+        for element, row in enumerate(rows):
+            if isinstance(row, Mapping):
+                yield None, row
+            else:
+                record_export_row_failure(stats, {"element": element, "error": "not a JSON object"})
+    except (OSError, UnicodeError, json.JSONDecodeError, NotStreamable) as exc:
         record_export_read_error(stats, exc)
-        return
-    suffix = path.suffix.lower()
-    if suffix in {".jsonl", ".ndjson"}:
-        for line_number, line in enumerate(text.split("\n"), 1):
+
+
+JSON_WHOLE_READ_BYTES = 4 * 1024 * 1024
+
+
+def _iter_json_lines(path: Path, stats: dict[str, object]) -> Iterable[tuple[int, Mapping[str, object]]]:
+    with path.open("r", encoding="utf-8-sig") as handle:
+        for line_number, line in enumerate(handle, 1):
             line = line.strip()
             if not line:
                 continue
@@ -435,20 +461,18 @@ def iter_json_rows(path: Path, stats: dict[str, object]) -> Iterable[tuple[int |
                 yield line_number, row
             else:
                 record_export_row_failure(stats, {"line": line_number, "error": "not a JSON object"})
-        return
-    try:
-        payload = json.loads(text)
-    except json.JSONDecodeError as exc:
-        record_export_read_error(stats, exc)
-        return
+
+
+def _event_list(path: Path) -> Iterable[object]:
+    """The event elements of a JSON export; small, damaged or listless files are parsed whole."""
+    if path.stat().st_size > JSON_WHOLE_READ_BYTES:
+        try:
+            return iter_event_list(path, find_event_list(path))
+        except NotStreamable:
+            pass
+    payload = json.loads(path.read_text(encoding="utf-8-sig"))
     if isinstance(payload, list):
-        rows = payload
-    elif isinstance(payload, Mapping):
-        rows = payload.get("events") or payload.get("Events") or payload.get("records") or payload.get("Rows") or [payload]
-    else:
-        rows = []
-    for element, row in enumerate(rows):
-        if isinstance(row, Mapping):
-            yield None, row
-        else:
-            record_export_row_failure(stats, {"element": element, "error": "not a JSON object"})
+        return payload
+    if isinstance(payload, Mapping):
+        return next((payload[key] for key in EVENT_LIST_KEYS if payload.get(key)), [payload])
+    return []
