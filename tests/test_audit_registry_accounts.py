@@ -1,0 +1,97 @@
+"""Registry, SAM account, ShellBags and Windows system rows against their format specifications.
+
+regf: M. Suhanov, "Windows registry file format specification" (github.com/msuhanov/regf). SAM: [MS-SAMR] and the
+structures of dissect.target ``plugins/os/windows/sam.py``. Each test cites the source of its expected value.
+"""
+
+from __future__ import annotations
+
+import struct
+import tempfile
+import unittest
+from pathlib import Path
+
+from rapidtriage.artifacts.windows.registry import (
+    NativeRegistryHive,
+    collect_reg_export,
+    collect_registry_hive,
+)
+from tests.registry_engine_diff import open_engine, rust_module
+from tests.test_parser_quality_registry import (
+    REG_BINARY,
+    REG_DWORD,
+    REG_QWORD,
+    REG_SZ,
+    HiveWriter,
+    Key,
+    dword,
+    sz,
+    write_hive,
+)
+
+UNIX_EPOCH_FILETIME = 116_444_736_000_000_000
+
+
+def engines() -> list[str]:
+    return ["python", *(["rust"] if rust_module() is not None else [])]
+
+
+def octets(raw: bytes) -> str:
+    """Octets of a ``hex:`` value, wrapped with "\\" after every 25 as regedit does at 80 columns."""
+    items = [f"{byte:02x}" for byte in raw]
+    return ",\\\r\n  ".join(",".join(items[index : index + 25]) for index in range(0, len(items), 25))
+
+
+class CollectorTestCase(unittest.TestCase):
+    def setUp(self) -> None:
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+
+    def hive_rows(self, relative: str, blob: bytes) -> dict[str, list[dict[str, object]]]:
+        rows: dict[str, list[dict[str, object]]] = {}
+        for record in collect_registry_hive(write_hive(self.root, relative, blob)):
+            rows.setdefault(record.artifact_type, []).append(record.details)
+        return rows
+
+    def export_rows(self, body: str) -> dict[str, dict[str, object]]:
+        """User activity rows of a version 5.00 export, by key."""
+        path = self.root / "export.reg"
+        path.write_bytes(b"\xff\xfe" + f"Windows Registry Editor Version 5.00\r\n\r\n{body}\r\n".encode("utf-16-le"))
+        return {
+            str(record.details["key"]): record.details
+            for record in collect_reg_export(path)
+            if record.artifact_type == "registry-user-activity"
+        }
+
+
+class TimeZoneTransitionTests(unittest.TestCase):
+    def test_transition_rules_are_time_fields(self) -> None:
+        """The values are the TIME_FIELDS of RTL_TIME_ZONE_INFORMATION (weekday last), not a SYSTEMTIME.
+
+        Structure: geoffchappell.com "RTL_TIME_ZONE_INFORMATION", vergiliusproject.com ``_TIME_FIELDS``. The octets are
+        the Eastern Standard Time key printed in Microsoft Q&A 151635: DST from the second Sunday of March 02:00 to the
+        first Sunday of November 02:00.
+        """
+        from rapidtriage.artifacts.windows.registry.timezone import timezone_fields
+
+        fields = timezone_fields(
+            {
+                "DaylightStart": bytes.fromhex("00000300020002000000000000000000"),
+                "StandardStart": bytes.fromhex("00000B00010002000000000000000000"),
+            }
+        )
+        rule = {"year": 0, "day_of_week": 0, "day_semantics": "week-of-month (5 = last)", "hour": 2, "minute": 0}
+        self.assertEqual(fields["daylight_start"], {**rule, "month": 3, "day": 2})
+        self.assertEqual(fields["standard_start"], {**rule, "month": 11, "day": 1})
+
+    def test_weekday_is_the_last_field(self) -> None:
+        from rapidtriage.artifacts.windows.registry.timezone import timezone_transition_rule
+
+        rule = timezone_transition_rule(struct.pack("<8H", 0, 4, 1, 23, 59, 59, 999, 4))
+        assert rule is not None
+        self.assertEqual([rule[name] for name in ("month", "day", "hour", "minute", "day_of_week")], [4, 1, 23, 59, 4])
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -47,11 +47,11 @@ PACIFIC_EXPORT = r"""Windows Registry Editor Version 5.00
 "Bias"=dword:000001e0
 "DaylightBias"=dword:ffffffc4
 "DaylightName"="@tzres.dll,-211"
-"DaylightStart"=hex:00,00,03,00,00,00,02,00,02,00,00,00,00,00,00,00
+"DaylightStart"=hex:00,00,03,00,02,00,02,00,00,00,00,00,00,00,00,00
 "DynamicDaylightTimeDisabled"=dword:00000000
 "StandardBias"=dword:00000000
 "StandardName"="@tzres.dll,-212"
-"StandardStart"=hex:00,00,0b,00,00,00,01,00,02,00,00,00,00,00,00,00
+"StandardStart"=hex:00,00,0b,00,01,00,02,00,00,00,00,00,00,00,00,00
 "TimeZoneKeyName"="Pacific Standard Time"
 
 """

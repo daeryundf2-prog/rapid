@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import struct
 from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 
@@ -71,13 +72,15 @@ def timezone_fields(values: Mapping[str, object]) -> dict[str, object]:
 
 
 def timezone_transition_rule(raw: object) -> dict[str, object] | None:
-    """``StandardStart``/``DaylightStart`` SYSTEMTIME as a DST transition rule; ``None`` = no DST.
+    """``StandardStart``/``DaylightStart`` TIME_FIELDS as a DST transition rule; ``None`` = no DST.
 
-    With ``year`` 0 the rule recurs yearly and ``day`` is the week of the month (5 = last).
+    The kernel stores the fields of RTL_TIME_ZONE_INFORMATION (year, month, day, hour, minute, second,
+    milliseconds, weekday), not the SYSTEMTIME of the ``TZI`` values. With ``year`` 0 the rule recurs
+    yearly and ``day`` is the week of the month (5 = last).
     """
     if not isinstance(raw, (bytes, bytearray)) or len(raw) < 16:
         return None
-    year, month, day_of_week, day, hour, minute = (int.from_bytes(raw[index : index + 2], "little") for index in range(0, 12, 2))
+    year, month, day, hour, minute, _second, _milliseconds, day_of_week = struct.unpack_from("<8H", raw)
     if not 1 <= month <= 12:
         return None
     return {
