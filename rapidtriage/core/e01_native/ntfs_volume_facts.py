@@ -19,6 +19,7 @@ from ..ntfs_volume import (
     BOOT_SECTOR_BYTES,
     VOLUME_RECORD_NUMBER,
     apply_fixups,
+    ntfs_name,
     parse_ntfs_vbr,
     parse_volume_record,
 )
@@ -60,7 +61,7 @@ class _Attribute:
 
     def name(self) -> str:
         length, offset = struct.unpack_from("<BH", self.raw, 9)
-        return self.raw[offset : offset + 2 * length].decode("utf-16-le", "replace")
+        return ntfs_name(self.raw[offset : offset + 2 * length])
 
     def valid_data_length(self) -> int:
         return int.from_bytes(self.raw[0x38:0x40], "little")
