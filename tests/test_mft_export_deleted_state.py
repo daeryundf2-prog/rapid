@@ -37,6 +37,8 @@ class ImportedRowTests(unittest.TestCase):
             ({"InUse": "Deleted"}, True),
             ({"Deleted": "True", "InUse": "False"}, True),
             ({"Deleted": "False"}, False),
+            ({"IsDeleted": "True"}, True),
+            ({"is_deleted": False, "InUse": "False"}, False),
             ({"Flags": "1"}, False),
             ({"Flags": "0x0003"}, False),
             ({"Flags": "2"}, True),

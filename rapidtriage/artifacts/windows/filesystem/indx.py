@@ -34,6 +34,9 @@ INDX_REPORT_GRADE_BLOCKERS = [
 def is_native_indx_path(path: Path) -> bool:
     """A ``$I30`` directory-index export: ``$I30``, ``<directory>_$I30`` / ``.$I30``, or ``*.indx``."""
     name = path.name.lower()
+    if name.endswith((".csv", ".json", ".jsonl", ".ndjson")):
+        # WHY: Export formats of a parser ("..._MFTECmd_$I30_Output.csv") hold rows, not index buffers.
+        return False
     return "$i30" in name or name == "$indx" or name.endswith(".indx")
 
 

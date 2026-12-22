@@ -33,7 +33,7 @@ def exported_deleted_hint(family: str, fields: Mapping[str, object]) -> bool:
         number = whole_number(reason)
         # WHY: Record format: USN_REASON_FILE_DELETE is 0x00000200 (USN_RECORD_V2.Reason).
         return bool(number & 0x200) if number is not None else "filedelete" in normalize_key(reason)
-    deleted = first_value(fields, "deleted")
+    deleted = first_value(fields, "deleted", "isdeleted")
     if deleted != "":
         return truthy(deleted)
     in_use = first_value(fields, "isinuse", "inuse")
@@ -48,6 +48,23 @@ def exported_deleted_hint(family: str, fields: Mapping[str, object]) -> bool:
     # WHY: Record format: bit 0 of FILE_RECORD_SEGMENT_HEADER.Flags is "in use" and no bit above 0x8 is defined, so a
     # larger number is another kind of flags and says nothing about deletion.
     return number <= 0xF and not number & 0x1
+
+
+def exported_file_path(fields: Mapping[str, object]) -> str:
+    """Path of an exported row; MFTECmd splits it into ``ParentPath`` and the name (its own FullPath joins them with a backslash)."""
+    path = first_value(fields, "fullpath", "path")
+    name = first_value(fields, "filename", "name")
+    parent = first_value(fields, "parentpath")
+    return str(path or (f"{parent}\\{name}" if parent and name else name))
+
+
+def exported_time(value: object) -> str:
+    """Time text of an exported row; the MFTECmd CSV format (7 fraction digits, no zone) is UTC."""
+    text = str(value).replace("Z", "+00:00")
+    # WHY: MFTECmd holds UTC FILETIMEs and its CSV format "yyyy-MM-dd HH:mm:ss.fffffff" leaves the zone out.
+    if re.fullmatch(r"\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d{7}", text):
+        return text.replace(" ", "T") + "+00:00"
+    return text
 
 
 def whole_number(value: object) -> int | None:
