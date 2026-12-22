@@ -254,10 +254,16 @@ class PixelTests(unittest.TestCase):
                     self.assertEqual((used, error), (decoder, ""))
                     self.assertEqual(pixels.color_signature(image), "c86432" * 4)
 
-    @unittest.skipUnless(HAS_OPENCV, "OpenCV is not installed")
     def test_quadrants_are_top_left_top_right_bottom_left_bottom_right(self) -> None:
-        image, _used, _error = pixels.decode_image_bytes(self.RGB, "png")
-        self.assertEqual(pixels.color_signature(image), "ff0000" "00ff00" "0000ff" "202020")
+        """OpenCV INTER_AREA averages the pixels under each of the 8x8 cells; no colour crosses a quadrant, and
+        the alpha of a pixel does not change its colour."""
+        colours = ((255, 0, 0), (0, 255, 0), (0, 0, 255), (32, 32, 32))
+        rgba = png(16, 16, 8, 6, quadrants(*((*colour, alpha) for colour, alpha in zip(colours, (0, 80, 255, 1)))))
+        for name, context, _decoder in self.decoders():
+            for label, blob in (("rgb", self.RGB), ("rgba", rgba)):
+                with self.subTest(decoder=name, image=label), context:
+                    image, _used, _error = pixels.decode_image_bytes(blob, "png")
+                    self.assertEqual(pixels.color_signature(image), "ff0000" "00ff00" "0000ff" "202020")
 
     def test_sixteen_bit_grey_is_scaled_not_clipped(self) -> None:
         """PNG 16-bit samples are 0..65535: 0x8080 is mid grey (0x80), not white."""
