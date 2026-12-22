@@ -81,16 +81,18 @@ def collect_srum_imports(root: Path) -> Iterable[ArtifactRecord]:
         if "srum" not in str(path).lower() and "srudb" not in str(path).lower():
             continue
         rows = iter_csv_rows(path) if path.suffix.lower() == ".csv" else iter_json_rows(path)
+        source_hashes: dict[str, str] | None = None
         for index, row in enumerate(rows):
             if isinstance(row, Mapping) and srum_export_row_has_required_columns(row):
-                yield build_srum_record(path, row, index)
+                if source_hashes is None:
+                    source_hashes = file_hashes(path)
+                yield build_srum_record(path, source_hashes, row, index)
 
 
-def build_srum_record(path: Path, row: Mapping[str, object], index: int) -> ArtifactRecord:
-    lowered = {normalize_key(key): value for key, value in row.items()}
-    app_id = str(first_value(lowered, *SRUM_APP_COLUMNS) or "")
-    user = str(first_value(lowered, "user", "username", "useraccount", "sid") or "")
-    timestamp = str(first_value(lowered, "timestamp", "eventtime", "starttime", "endtime", "time") or "").replace("Z", "+00:00")
+def srum_export_counters(
+    row: Mapping[str, object], lowered: Mapping[str, object]
+) -> tuple[dict[str, object], dict[str, str], dict[str, dict[str, object]]]:
+    """``(raw values, source column names, application resource counters)`` of one export row, by counter name."""
     raw_counters = {
         "bytes_sent": first_value(lowered, *SRUM_BYTES_SENT_COLUMNS),
         "bytes_received": first_value(lowered, *SRUM_BYTES_RECEIVED_COLUMNS),
@@ -119,6 +121,20 @@ def build_srum_record(path: Path, row: Mapping[str, object], index: int) -> Arti
         raw_counters[name] = value
         counter_source_columns[name] = original_columns[column]
         app_resource_counters[name] = {"value": number_value(value), "unit": unit, "source_column": original_columns[column]}
+    return raw_counters, counter_source_columns, app_resource_counters
+
+
+def build_srum_record(
+    path: Path, source_hashes: Mapping[str, str], row: Mapping[str, object], index: int
+) -> ArtifactRecord:
+    source_path = str(path.resolve())
+    source_format = path.suffix.lower().lstrip(".")
+    lowered = {normalize_key(key): value for key, value in row.items()}
+    app_id = str(first_value(lowered, *SRUM_APP_COLUMNS) or "")
+    executable_path = app_id if looks_like_executable_path(app_id) else ""
+    user = str(first_value(lowered, "user", "username", "useraccount", "sid") or "")
+    timestamp = str(first_value(lowered, "timestamp", "eventtime", "starttime", "endtime", "time") or "").replace("Z", "+00:00")
+    raw_counters, counter_source_columns, app_resource_counters = srum_export_counters(row, lowered)
     counter_presence = {name: counter_presence_state(value) for name, value in raw_counters.items()}
     bytes_sent = number_value(raw_counters["bytes_sent"])
     bytes_received = number_value(raw_counters["bytes_received"])
@@ -132,6 +148,8 @@ def build_srum_record(path: Path, row: Mapping[str, object], index: int) -> Arti
         counter_presence[name] != "absent" for name in ("cpu_time", "energy_usage")
     )
     artifact_type = "srum-network-usage" if has_network_counters else "srum-app-resource-usage"
+    table_family = "network-usage" if has_network_counters else "app-resource"
+    execution_caveat = srum_execution_caveat("source-tool-export")
     risk_flags = [f"suspicious-app:{term}" for term in SUSPICIOUS_COMMAND_TERMS if term.split()[0] in app_id.lower()]
     validation_checks = {
         "has_timestamp": bool(timestamp),
@@ -142,38 +160,21 @@ def build_srum_record(path: Path, row: Mapping[str, object], index: int) -> Arti
         "counter_fields_normalized": "invalid" not in counter_presence.values(),
         "source_tool_export_validation_required": True,
     }
+    validation_matrix = execution_validation_matrix(validation_checks)
     report_grade = execution_report_grade_assessment(
-        execution_validation_matrix(validation_checks),
+        validation_matrix,
         validation_required=False,
         gap_ids=["#10"],
         extra_blockers=["source-tool-export-validation-required"],
     )
-    core_accuracy_gates = execution_core_accuracy_gates(
-        artifact_type,
-        {
-            "source_path": str(path.resolve()),
-            "source_hashes": file_hashes(path),
-            "source_index": index,
-            "source_format": path.suffix.lower().lstrip("."),
-            "app_id": app_id,
-            "executable_path": app_id if looks_like_executable_path(app_id) else "",
-            "user": user,
-            "timestamp": timestamp,
-            "bytes_sent": bytes_sent,
-            "bytes_received": bytes_received,
-            "energy_usage": energy,
-            "cpu_time": cpu_time,
-            "validation_checks": validation_checks,
-        },
-    )
     srum_manifest = srum_report_citation_manifest(
-        source_path=str(path.resolve()),
-        source_hashes=file_hashes(path),
+        source_path=source_path,
+        source_hashes=source_hashes,
         artifact_type=artifact_type,
         artifact_scope="source-tool-export",
-        source_format=path.suffix.lower().lstrip("."),
+        source_format=source_format,
         source_index=index,
-        table_family="network-usage" if artifact_type == "srum-network-usage" else "app-resource",
+        table_family=table_family,
         app_id=app_id,
         timestamp=timestamp,
         counters={
@@ -198,12 +199,12 @@ def build_srum_record(path: Path, row: Mapping[str, object], index: int) -> Arti
     core_accuracy_gates = execution_core_accuracy_gates(
         artifact_type,
         {
-            "source_path": str(path.resolve()),
-            "source_hashes": file_hashes(path),
+            "source_path": source_path,
+            "source_hashes": source_hashes,
             "source_index": index,
-            "source_format": path.suffix.lower().lstrip("."),
+            "source_format": source_format,
             "app_id": app_id,
-            "executable_path": app_id if looks_like_executable_path(app_id) else "",
+            "executable_path": executable_path,
             "user": user,
             "timestamp": timestamp,
             "bytes_sent": bytes_sent,
@@ -212,7 +213,7 @@ def build_srum_record(path: Path, row: Mapping[str, object], index: int) -> Arti
             "cpu_time": cpu_time,
             "validation_checks": validation_checks,
             "srum_report_citation_manifest_hash": srum_manifest["manifest_sha256"],
-            "execution_caveat": srum_execution_caveat("source-tool-export"),
+            "execution_caveat": execution_caveat,
         },
     )
     details = {
@@ -220,12 +221,12 @@ def build_srum_record(path: Path, row: Mapping[str, object], index: int) -> Arti
         "parser_version": PARSER_VERSION,
         "coverage_status": "mapped",
         "reportability": "triage",
-        "source_path": str(path.resolve()),
-        "source_format": path.suffix.lower().lstrip("."),
-        "source_hashes": file_hashes(path),
+        "source_path": source_path,
+        "source_format": source_format,
+        "source_hashes": source_hashes,
         "source_index": index,
         "app_id": app_id,
-        "executable_path": app_id if looks_like_executable_path(app_id) else "",
+        "executable_path": executable_path,
         "user": user,
         "timestamp": timestamp,
         "timestamp_source": "srum_import_timestamp",
@@ -239,7 +240,7 @@ def build_srum_record(path: Path, row: Mapping[str, object], index: int) -> Arti
         "srum_counter_presence": counter_presence,
         "srum_counter_source_columns": counter_source_columns,
         "srum_app_resource_counters": app_resource_counters,
-        "srum_table_family": "network-usage" if artifact_type == "srum-network-usage" else "app-resource",
+        "srum_table_family": table_family,
         "srum_usage_evidence": srum_usage_evidence(
             artifact_type=artifact_type,
             app_id=app_id,
@@ -255,24 +256,24 @@ def build_srum_record(path: Path, row: Mapping[str, object], index: int) -> Arti
         ),
         "srum_report_citation_manifest": srum_manifest,
         "srum_report_citation_manifest_hash": srum_manifest["manifest_sha256"],
-        "execution_caveat": srum_execution_caveat("source-tool-export"),
+        "execution_caveat": execution_caveat,
         "parser_confidence": 0.82,
         "evidence_strength": "application-resource-usage-indicator",
         "validation_required": False,
         "validation_checks": validation_checks,
-        "execution_validation_matrix": execution_validation_matrix(validation_checks),
+        "execution_validation_matrix": validation_matrix,
         "execution_report_grade_assessment": report_grade,
         "core_accuracy_gates": core_accuracy_gates,
         "execution_native_capabilities": EXECUTION_NATIVE_CAPABILITIES,
         "execution_analyst_review_profile": execution_analyst_review_profile(
             artifact_type=artifact_type,
-            source_format=path.suffix.lower().lstrip("."),
+            source_format=source_format,
             validation_checks=validation_checks,
             report_grade=report_grade,
             risk_flags=risk_flags,
             evidence_fields={
                 "app_id": app_id,
-                "executable_path": app_id if looks_like_executable_path(app_id) else "",
+                "executable_path": executable_path,
                 "user": user,
                 "timestamp": timestamp,
                 "bytes_total": bytes_total,
@@ -303,7 +304,7 @@ def build_srum_record(path: Path, row: Mapping[str, object], index: int) -> Arti
     return ArtifactRecord(
         provider=PROVIDER_NAME,
         artifact_type=artifact_type,
-        path=str(path.resolve()),
+        path=source_path,
         supported=True,
         details=details,
     )

@@ -55,21 +55,26 @@ def build_srum_database_inventory_record(path: Path) -> ArtifactRecord:
     native_validation = native_srudb["native_srudb_validation"]
     table_candidates = native_srudb["native_srum_table_candidates"]
     row_candidates = native_srudb["native_srum_row_candidates"]
+    source_path = str(path.resolve())
+    source_hashes = file_hashes(path)
+    rows_decoded = bool(native_validation["row_level_decoding_available"])
+    execution_caveat = srum_execution_caveat("database")
     validation_checks = {
         "ese_header_readable": bool(ese_header.get("header_readable")),
         "ese_signature_valid": bool(ese_header.get("signature_valid")),
-        "native_srudb_page_size_plausible": bool(dict(native_validation).get("page_size_plausible")),
-        "native_srudb_file_size_page_aligned": bool(dict(native_validation).get("file_size_page_aligned")),
+        "native_srudb_page_size_plausible": bool(native_validation["page_size_plausible"]),
+        "native_srudb_file_size_page_aligned": bool(native_validation["file_size_page_aligned"]),
         "has_path_pivots": bool(pivots.get("path_candidates")),
         "has_url_pivots": bool(pivots.get("url_candidates")),
         "has_native_srum_table_candidates": bool(table_candidates),
         "has_native_srum_row_candidates": bool(row_candidates),
-        "row_level_decoding_available": bool(dict(native_validation).get("row_level_decoding_available")),
-        "native_table_catalog_decoding_available": bool(dict(native_validation).get("catalog_decoded")),
-        "requires_srum_parser": not bool(dict(native_validation).get("row_level_decoding_available")),
+        "row_level_decoding_available": rows_decoded,
+        "native_table_catalog_decoding_available": bool(native_validation["catalog_decoded"]),
+        "requires_srum_parser": not rows_decoded,
     }
+    validation_matrix = execution_validation_matrix(validation_checks)
     report_grade = execution_report_grade_assessment(
-        execution_validation_matrix(validation_checks),
+        validation_matrix,
         validation_required=True,
         gap_ids=["#10"],
         extra_blockers=[
@@ -79,22 +84,9 @@ def build_srum_database_inventory_record(path: Path) -> ArtifactRecord:
             "large-known-answer-validation-required",
         ],
     )
-    core_accuracy_gates = execution_core_accuracy_gates(
-        "srum-database-file",
-        {
-            "source_path": str(path.resolve()),
-            "source_hashes": file_hashes(path),
-            "source_format": "ese-srum",
-            "ese_header": ese_header,
-            "native_srudb_validation": native_validation,
-            "table_candidate_count": len(table_candidates),
-            "row_candidate_count": len(row_candidates),
-            "validation_checks": validation_checks,
-        },
-    )
     srum_manifest = srum_report_citation_manifest(
-        source_path=str(path.resolve()),
-        source_hashes=file_hashes(path),
+        source_path=source_path,
+        source_hashes=source_hashes,
         artifact_type="srum-database-file",
         artifact_scope="database",
         source_format="ese-srum",
@@ -114,8 +106,8 @@ def build_srum_database_inventory_record(path: Path) -> ArtifactRecord:
     core_accuracy_gates = execution_core_accuracy_gates(
         "srum-database-file",
         {
-            "source_path": str(path.resolve()),
-            "source_hashes": file_hashes(path),
+            "source_path": source_path,
+            "source_hashes": source_hashes,
             "source_format": "ese-srum",
             "ese_header": ese_header,
             "native_srudb_validation": native_validation,
@@ -123,30 +115,30 @@ def build_srum_database_inventory_record(path: Path) -> ArtifactRecord:
             "row_candidate_count": len(row_candidates),
             "validation_checks": validation_checks,
             "srum_report_citation_manifest_hash": srum_manifest["manifest_sha256"],
-            "execution_caveat": srum_execution_caveat("database"),
+            "execution_caveat": execution_caveat,
         },
     )
     return ArtifactRecord(
         provider=PROVIDER_NAME,
         artifact_type="srum-database-file",
-        path=str(path.resolve()),
+        path=source_path,
         supported=False,
         details={
             "parser": "windows-srum-ese-inventory",
             "parser_version": PARSER_VERSION,
             "coverage_status": (
                 "ese-catalog-and-rows-decoded"
-                if dict(native_validation).get("ese_decode_complete")
-                else str(dict(native_validation).get("validation_status") or "ese-partial-decode-pages-unreadable")
-                if dict(native_validation).get("row_level_decoding_available")
+                if native_validation["ese_decode_complete"]
+                else str(native_validation["validation_status"])
+                if rows_decoded
                 else "ese-header-string-scan"
                 if ese_header.get("header_readable")
                 else "detected"
             ),
             "reportability": "inventory-only",
-            "source_path": str(path.resolve()),
+            "source_path": source_path,
             "source_format": "ese-srum",
-            "source_hashes": file_hashes(path),
+            "source_hashes": source_hashes,
             "size": stat_result.st_size,
             "modified_at": stat_result.st_mtime,
             "ese_header": ese_header,
@@ -176,22 +168,22 @@ def build_srum_database_inventory_record(path: Path) -> ArtifactRecord:
             ),
             "srum_report_citation_manifest": srum_manifest,
             "srum_report_citation_manifest_hash": srum_manifest["manifest_sha256"],
-            "execution_caveat": srum_execution_caveat("database"),
+            "execution_caveat": execution_caveat,
             "parser_confidence": 0.65 if ese_header.get("signature_valid") else 0.35,
             "evidence_strength": "application-resource-usage-database-presence",
             "validation_required": True,
             "validation_checks": validation_checks,
-            "execution_validation_matrix": execution_validation_matrix(validation_checks),
+            "execution_validation_matrix": validation_matrix,
             "execution_report_grade_assessment": report_grade,
             "core_accuracy_gates": core_accuracy_gates,
             "commercial_uplift_evidence": execution_commercial_uplift_evidence(
                 "srum-database-file",
                 {
-                    "source_path": str(path.resolve()),
-                    "source_hashes": file_hashes(path),
+                    "source_path": source_path,
+                    "source_hashes": source_hashes,
                     "source_format": "ese-srum",
                     "source_index": 0,
-                    "execution_validation_matrix": execution_validation_matrix(validation_checks),
+                    "execution_validation_matrix": validation_matrix,
                     "execution_report_grade_assessment": report_grade,
                     "native_srudb_validation": native_validation,
                 },

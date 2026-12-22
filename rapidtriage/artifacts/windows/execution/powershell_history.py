@@ -48,6 +48,8 @@ def collect_powershell_history(root: Path) -> Iterable[ArtifactRecord]:
             lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
         except OSError:
             continue
+        source_path = str(path.resolve())
+        source_hashes = file_hashes(path)
         modified_at = path_modified_at(path)
         for index, (first_line, last_line, command) in enumerate(powershell_history_entries(lines)):
             # A BitLocker recovery password typed on the command line (manage-bde -unlock
@@ -59,16 +61,16 @@ def collect_powershell_history(root: Path) -> Iterable[ArtifactRecord]:
             yield ArtifactRecord(
                 provider=PROVIDER_NAME,
                 artifact_type="powershell-history-command",
-                path=str(path.resolve()),
+                path=source_path,
                 supported=True,
                 details={
                     "parser": "windows-powershell-history",
                     "parser_version": PARSER_VERSION,
                     "coverage_status": "parsed",
                     "reportability": "triage",
-                    "source_path": str(path.resolve()),
+                    "source_path": source_path,
                     "source_format": "text",
-                    "source_hashes": file_hashes(path),
+                    "source_hashes": source_hashes,
                     "source_index": index,
                     "source_line_start": first_line,
                     "source_line_end": last_line,
