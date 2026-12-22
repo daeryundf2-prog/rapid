@@ -264,11 +264,11 @@ def mobile_health_review_profile(metric_type: str, metric_value: str) -> dict[st
     }
 
 
-def mobile_screen_time_review_profile(app_name: str, duration: str, screen_event: str) -> dict[str, object]:
+def mobile_screen_time_review_profile(app_name: str, duration_present: bool, screen_event: str) -> dict[str, object]:
     return {
         "profile_version": "mobile-screen-time-review-profile-v1",
         "app_name_present": bool(app_name),
-        "duration_present": bool(duration),
+        "duration_present": duration_present,
         "screen_event_present": bool(screen_event),
         "values_are_candidates": True,
         "source_viewer_hint": "Correlate screen/app usage with notifications, app databases, and device lock/unlock events.",
@@ -356,6 +356,26 @@ def csv_message_timestamp(value: object) -> dict[str, str]:
         "timestamp_status": "compact-calendar-zone-unrecorded",
         "timestamp_timezone": "local-unknown",
     }
+
+
+def duration_fields(row: Mapping[str, object], keys: Iterable[str], unitless_keys: Iterable[str] = ()) -> dict[str, str]:
+    """``duration_seconds`` of a number under ``keys`` or of any ``H:MM:SS`` text; other text only as ``duration_raw``.
+
+    A number under ``unitless_keys`` has no recorded unit (Android's UsageStats counts milliseconds), so it is not called seconds.
+    """
+    unitless = tuple(unitless_keys)
+    for key in (*keys, *unitless):
+        text = optional_text(first_value(row, (key,))).strip()
+        if not text:
+            continue
+        clock = re.fullmatch(r"(\d{1,4}):([0-5]\d):([0-5]\d)(\.\d{1,9})?", text)
+        if clock:
+            seconds = int(clock[1]) * 3600 + int(clock[2]) * 60 + int(clock[3])
+            return {"duration_seconds": f"{seconds}{(clock[4] or '').rstrip('0').rstrip('.')}", "duration_raw": text}
+        if key not in unitless and re.fullmatch(r"\d+(\.\d+)?", text):
+            return {"duration_seconds": text}
+        return {"duration_seconds": "", "duration_raw": text, "duration_status": "unit-unrecorded"}
+    return {"duration_seconds": ""}
 
 
 def source_format_for(path: Path) -> str:

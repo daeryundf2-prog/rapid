@@ -266,7 +266,10 @@ class RapidTriageMobileExportTests(unittest.TestCase):
                 artifact for artifact in payload["artifacts"] if artifact["artifact_type"] == "mobile-screen-time"
             )
             self.assertEqual(screen_time["details"]["app_name"], "KakaoTalk")
-            self.assertEqual(screen_time["details"]["duration_seconds"], "600")
+            self.assertEqual(
+                [screen_time["details"][key] for key in ("duration_seconds", "duration_raw", "duration_status")],
+                ["", "600", "unit-unrecorded"],
+            )
             self.assertTrue(screen_time["details"]["screen_time_review_profile"]["duration_present"])
             self.assertFalse(message["details"]["mobile_native_capabilities"]["proprietary_vendor_package_decode"])
             message_gate = message["details"]["core_accuracy_gates"][0]

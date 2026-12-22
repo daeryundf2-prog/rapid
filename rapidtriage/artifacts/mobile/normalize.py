@@ -24,6 +24,7 @@ from .helpers import (
     chat_app_blockers,
     chat_app_gap_ids,
     csv_message_timestamp,
+    duration_fields,
     file_risk_flags,
     first_present_health_metric,
     first_value,
@@ -235,7 +236,7 @@ def normalize_call(row: Mapping[str, object]) -> dict[str, object]:
         "contact_name": optional_text(first_value(row, ("name", "contact", "contactname", "displayname"))),
         "phone_number": phone,
         "call_type": call_type,
-        "duration_seconds": optional_text(first_value(row, ("durationseconds", "duration", "callduration"))),
+        **duration_fields(row, ("durationseconds", "duration", "callduration")),
         "risk_flags": ["missed-call"] if "miss" in call_type.lower() else [],
         "validation_checks": row_validation_checks(row, required=("timestamp", "phone", "phonenumber", "number")),
         "commercial_grade_blockers": mobile_export_blockers("vendor-call-export"),
@@ -414,21 +415,22 @@ def normalize_health(row: Mapping[str, object]) -> dict[str, object]:
 
 def normalize_screen_time(row: Mapping[str, object]) -> dict[str, object]:
     app_name = optional_text(first_value(row, ("app", "appname", "application", "bundleid", "package", "name")))
-    duration = optional_text(first_value(row, ("duration", "durationseconds", "foregroundtime", "screentime", "appusage")))
+    duration = duration_fields(row, ("durationseconds", "duration"), ("foregroundtime", "screentime", "appusage"))
+    duration_present = any(duration.values())
     screen_event = optional_text(first_value(row, ("event", "screenon", "screenoff", "unlockcount", "notificationcount")))
     return {
         "event_type": "mobile-screen-time",
         "timestamp": normalize_timestamp(first_value(row, TIMESTAMP_KEYS)),
         "app_name": app_name,
-        "duration_seconds": duration,
+        **duration,
         "screen_event": screen_event,
         "source_device": optional_text(first_value(row, ("sourcedevice", "device", "devicename", "source"))),
-        "screen_time_review_profile": mobile_screen_time_review_profile(app_name, duration, screen_event),
-        "risk_flags": ["mobile-screen-time-candidate"] + (["app-usage-duration-candidate"] if duration else []),
+        "screen_time_review_profile": mobile_screen_time_review_profile(app_name, duration_present, screen_event),
+        "risk_flags": ["mobile-screen-time-candidate"] + (["app-usage-duration-candidate"] if duration_present else []),
         "validation_checks": {
             **row_validation_checks(row, required=("screentime", "digitalwellbeing", "appusage", "duration")),
             "app_or_event_present": bool(app_name or screen_event),
-            "duration_present": bool(duration),
+            "duration_present": duration_present,
             "screen_time_review_profile_emitted": True,
         },
         "commercial_grade_blockers": mobile_export_blockers("vendor-screen-time-export"),

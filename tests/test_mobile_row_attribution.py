@@ -50,6 +50,20 @@ class MobileRowAttributionTests(unittest.TestCase):
                 self.assertEqual((kind, details["latitude"], details["longitude"]), ("mobile-location", *expected))
                 self.assertEqual("precise-location" in details["risk_flags"], None not in expected)
 
+    def test_duration_seconds_holds_seconds(self) -> None:
+        """Android CallLog.Calls.DURATION is in seconds, UsageStats.getTotalTimeInForeground in milliseconds; Cellebrite
+        reports write a call duration as H:MM:SS."""
+        for row, name, expected in (
+            ({"Number": "+8210", "Date": "1700000000", "Duration": "00:01:20"}, "calls.csv", ("80", "00:01:20", None)),
+            ({"Number": "+8210", "Date": "1700000000", "Duration": "61"}, "calls.csv", ("61", None, None)),
+            ({"Number": "+8210", "Date": "1700000000", "Duration": "1 min 20 s"}, "calls.csv", ("", "1 min 20 s", "unit-unrecorded")),
+            ({"App": "com.kakao.talk", "Foreground Time": "5400000"}, "appusage.csv", ("", "5400000", "unit-unrecorded")),
+            ({"App": "com.kakao.talk", "Foreground Time": "1:30:00"}, "appusage.csv", ("5400", "1:30:00", None)),
+        ):
+            with self.subTest(row):
+                details = normalized(row, name)[1]
+                self.assertEqual(tuple(details.get(key) for key in ("duration_seconds", "duration_raw", "duration_status")), expected)
+
 
 if __name__ == "__main__":
     unittest.main()
