@@ -1,0 +1,377 @@
+"""SQLite page, record, freeblock and freelist decoding, against databases written by SQLite itself."""
+
+from __future__ import annotations
+
+import contextlib
+import hashlib
+import sqlite3
+import struct
+import tempfile
+import unittest
+from pathlib import Path
+from typing import ClassVar
+
+from rapidtriage.core.sqlite_wal.btree import (
+    read_sqlite_varint,
+    sqlite_page_profile,
+    sqlite_record_preview,
+)
+from rapidtriage.core.sqlite_wal.freelist import (
+    sqlite_freelist_deleted_table_rows,
+    sqlite_freelist_profile,
+)
+from rapidtriage.core.sqlite_wal.schema import sqlite_database_header_profile
+from rapidtriage.core.sqlite_wal.trusted_diff import (
+    sqlite_candidate_matches_trusted_row,
+)
+from rapidtriage.core.sqlite_wal.wal_frames import parse_sqlite_wal_file
+
+PAGE = 1024
+
+
+def open_database(path: Path) -> sqlite3.Connection:
+    connection = sqlite3.connect(path, isolation_level=None)
+    # WHY: some distributions build SQLite with secure_delete on, which zeroes deleted content.
+    for pragma in (f"page_size={PAGE}", "auto_vacuum=0", "secure_delete=0", "encoding='UTF-8'"):
+        connection.execute(f"PRAGMA {pragma}")
+    return connection
+
+
+def page_of(data: bytes, number: int) -> bytes:
+    return data[(number - 1) * PAGE : number * PAGE]
+
+
+def values_of(record: dict) -> list[object]:
+    """Record values as Python objects; blobs come back as the previewed bytes."""
+    result: list[object] = []
+    for value in record["values_preview"]:
+        if value["type"] == "text":
+            result.append(value["text_preview"])
+        elif value["type"] == "blob":
+            result.append(bytes.fromhex(value["preview_hex"]))
+        else:
+            result.append(value["value"])
+    return result
+
+
+def write_wal_header(page_size: int = PAGE, magic: int = 0x377F0682) -> bytes:
+    return struct.pack(">IIIIIIII", magic, 3007000, page_size, 7, 0x11111111, 0x22222222, 0, 0)
+
+
+class DatabaseCase(unittest.TestCase):
+    def setUp(self) -> None:
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.path = self.root / "evidence.db"
+
+
+class RecordDecodingTests(DatabaseCase):
+    """SQLite file format 1.6 (B-tree pages), 2.1 (record format, serial types)."""
+
+    ROWS: tuple[tuple[int, tuple[object, ...]], ...] = (
+        (1, (None, 0, 1, -2, 127)),
+        (127, (-128, 128, -32768, 32767, 300)),
+        (128, (-32769, 8388607, -8388608, 70000, -70000)),
+        (16384, (8388608, -8388609, 2147483647, -2147483648, 16909060)),
+        (1 << 40, (2147483648, -2147483649, 140737488355327, -140737488355328, 1108152157446)),
+        ((1 << 62) + 5, (140737488355328, -140737488355329, (1 << 63) - 1, -(1 << 63), 72623859790382856)),
+        ((1 << 63) - 1, (1.5, -0.1, "caf\u00e9 \ud55c\uae00", b"\x00\xff\x01", "")),
+    )
+
+    def test_every_serial_type_and_rowid_width(self) -> None:
+        with contextlib.closing(open_database(self.path)) as connection:
+            connection.execute("CREATE TABLE t(a, b, c, d, e)")
+            for rowid, values in self.ROWS:
+                connection.execute("INSERT INTO t(rowid, a, b, c, d, e) VALUES(?, ?, ?, ?, ?, ?)", (rowid, *values))
+        profile = sqlite_page_profile(page_number=2, page=page_of(self.path.read_bytes(), 2), page_size=PAGE)
+        self.assertEqual(profile["page_type"], "leaf-table-btree-page")
+        cells = profile["cell_profile"]["cells"]
+        self.assertEqual([(cell["rowid"], tuple(values_of(cell["record_profile"]))) for cell in cells], list(self.ROWS))
+        self.assertEqual({cell["status"] for cell in cells}, {"parsed"})
+        types = {entry["serial_type"] for cell in cells for entry in cell["record_profile"]["serial_types"]}
+        self.assertLessEqual(set(range(10)), types)
+
+    def test_first_page_header_starts_after_the_database_header(self) -> None:
+        """1.3: page 1 holds the 100-byte database header; its cell offsets still count from the page start."""
+        with contextlib.closing(open_database(self.path)) as connection:
+            connection.execute("CREATE TABLE visits(id INTEGER PRIMARY KEY)")
+            connection.execute("CREATE INDEX by_id ON visits(id)")
+        profile = sqlite_page_profile(page_number=1, page=page_of(self.path.read_bytes(), 1), page_size=PAGE)
+        self.assertEqual(profile["header_offset"], 100)
+        self.assertEqual(
+            [values_of(cell["record_profile"]) for cell in profile["cell_profile"]["cells"]],
+            [
+                ["table", "visits", "visits", 2, "CREATE TABLE visits(id INTEGER PRIMARY KEY)"],
+                ["index", "by_id", "visits", 3, "CREATE INDEX by_id ON visits(id)"],
+            ],
+        )
+
+    def test_varint_boundaries(self) -> None:
+        """1.6: seven bits per byte, except that a ninth byte contributes all eight."""
+        for raw, value in (
+            ("7f", 127), ("8100", 128), ("ff7f", 16383), ("818000", 16384), ("ffffffffffffff7f", (1 << 56) - 1),
+            ("80c080808080808000", 1 << 56), ("bfffffffffffffffff", (1 << 63) - 1),
+        ):
+            with self.subTest(raw=raw):
+                data = b"\xaa" + bytes.fromhex(raw) + b"\x55"
+                varint = read_sqlite_varint(data, 1)
+                self.assertEqual((varint.value, varint.next_offset), (value, 1 + len(raw) // 2))
+                with self.assertRaises(ValueError):
+                    read_sqlite_varint(data, 1, len(raw) // 2)
+
+    def test_damaged_record_is_never_reported_as_parsed(self) -> None:
+        good = bytes([4, 23, 2, 18]) + b"alpha" + b"\x01\x2c" + b"\xde\xad\xbe"
+        self.assertEqual(values_of(sqlite_record_preview(good)), ["alpha", 300, b"\xde\xad\xbe"])
+        cut = sqlite_record_preview(good[:-1])
+        self.assertEqual(cut["status"], "parsed-with-anomalies")
+        self.assertEqual(cut["values_preview"][1]["value"], 300)
+        self.assertEqual(cut["values_preview"][2], {"status": "truncated", "serial_type": 18, "available_bytes": 2})
+        reserved = sqlite_record_preview(bytes([3, 10, 1, 5]))
+        self.assertEqual(reserved["anomalies"], ["reserved-or-unsupported-serial-type"])
+        self.assertEqual(sqlite_record_preview(good[:3])["status"], "truncated-record-header")
+        self.assertEqual(sqlite_record_preview(bytes([3, 23, 0x81]) + b"alpha")["status"], "invalid-serial-type-varint")
+        self.assertEqual(sqlite_record_preview(b"\x81")["status"], "invalid-header-varint")
+
+    def test_long_values_are_hashed_whole(self) -> None:
+        text, blob = "u" * 300, bytes(range(200))
+        with contextlib.closing(open_database(self.path)) as connection:
+            connection.execute("CREATE TABLE t(a, b)")
+            connection.execute("INSERT INTO t VALUES(?, ?)", (text, blob))
+        profile = sqlite_page_profile(page_number=2, page=page_of(self.path.read_bytes(), 2), page_size=PAGE)
+        first, second = profile["cell_profile"]["cells"][0]["record_profile"]["values_preview"]
+        self.assertEqual((first["text_preview"], first["size_bytes"], first["truncated"]), ("u" * 128, 300, True))
+        self.assertEqual(first["sha256"], hashlib.sha256(text.encode()).hexdigest())
+        self.assertEqual((second["preview_hex"], second["size_bytes"], second["truncated"]), (blob[:128].hex(), 200, True))
+        self.assertEqual(second["sha256"], hashlib.sha256(blob).hexdigest())
+
+    def test_damaged_cell_pointers(self) -> None:
+        with contextlib.closing(open_database(self.path)) as connection:
+            connection.execute("CREATE TABLE t(a)")
+            connection.executemany("INSERT INTO t VALUES(?)", [("one",), ("two",), ("three",)])
+        page = bytearray(page_of(self.path.read_bytes(), 2))
+        page[8:10] = (PAGE).to_bytes(2, "big")
+        page[PAGE - 1] = 0x81
+        page[10:12] = (PAGE - 1).to_bytes(2, "big")
+        cells = sqlite_page_profile(page_number=2, page=bytes(page), page_size=PAGE)["cell_profile"]["cells"]
+        self.assertEqual([cell["status"] for cell in cells], ["invalid-cell-offset", "invalid-varint", "parsed"])
+        self.assertEqual(values_of(cells[2]["record_profile"]), ["three"])
+        page[3:5] = (0xFFFF).to_bytes(2, "big")
+        damaged = sqlite_page_profile(page_number=2, page=bytes(page), page_size=PAGE)
+        self.assertEqual(damaged["cell_profile"]["anomalies"], ["cell-pointer-array-out-of-range"])
+
+
+class FreeblockTests(DatabaseCase):
+    """SQLite file format 1.6: a freeblock is a 2-byte next offset, a 2-byte size (header included), then old content."""
+
+    def delete_and_profile(self, *rowids: int) -> tuple[bytes, dict]:
+        with contextlib.closing(open_database(self.path)) as connection:
+            connection.execute("CREATE TABLE t(id INTEGER PRIMARY KEY, url TEXT, visits INTEGER)")
+            connection.execute("BEGIN")
+            connection.executemany(
+                "INSERT INTO t VALUES(?, ?, ?)", [(i, f"https://example.test/{i}", 1000 + i) for i in range(1, 8)]
+            )
+            connection.execute("COMMIT")
+            before = page_of(self.path.read_bytes(), 2)
+            connection.execute("BEGIN")
+            for rowid in rowids:
+                connection.execute("DELETE FROM t WHERE id = ?", (rowid,))
+            connection.execute("COMMIT")
+        return before, sqlite_page_profile(page_number=2, page=page_of(self.path.read_bytes(), 2), page_size=PAGE)
+
+    def test_deleted_neighbours_leave_a_candidate_with_the_original_values(self) -> None:
+        # WHY: SQLite stores rows from the page end downwards, so row 3 lies below row 2. Freed in this order,
+        # row 2 joins the freeblock of row 3 and keeps all its bytes.
+        before, after = self.delete_and_profile(3, 2)
+        offsets = {cell["rowid"]: cell["cell_offset"] for cell in
+                   sqlite_page_profile(page_number=2, page=before, page_size=PAGE)["cell_profile"]["cells"]}
+        blocks = after["freeblock_profile"]["blocks"]
+        self.assertEqual([(b["offset"], b["size_bytes"]) for b in blocks], [(offsets[3], offsets[1] - offsets[3])])
+        self.assertEqual([cell["rowid"] for cell in after["cell_profile"]["cells"]], [1, 4, 5, 6, 7])
+        candidates = after["deleted_record_candidate_profile"]["candidates"]
+        self.assertEqual([(c["rowid"], c["cell_offset"], c["cell_end_offset"]) for c in candidates], [(2, offsets[2], offsets[1])])
+        self.assertEqual(values_of(candidates[0]["record_profile"]), [None, "https://example.test/2", 1002])
+
+    def test_separate_freeblocks_are_chained_in_page_order(self) -> None:
+        before, after = self.delete_and_profile(2, 5)
+        offsets = {cell["rowid"]: cell["cell_offset"] for cell in
+                   sqlite_page_profile(page_number=2, page=before, page_size=PAGE)["cell_profile"]["cells"]}
+        profile = after["freeblock_profile"]
+        self.assertEqual([b["offset"] for b in profile["blocks"]], [offsets[5], offsets[2]])
+        self.assertEqual(profile["total_freeblock_bytes"], offsets[4] - offsets[5] + offsets[1] - offsets[2])
+        self.assertEqual(profile["anomalies"], [])
+
+    def test_damaged_chains_stop_with_a_reason(self) -> None:
+        def anomalies(first: int, *blocks: tuple[int, int, int]) -> tuple[list[str], int]:
+            page = bytearray(PAGE)
+            page[0] = 0x0D
+            struct.pack_into(">HHHB", page, 1, first, 0, 900, 0)
+            for offset, following, size in blocks:
+                struct.pack_into(">HH", page, offset, following, size)
+            profile = sqlite_page_profile(page_number=2, page=bytes(page), page_size=PAGE)["freeblock_profile"]
+            return profile["anomalies"], profile["freeblock_count"]
+
+        self.assertEqual(anomalies(200, (200, 300, 20), (300, 0, 30)), ([], 2))
+        self.assertEqual(anomalies(200, (200, 200, 20)), (["freeblock-loop-detected"], 1))
+        self.assertEqual(anomalies(300, (300, 200, 20), (200, 0, 20)), (["freeblock-offset-not-increasing"], 1))
+        self.assertEqual(anomalies(200, (200, PAGE - 3, 20)), (["freeblock-offset-out-of-range"], 1))
+        self.assertEqual(anomalies(7), (["freeblock-offset-out-of-range"], 0))
+        self.assertEqual(anomalies(200, (200, 300, 3), (300, 0, 20)), (["freeblock-size-too-small"], 1))
+        self.assertEqual(anomalies(1000, (1000, 0, 25)), (["freeblock-extends-past-page"], 1))
+        self.assertEqual(anomalies(1000, (1000, 0, 24)), ([], 1))
+
+
+class FreelistTests(DatabaseCase):
+    """SQLite file format 1.5: trunk page = next trunk, leaf count, leaf page numbers (4-byte big-endian each)."""
+
+    def build(self, rows: int = 60) -> dict[int, tuple[object, ...]]:
+        inserted = {i: (None, f"https://example.test/{i:04d}/" + "p" * 90, i * 7 - 100) for i in range(1, rows + 1)}
+        with contextlib.closing(open_database(self.path)) as connection:
+            connection.execute("CREATE TABLE history(id INTEGER PRIMARY KEY, url TEXT, visits INTEGER)")
+            connection.execute("BEGIN")
+            connection.executemany("INSERT INTO history VALUES(?, ?, ?)", [(i, v[1], v[2]) for i, v in inserted.items()])
+            connection.execute("COMMIT")
+            connection.execute("DELETE FROM history")
+            self.free_pages = connection.execute("PRAGMA freelist_count").fetchone()[0]
+        return inserted
+
+    def profile(self) -> dict:
+        return sqlite_freelist_profile(self.path, sqlite_database_header_profile(self.path))
+
+    def test_deleted_rows_come_back_with_their_own_rowid_and_values(self) -> None:
+        inserted = self.build()
+        profile = self.profile()
+        self.assertEqual((profile["status"], profile["total_freelist_pages"]), ("parsed", self.free_pages))
+        self.assertEqual(sum(1 + trunk["leaf_pointer_count"] for trunk in profile["trunk_pages"]), self.free_pages)
+        rows = sqlite_freelist_deleted_table_rows(self.path, max_rows=1000)
+        # WHY: SQLite overwrites only the trunk page; the other freed pages keep their rows.
+        self.assertGreaterEqual(len(rows), 40)
+        self.assertEqual(len({row["rowid"] for row in rows}), len(rows))
+        data = self.path.read_bytes()
+        for row in rows:
+            with self.subTest(rowid=row["rowid"]):
+                self.assertEqual(values_of(row), list(inserted[row["rowid"]]))
+                self.assertEqual((row["byte_offset"]) // PAGE + 1, row["page_number"])
+                url = inserted[row["rowid"]][1].encode()
+                self.assertIn(url, data[row["byte_offset"] : row["byte_offset"] + len(url) + 12])
+                self.assertEqual(row["table_guess"], "unknown")
+        self.assertEqual(len(sqlite_freelist_deleted_table_rows(self.path, max_rows=7)), 7)
+
+    def test_leaf_page_past_the_end_of_a_cut_file_keeps_the_other_rows(self) -> None:
+        self.build()
+        whole = {row["rowid"]: row for row in sqlite_freelist_deleted_table_rows(self.path, max_rows=1000)}
+        last_page = self.path.stat().st_size // PAGE
+        self.assertIn(last_page, {row["page_number"] for row in whole.values()})
+        # WHY: SQLite needs a consistent page 1 to list the schema, so only the last byte is cut.
+        self.path.write_bytes(self.path.read_bytes()[:-1])
+        cut = {row["rowid"]: row for row in sqlite_freelist_deleted_table_rows(self.path, max_rows=1000)}
+        self.assertEqual(cut, {key: row for key, row in whole.items() if row["page_number"] != last_page})
+
+    def test_damaged_trunk_chain_is_reported(self) -> None:
+        self.build()
+        original = self.path.read_bytes()
+        trunk = self.profile()["first_trunk_page"]
+        offset = (trunk - 1) * PAGE
+
+        def damaged(position: int, value: int) -> dict:
+            data = bytearray(original)
+            struct.pack_into(">I", data, position, value)
+            self.path.write_bytes(bytes(data))
+            return self.profile()
+
+        self.assertEqual(damaged(offset, trunk)["anomalies"], ["freelist-trunk-loop-detected"])
+        self.assertEqual(damaged(offset, len(original) // PAGE + 1)["anomalies"], ["freelist-trunk-page-out-of-range"])
+        self.assertEqual(damaged(offset + 4, PAGE // 4 - 1)["anomalies"], ["freelist-leaf-count-exceeds-page"])
+        self.assertEqual(damaged(offset + 4, PAGE // 4 - 2)["anomalies"], [])
+        self.assertEqual(damaged(32, 0)["status"], "empty")
+
+
+class DatabaseHeaderTests(DatabaseCase):
+    """SQLite file format 1.3: header offsets; page size 1 means 65536."""
+
+    def test_fields_written_by_sqlite(self) -> None:
+        with contextlib.closing(open_database(self.path)) as connection:
+            connection.execute("PRAGMA user_version=70000")
+            connection.execute("PRAGMA application_id=252006675")
+            connection.execute("CREATE TABLE t(a)")
+            connection.execute("CREATE TABLE u(a)")
+            schema_version = connection.execute("PRAGMA schema_version").fetchone()[0]
+        header = sqlite_database_header_profile(self.path)
+        self.assertEqual(
+            {key: header[key] for key in ("page_size", "database_size_pages", "user_version", "application_id", "schema_cookie",
+                                          "text_encoding", "first_freelist_trunk_page", "total_freelist_pages")},
+            {"page_size": PAGE, "database_size_pages": 3, "user_version": 70000, "application_id": 252006675,
+             "schema_cookie": schema_version, "text_encoding": 1, "first_freelist_trunk_page": 0, "total_freelist_pages": 0},
+        )
+
+    def test_page_size_encoding(self) -> None:
+        for raw, status, size in ((1, "parsed", 65536), (512, "parsed", 512), (256, "invalid-page-size", 256), (1000, "invalid-page-size", 1000)):
+            with self.subTest(raw=raw):
+                self.path.write_bytes((b"SQLite format 3\x00" + raw.to_bytes(2, "big")).ljust(100, b"\x00"))
+                header = sqlite_database_header_profile(self.path)
+                self.assertEqual((header["status"], header["page_size"]), (status, size))
+        self.path.write_bytes(b"SQLite format 3\x00".ljust(99, b"\x00"))
+        self.assertEqual(sqlite_database_header_profile(self.path)["status"], "short-header")
+
+
+class WalFrameTests(DatabaseCase):
+    """SQLite file format 4.1: 32-byte WAL header, then 24-byte frame headers each followed by one page."""
+
+    def test_frames_written_by_sqlite(self) -> None:
+        with contextlib.closing(open_database(self.path)) as connection:
+            if connection.execute("PRAGMA journal_mode=WAL").fetchone()[0] != "wal":
+                self.skipTest("no WAL support on this file system")
+            connection.execute("PRAGMA wal_autocheckpoint=0")
+            connection.execute("CREATE TABLE t(id INTEGER PRIMARY KEY, a TEXT)")
+            connection.execute("INSERT INTO t VALUES(5, 'first')")
+            connection.execute("UPDATE t SET a = 'second'")
+            wal = self.root / "copy-wal"
+            wal.write_bytes(Path(f"{self.path}-wal").read_bytes())
+        parsed = parse_sqlite_wal_file(wal, max_frames=50)
+        frames = parsed["frames"]
+        self.assertEqual(parsed["header"]["page_size"], PAGE)
+        self.assertEqual(len(frames), (wal.stat().st_size - 32) // (24 + PAGE))
+        self.assertTrue(all(frame["salt_matches_header"] for frame in frames))
+        history = [
+            [(cell["rowid"], *values_of(cell["record_profile"])) for cell in frame["page_profile"]["cell_profile"]["cells"]]
+            for frame in frames if frame["page_number"] == 2
+        ]
+        self.assertEqual(history, [[], [(5, None, "first")], [(5, None, "second")]])
+        self.assertEqual(frames[-1]["commit_db_size_pages"], 2)
+
+    def test_old_and_cut_frames(self) -> None:
+        page = b"\x0d" + b"\x00" * (PAGE - 1)
+        current = struct.pack(">IIIIII", 2, 0, 0x11111111, 0x22222222, 0, 0)
+        # WHY: in the WAL format a frame left from before the last checkpoint reset has other salt values.
+        stale = struct.pack(">IIIIII", 3, 3, 0x11111110, 0x22222222, 0, 0)
+        wal = self.root / "x-wal"
+        wal.write_bytes(write_wal_header() + current + page + stale + page + current + page[:-1])
+        parsed = parse_sqlite_wal_file(wal, max_frames=50)
+        self.assertEqual(
+            [(f["page_number"], f["is_commit_frame"], f["salt_matches_header"]) for f in parsed["frames"]],
+            [(2, False, True), (3, True, False)],
+        )
+        self.assertEqual(parsed["estimated_frame_count"], 2)
+        wal.write_bytes(write_wal_header()[:31])
+        self.assertEqual(parse_sqlite_wal_file(wal, max_frames=5)["status"], "invalid-short-header")
+
+
+class TrustedRowMatchTests(unittest.TestCase):
+    """A trusted export confirms a carved row only when table and content agree."""
+
+    CANDIDATE: ClassVar[dict[str, object]] = {"table_name": "urls", "rowid": "77", "column_values": {"url": "https://a.test/", "visits": "3"}}
+
+    def test_match_needs_the_same_table_and_content(self) -> None:
+        for row, expected in (
+            ({"table": "urls", "rowid": "77", "url": "https://a.test/", "visits": "9"}, True),
+            ({"table": "URLs", "url": "https://a.test/", "visits": "3"}, True),
+            ({"table": "downloads", "rowid": "77", "url": "https://a.test/", "visits": "3"}, False),
+            ({"table": "urls", "rowid": "77", "url": "https://b.test/", "visits": "4"}, False),
+            ({"table": "urls", "rowid": "78", "url": "https://b.test/", "visits": "3"}, False),
+        ):
+            with self.subTest(row=row):
+                self.assertIs(sqlite_candidate_matches_trusted_row(self.CANDIDATE, row)["matched"], expected)
+
+
+if __name__ == "__main__":
+    unittest.main()
