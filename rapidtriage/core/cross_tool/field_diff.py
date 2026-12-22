@@ -12,11 +12,13 @@ class FieldIndex(dict[str, dict[str, str]]):
     """Key variant to the fields of the first row that has it; ``rows`` keeps every row of a key.
 
     ``rows`` holds ``(position of the key among the row's variants, fields)``; one fields object is one row.
+    ``truncated`` says that the dataset has rows after the last indexed one.
     """
 
     def __init__(self) -> None:
         super().__init__()
         self.rows: dict[str, list[tuple[int, dict[str, str]]]] = {}
+        self.truncated = False
 
 
 def build_field_index(
@@ -40,6 +42,7 @@ def build_field_index(
             for position, key in enumerate(keys):
                 index.setdefault(key, fields)
                 index.rows.setdefault(key, []).append((position, fields))
+    index.truncated = len(rows) > limit
     return index
 
 
@@ -142,6 +145,7 @@ def diff_common_fields(
     *,
     key_name: str,
     row_limit: int,
+    index_truncated: bool,
 ) -> dict[str, object]:
     """Compare the fields of the first ``row_limit`` shared records."""
     compared_field_count = 0
@@ -183,7 +187,7 @@ def diff_common_fields(
         "field_match_ratio": round(match_count / compared_field_count, 4) if compared_field_count else 0.0,
         "compared_canonical_fields": sorted(compared_fields)[:500],
         "mismatch_samples": mismatch_samples,
-        "truncated": len(pairs) > row_limit,
+        "truncated": len(pairs) > row_limit or (index_truncated and bool(pairs)),
     }
 
 
@@ -211,5 +215,10 @@ def compare_ntfs_field_indexes(
         "reference_indexed_count": len(reference_index),
         "common_record_count": len(pairs),
         "common_key_variant_count": len(common_key_variants),
-        **diff_common_fields(pairs, key_name=key_name, row_limit=row_limit),
+        **diff_common_fields(
+            pairs,
+            key_name=key_name,
+            row_limit=row_limit,
+            index_truncated=rapid_index.truncated or reference_index.truncated,
+        ),
     }

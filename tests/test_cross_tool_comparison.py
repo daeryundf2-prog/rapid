@@ -14,7 +14,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from rapidtriage.core.cross_tool import datasets
+from rapidtriage.core.cross_tool import datasets, event_logs
 from rapidtriage.core.cross_tool.comparison import compare_datasets
 from rapidtriage.core.cross_tool.ese import infer_ese_family
 from rapidtriage.core.cross_tool.event_logs import evtx_timestamp_identity
@@ -208,6 +208,15 @@ class RecordJoinTests(DatasetCase):
                 compared = self.compare_rows(rows, reference, "record_field_comparison")
                 self.assertEqual((compared["mismatch_count"], compared["mismatch_samples"]), (0, []))
                 self.assertEqual(compared["common_record_count"], sum(row in rows for row in reference))
+
+    def test_rows_after_the_field_limit_are_not_passed_as_compared(self) -> None:
+        rows = [self.event("Security", number, f"u{number}") for number in range(1, 6)]
+        changed = [*rows[:4], self.event("Security", 5, "EVIL")]
+        for limit, status in ((4, "warning"), (5, "failed")):
+            with self.subTest(limit=limit), mock.patch.object(event_logs, "MAX_RECORD_FIELD_DIFF_ROWS", limit):
+                result = compare_datasets(self.load("rapid.json", json.dumps(rows)), self.load("reference.json", json.dumps(changed)), min_overlap=0.8)
+                self.assertEqual((result["status"], result["record_field_comparison"]["truncated"]), (status, limit == 4))
+                self.assertFalse(result["registry_field_comparison"]["truncated"])
 
     def test_rows_that_only_share_a_key_are_still_compared(self) -> None:
         def run(time: str) -> dict[str, object]:

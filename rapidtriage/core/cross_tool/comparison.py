@@ -85,6 +85,8 @@ def compare_datasets(
         comparison = field_comparisons[name] = compare_fields(rapid_dataset, reference_dataset)
         if comparison["mismatch_count"] or (missing_field_fails and comparison["missing_common_field_count"]):
             status = "failed"
+    if status == "pass" and any(comparison["truncated"] for comparison in field_comparisons.values()):
+        status = "warning"
     if input_quality_blockers:
         status = "failed"
     return {

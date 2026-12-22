@@ -137,5 +137,6 @@ def compare_record_fields(
             pairs,
             key_name="record_key",
             row_limit=MAX_RECORD_FIELD_DIFF_ROWS,
+            index_truncated=rapid_index.truncated or reference_index.truncated,
         ),
     }

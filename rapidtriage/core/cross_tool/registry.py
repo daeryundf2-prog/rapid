@@ -88,5 +88,6 @@ def compare_registry_fields(
             pairs,
             key_name="registry_key",
             row_limit=MAX_REGISTRY_FIELD_DIFF_ROWS,
+            index_truncated=rapid_index.truncated or reference_index.truncated,
         ),
     }
