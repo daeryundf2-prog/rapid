@@ -11,6 +11,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from rapidtriage.artifacts.windows import filesystem
 from rapidtriage.core import ntfs_unalloc, ntfs_volume
 from tests import ntfs_synthetic as synth
 
@@ -67,6 +68,22 @@ class FixupStrideTests(unittest.TestCase):
         record = large_sector_record([padding, synth._nonresident(0x80, runs, attribute_id=2, real_size=65536)])
         self.assertFalse(runs in record)
         self.assertEqual(ntfs_unalloc.boot_mft_consistency(self.boot_sector(), record, 4096), ("match", ""))
+
+
+class MftScanTests(unittest.TestCase):
+    """libfsntfs, "The MFT entry": $MFT is an array of entries of one size."""
+
+    def test_file_text_in_resident_data_is_not_a_record(self) -> None:
+        """A resident note that holds the word FILE gave a second, deleted record under the number of its host."""
+        note = b"PROFILE\r\n[DEFAULT]\r\nPATH=..\r\nTITLE=Annual report of 2023, second edition\r\n"
+        blob = synth.build_mft([synth.MftSpec(5, sequence=5, directory=True), synth.MftSpec(40, names=[("win.ini", synth.WIN32, USERS)], resident_data=note)])
+        records = filesystem.parse_mft_record_headers(blob)
+        self.assertEqual([(record["record_number_candidate"], record["in_use"]) for record in records], [(5, True), (40, True)])
+
+    def test_text_that_repeats_file_does_not_use_up_the_record_limit(self) -> None:
+        specs = [synth.MftSpec(number, names=[(f"{number}.txt", synth.WIN32, USERS)], resident_data=b"FILE" * 100) for number in range(60)]
+        records = filesystem.parse_mft_record_headers(synth.build_mft(specs))
+        self.assertEqual([record["record_number_candidate"] for record in records], list(range(60)))
 
 
 if __name__ == "__main__":

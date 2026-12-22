@@ -117,7 +117,8 @@ class RapidNtfsParityTests(unittest.TestCase):
         self.assertTrue(by_offset[70 * 1024]["record_number_trusted"])
         self.assertTrue(by_offset[66 * 1024]["validation_checks"]["has_nonresident_data_attribute"])
         self.assertTrue(by_offset[65 * 1024]["data_attributes"][0]["resident"])
-        self.assertTrue(any(offset % 1024 for offset in by_offset))
+        # libfsntfs, "MFT entry": an entry starts at a multiple of the entry size; the "FILE" text of record 75 does not.
+        self.assertFalse([offset for offset in by_offset if offset % 1024])
         self.assertIn("timestamps_out_of_range", by_offset[72 * 1024]["standard_information"])
         self.assertEqual(by_offset[79 * 1024]["path_candidates"], ["C:\\Windows\\System32\\cmd.exe), \\\\server\\share\\x.txt"])
 

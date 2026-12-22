@@ -15,6 +15,8 @@ from .values import (
     mapping_items,
 )
 
+MFT_RECORD_SIZES = (1024, 2048, 4096)
+
 
 def mft_volume_record_size(blob: bytes) -> int | None:
     """Infer the MFT record size from records whose own geometry agrees.
@@ -35,7 +37,7 @@ def mft_volume_record_size(blob: bytes) -> int | None:
         if offset + 48 <= len(blob):
             seen += 1
             allocated = int_from(blob, offset + 0x1C, 4)
-            if allocated in (1024, 2048, 4096) and offset % allocated == 0 and offset + allocated <= len(blob):
+            if allocated in MFT_RECORD_SIZES and offset % allocated == 0 and offset + allocated <= len(blob):
                 header = int_from(blob, offset + 0x2C, 4) if int_from(blob, offset + 0x04, 2) >= 0x30 else None
                 if header is None or header == offset // allocated:
                     votes[allocated] = votes.get(allocated, 0) + 1
@@ -43,6 +45,15 @@ def mft_volume_record_size(blob: bytes) -> int | None:
     if not votes:
         return None
     return max(votes, key=lambda size: (votes[size], size))
+
+
+def _owns_its_slot(record: Mapping[str, object]) -> bool:
+    size = int(record["record_size_used_for_slot"])
+    return (
+        record["record_geometry_status"] == "consistent"
+        and size in MFT_RECORD_SIZES
+        and int(record["record_offset"]) % size == 0
+    )
 
 
 def parse_mft_record_headers(blob: bytes) -> list[dict[str, object]]:
@@ -54,7 +65,12 @@ def parse_mft_record_headers(blob: bytes) -> list[dict[str, object]]:
         if offset < 0:
             break
         if offset + 48 <= len(blob):
-            records.append(_parse_mft_record(blob, offset, volume_record_size))
+            record = _parse_mft_record(blob, offset, volume_record_size)
+            records.append(record)
+            if _owns_its_slot(record):
+                # WHY: "FILE" inside an intact record is file content (a resident text) or slack, not a second record.
+                offset += int(record["record_size_used_for_slot"])
+                continue
         offset += 4
     return enrich_mft_records_with_attribute_list_resolution(records)
 
@@ -81,7 +97,7 @@ def _mft_record_slot(
         # slot 3 rather than becoming 1 KiB slot 12), but such a
         # record is never trusted for file-reference links below.
         own_geometry_ok = 48 <= allocated_size <= 4096 and offset + allocated_size <= len(blob)
-        plausible_size = allocated_size in (1024, 2048, 4096)
+        plausible_size = allocated_size in MFT_RECORD_SIZES
         record_size = allocated_size if own_geometry_ok or plausible_size else 1024
         record_number_source = "record-offset-divided-by-record-size"
         if not 48 <= allocated_size <= 4096:

@@ -207,8 +207,23 @@ fn parse_record(blob: &[u8], offset: usize, volume_record_size: Option<usize>) -
     }
 }
 
+/// The size of the slot the record at `offset` fills without a geometry issue.
+fn intact_slot_size(
+    blob: &[u8],
+    offset: usize,
+    volume_record_size: Option<usize>,
+) -> Option<usize> {
+    let allocated_size = u32_at(blob, offset + 0x1C);
+    let geometry = slot_geometry(blob, offset, allocated_size, volume_record_size);
+    let size = geometry.record_size;
+    (geometry.issues.is_empty()
+        && PLAUSIBLE_RECORD_SIZES.contains(&size)
+        && offset.is_multiple_of(size))
+    .then_some(size)
+}
+
 /// `parse_mft_record_headers` of filesystem.py (main after PR #33): every `FILE`
-/// hit with a 48-byte header, at most 5000 records. The attribute-list
+/// hit with a 48-byte header outside an intact record, at most 5000 records. The attribute-list
 /// resolution pass is not ported (see the crate docs).
 pub fn parse_mft_record_headers(blob: &[u8]) -> Vec<Value> {
     let volume_record_size = mft_volume_record_size(blob);
@@ -218,8 +233,11 @@ pub fn parse_mft_record_headers(blob: &[u8]) -> Vec<Value> {
         offset = hit;
         if offset + 48 <= blob.len() {
             records.push(parse_record(blob, offset, volume_record_size));
+            // "FILE" inside an intact record is file content or slack, not a second record.
+            offset += intact_slot_size(blob, offset, volume_record_size).unwrap_or(4);
+        } else {
+            offset += 4;
         }
-        offset += 4;
         if records.len() >= MFT_RECORD_SCAN_LIMIT {
             break;
         }
