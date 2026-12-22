@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import codecs
 import hashlib
 import struct
 
@@ -392,7 +393,8 @@ def sqlite_record_value_preview(value: bytes, serial_type: dict[str, object], te
         return {
             "status": "parsed",
             "type": value_type,
-            "text_preview": preview_bytes.decode(text_encoding, errors="replace"),
+            # WHY: the preview limit counts bytes; a character it cuts in two is left out, not shown as U+FFFD.
+            "text_preview": codecs.getincrementaldecoder(text_encoding)("replace").decode(preview_bytes, len(value) == len(preview_bytes)),
             "size_bytes": len(value),
             "truncated": len(value) > len(preview_bytes),
             "sha256": hashlib.sha256(value).hexdigest(),

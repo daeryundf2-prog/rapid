@@ -163,6 +163,25 @@ class RecordDecodingTests(DatabaseCase):
         self.assertEqual((second["preview_hex"], second["size_bytes"], second["truncated"]), (blob[:128].hex(), 200, True))
         self.assertEqual(second["sha256"], hashlib.sha256(blob).hexdigest())
 
+    def test_a_cut_preview_ends_at_a_whole_character(self) -> None:
+        """The stored text has no U+FFFD, so its shortened preview must not show one."""
+        for encoding, codec in (("UTF-8", "utf-8"), ("UTF-16le", "utf-16-le"), ("UTF-16be", "utf-16-be")):
+            for text in ("\ud55c\uae00" * 60, "a" + "\U0001f600" * 60, "u" * 300):
+                with self.subTest(encoding=encoding, text=text[:2]):
+                    self.path.unlink(missing_ok=True)
+                    with contextlib.closing(open_database(self.path, encoding)) as connection:
+                        connection.execute("CREATE TABLE t(a)")
+                        connection.execute("INSERT INTO t VALUES(?)", (text,))
+                    cell = sqlite_page_profile(
+                        page_number=2, page=page_of(self.path.read_bytes(), 2), page_size=PAGE, text_encoding=codec
+                    )["cell_profile"]["cells"][0]
+                    value = cell["record_profile"]["values_preview"][0]
+                    self.assertEqual(text[: len(value["text_preview"])], value["text_preview"])
+                    self.assertGreater(len(value["text_preview"].encode(codec)), 124)
+                    self.assertTrue(value["truncated"])
+        damaged = sqlite_record_preview(bytes([2, 23]) + b"\xff" + "\uae00".encode()[:2] + b"ab")
+        self.assertEqual(values_of(damaged), ["\ufffd\ufffdab"])
+
     def test_large_payload_keeps_the_local_part_and_names_the_first_overflow_page(self) -> None:
         """1.6: with P > X = U-35 a cell keeps K or M bytes, then a 4-byte page number; U excludes the reserved bytes."""
         for reserved in (0, 32):
