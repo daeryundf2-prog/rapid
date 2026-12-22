@@ -7,7 +7,10 @@ from pathlib import Path
 
 import pytest
 
-from rapidtriage.core.timeline_export import TimelineExportError, build_unified_timeline_export
+from rapidtriage.core.timeline_export import (
+    TimelineExportError,
+    build_unified_timeline_export,
+)
 
 
 def _run(tmp_path: Path) -> Path:

@@ -34,7 +34,7 @@ from .trusted_diffs import (
 )
 from .validation_plans import blocked_slot, external_slot, ready_slot
 
-# WHY: the report export lists this many clock-skew warning rows; every count covers all of them.
+# WHY: the evidence report lists this many clock-skew warning rows; every count covers all of them.
 CLOCK_SKEW_WARNING_ROW_LIMIT = 100
 
 
