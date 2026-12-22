@@ -54,7 +54,7 @@ from ..helpers import (
     worker_record_index_text,
 )
 from ..run_attribution import RUN_IMPORTED_ACTION, run_import_attribution
-from ..run_search_rows import index_run_rows
+from ..run_search_rows import all_or_nothing, index_run_rows
 from ..schema import (
     apply_schema,
     artifact_fts_is_external,
@@ -211,8 +211,14 @@ class RunImports:
             "indicator_count": self._import_indicators(case_id, evidence_source_id, outputs),
             "event_count": self._import_timeline(case_id, evidence_source_id, outputs),
         }
+        index_error = ""
         with self.connect() as connection:
-            index_run_rows(connection, evidence_source_id, outputs)
+            try:
+                with all_or_nothing(connection):
+                    index_run_rows(connection, evidence_source_id, outputs)
+            except CaseDatabaseError as exc:
+                # WHY: the evidence rows are in; a search index that cannot be made must not cost the case its database.
+                index_error = str(exc)
         counts["hash_record_count"] = self._hash_record_count
         counts.update(getattr(self, "_indicator_disclosure", {}) or {})
         counts["artifact_table_row_count"] = int(counts["artifact_count"]) + int(counts["indicator_count"])
@@ -222,6 +228,8 @@ class RunImports:
             attribution["api_run_id"] = api_run_id
         # WHY: an output the import could not read leaves evidence rows out of the case; the result and the audit event name it.
         unread = {"unread_outputs": sorted(self._unread_outputs)} if self._unread_outputs else {}
+        if index_error:
+            unread["search_index_error"] = index_error
         audit_id = self.add_audit_event(
             case_id=case_id,
             action=RUN_IMPORTED_ACTION,

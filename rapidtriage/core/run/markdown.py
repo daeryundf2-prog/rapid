@@ -107,6 +107,9 @@ def apply_report_disclosures(markdown: str, summary_payload: Mapping[str, object
     markdown = _DOC_MATCH_LINE_RE.sub(lambda match: f"- 문서 키워드 일치(후보 중): {match.group(1)}", markdown)
     markdown = markdown.replace("Deep - uncapped extraction", "Deep - extraction without size limits")
     section = build_disclosure_section(disclosures)
+    for step in summary_payload.get("steps") or []:
+        if isinstance(step, Mapping) and step.get("name") == "persist" and step.get("warning_messages"):
+            section = section.rstrip("\n") + "\n" + "\n".join(f"- 케이스 DB: {message}" for message in step["warning_messages"]) + "\n"
     plan_section = build_plan_section(summary_payload.get("plan"))
     if plan_section:
         section = section.rstrip("\n") + "\n\n" + plan_section

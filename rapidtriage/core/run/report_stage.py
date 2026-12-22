@@ -44,7 +44,6 @@ from .source import build_run_source_record
 from .sqlite_fts import build_sqlite_fts_run_optimization_manifest
 from .stage_reuse import artifact_records_path
 from .stage_state import RunOptions, RunPaths, StageState
-from .steps import apply_unlinked_review_warning
 from .summary import build_run_summary
 
 
@@ -154,6 +153,7 @@ def run_report_stage(
         source=build_run_source_record(input_root, image_result=image_result, outputs=outputs),
         extra_steps=results.extra_steps,
         plan=final_plan,
+        case_db_record=results.case_db_record,
     )
     if changes := collection_index.collection_errors():
         summary_payload["collection_errors"] = changes
@@ -162,7 +162,6 @@ def run_report_stage(
     summary_payload["audit"] = str(paths.audit)
     summary_payload["search_backend"] = str(results.case_db_record["search_backend"])
     summary_payload["case_db"] = dict(results.case_db_record)
-    apply_unlinked_review_warning(summary_payload["steps"], results.case_db_record)
     if results.carve is not None:
         if other_builds := results.carve["resume"].get("other_builds"):
             summary_payload["disclosures"]["reused_from_other_builds"]["carve"] = other_builds
@@ -235,7 +234,7 @@ def _run_outputs(
     case_db_status = results.case_db_record.get("status")
     if case_db_status == "completed":
         outputs["case_db"] = paths.case_db
-    elif case_db_status == "failed" and paths.case_db.is_file():
+    elif results.case_db_record.get("previous_database_kept") and paths.case_db.is_file():
         outputs["previous_case_db"] = paths.case_db
     if has_evidence_delta:
         outputs["evidence_delta"] = paths.output_dir / EVIDENCE_DELTA_MANIFEST_NAME
