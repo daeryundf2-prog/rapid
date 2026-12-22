@@ -925,7 +925,7 @@ class NetworkKeyClassificationTests(unittest.TestCase):
 
 
 class DomainGroupTests(unittest.TestCase):
-    # C value of SAM\\Domains\\Account\\Groups\\00000201 in the hive test_data/SAM of github.com/libyal/winreg-kb.
+    # WHY: public evidence of the format: C value of SAM\\Domains\\Account\\Groups\\00000201 in the hive test_data/SAM of github.com/libyal/winreg-kb.
     GROUP_C = bytes.fromhex(
         "020001000102000007000000910000000000000000000000b000000002000100b00000000800000000000000b80000001c00"
         "000000000000d400000064000000030000000100148090000000a00000001400000044000000020030000200000002c01400"

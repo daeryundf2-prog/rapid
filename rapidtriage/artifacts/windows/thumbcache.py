@@ -113,7 +113,7 @@ DAMAGED_ENTRY_STATUSES = frozenset(
         "image-decode-failed",
     }
 )
-# Statuses that break the entry chain: the walk goes on at the next entry signature, if there is one.
+# WHY: format of the cache: these statuses break the entry chain; the walk goes on at the next entry signature, if there is one.
 STOP_SCAN_STATUSES = frozenset({"signature-mismatch", "entry-size-out-of-range", "beyond-scan-window"})
 # BMP data is stored without the 14-byte BITMAPFILEHEADER in some cache types;
 # the raw data then starts with the 40-byte BITMAPINFOHEADER size field.

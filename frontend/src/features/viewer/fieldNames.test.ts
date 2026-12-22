@@ -5,7 +5,7 @@ import { summarizeArtifact } from "../grid/columns/artifactSummary";
 import { readColumn } from "../grid/columns/families";
 import { recordLayout } from "./fieldSheets";
 
-/** Rows as the collectors write them: the names below are copied from emitted rows, not from the console. */
+/** WHY: evidence rows as the collectors write them: the names below are copied from emitted rows, not from the console. */
 const SAM_ACCOUNT = {
   user_name: "Guest",
   rid: 501,
