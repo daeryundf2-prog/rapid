@@ -4,10 +4,12 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 
+from .values import mapping_field, mapping_items
+
 
 def usn_record_number_from_record(record: Mapping[str, object], decoded_key: str, raw_key: str) -> int | None:
-    decoded = record.get(decoded_key) if isinstance(record.get(decoded_key), Mapping) else {}
-    value = decoded.get("record_number") if isinstance(decoded, Mapping) else None
+    decoded = mapping_field(record, decoded_key)
+    value = decoded.get("record_number")
     if value not in (None, ""):
         return int(value)
     raw_value = record.get(raw_key)
@@ -18,8 +20,8 @@ def usn_record_number_from_record(record: Mapping[str, object], decoded_key: str
 
 
 def usn_sequence_number_from_record(record: Mapping[str, object], decoded_key: str, raw_key: str) -> int | None:
-    decoded = record.get(decoded_key) if isinstance(record.get(decoded_key), Mapping) else {}
-    value = decoded.get("sequence_number") if isinstance(decoded, Mapping) else None
+    decoded = mapping_field(record, decoded_key)
+    value = decoded.get("sequence_number")
     if value not in (None, ""):
         return int(value)
     raw_value = record.get(raw_key)
@@ -29,9 +31,36 @@ def usn_sequence_number_from_record(record: Mapping[str, object], decoded_key: s
 
 
 def mft_cache_entry_sequence(entry: Mapping[str, object]) -> int | None:
-    chain = [item for item in entry.get("chain") or [] if isinstance(item, Mapping)]
+    chain = mapping_items(entry, "chain")
     value = chain[0].get("sequence_number") if chain else None
     return int(value) if isinstance(value, int) or str(value).isdigit() else None
+
+
+def _sequence_mismatch(expected: int | None, actual: int | None) -> bool:
+    return expected is not None and actual is not None and expected != actual
+
+
+def _current_mft_state_matches(
+    current: Mapping[str, object] | None, file_name: str, parent_frn: int | None
+) -> tuple[bool | None, bool | None]:
+    """Whether the MFT's current name and parent equal the record's; ``None`` when either side is unknown."""
+    # The cached path is the MFT's *current* name and parent. A USN record
+    # written before a rename (or naming another hard link) carries its own
+    # name and parent at that moment; the current path then describes a
+    # later state and stays only in ``current_mft_path``.
+    chain = mapping_items(current, "chain") if isinstance(current, Mapping) else []
+    current_head = chain[0] if chain else {}
+    current_name = str(current_head.get("name") or "")
+    current_parent_value = current_head.get("parent_record_number")
+    current_parent = (
+        int(current_parent_value)
+        if isinstance(current_parent_value, int) or str(current_parent_value).isdigit()
+        else None
+    )
+    return (
+        None if not file_name or not current_name else file_name == current_name,
+        None if parent_frn is None or current_parent is None else parent_frn == current_parent,
+    )
 
 
 def usn_bounded_mft_path_correlation(
@@ -53,12 +82,8 @@ def usn_bounded_mft_path_correlation(
     # USN record.
     current_sequence = mft_cache_entry_sequence(current) if isinstance(current, Mapping) else None
     parent_cache_sequence = mft_cache_entry_sequence(parent) if isinstance(parent, Mapping) else None
-    file_sequence_mismatch = (
-        frn_sequence is not None and current_sequence is not None and frn_sequence != current_sequence
-    )
-    parent_sequence_mismatch = (
-        parent_sequence is not None and parent_cache_sequence is not None and parent_sequence != parent_cache_sequence
-    )
+    file_sequence_mismatch = _sequence_mismatch(frn_sequence, current_sequence)
+    parent_sequence_mismatch = _sequence_mismatch(parent_sequence, parent_cache_sequence)
     unresolved_reasons: list[str] = []
     if file_sequence_mismatch:
         unresolved_reasons.append(
@@ -68,24 +93,7 @@ def usn_bounded_mft_path_correlation(
         unresolved_reasons.append(
             f"parent-reference-sequence-mismatch:usn={parent_sequence},mft={parent_cache_sequence}"
         )
-    # The cached path is the MFT's *current* name and parent. A USN record
-    # written before a rename (or naming another hard link) carries its own
-    # name and parent at that moment; the current path then describes a
-    # later state and stays only in ``current_mft_path``.
-    current_head = (
-        next((item for item in current.get("chain") or [] if isinstance(item, Mapping)), {})
-        if isinstance(current, Mapping)
-        else {}
-    )
-    current_name = str(current_head.get("name") or "")
-    current_parent_value = current_head.get("parent_record_number")
-    current_parent = (
-        int(current_parent_value)
-        if isinstance(current_parent_value, int) or str(current_parent_value).isdigit()
-        else None
-    )
-    current_name_match = None if not file_name or not current_name else file_name == current_name
-    current_parent_match = None if parent_frn is None or current_parent is None else parent_frn == current_parent
+    current_name_match, current_parent_match = _current_mft_state_matches(current, file_name, parent_frn)
     current_is_record_state = current_name_match is not False and current_parent_match is not False
     path_candidate = ""
     source = "none"
@@ -172,9 +180,7 @@ def usn_parent_name_path_candidate(
         record, "parent_file_reference_number_decoded", "parent_file_reference_number"
     )
     parent_cache_sequence = mft_cache_entry_sequence(parent) if isinstance(parent, Mapping) else None
-    parent_sequence_mismatch = (
-        parent_sequence is not None and parent_cache_sequence is not None and parent_sequence != parent_cache_sequence
-    )
+    parent_sequence_mismatch = _sequence_mismatch(parent_sequence, parent_cache_sequence)
     parent_path = (
         str(parent.get("path") or "") if isinstance(parent, Mapping) and not parent_sequence_mismatch else ""
     )

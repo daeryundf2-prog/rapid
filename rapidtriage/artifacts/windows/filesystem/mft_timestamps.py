@@ -6,7 +6,7 @@ from collections.abc import Mapping, Sequence
 
 from ....core.filetime import FILETIME_TICKS_PER_SECOND, filetime_to_iso_7
 from .mft_attributes import MFT_TIMESTAMP_STOMPING_FIELDS
-from .values import _FILETIME_TICKS_MAX
+from .values import _FILETIME_TICKS_MAX, mapping_field
 
 
 def mft_timestamp_validation(attributes: Mapping[str, object]) -> dict[str, object]:
@@ -46,9 +46,7 @@ def mft_timestamp_stomping_analysis(
 ) -> dict[str, object]:
     """Compare NTFS $STANDARD_INFORMATION and $FILE_NAME times as a triage anti-forensics signal."""
 
-    si_timestamps = (
-        standard_information.get("timestamps") if isinstance(standard_information.get("timestamps"), Mapping) else {}
-    )
+    si_timestamps = mapping_field(standard_information, "timestamps")
     si_ticks = standard_information.get("timestamps_filetime") or {}
     compared_pairs = 0
     file_name_samples: list[dict[str, object]] = []
@@ -57,7 +55,7 @@ def mft_timestamp_stomping_analysis(
     for index, entry in enumerate(file_name_entries[:10]):
         if not isinstance(entry, Mapping):
             continue
-        fn_timestamps = entry.get("timestamps") if isinstance(entry.get("timestamps"), Mapping) else {}
+        fn_timestamps = mapping_field(entry, "timestamps")
         sample = {
             "index": index,
             "file_name": str(entry.get("file_name") or ""),

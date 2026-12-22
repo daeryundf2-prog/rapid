@@ -22,16 +22,10 @@ from .constants import (
     USN_RECORD_SCAN_LIMIT,
     USN_REPORT_GRADE_BLOCKERS,
 )
-from .manifests import (
-    ntfs_record_source_viewer_locator,
-    ntfs_report_citation_manifest,
-    usn_timeline_depth_manifest,
-)
+from .manifests import attach_record_review
 from .review import (
-    ntfs_analyst_review_profile,
     ntfs_commercial_uplift_evidence,
     ntfs_core_accuracy_gates,
-    ntfs_native_depth_readiness_profile,
     ntfs_report_grade_assessment,
     ntfs_validation_matrix,
     usn_journal_replay_profile,
@@ -40,7 +34,7 @@ from .source_files import file_hashes, read_prefix
 from .usn_paths import usn_bounded_mft_path_correlation
 from .usn_records import parse_usn_record_scan, usn_cursor_pagination_profile
 from .usn_replay import usn_replay_inventory_profile, usn_replay_transition_profile
-from .values import count_many, count_values, extract_utf16_strings
+from .values import count_many, count_values, extract_utf16_strings, mapping_field
 
 
 def build_usn_journal_inventory_record(
@@ -57,6 +51,8 @@ def build_usn_journal_inventory_record(
     scan_metadata = {key: value for key, value in scan.items() if key != "records"}
     replay_inventory = usn_replay_inventory_profile(records, scan_metadata, mft_path_cache or {})
     strings = extract_utf16_strings(blob)
+    source_path = str(path.resolve())
+    reason_flag_counts = count_many(record.get("reason_flags") for record in records)
     validation_checks = {
         "has_native_records": bool(records),
         "record_limit_not_reached": not bool(scan_metadata["record_limit_reached"]),
@@ -65,8 +61,9 @@ def build_usn_journal_inventory_record(
         "full_usn_replay_available": False,
         "full_journal_pagination_validated": not bool(scan_metadata["next_cursor_available"]),
     }
+    validation_matrix = ntfs_validation_matrix(validation_checks)
     report_grade = ntfs_report_grade_assessment(
-        ntfs_validation_matrix(validation_checks),
+        validation_matrix,
         validation_required=True,
         gap_ids=["#13"],
         blockers=USN_REPORT_GRADE_BLOCKERS,
@@ -74,14 +71,14 @@ def build_usn_journal_inventory_record(
     return ArtifactRecord(
         provider=PROVIDER_NAME,
         artifact_type="usn-journal-file",
-        path=str(path.resolve()),
+        path=source_path,
         supported=False,
         details={
             "parser": "windows-usn-native-inventory",
             "parser_version": PARSER_VERSION,
             "coverage_status": "native-record-scan",
             "reportability": "inventory-only",
-            "source_path": str(path.resolve()),
+            "source_path": source_path,
             "source_format": "ntfs-usn-journal",
             "source_hashes": dict(resolved_source_hashes),
             "size": stat_result.st_size,
@@ -114,7 +111,7 @@ def build_usn_journal_inventory_record(
             },
             "record_validation_counts": count_values(record.get("validation_status") for record in records),
             "record_version_counts": count_values(str(record.get("major_version") or "") for record in records),
-            "reason_flag_counts": count_many(record.get("reason_flags") for record in records),
+            "reason_flag_counts": reason_flag_counts,
             "record_size_class_counts": count_values(record.get("record_size_class") for record in records),
             "large_record_count": scan_metadata["large_record_count"],
             "largest_record_length": scan_metadata["largest_record_length"],
@@ -127,24 +124,24 @@ def build_usn_journal_inventory_record(
             "core_accuracy_gates": ntfs_core_accuracy_gates(
                 "usn-journal-file",
                 {
-                    "source_path": str(path.resolve()),
+                    "source_path": source_path,
                     "source_hashes": dict(resolved_source_hashes),
                     "record_samples": records[:50],
                     "scan_metadata": scan_metadata,
                     "validation_checks": validation_checks,
                 },
             ),
-            "ntfs_validation_matrix": ntfs_validation_matrix(validation_checks),
+            "ntfs_validation_matrix": validation_matrix,
             "ntfs_report_grade_assessment": report_grade,
             "ntfs_native_capabilities": NTFS_FILESYSTEM_CAPABILITIES,
             "usn_journal_replay_profile": usn_journal_replay_profile(
                 artifact_scope="inventory",
                 details={
-                    "source_path": str(path.resolve()),
+                    "source_path": source_path,
                     "source_hashes": dict(resolved_source_hashes),
                     "scan_metadata": scan_metadata,
                     "native_record_count": len(records),
-                    "reason_flag_counts": count_many(record.get("reason_flags") for record in records),
+                    "reason_flag_counts": reason_flag_counts,
                     "usn_replay_inventory_profile": replay_inventory,
                     "timestamp_range": scan_metadata["timestamp_range"],
                     "record_limit_reached": scan_metadata["record_limit_reached"],
@@ -156,10 +153,10 @@ def build_usn_journal_inventory_record(
             "commercial_uplift_evidence": ntfs_commercial_uplift_evidence(
                 "usn",
                 {
-                    "source_path": str(path.resolve()),
+                    "source_path": source_path,
                     "source_hashes": dict(resolved_source_hashes),
                     "artifact_type": "usn-journal-file",
-                    "ntfs_validation_matrix": ntfs_validation_matrix(validation_checks),
+                    "ntfs_validation_matrix": validation_matrix,
                     "ntfs_report_grade_assessment": report_grade,
                     "native_record_count": len(records),
                     "scan_bytes": len(blob),
@@ -303,25 +300,7 @@ def build_native_usn_record(
         "raw": dict(record),
         "raw_preview": json.dumps(record, ensure_ascii=False, sort_keys=True)[:2000],
     }
-    details["ntfs_validation_matrix"] = ntfs_validation_matrix(details["validation_checks"])
-    details["ntfs_report_grade_assessment"] = ntfs_report_grade_assessment(
-        details["ntfs_validation_matrix"],
-        validation_required=True,
-        gap_ids=["#13"],
-        blockers=USN_REPORT_GRADE_BLOCKERS,
-    )
-    details["ntfs_report_citation_manifest"] = ntfs_report_citation_manifest("usn", details)
-    details["ntfs_report_citation_manifest_hash"] = details["ntfs_report_citation_manifest"]["manifest_sha256"]
-    details["source_viewer_locator"] = ntfs_record_source_viewer_locator("usn", details)
-    details["ntfs_record_locator_profile"] = details["source_viewer_locator"]
-    details["ntfs_native_capabilities"] = NTFS_FILESYSTEM_CAPABILITIES
-    details["usn_journal_replay_profile"] = usn_journal_replay_profile("record", details)
-    details["usn_timeline_depth_manifest"] = usn_timeline_depth_manifest(details)
-    details["usn_timeline_depth_manifest_hash"] = details["usn_timeline_depth_manifest"]["manifest_sha256"]
-    details["ntfs_native_depth_readiness_profile"] = ntfs_native_depth_readiness_profile("usn", "record", details)
-    details["commercial_grade_blockers"] = details["ntfs_report_grade_assessment"]["blockers"]
-    details["commercial_uplift_evidence"] = ntfs_commercial_uplift_evidence("usn", details)
-    details["ntfs_analyst_review_profile"] = ntfs_analyst_review_profile("usn", "record", details)
+    attach_record_review("usn", details)
     details["forensic_review"] = build_forensic_review(
         gap_id="#13",
         artifact_goal="$UsnJrnl native change record evidence",
@@ -349,7 +328,7 @@ def build_native_usn_record(
 
 
 def usn_record_evidence(record: Mapping[str, object]) -> dict[str, object]:
-    validation_checks = record.get("validation_checks") if isinstance(record.get("validation_checks"), Mapping) else {}
+    validation_checks = mapping_field(record, "validation_checks")
     return {
         "record_identity": {
             "major_version": record.get("major_version", 0),

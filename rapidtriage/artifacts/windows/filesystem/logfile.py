@@ -142,44 +142,30 @@ def ntfs_logfile_signature_scan(blob: bytes) -> dict[str, object]:
     }
 
 
+def _signature_hits(signature_scan: Mapping[str, object]) -> list[tuple[str, int]]:
+    """``(signature name, offset)`` of every hit of :func:`ntfs_logfile_signature_scan`."""
+    return [(name, offset) for name, offsets in signature_scan["signature_offsets"].items() for offset in offsets]
+
+
 def ntfs_logfile_page_profile(blob: bytes, signature_scan: Mapping[str, object]) -> dict[str, object]:
-    signature_offsets = signature_scan.get("signature_offsets")
-    if not isinstance(signature_offsets, Mapping):
-        signature_offsets = {}
     page_candidates: list[dict[str, object]] = []
-    seen_pages: set[tuple[str, int, int]] = set()
-    for signature_name, offsets in signature_offsets.items():
-        if not isinstance(offsets, Sequence) or isinstance(offsets, (str, bytes)):
-            continue
-        for offset_value in offsets:
-            try:
-                signature_offset = int(offset_value)
-            except (TypeError, ValueError):
-                continue
-            page_index = signature_offset // NTFS_LOGFILE_PAGE_SIZE_ASSUMPTION
-            page_offset = page_index * NTFS_LOGFILE_PAGE_SIZE_ASSUMPTION
-            seen_key = (str(signature_name), signature_offset, page_offset)
-            if seen_key in seen_pages:
-                continue
-            seen_pages.add(seen_key)
-            page_blob = blob[page_offset : page_offset + NTFS_LOGFILE_PAGE_SIZE_ASSUMPTION]
-            page_candidates.append(
-                {
-                    "signature": str(signature_name),
-                    "signature_offset": signature_offset,
-                    "page_index": page_index,
-                    "page_offset": page_offset,
-                    "page_local_offset": signature_offset - page_offset,
-                    "bounded_page_bytes": len(page_blob),
-                    "page_sha256": hashlib.sha256(page_blob).hexdigest() if page_blob else "",
-                    "page_header_hex": page_blob[:16].hex(),
-                }
-            )
-            if len(page_candidates) >= NTFS_LOGFILE_HINT_LIMIT:
-                break
-        if len(page_candidates) >= NTFS_LOGFILE_HINT_LIMIT:
-            break
-    page_candidates.sort(key=lambda item: int(item.get("signature_offset") or 0))
+    for signature_name, signature_offset in _signature_hits(signature_scan)[:NTFS_LOGFILE_HINT_LIMIT]:
+        page_index = signature_offset // NTFS_LOGFILE_PAGE_SIZE_ASSUMPTION
+        page_offset = page_index * NTFS_LOGFILE_PAGE_SIZE_ASSUMPTION
+        page_blob = blob[page_offset : page_offset + NTFS_LOGFILE_PAGE_SIZE_ASSUMPTION]
+        page_candidates.append(
+            {
+                "signature": signature_name,
+                "signature_offset": signature_offset,
+                "page_index": page_index,
+                "page_offset": page_offset,
+                "page_local_offset": signature_offset - page_offset,
+                "bounded_page_bytes": len(page_blob),
+                "page_sha256": hashlib.sha256(page_blob).hexdigest() if page_blob else "",
+                "page_header_hex": page_blob[:16].hex(),
+            }
+        )
+    page_candidates.sort(key=lambda item: item["signature_offset"])
     return {
         "profile_version": "ntfs-logfile-page-profile-v1",
         "page_size_assumption": NTFS_LOGFILE_PAGE_SIZE_ASSUMPTION,
@@ -279,28 +265,15 @@ def ntfs_logfile_classify_operation_context(context: str) -> tuple[str, list[str
 
 
 def nearest_ntfs_logfile_signature(signature_scan: Mapping[str, object], offset: int) -> dict[str, object]:
-    signature_offsets = signature_scan.get("signature_offsets")
-    if not isinstance(signature_offsets, Mapping):
+    nearest = min(_signature_hits(signature_scan), key=lambda hit: abs(offset - hit[1]), default=None)
+    if nearest is None:
         return {}
-    nearest: dict[str, object] = {}
-    nearest_distance: int | None = None
-    for signature_name, offsets in signature_offsets.items():
-        if not isinstance(offsets, Sequence) or isinstance(offsets, (str, bytes)):
-            continue
-        for offset_value in offsets:
-            try:
-                signature_offset = int(offset_value)
-            except (TypeError, ValueError):
-                continue
-            distance = abs(offset - signature_offset)
-            if nearest_distance is None or distance < nearest_distance:
-                nearest_distance = distance
-                nearest = {
-                    "signature": str(signature_name),
-                    "signature_offset": signature_offset,
-                    "distance_bytes": distance,
-                }
-    return nearest
+    signature_name, signature_offset = nearest
+    return {
+        "signature": signature_name,
+        "signature_offset": signature_offset,
+        "distance_bytes": abs(offset - signature_offset),
+    }
 
 
 def ntfs_logfile_hint_confidence(operation_candidate: str, nearest_signature: Mapping[str, object]) -> str:

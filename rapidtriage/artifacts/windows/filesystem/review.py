@@ -16,6 +16,7 @@ from .constants import (
     USN_RECORD_SCAN_LIMIT,
     USN_REPORT_GRADE_BLOCKERS,
 )
+from .values import mapping_field, mapping_items
 
 
 def ntfs_validation_matrix(checks: Mapping[str, object]) -> list[dict[str, object]]:
@@ -93,21 +94,26 @@ def ntfs_report_grade_assessment(
     }
 
 
+def validation_matrix_ids(details: Mapping[str, object]) -> tuple[list[str], list[str]]:
+    """``(passed ids, failed ids)`` of the row's ``ntfs_validation_matrix``."""
+    matrix = details.get("ntfs_validation_matrix")
+    passed: list[str] = []
+    failed: list[str] = []
+    for item in matrix if isinstance(matrix, list) else []:
+        if isinstance(item, Mapping):
+            (passed if item.get("passed") else failed).append(str(item.get("id")))
+    return passed, failed
+
+
 def ntfs_commercial_uplift_evidence(family: str, details: Mapping[str, object]) -> dict[str, object]:
-    matrix = details.get("ntfs_validation_matrix") if isinstance(details.get("ntfs_validation_matrix"), list) else []
-    report_grade = (
-        details.get("ntfs_report_grade_assessment")
-        if isinstance(details.get("ntfs_report_grade_assessment"), Mapping)
-        else {}
-    )
-    hashes = details.get("source_hashes") if isinstance(details.get("source_hashes"), Mapping) else {}
+    passed_ids, failed_ids = validation_matrix_ids(details)
+    report_grade = mapping_field(details, "ntfs_report_grade_assessment")
+    hashes = mapping_field(details, "source_hashes")
     item_number = 12 if family == "mft" else 13
     trusted_diff_key = "mft_trusted_diff" if family == "mft" else "usn_trusted_diff"
-    trusted_diff = (
-        details.get(trusted_diff_key)
-        if isinstance(details.get(trusted_diff_key), Mapping)
-        else {"status": "not-attached"}
-    )
+    trusted_diff = details.get(trusted_diff_key)
+    if not isinstance(trusted_diff, Mapping):
+        trusted_diff = {"status": "not-attached"}
     reportability_decision = ntfs_reportability_decision(family, report_grade, details)
     return {
         "batch_id": "commercial-uplift-011-015",
@@ -121,12 +127,8 @@ def ntfs_commercial_uplift_evidence(family: str, details: Mapping[str, object]) 
             f"source_sha256:{hashes.get('sha256', '')}",
             f"artifact_type:{details.get('artifact_type', '')}",
         ],
-        "passed_validation_matrix_ids": [
-            str(item.get("id")) for item in matrix if isinstance(item, Mapping) and item.get("passed")
-        ],
-        "failed_validation_matrix_ids": [
-            str(item.get("id")) for item in matrix if isinstance(item, Mapping) and not item.get("passed")
-        ],
+        "passed_validation_matrix_ids": passed_ids,
+        "failed_validation_matrix_ids": failed_ids,
         "report_grade_status": str(report_grade.get("status") or ""),
         "reportability_decision": reportability_decision,
         "commercial_blockers": list(report_grade.get("blockers") or []),
@@ -195,16 +197,10 @@ def ntfs_native_depth_readiness_profile(
 ) -> dict[str, object]:
     """Summarize native NTFS parser depth without overstating report-grade readiness."""
 
-    report_grade = (
-        details.get("ntfs_report_grade_assessment")
-        if isinstance(details.get("ntfs_report_grade_assessment"), Mapping)
-        else {}
-    )
-    validation_checks = details.get("validation_checks") if isinstance(details.get("validation_checks"), Mapping) else {}
-    matrix = details.get("ntfs_validation_matrix") if isinstance(details.get("ntfs_validation_matrix"), list) else []
-    passed_ids = [str(item.get("id")) for item in matrix if isinstance(item, Mapping) and item.get("passed")]
-    failed_ids = [str(item.get("id")) for item in matrix if isinstance(item, Mapping) and not item.get("passed")]
-    source_hashes = details.get("source_hashes") if isinstance(details.get("source_hashes"), Mapping) else {}
+    report_grade = mapping_field(details, "ntfs_report_grade_assessment")
+    validation_checks = mapping_field(details, "validation_checks")
+    passed_ids, failed_ids = validation_matrix_ids(details)
+    source_hashes = mapping_field(details, "source_hashes")
     decoded_components = (
         mft_depth_components(details, validation_checks)
         if family == "mft"
@@ -285,18 +281,10 @@ def ntfs_native_depth_readiness_profile(
 
 
 def mft_depth_components(details: Mapping[str, object], validation_checks: Mapping[str, object]) -> dict[str, bool]:
-    data_attributes = [item for item in details.get("data_attributes") or [] if isinstance(item, Mapping)]
-    path_profile = details.get("mft_path_reconstruction_profile") if isinstance(details.get("mft_path_reconstruction_profile"), Mapping) else {}
-    attribute_list_profile = (
-        details.get("mft_attribute_list_profile")
-        if isinstance(details.get("mft_attribute_list_profile"), Mapping)
-        else {}
-    )
-    usa_fixup_application = (
-        details.get("usa_fixup_application")
-        if isinstance(details.get("usa_fixup_application"), Mapping)
-        else {}
-    )
+    data_attributes = mapping_items(details, "data_attributes")
+    path_profile = mapping_field(details, "mft_path_reconstruction_profile")
+    attribute_list_profile = mapping_field(details, "mft_attribute_list_profile")
+    usa_fixup_application = mapping_field(details, "usa_fixup_application")
     return {
         "file_record_header": bool(validation_checks.get("magic_valid") or details.get("record_number")),
         "usa_sequence_fixup": bool(validation_checks.get("sequence_fixup_valid") or details.get("sequence_validation")),
@@ -316,7 +304,7 @@ def mft_depth_components(details: Mapping[str, object], validation_checks: Mappi
 
 
 def usn_depth_components(details: Mapping[str, object], validation_checks: Mapping[str, object]) -> dict[str, bool]:
-    bounded_path = details.get("usn_bounded_mft_path") if isinstance(details.get("usn_bounded_mft_path"), Mapping) else {}
+    bounded_path = mapping_field(details, "usn_bounded_mft_path")
     return {
         "record_header": bool(validation_checks.get("record_length_aligned") or details.get("record_length")),
         "cursor_progression": bool(validation_checks.get("record_cursor_progresses") or details.get("record_cursor") not in (None, "")),
@@ -335,17 +323,13 @@ def usn_depth_components(details: Mapping[str, object], validation_checks: Mappi
 
 def trusted_ntfs_diff_status(family: str, details: Mapping[str, object]) -> str:
     key = "mft_trusted_diff" if family == "mft" else "usn_trusted_diff"
-    trusted_diff = details.get(key) if isinstance(details.get(key), Mapping) else {}
+    trusted_diff = mapping_field(details, key)
     return str(trusted_diff.get("status") or "not-attached")
 
 
 def ntfs_analyst_review_profile(family: str, artifact_scope: str, details: Mapping[str, object]) -> dict[str, object]:
-    report_grade = (
-        details.get("ntfs_report_grade_assessment")
-        if isinstance(details.get("ntfs_report_grade_assessment"), Mapping)
-        else {}
-    )
-    validation_checks = details.get("validation_checks") if isinstance(details.get("validation_checks"), Mapping) else {}
+    report_grade = mapping_field(details, "ntfs_report_grade_assessment")
+    validation_checks = mapping_field(details, "validation_checks")
     if family == "mft":
         catalog = {
             "severity": "high",
@@ -425,29 +409,13 @@ def bounded_ntfs_review_value(value: object) -> object:
 
 
 def mft_full_parser_profile(artifact_scope: str, details: Mapping[str, object]) -> dict[str, object]:
-    validation_checks = details.get("validation_checks") if isinstance(details.get("validation_checks"), Mapping) else {}
-    report_grade = (
-        details.get("ntfs_report_grade_assessment")
-        if isinstance(details.get("ntfs_report_grade_assessment"), Mapping)
-        else {}
-    )
+    validation_checks = mapping_field(details, "validation_checks")
+    report_grade = mapping_field(details, "ntfs_report_grade_assessment")
     attribute_types = list(details.get("attribute_types") or [])
     native_counts = list(details.get("native_attribute_type_counts") or [])
-    attribute_list_profile = (
-        details.get("mft_attribute_list_profile")
-        if isinstance(details.get("mft_attribute_list_profile"), Mapping)
-        else {}
-    )
-    path_profile = (
-        details.get("mft_path_reconstruction_profile")
-        if isinstance(details.get("mft_path_reconstruction_profile"), Mapping)
-        else {}
-    )
-    data_run_summary = (
-        details.get("mft_data_run_summary")
-        if isinstance(details.get("mft_data_run_summary"), Mapping)
-        else {}
-    )
+    attribute_list_profile = mapping_field(details, "mft_attribute_list_profile")
+    path_profile = mapping_field(details, "mft_path_reconstruction_profile")
+    data_run_summary = mapping_field(details, "mft_data_run_summary")
     attribute_type_names = sorted(
         set(str(item) for item in attribute_types)
         | {str(item.get("value")) for item in native_counts if isinstance(item, Mapping) and item.get("value")}
@@ -516,7 +484,7 @@ def mft_full_parser_profile(artifact_scope: str, details: Mapping[str, object]) 
         "data_run_summary": data_run_summary,
         "source_provenance": {
             "source_path": str(details.get("source_path") or ""),
-            "source_sha256": (details.get("source_hashes") if isinstance(details.get("source_hashes"), Mapping) else {}).get("sha256", ""),
+            "source_sha256": mapping_field(details, "source_hashes").get("sha256", ""),
             "record_offset": details.get("record_offset", ""),
             "record_number": details.get("record_number", ""),
             "native_record_count": details.get("native_record_count", 0),
@@ -549,29 +517,13 @@ def mft_full_parser_profile(artifact_scope: str, details: Mapping[str, object]) 
 
 
 def usn_journal_replay_profile(artifact_scope: str, details: Mapping[str, object]) -> dict[str, object]:
-    validation_checks = details.get("validation_checks") if isinstance(details.get("validation_checks"), Mapping) else {}
-    report_grade = (
-        details.get("ntfs_report_grade_assessment")
-        if isinstance(details.get("ntfs_report_grade_assessment"), Mapping)
-        else {}
-    )
-    scan_metadata = details.get("scan_metadata") if isinstance(details.get("scan_metadata"), Mapping) else {}
-    transition_profile = (
-        details.get("usn_replay_transition_profile")
-        if isinstance(details.get("usn_replay_transition_profile"), Mapping)
-        else {}
-    )
-    cursor_profile = (
-        details.get("usn_cursor_pagination_profile")
-        if isinstance(details.get("usn_cursor_pagination_profile"), Mapping)
-        else {}
-    )
-    inventory_profile = (
-        details.get("usn_replay_inventory_profile")
-        if isinstance(details.get("usn_replay_inventory_profile"), Mapping)
-        else {}
-    )
-    bounded_path = details.get("usn_bounded_mft_path") if isinstance(details.get("usn_bounded_mft_path"), Mapping) else {}
+    validation_checks = mapping_field(details, "validation_checks")
+    report_grade = mapping_field(details, "ntfs_report_grade_assessment")
+    scan_metadata = mapping_field(details, "scan_metadata")
+    transition_profile = mapping_field(details, "usn_replay_transition_profile")
+    cursor_profile = mapping_field(details, "usn_cursor_pagination_profile")
+    inventory_profile = mapping_field(details, "usn_replay_inventory_profile")
+    bounded_path = mapping_field(details, "usn_bounded_mft_path")
     return {
         "profile_version": "usn-journal-replay-readiness-v1",
         "commercial_batch_id": "commercial-uplift-011-015",
@@ -631,7 +583,7 @@ def usn_journal_replay_profile(artifact_scope: str, details: Mapping[str, object
         "inventory_replay_profile": inventory_profile,
         "source_provenance": {
             "source_path": str(details.get("source_path") or ""),
-            "source_sha256": (details.get("source_hashes") if isinstance(details.get("source_hashes"), Mapping) else {}).get("sha256", ""),
+            "source_sha256": mapping_field(details, "source_hashes").get("sha256", ""),
             "record_cursor": details.get("record_cursor", ""),
             "next_record_cursor": details.get("next_record_cursor", ""),
             "next_cursor_available": details.get("next_cursor_available", scan_metadata.get("next_cursor_available", False)),
@@ -675,8 +627,8 @@ def usn_journal_replay_profile(artifact_scope: str, details: Mapping[str, object
 
 
 def ntfs_core_accuracy_gates(artifact_type: str, details: Mapping[str, object]) -> list[dict[str, object]]:
-    checks = details.get("validation_checks") if isinstance(details.get("validation_checks"), Mapping) else {}
-    hashes = details.get("source_hashes") if isinstance(details.get("source_hashes"), Mapping) else {}
+    checks = mapping_field(details, "validation_checks")
+    hashes = mapping_field(details, "source_hashes")
     evidence_refs = [
         f"source_path:{details.get('source_path', '')}",
         f"source_index:{details.get('source_index', '')}",
@@ -687,12 +639,8 @@ def ntfs_core_accuracy_gates(artifact_type: str, details: Mapping[str, object]) 
         evidence_refs.append(f"source_sha256:{hashes['sha256']}")
 
     if artifact_type in {"mft-file", "mft-record"}:
-        trusted_diff = (
-            details.get("mft_trusted_diff")
-            if isinstance(details.get("mft_trusted_diff"), Mapping)
-            else {}
-        )
-        data_attributes = [item for item in details.get("data_attributes") or [] if isinstance(item, Mapping)]
+        trusted_diff = mapping_field(details, "mft_trusted_diff")
+        data_attributes = mapping_items(details, "data_attributes")
         satisfied: list[str] = []
         if checks.get("sequence_fixup_valid") or checks.get("has_sequence_validation") or details.get("sequence_validation"):
             satisfied.append("USA validation")
@@ -714,12 +662,8 @@ def ntfs_core_accuracy_gates(artifact_type: str, details: Mapping[str, object]) 
         return [build_accuracy_gate(12, satisfied_checks=satisfied, evidence_refs=evidence_refs)]
 
     if artifact_type in {"usn-journal-file", "usn-record"}:
-        trusted_diff = (
-            details.get("usn_trusted_diff")
-            if isinstance(details.get("usn_trusted_diff"), Mapping)
-            else {}
-        )
-        samples = [item for item in details.get("record_samples") or [] if isinstance(item, Mapping)]
+        trusted_diff = mapping_field(details, "usn_trusted_diff")
+        samples = mapping_items(details, "record_samples")
         sample_reasons = [flag for item in samples for flag in list(item.get("reason_flags") or [])]
         satisfied = []
         if checks.get("record_length_aligned") or checks.get("record_limit_not_reached") or checks.get("cursor_progress_validated"):

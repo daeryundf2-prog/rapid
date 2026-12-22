@@ -17,14 +17,30 @@ def ntfs_stable_sha256(value: object) -> str:
     ).hexdigest()
 
 
+def mapping_field(source: Mapping[str, object], key: str) -> Mapping[str, object]:
+    """``source[key]`` when it is a mapping, else an empty one."""
+    value = source.get(key)
+    return value if isinstance(value, Mapping) else {}
+
+
+def mapping_items(source: Mapping[str, object], key: str) -> list[Mapping[str, object]]:
+    """The mappings in the list ``source[key]``."""
+    return [item for item in source.get(key) or [] if isinstance(item, Mapping)]
+
+
 def normalize_key(value: object) -> str:
     return "".join(ch for ch in str(value).lower() if ch.isalnum())
 
 
-def first_value(row: Mapping[str, object], *keys: str) -> object:
-    normalized = {normalize_key(key): value for key, value in row.items()}
+def normalized_fields(row: Mapping[str, object]) -> dict[str, object]:
+    """``row`` keyed by :func:`normalize_key`, ready for :func:`first_value`."""
+    return {normalize_key(key): value for key, value in row.items()}
+
+
+def first_value(fields: Mapping[str, object], *keys: str) -> object:
+    """First non-empty value of ``keys`` in :func:`normalized_fields` output, else ``""``."""
     for key in keys:
-        value = normalized.get(normalize_key(key))
+        value = fields.get(normalize_key(key))
         if value not in (None, ""):
             return value
     return ""

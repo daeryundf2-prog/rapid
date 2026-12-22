@@ -17,6 +17,7 @@ from ..._walk import sorted_evidence_files
 from .constants import PARSER_VERSION, PROVIDER_NAME
 from .signatures import detect_file_signature
 from .source_files import file_hashes, read_prefix
+from .values import mapping_field
 
 ADS_SCAN_FILE_LIMIT = 10000
 ADS_PREFIX_SCAN_LIMIT = 4096
@@ -62,28 +63,69 @@ def collect_ads_stream_artifacts(root: Path) -> Iterable[ArtifactRecord]:
         parsed = parse_ads_export_name(path.name)
         if not parsed:
             continue
-        host_name = parsed["host_name"]
-        stream_name = parsed["stream_name"]
         stat_result = path.stat()
         blob = read_prefix(path, ADS_PREFIX_SCAN_LIMIT)
-        detected = detect_file_signature(blob)
-        zone_fields = parse_ads_zone_identifier_fields(blob) if stream_name.lower() == "zone.identifier" else {}
-        host_path = path.with_name(host_name)
-        details = {
+        host_path = path.with_name(parsed["host_name"])
+        source_path = str(path.resolve())
+        yield _ads_stream_record(
+            coverage_status="ads-export-file-inventory",
+            source_path=source_path,
+            source_format="ads-export-file",
+            source_hashes=file_hashes(path),
+            source_size=stat_result.st_size,
+            modified_at=dt.datetime.fromtimestamp(stat_result.st_mtime, dt.timezone.utc).isoformat(),
+            host_path=host_path,
+            host_present=host_path.is_file(),
+            stream_name=parsed["stream_name"],
+            stream_type=parsed["stream_type"],
+            blob=blob,
+            locator_path=source_path,
+            validation_guidance=(
+                "ADS rows are generated from mounted/exported stream files such as name:stream or "
+                "name.Zone.Identifier. Validate native stream existence with the original NTFS image, MFT/USN, "
+                "and extraction logs before reporting concealment or download provenance."
+            ),
+        )
+
+
+def _ads_stream_record(
+    *,
+    coverage_status: str,
+    source_path: str,
+    source_format: str,
+    source_hashes: Mapping[str, str],
+    source_size: int,
+    modified_at: str,
+    host_path: Path,
+    host_present: bool,
+    stream_name: str,
+    stream_type: str,
+    blob: bytes,
+    locator_path: str,
+    validation_guidance: str,
+) -> ArtifactRecord:
+    detected = detect_file_signature(blob)
+    zone_fields = parse_ads_zone_identifier_fields(blob) if stream_name.lower() == "zone.identifier" else {}
+    return ArtifactRecord(
+        provider=PROVIDER_NAME,
+        artifact_type="ads-stream-candidate",
+        path=source_path,
+        supported=True,
+        details={
             "parser": "windows-ads-stream-inventory",
             "parser_version": PARSER_VERSION,
-            "coverage_status": "ads-export-file-inventory",
+            "coverage_status": coverage_status,
             "reportability": "triage",
-            "source_path": str(path.resolve()),
-            "source_format": "ads-export-file",
-            "source_hashes": file_hashes(path),
-            "source_size": stat_result.st_size,
-            "modified_at": dt.datetime.fromtimestamp(stat_result.st_mtime, dt.timezone.utc).isoformat(),
-            "host_file_name": host_name,
+            "source_path": source_path,
+            "source_format": source_format,
+            "source_hashes": source_hashes,
+            "source_size": source_size,
+            "modified_at": modified_at,
+            "host_file_name": host_path.name,
             "host_file_path_candidate": str(host_path.resolve()),
-            "host_file_present": host_path.is_file(),
+            "host_file_present": host_present,
             "stream_name": stream_name,
-            "stream_type": parsed["stream_type"],
+            "stream_type": stream_type,
             "stream_family": ads_stream_family(stream_name, detected, zone_fields),
             "stream_suffix": Path(stream_name).suffix.lower(),
             "detected_signature_kind": detected.get("kind", "") if detected else "",
@@ -95,39 +137,29 @@ def collect_ads_stream_artifacts(root: Path) -> Iterable[ArtifactRecord]:
             "bounded_preview": ads_text_preview(blob),
             "source_locator": {
                 "viewer": "source-hex-range",
-                "path": str(path.resolve()),
+                "path": locator_path,
                 "byte_offset": 0,
                 "byte_length": min(len(blob), ADS_PREFIX_SCAN_LIMIT),
                 "stream_name": stream_name,
             },
             "ads_review_profile": ads_review_profile(
-                host_name=host_name,
+                host_name=host_path.name,
                 stream_name=stream_name,
-                host_present=host_path.is_file(),
+                host_present=host_present,
                 detected=detected,
                 zone_fields=zone_fields,
             ),
-            "risk_flags": ads_risk_flags(stream_name, blob, detected, zone_fields, host_path.is_file()),
+            "risk_flags": ads_risk_flags(stream_name, blob, detected, zone_fields, host_present),
             "validation_required": True,
-            "validation_guidance": (
-                "ADS rows are generated from mounted/exported stream files such as name:stream or "
-                "name.Zone.Identifier. Validate native stream existence with the original NTFS image, MFT/USN, "
-                "and extraction logs before reporting concealment or download provenance."
-            ),
+            "validation_guidance": validation_guidance,
             "commercial_grade_ready": False,
             "commercial_grade_blockers": [
                 "native-ntfs-ads-enumeration-required",
                 "host-file-mft-usn-correlation-required",
                 "trusted-ads-parser-or-extraction-log-diff-required",
             ],
-        }
-        yield ArtifactRecord(
-            provider=PROVIDER_NAME,
-            artifact_type="ads-stream-candidate",
-            path=str(path.resolve()),
-            supported=True,
-            details=details,
-        )
+        },
+    )
 
 
 ZONE_IDENTIFIER_ZONE_NAMES = {
@@ -172,7 +204,7 @@ def collect_recovered_ads_artifacts(root: Path) -> Iterable[ArtifactRecord]:
         host_relative = str(row.get("host_relative_path") or "")
         host_path = root.joinpath(*[part for part in host_relative.split("/") if part])
         stream_path = f"{host_path}:{stream_name}"
-        timestamps = row.get("timestamps") if isinstance(row.get("timestamps"), Mapping) else {}
+        timestamps = mapping_field(row, "timestamps")
         common = {
             "parser_version": PARSER_VERSION,
             "reportability": "triage",
@@ -243,9 +275,10 @@ def collect_recovered_ads_artifacts(root: Path) -> Iterable[ArtifactRecord]:
         )
 
 
-def collect_native_ads_stream_artifacts(root: Path) -> Iterable[ArtifactRecord]:
+def _live_ads_rows(root: Path) -> list[dict[str, object]]:
+    """``FileName``/``Stream``/``Length`` of every named stream below ``root`` (live NTFS, PowerShell)."""
     if os.name != "nt":
-        return
+        return []
     try:
         completed = subprocess.run(
             [
@@ -271,19 +304,21 @@ def collect_native_ads_stream_artifacts(root: Path) -> Iterable[ArtifactRecord]:
             timeout=30,
         )
     except (OSError, subprocess.TimeoutExpired):
-        return
+        return []
     try:
         payload = json.loads(completed.stdout) if completed.stdout.strip() else []
     except json.JSONDecodeError:
-        return
+        return []
     if isinstance(payload, dict):
-        rows = [payload]
-    elif isinstance(payload, list):
-        rows = [row for row in payload if isinstance(row, dict)]
-    else:
-        return
+        return [payload]
+    if isinstance(payload, list):
+        return [row for row in payload if isinstance(row, dict)]
+    return []
+
+
+def collect_native_ads_stream_artifacts(root: Path) -> Iterable[ArtifactRecord]:
     emitted: set[tuple[str, str]] = set()
-    for row in rows:
+    for row in _live_ads_rows(root):
         file_name = str(row.get("FileName") or "")
         stream_name = str(row.get("Stream") or "")
         if not file_name or not stream_name or stream_name == ":$DATA":
@@ -297,8 +332,6 @@ def collect_native_ads_stream_artifacts(root: Path) -> Iterable[ArtifactRecord]:
             continue
         emitted.add(stream_key)
         blob = read_prefix(stream_path, ADS_PREFIX_SCAN_LIMIT)
-        detected = detect_file_signature(blob)
-        zone_fields = parse_ads_zone_identifier_fields(blob) if stream_name.lower() == "zone.identifier" else {}
         modified_at = ""
         try:
             modified_at = dt.datetime.fromtimestamp(host_path.stat().st_mtime, dt.timezone.utc).isoformat()
@@ -308,63 +341,23 @@ def collect_native_ads_stream_artifacts(root: Path) -> Iterable[ArtifactRecord]:
             source_size = int(row.get("Length") or len(blob))
         except (TypeError, ValueError):
             source_size = len(blob)
-        details = {
-            "parser": "windows-ads-stream-inventory",
-            "parser_version": PARSER_VERSION,
-            "coverage_status": "native-ads-dir-r-inventory",
-            "reportability": "triage",
-            "source_path": str(stream_path),
-            "source_format": "native-ntfs-ads",
-            "source_hashes": {"sha256": hashlib.sha256(blob).hexdigest()} if blob else {},
-            "source_size": source_size,
-            "modified_at": modified_at,
-            "host_file_name": host_path.name,
-            "host_file_path_candidate": str(host_path.resolve()),
-            "host_file_present": True,
-            "stream_name": stream_name,
-            "stream_type": "$DATA",
-            "stream_family": ads_stream_family(stream_name, detected, zone_fields),
-            "stream_suffix": Path(stream_name).suffix.lower(),
-            "detected_signature_kind": detected.get("kind", "") if detected else "",
-            "signature_hex": detected.get("signature_hex", "") if detected else "",
-            "zone_identifier_fields": zone_fields,
-            "zone_id": zone_fields.get("ZoneId", ""),
-            "referrer_url": zone_fields.get("ReferrerUrl", ""),
-            "host_url": zone_fields.get("HostUrl", ""),
-            "bounded_preview": ads_text_preview(blob),
-            "source_locator": {
-                "viewer": "source-hex-range",
-                "path": str(host_path.resolve()),
-                "byte_offset": 0,
-                "byte_length": min(len(blob), ADS_PREFIX_SCAN_LIMIT),
-                "stream_name": stream_name,
-            },
-            "ads_review_profile": ads_review_profile(
-                host_name=host_path.name,
-                stream_name=stream_name,
-                host_present=True,
-                detected=detected,
-                zone_fields=zone_fields,
-            ),
-            "risk_flags": ads_risk_flags(stream_name, blob, detected, zone_fields, True),
-            "validation_required": True,
-            "validation_guidance": (
+        yield _ads_stream_record(
+            coverage_status="native-ads-dir-r-inventory",
+            source_path=str(stream_path),
+            source_format="native-ntfs-ads",
+            source_hashes={"sha256": hashlib.sha256(blob).hexdigest()} if blob else {},
+            source_size=source_size,
+            modified_at=modified_at,
+            host_path=host_path,
+            host_present=True,
+            stream_name=stream_name,
+            stream_type="$DATA",
+            blob=blob,
+            locator_path=str(host_path.resolve()),
+            validation_guidance=(
                 "ADS row is enumerated from the live NTFS view with dir /r. Correlate with MFT/USN and extraction "
                 "logs before reporting concealment or download provenance."
             ),
-            "commercial_grade_ready": False,
-            "commercial_grade_blockers": [
-                "native-ntfs-ads-enumeration-required",
-                "host-file-mft-usn-correlation-required",
-                "trusted-ads-parser-or-extraction-log-diff-required",
-            ],
-        }
-        yield ArtifactRecord(
-            provider=PROVIDER_NAME,
-            artifact_type="ads-stream-candidate",
-            path=str(stream_path),
-            supported=True,
-            details=details,
         )
 
 

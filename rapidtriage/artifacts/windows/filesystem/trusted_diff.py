@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from collections.abc import Iterable, Mapping, Sequence
 
-from .values import first_value
+from .values import first_value, mapping_field, normalized_fields
 
 MFT_TRUSTED_TOOLS = {"mftecmd", "tsk", "sleuthkit", "fls", "istat", "velociraptor"}
 USN_TRUSTED_TOOLS = {"mftecmd", "usnjrnl2csv", "usnparser", "velociraptor", "tsk", "sleuthkit"}
@@ -65,58 +65,59 @@ def build_usn_state_replay_trusted_diff(
 def index_mft_rows(rows: Sequence[Mapping[str, object]]) -> dict[str, dict[str, str]]:
     indexed: dict[str, dict[str, str]] = {}
     for row in rows:
-        payload = mft_diff_row_payload(row)
-        evidence = payload.get("mft_record_evidence") if isinstance(payload.get("mft_record_evidence"), Mapping) else {}
-        identity = evidence.get("record_identity") if isinstance(evidence.get("record_identity"), Mapping) else {}
-        path_evidence = evidence.get("path_evidence") if isinstance(evidence.get("path_evidence"), Mapping) else {}
-        attribute_evidence = evidence.get("attribute_evidence") if isinstance(evidence.get("attribute_evidence"), Mapping) else {}
-        data_attribute = first_mapping(payload.get("data_attributes"))
+        payload = diff_row_payload(row)
+        fields = normalized_fields(payload)
+        evidence = mapping_field(payload, "mft_record_evidence")
+        identity = normalized_fields(mapping_field(evidence, "record_identity"))
+        path_evidence = normalized_fields(mapping_field(evidence, "path_evidence"))
+        attribute_evidence = normalized_fields(mapping_field(evidence, "attribute_evidence"))
+        data_attribute = normalized_fields(first_mapping(payload.get("data_attributes")))
 
         record_number = normalized_int_text(
             first_present(
-                first_value(payload, "entry_number", "record_number", "file_record_number", "frn", "entrynumber"),
+                first_value(fields, "entry_number", "record_number", "file_record_number", "frn", "entrynumber"),
                 first_value(identity, "record_number", "file_record_number"),
             )
         )
         sequence_number = normalized_int_text(
             first_present(
-                first_value(payload, "sequence_number", "sequence", "seq"),
+                first_value(fields, "sequence_number", "sequence", "seq"),
                 first_value(identity, "sequence_number", "sequence"),
             )
         )
         parent_reference = normalized_int_text(
             first_present(
-                first_value(payload, "parent_record_number", "parent_reference", "parent_frn", "parent_entry_number", "parent_file_reference"),
+                first_value(fields, "parent_record_number", "parent_reference", "parent_frn", "parent_entry_number", "parent_file_reference"),
                 first_value(path_evidence, "parent_record_number", "parent_reference", "parent_entry_number"),
             )
         )
         path = normalized_diff_value(
             first_present(
-                first_value(payload, "file_path", "full_path", "path", "filename", "name", "fullpath"),
+                first_value(fields, "file_path", "full_path", "path", "filename", "name", "fullpath"),
                 first_value(path_evidence, "primary_path", "file_path", "path"),
             )
         )
         attribute_types = normalized_diff_list(
             first_present(
-                first_value(payload, "attribute_types", "attributes", "attribute_type_names", "attribute_list"),
+                first_value(fields, "attribute_types", "attributes", "attribute_type_names", "attribute_list"),
                 first_value(attribute_evidence, "attribute_types", "attributes", "attribute_type_names"),
             )
         )
         runlist_status = normalized_diff_value(
             first_present(
-                first_value(payload, "runlist_decode_status", "data_run_status", "data_runs_status", "runlist_status"),
+                first_value(fields, "runlist_decode_status", "data_run_status", "data_runs_status", "runlist_status"),
                 first_value(data_attribute, "runlist_decode_status", "data_run_status", "runlist_status"),
             )
         )
         resident_sha256 = normalized_diff_value(
             first_present(
-                first_value(payload, "resident_sha256", "resident_data_sha256", "resident_data_hash", "sha256"),
+                first_value(fields, "resident_sha256", "resident_data_sha256", "resident_data_hash", "sha256"),
                 first_value(data_attribute, "resident_sha256", "resident_data_sha256", "sha256"),
             )
         )
         record_offset = normalized_int_text(
             first_present(
-                first_value(payload, "record_offset", "source_offset", "offset", "byte_offset"),
+                first_value(fields, "record_offset", "source_offset", "offset", "byte_offset"),
                 first_value(identity, "record_offset", "source_offset", "offset"),
             )
         )
@@ -130,7 +131,7 @@ def index_mft_rows(rows: Sequence[Mapping[str, object]]) -> dict[str, dict[str, 
             "file_path": path,
             "timestamp": normalized_diff_value(
                 first_value(
-                    payload,
+                    fields,
                     "timestamp",
                     "modified_at",
                     "created_at",
@@ -140,7 +141,7 @@ def index_mft_rows(rows: Sequence[Mapping[str, object]]) -> dict[str, dict[str, 
                     "standard_information_modified",
                 )
             ),
-            "deleted": normalized_deleted_state(payload),
+            "deleted": normalized_deleted_state(fields),
             "attribute_types": attribute_types,
             "record_offset": record_offset,
             "runlist_decode_status": runlist_status,
@@ -149,7 +150,7 @@ def index_mft_rows(rows: Sequence[Mapping[str, object]]) -> dict[str, dict[str, 
     return indexed
 
 
-def mft_diff_row_payload(row: Mapping[str, object]) -> Mapping[str, object]:
+def diff_row_payload(row: Mapping[str, object]) -> Mapping[str, object]:
     details = row.get("details")
     if not isinstance(details, Mapping):
         return row
@@ -212,11 +213,11 @@ def normalized_int_text(value: object) -> str:
         return normalized_diff_value(text)
 
 
-def normalized_deleted_state(row: Mapping[str, object]) -> str:
-    deleted_value = first_value(row, "deleted_hint", "deleted", "is_deleted", "isdeleted")
+def normalized_deleted_state(fields: Mapping[str, object]) -> str:
+    deleted_value = first_value(fields, "deleted_hint", "deleted", "is_deleted", "isdeleted")
     if deleted_value not in (None, ""):
         return normalize_bool_text(deleted_value)
-    in_use_value = first_value(row, "in_use", "inuse", "isinuse", "allocated", "isallocated")
+    in_use_value = first_value(fields, "in_use", "inuse", "isinuse", "allocated", "isallocated")
     if in_use_value in (None, ""):
         return ""
     state = normalize_bool_text(in_use_value)
@@ -241,35 +242,37 @@ def normalize_bool_text(value: object) -> str:
 def index_usn_rows(rows: Sequence[Mapping[str, object]]) -> dict[str, dict[str, str]]:
     indexed: dict[str, dict[str, str]] = {}
     for row in rows:
-        payload = usn_diff_row_payload(row)
-        evidence = payload.get("usn_record_evidence") if isinstance(payload.get("usn_record_evidence"), Mapping) else {}
-        identity = evidence.get("record_identity") if isinstance(evidence.get("record_identity"), Mapping) else {}
-        file_reference = evidence.get("file_reference_evidence") if isinstance(evidence.get("file_reference_evidence"), Mapping) else {}
-        change = evidence.get("change_evidence") if isinstance(evidence.get("change_evidence"), Mapping) else {}
-        v4_extent_evidence = change.get("v4_extent_evidence") if isinstance(change.get("v4_extent_evidence"), Mapping) else {}
+        payload = diff_row_payload(row)
+        fields = normalized_fields(payload)
+        evidence = mapping_field(payload, "usn_record_evidence")
+        identity = normalized_fields(mapping_field(evidence, "record_identity"))
+        file_reference = normalized_fields(mapping_field(evidence, "file_reference_evidence"))
+        change_evidence = mapping_field(evidence, "change_evidence")
+        change = normalized_fields(change_evidence)
+        v4_extent_evidence = normalized_fields(mapping_field(change_evidence, "v4_extent_evidence"))
 
-        usn = normalized_int_text(first_present(first_value(payload, "usn", "usn_number"), first_value(identity, "usn", "usn_number")))
+        usn = normalized_int_text(first_present(first_value(fields, "usn", "usn_number"), first_value(identity, "usn", "usn_number")))
         frn = normalized_int_text(
             first_present(
-                first_value(payload, "file_reference_number", "frn", "file_reference", "filereference"),
+                first_value(fields, "file_reference_number", "frn", "file_reference", "filereference"),
                 first_value(file_reference, "file_reference_number", "frn", "file_reference"),
             )
         )
         parent_reference = normalized_int_text(
             first_present(
-                first_value(payload, "parent_file_reference_number", "parent_frn", "parent_reference", "parentfilereference"),
+                first_value(fields, "parent_file_reference_number", "parent_frn", "parent_reference", "parentfilereference"),
                 first_value(file_reference, "parent_file_reference_number", "parent_frn", "parent_reference"),
             )
         )
         name = normalized_diff_value(
             first_present(
-                first_value(payload, "file_name", "filename", "name", "file_path", "path"),
+                first_value(fields, "file_name", "filename", "name", "file_path", "path"),
                 first_value(file_reference, "file_name", "filename", "name", "file_path", "path"),
             )
         )
         record_cursor = normalized_int_text(
             first_present(
-                first_value(payload, "record_cursor", "record_offset", "offset", "byte_offset"),
+                first_value(fields, "record_cursor", "record_offset", "offset", "byte_offset"),
                 first_value(identity, "record_cursor", "record_offset", "offset"),
             )
         )
@@ -283,28 +286,28 @@ def index_usn_rows(rows: Sequence[Mapping[str, object]]) -> dict[str, dict[str, 
             "file_name": name,
             "reason": normalized_diff_list(
                 first_present(
-                    first_value(payload, "reason", "reason_flags", "usn_reason", "reasonflags"),
+                    first_value(fields, "reason", "reason_flags", "usn_reason", "reasonflags"),
                     first_value(change, "reason", "reason_flags", "usn_reason", "reasonflags"),
                 )
             ),
-            "timestamp": normalized_diff_value(first_value(payload, "timestamp", "event_time", "time_created")),
-            "major_version": normalized_int_text(first_present(first_value(payload, "major_version", "major"), first_value(identity, "major_version", "major"))),
+            "timestamp": normalized_diff_value(first_value(fields, "timestamp", "event_time", "time_created")),
+            "major_version": normalized_int_text(first_present(first_value(fields, "major_version", "major"), first_value(identity, "major_version", "major"))),
             "source_info": normalized_diff_list(
                 first_present(
-                    first_value(payload, "source_info_flags", "source_info", "sourceinfo"),
+                    first_value(fields, "source_info_flags", "source_info", "sourceinfo"),
                     first_value(change, "source_info_flags", "source_info", "sourceinfo"),
                 )
             ),
             "file_attributes": normalized_diff_list(
                 first_present(
-                    first_value(payload, "file_attribute_names", "file_attributes", "attributes"),
+                    first_value(fields, "file_attribute_names", "file_attributes", "attributes"),
                     first_value(change, "file_attribute_names", "file_attributes", "attributes"),
                 )
             ),
             "record_cursor": record_cursor,
             "v4_extent_count": normalized_int_text(
                 first_present(
-                    first_value(payload, "v4_extent_count", "extent_count", "extentcount"),
+                    first_value(fields, "v4_extent_count", "extent_count", "extentcount"),
                     first_value(v4_extent_evidence, "extent_count", "v4_extent_count", "extentcount"),
                 )
             ),
@@ -316,14 +319,15 @@ def index_usn_state_replay_rows(rows: Sequence[Mapping[str, object]]) -> dict[st
     indexed: dict[str, dict[str, str]] = {}
     for row in rows:
         for transition in iter_usn_state_replay_rows(row):
-            frn = normalized_int_text(first_value(transition, "file_reference_number", "frn", "file_reference"))
-            cursor = normalized_int_text(first_value(transition, "record_cursor", "record_offset", "offset", "byte_offset"))
-            usn = normalized_int_text(first_value(transition, "usn", "usn_number"))
-            transition_name = normalized_diff_value(first_value(transition, "transition", "transition_type", "state_transition"))
-            timestamp = normalized_diff_value(first_value(transition, "timestamp", "event_time", "time_created"))
-            previous_path = normalized_diff_value(first_value(transition, "previous_path", "old_path", "source_path"))
-            new_path = normalized_diff_value(first_value(transition, "new_path", "path_candidate", "target_path"))
-            file_name = normalized_diff_value(first_value(transition, "file_name", "filename", "name"))
+            fields = normalized_fields(transition)
+            frn = normalized_int_text(first_value(fields, "file_reference_number", "frn", "file_reference"))
+            cursor = normalized_int_text(first_value(fields, "record_cursor", "record_offset", "offset", "byte_offset"))
+            usn = normalized_int_text(first_value(fields, "usn", "usn_number"))
+            transition_name = normalized_diff_value(first_value(fields, "transition", "transition_type", "state_transition"))
+            timestamp = normalized_diff_value(first_value(fields, "timestamp", "event_time", "time_created"))
+            previous_path = normalized_diff_value(first_value(fields, "previous_path", "old_path", "source_path"))
+            new_path = normalized_diff_value(first_value(fields, "new_path", "path_candidate", "target_path"))
+            file_name = normalized_diff_value(first_value(fields, "file_name", "filename", "name"))
             key = usn_state_replay_diff_key(
                 usn=usn,
                 cursor=cursor,
@@ -344,32 +348,26 @@ def index_usn_state_replay_rows(rows: Sequence[Mapping[str, object]]) -> dict[st
                 "previous_path": previous_path,
                 "new_path": new_path,
                 "file_name": file_name,
-                "state_effect": normalized_diff_value(first_value(transition, "state_effect", "effect")),
+                "state_effect": normalized_diff_value(first_value(fields, "state_effect", "effect")),
             }
     return indexed
 
 
 def iter_usn_state_replay_rows(row: Mapping[str, object]) -> Iterable[Mapping[str, object]]:
-    payload = usn_diff_row_payload(row)
-    replay = (
-        payload.get("usn_replay_inventory_profile")
-        if isinstance(payload.get("usn_replay_inventory_profile"), Mapping)
-        else {}
-    )
+    payload = diff_row_payload(row)
+    replay = mapping_field(payload, "usn_replay_inventory_profile")
     state_preview = (
         replay.get("bounded_state_replay_preview")
         if isinstance(replay.get("bounded_state_replay_preview"), Mapping)
-        else payload.get("bounded_state_replay_preview")
-        if isinstance(payload.get("bounded_state_replay_preview"), Mapping)
-        else {}
+        else mapping_field(payload, "bounded_state_replay_preview")
     )
-    transitions = state_preview.get("transitions") if isinstance(state_preview, Mapping) else None
+    transitions = state_preview.get("transitions")
     if isinstance(transitions, Sequence) and not isinstance(transitions, (str, bytes, bytearray)):
         for transition in transitions:
             if isinstance(transition, Mapping):
                 yield transition
         return
-    if first_value(payload, "transition", "transition_type", "state_transition"):
+    if first_value(normalized_fields(payload), "transition", "transition_type", "state_transition"):
         yield payload
 
 
@@ -392,16 +390,6 @@ def usn_state_replay_diff_key(
     return "|".join(item for item in (frn, transition, file_name, cursor) if item)
 
 
-def usn_diff_row_payload(row: Mapping[str, object]) -> Mapping[str, object]:
-    details = row.get("details")
-    if not isinstance(details, Mapping):
-        return row
-    payload = dict(details)
-    for key, value in row.items():
-        if key == "details":
-            continue
-        payload.setdefault(key, value)
-    return payload
 
 
 def usn_diff_key(*, usn: str, frn: str, name: str, record_cursor: str) -> str:

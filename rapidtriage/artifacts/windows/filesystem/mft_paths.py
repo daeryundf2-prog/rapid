@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
-from .values import count_values
+from .values import count_values, mapping_field, mapping_items
 
 
 def nearest_mft_path_cache(
@@ -38,11 +38,7 @@ def build_mft_bounded_path_cache(records: Sequence[Mapping[str, object]]) -> dic
         if record_number < 0:
             continue
         file_name_entry = mft_preferred_file_name_entry(record)
-        parent_reference = (
-            file_name_entry.get("parent_reference")
-            if isinstance(file_name_entry.get("parent_reference"), Mapping)
-            else {}
-        )
+        parent_reference = mapping_field(file_name_entry, "parent_reference")
         name = str(file_name_entry.get("file_name") or "")
         if not name:
             path_candidates = [str(item) for item in record.get("path_candidates") or [] if item]
@@ -106,7 +102,7 @@ def mft_bounded_path_cache_profile(
 
 
 def mft_preferred_file_name_entry(record: Mapping[str, object]) -> dict[str, object]:
-    entries = [item for item in record.get("file_name_entries") or [] if isinstance(item, Mapping)]
+    entries = mapping_items(record, "file_name_entries")
     if not entries:
         return {}
     namespace_rank = {"WIN32": 0, "WIN32_AND_DOS": 1, "POSIX": 2, "DOS": 3}
@@ -200,9 +196,9 @@ def mft_path_reconstruction_profile(
     file_path: str,
     bounded_parent_path: Mapping[str, object] | None = None,
 ) -> dict[str, object]:
-    file_name_entries = [item for item in record.get("file_name_entries") or [] if isinstance(item, Mapping)]
+    file_name_entries = mapping_items(record, "file_name_entries")
     primary = file_name_entries[0] if file_name_entries else {}
-    parent_reference = primary.get("parent_reference") if isinstance(primary.get("parent_reference"), Mapping) else {}
+    parent_reference = mapping_field(primary, "parent_reference")
     path_candidates = [str(item) for item in record.get("path_candidates") or [] if item]
     best_name = str(primary.get("file_name") or file_path or "")
     bounded_path = bounded_parent_path if isinstance(bounded_parent_path, Mapping) else {}

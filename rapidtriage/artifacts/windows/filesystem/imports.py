@@ -30,7 +30,7 @@ from .source_files import (
     _ImportSnapshot,
     file_hashes,
 )
-from .values import first_value, normalize_key, truthy
+from .values import first_value, normalized_fields, truthy
 
 SUPPORTED_SUFFIXES = {".csv", ".json", ".jsonl", ".ndjson"}
 MFT_HINTS = ("mft", "mftexcmd", "$mft")
@@ -193,7 +193,7 @@ def build_filesystem_record(
     source_path: Path | None = None,
 ) -> ArtifactRecord:
     resolved = str(source_path if source_path is not None else path.resolve())
-    lowered = {normalize_key(key): value for key, value in row.items()}
+    lowered = normalized_fields(row)
     artifact_type = "mft-record" if family == "mft" else "usn-record"
     file_path = str(first_value(lowered, "fullpath", "path", "filename", "name") or "")
     record_number = str(first_value(lowered, "entrynumber", "recordnumber", "filerecordnumber", "frn") or "")

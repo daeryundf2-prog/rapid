@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import datetime as dt
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from pathlib import Path
 
 from ....core import collection_index
@@ -58,21 +58,10 @@ def collect_signature_mismatch_artifacts(root: Path) -> Iterable[ArtifactRecord]
                 f" · 불일치 {stats['mismatch_count']:,}개"
             )
         stats["files_seen"] += 1
-        if path.name.startswith("$I") or path.name.startswith("$R"):
-            stats["skipped_recycle_bin_index_or_data"] += 1
-            continue
         actual_extension = path.suffix.lower()
-        if not actual_extension:
-            stats["skipped_extensionless"] += 1
-            continue
-        if path.name.startswith("~$"):
-            # Office owner/lock files reuse the document extension but hold the
-            # editing user's name, never the document format.
-            stats["skipped_office_owner_lock_files"] += 1
-            continue
-        if path.name.startswith("._"):
-            # macOS AppleDouble resource-fork companions (``._name.pdf``).
-            stats["skipped_appledouble_resource_forks"] += 1
+        skip_counter = _signature_skip_counter(path.name, actual_extension)
+        if skip_counter:
+            stats[skip_counter] += 1
             continue
         expected_kinds = SIGNATURE_EXPECTED_KINDS_BY_EXTENSION.get(actual_extension)
         blob = read_prefix(path, SIGNATURE_SCAN_LIMIT)
@@ -81,85 +70,14 @@ def collect_signature_mismatch_artifacts(root: Path) -> Iterable[ArtifactRecord]
             continue
         stats["files_scanned"] += 1
         content = sniff_content_kind(blob)
-        detected_kind = str(content["kind"])
-        mismatch_direction = ""
-        if expected_kinds is not None:
-            if detected_kind not in expected_kinds:
-                mismatch_direction = (
-                    "magic-not-expected-for-extension"
-                    if content["basis"] == "magic"
-                    else "extension-expected-signature-missing"
-                )
-        elif content["basis"] == "magic" and detected_kind in SIGNATURE_STRICT_MAGIC_KINDS:
-            # An extension without a rule carrying a strong magic (a PE or JPEG
-            # renamed to ``.txt``) is flagged only for executable/image/document
-            # kinds; containers such as SQLite/OLE/ZIP live behind countless
-            # application-specific extensions and are not mismatches.
-            if actual_extension not in SIGNATURE_TOLERATED_EXTENSIONS.get(detected_kind, frozenset()):
-                mismatch_direction = "magic-not-expected-for-extension"
+        mismatch_direction = _signature_mismatch_direction(actual_extension, expected_kinds, content)
         if not mismatch_direction:
             if expected_kinds is None:
                 stats["skipped_extension_without_rule"] += 1
             continue
         stats["mismatch_count"] += 1
         by_extension[actual_extension] = by_extension.get(actual_extension, 0) + 1
-        # WHY: a catalog-only file (RAPIDTRIAGE_E01_SELECTIVE) has no real NTFS path a bare
-        # path.stat() could stat; collection_index.indexed_stat answers it from the catalog row
-        # instead, so a catalog-only mismatch no longer aborts the whole scan.
-        stat_result = collection_index.indexed_stat(path)
-        expected_sorted = sorted(expected_kinds) if expected_kinds is not None else []
-        mismatch_class = signature_mismatch_class(detected_kind, expected_kinds)
-        record = ArtifactRecord(
-            provider=PROVIDER_NAME,
-            artifact_type="file-signature-mismatch",
-            path=str(path.resolve()),
-            supported=True,
-            details={
-                "parser": "windows-file-signature-mismatch",
-                "parser_version": PARSER_VERSION,
-                "coverage_status": "full-scan-magic-header-check",
-                "reportability": "triage",
-                "source_path": str(path.resolve()),
-                "source_format": "filesystem-file",
-                "source_hashes": file_hashes(path),
-                "source_size": stat_result.st_size,
-                "source_file_mtime": dt.datetime.fromtimestamp(stat_result.st_mtime, dt.timezone.utc).isoformat(),
-                "actual_extension": actual_extension,
-                "detected_signature_kind": detected_kind,
-                "detected_content_basis": content["basis"],
-                "detected_content_label": CONTENT_KIND_LABELS_KO.get(detected_kind, detected_kind),
-                "signature_hex": content["signature_hex"],
-                "header_hex": blob[:16].hex(),
-                "content_entropy": content["entropy"],
-                "content_zero_ratio": content["zero_ratio"],
-                "expected_extensions": sorted(SIGNATURE_EXTENSIONS_BY_KIND.get(detected_kind, ())),
-                "expected_signature_kinds": expected_sorted,
-                "mismatch_direction": mismatch_direction,
-                "mismatch_class": mismatch_class,
-                "mismatch_class_label": SIGNATURE_MISMATCH_CLASS_LABELS_KO[mismatch_class],
-                "detected_content_category": CONTENT_CATEGORY_LABELS_KO.get(
-                    CONTENT_KIND_CATEGORIES.get(detected_kind, "unidentified"), "미식별"
-                ),
-                "risk_flags": [
-                    "signature-extension-mismatch",
-                    f"signature-mismatch:{mismatch_direction}",
-                    f"signature-mismatch-class:{mismatch_class}",
-                    # 갈래를 건너뛴 불일치만 사람이 먼저 봐야 한다.
-                    *(["signature-mismatch-disguise-candidate"] if mismatch_class == "cross-category" else []),
-                ],
-                "validation_required": True,
-                "validation_guidance": (
-                    "확장자와 파일 내용(매직 헤더/구조)이 일치하지 않습니다. 재할당된 클러스터에 덮어쓴 잔존물, "
-                    "의도적 위장, 손상 중 무엇인지 전체 파서와 MFT/USN 타임라인으로 확인한 뒤 보고서에 사용하십시오."
-                ),
-                "commercial_grade_ready": False,
-                "commercial_grade_blockers": [
-                    "full-file-type-parser-validation-required",
-                    "false-positive-extension-policy-required",
-                ],
-            },
-        )
-        pending.append(record)
+        pending.append(_signature_mismatch_record(path, blob, content, expected_kinds, mismatch_direction))
     summary = {
         "scan_bytes_per_file": SIGNATURE_SCAN_LIMIT,
         "file_count_cap": None,
@@ -174,6 +92,110 @@ def collect_signature_mismatch_artifacts(root: Path) -> Iterable[ArtifactRecord]
     for record in pending:
         record.details["signature_scan_summary"] = summary
         yield record
+
+
+def _signature_skip_counter(name: str, actual_extension: str) -> str:
+    """The scan counter of a file that has no extension expectation to check, else ``""``."""
+    if name.startswith(("$I", "$R")):
+        return "skipped_recycle_bin_index_or_data"
+    if not actual_extension:
+        return "skipped_extensionless"
+    if name.startswith("~$"):
+        # Office owner/lock files reuse the document extension but hold the
+        # editing user's name, never the document format.
+        return "skipped_office_owner_lock_files"
+    if name.startswith("._"):
+        # macOS AppleDouble resource-fork companions (``._name.pdf``).
+        return "skipped_appledouble_resource_forks"
+    return ""
+
+
+def _signature_mismatch_direction(
+    actual_extension: str, expected_kinds: frozenset[str] | None, content: Mapping[str, object]
+) -> str:
+    detected_kind = str(content["kind"])
+    if expected_kinds is not None:
+        if detected_kind in expected_kinds:
+            return ""
+        return (
+            "magic-not-expected-for-extension"
+            if content["basis"] == "magic"
+            else "extension-expected-signature-missing"
+        )
+    if content["basis"] == "magic" and detected_kind in SIGNATURE_STRICT_MAGIC_KINDS:
+        # An extension without a rule carrying a strong magic (a PE or JPEG
+        # renamed to ``.txt``) is flagged only for executable/image/document
+        # kinds; containers such as SQLite/OLE/ZIP live behind countless
+        # application-specific extensions and are not mismatches.
+        if actual_extension not in SIGNATURE_TOLERATED_EXTENSIONS.get(detected_kind, frozenset()):
+            return "magic-not-expected-for-extension"
+    return ""
+
+
+def _signature_mismatch_record(
+    path: Path,
+    blob: bytes,
+    content: Mapping[str, object],
+    expected_kinds: frozenset[str] | None,
+    mismatch_direction: str,
+) -> ArtifactRecord:
+    detected_kind = str(content["kind"])
+    # WHY: a catalog-only file (RAPIDTRIAGE_E01_SELECTIVE) has no real NTFS path a bare
+    # path.stat() could stat; collection_index.indexed_stat answers it from the catalog row
+    # instead, so a catalog-only mismatch no longer aborts the whole scan.
+    stat_result = collection_index.indexed_stat(path)
+    expected_sorted = sorted(expected_kinds) if expected_kinds is not None else []
+    mismatch_class = signature_mismatch_class(detected_kind, expected_kinds)
+    return ArtifactRecord(
+        provider=PROVIDER_NAME,
+        artifact_type="file-signature-mismatch",
+        path=str(path.resolve()),
+        supported=True,
+        details={
+            "parser": "windows-file-signature-mismatch",
+            "parser_version": PARSER_VERSION,
+            "coverage_status": "full-scan-magic-header-check",
+            "reportability": "triage",
+            "source_path": str(path.resolve()),
+            "source_format": "filesystem-file",
+            "source_hashes": file_hashes(path),
+            "source_size": stat_result.st_size,
+            "source_file_mtime": dt.datetime.fromtimestamp(stat_result.st_mtime, dt.timezone.utc).isoformat(),
+            "actual_extension": path.suffix.lower(),
+            "detected_signature_kind": detected_kind,
+            "detected_content_basis": content["basis"],
+            "detected_content_label": CONTENT_KIND_LABELS_KO.get(detected_kind, detected_kind),
+            "signature_hex": content["signature_hex"],
+            "header_hex": blob[:16].hex(),
+            "content_entropy": content["entropy"],
+            "content_zero_ratio": content["zero_ratio"],
+            "expected_extensions": sorted(SIGNATURE_EXTENSIONS_BY_KIND.get(detected_kind, ())),
+            "expected_signature_kinds": expected_sorted,
+            "mismatch_direction": mismatch_direction,
+            "mismatch_class": mismatch_class,
+            "mismatch_class_label": SIGNATURE_MISMATCH_CLASS_LABELS_KO[mismatch_class],
+            "detected_content_category": CONTENT_CATEGORY_LABELS_KO.get(
+                CONTENT_KIND_CATEGORIES.get(detected_kind, "unidentified"), "미식별"
+            ),
+            "risk_flags": [
+                "signature-extension-mismatch",
+                f"signature-mismatch:{mismatch_direction}",
+                f"signature-mismatch-class:{mismatch_class}",
+                # 갈래를 건너뛴 불일치만 사람이 먼저 봐야 한다.
+                *(["signature-mismatch-disguise-candidate"] if mismatch_class == "cross-category" else []),
+            ],
+            "validation_required": True,
+            "validation_guidance": (
+                "확장자와 파일 내용(매직 헤더/구조)이 일치하지 않습니다. 재할당된 클러스터에 덮어쓴 잔존물, "
+                "의도적 위장, 손상 중 무엇인지 전체 파서와 MFT/USN 타임라인으로 확인한 뒤 보고서에 사용하십시오."
+            ),
+            "commercial_grade_ready": False,
+            "commercial_grade_blockers": [
+                "full-file-type-parser-validation-required",
+                "false-positive-extension-policy-required",
+            ],
+        },
+    )
 
 
 CONTENT_KIND_LABELS_KO = {

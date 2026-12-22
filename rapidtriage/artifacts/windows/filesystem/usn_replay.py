@@ -14,21 +14,25 @@ from .usn_records import usn_scan_cursor_window_profile
 from .values import count_values
 
 
+def usn_transition_class(record: Mapping[str, object]) -> str:
+    reason_flags = set(str(item) for item in record.get("reason_flags") or [])
+    if "RENAME_OLD_NAME" in reason_flags:
+        return "rename-old-name"
+    if "RENAME_NEW_NAME" in reason_flags:
+        return "rename-new-name"
+    if "FILE_DELETE" in reason_flags:
+        return "delete"
+    if "FILE_CREATE" in reason_flags:
+        return "create"
+    return "metadata-change"
+
+
 def usn_replay_transition_profile(
     record: Mapping[str, object],
     bounded_mft_path: Mapping[str, object] | None = None,
 ) -> dict[str, object]:
-    reason_flags = set(str(item) for item in record.get("reason_flags") or [])
     bounded_path = bounded_mft_path if isinstance(bounded_mft_path, Mapping) else {}
-    transition = "metadata-change"
-    if "RENAME_OLD_NAME" in reason_flags:
-        transition = "rename-old-name"
-    elif "RENAME_NEW_NAME" in reason_flags:
-        transition = "rename-new-name"
-    elif "FILE_DELETE" in reason_flags:
-        transition = "delete"
-    elif "FILE_CREATE" in reason_flags:
-        transition = "create"
+    transition = usn_transition_class(record)
     return {
         "profile_version": "usn-replay-transition-v1",
         "transition_class": transition,
@@ -69,9 +73,7 @@ def usn_replay_inventory_profile(
     trusted_diff: Mapping[str, object] | None = None,
 ) -> dict[str, object]:
     path_cache = mft_path_cache or {}
-    transition_counts = count_values(
-        usn_replay_transition_profile(record)["transition_class"] for record in records
-    )
+    transition_counts = count_values(usn_transition_class(record) for record in records)
     rename_old = sum(1 for record in records if "RENAME_OLD_NAME" in set(record.get("reason_flags") or []))
     rename_new = sum(1 for record in records if "RENAME_NEW_NAME" in set(record.get("reason_flags") or []))
     bounded_replay_preview = usn_bounded_mft_replay_preview(records, path_cache)
@@ -133,6 +135,31 @@ def usn_replay_inventory_profile(
     }
 
 
+def _state_transition(
+    event: Mapping[str, object],
+    transition: str,
+    *,
+    previous_path: str,
+    new_path: str,
+    path_candidate: str,
+    state_effect: str,
+    confident: bool,
+    **extra: object,
+) -> dict[str, object]:
+    return {
+        **event,
+        "transition": transition,
+        "previous_path": previous_path,
+        "new_path": new_path,
+        "path_candidate": path_candidate,
+        "timeline_type": f"usn-state-{transition}",
+        "event_label": f"USN state {transition.replace('-', ' ')}",
+        "state_effect": state_effect,
+        **extra,
+        "confidence": "high" if confident else "medium",
+    }
+
+
 def usn_bounded_state_replay_preview(
     records: Sequence[Mapping[str, object]],
     mft_path_cache: Mapping[int, Mapping[str, object]] | None = None,
@@ -153,7 +180,7 @@ def usn_bounded_state_replay_preview(
         flags = set(str(item) for item in record.get("reason_flags") or [])
         parent_name_path = usn_parent_name_path_candidate(record, mft_path_cache or {})
         event_path = str(parent_name_path.get("path_candidate") or state.get(frn) or "")
-        base = {
+        event = {
             "file_reference_number": frn,
             "file_name": str(record.get("file_name") or ""),
             "timestamp": str(record.get("timestamp") or ""),
@@ -173,69 +200,39 @@ def usn_bounded_state_replay_preview(
             if event_path:
                 state[frn] = event_path
             transitions.append(
-                {
-                    **base,
-                    "transition": "create",
-                    "previous_path": previous_path,
-                    "new_path": event_path,
-                    "path_candidate": event_path,
-                    "timeline_type": "usn-state-create",
-                    "event_label": "USN state create",
-                    "state_effect": "set-current-path",
-                    "confidence": "high" if event_path else "medium",
-                }
+                _state_transition(
+                    event, "create", previous_path=previous_path, new_path=event_path, path_candidate=event_path,
+                    state_effect="set-current-path", confident=bool(event_path),
+                )
             )
         if "RENAME_OLD_NAME" in flags:
             previous_path = event_path or state.get(frn, "")
-            pending_renames[frn] = {**base, "old_path": previous_path}
+            pending_renames[frn] = {"old_path": previous_path, "record_cursor": event["record_cursor"]}
             transitions.append(
-                {
-                    **base,
-                    "transition": "rename-old-name",
-                    "previous_path": previous_path,
-                    "new_path": "",
-                    "path_candidate": previous_path,
-                    "timeline_type": "usn-state-rename-old-name",
-                    "event_label": "USN state rename old name",
-                    "state_effect": "pending-rename-old-name",
-                    "confidence": "high" if previous_path else "medium",
-                }
+                _state_transition(
+                    event, "rename-old-name", previous_path=previous_path, new_path="", path_candidate=previous_path,
+                    state_effect="pending-rename-old-name", confident=bool(previous_path),
+                )
             )
         if "RENAME_NEW_NAME" in flags:
             pending = pending_renames.pop(frn, {})
             previous_path = str(pending.get("old_path") or state.get(frn) or "")
-            new_path = event_path
-            if new_path:
-                state[frn] = new_path
+            if event_path:
+                state[frn] = event_path
             transitions.append(
-                {
-                    **base,
-                    "transition": "rename-new-name",
-                    "previous_path": previous_path,
-                    "new_path": new_path,
-                    "path_candidate": new_path,
-                    "timeline_type": "usn-state-rename-new-name",
-                    "event_label": "USN state rename new name",
-                    "state_effect": "update-current-path",
-                    "paired_old_record_cursor": pending.get("record_cursor", ""),
-                    "confidence": "high" if previous_path and new_path else "medium",
-                }
+                _state_transition(
+                    event, "rename-new-name", previous_path=previous_path, new_path=event_path, path_candidate=event_path,
+                    state_effect="update-current-path", confident=bool(previous_path and event_path),
+                    paired_old_record_cursor=pending.get("record_cursor", ""),
+                )
             )
         if "FILE_DELETE" in flags:
-            previous_path = state.get(frn) or event_path
-            state.pop(frn, None)
+            previous_path = state.pop(frn, "") or event_path
             transitions.append(
-                {
-                    **base,
-                    "transition": "delete",
-                    "previous_path": previous_path,
-                    "new_path": "",
-                    "path_candidate": previous_path,
-                    "timeline_type": "usn-state-delete",
-                    "event_label": "USN state delete",
-                    "state_effect": "remove-current-path",
-                    "confidence": "high" if previous_path else "medium",
-                }
+                _state_transition(
+                    event, "delete", previous_path=previous_path, new_path="", path_candidate=previous_path,
+                    state_effect="remove-current-path", confident=bool(previous_path),
+                )
             )
 
     return {
@@ -280,84 +277,51 @@ def usn_timeline_review_candidates(
 ) -> list[dict[str, object]]:
     candidates: list[dict[str, object]] = []
     for index, pair in enumerate(rename_pair_preview.get("pairs") or []):
-        if not isinstance(pair, Mapping):
-            continue
-        if pair.get("old_timestamp"):
-            candidates.append(
-                usn_timeline_candidate(
-                    event_type="usn-rename-old-name",
-                    timestamp=str(pair.get("old_timestamp") or ""),
-                    label=f"USN rename old name: {pair.get('old_name') or ''}",
-                    source=pair,
-                    source_index=index,
-                    cursor_key="old_record_cursor",
-                    path_key="old_path_candidate",
-                    name_key="old_name",
+        for side in ("old", "new"):
+            if pair.get(f"{side}_timestamp"):
+                candidates.append(
+                    usn_timeline_candidate(
+                        event_type=f"usn-rename-{side}-name",
+                        label=f"USN rename {side} name: {pair.get(f'{side}_name') or ''}",
+                        source=pair,
+                        source_index=index,
+                        side=side,
+                        name_key=f"{side}_name",
+                    )
                 )
-            )
-        if pair.get("new_timestamp"):
-            candidates.append(
-                usn_timeline_candidate(
-                    event_type="usn-rename-new-name",
-                    timestamp=str(pair.get("new_timestamp") or ""),
-                    label=f"USN rename new name: {pair.get('new_name') or ''}",
-                    source=pair,
-                    source_index=index,
-                    cursor_key="new_record_cursor",
-                    path_key="new_path_candidate",
-                    name_key="new_name",
-                )
-            )
     for index, item in enumerate(delete_lifecycle_preview.get("candidates") or []):
-        if not isinstance(item, Mapping):
-            continue
-        if item.get("create_timestamp"):
-            candidates.append(
-                usn_timeline_candidate(
-                    event_type="usn-file-create",
-                    timestamp=str(item.get("create_timestamp") or ""),
-                    label=f"USN file create: {item.get('file_name') or ''}",
-                    source=item,
-                    source_index=index,
-                    cursor_key="create_record_cursor",
-                    path_key="create_path_candidate",
-                    name_key="file_name",
+        for side in ("create", "delete"):
+            if item.get(f"{side}_timestamp"):
+                candidates.append(
+                    usn_timeline_candidate(
+                        event_type=f"usn-file-{side}",
+                        label=f"USN file {side}: {item.get('file_name') or ''}",
+                        source=item,
+                        source_index=index,
+                        side=side,
+                        name_key="file_name",
+                    )
                 )
-            )
-        if item.get("delete_timestamp"):
-            candidates.append(
-                usn_timeline_candidate(
-                    event_type="usn-file-delete",
-                    timestamp=str(item.get("delete_timestamp") or ""),
-                    label=f"USN file delete: {item.get('file_name') or ''}",
-                    source=item,
-                    source_index=index,
-                    cursor_key="delete_record_cursor",
-                    path_key="delete_path_candidate",
-                    name_key="file_name",
-                )
-            )
     return candidates[:50]
 
 
 def usn_timeline_candidate(
     *,
     event_type: str,
-    timestamp: str,
     label: str,
     source: Mapping[str, object],
     source_index: int,
-    cursor_key: str,
-    path_key: str,
+    side: str,
     name_key: str,
 ) -> dict[str, object]:
+    """One timeline event from the ``<side>_*`` fields of a rename pair or delete lifecycle."""
     return {
-        "timestamp": timestamp,
+        "timestamp": str(source.get(f"{side}_timestamp") or ""),
         "timeline_type": event_type,
         "event_label": label.strip(),
         "file_name": str(source.get(name_key) or ""),
-        "path_candidate": str(source.get(path_key) or ""),
-        "record_cursor": source.get(cursor_key, ""),
+        "path_candidate": str(source.get(f"{side}_path_candidate") or ""),
+        "record_cursor": source.get(f"{side}_record_cursor", ""),
         "file_reference_number": source.get("file_reference_number", ""),
         "confidence": str(source.get("confidence") or ""),
         "source_index": source_index,
@@ -551,13 +515,12 @@ def usn_bounded_mft_replay_preview(
     for record, correlation in zip(records, correlations):
         if not correlation.get("path_candidate"):
             continue
-        transition = usn_replay_transition_profile(record, correlation)
         samples.append(
             {
                 "usn": record.get("usn", ""),
                 "record_cursor": record.get("record_cursor", record.get("record_offset", "")),
                 "timestamp": str(record.get("timestamp") or ""),
-                "transition_class": transition["transition_class"],
+                "transition_class": usn_transition_class(record),
                 "reason_flags": list(record.get("reason_flags") or []),
                 "file_reference_number": correlation.get("file_reference_number", ""),
                 "parent_file_reference_number": correlation.get("parent_file_reference_number", ""),

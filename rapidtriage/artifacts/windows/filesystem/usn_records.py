@@ -49,6 +49,34 @@ USN_SOURCE_INFO_FLAGS = {
     0x00000004: "REPLICATION_MANAGEMENT",
     0x00000008: "CLIENT_REPLICATION_MANAGEMENT",
 }
+USN_V2_LAYOUT = {
+    "minimum_length": 60,
+    "file_reference_offset": 8,
+    "parent_reference_offset": 16,
+    "reference_size": 8,
+    "usn_offset": 24,
+    "timestamp_offset": 32,
+    "reason_offset": 40,
+    "source_info_offset": 44,
+    "security_id_offset": 48,
+    "file_attributes_offset": 52,
+    "name_length_offset": 56,
+    "name_offset_offset": 58,
+}
+USN_V3_LAYOUT = {
+    "minimum_length": 76,
+    "file_reference_offset": 8,
+    "parent_reference_offset": 24,
+    "reference_size": 16,
+    "usn_offset": 40,
+    "timestamp_offset": 48,
+    "reason_offset": 56,
+    "source_info_offset": 60,
+    "security_id_offset": 64,
+    "file_attributes_offset": 68,
+    "name_length_offset": 72,
+    "name_offset_offset": 74,
+}
 
 
 def usn_cursor_pagination_profile(record: Mapping[str, object]) -> dict[str, object]:
@@ -207,47 +235,18 @@ def parse_usn_record_at(blob: bytes, offset: int) -> dict[str, object] | None:
     record_blob = blob[offset : offset + length]
     if major == 4:
         return parse_usn_v4_record(record_blob, offset)
-    if major == 2:
-        layout = {
-            "minimum_length": 60,
-            "file_reference_offset": 8,
-            "parent_reference_offset": 16,
-            "reference_size": 8,
-            "usn_offset": 24,
-            "timestamp_offset": 32,
-            "reason_offset": 40,
-            "source_info_offset": 44,
-            "security_id_offset": 48,
-            "file_attributes_offset": 52,
-            "name_length_offset": 56,
-            "name_offset_offset": 58,
-        }
-    else:
-        layout = {
-            "minimum_length": 76,
-            "file_reference_offset": 8,
-            "parent_reference_offset": 24,
-            "reference_size": 16,
-            "usn_offset": 40,
-            "timestamp_offset": 48,
-            "reason_offset": 56,
-            "source_info_offset": 60,
-            "security_id_offset": 64,
-            "file_attributes_offset": 68,
-            "name_length_offset": 72,
-            "name_offset_offset": 74,
-        }
-    if length < int(layout["minimum_length"]):
+    layout = USN_V2_LAYOUT if major == 2 else USN_V3_LAYOUT
+    if length < layout["minimum_length"]:
         return None
-    name_length = int_from(record_blob, int(layout["name_length_offset"]), 2)
-    name_offset = int_from(record_blob, int(layout["name_offset_offset"]), 2)
-    if name_offset < int(layout["minimum_length"]) or name_length <= 0 or name_offset + name_length > length:
+    name_length = int_from(record_blob, layout["name_length_offset"], 2)
+    name_offset = int_from(record_blob, layout["name_offset_offset"], 2)
+    if name_offset < layout["minimum_length"] or name_length <= 0 or name_offset + name_length > length:
         return None
-    filetime_value = int_from(record_blob, int(layout["timestamp_offset"]), 8)
+    filetime_value = int_from(record_blob, layout["timestamp_offset"], 8)
     timestamp = filetime_to_iso(filetime_value)
-    reason = int_from(record_blob, int(layout["reason_offset"]), 4)
-    source_info = int_from(record_blob, int(layout["source_info_offset"]), 4)
-    file_attributes = int_from(record_blob, int(layout["file_attributes_offset"]), 4)
+    reason = int_from(record_blob, layout["reason_offset"], 4)
+    source_info = int_from(record_blob, layout["source_info_offset"], 4)
+    file_attributes = int_from(record_blob, layout["file_attributes_offset"], 4)
     reason_flag_names = reason_flags(reason)
     unknown_reason_mask = unknown_flag_mask(reason, USN_REASON_FLAGS)
     unknown_source_info_mask = unknown_flag_mask(source_info, USN_SOURCE_INFO_FLAGS)
@@ -272,8 +271,8 @@ def parse_usn_record_at(blob: bytes, offset: int) -> dict[str, object] | None:
     )
     validation_status = "valid" if not validation_warnings else "valid-with-warnings"
     parser_confidence = 0.85 if validation_status == "valid" else 0.7
-    file_reference_number = int_from(record_blob, int(layout["file_reference_offset"]), int(layout["reference_size"]))
-    parent_file_reference_number = int_from(record_blob, int(layout["parent_reference_offset"]), int(layout["reference_size"]))
+    file_reference_number = int_from(record_blob, layout["file_reference_offset"], layout["reference_size"])
+    parent_file_reference_number = int_from(record_blob, layout["parent_reference_offset"], layout["reference_size"])
     record_end_offset = offset + length
     record_payload_bytes = name_offset + name_length
     return {
@@ -289,11 +288,11 @@ def parse_usn_record_at(blob: bytes, offset: int) -> dict[str, object] | None:
         "minor_version": int_from(record_blob, 6, 2),
         "file_reference_number": file_reference_number,
         "parent_file_reference_number": parent_file_reference_number,
-        "file_reference_number_decoded": decode_usn_file_reference(file_reference_number, int(layout["reference_size"])),
+        "file_reference_number_decoded": decode_usn_file_reference(file_reference_number, layout["reference_size"]),
         "parent_file_reference_number_decoded": decode_usn_file_reference(
-            parent_file_reference_number, int(layout["reference_size"])
+            parent_file_reference_number, layout["reference_size"]
         ),
-        "usn": int_from(record_blob, int(layout["usn_offset"]), 8),
+        "usn": int_from(record_blob, layout["usn_offset"], 8),
         "timestamp": timestamp,
         "timestamp_filetime": filetime_value,
         "reason": reason_string(reason),
@@ -303,7 +302,7 @@ def parse_usn_record_at(blob: bytes, offset: int) -> dict[str, object] | None:
         "source_info": source_info,
         "source_info_flags": flag_names(source_info, USN_SOURCE_INFO_FLAGS),
         "unknown_source_info_mask": unknown_source_info_mask,
-        "security_id": int_from(record_blob, int(layout["security_id_offset"]), 4),
+        "security_id": int_from(record_blob, layout["security_id_offset"], 4),
         "file_attributes": file_attributes,
         "file_attribute_names": flag_names(file_attributes, NTFS_FILE_ATTRIBUTE_NAMES),
         "unknown_file_attribute_mask": unknown_file_attribute_mask,
@@ -319,7 +318,7 @@ def parse_usn_record_at(blob: bytes, offset: int) -> dict[str, object] | None:
         "validation_checks": {
             "record_length_aligned": length % 8 == 0,
             "record_cursor_progresses": record_end_offset > offset,
-            "filename_bounds_valid": name_offset >= int(layout["minimum_length"]) and name_offset + name_length <= length,
+            "filename_bounds_valid": name_offset >= layout["minimum_length"] and name_offset + name_length <= length,
             "filename_utf16_valid": file_name_decode_status == "valid",
             "filetime_plausible": bool(timestamp),
             "version_supported": major in {2, 3},

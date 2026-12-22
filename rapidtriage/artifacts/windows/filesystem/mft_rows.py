@@ -22,20 +22,14 @@ from .constants import (
     PARSER_VERSION,
     PROVIDER_NAME,
 )
-from .manifests import (
-    mft_parser_depth_manifest,
-    ntfs_record_source_viewer_locator,
-    ntfs_report_citation_manifest,
-)
+from .manifests import attach_record_review
 from .mft_paths import mft_path_reconstruction_profile
 from .mft_records import parse_mft_record_headers
 from .mft_timestamps import mft_timestamp_stomping_analysis
 from .review import (
     mft_full_parser_profile,
-    ntfs_analyst_review_profile,
     ntfs_commercial_uplift_evidence,
     ntfs_core_accuracy_gates,
-    ntfs_native_depth_readiness_profile,
     ntfs_report_grade_assessment,
     ntfs_validation_matrix,
 )
@@ -45,6 +39,8 @@ from .values import (
     count_values,
     extract_path_candidates,
     extract_utf16_strings,
+    mapping_field,
+    mapping_items,
 )
 
 
@@ -59,17 +55,24 @@ def build_mft_inventory_record(
     mft_records = parse_mft_record_headers(blob)
     strings = extract_utf16_strings(blob)
     path_candidates = extract_path_candidates(strings)
+    source_path = str(path.resolve())
+    record_statuses = [record.get("validation_status") for record in mft_records]
+    sequence_statuses = [mapping_field(record, "sequence_validation").get("status") for record in mft_records]
+    timestamp_statuses = [mapping_field(record, "timestamp_validation").get("status") for record in mft_records]
+    record_validation_counts = count_values(record_statuses)
+    attribute_type_counts = count_many(record.get("attribute_types") for record in mft_records)
     validation_checks = {
         "has_native_records": bool(mft_records),
-        "has_valid_record_headers": any(record.get("validation_status") == "valid" for record in mft_records),
-        "has_sequence_validation": any((record.get("sequence_validation") or {}).get("status") for record in mft_records if isinstance(record.get("sequence_validation"), Mapping)),
-        "has_timestamp_validation": any((record.get("timestamp_validation") or {}).get("status") for record in mft_records if isinstance(record.get("timestamp_validation"), Mapping)),
+        "has_valid_record_headers": "valid" in record_statuses,
+        "has_sequence_validation": any(sequence_statuses),
+        "has_timestamp_validation": any(timestamp_statuses),
         "attribute_list_resolution_available": False,
         "full_nonresident_runlist_decode_available": False,
         "full_volume_path_reconstruction_available": False,
     }
+    validation_matrix = ntfs_validation_matrix(validation_checks)
     report_grade = ntfs_report_grade_assessment(
-        ntfs_validation_matrix(validation_checks),
+        validation_matrix,
         validation_required=True,
         gap_ids=["#12"],
         blockers=MFT_REPORT_GRADE_BLOCKERS,
@@ -77,14 +80,14 @@ def build_mft_inventory_record(
     return ArtifactRecord(
         provider=PROVIDER_NAME,
         artifact_type="mft-file",
-        path=str(path.resolve()),
+        path=source_path,
         supported=False,
         details={
             "parser": "windows-mft-native-inventory",
             "parser_version": PARSER_VERSION,
             "coverage_status": "native-header-string-scan",
             "reportability": "inventory-only",
-            "source_path": str(path.resolve()),
+            "source_path": source_path,
             "source_format": "ntfs-mft",
             "source_hashes": dict(resolved_source_hashes),
             "size": stat_result.st_size,
@@ -103,18 +106,10 @@ def build_mft_inventory_record(
                     "requires per-record build_native_mft_record output."
                 ),
             },
-            "record_validation_counts": count_values(record.get("validation_status") for record in mft_records),
-            "sequence_validation_counts": count_values(
-                (record.get("sequence_validation") or {}).get("status")
-                for record in mft_records
-                if isinstance(record.get("sequence_validation"), Mapping)
-            ),
-            "timestamp_validation_counts": count_values(
-                (record.get("timestamp_validation") or {}).get("status")
-                for record in mft_records
-                if isinstance(record.get("timestamp_validation"), Mapping)
-            ),
-            "native_attribute_type_counts": count_many(record.get("attribute_types") for record in mft_records),
+            "record_validation_counts": record_validation_counts,
+            "sequence_validation_counts": count_values(sequence_statuses),
+            "timestamp_validation_counts": count_values(timestamp_statuses),
+            "native_attribute_type_counts": attribute_type_counts,
             "record_header_samples": mft_records[:50],
             "extracted_string_count": len(strings),
             "path_candidates": path_candidates[:50],
@@ -124,25 +119,25 @@ def build_mft_inventory_record(
             "core_accuracy_gates": ntfs_core_accuracy_gates(
                 "mft-file",
                 {
-                    "source_path": str(path.resolve()),
+                    "source_path": source_path,
                     "source_hashes": dict(resolved_source_hashes),
                     "record_header_samples": mft_records[:50],
                     "path_candidates": path_candidates[:50],
                     "validation_checks": validation_checks,
                 },
             ),
-            "ntfs_validation_matrix": ntfs_validation_matrix(validation_checks),
+            "ntfs_validation_matrix": validation_matrix,
             "ntfs_report_grade_assessment": report_grade,
             "ntfs_native_capabilities": NTFS_FILESYSTEM_CAPABILITIES,
             "mft_full_parser_profile": mft_full_parser_profile(
                 artifact_scope="inventory",
                 details={
-                    "source_path": str(path.resolve()),
+                    "source_path": source_path,
                     "source_hashes": dict(resolved_source_hashes),
                     "native_record_count": len(mft_records),
                     "scan_bytes": len(blob),
-                    "record_validation_counts": count_values(record.get("validation_status") for record in mft_records),
-                    "native_attribute_type_counts": count_many(record.get("attribute_types") for record in mft_records),
+                    "record_validation_counts": record_validation_counts,
+                    "native_attribute_type_counts": attribute_type_counts,
                     "path_candidates": path_candidates[:50],
                     "validation_checks": validation_checks,
                     "ntfs_report_grade_assessment": report_grade,
@@ -151,10 +146,10 @@ def build_mft_inventory_record(
             "commercial_uplift_evidence": ntfs_commercial_uplift_evidence(
                 "mft",
                 {
-                    "source_path": str(path.resolve()),
+                    "source_path": source_path,
                     "source_hashes": dict(resolved_source_hashes),
                     "artifact_type": "mft-file",
-                    "ntfs_validation_matrix": ntfs_validation_matrix(validation_checks),
+                    "ntfs_validation_matrix": validation_matrix,
                     "ntfs_report_grade_assessment": report_grade,
                     "native_record_count": len(mft_records),
                     "scan_bytes": len(blob),
@@ -226,10 +221,10 @@ def build_native_mft_record(
     source_path_text = resolved_source_path or str(path.resolve())
     path_candidates = list(record.get("path_candidates") or [])
     file_path = str(path_candidates[0]) if path_candidates else ""
-    standard_information = record.get("standard_information") if isinstance(record.get("standard_information"), Mapping) else {}
+    standard_information = mapping_field(record, "standard_information")
     file_name_entries = list(record.get("file_name_entries") or [])
     primary_file_name = file_name_entries[0] if file_name_entries and isinstance(file_name_entries[0], Mapping) else {}
-    timestamps = standard_information.get("timestamps") if isinstance(standard_information.get("timestamps"), Mapping) else {}
+    timestamps = mapping_field(standard_information, "timestamps")
     timestamp = str(timestamps.get("modified_at") or timestamps.get("created_at") or "")
     timestamp_source = "$STANDARD_INFORMATION" if timestamp else "not_available_native_mft_attributes"
     parent_reference = primary_file_name.get("parent_reference_raw") if isinstance(primary_file_name, Mapping) else ""
@@ -331,25 +326,7 @@ def build_native_mft_record(
         "raw": dict(record),
         "raw_preview": json.dumps(record, ensure_ascii=False, sort_keys=True)[:2000],
     }
-    details["ntfs_validation_matrix"] = ntfs_validation_matrix(details["validation_checks"])
-    details["ntfs_report_grade_assessment"] = ntfs_report_grade_assessment(
-        details["ntfs_validation_matrix"],
-        validation_required=True,
-        gap_ids=["#12"],
-        blockers=MFT_REPORT_GRADE_BLOCKERS,
-    )
-    details["ntfs_report_citation_manifest"] = ntfs_report_citation_manifest("mft", details)
-    details["ntfs_report_citation_manifest_hash"] = details["ntfs_report_citation_manifest"]["manifest_sha256"]
-    details["source_viewer_locator"] = ntfs_record_source_viewer_locator("mft", details)
-    details["ntfs_record_locator_profile"] = details["source_viewer_locator"]
-    details["ntfs_native_capabilities"] = NTFS_FILESYSTEM_CAPABILITIES
-    details["mft_full_parser_profile"] = mft_full_parser_profile("record", details)
-    details["mft_parser_depth_manifest"] = mft_parser_depth_manifest(details)
-    details["mft_parser_depth_manifest_hash"] = details["mft_parser_depth_manifest"]["manifest_sha256"]
-    details["ntfs_native_depth_readiness_profile"] = ntfs_native_depth_readiness_profile("mft", "record", details)
-    details["commercial_grade_blockers"] = details["ntfs_report_grade_assessment"]["blockers"]
-    details["commercial_uplift_evidence"] = ntfs_commercial_uplift_evidence("mft", details)
-    details["ntfs_analyst_review_profile"] = ntfs_analyst_review_profile("mft", "record", details)
+    attach_record_review("mft", details)
     details["forensic_review"] = build_forensic_review(
         gap_id="#12",
         artifact_goal="$MFT native FILE record evidence",
@@ -378,7 +355,7 @@ def build_native_mft_record(
 
 def mft_record_evidence(record: Mapping[str, object], file_path: str) -> dict[str, object]:
     attributes = list(record.get("attributes") or [])
-    standard_information = record.get("standard_information") if isinstance(record.get("standard_information"), Mapping) else {}
+    standard_information = mapping_field(record, "standard_information")
     file_name_entries = list(record.get("file_name_entries") or [])
     attribute_list_entries = list(record.get("attribute_list_entries") or [])
     data_attributes = list(record.get("data_attributes") or [])
@@ -405,14 +382,10 @@ def mft_record_evidence(record: Mapping[str, object], file_path: str) -> dict[st
         for item in data_attributes
         if isinstance(item, Mapping) and not bool(item.get("resident"))
     ]
-    sequence_validation = record.get("sequence_validation") if isinstance(record.get("sequence_validation"), Mapping) else {}
-    usa_fixup_application = (
-        record.get("usa_fixup_application")
-        if isinstance(record.get("usa_fixup_application"), Mapping)
-        else {}
-    )
-    timestamp_validation = record.get("timestamp_validation") if isinstance(record.get("timestamp_validation"), Mapping) else {}
-    validation_checks = record.get("validation_checks") if isinstance(record.get("validation_checks"), Mapping) else {}
+    sequence_validation = mapping_field(record, "sequence_validation")
+    usa_fixup_application = mapping_field(record, "usa_fixup_application")
+    timestamp_validation = mapping_field(record, "timestamp_validation")
+    validation_checks = mapping_field(record, "validation_checks")
     return {
         "record_identity": {
             "record_number": record.get("record_number_candidate", ""),
@@ -476,13 +449,9 @@ def mft_record_evidence(record: Mapping[str, object], file_path: str) -> dict[st
 
 def mft_attribute_list_profile(record: Mapping[str, object]) -> dict[str, object]:
     attribute_types = list(record.get("attribute_types") or [])
-    entries = [item for item in record.get("attribute_list_entries") or [] if isinstance(item, Mapping)]
+    entries = mapping_items(record, "attribute_list_entries")
     present = "$ATTRIBUTE_LIST" in attribute_types or bool(entries)
-    bounded_resolution = (
-        record.get("attribute_list_resolution")
-        if isinstance(record.get("attribute_list_resolution"), Mapping)
-        else {}
-    )
+    bounded_resolution = mapping_field(record, "attribute_list_resolution")
     resolution_status = str(
         bounded_resolution.get("resolution_status")
         or ("extension-record-resolution-not-implemented" if present else "not-present-in-record")
@@ -520,7 +489,7 @@ def mft_attribute_list_profile(record: Mapping[str, object]) -> dict[str, object
 
 
 def mft_data_run_summary(record: Mapping[str, object]) -> dict[str, object]:
-    data_attributes = [item for item in record.get("data_attributes") or [] if isinstance(item, Mapping)]
+    data_attributes = mapping_items(record, "data_attributes")
     nonresident = [item for item in data_attributes if item.get("resident") is False]
     decoded_runs: list[Mapping[str, object]] = []
     warning_count = 0

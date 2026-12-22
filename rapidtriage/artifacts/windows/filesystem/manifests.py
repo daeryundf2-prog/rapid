@@ -5,60 +5,41 @@ from __future__ import annotations
 from collections.abc import Mapping
 
 from .constants import (
+    MFT_REPORT_GRADE_BLOCKERS,
     NATIVE_SCAN_LIMIT,
     NTFS_FILESYSTEM_CAPABILITIES,
     PARSER_VERSION,
     USN_RECORD_SCAN_LIMIT,
+    USN_REPORT_GRADE_BLOCKERS,
     USN_V4_EXTENT_PREVIEW_LIMIT,
 )
-from .review import ntfs_reportability_decision, trusted_ntfs_diff_status
-from .values import ntfs_stable_sha256
+from .review import (
+    mft_full_parser_profile,
+    ntfs_analyst_review_profile,
+    ntfs_commercial_uplift_evidence,
+    ntfs_native_depth_readiness_profile,
+    ntfs_report_grade_assessment,
+    ntfs_reportability_decision,
+    ntfs_validation_matrix,
+    trusted_ntfs_diff_status,
+    usn_journal_replay_profile,
+    validation_matrix_ids,
+)
+from .values import mapping_field, mapping_items, ntfs_stable_sha256
 
 
 def mft_parser_depth_manifest(details: Mapping[str, object]) -> dict[str, object]:
-    hashes = details.get("source_hashes") if isinstance(details.get("source_hashes"), Mapping) else {}
-    validation_checks = details.get("validation_checks") if isinstance(details.get("validation_checks"), Mapping) else {}
-    sequence_validation = (
-        details.get("sequence_validation")
-        if isinstance(details.get("sequence_validation"), Mapping)
-        else {}
-    )
-    usa_fixup_application = (
-        details.get("usa_fixup_application")
-        if isinstance(details.get("usa_fixup_application"), Mapping)
-        else {}
-    )
-    report_grade = (
-        details.get("ntfs_report_grade_assessment")
-        if isinstance(details.get("ntfs_report_grade_assessment"), Mapping)
-        else {}
-    )
-    full_profile = (
-        details.get("mft_full_parser_profile")
-        if isinstance(details.get("mft_full_parser_profile"), Mapping)
-        else {}
-    )
-    path_profile = (
-        details.get("mft_path_reconstruction_profile")
-        if isinstance(details.get("mft_path_reconstruction_profile"), Mapping)
-        else {}
-    )
-    attribute_list_profile = (
-        details.get("mft_attribute_list_profile")
-        if isinstance(details.get("mft_attribute_list_profile"), Mapping)
-        else {}
-    )
-    data_run_summary = (
-        details.get("mft_data_run_summary")
-        if isinstance(details.get("mft_data_run_summary"), Mapping)
-        else {}
-    )
-    file_name_entries = [
-        item for item in details.get("file_name_entries") or [] if isinstance(item, Mapping)
-    ]
-    data_attributes = [
-        item for item in details.get("data_attributes") or [] if isinstance(item, Mapping)
-    ]
+    hashes = mapping_field(details, "source_hashes")
+    validation_checks = mapping_field(details, "validation_checks")
+    sequence_validation = mapping_field(details, "sequence_validation")
+    usa_fixup_application = mapping_field(details, "usa_fixup_application")
+    report_grade = mapping_field(details, "ntfs_report_grade_assessment")
+    full_profile = mapping_field(details, "mft_full_parser_profile")
+    path_profile = mapping_field(details, "mft_path_reconstruction_profile")
+    attribute_list_profile = mapping_field(details, "mft_attribute_list_profile")
+    data_run_summary = mapping_field(details, "mft_data_run_summary")
+    file_name_entries = mapping_items(details, "file_name_entries")
+    data_attributes = mapping_items(details, "data_attributes")
     attribute_types = [str(item) for item in details.get("attribute_types") or []]
     nonresident_data = [item for item in data_attributes if item.get("resident") is False]
     resident_data = [item for item in data_attributes if item.get("resident") is not False]
@@ -210,33 +191,13 @@ def mft_parser_depth_manifest(details: Mapping[str, object]) -> dict[str, object
 
 
 def usn_timeline_depth_manifest(details: Mapping[str, object]) -> dict[str, object]:
-    hashes = details.get("source_hashes") if isinstance(details.get("source_hashes"), Mapping) else {}
-    validation_checks = details.get("validation_checks") if isinstance(details.get("validation_checks"), Mapping) else {}
-    report_grade = (
-        details.get("ntfs_report_grade_assessment")
-        if isinstance(details.get("ntfs_report_grade_assessment"), Mapping)
-        else {}
-    )
-    replay_profile = (
-        details.get("usn_journal_replay_profile")
-        if isinstance(details.get("usn_journal_replay_profile"), Mapping)
-        else {}
-    )
-    transition_profile = (
-        details.get("usn_replay_transition_profile")
-        if isinstance(details.get("usn_replay_transition_profile"), Mapping)
-        else {}
-    )
-    cursor_profile = (
-        details.get("usn_cursor_pagination_profile")
-        if isinstance(details.get("usn_cursor_pagination_profile"), Mapping)
-        else {}
-    )
-    bounded_path = (
-        details.get("usn_bounded_mft_path")
-        if isinstance(details.get("usn_bounded_mft_path"), Mapping)
-        else {}
-    )
+    hashes = mapping_field(details, "source_hashes")
+    validation_checks = mapping_field(details, "validation_checks")
+    report_grade = mapping_field(details, "ntfs_report_grade_assessment")
+    replay_profile = mapping_field(details, "usn_journal_replay_profile")
+    transition_profile = mapping_field(details, "usn_replay_transition_profile")
+    cursor_profile = mapping_field(details, "usn_cursor_pagination_profile")
+    bounded_path = mapping_field(details, "usn_bounded_mft_path")
     reportability = ntfs_reportability_decision("usn", report_grade, details)
     source = {
         "source_path": str(details.get("source_path") or ""),
@@ -370,13 +331,8 @@ def usn_timeline_depth_manifest(details: Mapping[str, object]) -> dict[str, obje
 
 
 def ntfs_report_citation_manifest(family: str, details: Mapping[str, object]) -> dict[str, object]:
-    matrix = details.get("ntfs_validation_matrix") if isinstance(details.get("ntfs_validation_matrix"), list) else []
-    report_grade = (
-        details.get("ntfs_report_grade_assessment")
-        if isinstance(details.get("ntfs_report_grade_assessment"), Mapping)
-        else {}
-    )
-    hashes = details.get("source_hashes") if isinstance(details.get("source_hashes"), Mapping) else {}
+    report_grade = mapping_field(details, "ntfs_report_grade_assessment")
+    hashes = mapping_field(details, "source_hashes")
     artifact_type = "mft-record" if family == "mft" else "usn-record"
     row_identity = ntfs_row_identity(family, details)
     citation_refs: list[dict[str, object]] = [
@@ -397,16 +353,7 @@ def ntfs_report_citation_manifest(family: str, details: Mapping[str, object]) ->
     else:
         citation_refs.extend(ntfs_usn_citation_refs(details))
 
-    validation_passed = [
-        str(item.get("id"))
-        for item in matrix
-        if isinstance(item, Mapping) and bool(item.get("passed"))
-    ]
-    validation_failed = [
-        str(item.get("id"))
-        for item in matrix
-        if isinstance(item, Mapping) and not bool(item.get("passed"))
-    ]
+    validation_passed, validation_failed = validation_matrix_ids(details)
     reportability = ntfs_reportability_decision(family, report_grade, details)
     manifest_payload = {
         "manifest_version": "ntfs-report-citation-manifest-v1",
@@ -460,12 +407,8 @@ def ntfs_row_identity(family: str, details: Mapping[str, object]) -> dict[str, o
 
 
 def ntfs_record_source_viewer_locator(family: str, details: Mapping[str, object]) -> dict[str, object]:
-    source_hashes = details.get("source_hashes") if isinstance(details.get("source_hashes"), Mapping) else {}
-    report_grade = (
-        details.get("ntfs_report_grade_assessment")
-        if isinstance(details.get("ntfs_report_grade_assessment"), Mapping)
-        else {}
-    )
+    source_hashes = mapping_field(details, "source_hashes")
+    report_grade = mapping_field(details, "ntfs_report_grade_assessment")
     base_payload: dict[str, object] = {
         "profile_version": "ntfs-record-source-viewer-locator-v1",
         "qc_prep_item": 9,
@@ -493,109 +436,94 @@ def ntfs_record_source_viewer_locator(family: str, details: Mapping[str, object]
             "trusted parser diff for report-grade claims",
         ],
     }
-    if family == "mft":
-        path_profile = (
-            details.get("mft_path_reconstruction_profile")
-            if isinstance(details.get("mft_path_reconstruction_profile"), Mapping)
-            else {}
-        )
-        parent_decoded = (
-            details.get("parent_reference_decoded")
-            if isinstance(details.get("parent_reference_decoded"), Mapping)
-            else {}
-        )
-        payload = {
-            **base_payload,
-            "viewer": "ntfs-mft-record",
-            "record_locator_type": "mft-file-record",
-            "record_number": str(details.get("record_number") or ""),
-            "frn": str(details.get("record_number") or ""),
-            "frn_record_number": details.get("record_number", ""),
-            "parent_frn": str(details.get("parent_reference") or ""),
-            "parent_frn_record_number": parent_decoded.get("record_number", ""),
-            "parent_sequence": parent_decoded.get("sequence_number", ""),
-            "sequence": details.get("sequence_number", ""),
-            "usn": "",
-            "reason_flags": [],
-            "record_offset": details.get("record_offset", ""),
-            "record_cursor": "",
-            "next_record_cursor": "",
-            "path_confidence": str(path_profile.get("source_mode") or ""),
-            "path_candidate": str(path_profile.get("best_available_path") or details.get("file_path") or ""),
-            "source_citation": (
-                f"$MFT record {details.get('record_number', '')} "
-                f"seq {details.get('sequence_number', '')} "
-                f"offset {details.get('record_offset', '')} "
-                f"path {details.get('file_path', '')}"
-            ).strip(),
-            "viewer_actions": [
-                {
-                    "label": "Open raw MFT record",
-                    "viewer": "hex",
-                    "byte_offset": details.get("record_offset", ""),
-                },
-                {
-                    "label": "Inspect decoded MFT attributes",
-                    "viewer": "mft-attributes",
-                    "record_number": str(details.get("record_number") or ""),
-                },
-            ],
-        }
-    else:
-        file_ref_decoded = (
-            details.get("file_reference_number_decoded")
-            if isinstance(details.get("file_reference_number_decoded"), Mapping)
-            else {}
-        )
-        parent_ref_decoded = (
-            details.get("parent_file_reference_number_decoded")
-            if isinstance(details.get("parent_file_reference_number_decoded"), Mapping)
-            else {}
-        )
-        bounded_path = (
-            details.get("usn_bounded_mft_path") if isinstance(details.get("usn_bounded_mft_path"), Mapping) else {}
-        )
-        payload = {
-            **base_payload,
-            "viewer": "ntfs-usn-record",
-            "record_locator_type": "usn-change-record",
-            "record_number": str(details.get("record_number") or ""),
-            "frn": str(details.get("record_number") or ""),
-            "frn_record_number": file_ref_decoded.get("record_number", ""),
-            "parent_frn": str(details.get("parent_reference") or ""),
-            "parent_frn_record_number": parent_ref_decoded.get("record_number", ""),
-            "parent_sequence": parent_ref_decoded.get("sequence_number", ""),
-            "sequence": file_ref_decoded.get("sequence_number", ""),
-            "usn": details.get("usn", ""),
-            "reason_flags": list(details.get("reason_flags") or []),
-            "record_offset": details.get("record_offset", ""),
-            "record_cursor": details.get("record_cursor", ""),
-            "next_record_cursor": details.get("next_record_cursor", ""),
-            "path_confidence": str(bounded_path.get("status") or "usn-file-name-only"),
-            "path_candidate": str(bounded_path.get("path_candidate") or details.get("file_path") or ""),
-            "source_citation": (
-                f"USN {details.get('usn', '')} "
-                f"FRN {details.get('record_number', '')} "
-                f"parent {details.get('parent_reference', '')} "
-                f"cursor {details.get('record_cursor', '')} "
-                f"reason {','.join(str(item) for item in details.get('reason_flags') or [])} "
-                f"path {details.get('file_path', '')}"
-            ).strip(),
-            "viewer_actions": [
-                {
-                    "label": "Open raw USN record",
-                    "viewer": "hex",
-                    "byte_offset": details.get("record_cursor", ""),
-                },
-                {
-                    "label": "Inspect reason and FRN decode",
-                    "viewer": "usn-record",
-                    "usn": details.get("usn", ""),
-                },
-            ],
-        }
+    payload = {**base_payload, **(_mft_record_locator(details) if family == "mft" else _usn_record_locator(details))}
     payload["locator_sha256"] = ntfs_stable_sha256(payload)
     return payload
+
+
+def _mft_record_locator(details: Mapping[str, object]) -> dict[str, object]:
+    path_profile = mapping_field(details, "mft_path_reconstruction_profile")
+    parent_decoded = mapping_field(details, "parent_reference_decoded")
+    return {
+        "viewer": "ntfs-mft-record",
+        "record_locator_type": "mft-file-record",
+        "record_number": str(details.get("record_number") or ""),
+        "frn": str(details.get("record_number") or ""),
+        "frn_record_number": details.get("record_number", ""),
+        "parent_frn": str(details.get("parent_reference") or ""),
+        "parent_frn_record_number": parent_decoded.get("record_number", ""),
+        "parent_sequence": parent_decoded.get("sequence_number", ""),
+        "sequence": details.get("sequence_number", ""),
+        "usn": "",
+        "reason_flags": [],
+        "record_offset": details.get("record_offset", ""),
+        "record_cursor": "",
+        "next_record_cursor": "",
+        "path_confidence": str(path_profile.get("source_mode") or ""),
+        "path_candidate": str(path_profile.get("best_available_path") or details.get("file_path") or ""),
+        "source_citation": (
+            f"$MFT record {details.get('record_number', '')} "
+            f"seq {details.get('sequence_number', '')} "
+            f"offset {details.get('record_offset', '')} "
+            f"path {details.get('file_path', '')}"
+        ).strip(),
+        "viewer_actions": [
+            {
+                "label": "Open raw MFT record",
+                "viewer": "hex",
+                "byte_offset": details.get("record_offset", ""),
+            },
+            {
+                "label": "Inspect decoded MFT attributes",
+                "viewer": "mft-attributes",
+                "record_number": str(details.get("record_number") or ""),
+            },
+        ],
+    }
+
+
+def _usn_record_locator(details: Mapping[str, object]) -> dict[str, object]:
+    file_ref_decoded = mapping_field(details, "file_reference_number_decoded")
+    parent_ref_decoded = mapping_field(details, "parent_file_reference_number_decoded")
+    bounded_path = mapping_field(details, "usn_bounded_mft_path")
+    return {
+        "viewer": "ntfs-usn-record",
+        "record_locator_type": "usn-change-record",
+        "record_number": str(details.get("record_number") or ""),
+        "frn": str(details.get("record_number") or ""),
+        "frn_record_number": file_ref_decoded.get("record_number", ""),
+        "parent_frn": str(details.get("parent_reference") or ""),
+        "parent_frn_record_number": parent_ref_decoded.get("record_number", ""),
+        "parent_sequence": parent_ref_decoded.get("sequence_number", ""),
+        "sequence": file_ref_decoded.get("sequence_number", ""),
+        "usn": details.get("usn", ""),
+        "reason_flags": list(details.get("reason_flags") or []),
+        "record_offset": details.get("record_offset", ""),
+        "record_cursor": details.get("record_cursor", ""),
+        "next_record_cursor": details.get("next_record_cursor", ""),
+        "path_confidence": str(bounded_path.get("status") or "usn-file-name-only"),
+        "path_candidate": str(bounded_path.get("path_candidate") or details.get("file_path") or ""),
+        "source_citation": (
+            f"USN {details.get('usn', '')} "
+            f"FRN {details.get('record_number', '')} "
+            f"parent {details.get('parent_reference', '')} "
+            f"cursor {details.get('record_cursor', '')} "
+            f"reason {','.join(str(item) for item in details.get('reason_flags') or [])} "
+            f"path {details.get('file_path', '')}"
+        ).strip(),
+        "viewer_actions": [
+            {
+                "label": "Open raw USN record",
+                "viewer": "hex",
+                "byte_offset": details.get("record_cursor", ""),
+            },
+            {
+                "label": "Inspect reason and FRN decode",
+                "viewer": "usn-record",
+                "usn": details.get("usn", ""),
+            },
+        ],
+    }
 
 
 def ntfs_mft_citation_refs(details: Mapping[str, object]) -> list[dict[str, object]]:
@@ -612,11 +540,7 @@ def ntfs_mft_citation_refs(details: Mapping[str, object]) -> list[dict[str, obje
             },
         }
     ]
-    usa_fixup_application = (
-        details.get("usa_fixup_application")
-        if isinstance(details.get("usa_fixup_application"), Mapping)
-        else {}
-    )
+    usa_fixup_application = mapping_field(details, "usa_fixup_application")
     if usa_fixup_application:
         refs.append(
             {
@@ -633,7 +557,7 @@ def ntfs_mft_citation_refs(details: Mapping[str, object]) -> list[dict[str, obje
                 },
             }
         )
-    file_name_entries = [item for item in details.get("file_name_entries") or [] if isinstance(item, Mapping)]
+    file_name_entries = mapping_items(details, "file_name_entries")
     if details.get("file_path") or file_name_entries:
         refs.append(
             {
@@ -654,7 +578,7 @@ def ntfs_mft_citation_refs(details: Mapping[str, object]) -> list[dict[str, obje
                 },
             }
         )
-    data_attributes = [item for item in details.get("data_attributes") or [] if isinstance(item, Mapping)]
+    data_attributes = mapping_items(details, "data_attributes")
     if data_attributes:
         first_data = data_attributes[0]
         refs.append(
@@ -671,7 +595,7 @@ def ntfs_mft_citation_refs(details: Mapping[str, object]) -> list[dict[str, obje
                 },
             }
         )
-    attribute_list_entries = [item for item in details.get("attribute_list_entries") or [] if isinstance(item, Mapping)]
+    attribute_list_entries = mapping_items(details, "attribute_list_entries")
     if attribute_list_entries:
         refs.append(
             {
@@ -730,7 +654,7 @@ def ntfs_usn_citation_refs(details: Mapping[str, object]) -> list[dict[str, obje
                 },
             }
         )
-    bounded_path = details.get("usn_bounded_mft_path") if isinstance(details.get("usn_bounded_mft_path"), Mapping) else {}
+    bounded_path = mapping_field(details, "usn_bounded_mft_path")
     if bounded_path.get("path_candidate"):
         refs.append(
             {
@@ -746,7 +670,7 @@ def ntfs_usn_citation_refs(details: Mapping[str, object]) -> list[dict[str, obje
                 },
             }
         )
-    raw = details.get("raw") if isinstance(details.get("raw"), Mapping) else {}
+    raw = mapping_field(details, "raw")
     v4_extents = list(raw.get("v4_extents") or [])
     if v4_extents:
         refs.append(
@@ -792,3 +716,32 @@ def ntfs_viewer_entrypoints(family: str, details: Mapping[str, object]) -> list[
             "file_reference_number": str(details.get("record_number") or ""),
         },
     ]
+
+
+def attach_record_review(family: str, details: dict[str, object]) -> None:
+    """Add the validation, citation, depth and analyst fields of one native record row to ``details``."""
+    is_mft = family == "mft"
+    matrix = details["ntfs_validation_matrix"] = ntfs_validation_matrix(details["validation_checks"])
+    report_grade = details["ntfs_report_grade_assessment"] = ntfs_report_grade_assessment(
+        matrix,
+        validation_required=True,
+        gap_ids=["#12"] if is_mft else ["#13"],
+        blockers=MFT_REPORT_GRADE_BLOCKERS if is_mft else USN_REPORT_GRADE_BLOCKERS,
+    )
+    citations = details["ntfs_report_citation_manifest"] = ntfs_report_citation_manifest(family, details)
+    details["ntfs_report_citation_manifest_hash"] = citations["manifest_sha256"]
+    locator = details["source_viewer_locator"] = ntfs_record_source_viewer_locator(family, details)
+    details["ntfs_record_locator_profile"] = locator
+    details["ntfs_native_capabilities"] = NTFS_FILESYSTEM_CAPABILITIES
+    if is_mft:
+        details["mft_full_parser_profile"] = mft_full_parser_profile("record", details)
+        depth = details["mft_parser_depth_manifest"] = mft_parser_depth_manifest(details)
+        details["mft_parser_depth_manifest_hash"] = depth["manifest_sha256"]
+    else:
+        details["usn_journal_replay_profile"] = usn_journal_replay_profile("record", details)
+        depth = details["usn_timeline_depth_manifest"] = usn_timeline_depth_manifest(details)
+        details["usn_timeline_depth_manifest_hash"] = depth["manifest_sha256"]
+    details["ntfs_native_depth_readiness_profile"] = ntfs_native_depth_readiness_profile(family, "record", details)
+    details["commercial_grade_blockers"] = report_grade["blockers"]
+    details["commercial_uplift_evidence"] = ntfs_commercial_uplift_evidence(family, details)
+    details["ntfs_analyst_review_profile"] = ntfs_analyst_review_profile(family, "record", details)
