@@ -22,9 +22,6 @@ disclosures?: {
 }
 mode: ("seizure" | "fraud" | "hacking" | "recovery")
 generated_at: string
-/**
- * Version of rapidtriage that made the run; absent in runs of older versions.
- */
 tool_version?: string
 root: string
 source?: {
