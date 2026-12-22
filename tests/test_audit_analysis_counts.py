@@ -58,6 +58,13 @@ class EventLogSummaryTests(unittest.TestCase):
         summary = self.summary([logon(number * 2, number) for number in range(60)])
         self.assertEqual((len(summary["record_sequence_gaps"]), summary["record_sequence_gap_count"]), (50, 59))
 
+    def test_second_copy_of_a_log_opens_no_second_session(self) -> None:
+        """MS events 4624 / 4634: one session is one logon record and its logoff, however many files hold them."""
+        data = [("TargetUserName", "kim"), ("TargetLogonId", "0x1a2b"), ("LogonType", "10"), ("IpAddress", "10.0.0.5")]
+        log = [event_xml(4624, 1, 0, data), event_xml(4634, 2, 600, data[:3])]
+        sessions = [row["details"] for row in collect_events(log, log) if row["artifact_type"] == "eventlog-logon-session"]
+        self.assertEqual([(item["session_status"], item["duration_seconds"]) for item in sessions], [("closed", 600)])
+
 
 if __name__ == "__main__":
     unittest.main()
