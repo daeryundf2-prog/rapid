@@ -8,6 +8,7 @@ import sqlite3
 from collections.abc import Iterable, Sequence
 from pathlib import Path
 
+from ...core.sqlite_snapshot import DatabaseCopy
 from ...core.submission import compute_hashes
 from .._shared import normalize_key, quote_sqlite_identifier, sha256_text
 from .constants import LARGE_FILE_HASH_DEFER_BYTES
@@ -82,6 +83,20 @@ def safe_source_hashes(path: Path) -> dict[str, str]:
         if hashes:
             return hashes
     return unhashed_source_hashes(path, size)
+
+
+def database_citation(path: Path, database_copy: DatabaseCopy) -> dict[str, object]:
+    """``source_hashes`` of the copy the rows were read from, and ``source_snapshot`` when a WAL was read too.
+
+    Without a copy (not SQLite, or the snapshot failed) no row was read and the file itself is hashed.
+    """
+    if not database_copy.hashes:
+        hashes = safe_source_hashes(path)
+    elif database_copy.size > LARGE_FILE_HASH_DEFER_BYTES:
+        hashes = unhashed_source_hashes(path, database_copy.size)
+    else:
+        hashes = dict(database_copy.hashes)
+    return {"source_hashes": hashes, **database_copy.citation()}
 
 
 def unhashed_source_hashes(path: Path, size: int) -> dict[str, str]:

@@ -31,6 +31,11 @@ class DocumentText:
             meta["text_warnings"] = list(self.warnings[:10])
         return meta
 
+    @property
+    def not_indexed(self) -> str:
+        """``"status: reason"`` of a document whose text was not extracted although nothing failed, else empty."""
+        return f"{self.status}: {self.reason}" if self.status in {"encrypted", "binary-rejected", "unsupported"} else ""
+
 
 # --- text hygiene -----------------------------------------------------------
 

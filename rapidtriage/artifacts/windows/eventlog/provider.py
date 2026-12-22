@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import dataclasses
+import io
 import json
 import tempfile
 from collections import Counter, defaultdict
 from collections.abc import Iterable, Mapping
 from pathlib import Path
+from typing import TextIO
 
+from ....core import collection_index
 from ....core.json_safe import json_default
 from ....core.models import ArtifactRecord
 from ....core.native_engines import warn_fallback_notice
@@ -61,6 +64,14 @@ from .triage_projection import (
     triage_eventlog_record,
     triage_truncation_fields,
 )
+
+
+def _open_detection_spool(root: Path) -> TextIO:
+    """Temporary store of detection rows outside the evidence root; in memory when no such folder exists."""
+    scratch = collection_index.snapshot_scratch_directory(root, root)
+    if scratch is None:
+        return io.StringIO()
+    return tempfile.TemporaryFile("w+", encoding="utf-8", dir=scratch)
 
 
 class WindowsEventLogProvider:
@@ -158,7 +169,7 @@ class WindowsEventLogProvider:
             # Why a requested engine fell back: the console's, never a row's (the audit keeps why).
             warn_fallback_notice(engine.notice_ko)
         triage_projector = native_triage_projector(engine.native_module) if triage else None
-        with tempfile.TemporaryFile("w+", encoding="utf-8") as detection_spool:
+        with _open_detection_spool(root) as detection_spool:
 
             def emit(record: ArtifactRecord) -> ArtifactRecord:
                 if record.artifact_type in {"eventlog-event", "eventlog-detection"}:

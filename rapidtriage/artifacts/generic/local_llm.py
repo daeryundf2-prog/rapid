@@ -10,7 +10,7 @@ from collections.abc import Iterable, Mapping
 from pathlib import Path
 
 from ...core.models import ArtifactRecord
-from ...core.sqlite_snapshot import open_sqlite_snapshot
+from ...core.sqlite_snapshot import DatabaseCopy, open_sqlite_snapshot
 from .._shared import normalize_key, read_prefix, sha256_text, sqlite_table_names
 from .._walk import sorted_evidence_files
 from .constants import (
@@ -28,6 +28,7 @@ from .constants import (
     URL_RE,
 )
 from .values import (
+    database_citation,
     first_matching_column,
     first_regex_match,
     normalize_sqlite_time,
@@ -95,7 +96,7 @@ def collect_local_llm_prompt_candidates(
     if suffix in LOCAL_LLM_MODEL_SUFFIXES:
         return
     if suffix in {".sqlite", ".db"}:
-        yield from collect_local_llm_sqlite_prompt_candidates(path=path, product=product, source_hashes=source_hashes)
+        yield from collect_local_llm_sqlite_prompt_candidates(path=path, product=product)
         return
     if suffix not in {".json", ".jsonl", ".yaml", ".yml", ".toml", ".log", ".txt"}:
         return
@@ -151,17 +152,18 @@ def collect_local_llm_sqlite_prompt_candidates(
     *,
     path: Path,
     product: str,
-    source_hashes: Mapping[str, str],
 ) -> Iterable[ArtifactRecord]:
+    database_copy = DatabaseCopy()
     # Evidence SQLite is only ever read from a private snapshot copy
     # (immutable working copy), never opened in place.
     snapshot_stack = contextlib.ExitStack()
     try:
-        connection = snapshot_stack.enter_context(open_sqlite_snapshot(path.resolve()))
+        connection = snapshot_stack.enter_context(open_sqlite_snapshot(path.resolve(), database_copy=database_copy))
         connection.row_factory = sqlite3.Row
     except sqlite3.Error:
         snapshot_stack.close()
         return
+    citation = database_citation(path, database_copy)
     emitted = 0
     with snapshot_stack:
         try:
@@ -207,7 +209,7 @@ def collect_local_llm_sqlite_prompt_candidates(
                         "parser": "local-llm-inventory",
                         "parser_version": PARSER_VERSION,
                         "source_path": str(path.resolve()),
-                        "source_hashes": dict(source_hashes),
+                        **citation,
                         "product_hint": product,
                         "source_table": table_name,
                         "source_index": emitted - 1,

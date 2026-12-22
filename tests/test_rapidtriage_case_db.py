@@ -639,6 +639,36 @@ class RapidTriageCaseDatabaseTests(unittest.TestCase):
             self.assertEqual(payload["rebuilt_search_indexes"]["status"], "rebuilt")
             self.assertEqual(payload["search_index_health"]["status"], "healthy")
 
+    def test_import_run_output_records_encrypted_and_unsupported_documents_as_not_indexed(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            contents = {
+                "locked.docx": bytes.fromhex("d0cf11e0a1b11ae1") + bytes(512),
+                "renamed.xlsx": b"not an Office container",
+                "plain.txt": b"readable text",
+            }
+            for name, data in contents.items():
+                (root / name).write_bytes(data)
+            docs_output = root / "rapidtriage-docs.json"
+            candidates = [{"path": str(root / name), "kind": name.rsplit(".", 1)[1]} for name in contents]
+            docs_output.write_text(json.dumps({"candidates": candidates}), encoding="utf-8")
+            db_path = root / "case.db"
+            open_case_database(db_path).import_run_output(
+                {"root": str(root), "outputs": {"docs": str(docs_output)}}, case_id="CASE-NOT-INDEXED"
+            )
+            with contextlib.closing(sqlite3.connect(db_path)) as connection:
+                errors = {
+                    Path(json.loads(params)["path"]).name: error
+                    for params, error in connection.execute(
+                        "SELECT params_json, error FROM audit_event WHERE action = 'document-text-extraction'"
+                    )
+                }
+                bodies = dict(connection.execute("SELECT title, body FROM indexed_document"))
+        self.assertEqual({name: error.split(":")[0] for name, error in errors.items()},
+                         {"locked.docx": "encrypted", "renamed.xlsx": "unsupported"})
+        self.assertIn("암호화된 Office 문서", errors["locked.docx"])
+        self.assertIn("readable text", bodies["plain.txt"])
+
     def test_import_run_output_audits_document_extraction_failures(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             root = Path(tmp_dir)

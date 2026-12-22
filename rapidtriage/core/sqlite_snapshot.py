@@ -10,13 +10,35 @@ import tempfile
 import warnings
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
+from dataclasses import dataclass, field
 from pathlib import Path
 
+from . import collection_index
 from .audit import compute_sha256
+from .hash_cache import hash_stream
 
 
 class SqliteSnapshotError(sqlite3.OperationalError):
     pass
+
+
+@dataclass
+class DatabaseCopy:
+    """The private database copy that a snapshot's rows are read from.
+
+    Pass one to :func:`open_sqlite_snapshot` to cite the bytes that were read: ``hashes`` (MD5, SHA-1,
+    SHA-256) cover exactly the copied database file, not a separate read of the evidence. Everything is
+    empty until the snapshot opens; ``path`` exists only while it is open.
+    """
+
+    path: Path | None = None
+    size: int = 0
+    hashes: dict[str, str] = field(default_factory=dict)
+    wal_reference: dict[str, object] = field(default_factory=dict)
+
+    def citation(self) -> dict[str, object]:
+        """``source_snapshot`` naming database and WAL when a WAL was read (the database hash excludes it), else empty."""
+        return {"source_snapshot": self.wal_reference} if self.wal_reference else {}
 
 
 JOURNAL_MAGIC = bytes.fromhex("d9d505f920a163d7")
@@ -115,15 +137,31 @@ def _remove_working_copy(holder: tempfile.TemporaryDirectory) -> None:
                           RuntimeWarning, stacklevel=3)
 
 
+def _scratch(path: Path) -> Path | None:
+    """Where the private copy goes; ``None`` (platform default) only for a caller that declared no evidence root."""
+    scratch = collection_index.snapshot_scratch_directory(path)
+    if scratch is None and collection_index.evidence_root_declared():
+        raise SqliteSnapshotError(
+            "증거 폴더 밖에 SQLite 임시 사본을 둘 곳이 없습니다. TEMP를 증거 폴더 밖으로 지정하고 다시 실행하십시오"
+        )
+    return scratch
+
+
 @contextmanager
 def open_sqlite_snapshot(
-    path: Path, *, provenance: dict[str, object] | None = None
+    path: Path, *, provenance: dict[str, object] | None = None, database_copy: DatabaseCopy | None = None
 ) -> Iterator[sqlite3.Connection]:
+    """A read-only connection to a private copy of the database and its WAL.
+
+    ``provenance`` receives the identity of the copied file set, ``database_copy`` the digests of the copied
+    database bytes for the rows to cite. The copy never lands in the evidence root of the current
+    collection.
+    """
     paths = {kind: path.with_name(path.name + suffix) for kind, suffix in (
         ("database", ""), ("wal", "-wal"), ("shm", "-shm"), ("journal", "-journal")
     )}
     try:
-        holder = tempfile.TemporaryDirectory(prefix="rapidtriage-sqlite-")
+        holder = tempfile.TemporaryDirectory(prefix="rapidtriage-sqlite-", dir=_scratch(path))
         try:
             directory = holder.name
             before = {kind: _fingerprint(source) for kind, source in paths.items()}
@@ -135,27 +173,41 @@ def open_sqlite_snapshot(
                     f"SQLite hot journal (rollback pending, {journal['reason']}) is unsupported: {paths['journal']}"
                 )
             working = Path(directory) / "snapshot.sqlite"
+            hashes: dict[str, str] = {}
             for kind, destination in (("database", working), ("wal", working.with_name(working.name + "-wal"))):
                 if before[kind]["exists"]:
                     shutil.copyfile(paths[kind], destination)
-                    if compute_sha256(destination) != before[kind]["sha256"]:
+                    if kind == "database" and database_copy is not None:
+                        with destination.open("rb") as copied:
+                            hashes = hash_stream(copied)
+                        digest = hashes["sha256"]
+                    else:
+                        digest = compute_sha256(destination)
+                    if digest != before[kind]["sha256"]:
                         raise SqliteSnapshotError(f"SQLite working copy hash mismatch: {paths[kind]}")
             after = {kind: _fingerprint(source) for kind, source in paths.items()}
             if before != after:
                 raise SqliteSnapshotError("SQLite source set changed during snapshot copying")
-            if provenance is not None:
-                provenance.update({
-                    "profile_version": "sqlite-working-snapshot-v1",
-                    "source_path": str(path),
-                    "files": [dict(row, copied=kind in {"database", "wal"} and bool(row["exists"])) for kind, row in before.items()],
-                    "hash_scope": "individual-source-files; database hash excludes WAL",
-                    "wal_included": bool(before["wal"]["exists"]),
-                    "stability_check": "before-after fingerprints and copy hashes; not atomic live acquisition",
-                    "shm_policy": "rebuilt only in private working directory",
-                    "journal_status": journal["status"],
-                    "journal_reason": journal.get("reason", ""),
-                    "journal_policy": "hot only when magic d9d505f920a163d7 and page records present; otherwise ignored, never copied",
-                })
+            if provenance is None:
+                provenance = {}
+            provenance.update({
+                "profile_version": "sqlite-working-snapshot-v1",
+                "source_path": str(path),
+                "files": [dict(row, copied=kind in {"database", "wal"} and bool(row["exists"])) for kind, row in before.items()],
+                "hash_scope": "individual-source-files; database hash excludes WAL",
+                "wal_included": bool(before["wal"]["exists"]),
+                "stability_check": "before-after fingerprints and copy hashes; not atomic live acquisition",
+                "shm_policy": "rebuilt only in private working directory",
+                "journal_status": journal["status"],
+                "journal_reason": journal.get("reason", ""),
+                "journal_policy": "hot only when magic d9d505f920a163d7 and page records present; otherwise ignored, never copied",
+            })
+            if database_copy is not None:
+                database_copy.path = working
+                database_copy.size = int(before["database"]["st_size"])
+                database_copy.hashes = hashes
+                wal_read = before["wal"]["exists"] and before["wal"]["st_size"]
+                database_copy.wal_reference = sqlite_snapshot_reference(provenance) if wal_read else {}
             # The working copy is private: with a WAL the copy needs a rebuilt
             # -shm next to it, otherwise ``immutable=1`` keeps SQLite from
             # creating any sidecar at all.

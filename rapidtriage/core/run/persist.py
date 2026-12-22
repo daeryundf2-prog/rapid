@@ -124,8 +124,7 @@ def _resume_document_texts(
         except Exception as exc:
             yield str(path), "", f"{type(exc).__name__}: {exc}"
         else:
-            error = f"{result.status}: {result.reason}" if result.status in {"encrypted", "binary-rejected", "unsupported"} else ""
-            yield str(path), result.text, error
+            yield str(path), result.text, result.not_indexed
 
 
 def remove_case_db_files(db_path: Path) -> None:

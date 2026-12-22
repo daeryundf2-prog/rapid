@@ -22,6 +22,7 @@ from .helpers import (
     get_output_path,
     parse_source_preview_archive_request,
     resolve_allowed_source_file,
+    viewer_scratch,
 )
 from .query_filters import strict_query_filters
 from .runops import (
@@ -136,14 +137,15 @@ def build_search_router(
                 file_resume_token=file_resume_token,
             )
         source_path = resolve_allowed_source_file(store, run_id, path, **row_ref)
-        return build_source_search(
-            source_path,
-            keyword,
-            limit=limit,
-            context=context,
-            sqlite_resume_token=sqlite_resume_token,
-            file_resume_token=file_resume_token,
-        )
+        with viewer_scratch(store, run_id):
+            return build_source_search(
+                source_path,
+                keyword,
+                limit=limit,
+                context=context,
+                sqlite_resume_token=sqlite_resume_token,
+                file_resume_token=file_resume_token,
+            )
 
 
     @router.get("/api/runs/{run_id}/docs-index-search")

@@ -5,15 +5,17 @@ from __future__ import annotations
 import hashlib
 import io
 import os
+import shutil
 import stat
 import tempfile
-from collections.abc import Callable
+import warnings
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager, nullcontext
 from contextvars import ContextVar
 from pathlib import Path
 from typing import BinaryIO
 
-from ..collection_scope import current_scope
+from ..collection_scope import current_scope, evidence_scratch
 from ..e01_lazy import lazy_requested
 from ..link_safe_walk import info_is_link
 from .checked_read import (
@@ -50,26 +52,85 @@ def scratch_directory(root: Path, scratch_parent: Path | None) -> Path | None:
     return None
 
 
+def _declared_root() -> tuple[Path | None, Path | None]:
+    """The evidence root the current run scope or :func:`scratch_outside` declared, and its private scratch folder."""
+    scope = current_scope()
+    if scope is not None:
+        declared = scope.build_options.get("scratch_root") or scope.root
+        if declared is not None:
+            return Path(declared), scope.build_options.get("private_scratch")
+    return evidence_scratch.get() or (None, None)
+
+
+def evidence_root_declared() -> bool:
+    return _declared_root()[0] is not None
+
+
 def snapshot_scratch_directory(path: Path, root: Path | None = None) -> Path | None:
     """Scratch for a private copy of evidence ``path``, outside the run's evidence root.
 
     The root is ``root`` when given, else the indexed or declared root of the current
-    collection that holds ``path``, else the file's own folder. The run's
-    ``scratch_parent`` is a candidate too.
+    collection, else the file's own folder. The run's
+    ``scratch_parent`` is a candidate too. When nothing lies outside the root, the collection's
+    :func:`private_scratch` folder in its own output is used, if it made one.
     """
     scope = current_scope()
     options = scope.build_options if scope is not None else {}
+    declared, private = _declared_root()
     if root is None:
-        index = index_for(path)
-        declared = options.get("scratch_root") or (scope.root if scope is not None else None)
-        if index is not None:
-            root = index.root
         # WHY: live triage of C:\Users finds TEMP inside the evidence root, and a copy there joins the evidence tree.
-        elif declared is not None and path.resolve().is_relative_to(Path(declared).resolve()):
-            root = Path(declared)
-        else:
-            root = path.parent
-    return scratch_directory(root, options.get("scratch_parent"))
+        root = declared if declared is not None else path.parent
+    return scratch_directory(root, options.get("scratch_parent")) or private
+
+
+# WHY: evidence walks prune folders named like a run's output (``files.RUN_OUTPUT_DIR_PREFIX``), so private
+# copies kept in an output folder on the evidence volume are never collected as evidence.
+PRIVATE_SCRATCH_PREFIX = "rapidtriage-run-scratch-"
+
+
+@contextmanager
+def private_scratch(root: Path, scratch_parent: Path | None, output_dir: Path) -> Iterator[Path | None]:
+    """A temporary folder in ``output_dir`` for private copies when no temporary directory lies outside ``root``.
+
+    Live triage of ``C:\\`` with the output on ``C:`` has no other place: the output folder is written
+    there anyway. Yields ``None`` when a directory outside ``root`` exists, or when ``output_dir`` cannot be
+    written (each copy that is then needed reports its own failure). Removed at the end.
+    """
+    folder = None
+    if scratch_directory(root, scratch_parent) is None:
+        try:
+            output_dir.mkdir(parents=True, exist_ok=True)
+            folder = Path(tempfile.mkdtemp(prefix=PRIVATE_SCRATCH_PREFIX, dir=output_dir))
+        except OSError:
+            folder = None
+    if folder is None:
+        yield None
+        return
+    try:
+        yield folder
+    finally:
+        try:
+            shutil.rmtree(folder)
+        except OSError as exc:
+            warnings.warn(f"임시 사본 폴더를 지우지 못했습니다. 직접 지우십시오: {folder}: {exc}", RuntimeWarning, stacklevel=3)
+
+
+@contextmanager
+def scratch_outside(root: Path, output_dir: Path | None = None) -> Iterator[None]:
+    """Keep the block's private evidence copies off ``root``, as a run scope does.
+
+    A caller that writes to ``output_dir`` gets a :func:`private_scratch` folder there when it needs one.
+    A run scope or an enclosing call that already declared the root keeps its own choice.
+    """
+    if evidence_root_declared():
+        yield
+        return
+    with nullcontext() if output_dir is None else private_scratch(root, None, output_dir) as folder:
+        token = evidence_scratch.set((root, folder))
+        try:
+            yield
+        finally:
+            evidence_scratch.reset(token)
 
 
 class _HeadFirstReader(io.RawIOBase):

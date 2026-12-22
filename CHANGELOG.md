@@ -801,6 +801,13 @@
 - `enterprise-policy` reported telemetry as disabled while local usage recording was on. It now
   reports the real state and that nothing is uploaded; the control `telemetry_disabled` is now
   `telemetry_uploads_disabled`.
+- Rows read from SQLite cite the hash of the copy they were read from, and name the WAL when it was
+  read too. A registry hive, cloud-sync database or iOS `Manifest.db` that cannot be read gives an
+  error row instead of being dropped or listed as encrypted.
+- Private SQLite copies stay off the evidence volume: with no other temporary folder they go to a
+  folder inside the run output that is removed afterwards.
+- The server's search index does not open documents outside the allowed roots and counts those it
+  left out. Case DB import records encrypted and unsupported documents as not indexed.
 - Private snapshot copies of evidence (large MBOX, Volatility, APK and archive inputs, synthetic
   media, MFT/USN exports) go outside the run's evidence root also when the run builds no
   collection index, which is the default. Before, only the file's own folder was avoided, so a

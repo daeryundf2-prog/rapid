@@ -206,11 +206,13 @@ def _requires_office_text_rebuild(meta: Mapping[str, object], summary: Mapping[s
     return meta.get("office_text_revision") != OFFICE_SEARCH_TEXT_VERSION and "docs" in run_outputs(summary)
 
 
+OUTSIDE_ROOTS_DOC_SKIP = "doc-outside-allowed-roots"
+OUTSIDE_ROOTS_OUTPUT_SKIP = "output-outside-allowed-roots"
 LEGACY_OFFICE_BODY_SKIP = "doc-body-legacy-office-text"
 LEGACY_OFFICE_BODY_UNEXTRACTED_SKIP = "doc-body-legacy-office-text-unextracted"
 
 
-def _legacy_office_bodies(meta: Mapping[str, object], key: str) -> int:
+def _skipped_count(meta: Mapping[str, object], key: str) -> int:
     summary = meta.get("summary") if isinstance(meta.get("summary"), Mapping) else {}
     skipped = summary.get("skipped") if isinstance(summary.get("skipped"), Mapping) else {}
     count = skipped.get(key)

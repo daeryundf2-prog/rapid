@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from ..compare import stable_payload_sha256
-from ..docs import extract_text
+from ..docs import extract_document_text
 from ..submission import compute_hashes
 from ..textnorm import normalize_nfc, normalize_search_term, normalize_search_text
 from .base import (
@@ -38,10 +38,12 @@ def read_json_path(path: Path) -> dict[str, object]:
 
 
 def safe_extract_text(path: Path, kind: str) -> tuple[str, str]:
+    """The text and why it is missing: a failure, or an encrypted, unsupported or binary document."""
     try:
-        return extract_text(path, kind), ""
+        result = extract_document_text(path, kind)
     except Exception as exc:
         return "", f"{type(exc).__name__}: {exc}"
+    return result.text, result.not_indexed
 
 
 def hash_existing_file(path: str) -> dict[str, str]:

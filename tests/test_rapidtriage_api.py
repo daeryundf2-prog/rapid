@@ -62,6 +62,7 @@ if HAS_FASTAPI:
     from rapidtriage.api.app.models import CaseDbReportExportRequest
 from rapidtriage import __version__
 from rapidtriage.cli import build_web_parser
+from rapidtriage.core import collection_index, sqlite_snapshot
 from rapidtriage.core.crash import write_crash_report
 from rapidtriage.core.jobs import RunJobStore
 from rapidtriage.core.keyword_packs import (
@@ -868,6 +869,28 @@ class RapidTriageApiTests(unittest.TestCase):
                 loop_preview = bounded_get("source-preview", {"path": str(loop_path)})
                 preview = bounded_get("source-preview", {"path": str(normal_path)})
                 page = bounded_get("source-sqlite-table", {"path": str(normal_path), "table": "note_bodies"})
+
+            copies = []
+            working_directory = tempfile.TemporaryDirectory
+
+            def record_copy(*args, **kwargs):
+                copies.append(Path(kwargs["dir"]))
+                return working_directory(*args, **kwargs)
+
+            # WHY: the console on a live volume has TEMP inside the evidence root; only the run's own output is left.
+            with (
+                patch.object(collection_index.lookup, "scratch_directory", return_value=None),
+                patch.object(sqlite_snapshot.tempfile, "TemporaryDirectory", side_effect=record_copy),
+            ):
+                for route, params in (
+                    ("source-preview", {"path": str(normal_path)}),
+                    ("source-search", {"path": str(normal_path), "keyword": "bounded"}),
+                    ("source-sqlite-table", {"path": str(normal_path), "table": "notes"}),
+                ):
+                    copies.clear()
+                    self.assertEqual(bounded_get(route, params).status_code, 200, route)
+                    self.assertEqual({path.parent.resolve() for path in copies}, {run_dir.resolve()}, route)
+                    self.assertFalse(any(path.exists() for path in copies), route)
 
         search_summary = search.json()["summary"]
         self.assertEqual(search.status_code, 200, search.text)

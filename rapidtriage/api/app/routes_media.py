@@ -35,6 +35,7 @@ from .helpers import (
     is_sqlite_candidate,
     is_video_preview_candidate,
     resolve_allowed_source_file,
+    viewer_scratch,
 )
 from .hex import (
     build_hex_range_citation_package,
@@ -166,7 +167,8 @@ def source_preview(store: RunJobStore, run_id: str, path: str, row_ref: Analysis
     source_path = resolve_allowed_source_file(store, run_id, path, allow_directory=True, **row_ref)
     if source_path.is_dir():
         return build_directory_preview(run_id, source_path)
-    payload = build_source_preview(run_id, source_path)
+    with viewer_scratch(store, run_id):
+        payload = build_source_preview(run_id, source_path)
     image = payload.get("image")
     sidecar = (image.get("ocr_sidecar") or {}) if isinstance(image, dict) else {}
     if isinstance(image, dict) and (not sidecar.get("text") or sidecar.get("match") == "stem"):
@@ -307,17 +309,18 @@ def _register_sqlite_routes(router: APIRouter, store: RunJobStore) -> None:
         descending: bool = False,
     ) -> dict[str, object]:
         source_path = _sqlite_source(store, run_id, path, row_ref)
-        return build_sqlite_table_page(
-            run_id=run_id,
-            source_path=source_path,
-            table=table,
-            offset=offset,
-            limit=limit,
-            where_column=where_column,
-            where_contains=where_contains,
-            order_by=order_by,
-            descending=descending,
-        )
+        with viewer_scratch(store, run_id):
+            return build_sqlite_table_page(
+                run_id=run_id,
+                source_path=source_path,
+                table=table,
+                offset=offset,
+                limit=limit,
+                where_column=where_column,
+                where_contains=where_contains,
+                order_by=order_by,
+                descending=descending,
+            )
 
 
     @router.get("/api/runs/{run_id}/source-sqlite-wal-preview")

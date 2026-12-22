@@ -107,18 +107,19 @@ def run_artifact_collection(
         # binding record the selected digest profile separately.
         options = {}
     if records_path is not None:
-        return stream_artifact_collection(
-            collector,
-            input_root,
-            kind=kind,
-            options=options,
-            rule_set=rule_set,
-            records_path=records_path,
-            preview_limit=preview_limit,
-            check_cancel=check_cancel,
-            on_rows=on_rows,
-            on_message=on_message,
-        )
+        with collection_index.scratch_outside(input_root.root_path, records_path.parent):
+            return stream_artifact_collection(
+                collector,
+                input_root,
+                kind=kind,
+                options=options,
+                rule_set=rule_set,
+                records_path=records_path,
+                preview_limit=preview_limit,
+                check_cancel=check_cancel,
+                on_rows=on_rows,
+                on_message=on_message,
+            )
 
     parser_errors: list[dict[str, str]] = []
     collection_status = "completed"
@@ -131,10 +132,11 @@ def run_artifact_collection(
             media_refs[len(artifacts) - 1] = reference
 
     try:
-        items = collect_cached(collector, input_root.root_path) if use_cache else collector.collect(input_root.root_path)
-        for item in items:
-            append_item(item)
-        del items
+        with collection_index.scratch_outside(input_root.root_path):
+            items = collect_cached(collector, input_root.root_path) if use_cache else collector.collect(input_root.root_path)
+            for item in items:
+                append_item(item)
+            del items
     except Exception as exc:
         if not artifacts:
             kept = getattr(exc, PARTIAL_ROWS_ATTR, None)

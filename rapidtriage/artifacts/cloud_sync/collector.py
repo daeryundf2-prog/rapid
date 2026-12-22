@@ -2,13 +2,19 @@
 
 from __future__ import annotations
 
+import sqlite3
 from collections.abc import Iterator
+from contextlib import contextmanager
 from functools import partial
 from pathlib import Path
 
 from ...core import collection_index
 from ...core.models import ArtifactRecord
-from ...core.sqlite_snapshot import open_sqlite_snapshot
+from ...core.sqlite_snapshot import (
+    DatabaseCopy,
+    SqliteSnapshotError,
+    open_sqlite_snapshot,
+)
 from ...core.submission import compute_hashes
 from .._shared import changed_source_record, read_hashed_source
 from .._walk import iter_evidence_paths
@@ -75,6 +81,7 @@ class CloudSyncCollector:
         self.traces: dict[str, list[str]] = {}
         self.budget = RowBudget()
         self.hash_cache: dict[str, dict[str, str]] = {}
+        self.snapshot_citations: dict[str, dict[str, object]] = {}
         self.log_files = 0
         self.log_bytes = 0
         self.google_stubs: list[Path] = []
@@ -186,6 +193,21 @@ class CloudSyncCollector:
         self.hash_cache[key] = result
         return result
 
+    @contextmanager
+    def open_database(self, path: Path) -> Iterator[sqlite3.Connection]:
+        """Private copy of a client database; rows citing ``path`` carry the digest of that copy."""
+        database_copy = DatabaseCopy()
+        try:
+            with open_sqlite_snapshot(path, database_copy=database_copy) as connection:
+                key = str(path)
+                self.hash_cache[key] = database_copy.hashes if database_copy.size <= MAX_HASH_BYTES else {}
+                self.snapshot_citations[key] = database_copy.citation()
+                yield connection
+        except SqliteSnapshotError as exc:
+            if isinstance(exc.__cause__, collection_index.ChangedDuringCollectionError):
+                self.changed_sources.append(changed_source_record(PARSER, path))
+            raise
+
     def read_bounded(self, path: Path, limit: int) -> bytes:
         """Whole file up to ``limit`` bytes; rows citing ``path`` carry the digest of these bytes."""
         size = file_size(path)
@@ -231,6 +253,7 @@ class CloudSyncCollector:
             "source_locator": locator,
             "source_format": source_format,
             "source_hashes": self.hashes(source) if source.is_file() else {},
+            **self.snapshot_citations.get(str(source), {}),
             "user_profile": instance.user_profile or None,
             "client_instance_root": instance.root,
             "coverage_status": f"{artifact_type}-bounded",
@@ -280,7 +303,7 @@ class CloudSyncCollector:
                 instance.error(path, f"SQLite 크기 상한 초과({file_size(path)} bytes)")
                 continue
             try:
-                with open_sqlite_snapshot(path) as connection:
+                with self.open_database(path) as connection:
                     record_table_inventory(connection, instance, path)
             except Exception as exc:  # isolation: one source never drops the others
                 instance.error(path, exc)

@@ -46,13 +46,16 @@ from ..analysis_state import (
     TERMINAL_STATUSES,
     read_analysis_state,
 )
+from ..artifact_profiles import read_artifact_output_head, resolve_records_path
 from ..docs import OFFICE_SEARCH_TEXT_VERSION
-from ..json_stream import iter_array_items
+from ..json_stream import JsonStreamError, iter_array_items
 from .build_inputs import (
     ANALYSIS_ID_RE,
     CANCEL_EVERY_ROWS,
     LEGACY_OFFICE_BODY_SKIP,
     LEGACY_OFFICE_BODY_UNEXTRACTED_SKIP,
+    OUTSIDE_ROOTS_DOC_SKIP,
+    OUTSIDE_ROOTS_OUTPUT_SKIP,
     SEARCH_INDEX_KIND,
     _legacy_empty_office_source,
     _requires_office_text_rebuild,
@@ -136,8 +139,12 @@ def _index_documents(
     case_db: Path,
     hooks: BuildHooks,
     sources: dict[str, object],
+    source_allowed: Callable[[str], bool] | None,
 ) -> None:
-    """Index the document candidates with their case DB bodies, extracting a body the case DB cannot supply."""
+    """Index the document candidates with their case DB bodies, extracting a body the case DB cannot supply.
+
+    A document outside the run's allowed roots is never opened: it keeps its case DB body, if any.
+    """
     if docs_path is None or not docs_path.is_file():
         return
     sources[str(docs_path)] = source_signature(docs_path)
@@ -154,12 +161,15 @@ def _index_documents(
         kind = str(row.get("kind") or "")
         status = row.get("text_status")
         if loaded is None and (stored is not None or status == "ok" or _legacy_empty_office_source(path, kind, status, summary)):
-            loaded = extract_document_body(path, kind)
+            admitted = source_allowed is None or source_allowed(path)
+            if not admitted:
+                ctx.skipped[OUTSIDE_ROOTS_DOC_SKIP] += 1
+            loaded = extract_document_body(path, kind) if admitted else None
             if loaded is None and stored is not None:
                 # WHY: the case DB still holds the pre-revision Office body of evidence that cannot be re-extracted; index it and disclose the legacy text through summary.skipped and stale_reasons.
                 loaded = stored[:2]
-                ctx.skipped[LEGACY_OFFICE_BODY_UNEXTRACTED_SKIP if _source_present(path) else LEGACY_OFFICE_BODY_SKIP] += 1
-            elif loaded is None:
+                ctx.skipped[LEGACY_OFFICE_BODY_UNEXTRACTED_SKIP if not admitted or _source_present(path) else LEGACY_OFFICE_BODY_SKIP] += 1
+            elif loaded is None and admitted:
                 ctx.skipped["doc-body-unavailable"] += 1
         body, body_cut = loaded if loaded is not None else (None, False)
         writer.add(flatten_doc(ctx, index, row, body, body_cut=body_cut))
@@ -192,6 +202,26 @@ def _index_indicators(
             writer.add(flatten_indicator(ctx, index, row))
 
 
+def _allowed_outputs(
+    outputs: Mapping[str, Path], source_allowed: Callable[[str], bool], skipped: Counter[str]
+) -> dict[str, Path]:
+    """The outputs under the run's allowed roots, artifact outputs only when their record stream is too."""
+    allowed: dict[str, Path] = {}
+    for name, path in outputs.items():
+        admitted = source_allowed(str(path))
+        if admitted and name.startswith("artifacts_"):
+            try:
+                records = resolve_records_path(read_artifact_output_head(path), path)
+            except (JsonStreamError, OSError, ValueError):
+                records = None
+            admitted = records is None or source_allowed(str(records))
+        if admitted:
+            allowed[name] = path
+        else:
+            skipped[OUTSIDE_ROOTS_OUTPUT_SKIP] += 1
+    return allowed
+
+
 def build_search_index(
     output_dir: Path,
     summary: Mapping[str, object],
@@ -204,10 +234,12 @@ def build_search_index(
     domain_of: Callable[[str, str], str] | None = None,
     case_db: Path | None = None,
     load_state: Callable[[Path, str], Mapping[str, object] | None] | None = None,
+    source_allowed: Callable[[str], bool] | None = None,
 ) -> dict[str, object]:
     """Build (``full``) or update (``incremental``) the index; return the build summary.
 
-    ``summary`` is the run summary (its ``outputs`` name the files read).
+    ``summary`` is the run summary (its ``outputs`` name the files read). ``source_allowed(path)``
+    (API builds under server roots) gates every file read on the summary's word: outputs and documents.
     Raises :class:`BuildCancelled` when ``hooks.check_cancel`` raises it, and
     re-raises whatever else ``check_cancel`` raises (the analysis runner's
     ``AnalysisCancelled``); a cancelled full build removes its ``.building`` file.
@@ -226,7 +258,10 @@ def build_search_index(
             )
     if mode != "full":
         raise ValueError(f"unknown search index build mode: {mode}")
+    skipped: Counter[str] = Counter()
     outputs = run_outputs(summary)
+    if source_allowed is not None:
+        outputs = _allowed_outputs(outputs, source_allowed, skipped)
     tokenizer = detect_tokenizer()
     building = target.with_name(target.name + BUILDING_SUFFIX)
     target.parent.mkdir(parents=True, exist_ok=True)
@@ -236,7 +271,6 @@ def build_search_index(
     units = 1 + 1 + 1 + len(kinds) + 1 + len(analyses)  # timeline, docs, files, kinds, indicators, analyses
     hooks.set_total(units)
     timeline_path = outputs.get("timeline")
-    skipped: Counter[str] = Counter()
     timeline = load_timeline_times(timeline_path, hooks.check_cancel, skipped)
     hooks.advance("타임라인 시각을 읽었습니다")
     ctx = BuildContext(output_dir=output_dir, roots=_evidence_roots(summary), domain_of=domain_of or default_domain_of, timeline=timeline, skipped=skipped)
@@ -250,7 +284,7 @@ def build_search_index(
         connection.execute("BEGIN")
         # documents first (index order = relevance order): bodies from the case DB.
         _collect_doc_meta(ctx, outputs.get("artifacts_generic-documents"), hooks)
-        _index_documents(writer, ctx, outputs.get("docs"), summary, case_db if case_db is not None else output_dir / "rapidtriage-case.db", hooks, sources)
+        _index_documents(writer, ctx, outputs.get("docs"), summary, case_db if case_db is not None else output_dir / "rapidtriage-case.db", hooks, sources, source_allowed)
         hooks.advance("문서를 색인했습니다")
         _index_files(writer, ctx, outputs.get("files"), hooks, sources)
         hooks.advance("파일 목록을 색인했습니다")
