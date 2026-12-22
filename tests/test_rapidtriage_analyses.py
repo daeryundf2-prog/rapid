@@ -1259,10 +1259,10 @@ class AnalysisApiTests(unittest.TestCase):
         both = self.rows(analysis_id, source="timestamp-mismatch,logfile-transaction")
         self.assertEqual(both["matched"], 5)
 
-        routes_analyses._ALLOWED_RECORDS_CACHE.clear()
-        with patch.object(routes_analyses, "DETAIL_FILTER_SCAN_CAP", 2):
+        routes_analyses.rows._ALLOWED_RECORDS_CACHE.clear()
+        with patch.object(routes_analyses.rows, "DETAIL_FILTER_SCAN_CAP", 2):
             capped = self.sorted_rows(analysis_id, source="logfile-transaction", sort="details.lsn:asc")
-        routes_analyses._ALLOWED_RECORDS_CACHE.clear()
+        routes_analyses.rows._ALLOWED_RECORDS_CACHE.clear()
         self.assertEqual(len(capped["rows"]), 2)
         self.assertEqual(capped["pagination"]["details_filter"]["truncated"], True)
         full = self.sorted_rows(analysis_id, source="logfile-transaction", sort="details.lsn:asc")
