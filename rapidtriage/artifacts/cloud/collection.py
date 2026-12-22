@@ -33,6 +33,7 @@ from .constants import (
     CLOUD_ARCHIVE_PARSE_ENTRY_LIMIT,
     CLOUD_ARCHIVE_PARSE_ENTRY_MAX_BYTES,
     CLOUD_CSV_ROW_LIMIT,
+    PROVIDER_NAME,
 )
 from .files import normalize_cloud_file
 from .mail import extract_mbox_message_rows, normalize_cloud_mail
@@ -135,7 +136,10 @@ def collect_cloud_archive_embedded_rows(
                     )
                     continue
                 if suffix == ".csv":
-                    rows = load_csv_rows_bytes(data, limit=CLOUD_ARCHIVE_CSV_ROW_LIMIT)
+                    errors: list[str] = []
+                    rows = load_csv_rows_bytes(data, limit=CLOUD_ARCHIVE_CSV_ROW_LIMIT, errors=errors)
+                    if errors:
+                        yield broken_csv_record(path, errors, rows, source_hashes=source_hashes, entry_name=info.filename)
                     if not rows:
                         continue
                     parsed_entries += 1
@@ -377,14 +381,43 @@ def collect_cloud_json(
         yield with_cloud_scope(record, scope, walk_root)
 
 
+def broken_csv_record(
+    path: Path,
+    errors: Sequence[str],
+    rows: Sequence[Mapping[str, object]],
+    *,
+    source_hashes: Mapping[str, str],
+    entry_name: str = "",
+) -> ArtifactRecord:
+    """The report that a CSV stopped being readable after ``rows``; the rows before the break are kept."""
+    name = str(path.absolute())
+    return ArtifactRecord(
+        provider=PROVIDER_NAME,
+        artifact_type="collection-error",
+        path=name,
+        supported=True,
+        details={
+            "source_path": name,
+            **({"archive_entry_name": entry_name} if entry_name else {}),
+            "source_hashes": dict(source_hashes),
+            "parser_error": True,
+            "reason": "unreadable export: " + "; ".join(errors),
+            "source_read_errors": list(errors),
+            "rows_before_break": len(rows),
+            "collection_status": "unreadable-partial",
+        },
+    )
+
+
 def collect_cloud_csv(
     path: Path,
     *,
     scope: CloudExportScope | None = None,
     walk_root: Path | None = None,
 ) -> Iterable[ArtifactRecord]:
-    rows = load_csv_rows(path, limit=CLOUD_CSV_ROW_LIMIT)
-    if not rows:
+    errors: list[str] = []
+    rows = load_csv_rows(path, limit=CLOUD_CSV_ROW_LIMIT, errors=errors)
+    if not rows and (not errors or scope is None):
         return
     if scope is None:
         hint = _relative_hint(path, walk_root)
@@ -395,7 +428,14 @@ def collect_cloud_csv(
         source_path = hint
     else:
         source_path = scope.hint_for(path)
-    source_hashes = compute_hashes(path)
+    try:
+        source_hashes = compute_hashes(path)
+    except OSError:
+        if rows:
+            raise
+        source_hashes = {}
+    if errors:
+        yield with_cloud_scope(broken_csv_record(path, errors, rows, source_hashes=source_hashes), scope, walk_root)
     for record in collect_cloud_tabular_rows(
         path,
         rows,
