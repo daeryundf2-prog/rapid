@@ -191,5 +191,34 @@ class SuperfetchTests(unittest.TestCase):
         self.assertEqual([item["index"] for item in flags["antiforensics.tool_present"]], [0])
 
 
+class NotEvaluatedTests(unittest.TestCase):
+    @staticmethod
+    def reasons(kinds: dict[str, list[dict[str, object]]], **options: object) -> dict[str, str]:
+        _flags, summary = run_rows(kinds, **options)
+        return {str(entry["id"]): str(entry["reason"]) for entry in summary["not_evaluated"]}
+
+    def test_rules_that_judged_nothing_are_named_with_the_reason(self) -> None:
+        """No hit of a rule is a result only when the rule had something to judge."""
+        shortcut = {"artifact_type": "recent-shortcut", "path": "a.lnk", "details": {"target_path": r"C:\x\a.txt", "machine_id": "ws01"}}
+        login = {"artifact_type": "browser-login", "path": "Login Data", "details": {"date_created": "2024-05-01T00:00:00Z", "origin": "https://a.example"}}
+        reasons = self.reasons({"recent-files": [shortcut], "browser": [login]})
+        self.assertEqual(
+            {key: reasons.get(key) for key in ("archives.nested_deep", "eventlog.log_cleared", "browser.dl_dangerous", "lnk.target_missing", "lnk.foreign_machine", "browser.cred_first_use_new_site", "lnk.network_target")},
+            {
+                "archives.nested_deep": "unsupported",
+                "eventlog.log_cleared": "no-output",
+                "browser.dl_dangerous": "no-rows",
+                "lnk.target_missing": "file-listing",
+                "lnk.foreign_machine": "host-name",
+                "browser.cred_first_use_new_site": "incident-window",
+                "lnk.network_target": None,
+            },
+        )
+        listing = {"summary": {}, "candidates": [], "inventory": [{"path": r"C:\Users\kim\b.txt", "name": "b.txt"}]}
+        named = {"artifact_type": "windows-computer-name", "path": "SYSTEM", "details": {"computer_name": "WS01"}}
+        full = self.reasons({"recent-files": [shortcut], "browser": [login], "windows-registry": [named]}, files=listing, incident_start="2024-04-01T00:00:00Z", incident_end="2024-06-01T00:00:00Z")
+        self.assertFalse({"lnk.target_missing", "lnk.foreign_machine", "browser.cred_first_use_new_site"} & set(full))
+
+
 if __name__ == "__main__":
     unittest.main()

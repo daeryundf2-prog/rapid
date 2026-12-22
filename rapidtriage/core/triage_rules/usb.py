@@ -62,6 +62,7 @@ class NewDevice(Rule):
     """USB device first installed/connected inside the incident window (needs ``incident_start``/``incident_end``)."""
 
     selector = USB_DEVICE
+    needs = "incident-window"
 
     def apply(self, row: RowView, ctx: FlagContext) -> RuleResult | None:
         if not ctx.has_incident_window:

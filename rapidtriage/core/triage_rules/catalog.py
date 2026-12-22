@@ -33,7 +33,8 @@ from .base import GRADES
 CATALOG_DIR = Path(__file__).with_name("catalog")
 RULE_ID_PATTERN = re.compile(r"^[a-z][a-z0-9-]*\.[a-z0-9_]+$")
 FAMILY_ID_PATTERN = re.compile(r"^[a-z][a-z0-9-]*$")
-STATUSES = ("verified", "provisional")
+#: ``unsupported``: no collector reads the value the rule compares, so the rule is never evaluated.
+STATUSES = ("verified", "provisional", "unsupported")
 COLUMN_KEYS = frozenset(
     {"key", "label", "format", "ts_kind", "width", "aliases", "semantic", "semantic_when", "derive", "value_labels"}
 )
@@ -202,7 +203,7 @@ def _check_rule(source: str, rule: Mapping[str, Any]) -> RuleSpec:
     if rule["grade"] not in GRADES:
         raise _fail(source, f"규칙 {rule_id}의 등급은 A/B/C 중 하나여야 합니다: {rule['grade']!r}")
     if rule["status"] not in STATUSES:
-        raise _fail(source, f"규칙 {rule_id}의 상태는 verified/provisional 중 하나여야 합니다: {rule['status']!r}")
+        raise _fail(source, f"규칙 {rule_id}의 상태는 verified/provisional/unsupported 중 하나여야 합니다: {rule['status']!r}")
     sources = rule.get("sources")
     if not isinstance(sources, list) or not sources or not all(isinstance(url, str) and url.startswith("https://") for url in sources):
         raise _fail(source, f"규칙 {rule_id}의 출처(sources)는 https URL 목록이어야 합니다")

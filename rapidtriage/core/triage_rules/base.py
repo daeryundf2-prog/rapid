@@ -244,6 +244,8 @@ class Rule:
 
     rule_id: ClassVar[str] = ""
     selector: ClassVar[Select] = select()
+    #: Run-wide input the rule cannot judge without: ``incident-window``, ``file-listing`` or ``host-name``.
+    needs: ClassVar[str] = ""
 
     def __init__(self, params: Mapping[str, Any] | None = None) -> None:
         self.params: dict[str, Any] = dict(params or {})
@@ -254,6 +256,15 @@ class Rule:
 
     def accepts(self, collection: str, source_kind: str, artifact_type: str) -> bool:
         return self.selector.accepts(collection, source_kind, artifact_type)
+
+    def missing_input(self, ctx: FlagContext) -> str:
+        """The run-wide input this rule needed and did not get (``needs``), read after the pass; empty when it had all."""
+        given = {
+            "incident-window": ctx.has_incident_window,
+            "file-listing": ctx.file_paths_known,
+            "host-name": any(ctx.hostnames),
+        }
+        return self.needs if self.needs and not given[self.needs] else ""
 
     def prepare(self, ctx: FlagContext) -> None:
         """Called once before the pass."""

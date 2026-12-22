@@ -143,6 +143,7 @@ class TargetMissing(Rule):
     """Shortcut target on the system volume absent from the file listing although its folder was listed."""
 
     selector = SHORTCUT
+    needs = "file-listing"
 
     def apply(self, row: RowView, ctx: FlagContext) -> RuleResult | None:
         target = lnk_target(row)
@@ -175,6 +176,7 @@ class ForeignMachine(Rule):
     Start menu …) carry the MachineID of the Microsoft build machine."""
 
     selector = SHORTCUT
+    needs = "host-name"
 
     def __init__(self, params=None) -> None:
         super().__init__(params)

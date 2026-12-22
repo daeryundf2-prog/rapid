@@ -228,6 +228,7 @@ class AttachmentMissing(Rule):
     """Attachment metadata present but no file of that name in the run's file listing."""
 
     selector = MESSAGES
+    needs = "file-listing"
 
     def apply(self, row: RowView, ctx: FlagContext) -> RuleResult | None:
         if not ctx.file_paths_known:

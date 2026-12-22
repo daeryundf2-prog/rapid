@@ -185,6 +185,7 @@ class DeletedExecutable(Rule):
     selector = select(
         types=[name for name, source in TRACE_SOURCES.items() if source != "shimcache"], kinds=TRACES.kinds
     )
+    needs = "file-listing"
 
     def apply(self, row: RowView, ctx: FlagContext) -> RuleResult | None:
         path = trace_path(row)

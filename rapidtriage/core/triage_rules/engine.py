@@ -507,6 +507,7 @@ def run_triage_flags(
         errors[f"source:{kind}"] = {"count": 1, "message": f"읽기 실패: {message}"[:300]}
     coverage: dict[str, dict[str, object]] = {kind: {"expected": None, "reached": 0, "error": True} for kind in load_errors}
     scanned: dict[str, int] = {}
+    applied: set[str] = set()
     skipped: list[str] = []
     order: dict[str, int] = {}
     for position, source in enumerate(sources):
@@ -545,6 +546,7 @@ def run_triage_flags(
                 if applicable is None:
                     applicable = [rule for rule in rules if rule.accepts(source.collection, source.source_kind, view.type)]
                     cache[key] = applicable
+                    applied.update(rule.rule_id for rule in applicable)
                 for rule in applicable:
                     try:
                         result = rule.apply(view, ctx)
@@ -575,6 +577,7 @@ def run_triage_flags(
         scanned=scanned,
         skipped=skipped,
         errors=errors,
+        not_evaluated=rules_not_evaluated(catalog, rules, ctx, applied=applied, given={source.source_kind for source in sources}, unread=set(load_errors)),
         source_label=source_label,
         ctx=ctx,
         params=params,
@@ -582,6 +585,42 @@ def run_triage_flags(
         coverage=coverage,
         files_block=files_block,
     )
+
+
+NOT_EVALUATED_REASONS = {
+    "unsupported": "필요한 값을 읽는 수집기가 없음",
+    "unread": "이 규칙이 읽는 출력 파일을 읽지 못함",
+    "no-output": "이 규칙이 읽는 종류를 이번 처리에서 수집하지 않음",
+    "no-rows": "이 규칙이 읽는 유형의 행이 처리 결과에 없음",
+    "incident-window": "사건 시간대를 지정하지 않음",
+    "file-listing": "전체 파일 목록이 없어 파일이 없는지 판단할 수 없음",
+    "host-name": "증거의 컴퓨터 이름을 알 수 없음",
+}
+
+
+def rules_not_evaluated(
+    catalog: Catalog, rules: Sequence[Rule], ctx: FlagContext, *, applied: set[str], given: set[str], unread: set[str]
+) -> list[dict[str, object]]:
+    """``[{id, reason, reason_ko}]`` of the rules that judged no row (``NOT_EVALUATED_REASONS``), in catalogue order.
+
+    ``applied`` are the rules at least one scanned row was passed to, ``given`` the kinds the run has an output of,
+    ``unread`` the kinds whose output could not be loaded."""
+    entries: list[dict[str, object]] = []
+    for rule in rules:
+        spec = catalog.specs[rule.rule_id]
+        if spec.status == "unsupported":
+            reason = "unsupported"
+        elif rule.rule_id not in applied:
+            kinds = set(rule.selector.kinds or ())
+            for family in catalog.families:
+                if family["id"] == spec.family or rule.rule_id in (family.get("rules") or ()):
+                    kinds.update(family.get("kinds") or ())
+            reason = "unread" if kinds & unread else "no-output" if kinds and not kinds & given else "no-rows"
+        else:
+            reason = rule.missing_input(ctx)
+        if reason:
+            entries.append({"id": rule.rule_id, "reason": reason, "reason_ko": NOT_EVALUATED_REASONS[reason]})
+    return entries
 
 
 def coverage_block(coverage: Mapping[str, Mapping[str, object]]) -> dict[str, object]:
@@ -605,6 +644,7 @@ def _write_outputs(
     scanned: Mapping[str, int],
     skipped: list[str],
     errors: Mapping[str, object],
+    not_evaluated: Sequence[Mapping[str, object]],
     source_label: str,
     ctx: FlagContext,
     params: Mapping[str, object] | None,
@@ -672,6 +712,8 @@ def _write_outputs(
         # WHY: evidence rows a rule left out of its comparison are stated, not hidden.
         "rule_limits": dict(ctx.shared.get("rule_limits") or {}),
         "rule_errors": dict(errors),
+        # Rules that judged nothing in this run: no hit of theirs is no result.
+        "not_evaluated": [dict(entry) for entry in not_evaluated],
         "incident_window": {"start": ctx.incident_start.isoformat() if ctx.incident_start else None, "end": ctx.incident_end.isoformat() if ctx.incident_end else None},
         "params_override": dict(params or {}),
         "file_listing_known": ctx.file_paths_known,

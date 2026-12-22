@@ -134,6 +134,7 @@ class DownloadMissingFile(Rule):
     """Download target absent from the file listing although its folder was listed (deleted/moved)."""
 
     selector = DOWNLOAD
+    needs = "file-listing"
 
     def apply(self, row: RowView, ctx: FlagContext) -> RuleResult | None:
         target = row.text("target_path", "current_path")
@@ -246,6 +247,7 @@ class CredentialNewSite(Rule):
     """Saved login created inside the incident window (needs ``incident_start``/``incident_end``)."""
 
     selector = select(types={"browser-login"})
+    needs = "incident-window"
 
     def apply(self, row: RowView, ctx: FlagContext) -> RuleResult | None:
         moment = row.time("date_created", "timestamp")

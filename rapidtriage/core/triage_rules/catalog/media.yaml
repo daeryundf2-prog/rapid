@@ -518,7 +518,7 @@ rules:
   false_positive_ko: 썸네일만 제거하는 도구.
   sources: *id001
   version: 1
-  status: provisional
+  status: unsupported
   params:
     min_distance: 16
 - id: media.screenshot_flag
@@ -561,7 +561,7 @@ rules:
   family: media-image
   grade: C
   label_ko: 메타데이터 날짜 충돌
-  rationale_ko: 'EXIF 원본/디지털화·XMP·IPTC 날짜가 서로 다름: 후처리·동기화 도구 개입.'
+  rationale_ko: 'EXIF 원본/디지털화·XMP 날짜가 서로 다름: 후처리·동기화 도구 개입. IPTC 날짜는 수집하지 않음.'
   false_positive_ko: MWG 규칙을 적용하는 도구.
   sources: *id001
   version: 1

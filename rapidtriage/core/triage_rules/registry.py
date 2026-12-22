@@ -134,6 +134,7 @@ class PersistenceLastWrite(Rule):
     """Autostart/service key last written inside the incident window (needs ``incident_start``/``incident_end``)."""
 
     selector = select(types={"registry-persistence-entry", "registry-run-key", "windows-service-config"})
+    needs = "incident-window"
 
     def apply(self, row: RowView, ctx: FlagContext) -> RuleResult | None:
         if not ctx.has_incident_window:

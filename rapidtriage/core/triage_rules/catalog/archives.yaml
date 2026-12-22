@@ -106,7 +106,7 @@ rules:
   false_positive_ko: 설치 파일.
   sources: *id001
   version: 1
-  status: provisional
+  status: unsupported
   params:
     min_depth: 3
 - id: archives.zip_bomb_ratio
