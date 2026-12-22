@@ -12,6 +12,9 @@
   `typed` when no record carries it, for a person to check. The idea follows
   autoresearcher's `ars paper check-numbers`
   (https://github.com/betive37/autoresearcher, Apache-2.0); no code is copied.
+- `scripts/third-party-notices.py` writes the third-party licence notice of a distribution
+  (Python packages, console packages and fonts, Rust crates) and fails on an unknown or
+  disallowed licence.
 - Near-duplicate text grouping of the files stage has a Rust engine
   (`rapid-textdup`, module `rapid_textdup_native`, default `auto`,
   `RAPIDTRIAGE_TEXTDUP_ENGINE` pins it). It ports CPython 3.12
@@ -363,6 +366,12 @@
   unchanged (`tests/test_search_query.py` compares it with the word-index definition);
   on a synthetic 48-document index, a repeated-word query went from 154 ms to 11 ms.
 - 제품 표기를 Rapid로 통일.
+- E01/Ex01 images are extracted in-process with `pyewf` and the Rust engine alone.
+  `dissect.ntfs` (AGPL-3.0-or-later) is no longer installed by `native-e01` or `full`;
+  `native-e01-reference` installs it as a comparison and fallback engine. `rapidtriage doctor`,
+  the evidence check and run records name the engine that was used. Without `dissect.ntfs`, a run
+  that would reach the output drive's free-space reserve extracts the priority Windows sources
+  and reports how many entries it skipped.
 - The API refuses a request with no `Host` header (403), the same as a host outside
   `RAPIDTRIAGE_ALLOWED_HOSTS`. A 500 response gives the `crash_id` only; the crash
   report's local path is no longer sent to the client (read it through
