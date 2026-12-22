@@ -243,6 +243,18 @@ class ColumnMappingTests(DatabaseCase):
         self.assertEqual({name: c["value_preview"]["text_preview"] for name, c in columns.items()},
                          {"sender": "kim", "tag": "kim!", "receiver": "lee"})
 
+    def test_only_an_integer_primary_key_is_the_rowid(self) -> None:
+        """File format 2.3: the NULL of an INTEGER PRIMARY KEY stands for the rowid; other NULL keys are NULL."""
+        for name, definition, alias in (
+            ("rowid alias", "k INTEGER PRIMARY KEY, v", 41), ("text key", "k TEXT PRIMARY KEY, v", None),
+            ("int key", "k INT PRIMARY KEY, v", None), ("two columns", "k INTEGER, v, PRIMARY KEY(k, v)", None),
+        ):
+            with self.subTest(name):
+                self.path = self.root / f"{name}.db"
+                columns = self.first_row(f"CREATE TABLE t({definition})", "INSERT INTO t(rowid, v) VALUES(41, 'x')")
+                self.assertEqual(columns["k"]["value_preview"]["type"], "null")
+                self.assertEqual(columns["k"].get("rowid_alias_value"), alias)
+
 
 class FreeblockTests(DatabaseCase):
     """SQLite file format 1.6: a freeblock is a 2-byte next offset, a 2-byte size (header included), then old content."""
