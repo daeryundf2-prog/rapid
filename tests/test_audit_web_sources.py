@@ -14,6 +14,7 @@ from rapidtriage.artifacts.windows.system import (
     collect_webshell_and_server_log_artifacts,
 )
 from rapidtriage.artifacts.windows.system.webshell import (
+    resolve_iis_physical_path,
     webshell_evidence_spans,
     webshell_semantic_profile,
 )
@@ -121,6 +122,13 @@ class IisSiteTests(WebSourceTestCase):
             with self.subTest(expected):
                 (match,) = self.site_of("web/page.aspx", applications, defaults)["matches"]
                 self.assertEqual(match["application_pool"], expected)
+
+    def test_paths_of_the_configuration_stay_inside_the_evidence(self) -> None:
+        """``physicalPath`` may be a UNC path; opening it would send the examiner's machine to a server the evidence names."""
+        self.assertIsNone(resolve_iis_physical_path(self.root, r"\\server\share"))
+        self.assertIsNone(resolve_iis_physical_path(self.root, "//server/share"))
+        self.assertEqual(resolve_iis_physical_path(self.root, "/srv/web"), self.root / "srv" / "web")
+        self.assertEqual(resolve_iis_physical_path(self.root, r"%windir%\Web"), self.root / "Windows" / "Web")
 
 
 if __name__ == "__main__":
