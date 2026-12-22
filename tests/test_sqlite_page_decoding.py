@@ -205,8 +205,8 @@ class FreeblockTests(DatabaseCase):
         page = bytearray(PAGE)
         page[0] = 0x0D
         struct.pack_into(">HHHB", page, 1, 100, 0, 900, 0)
-        struct.pack_into(">HH", page, 100, 0x02C0, 0x0208)
-        struct.pack_into(">HH", page, 0x02C0, 0, 4)
+        struct.pack_into(">HH", page, 100, 0x0270, 0x0208)
+        struct.pack_into(">HH", page, 0x0270, 0, 4)
         profile = sqlite_page_profile(page_number=2, page=bytes(page), page_size=PAGE)
         self.assertEqual(profile["freeblock_profile"]["total_freeblock_bytes"], 524)
         self.assertEqual(profile["deleted_record_candidate_profile"]["candidates"], [])
