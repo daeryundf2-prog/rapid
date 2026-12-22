@@ -12,6 +12,8 @@ from ..review import (
 )
 
 WINDOWS_USERS_DIRNAME = "Users"
+# WHY: an evidence timestamp outside 1980-01-01 .. 2100-01-01 comes from a wrong unit or damaged bytes.
+PLAUSIBLE_UNIX_SECONDS = (315_532_800, 4_102_444_800)
 WINDOWS_PROFILE_PARENTS = frozenset({"users", "documents and settings"})
 WINDOWS_PROFILE_APPDATA = frozenset({"appdata", "application data", "local settings"})
 

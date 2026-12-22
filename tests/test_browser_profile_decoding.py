@@ -490,7 +490,18 @@ class CloudSyncDatabaseTests(_Temp):
                 self.assertEqual(cloud_sync.normalize_sync_timestamp(raw), INSTANT)
         self.assertEqual(cloud_sync.normalize_sync_timestamp(" 2023-11-14T22:13:20Z "), "2023-11-14T22:13:20Z")
         self.assertEqual(cloud_sync.normalize_sync_timestamp("12345"), "12345")
+        self.assertEqual(cloud_sync.normalize_sync_timestamp(f"{WEBKIT_US + 1}"), "2023-11-14T22:13:20.000001+00:00")
         self.assertEqual(cloud_sync.normalize_sync_timestamp("  "), "")
+
+    def test_number_outside_1980_to_2100_stays_a_number(self) -> None:
+        """A magnitude guess that ends in year 1973, 2145 or 5829 is no time: the raw number is shown instead, with
+        the same window as ``cloud_sync.values.epoch_to_iso`` (the fourth value is a FILETIME)."""
+        for raw in ("315532799", "4102444801", f"{4102444800 + 11644473600}000001", f"{WEBKIT_US}0", "123456789012", "0" * 12):
+            with self.subTest(raw=raw):
+                self.assertEqual(cloud_sync.normalize_sync_timestamp(raw), raw)
+        self.assertEqual(cloud_sync.normalize_sync_timestamp("315532800"), "1980-01-01T00:00:00+00:00")
+        self.assertEqual(cloud_sync.normalize_sync_timestamp("4102444800"), "2100-01-01T00:00:00+00:00")
+        self.assertEqual(cloud_sync.sync_timestamp_candidates({"modified_time": f"{WEBKIT_US}0"}), {"modified_time": f"{WEBKIT_US}0"})
 
     def collect(self) -> list:
         return list(cloud_sync.collect_desktop_cloud_sync_db_artifacts(self.root))

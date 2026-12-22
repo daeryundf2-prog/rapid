@@ -36,6 +36,7 @@ CHROMIUM_TRANSITION_QUALIFIERS = (
     (0x40000000, "CLIENT_REDIRECT"),
     (0x80000000, "SERVER_REDIRECT"),
 )
+WEBKIT_UNIX_OFFSET_SECONDS = 11_644_473_600
 WEBKIT_EPOCH = dt.datetime(1601, 1, 1, tzinfo=dt.timezone.utc)
 UNIX_EPOCH = dt.datetime(1970, 1, 1, tzinfo=dt.timezone.utc)
 

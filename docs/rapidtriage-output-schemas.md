@@ -865,6 +865,8 @@ Current macOS parser rows include user profile inventory, Safari/Chromium/Firefo
 
 A macOS browser history database that cannot be read gives a `browser-parse-error` row, and an unreadable `TCC.db` or `QuarantineEventsV2` a `collection-error` row, both with `error_type` and `error_message`.
 
+`timestamp_candidates` of `desktop-cloud-sync-row-candidate` rows holds ISO times. A number whose time would lie outside 1980-01-01 to 2100-01-01 is kept as the stored number, not shown as a date; `raw_value_preview` always holds the stored value.
+
 Current Linux parser rows include user inventory, shell history commands, SSH authorized-key hashes and known-host pivots, auth log events, auditd events, dpkg package/status events, Docker container config rows, cron entries, and systemd units. High-value fields include `user`, `uid`, `shell`, `command`, `src_ip`, `schedule`, `unit_name`, `exec_start`, `package`, `version`, `container_id`, `image`, `source_hashes`, `risk_flags`, and `risk_score`.
 
 <!-- parser-quality-r1 W4 (core): begin -->

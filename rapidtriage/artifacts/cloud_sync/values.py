@@ -13,6 +13,7 @@ from ...core.filetime import (
     filetime_to_iso,
 )
 from ..url_redaction import redact_text_urls, redact_url_fields, url_sha256
+from ..windows.common import PLAUSIBLE_UNIX_SECONDS
 from .constants import SQLITE_MAGIC, URL_FIELDS
 
 
@@ -75,7 +76,7 @@ def epoch_to_iso(value: object) -> str | None:
             return moment.astimezone(dt.timezone.utc).isoformat()
     if not isinstance(value, (int, float)):
         return None
-    earliest, latest = 315_532_800, 4_102_444_800
+    earliest, latest = PLAUSIBLE_UNIX_SECONDS
     if value > 1e16:
         # WHY: converting FILETIME timestamps to float can merge adjacent microseconds.
         ticks = value - FILETIME_UNIX_OFFSET_TICKS
