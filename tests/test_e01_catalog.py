@@ -30,8 +30,6 @@ UNIX_EPOCH_TICKS = 116_444_736_000_000_000
 
 
 def _missing() -> str:
-    if e01_native.NTFS is None:
-        return "dissect.ntfs is not installed"
     module, problem = e01_extract_engine.load_extract_extension()
     return "" if module is not None else f"rapid_extract_native unavailable: {problem}"
 
@@ -378,19 +376,20 @@ class CatalogImageTests(unittest.TestCase):
             partition_size=self.partition_size,
         )
 
-    def test_write_mft_writes_the_bytes_the_python_dump_writes(self) -> None:
+    def test_write_mft_writes_the_bytes_both_python_readers_read(self) -> None:
         out = Path(self.temp.name) / "mft"
         out.mkdir(exist_ok=True)
         written = self._catalog_image().write_mft(str(out / "rust.bin"))
         handle = e01_native.RawMediaHandle(self.image)
         self.addCleanup(handle.close)
         reader = e01_native.EwfSectorReader(handle, base=self.partition_offset, size=self.partition_size)
-        fs = e01_native.NTFS(reader)
-        stats = {"time_restore_skips": 0}
-        expected = e01_native._dump_ntfs_system_record(fs.mft.get(0), out / "python.bin", stats)
+        self.assertTrue(e01_native.NtfsVolumeFacts(reader).dump_mft(out / "python.bin"))
+        dumped = (out / "rust.bin").read_bytes()
         self.assertGreater(written, 0)
-        self.assertEqual(written, expected)
-        self.assertEqual((out / "rust.bin").read_bytes(), (out / "python.bin").read_bytes())
+        self.assertEqual(written, len(dumped))
+        self.assertEqual(dumped, (out / "python.bin").read_bytes())
+        if e01_native.NTFS is not None:
+            self.assertEqual(dumped, e01_native.NTFS(reader).mft.get(0).open().read())
 
     def test_read_matches_extracted_bytes_whole_and_at_an_offset(self) -> None:
         extracted = self._extract_tree()

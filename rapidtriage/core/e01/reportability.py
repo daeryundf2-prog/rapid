@@ -474,7 +474,7 @@ def image_workflow_analyst_review_profile(number: int, details: Mapping[str, obj
                 and not bool(native_capabilities.get("direct_ad1_l01_lx01_aff_aff4_parser")),
                 "encrypted-or-corrupt-corpus-required": any("encrypted" in item or "corrupt" in item for item in blockers),
                 "vendor-export-required": number == 25 or scan_strategy == "vendor-export-first",
-                # In-process pyewf + dissect.ntfs recovery is engineering-grade: the card must disclose it.
+                # WHY: in-process pyewf + NTFS engine recovery is engineering-grade: the card must disclose it.
                 "engineering-grade-native-decoder": bool(native_capabilities.get("python_native_ewf_extraction")),
             }.items()
             if enabled

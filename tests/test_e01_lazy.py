@@ -334,8 +334,6 @@ def _digests(root: Path, listed: dict[str, tuple[int, int]]) -> dict[str, str]:
 def _serving_missing() -> str:
     if not projfs_available():
         return "Windows Projected File System (Client-ProjFS) is not enabled"
-    if e01_native.NTFS is None:
-        return "dissect.ntfs is not installed"
     module, problem = e01_extract_engine.load_extract_extension()
     if module is None or not hasattr(module, "CatalogImage"):
         return f"rapid_extract_native cannot serve a tree: {problem}"
