@@ -180,7 +180,7 @@ class IncrementalTextCoverageTests(unittest.TestCase):
                 raise PermissionError("synthetic read failure")
             return read(path, **options)
 
-        with patch.object(files, "normalized_text_for_duplicate_candidate", transient_error):
+        with patch.object(files.text_duplicates, "normalized_text_for_duplicate_candidate", transient_error):
             initial = self.scan(resume=False)
         coverage = self.check_report(initial, "blocked")
         self.assertEqual(coverage["read_error_file_count"], 1)

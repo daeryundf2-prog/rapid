@@ -20,7 +20,7 @@ class TextdupManifestCoverageTests(unittest.TestCase):
             (root / "b.txt").write_text(body[::-1], encoding="ascii")
             for budget in (0, 2 * len(body)):
                 compare = partial(files.build_fuzzy_text_duplicate_groups, ratio_char_budget=budget)
-                with patch.object(files, "build_fuzzy_text_duplicate_groups", compare):
+                with patch.object(files.scan, "build_fuzzy_text_duplicate_groups", compare):
                     scans.append(files.run_files_scan(root))
 
         skipped, complete = (scan["duplicate_content_manifest"] for scan in scans)
@@ -74,7 +74,7 @@ class TextdupManifestCoverageTests(unittest.TestCase):
                     raise PermissionError("synthetic read failure")
                 return read(path, **options)
 
-            with patch.object(files, "normalized_text_for_duplicate_candidate", fail_one):
+            with patch.object(files.text_duplicates, "normalized_text_for_duplicate_candidate", fail_one):
                 failed = files.run_files_scan(root)
             single_token = files.run_files_scan(root)
             b.write_text(body, encoding="ascii")
@@ -123,8 +123,8 @@ class TextdupManifestCoverageTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / "first.txt").write_text("synthetic sample record", encoding="ascii")
-            with patch.object(files, "extraction_stage_for_root", return_value=root), patch.object(
-                files, "iter_extraction_sidecar_files", return_value=[sidecar],
+            with patch.object(files.scan, "extraction_stage_for_root", return_value=root), patch.object(
+                files.scan, "iter_extraction_sidecar_files", return_value=[sidecar],
             ):
                 limited = files.run_files_scan(root, limit=1)
         coverage, _ = self.check_coverage(limited, "blocked")

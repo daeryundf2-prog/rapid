@@ -1,0 +1,620 @@
+"""The files stage: walk the scan root and build its payload."""
+
+from __future__ import annotations
+
+import datetime as dt
+import os
+import stat as stat_module
+from collections import Counter
+from collections.abc import Callable, Mapping, Sequence
+from functools import partial
+from itertools import chain
+from pathlib import Path
+
+from .. import collection_index
+from ..extraction_failures import (
+    ZERO_BYTE_SOURCE_ID,
+    extraction_stage_for_root,
+    iso_to_epoch,
+    iter_extraction_sidecar_files,
+    load_extraction_inode_index,
+    normalize_relative_key,
+)
+from ..hash_cache import (
+    HASH_CACHE_GAP_ID,
+    build_hash_cache_manifest,
+    hash_cache_assessment,
+)
+from ..input_root import InputRoot, resolve_input_root
+from ..models import FileCandidate
+from ..recovery import count_candidate_kinds
+from ..rules import RuleSet, annotate_files_payload
+from .candidates import (
+    TIME_ORIGIN_ACQUISITION_COPY,
+    apply_listing_times,
+    build_file_candidate,
+    build_sidecar_file_candidate,
+    file_inventory_record,
+    file_time_origin_for_input_kind,
+    load_listing_time_index,
+    sync_deletion_state,
+)
+from .categories import (
+    _KNOWN_CATEGORY_EXTENSIONS,
+    ALL_FILE_CATEGORIES,
+    MAGIC_PROBE_EXTENSIONS,
+    OTHER_CATEGORY,
+    classify_file_categories,
+)
+from .duplicate_groups import (
+    DEDUPLICATE_CONTENT_GAP_ID,
+    build_duplicate_content_groups,
+    duplicate_hash_targets,
+)
+from .duplicate_report import (
+    build_duplicate_content_manifest,
+    duplicate_content_core_accuracy_gates,
+    duplicate_detection_assessment,
+)
+from .known_good import (
+    DEFAULT_KNOWN_GOOD_MAX_HASH_BYTES,
+    DENISTING_GAP_ID,
+    apply_known_good_hash_profile,
+    load_known_good_hash_feeds,
+)
+from .output_dirs import EXCLUSION_TOOL_OUTPUT_DIR, is_tool_output_dir
+from .scan_filters import (
+    normalize_categories,
+    normalize_extensions,
+    normalize_text_filters,
+    normalized_name_mismatch,
+    normalized_path_mismatch,
+    parse_modified_bound,
+)
+from .signatures import (
+    SIGNATURE_MISMATCH_GAP_ID,
+    SignatureScan,
+    apply_file_signature_profile,
+    scan_file_head,
+)
+from .text_duplicates import (
+    build_fuzzy_text_duplicate_groups,
+    fuzzy_text_size_and_extension_match,
+)
+
+EXECUTABLE_BITS = stat_module.S_IXUSR | stat_module.S_IXGRP | stat_module.S_IXOTH
+EXCLUSION_CATEGORY_NOT_SELECTED = "category-not-selected"
+INVENTORY_NOTE = (
+    "선택되지 않은 범주(기타 포함)의 파일도 경로·크기·시각·범주·속성만 inventory에 기록합니다 "
+    "(해시·내용 스캔은 선택 범주만). 케이스 DB file_record와 이벤트·아티팩트 연결에 쓰입니다."
+)
+
+
+def run_files_scan(
+    root: InputRoot | Path,
+    *,
+    input_kind: str | None = None,
+    categories: Sequence[str] | None = None,
+    name_contains: Sequence[str] | None = None,
+    path_contains: Sequence[str] | None = None,
+    extensions: Sequence[str] | None = None,
+    modified_after: str | None = None,
+    modified_before: str | None = None,
+    limit: int = 0,
+    rule_set: RuleSet | None = None,
+    known_good_hash_feeds: Sequence[str | Path] | None = None,
+    known_good_feed_records: Sequence[Mapping[str, object]] | None = None,
+    hide_known_good: bool = False,
+    known_good_max_hash_bytes: int = DEFAULT_KNOWN_GOOD_MAX_HASH_BYTES,
+    inventory_all_files: bool = False,
+    duplicate_report_root: Path | None = None,
+) -> dict[str, object]:
+    """Scan files; ``inventory_all_files`` also records every non-candidate
+    file in ``inventory`` (lightweight rows for the case DB file_record)."""
+    input_root = resolve_input_root(root, kind=input_kind)
+    selected_categories = normalize_categories(categories)
+    normalized_name_filters = normalize_text_filters(name_contains)
+    normalized_path_filters = normalize_text_filters(path_contains)
+    normalized_extensions = normalize_extensions(extensions)
+    modified_after_dt = parse_modified_bound(modified_after)
+    modified_before_dt = parse_modified_bound(modified_before)
+
+    time_origin = file_time_origin_for_input_kind(input_root.kind)
+    exclusions: dict[str, object] = {}
+    inventory: list[dict[str, object]] | None = [] if inventory_all_files else None
+    # WHY: one open per file: with no collection index and no known-good feed (which
+    # hashes every candidate through the ordinary cached path), the head bytes the
+    # category magic probe reads also settle the signature check for the ambiguous or
+    # unknown extensions that reach the probe; a known extension keeps base's
+    # signature-only read (review P2-2). A feed argument alone keeps the read-per-file
+    # code, so a configured feed never sees a changed pass.
+    single_open_scan = (
+        collection_index.index_for(input_root.root_path) is None
+        and not known_good_hash_feeds
+        and not known_good_feed_records
+    )
+    signature_sink: dict[str, SignatureScan] | None = {} if single_open_scan else None
+    candidates, scanned_files = scan_file_candidates(
+        input_root.root_path,
+        categories=selected_categories,
+        name_contains=normalized_name_filters,
+        path_contains=normalized_path_filters,
+        extensions=normalized_extensions,
+        modified_after=modified_after_dt,
+        modified_before=modified_before_dt,
+        limit=limit,
+        time_origin=time_origin,
+        exclusions=exclusions,
+        inventory=inventory,
+        signature_sink=signature_sink,
+    )
+
+    known_good_index = load_known_good_hash_feeds(known_good_hash_feeds or [], archived=known_good_feed_records)
+    known_good_result = apply_known_good_hash_profile(
+        candidates,
+        known_good_index=known_good_index,
+        hide_known_good=hide_known_good,
+        max_hash_bytes=known_good_max_hash_bytes,
+    )
+    visible_candidates = known_good_result["visible_candidates"]
+    candidate_payloads = known_good_result["candidate_payloads"]
+    known_good_profile = known_good_result["profile"]
+    # WHY: one open per file: with no collection index and no known-good feed already
+    # hashing every candidate, the signature pass reads each byte of the files duplicate
+    # detection would hash and records those digests, so the second open disappears.
+    combined_hashes = (
+        collection_index.index_for(input_root.root_path) is None
+        and not known_good_profile.get("configured")
+    )
+    computed_hashes: dict[str, dict[str, str]] = {}
+    computed_stats: dict[str, os.stat_result] = {}
+    signature_result = apply_file_signature_profile(
+        visible_candidates,
+        candidate_payloads,
+        inventory=inventory or (),
+        hash_targets=duplicate_hash_targets(visible_candidates) if combined_hashes else None,
+        hashes_out=computed_hashes if combined_hashes else None,
+        hash_stats_out=computed_stats if combined_hashes else None,
+        precomputed=signature_sink,
+    )
+    signature_profile = signature_result["profile"]
+
+    category_counts = {category: 0 for category in selected_categories}
+    for candidate in visible_candidates:
+        for category in candidate.categories:
+            category_counts[category] = category_counts.get(category, 0) + 1
+
+    # Only filesystem times describe the evidence; acquisition-copy host
+    # times are summarized separately (source_file_mtime range).
+    modified_values = [candidate.fs_modified_at for candidate in visible_candidates if candidate.fs_modified_at]
+    copy_mtime_values = [candidate.source_file_mtime for candidate in visible_candidates if candidate.source_file_mtime]
+    duplicate_stats: dict[str, object] = {}
+    fuzzy_stats: dict[str, object] = {}
+    hashes_by_path: dict[str, dict[str, str]] = {}
+    duplicate_groups = build_duplicate_content_groups(
+        visible_candidates, stats=duplicate_stats, hashes_by_path=hashes_by_path, report_root=duplicate_report_root,
+        precomputed_hashes=computed_hashes if combined_hashes else None,
+        precomputed_stats=computed_stats if combined_hashes else None,
+    )
+    # Hashes computed for duplicate detection are recorded on the candidate
+    # (case DB file_record/hash_record use them; nothing is hashed twice).
+    for candidate, candidate_payload in zip(visible_candidates, candidate_payloads):
+        hashes = hashes_by_path.get(candidate.path)
+        if hashes and not candidate_payload.get("hashes"):
+            candidate_payload["hashes"] = dict(hashes)
+            candidate_payload["hash_scope"] = "file-content"
+    # WHY: On resume, a reused row whose bytes were unread or skipped at the cap could still match new text.
+    text_status: dict[str, str] = {}
+    fuzzy_text_groups = build_fuzzy_text_duplicate_groups(
+        visible_candidates, stats=fuzzy_stats, text_status=text_status, report_root=duplicate_report_root,
+    )
+    for row in candidate_payloads:
+        row["fuzzy_text_eligibility"] = text_status.get(row["path"], "ineligible")
+    fuzzy_stats["collection_limit_excluded_file_count"] = exclusions["reasons"].get("limit", 0)
+    fuzzy_stats["collection_limit_unexamined_text_file_count"] = exclusions["limit_text_file_count"]
+    if exclusions["limit_text_file_count"]:
+        fuzzy_stats["truncated"] = True
+        fuzzy_stats["truncation_reasons"].append("collection_limit")
+    if collection_index.index_for(input_root.root_path) is not None:
+        for row in chain(candidate_payloads, inventory or ()):
+            path = Path(row["path"])
+            reason = collection_index.collection_error_for(path)
+            if reason:
+                row["collection_error"] = reason
+                row["file_signature"] = {"status": "read-error", "error": "changed during collection"}
+                row.pop("hashes", None)
+                row.pop("hash_scope", None)
+    time_provenance = build_file_time_provenance(visible_candidates, time_origin=time_origin, input_kind=input_root.kind)
+    duplicate_content_manifest = build_duplicate_content_manifest(
+        duplicate_groups,
+        fuzzy_text_groups=fuzzy_text_groups,
+        fuzzy_profile=fuzzy_stats,
+    )
+    hash_cache_manifest = build_hash_cache_manifest()
+    hash_cache_profile = hash_cache_assessment(cache_manifest=hash_cache_manifest)
+    payload = {
+        "command": "files",
+        "root": str(input_root.root_path),
+        "generated_at": dt.datetime.now(dt.timezone.utc).isoformat(),
+        "filters": {
+            "categories": list(selected_categories),
+            "name_contains": normalized_name_filters,
+            "path_contains": normalized_path_filters,
+            "extensions": normalized_extensions,
+            "modified_after": modified_after_dt.isoformat() if modified_after_dt else None,
+            "modified_before": modified_before_dt.isoformat() if modified_before_dt else None,
+            "limit": limit,
+            "known_good_hash_feeds": [str(path) for path in known_good_index["feed_paths"]],
+            "hide_known_good": hide_known_good,
+            "known_good_max_hash_bytes": known_good_max_hash_bytes,
+        },
+        "summary": {
+            "scanned_file_count": scanned_files,
+            "candidate_count": len(visible_candidates),
+            "raw_candidate_count": len(candidates),
+            "category_counts": category_counts,
+            "newest_modified_at": max(modified_values) if modified_values else None,
+            "oldest_modified_at": min(modified_values) if modified_values else None,
+            "time_origin": time_origin,
+            "source_file_mtime_range": {
+                "oldest": min(copy_mtime_values) if copy_mtime_values else None,
+                "newest": max(copy_mtime_values) if copy_mtime_values else None,
+            },
+            "excluded_file_count": int(exclusions.get("total") or 0),
+            "exclusion_reason_counts": dict(exclusions.get("reasons") or {}),
+            "excluded_category_counts": dict(exclusions.get("category_not_selected") or {}),
+            "limit_reached": bool(exclusions.get("limit_reached")),
+            "attribute_counts": dict(Counter(name for candidate in visible_candidates for name in candidate.attributes)),
+            "deleted_flag_counts": {
+                "deleted": sum(1 for candidate in visible_candidates if candidate.is_deleted is True),
+                "allocated": sum(1 for candidate in visible_candidates if candidate.is_deleted is False),
+                "unknown": sum(1 for candidate in visible_candidates if candidate.is_deleted is None),
+            },
+            "duplicate_hash_profile": duplicate_stats,
+            "duplicate_groups_truncated": bool(duplicate_stats.get("truncated")),
+            "fuzzy_text_duplicate_profile": fuzzy_stats,
+            "fuzzy_text_duplicates_truncated": bool(fuzzy_stats.get("truncated")),
+            "mismatch_candidates_truncated": bool(signature_profile.get("mismatch_candidates_truncated")),
+            "duplicate_group_count": len(duplicate_groups),
+            "duplicate_file_count": sum(int(group["file_count"]) for group in duplicate_groups),
+            "fuzzy_text_duplicate_group_count": len(fuzzy_text_groups),
+            "fuzzy_text_duplicate_file_count": sum(int(group["file_count"]) for group in fuzzy_text_groups),
+            "known_good_feed_count": len(known_good_index["feed_paths"]),
+            "known_good_hash_count": known_good_profile["known_good_hash_count"],
+            "known_good_match_count": known_good_profile["match_count"],
+            "known_good_suppressed_count": known_good_profile["suppressed_count"],
+            "known_good_hash_skipped_large_count": known_good_profile["skipped_large_count"],
+            "known_good_nsrl_rds_feed_count": known_good_profile["nsrl_rds_feed_count"],
+            "known_good_nsrl_rds_row_count": known_good_profile["nsrl_rds_row_count"],
+            "candidate_kind_counts": count_candidate_kinds(candidate_payloads),
+            "signature_checked_count": signature_profile["checked_count"],
+            "signature_mismatch_count": signature_profile["mismatch_count"],
+            "signature_unrecognized_known_extension_count": signature_profile["unrecognized_known_extension_count"],
+            "signature_population": signature_profile.get("population"),
+            "hashed_candidate_count": sum(1 for item in candidate_payloads if item.get("hashes")),
+            "inventory_count": len(inventory) if inventory is not None else None,
+            "inventory_category_counts": (
+                dict(Counter(category for record in inventory for category in record.get("categories") or [OTHER_CATEGORY]))
+                if inventory is not None
+                else None
+            ),
+            "inventory_note": INVENTORY_NOTE if inventory is not None else None,
+            "commercial_gap_ids": [
+                HASH_CACHE_GAP_ID,
+                DEDUPLICATE_CONTENT_GAP_ID,
+                DENISTING_GAP_ID,
+                SIGNATURE_MISMATCH_GAP_ID,
+            ],
+        },
+        "time_provenance": time_provenance,
+        "file_exclusions": exclusions,
+        "known_good_suppression_profile": known_good_profile,
+        "known_good_suppressed_candidates": known_good_result["suppressed_candidates"],
+        "file_signature_profile": signature_profile,
+        "signature_mismatch_candidates": signature_result["mismatch_candidates"],
+        "hash_cache_manifest": hash_cache_manifest,
+        "hash_cache_assessment": hash_cache_profile,
+        "duplicate_content_manifest": duplicate_content_manifest,
+        "duplicate_detection_assessment": duplicate_detection_assessment(
+            duplicate_groups,
+            duplicate_manifest=duplicate_content_manifest,
+            fuzzy_text_groups=fuzzy_text_groups,
+        ),
+        "core_accuracy_gates": [
+            *hash_cache_profile["core_accuracy_gates"],
+            *duplicate_content_core_accuracy_gates(
+                duplicate_groups,
+                fuzzy_text_groups=fuzzy_text_groups,
+                duplicate_manifest=duplicate_content_manifest,
+            ),
+        ],
+        "duplicate_content_groups": duplicate_groups,
+        "fuzzy_text_duplicate_groups": fuzzy_text_groups,
+        "candidates": candidate_payloads,
+    }
+    if inventory is not None:
+        payload["inventory"] = inventory
+    if rule_set is not None:
+        annotate_files_payload(payload, rule_set)
+    return payload
+
+
+def build_file_time_provenance(
+    candidates: Sequence[FileCandidate],
+    *,
+    time_origin: str,
+    input_kind: str,
+) -> dict[str, object]:
+    """Disclosure block: where ``modified_at`` / ``fs_*`` / ``source_file_*`` come from."""
+    origin_counts = Counter(candidate.modified_at_origin or "unknown" for candidate in candidates)
+    with_fs = sum(1 for candidate in candidates if candidate.fs_modified_at)
+    if time_origin == TIME_ORIGIN_ACQUISITION_COPY:
+        note = (
+            "증거가 추출 사본(폴더 입력)이므로 호스트 파일 시각은 취득·복사 시각입니다. "
+            "source_file_mtime/ctime/atime에만 기록하고 타임라인 이벤트로 쓰지 않습니다. "
+            "원본 파일시스템 시각은 fs_* 필드(이미지 목록·NTFS 메타 분석이 제공할 때)에만 있습니다."
+        )
+    else:
+        note = "라이브/마운트 파일시스템의 stat 시각을 fs_* 필드로 기록합니다."
+    return {
+        "input_kind": input_kind,
+        "time_origin": time_origin,
+        "modified_at_origin_counts": dict(sorted(origin_counts.items())),
+        "fs_time_candidate_count": with_fs,
+        "timeline_uses": "fs_* only",
+        "timezone": "UTC",
+        "note": note,
+    }
+
+
+def scan_file_candidates(
+    root: Path,
+    *,
+    categories: Sequence[str],
+    name_contains: Sequence[str],
+    path_contains: Sequence[str],
+    extensions: Sequence[str],
+    modified_after: dt.datetime | None,
+    modified_before: dt.datetime | None,
+    limit: int,
+    time_origin: str = TIME_ORIGIN_ACQUISITION_COPY,
+    exclusions: dict[str, object] | None = None,
+    inventory: list[dict[str, object]] | None = None,
+    signature_sink: dict[str, SignatureScan] | None = None,
+) -> tuple[list[FileCandidate], int]:
+    """Walk ``root`` and return profile-matched candidates plus the scanned count.
+
+    ``exclusions`` (optional, filled in place) receives the disclosure of
+    every scanned file that did not become a candidate:
+    ``{"total": n, "reasons": {reason: n}, "category_not_selected": {category: n}}``.
+    ``inventory`` (optional list, filled in place) receives a lightweight
+    record (path, size, times, all categories incl. ``other``, attributes,
+    deletion state) for every scanned file that is not a candidate.
+    ``signature_sink`` (optional dict, filled in place) receives the
+    :class:`SignatureScan` :func:`scan_file_head` settled for every candidate and
+    inventory row whose extension needs the category probe, so the signature pass
+    does not read that head again.
+    """
+    candidates: list[FileCandidate] = []
+    scanned_files = 0
+    pending = [root]
+    # E01 extraction roots carry sidecars (inode map, long-path/zero-byte/ADS
+    # recoveries) written by the extraction gap stage; plain folders do not.
+    extraction_stage = extraction_stage_for_root(root)
+    inode_index = load_extraction_inode_index(root) if extraction_stage is not None else {}
+    listing_times = load_listing_time_index(root) if extraction_stage is not None else {}
+    on_disk_keys: set[str] | None = set() if extraction_stage is not None else None
+    root_text = str(root)
+    reason_counts: Counter[str] = Counter()
+    not_selected_counts: Counter[str] = Counter()
+    selected = set(categories)
+
+    def filter_reason(candidate: FileCandidate) -> str | None:
+        if normalized_path_mismatch(candidate.path, path_contains):
+            return "path-filter"
+        if normalized_name_mismatch(candidate.name, name_contains):
+            return "name-filter"
+        if extensions and candidate.extension not in extensions:
+            return "extension-filter"
+        # Date filters use the filesystem time when one is known; an
+        # acquisition copy's host time is the copy time.
+        epoch = iso_to_epoch(candidate.fs_modified_at) if candidate.fs_modified_at else candidate.modified_epoch
+        modified_dt = _naive_local_datetime(epoch)
+        if modified_after and modified_dt < modified_after:
+            return "modified-filter"
+        if modified_before and modified_dt > modified_before:
+            return "modified-filter"
+        return None
+
+    def add_inventory(
+        path: Path, entry_stat: os.stat_result, classification, reason: str, relative_key: str,
+        scan: SignatureScan | None = None,
+    ) -> None:
+        if inventory is None:
+            return
+        record = build_file_candidate(
+            path,
+            entry_stat,
+            list(classification[0]) or [OTHER_CATEGORY],
+            root=root,
+            time_origin=time_origin,
+            classification=classification,
+        )
+        if record is None:
+            return
+        if inode_index:
+            inode = inode_index.get(relative_key)
+            listing = listing_times.get(inode) if inode is not None else None
+            if listing:
+                apply_listing_times(record, listing)
+        if signature_sink is not None and scan is not None:
+            signature_sink[record.path] = scan
+        inventory.append(file_inventory_record(record, reason=reason))
+
+    def classify_and_build(path: Path, entry_stat: os.stat_result, relative_key: str = "") -> FileCandidate | None:
+        magic_id: str | None = None
+        scan: SignatureScan | None = None
+        extension = path.suffix.lower()
+        probe_needed = extension in MAGIC_PROBE_EXTENSIONS or extension not in _KNOWN_CATEGORY_EXTENSIONS
+        # WHY: the walk reads a head only where the category probe needs one. A known
+        # extension keeps base's opens -- the signature pass reads it as before -- so an
+        # inventory-off run never opens a file base left closed, and a duplicate hash
+        # target is not opened once in the walk and once for its digests (review P2-2).
+        if signature_sink is not None and probe_needed:
+            magic_id, scan = scan_file_head(path, path.name, extension)
+        classification = classify_file_categories(
+            path,
+            root=root,
+            magic_probe=(
+                (lambda _path, _extension: magic_id) if signature_sink is not None and probe_needed else None
+            ),
+        )
+        candidate = build_file_candidate(
+            path,
+            entry_stat,
+            categories,
+            root=root,
+            time_origin=time_origin,
+            classification=classification,
+        )
+        if candidate is None:
+            reason_counts[EXCLUSION_CATEGORY_NOT_SELECTED] += 1
+            for category in classification[0]:
+                if category not in selected:
+                    not_selected_counts[category] += 1
+            add_inventory(path, entry_stat, classification, EXCLUSION_CATEGORY_NOT_SELECTED, relative_key, scan)
+        else:
+            candidate_classification[candidate.path] = classification
+            if signature_sink is not None and scan is not None:
+                signature_sink[candidate.path] = scan
+        return candidate
+
+    candidate_classification: dict[str, object] = {}
+    limit_reached = False
+    limit_text_file_count = 0
+
+    def count_limit_exclusion(path: Path, size: int, build: Callable[[], FileCandidate | None]) -> None:
+        nonlocal limit_text_file_count
+        reason_counts["limit"] += 1
+        if fuzzy_text_size_and_extension_match(path.suffix.lower(), size):
+            candidate = build()
+            if candidate is not None and filter_reason(candidate) is None:
+                limit_text_file_count += 1
+
+    while pending:
+        current = pending.pop()
+        try:
+            with collection_index.scandir(current) as entries:
+                for entry in entries:
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            if is_tool_output_dir(Path(entry.path)):
+                                reason_counts[EXCLUSION_TOOL_OUTPUT_DIR] += 1
+                                continue
+                            pending.append(Path(entry.path))
+                            continue
+                        if not entry.is_file(follow_symlinks=False):
+                            continue
+                        entry_stat = entry.stat(follow_symlinks=False)
+                    except (FileNotFoundError, PermissionError, OSError):
+                        reason_counts["stat-error"] += 1
+                        continue
+                    scanned_files += 1
+                    relative_key = ""
+                    if on_disk_keys is not None:
+                        relative_key = normalize_relative_key(entry.path[len(root_text) :])
+                        on_disk_keys.add(relative_key)
+                    if limit_reached:
+                        path = Path(entry.path)
+                        count_limit_exclusion(
+                            path, entry_stat.st_size,
+                            partial(build_file_candidate, path, entry_stat, categories, root=root, time_origin=time_origin),
+                        )
+                        continue
+                    candidate = classify_and_build(Path(entry.path), entry_stat, relative_key)
+                    if candidate is None:
+                        continue
+                    reason = filter_reason(candidate)
+                    if reason is not None:
+                        reason_counts[reason] += 1
+                        classification = candidate_classification.pop(candidate.path, None)
+                        if classification is not None:
+                            scan = signature_sink.get(candidate.path) if signature_sink is not None else None
+                            add_inventory(Path(entry.path), entry_stat, classification, reason, relative_key, scan)
+                        continue
+                    candidate_classification.pop(candidate.path, None)
+                    if inode_index:
+                        inode = inode_index.get(relative_key)
+                        if inode is not None:
+                            candidate.recovery["mft_ref"] = inode
+                            listing = listing_times.get(inode)
+                            if listing:
+                                apply_listing_times(candidate, listing)
+                    candidates.append(candidate)
+                    if limit and len(candidates) >= limit:
+                        limit_reached = True
+        except (FileNotFoundError, NotADirectoryError, PermissionError):
+            reason_counts["directory-unreadable"] += 1
+            continue
+
+    if extraction_stage is not None:
+        on_disk_inodes = {inode_index[key] for key in on_disk_keys or () if key in inode_index}
+        for sidecar in iter_extraction_sidecar_files(root):
+            if sidecar.source_id == ZERO_BYTE_SOURCE_ID:
+                # Prefer inode identity; fall back to case-insensitive relative path
+                # because listing names are code-page decoded and may be lossy.
+                if sidecar.inode is not None and sidecar.inode in on_disk_inodes:
+                    continue
+                if normalize_relative_key(sidecar.relative_path) in (on_disk_keys or ()):
+                    continue
+            if limit_reached:
+                count_limit_exclusion(
+                    Path(sidecar.relative_path), sidecar.size, partial(build_sidecar_file_candidate, root, sidecar, categories),
+                )
+                continue
+            candidate = build_sidecar_file_candidate(root, sidecar, categories)
+            reason = EXCLUSION_CATEGORY_NOT_SELECTED if candidate is None else filter_reason(candidate)
+            if reason is not None:
+                reason_counts[reason] += 1
+                if inventory is None:
+                    continue
+                candidate = build_sidecar_file_candidate(root, sidecar, ALL_FILE_CATEGORIES)
+            if candidate is None:
+                continue
+            if candidate.is_deleted is None and sidecar.inode is not None:
+                listing = listing_times.get(sidecar.inode)
+                if listing and isinstance(listing.get("deleted"), bool):
+                    candidate.is_deleted = bool(listing["deleted"])
+                    sync_deletion_state(candidate)
+            if reason is not None and inventory is not None:
+                inventory.append(file_inventory_record(candidate, reason=reason))
+                if reason == EXCLUSION_CATEGORY_NOT_SELECTED:
+                    not_selected_counts.update(candidate.categories)
+                continue
+            candidates.append(candidate)
+            if limit and len(candidates) >= limit:
+                limit_reached = True
+
+    candidates.sort(key=lambda item: (-item.modified_epoch, item.path))
+    if exclusions is not None:
+        exclusions.clear()
+        exclusions.update(
+            {
+                "total": sum(count for reason, count in reason_counts.items() if reason not in {"stat-error", "directory-unreadable", EXCLUSION_TOOL_OUTPUT_DIR}),
+                "reasons": dict(sorted(reason_counts.items())),
+                "category_not_selected": dict(sorted(not_selected_counts.items())),
+                "selected_categories": list(categories),
+                "limit_reached": limit_reached,
+                "limit_text_file_count": limit_text_file_count,
+            }
+        )
+    return candidates, scanned_files
+
+
+def _naive_local_datetime(epoch: float) -> dt.datetime:
+    # --modified-after/--modified-before bounds are the analyst's local wall
+    # clock (parse_modified_bound); this comparison value is never written out.
+    try:
+        return dt.datetime.fromtimestamp(epoch)  # noqa: DTZ006
+    except (OverflowError, OSError, ValueError):
+        return dt.datetime.fromtimestamp(0)  # noqa: DTZ006

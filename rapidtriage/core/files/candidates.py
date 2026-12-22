@@ -1,0 +1,341 @@
+"""FileCandidate rows: times, attributes, deletion state and inventory records."""
+
+from __future__ import annotations
+
+import datetime as dt
+import os
+import stat as stat_module
+from collections.abc import Mapping, Sequence
+from pathlib import Path
+
+from ..extraction_failures import (
+    ADS_SOURCE_ID,
+    FLS_LISTING_NAME,
+    LONG_PATH_SOURCE_ID,
+    ZERO_BYTE_SOURCE_ID,
+    SidecarFile,
+    extraction_stage_for_root,
+    iso_to_epoch,
+    iter_fls_listing,
+)
+from ..filetime import unix_ns_to_iso
+from ..models import FileCandidate
+from ..recovery import CANDIDATE_KIND_EXISTING, build_recovery_record
+from .categories import classify_file_categories
+
+WINDOWS_FILE_ATTRIBUTE_NAMES: tuple[tuple[int, str], ...] = (
+    (0x1, "readonly"),
+    (0x2, "hidden"),
+    (0x4, "system"),
+    (0x20, "archive"),
+    (0x100, "temporary"),
+    (0x200, "sparse"),
+    (0x400, "reparse-point"),
+    (0x800, "compressed"),
+    (0x1000, "offline"),
+    (0x2000, "not-content-indexed"),
+    (0x4000, "encrypted"),
+)
+# Where file times in files.json come from (``time_origin``):
+#   filesystem        - stat of the original filesystem (live system, mounted image)
+#   acquisition-copy  - stat of an extracted copy: host times are the copy/extraction
+#                       times, kept as ``source_file_*`` and never used as events
+#   listing           - filesystem times read from an image listing (fls/MFT)
+TIME_ORIGIN_FILESYSTEM = "filesystem"
+TIME_ORIGIN_ACQUISITION_COPY = "acquisition-copy"
+TIME_ORIGIN_LISTING = "listing"
+FILESYSTEM_TIME_INPUT_KINDS = frozenset({"live", "mounted-image"})
+DELETION_STATE_UNKNOWN = "unknown"
+
+
+def deletion_state_for(is_deleted: bool | None) -> str:
+    """``recovery.deletion_state`` that agrees with ``is_deleted`` (None = unknown)."""
+    if is_deleted is True:
+        return "deleted"
+    if is_deleted is False:
+        return "allocated"
+    return DELETION_STATE_UNKNOWN
+
+
+def sync_deletion_state(candidate: FileCandidate) -> None:
+    if isinstance(candidate.recovery, dict):
+        candidate.recovery["deletion_state"] = deletion_state_for(candidate.is_deleted)
+
+
+INVENTORY_RECORD_KEYS: tuple[str, ...] = (
+    "path",
+    "name",
+    "extension",
+    "size",
+    "relative_path",
+    "categories",
+    "time_origin",
+    "modified_at_origin",
+    "source_file_mtime",
+    "source_file_ctime",
+    "source_file_atime",
+    "fs_modified_at",
+    "fs_created_at",
+    "fs_accessed_at",
+    "fs_changed_at",
+    "attributes",
+    "attributes_origin",
+    "is_deleted",
+)
+
+
+def file_inventory_record(candidate: FileCandidate, *, reason: str) -> dict[str, object]:
+    """Lightweight inventory row for a scanned file that is not a candidate."""
+    data = candidate.to_dict()
+    record = {key: data.get(key) for key in INVENTORY_RECORD_KEYS}
+    record["inventory_only"] = True
+    record["inventory_reason"] = reason
+    record["deletion_state"] = deletion_state_for(candidate.is_deleted)
+    mft_ref = candidate.recovery.get("mft_ref") if isinstance(candidate.recovery, Mapping) else None
+    if mft_ref is not None:
+        record["mft_ref"] = mft_ref
+    return record
+
+
+_SIDECAR_LIMITATIONS = {
+    LONG_PATH_SOURCE_ID: (
+        "tsk_recover could not create this file (Windows MAX_PATH); content was recovered by inode with "
+        "icat into recovery.content_path. Path is the original NTFS path decoded from the fls listing."
+    ),
+    ZERO_BYTE_SOURCE_ID: (
+        "Zero-byte $DATA file listed by fls -rpl; tsk_recover writes no file for it. Existence and "
+        "timestamps come from the listing; the name is code-page decoded and '?' marks lost characters."
+    ),
+    ADS_SOURCE_ID: (
+        "Alternate data stream recovered by inode-attribute id with icat into recovery.content_path "
+        "(size cap 1 MB). Path is host path + ':' + stream name."
+    ),
+}
+
+
+def build_sidecar_file_candidate(root: Path, sidecar: SidecarFile, categories: Sequence[str]) -> FileCandidate | None:
+    """FileCandidate for a file recovered or listed outside the extraction tree."""
+    relative = sidecar.relative_path.strip("/")
+    if not relative:
+        return None
+    path = root.joinpath(*relative.split("/"))
+    modified_epoch = max(0.0, iso_to_epoch(sidecar.modified_at))
+    pseudo_stat = os.stat_result((stat_module.S_IFREG | 0o644, 0, 0, 1, 0, 0, sidecar.size, modified_epoch, modified_epoch, modified_epoch))
+    candidate = build_file_candidate(path, pseudo_stat, categories, root=root, time_origin=TIME_ORIGIN_LISTING)
+    if candidate is None:
+        return None
+    # Listing rows carry the filesystem's own MAC times (no host copy exists
+    # for zero-byte rows; recovered content files have copy times only).
+    candidate.source_file_mtime = candidate.source_file_atime = candidate.source_file_ctime = None
+    apply_listing_times(candidate, dict(sidecar.timestamps))
+    confidence = "medium" if sidecar.name_lossy or sidecar.source_id == ZERO_BYTE_SOURCE_ID else "high"
+    extra: dict[str, object] = {
+        "mft_ref": sidecar.inode,
+        "content_path": sidecar.content_path,
+        "original_relative_path": relative,
+        "listing_timestamps": dict(sidecar.timestamps),
+        "name_lossy": sidecar.name_lossy,
+    }
+    if sidecar.sha256:
+        extra["sha256"] = sidecar.sha256
+    if sidecar.stream_name:
+        extra["stream_name"] = sidecar.stream_name
+    candidate.recovery = build_recovery_record(
+        CANDIDATE_KIND_EXISTING,
+        confidence=confidence,
+        deletion_state=deletion_state_for(candidate.is_deleted),
+        source_id=sidecar.source_id,
+        source_path=sidecar.content_path or str(path),
+        source_record_id=sidecar.inode,
+        limitation=_SIDECAR_LIMITATIONS.get(sidecar.source_id),
+        extra=extra,
+    )
+    return candidate
+
+
+def file_time_origin_for_input_kind(input_kind: str | None) -> str:
+    """``filesystem`` for live/mounted roots, else ``acquisition-copy``.
+
+    A folder, extracted E01/disk/archive tree or VSC copy carries the host
+    times of the copy, not of the original filesystem object.
+    """
+    return TIME_ORIGIN_FILESYSTEM if str(input_kind or "") in FILESYSTEM_TIME_INPUT_KINDS else TIME_ORIGIN_ACQUISITION_COPY
+
+
+def _epoch_to_iso(epoch: float | None) -> str | None:
+    """Host stat epoch -> ISO UTC (``+00:00``), pre-1970 safe on Windows."""
+    if epoch is None:
+        return None
+    try:
+        return dt.datetime.fromtimestamp(float(epoch), tz=dt.timezone.utc).isoformat()
+    except (OverflowError, OSError, ValueError, TypeError):
+        pass
+    try:
+        return (_UNIX_EPOCH + dt.timedelta(seconds=float(epoch))).isoformat()
+    except (OverflowError, ValueError, TypeError):
+        return None
+
+
+_UNIX_EPOCH = dt.datetime(1970, 1, 1, tzinfo=dt.timezone.utc)
+
+
+def _stat_time_iso(entry_stat: os.stat_result, field: str) -> str | None:
+    """ISO text of a stat time from its integer ``<field>_ns`` (100 ns kept),
+    falling back to the float only where the platform has no ``_ns`` form."""
+    nanoseconds = getattr(entry_stat, f"{field}_ns", None)
+    if isinstance(nanoseconds, int):
+        return unix_ns_to_iso(nanoseconds)
+    value = getattr(entry_stat, field, None)
+    return _epoch_to_iso(value) if isinstance(value, (int, float)) else None
+
+
+def _stat_birth_iso(entry_stat: os.stat_result) -> str | None:
+    if isinstance(getattr(entry_stat, "st_birthtime", None), (int, float)):
+        return _stat_time_iso(entry_stat, "st_birthtime")
+    if os.name == "nt":
+        # Before Python 3.12 st_ctime is the creation time on Windows.
+        return _stat_time_iso(entry_stat, "st_ctime")
+    return None
+
+
+def file_attribute_names(entry_stat: os.stat_result) -> list[str]:
+    raw = getattr(entry_stat, "st_file_attributes", None)
+    if not isinstance(raw, int):
+        return []
+    return [name for bit, name in WINDOWS_FILE_ATTRIBUTE_NAMES if raw & bit]
+
+
+def build_file_candidate(
+    path: Path,
+    entry_stat: os.stat_result,
+    categories: Sequence[str],
+    *,
+    root: Path | None = None,
+    time_origin: str = TIME_ORIGIN_ACQUISITION_COPY,
+    classification: tuple[list[str], dict[str, list[str]], str | None] | None = None,
+) -> FileCandidate | None:
+    """FileCandidate for ``path`` when it belongs to a selected category.
+
+    ``time_origin`` decides what the host stat times mean: ``filesystem``
+    times become ``fs_*`` (and ``modified_at``); an ``acquisition-copy``
+    keeps them as ``source_file_*`` only (``modified_at`` stays the host
+    mtime for compatibility, flagged by ``modified_at_origin``).
+    """
+    all_categories, all_reasons, _magic = classification or classify_file_categories(path, root=root)
+    selected = set(categories)
+    matched_categories = [category for category in all_categories if category in selected]
+    if not matched_categories:
+        return None
+    reasons = {category: all_reasons[category] for category in matched_categories}
+    mtime_iso = _stat_time_iso(entry_stat, "st_mtime")
+    candidate = FileCandidate(
+        path=str(path),
+        name=path.name,
+        extension=path.suffix.lower(),
+        size=entry_stat.st_size,
+        modified_at=mtime_iso or "",
+        modified_epoch=entry_stat.st_mtime,
+        categories=matched_categories,
+        reasons=reasons,
+        recovery=build_recovery_record(
+            CANDIDATE_KIND_EXISTING,
+            confidence="high",
+            # Corrected below from is_deleted: an acquisition copy does not
+            # say whether the original was allocated (unknown).
+            deletion_state=DELETION_STATE_UNKNOWN,
+            source_id="filesystem-scan",
+            source_path=str(path),
+            limitation=(
+                "Allocated filesystem object observed during scan; byte-level "
+                "content integrity is not verified unless a hash profile ran."
+            ),
+        ),
+    )
+    if root is not None:
+        try:
+            candidate.relative_path = path.relative_to(root).as_posix()
+        except ValueError:
+            candidate.relative_path = ""
+    candidate.attributes = file_attribute_names(entry_stat)
+    candidate.time_origin = time_origin
+    if time_origin == TIME_ORIGIN_FILESYSTEM:
+        candidate.fs_modified_at = mtime_iso
+        candidate.fs_accessed_at = _stat_time_iso(entry_stat, "st_atime")
+        candidate.fs_created_at = _stat_birth_iso(entry_stat)
+        if os.name != "nt":
+            candidate.fs_changed_at = _stat_time_iso(entry_stat, "st_ctime")
+        candidate.modified_at_origin = TIME_ORIGIN_FILESYSTEM
+        candidate.attributes_origin = TIME_ORIGIN_FILESYSTEM if candidate.attributes else ""
+        candidate.is_deleted = False
+    else:
+        candidate.source_file_mtime = mtime_iso
+        candidate.source_file_atime = _stat_time_iso(entry_stat, "st_atime")
+        candidate.source_file_ctime = _stat_birth_iso(entry_stat) or _stat_time_iso(entry_stat, "st_ctime")
+        candidate.modified_at_origin = TIME_ORIGIN_ACQUISITION_COPY
+        candidate.attributes_origin = "host-copy" if candidate.attributes else ""
+    sync_deletion_state(candidate)
+    return candidate
+
+
+def apply_listing_times(candidate: FileCandidate, listing: Mapping[str, object]) -> None:
+    """Fill ``fs_*`` / ``is_deleted`` / ``attributes`` from an image listing row (fls/MFT).
+
+    ``listing`` keys: ``mtime``/``atime``/``ctime``/``crtime`` (fls), the
+    ``$STANDARD_INFORMATION`` times ``si_modified_at``/``si_accessed_at``/
+    ``si_mft_modified_at``/``si_created_at`` (an NTFS join entry), or merged
+    ``modified_at``/``accessed_at``/``changed_at``/``mft_modified_at``/
+    ``created_at``; ``$FILE_NAME`` times (``fn_*``) are the last fallback.
+    Deletion comes from ``deleted``/``is_deleted`` (bool) or ``in_use``
+    (``is_deleted = not in_use``); ``attributes`` (list of names) replaces
+    the candidate's host attributes. ``modified_at`` then reflects the
+    filesystem time.
+    """
+    def pick(*keys: str) -> str | None:
+        for key in keys:
+            value = listing.get(key)
+            if isinstance(value, str) and value:
+                return value
+        return None
+
+    modified = pick("mtime", "si_modified_at", "modified_at", "fn_modified_at")
+    candidate.fs_modified_at = modified
+    candidate.fs_accessed_at = pick("atime", "si_accessed_at", "accessed_at", "fn_accessed_at")
+    candidate.fs_changed_at = pick("ctime", "si_mft_modified_at", "changed_at", "mft_modified_at", "fn_mft_modified_at")
+    candidate.fs_created_at = pick("crtime", "si_created_at", "created_at", "fn_created_at")
+    if modified:
+        candidate.modified_at = modified
+        candidate.modified_at_origin = TIME_ORIGIN_LISTING
+    deleted = listing.get("deleted")
+    if not isinstance(deleted, bool):
+        deleted = listing.get("is_deleted")
+    if not isinstance(deleted, bool) and isinstance(listing.get("in_use"), bool):
+        deleted = not listing["in_use"]
+    if isinstance(deleted, bool):
+        candidate.is_deleted = deleted
+    sync_deletion_state(candidate)
+    attributes = listing.get("attributes")
+    if isinstance(attributes, list) and all(isinstance(item, str) for item in attributes):
+        candidate.attributes = list(attributes)
+        candidate.attributes_origin = TIME_ORIGIN_LISTING
+
+
+def load_listing_time_index(root: Path) -> dict[int, dict[str, object]]:
+    """inode -> listing times/deleted from the E01 stage ``fls-rpl.txt`` (if any)."""
+    stage = extraction_stage_for_root(root)
+    if stage is None:
+        return {}
+    listing_path = stage / FLS_LISTING_NAME
+    if not listing_path.is_file():
+        return {}
+    index: dict[int, dict[str, object]] = {}
+    try:
+        for entry in iter_fls_listing(listing_path):
+            if not entry.is_regular or entry.is_ads:
+                continue
+            existing = index.get(entry.inode)
+            if existing is not None and existing.get("deleted") is False:
+                continue  # an allocated name wins over a deleted one for the same inode
+            index[entry.inode] = {**entry.timestamps(), "deleted": bool(entry.deleted)}
+    except OSError:
+        return {}
+    return index

@@ -68,7 +68,7 @@ class SortedEvidencePathsTests(unittest.TestCase):
             for path in paths:
                 path.touch()
             entries = [(path, path.relative_to(root)) for path in paths]
-            with patch.object(files, "_walk_evidence_paths", return_value=entries):
+            with patch.object(files.evidence_paths, "_walk_evidence_paths", return_value=entries):
                 files.enable_evidence_path_cache()
                 try:
                     list(files.iter_evidence_paths(root))
