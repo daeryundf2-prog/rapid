@@ -511,34 +511,25 @@ class WindowsMediaPlayersProvider:
                 run.cap("registry-key-cap")
                 break
             values = getattr(view, "values", {}) or {}
-            rel = str(getattr(view, "rel", ""))
-            product_key = rel[len(root_key):].strip("\\").split("\\", 1)[0] if len(rel) > len(root_key) else ""
             for name, value in sorted(values.items(), key=lambda item: str(item[0]).lower()):
                 gom = GOM_RECENT_NAME_RE.match(str(name))
                 if gom and isinstance(value, str) and HEX32_RE.match(value.strip()):
                     taken += 1
                     position = values.get(f"_RECENTMEDIAPOS{gom.group(1)}")
-                    self._emit(
+                    self._emit_registry_value(
                         run,
-                        hive.path or Path(""),
-                        "ntuser-registry",
+                        hive,
+                        root_key,
+                        view,
+                        name,
                         {"media_path": "", "media_url": "", "media_name": "", "media_extension": "", "entry_kind": "file-hash",
                          "location_kind": "hash-only", "drive_letter": "", "media_hash": value.strip().lower()},
-                        recovery_method="registry-value",
-                        locator=f"HKCU\\{rel}\\{name}",
-                        list_last_written=str(getattr(view, "last_written", "") or ""),
-                        list_last_written_source="registry-key-last-written",
+                        mru_order=int(gom.group(1)),
                         extra={
-                            "mru_order": int(gom.group(1)),
-                            "entry_name": str(name),
-                            "product_key": product_key,
-                            "registry_key_path": f"HKCU\\{rel}",
-                            "registry_value_name": str(name),
                             "resume_position_raw": position if isinstance(position, int) else None,
                             "extraction": "gom-recentmedia-hash",
                             "hash_note_ko": "곰플레이어는 최근 재생 파일을 경로 대신 32자리 16진 식별자로 남깁니다(해시 알고리즘·입력 미확인). "
                             "파일 경로는 알 수 없으며, 후보 파일 경로의 해시와 대조해야 합니다.",
-                            **hive.engine_fields,
                         },
                     )
                     continue
@@ -549,31 +540,54 @@ class WindowsMediaPlayersProvider:
                     if location is None:
                         continue
                     taken += 1
-                    self._emit(
+                    self._emit_registry_value(
                         run,
-                        hive.path or Path(""),
-                        "ntuser-registry",
+                        hive,
+                        root_key,
+                        view,
+                        name,
                         location,
-                        recovery_method="registry-value",
-                        locator=f"HKCU\\{rel}\\{name or '(기본값)'}",
-                        list_last_written=str(getattr(view, "last_written", "") or ""),
-                        list_last_written_source="registry-key-last-written",
-                        extra={
-                            "mru_order": _mru_order(str(name)),
-                            "entry_name": str(name),
-                            "product_key": product_key,
-                            "registry_key_path": f"HKCU\\{rel}",
-                            "registry_value_name": str(name),
-                            "raw_value": text[:512],
-                            "extraction": "path-like-value-scan",
-                            **hive.engine_fields,
-                        },
+                        mru_order=_mru_order(str(name)),
+                        extra={"raw_value": text[:512], "extraction": "path-like-value-scan"},
                     )
             if depth < MAX_REGISTRY_DEPTH:
                 children = source.subkeys(view)
                 for child in reversed(children):
                     stack.append((child, depth + 1, recent_scope or bool(RECENT_NAME_RE.search(str(getattr(child, "name", ""))))))
         run.sources.append({"path": f"{hive.path}::HKCU\\{root_key}", "format": "ntuser-registry", "status": "read", "entries": taken})
+
+    def _emit_registry_value(
+        self,
+        run: _PlayerRun,
+        hive: _UserHive,
+        root_key: str,
+        view: object,
+        name: object,
+        location: Mapping[str, object],
+        *,
+        mru_order: int | None,
+        extra: Mapping[str, object],
+    ) -> None:
+        rel = str(getattr(view, "rel", ""))
+        self._emit(
+            run,
+            hive.path or Path(""),
+            "ntuser-registry",
+            location,
+            recovery_method="registry-value",
+            locator=f"HKCU\\{rel}\\{name or '(기본값)'}",
+            list_last_written=str(getattr(view, "last_written", "") or ""),
+            list_last_written_source="registry-key-last-written",
+            extra={
+                "mru_order": mru_order,
+                "entry_name": str(name),
+                "product_key": rel[len(root_key):].strip("\\").split("\\", 1)[0] if len(rel) > len(root_key) else "",
+                "registry_key_path": f"HKCU\\{rel}",
+                "registry_value_name": str(name),
+                **extra,
+                **hive.engine_fields,
+            },
+        )
 
     # -- inventory -------------------------------------------------------------------------
 

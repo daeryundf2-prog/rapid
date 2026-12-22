@@ -1,0 +1,225 @@
+"""Decode values of .reg exports and registry binaries: text, numbers, timestamps, SIDs."""
+
+from __future__ import annotations
+
+import datetime as dt
+import hashlib
+import json
+import math
+import re
+from collections.abc import Mapping, Sequence
+
+from ..._shared import parse_hex_bytes
+from ..registry import filetime_to_iso_ticks
+
+
+def rid_decimal(rid_hex: str) -> int:
+    if not rid_hex:
+        return 0
+    try:
+        return int(rid_hex, 16)
+    except ValueError:
+        return 0
+
+
+def registry_value_type_label(value: str) -> str:
+    lowered = value.strip().lower()
+    if lowered.startswith("hex(b):"):
+        return "REG_QWORD"
+    if lowered.startswith("hex(2):"):
+        return "REG_EXPAND_SZ"
+    if lowered.startswith("hex(7):"):
+        return "REG_MULTI_SZ"
+    if lowered.startswith("hex:"):
+        return "REG_BINARY"
+    if lowered.startswith("dword:"):
+        return "REG_DWORD"
+    if value.startswith('"') and value.endswith('"'):
+        return "REG_SZ"
+    return "unknown"
+
+
+def byte_entropy(raw: bytes) -> float:
+    if not raw:
+        return 0.0
+    entropy = 0.0
+    for byte in set(raw):
+        probability = raw.count(byte) / len(raw)
+        entropy -= probability * math.log2(probability)
+    return round(entropy, 4)
+
+
+def canonical_sid(value: str) -> str:
+    if not re.fullmatch(r"S-1-[0-9]{1,15}(?:-[0-9]{1,10}){1,15}", value, re.IGNORECASE):
+        return ""
+    authority, *parts = map(int, value[4:].split("-"))
+    return value.upper() if authority < 2**48 and all(part < 2**32 for part in parts) else ""
+
+
+def split_sid_list(value: str) -> list[str]:
+    tokens = re.split(r"[,;|\s]+", value)
+    return sorted({sid for token in tokens if (sid := canonical_sid(token.removeprefix("*")))})
+
+
+def split_name_list(value: str) -> list[str]:
+    return sorted({item.strip() for item in re.split(r"[,;|]", value) if item.strip()})
+
+
+def stable_os_account_json_sha256(value: Mapping[str, object] | Sequence[object]) -> str:
+    return hashlib.sha256(
+        json.dumps(value, ensure_ascii=False, sort_keys=True, default=str, separators=(",", ":")).encode(
+            "utf-8",
+            errors="replace",
+        )
+    ).hexdigest()
+
+
+def user_account_control_flags(value: int) -> list[str]:
+    flags = {
+        0x0002: "ACCOUNTDISABLE",
+        0x0010: "LOCKOUT",
+        0x0020: "PASSWD_NOTREQD",
+        0x0200: "NORMAL_ACCOUNT",
+        0x10000: "DONT_EXPIRE_PASSWORD",
+        0x40000: "SMARTCARD_REQUIRED",
+        0x80000: "TRUSTED_FOR_DELEGATION",
+        0x100000: "NOT_DELEGATED",
+        0x400000: "DONT_REQ_PREAUTH",
+        0x800000: "PASSWORD_EXPIRED",
+    }
+    return [label for bit, label in flags.items() if value & bit]
+
+
+def parse_reg_binary(value: str) -> bytes:
+    text = value.strip()
+    if ":" in text:
+        text = text.split(":", 1)[1]
+    items: list[int] = []
+    for item in text.replace("\\", "").replace("\n", "").split(","):
+        item = item.strip()
+        if not item:
+            continue
+        try:
+            items.append(int(item, 16))
+        except ValueError:
+            continue
+    return bytes(items)
+
+
+def extract_utf16le_strings(raw: bytes, *, min_chars: int, limit: int) -> list[str]:
+    strings: list[str] = []
+    current = bytearray()
+    for index in range(0, len(raw) - 1, 2):
+        code_unit = raw[index : index + 2]
+        value = int.from_bytes(code_unit, "little", signed=False)
+        if 32 <= value <= 0xD7FF or 0xE000 <= value <= 0xFFFD:
+            current.extend(code_unit)
+            continue
+        if len(current) >= min_chars * 2:
+            decoded = current.decode("utf-16le", errors="ignore").strip("\x00\r\n\t ")
+            if decoded and decoded not in strings:
+                strings.append(decoded)
+                if len(strings) >= limit:
+                    return strings
+        current.clear()
+    if len(current) >= min_chars * 2:
+        decoded = current.decode("utf-16le", errors="ignore").strip("\x00\r\n\t ")
+        if decoded and decoded not in strings:
+            strings.append(decoded)
+    return strings[:limit]
+
+
+def decode_reg_export(raw: bytes) -> str:
+    for encoding in ("utf-16", "utf-8-sig", "utf-8", "latin-1"):
+        try:
+            return raw.decode(encoding)
+        except UnicodeError:
+            continue
+    return raw.decode("latin-1", errors="ignore")
+
+
+def parse_timestamp_value(value: str) -> str:
+    text = value.strip().strip('"')
+    if not text:
+        return ""
+    if re.match(r"^\d{4}-\d\d-\d\d[T ]", text):
+        return text.replace("Z", "+00:00")
+    wmi_match = re.match(r"^(\d{14})\.", text)
+    if wmi_match:
+        try:
+            parsed = dt.datetime.strptime(wmi_match.group(1), "%Y%m%d%H%M%S")
+        except ValueError:
+            return ""
+        return parsed.replace(tzinfo=dt.timezone.utc).isoformat()
+    if text.lower().startswith("hex(b):"):
+        raw = parse_hex_bytes(text[7:])
+        if len(raw) >= 8:
+            return filetime_to_iso_ticks(int.from_bytes(raw[:8], "little", signed=False))
+    number = parse_int(text)
+    if number is None:
+        return ""
+    if number > 10_000_000_000_000_000:
+        return filetime_to_iso_ticks(number)
+    if number > 1_000_000_000:
+        try:
+            return dt.datetime.fromtimestamp(number, tz=dt.timezone.utc).isoformat()
+        except (OSError, OverflowError, ValueError):
+            return ""
+    return ""
+
+
+def parse_int(value: str) -> int | None:
+    text = value.strip().strip('"')
+    if text.lower().startswith("dword:"):
+        text = text.split(":", 1)[1]
+        base = 16
+    elif text.lower().startswith("0x"):
+        base = 16
+    else:
+        base = 10
+    try:
+        return int(text, base)
+    except ValueError:
+        return None
+
+
+def decode_reg_expand_sz(value: str) -> str:
+    hex_bytes = []
+    for item in value.replace("\\", "").replace("\n", "").split(","):
+        item = item.strip()
+        if not item:
+            continue
+        try:
+            hex_bytes.append(int(item, 16))
+        except ValueError:
+            return value
+    try:
+        return bytes(hex_bytes).decode("utf-16le", errors="ignore").rstrip("\x00")
+    except UnicodeError:
+        return value
+
+
+def decode_sid(raw: bytes) -> str:
+    if len(raw) < 8:
+        return ""
+    count = raw[1]
+    if len(raw) < 8 + 4 * count:
+        return ""
+    authority = int.from_bytes(raw[2:8], "big")
+    parts = [str(int.from_bytes(raw[8 + 4 * index : 12 + 4 * index], "little")) for index in range(count)]
+    return "-".join(["S", str(raw[0]), str(authority), *parts])
+
+
+def decode_sid_list(raw: bytes, count: int) -> list[str]:
+    sids: list[str] = []
+    cursor = 0
+    for _ in range(count):
+        if cursor + 8 > len(raw):
+            break
+        size = 8 + 4 * raw[cursor + 1]
+        sid = decode_sid(raw[cursor : cursor + size])
+        if not sid:
+            break
+        sids.append(sid)
+        cursor += size
+    return sids
