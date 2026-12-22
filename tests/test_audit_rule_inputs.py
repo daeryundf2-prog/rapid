@@ -9,9 +9,11 @@ import zipfile
 import zlib
 from pathlib import Path
 
+from rapidtriage.artifacts._shared import normalize_key
 from rapidtriage.artifacts.generic.archive import collect_archive_inventory
 from rapidtriage.artifacts.generic.documents import collect_document_metadata_risk
 from rapidtriage.artifacts.generic.ole import ole_object_storages
+from rapidtriage.artifacts.mobile.normalize import normalize_message
 from tests.test_audit_rule_conclusions import run_rows
 
 W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
@@ -137,6 +139,27 @@ class HiddenFileListTests(unittest.TestCase):
         self.assertEqual(
             sorted(item["evidence"]["archive"] for item in flags["archives.header_encrypted_list_hidden"]), ["hidden.7z", "hidden4.rar", "hidden5.rar"]
         )
+
+
+class MessageFieldTests(unittest.TestCase):
+    @staticmethod
+    def message(name: str = "messages.json", **fields: object) -> dict[str, object]:
+        row = {normalize_key(key): value for key, value in {"service": "WhatsApp", "conversation_id": "c", "body": "hi", **fields}.items()}
+        return {"artifact_type": "mobile-message", "path": name, "details": normalize_message(row, Path(name))}
+
+    def test_server_time_and_timer_columns_reach_their_rules(self) -> None:
+        """WhatsApp msgstore columns timestamp / receipt_server_timestamp / ephemeral_duration, Signal expires_in; epoch milliseconds."""
+        sent = 1714557600000
+        rows = [
+            self.message(timestamp=sent, receipt_server_timestamp=sent + 1800_000),
+            self.message(timestamp=sent, receipt_server_timestamp=sent + 60_000, ephemeral_duration=604800),
+            self.message(timestamp=sent, received_timestamp=sent + 7200_000, expires_in=0),
+            self.message("m.csv", timestamp="2024-05-01 19:00:00", server_timestamp="2024-05-01T10:00:00Z"),
+        ]
+        flags, _ = run_rows({"mobile-export": rows})
+        self.assertEqual([item["index"] for item in flags["messenger.server_client_skew"]], [0])
+        self.assertEqual(flags["messenger.server_client_skew"][0]["evidence"]["skew_seconds"], 1800)
+        self.assertEqual([item["index"] for item in flags["messenger.disappearing_on"]], [1])
 
 
 if __name__ == "__main__":
