@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
+
 from .constants import ANDROID_TRUSTED_DIFF_BLOCKERS, ANDROID_TRUSTED_TOOLS
 
 
@@ -62,15 +64,16 @@ def build_android_trusted_diff(
 def index_android_trusted_rows(rows: list[dict[str, object]]) -> dict[str, dict[str, str]]:
     indexed: dict[str, dict[str, str]] = {}
     for row in rows:
-        package = normalized_android_diff_value(first_android_alias(row, "package", "package_name", "application_id"))
-        source_path = normalized_android_diff_value(first_android_alias(row, "source_path", "path", "file_path"))
-        data_category = normalized_android_diff_value(first_android_alias(row, "data_category", "category"))
-        manifest_format = normalized_android_diff_value(first_android_alias(row, "manifest_format", "manifest"))
-        permission_count = normalized_android_diff_value(first_android_alias(row, "permission_count", "permissions"))
-        component_count = normalized_android_diff_value(first_android_alias(row, "component_count", "components"))
-        dex_count = normalized_android_diff_value(first_android_alias(row, "dex_count"))
-        native_library_count = normalized_android_diff_value(first_android_alias(row, "native_library_count", "native_libraries"))
-        source_sha256 = normalized_android_diff_value(first_android_alias(row, "source_sha256", "sha256"))
+        field = trusted_field_reader(row)
+        package = field("package", "package_name", "application_id")
+        source_path = field("source_path", "path", "file_path")
+        data_category = field("data_category", "category")
+        manifest_format = field("manifest_format", "manifest")
+        permission_count = field("permission_count", "permissions")
+        component_count = field("component_count", "components")
+        dex_count = field("dex_count")
+        native_library_count = field("native_library_count", "native_libraries")
+        source_sha256 = field("source_sha256", "sha256")
         key = "|".join(item for item in (package, source_path, data_category, manifest_format) if item)
         if not key:
             continue
@@ -88,13 +91,18 @@ def index_android_trusted_rows(rows: list[dict[str, object]]) -> dict[str, dict[
     return indexed
 
 
-def first_android_alias(row: dict[str, object], *aliases: str) -> object:
+def trusted_field_reader(row: dict[str, object]) -> Callable[..., str]:
+    """Reader of a trusted-diff row: the first non-empty field among some aliases, normalized for comparison."""
     normalized = {normalize_android_key(key): value for key, value in row.items()}
-    for alias in aliases:
-        value = normalized.get(normalize_android_key(alias))
-        if value not in (None, ""):
-            return value
-    return ""
+
+    def field(*aliases: str) -> str:
+        for alias in aliases:
+            value = normalized.get(normalize_android_key(alias))
+            if value not in (None, ""):
+                return normalized_android_diff_value(value)
+        return ""
+
+    return field
 
 
 def normalize_android_key(value: object) -> str:
