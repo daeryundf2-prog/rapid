@@ -7,6 +7,7 @@ from collections.abc import Iterable, Mapping
 from pathlib import Path
 
 from ....core import collection_index
+from ....core.content_signatures import WINDOWS_MEMORY_FILE_NAMES
 from ....core.models import ArtifactRecord
 from ....core.provider_progress import (
     PROVIDER_SCAN_REPORT_EVERY,
@@ -63,7 +64,8 @@ def collect_signature_mismatch_artifacts(root: Path) -> Iterable[ArtifactRecord]
         if skip_counter:
             stats[skip_counter] += 1
             continue
-        expected_kinds = SIGNATURE_EXPECTED_KINDS_BY_EXTENSION.get(actual_extension)
+        memory_file = path.name.lower() in WINDOWS_MEMORY_FILE_NAMES
+        expected_kinds = None if memory_file else SIGNATURE_EXPECTED_KINDS_BY_EXTENSION.get(actual_extension)
         blob = read_prefix(path, SIGNATURE_SCAN_LIMIT)
         if not blob:
             stats["skipped_empty"] += 1
