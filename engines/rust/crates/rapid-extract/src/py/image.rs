@@ -1,9 +1,9 @@
 //! Offline volume-image bindings: namespace, metadata and audited reads.
 
 use std::collections::BTreeMap;
-use std::path::PathBuf;
 use std::sync::Mutex;
 
+use crate::pypath::PyPath;
 use pyo3::exceptions::PyRuntimeError;
 use pyo3::prelude::*;
 use pyo3::types::PyBytes;
@@ -96,11 +96,11 @@ impl NtfsImageIndex {
 #[pyfunction]
 pub(super) fn open_ntfs_image(
     py: Python<'_>,
-    path: PathBuf,
+    path: PyPath,
 ) -> PyResult<(NtfsImageIndex, crate::image::Ranges)> {
     let (index, ranges) = image_result(
         py,
-        py.allow_threads(|| crate::image::ImageIndex::open(&path)),
+        py.allow_threads(|| crate::image::ImageIndex::open(&path.0)),
     )?;
     Ok((
         NtfsImageIndex {
@@ -114,23 +114,23 @@ pub(super) fn open_ntfs_image(
 #[pyfunction]
 pub(super) fn list_ntfs_image(
     py: Python<'_>,
-    path: PathBuf,
+    path: PyPath,
 ) -> PyResult<(Vec<String>, crate::image::Ranges)> {
-    image_result(py, py.allow_threads(|| crate::image::list(&path)))
+    image_result(py, py.allow_threads(|| crate::image::list(&path.0)))
 }
 
 /// A bounded slice of the unnamed stream and the physical ranges read, including metadata.
 #[pyfunction]
 pub(super) fn read_ntfs_image(
     py: Python<'_>,
-    path: PathBuf,
+    path: PyPath,
     relative_path: String,
     offset: u64,
     length: usize,
 ) -> PyResult<(Py<PyBytes>, crate::image::Ranges)> {
     let (data, ranges) = image_result(
         py,
-        py.allow_threads(|| crate::image::read(&path, &relative_path, offset, length)),
+        py.allow_threads(|| crate::image::read(&path.0, &relative_path, offset, length)),
     )?;
     Ok((PyBytes::new_bound(py, &data).unbind(), ranges))
 }

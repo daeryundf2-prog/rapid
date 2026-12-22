@@ -2,13 +2,14 @@
 #![allow(clippy::useless_conversion)]
 
 use std::collections::HashSet;
-use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use pyo3::exceptions::PyRuntimeError;
 use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PyDict, PyList};
+
+use crate::pypath::{paths, PyPath};
 
 use crate::ewf::EwfImage;
 use crate::extract::{catch_panic, extract, Options, Outcome, SpaceReserve, Stats};
@@ -82,13 +83,13 @@ fn extract_tree(
     handle: Py<PyAny>,
     base: u64,
     size: u64,
-    extract_dir: PathBuf,
+    extract_dir: PyPath,
     limit: i64,
     include_deleted: bool,
     priority_paths: Vec<String>,
     progress: Option<Py<PyAny>>,
     progress_every: u64,
-    segments: Vec<PathBuf>,
+    segments: Vec<PyPath>,
     media_size: u64,
     threads: usize,
     reader: &str,
@@ -97,6 +98,7 @@ fn extract_tree(
     free_space: Option<Py<PyAny>>,
     skip_extensions: Vec<String>,
 ) -> PyResult<Py<PyDict>> {
+    let segments = paths(segments);
     let reader = reader.to_string();
     let space = free_space.map(|probe| SpaceReserve {
         free_at_start: free_at_start.into(),
@@ -136,7 +138,7 @@ fn extract_tree(
             let outcome = extract(
                 &ntfs,
                 Options {
-                    extract_dir,
+                    extract_dir: extract_dir.0,
                     limit: limit as i128,
                     include_deleted,
                     priority_paths,
@@ -193,11 +195,12 @@ fn extract_tree(
 #[pyo3(signature = (segments, offset, length, threads=1))]
 fn ewf_read(
     py: Python<'_>,
-    segments: Vec<PathBuf>,
+    segments: Vec<PyPath>,
     offset: u64,
     length: usize,
     threads: usize,
 ) -> PyResult<Py<PyBytes>> {
+    let segments = paths(segments);
     let data = py
         .allow_threads(|| {
             catch_panic(|| {
@@ -212,9 +215,9 @@ fn ewf_read(
 #[pyfunction]
 fn list_windows_directory(
     py: Python<'_>,
-    path: PathBuf,
+    path: PyPath,
 ) -> PyResult<Vec<crate::windows_listing::Entry>> {
-    Ok(py.allow_threads(|| crate::windows_listing::list_directory(&path))?)
+    Ok(py.allow_threads(|| crate::windows_listing::list_directory(&path.0))?)
 }
 
 /// Crate version; rapidtriage.core.e01_extract_engine refuses a build whose version differs from

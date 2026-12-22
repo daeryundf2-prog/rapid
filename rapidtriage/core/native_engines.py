@@ -229,6 +229,8 @@ def crate_source_digest(crate: str, workspace: Path = RUST_WORKSPACE) -> str | N
     source_dirs = [crate_dir]
     if crate == "rapid-extract":
         source_dirs.append(workspace / "crates" / "rapid-ntfs")
+    if crate in {"rapid-extract", "rapid-memscan"}:
+        files.append(workspace / "crates" / "rapid-collect" / "src" / "pypath.rs")
     for directory in source_dirs:
         files.extend([directory / "Cargo.toml", directory / "build.rs"])
         files.extend(
