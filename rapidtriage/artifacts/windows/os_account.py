@@ -26,6 +26,7 @@ from .registry import (
     parse_registry_hive_header,
 )
 
+PROVIDER_NAME = "windows-os-account"
 PARSER_VERSION = "windows-os-account-v11"
 USER_PROFILE_ROOT = "Users"
 REGISTRY_EXPORT_EXT = ".reg"
@@ -155,7 +156,7 @@ OS_ACCOUNT_DIFF_REQUIRED_FIELDS = {
 
 
 class WindowsOsAccountProvider:
-    name = "windows-os-account"
+    name = PROVIDER_NAME
     collector_kind = "windows-os-account"
     description = "Windows OS and account summary artifacts"
     target_platform = "windows"
@@ -196,7 +197,7 @@ def collect_user_profiles(root: Path) -> Iterable[ArtifactRecord]:
             "account_type_hint": account_type_hint(path.name),
         }
         yield ArtifactRecord(
-            provider=WindowsOsAccountProvider.name,
+            provider=PROVIDER_NAME,
             artifact_type="windows-user-profile",
             path=str(path.resolve()),
             supported=True,
@@ -206,7 +207,7 @@ def collect_user_profiles(root: Path) -> Iterable[ArtifactRecord]:
 
 def collect_registry_export_hints(root: Path) -> Iterable[ArtifactRecord]:
     for path in sorted(iter_evidence_paths(root, f"*{REGISTRY_EXPORT_EXT}"), key=lambda item: str(item).lower()):
-        source = hashed_source_or_refusal(WindowsOsAccountProvider.name, path, algorithms=("sha256",))
+        source = hashed_source_or_refusal(PROVIDER_NAME, path, algorithms=("sha256",))
         if isinstance(source, ArtifactRecord):
             yield source
             continue
@@ -248,7 +249,7 @@ def collect_registry_export_hints(root: Path) -> Iterable[ArtifactRecord]:
             "raw_preview": text[:2000],
         }
         yield ArtifactRecord(
-            provider=WindowsOsAccountProvider.name,
+            provider=PROVIDER_NAME,
             artifact_type="windows-os-account-summary",
             path=str(path.resolve()),
             supported=True,
@@ -288,7 +289,7 @@ def collect_sam_hive_candidates(root: Path) -> Iterable[ArtifactRecord]:
         for candidate in cell_candidates:
             details = sam_account_candidate_details(path, candidate, rid_candidates, metadata, source_hashes)
             yield ArtifactRecord(
-                provider=WindowsOsAccountProvider.name,
+                provider=PROVIDER_NAME,
                 artifact_type="windows-sam-account-candidate",
                 path=str(path.resolve()),
                 supported=True,
@@ -297,7 +298,7 @@ def collect_sam_hive_candidates(root: Path) -> Iterable[ArtifactRecord]:
         for candidate in group_candidates:
             details = sam_group_candidate_details(path, candidate, group_rid_candidates, metadata, source_hashes)
             yield ArtifactRecord(
-                provider=WindowsOsAccountProvider.name,
+                provider=PROVIDER_NAME,
                 artifact_type="windows-sam-group-candidate",
                 path=str(path.resolve()),
                 supported=True,
@@ -716,7 +717,7 @@ def build_system_security_records(path: Path, hints: dict[str, object], source_h
     for index, service in enumerate(sorted(hints["services"].values(), key=lambda item: str(item.get("service_name") or ""))):
         risk_flags = service_risk_flags(service)
         yield ArtifactRecord(
-            provider=WindowsOsAccountProvider.name,
+            provider=PROVIDER_NAME,
             artifact_type="windows-service-config",
             path=str(path.resolve()),
             supported=True,
@@ -747,7 +748,7 @@ def build_system_security_records(path: Path, hints: dict[str, object], source_h
         )
     for index, device in enumerate(sorted(hints["mounted_devices"].values(), key=lambda item: str(item.get("key") or ""))):
         yield ArtifactRecord(
-            provider=WindowsOsAccountProvider.name,
+            provider=PROVIDER_NAME,
             artifact_type="windows-mounted-device",
             path=str(path.resolve()),
             supported=True,
@@ -825,7 +826,7 @@ def build_system_security_records(path: Path, hints: dict[str, object], source_h
             }
         )
         yield ArtifactRecord(
-            provider=WindowsOsAccountProvider.name,
+            provider=PROVIDER_NAME,
             artifact_type="windows-lsa-policy-location",
             path=str(path.resolve()),
             supported=True,
@@ -929,7 +930,7 @@ def build_system_security_records(path: Path, hints: dict[str, object], source_h
             }
         )
         yield ArtifactRecord(
-            provider=WindowsOsAccountProvider.name,
+            provider=PROVIDER_NAME,
             artifact_type="windows-privilege-assignment",
             path=str(path.resolve()),
             supported=True,
@@ -1029,7 +1030,7 @@ def build_system_security_records(path: Path, hints: dict[str, object], source_h
             }
         )
         yield ArtifactRecord(
-            provider=WindowsOsAccountProvider.name,
+            provider=PROVIDER_NAME,
             artifact_type="windows-group-membership",
             path=str(path.resolve()),
             supported=True,
@@ -1220,7 +1221,7 @@ def build_account_lifecycle_records(path: Path, hints: dict[str, object], source
             }
         )
         yield ArtifactRecord(
-            provider=WindowsOsAccountProvider.name,
+            provider=PROVIDER_NAME,
             artifact_type="windows-account-lifecycle",
             path=str(path.resolve()),
             supported=True,
@@ -3656,7 +3657,7 @@ def collect_native_sam_records(path: Path) -> tuple[list[ArtifactRecord], bool]:
             }
             records.append(
                 ArtifactRecord(
-                    provider=WindowsOsAccountProvider.name,
+                    provider=PROVIDER_NAME,
                     artifact_type="windows-sam-account",
                     path=source_path,
                     supported=True,
@@ -3666,7 +3667,7 @@ def collect_native_sam_records(path: Path) -> tuple[list[ArtifactRecord], bool]:
         for group in groups:
             records.append(
                 ArtifactRecord(
-                    provider=WindowsOsAccountProvider.name,
+                    provider=PROVIDER_NAME,
                     artifact_type="windows-sam-group",
                     path=source_path,
                     supported=True,
