@@ -16,7 +16,7 @@ from unittest import mock
 from rapidtriage.artifacts.windows import filesystem
 from rapidtriage.core import docs as docs_module
 from rapidtriage.core.artifacts import run_artifact_collection
-from rapidtriage.core.case_db.database import case_database
+from rapidtriage.core.case_db.database import run_import
 from rapidtriage.core.docs import run_docs_search
 from rapidtriage.core.run import RunProgress
 from rapidtriage.core.run.persist import build_run_case_db
@@ -106,7 +106,7 @@ class DocsProgressTests(unittest.TestCase):
 class PersistProgressTests(unittest.TestCase):
     def test_case_db_import_reports_each_phase_and_the_running_row_total(self) -> None:
         calls: list[tuple[int, str]] = []
-        with tempfile.TemporaryDirectory() as tmp_dir, mock.patch.object(case_database, "IMPORT_PROGRESS_INTERVAL", 1):
+        with tempfile.TemporaryDirectory() as tmp_dir, mock.patch.object(run_import, "IMPORT_PROGRESS_INTERVAL", 1):
             root = Path(tmp_dir)
             outputs = sample_outputs(root, artifact_count=10)
             out_dir = root / "run-progress"

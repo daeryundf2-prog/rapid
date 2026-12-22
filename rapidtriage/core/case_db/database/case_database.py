@@ -2,192 +2,72 @@
 
 from __future__ import annotations
 
-import itertools
 import json
-import os
 import sqlite3
-from collections.abc import Callable, Iterable, Iterator, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from contextlib import contextmanager
-from dataclasses import asdict
 from pathlib import Path
 
-from ...artifact_profiles import iter_artifact_output_row_views
-from ...artifact_store import read_jsonl_artifacts, validate_artifact_record
-from ...docs import OFFICE_SEARCH_TEXT_KINDS, OFFICE_SEARCH_TEXT_VERSION
-from ...recovery import (
-    is_deleted_candidate_kind,
-    is_recovered_candidate_kind,
-    recovery_record_from_payload,
-)
-from ...review_reporting_controls import build_review_reporting_contract
-from ...search import load_run_summary
 from ...submission import REPORT_MAX_ITEMS
-from ...submission_qc_controls import build_submission_qc_contract
-from ...textnorm import normalize_nfc
-from ..acquisition import (
-    build_acquisition_metadata_record,
-    build_evidence_contamination_warnings,
-)
-from ..audit_trail import (
-    build_audit_integrity_chain,
-    build_report_reproducibility_manifest,
-)
+from ..audit_events import insert_audit_event
 from ..base import (
     CaseDatabaseError,
     CaseRecord,
+    case_record_from_row,
     default_citation_prefix,
     normalize_identifier,
     now_iso,
 )
-from ..bulk_import import bulk_import_run_artifacts, bulk_import_run_events
 from ..case_memory import (
-    case_memory_markdown,
-    case_memory_report,
     write_pending_mark_memory,
 )
+from ..citations import next_citation_id_for_connection
 from ..constants import (
-    ACQUISITION_HASH_GAP_ID,
     CASE_SEARCH_CURSOR_VERSION,
-    CHAIN_OF_CUSTODY_GAP_ID,
-    CLOCK_SKEW_ANALYSIS_GAP_ID,
-    COURT_EXHIBIT_EXPORT_GAP_ID,
-    EVIDENCE_CONTAMINATION_WARNING_GAP_ID,
-    IMMUTABLE_AUDIT_GAP_ID,
-    LEGAL_LIMITATION_GAP_ID,
-    PARSER_CONFIDENCE_GAP_ID,
-    REPORT_REPRODUCIBILITY_GAP_ID,
-    REVIEW_TARGET_TYPES,
-    SOURCE_PROVENANCE_GAP_ID,
-    TIMEZONE_NORMALIZATION_GAP_ID,
-    VALIDATION_WARNING_UX_GAP_ID,
-    WRITE_BLOCKER_ACQUISITION_METADATA_GAP_ID,
 )
-from ..custody import build_acquisition_hash_workflow, build_custody_workflow
 from ..fts import (
     case_db_fts_optimization_assessment,
     case_db_search_index_health,
     rebuild_case_db_search_indexes,
-    sync_fts_row_nfc,
 )
 from ..helpers import (
-    artifact_details,
-    artifact_summary,
-    artifact_title,
     count_rows,
-    hash_existing_file,
-    indexed_artifact_data,
-    indicator_artifact_row,
-    ioc_scanner_artifact_row,
-    metadata_matches,
-    normalize_path_for_db,
-    optional_float,
-    optional_int,
     parse_metadata_filters,
-    path_size,
-    read_json_path,
-    read_output,
-    safe_extract_text,
-    vsc_artifact_row,
-    worker_artifact_row,
-    worker_record_index_text,
-)
-from ..reporting import (
-    attach_report_citation_profile,
-    attach_report_warning_display_profile,
-    build_case_db_report_generation_package,
-    build_court_exhibit_package_manifest,
-    build_evidence_selection_version_history,
-    build_functional_reporting_profiles,
-    build_report_citation_index,
-    build_report_citation_manager,
-    build_report_citation_workflow_summary,
-    build_report_quality_matrix,
-    build_report_warning_display_summary,
-    build_review_export_item,
-    build_synthetic_media_summary,
 )
 from ..review import (
     acquisition_metadata_to_dict,
     build_case_search_review_workflow_summary,
-    normalize_review_priority,
-    normalize_review_status,
-    normalize_source_citation_package,
-    normalize_tags,
-    normalize_verification_status,
     review_mark_to_dict,
-    review_target_exists,
     saved_search_to_dict,
-    source_citation_package_hash,
 )
 from ..review_conflict import (
     EXPECTED_UPDATED_AT_KEY,
     EXPECTED_VERSION_KEY,
-    ReviewConflictError,
-    mark_version,
-    review_conflicts,
 )
-from ..review_schema import sync_review_mark_tag_ids, tag_names_for_ids
-from ..review_undo import UNDO_OF_VERSION_KEY, check_undo_versions, undo_detail
-from ..review_verdict import CarriedReviewOrigin, verdict_changed
-from ..run_attribution import RUN_IMPORTED_ACTION, run_import_attribution
+from ..review_verdict import CarriedReviewOrigin
 from ..schema import (
     apply_schema,
-    artifact_fts_is_external,
     assert_supported_existing_schema_version,
     ensure_case_exists,
     get_schema_version,
-    insert_document_trigram_row,
     list_tables,
     register_case_db_functions,
 )
 from ..search import (
-    CASE_SEARCH_HIT_TYPE_LABELS,
-    attach_review_marks,
     build_case_search_execution_plan,
     build_case_search_result_window_manifest,
-    case_document_extraction_errors,
     case_search_cursor_scope,
-    case_search_hit_type,
     case_search_reportability_decision,
     case_search_scan_candidate_limit,
-    case_search_source_requested,
     decode_case_search_cursor,
     encode_case_search_cursor,
-    enrich_case_search_matches,
-    search_artifacts,
-    search_events,
-    search_file_records,
-    search_indexed_documents,
 )
-from ..time_analysis import build_clock_skew_analysis, build_timezone_validation
-from ..trusted_diffs import build_forensic_integrity_matrix
-from .citations import CitationAllocator, next_citation_id_for_connection
-from .review_history import insert_review_history
-from .run_rows import (
-    file_record_mime_type,
-    file_record_times,
-    iter_output_member,
-    recorded_candidate_hashes,
-    sync_artifact_fts_nfc,
-)
+from ..search.case_search import collect_case_matches, count_case_matches
+from .report_export import build_report_export, load_report_sources
+from .review_marks import write_review_marks
+from .run_import import ImportProgress, RunImports
 
-# Run-output imports commit every N rows so one 280k-row output is not one
-# transaction (bounded journal/page-cache growth; a failure keeps the rows
-# committed so far).
-IMPORT_COMMIT_INTERVAL = 20000
 CASE_SEARCH_STABLE_WINDOW = 500
-
-
-# Rows between two ``import_run_output`` progress callbacks of one phase.
-IMPORT_PROGRESS_INTERVAL = 1000
-
-ImportProgress = Callable[[str, int], None]
-"""``(phase, rows imported in that phase)``; phase is files/docs/artifacts/indicators/timeline."""
-
-
-# Distinct unresolved paths remembered by ``_file_id_for`` per import.
-RESOLVED_PATH_CACHE_LIMIT = 200_000
-
 
 # Seconds a connection waits for another writer's lock before "database is
 # locked": concurrent console users serialise on the write lock (R4).
@@ -199,7 +79,7 @@ def _keyword_list(keywords: Iterable[str] | str) -> list[str]:
     return [keyword.strip() for keyword in ([keywords] if isinstance(keywords, str) else keywords) if keyword.strip()]
 
 
-class CaseDatabase:
+class CaseDatabase(RunImports):
     def __init__(self, path: Path, *, bulk_load: bool = False):
         """``bulk_load`` is for building a fresh, disposable DB (the run
         persist step): no WAL, no fsync. A crash leaves a DB the caller
@@ -214,15 +94,6 @@ class CaseDatabase:
         self._hash_record_count = 0
         self._import_progress: ImportProgress | None = None
         self._import_connection: sqlite3.Connection | None = None
-
-    def _report_import(self, phase: str, count: int, *, force: bool = False) -> None:
-        if self._import_progress is not None and (force or count % IMPORT_PROGRESS_INTERVAL == 0):
-            self._import_progress(phase, count)
-
-    def _commit_periodically(self, connection: sqlite3.Connection, count: int, citations: CitationAllocator) -> None:
-        if self._import_connection is None and count % IMPORT_COMMIT_INTERVAL == 0:
-            citations.flush()
-            connection.commit()
 
     @contextmanager
     def atomic_run_import(self) -> Iterator[tuple[CaseDatabase, sqlite3.Connection]]:
@@ -311,36 +182,25 @@ class CaseDatabase:
             apply_schema(connection)
             ensure_case_exists(connection, normalized_case_id)
             payload = rebuild_case_db_search_indexes(connection, normalized_case_id)
-            connection.execute(
-                """
-                INSERT INTO audit_event (
-                    citation_id, case_id, actor, action, target_type, target_id,
-                    timestamp, tool_name, tool_version, params_json, result, error
-                )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                (
-                    next_citation_id_for_connection(connection, normalized_case_id, "audit"),
-                    normalized_case_id,
-                    "local-user",
-                    "search-index.rebuilt",
-                    "case",
-                    normalized_case_id,
-                    now_iso(),
-                    "rapidtriage",
-                    "",
-                    json.dumps(
-                        {
-                            "before_status": payload["before"]["status"],
-                            "after_status": payload["after"]["status"],
-                            "actions": payload["actions"],
-                        },
-                        ensure_ascii=False,
-                        sort_keys=True,
-                    ),
-                    "ok" if payload["after"]["status"] == "healthy" else "partial",
-                    "",
+            insert_audit_event(
+                connection,
+                citation_id=next_citation_id_for_connection(connection, normalized_case_id, "audit"),
+                case_id=normalized_case_id,
+                actor="local-user",
+                action="search-index.rebuilt",
+                target_type="case",
+                target_id=normalized_case_id,
+                timestamp=now_iso(),
+                params_json=json.dumps(
+                    {
+                        "before_status": payload["before"]["status"],
+                        "after_status": payload["after"]["status"],
+                        "actions": payload["actions"],
+                    },
+                    ensure_ascii=False,
+                    sort_keys=True,
                 ),
+                result="ok" if payload["after"]["status"] == "healthy" else "partial",
             )
             return payload
 
@@ -459,225 +319,26 @@ class CaseDatabase:
         with self.connect() as connection:
             citation_id = next_citation_id_for_connection(connection, case_id, "audit")
             timestamp = now_iso()
-            connection.execute(
-                """
-                INSERT INTO audit_event (
-                    citation_id, case_id, actor, action, target_type, target_id,
-                    timestamp, tool_name, tool_version, params_json, result, error
-                )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                (
-                    citation_id,
-                    case_id,
-                    actor,
-                    action,
-                    target_type,
-                    target_id,
-                    timestamp,
-                    tool_name,
-                    tool_version,
-                    params_json,
-                    result,
-                    error,
-                ),
+            insert_audit_event(
+                connection,
+                citation_id=citation_id,
+                case_id=case_id,
+                actor=actor,
+                action=action,
+                target_type=target_type,
+                target_id=target_id,
+                timestamp=timestamp,
+                tool_name=tool_name,
+                tool_version=tool_version,
+                params_json=params_json,
+                result=result,
+                error=error,
             )
             connection.execute(
                 "UPDATE case_record SET updated_at = ? WHERE case_id = ?",
                 (timestamp, case_id),
             )
         return citation_id
-
-    def import_run_output(
-        self,
-        run_summary: Mapping[str, object] | Path,
-        *,
-        case_id: str,
-        case_name: str | None = None,
-        document_texts: Iterable[tuple[str, str, str | None]] | None = None,
-        hash_files: bool = True,
-        on_progress: ImportProgress | None = None,
-        source_allowed: Callable[[str], bool] | None = None,
-        api_run_id: str | None = None,
-        actor: str = "local-user",
-        input_fingerprint: str | None = None,
-    ) -> dict[str, object]:
-        """Import a run's outputs (files, docs, artifacts, indicators, timeline).
-
-        ``on_progress(phase, rows)`` is called as each phase starts and every
-        ``IMPORT_PROGRESS_INTERVAL`` rows (the run's persist step takes minutes).
-
-        Large outputs are streamed (artifact JSONL, timeline events), so
-        memory stays bounded. ``document_texts`` optionally supplies the
-        ``(path, text, extraction_error)`` already extracted by the run's docs
-        stage, in docs-candidate order, instead of extracting every document
-        again. ``hash_files=False`` skips re-hashing the evidence source and
-        every file candidate (hashes the run already recorded are kept); the
-        run pipeline's persist step uses it so a 100+ GB image is not read
-        again just to build the search index. ``actor`` is recorded on the
-        ``run.imported`` audit event (the web server passes its actor).
-
-        ``source_allowed(path)`` (API imports under server roots) gates every
-        evidence path the summary names: a refused path is never opened, so it is
-        neither hashed (recorded hashes only) nor text-extracted.
-        """
-        summary = load_run_summary(run_summary)
-        outputs = summary.get("outputs")
-        if not isinstance(outputs, Mapping):
-            raise CaseDatabaseError("run summary does not include outputs")
-        source = summary.get("source")
-        source_payload = source if isinstance(source, Mapping) else {}
-        root = Path(str(summary.get("root") or source_payload.get("analysis_root") or "")).expanduser()
-        case_root = root.resolve() if str(root) else None
-
-        with self.connect() as connection:
-            apply_schema(connection)
-            case_row = connection.execute("SELECT case_id FROM case_record WHERE case_id = ?", (case_id,)).fetchone()
-        if case_row is None:
-            self.create_case(case_id=case_id, name=case_name, case_root=case_root)
-
-        evidence_source_id = self._insert_evidence_source(
-            case_id, summary, hash_source=hash_files, source_allowed=source_allowed
-        )
-        # Parser-quality r1: rows link to each other (file_record <- artifact /
-        # indexed_document / event, artifact <- event) through these maps.
-        self._file_ids = {}
-        self._resolved_path_keys = {}
-        self._artifact_ids = {}
-        self._hash_record_count = 0
-        self._import_progress = on_progress
-        counts = {
-            "evidence_source_count": 1,
-            "file_record_count": self._import_files(
-                case_id, evidence_source_id, outputs, hash_files=hash_files, source_allowed=source_allowed
-            ),
-            "indexed_document_count": self._import_docs(
-                case_id, evidence_source_id, outputs, document_texts=document_texts, source_allowed=source_allowed
-            ),
-            "artifact_count": self._import_artifacts(case_id, evidence_source_id, outputs),
-            "indicator_count": self._import_indicators(case_id, evidence_source_id, outputs),
-            "event_count": self._import_timeline(case_id, evidence_source_id, outputs),
-        }
-        counts["hash_record_count"] = self._hash_record_count
-        counts.update(getattr(self, "_indicator_disclosure", {}) or {})
-        counts["artifact_table_row_count"] = int(counts["artifact_count"]) + int(counts["indicator_count"])
-        counts.update(self._link_counts(evidence_source_id))
-        attribution = run_import_attribution(evidence_source_id, outputs)
-        if api_run_id is not None:
-            attribution["api_run_id"] = api_run_id
-        audit_id = self.add_audit_event(
-            case_id=case_id,
-            action=RUN_IMPORTED_ACTION,
-            target_type="run-summary",
-            target_id=str(summary.get("outputs", {}).get("summary") or ""),
-            actor=actor,
-            params_json=json.dumps(
-                {
-                    "counts": counts,
-                    **attribution,
-                    **({"input_fingerprint": input_fingerprint} if input_fingerprint is not None else {}),
-                },
-                ensure_ascii=False,
-                sort_keys=True,
-            ),
-        )
-        return {
-            "case_id": case_id,
-            "audit_citation_id": audit_id,
-            "summary": counts,
-        }
-
-    def import_vsc_compare(
-        self,
-        vsc_compare_json: Mapping[str, object] | Path,
-        *,
-        case_id: str,
-        case_name: str | None = None,
-    ) -> dict[str, object]:
-        payload = read_json_path(vsc_compare_json) if isinstance(vsc_compare_json, Path) else dict(vsc_compare_json)
-        if str(payload.get("tool") or "") != "rapidtriage-vsc-compare":
-            raise CaseDatabaseError("VSC compare JSON must come from rapidtriage vsc-compare")
-        normalized_case_id = normalize_identifier(case_id, fallback="case")
-        current_root = Path(str(payload.get("current_root") or "")).expanduser()
-        case_root = current_root.resolve() if str(current_root) else None
-
-        with self.connect() as connection:
-            apply_schema(connection)
-            case_row = connection.execute("SELECT case_id FROM case_record WHERE case_id = ?", (normalized_case_id,)).fetchone()
-        if case_row is None:
-            self.create_case(case_id=normalized_case_id, name=case_name, case_root=case_root)
-
-        source_payload = {
-            "source": {
-                "source_path": str(vsc_compare_json) if isinstance(vsc_compare_json, Path) else str(payload.get("current_root") or ""),
-                "analysis_root": str(payload.get("current_root") or ""),
-                "type": "vsc-compare",
-            },
-            "mode": "vsc-compare",
-            "root": str(payload.get("current_root") or ""),
-        }
-        evidence_source_id = self._insert_evidence_source(normalized_case_id, source_payload)
-        artifact_count = self._import_vsc_artifacts(normalized_case_id, evidence_source_id, payload)
-        audit_id = self.add_audit_event(
-            case_id=normalized_case_id,
-            action="vsc-compare.imported",
-            target_type="vsc-compare",
-            target_id=str(vsc_compare_json) if isinstance(vsc_compare_json, Path) else "",
-            params_json=json.dumps({"artifact_count": artifact_count}, ensure_ascii=False, sort_keys=True),
-        )
-        return {
-            "case_id": normalized_case_id,
-            "audit_citation_id": audit_id,
-            "summary": {
-                "evidence_source_count": 1,
-                "artifact_count": artifact_count,
-            },
-        }
-
-    def import_worker_jsonl(
-        self,
-        worker_jsonl: Path,
-        *,
-        case_id: str,
-        case_name: str | None = None,
-    ) -> dict[str, object]:
-        jsonl_path = worker_jsonl.expanduser().resolve()
-        normalized_case_id = normalize_identifier(case_id, fallback="case")
-        with self.connect() as connection:
-            apply_schema(connection)
-            case_row = connection.execute(
-                "SELECT case_id FROM case_record WHERE case_id = ?",
-                (normalized_case_id,),
-            ).fetchone()
-        if case_row is None:
-            self.create_case(case_id=normalized_case_id, name=case_name, case_root=jsonl_path.parent)
-
-        source_payload = {
-            "source": {
-                "source_path": str(jsonl_path),
-                "analysis_root": str(jsonl_path.parent),
-                "type": "worker-jsonl",
-            },
-            "mode": "worker-jsonl",
-            "root": str(jsonl_path.parent),
-        }
-        evidence_source_id = self._insert_evidence_source(normalized_case_id, source_payload)
-        counts = self._import_worker_jsonl_records(normalized_case_id, evidence_source_id, jsonl_path)
-        audit_id = self.add_audit_event(
-            case_id=normalized_case_id,
-            action="worker-jsonl.imported",
-            target_type="worker-jsonl",
-            target_id=str(jsonl_path),
-            params_json=json.dumps({"counts": counts}, ensure_ascii=False, sort_keys=True),
-        )
-        return {
-            "case_id": normalized_case_id,
-            "audit_citation_id": audit_id,
-            "summary": {
-                "evidence_source_count": 1,
-                **counts,
-            },
-        }
 
     def search_case(
         self,
@@ -727,39 +388,17 @@ class CaseDatabase:
                 retrieval_limit=retrieval_limit,
                 scan_candidate_limit=scan_candidate_limit,
             )
-            matches: list[dict[str, object]] = []
-            document_errors: list[dict[str, object]] = []
-            if case_search_source_requested(source_filter, "documents"):
-                matches.extend(search_indexed_documents(connection, normalized_case_id, normalized_keywords, query_limit))
-                document_errors = case_document_extraction_errors(connection, normalized_case_id)
-            if case_search_source_requested(source_filter, "files"):
-                matches.extend(search_file_records(connection, normalized_case_id, normalized_keywords, query_limit, scan_candidate_limit))
-            if case_search_source_requested(source_filter, "artifacts", "indicators"):
-                matches.extend(search_artifacts(connection, normalized_case_id, normalized_keywords, query_limit, scan_candidate_limit))
-            if case_search_source_requested(source_filter, "timeline"):
-                matches.extend(search_events(connection, normalized_case_id, normalized_keywords, query_limit, scan_candidate_limit))
-            matches = attach_review_marks(connection, normalized_case_id, matches)
-            if source_filter:
-                matches = [match for match in matches if str(match.get("source") or "") in source_filter]
-            if metadata_filter:
-                matches = [match for match in matches if metadata_matches(match.get("metadata"), metadata_filter)]
-            if review_status:
-                matches = [
-                    match
-                    for match in matches
-                    if str((match.get("review") or {}).get("status") or "unreviewed") == review_status
-                ]
-            if verification_status:
-                matches = [
-                    match
-                    for match in matches
-                    if str((match.get("review") or {}).get("verification_status") or "unverified") == verification_status
-                ]
-            matches = enrich_case_search_matches(matches, normalized_keywords)
-            for match in matches:
-                # One record can hit as its raw row, a detection, a summary and a timeline event.
-                match["hit_type"] = case_search_hit_type(match)
-                match["hit_type_label"] = CASE_SEARCH_HIT_TYPE_LABELS[match["hit_type"]]
+            matches, document_errors = collect_case_matches(
+                connection,
+                normalized_case_id,
+                normalized_keywords,
+                source_filter=source_filter,
+                metadata_filter=metadata_filter,
+                review_status=review_status,
+                verification_status=verification_status,
+                query_limit=query_limit,
+                scan_candidate_limit=scan_candidate_limit,
+            )
             total_returnable_count = len(matches)
             has_more = False
             next_cursor = ""
@@ -769,18 +408,7 @@ class CaseDatabase:
                 if has_more:
                     next_cursor = encode_case_search_cursor(offset=page_offset + page_size, scope=cursor_scope)
 
-        source_counts: dict[str, int] = {}
-        keyword_counts: dict[str, int] = {keyword.lower(): 0 for keyword in normalized_keywords}
-        priority_counts: dict[str, int] = {}
-        hit_type_counts: dict[str, int] = {}
-        for match in matches:
-            source = str(match.get("source") or "unknown")
-            source_counts[source] = source_counts.get(source, 0) + 1
-            hit_type_counts[str(match["hit_type"])] = hit_type_counts.get(str(match["hit_type"]), 0) + 1
-            priority_level = str((match.get("review_priority") or {}).get("level") or "low")
-            priority_counts[priority_level] = priority_counts.get(priority_level, 0) + 1
-            for keyword in match.get("matched_keywords", []):
-                keyword_counts[str(keyword).lower()] = keyword_counts.get(str(keyword).lower(), 0) + 1
+        counts = count_case_matches(matches, normalized_keywords)
         review_workflow_summary = build_case_search_review_workflow_summary(
             matches,
             review_status_filter=review_status,
@@ -800,9 +428,9 @@ class CaseDatabase:
             scan_candidate_limit=scan_candidate_limit,
             total_returnable_count=total_returnable_count,
             returned_matches=matches,
-            source_counts=source_counts,
-            keyword_counts=keyword_counts,
-            priority_counts=priority_counts,
+            source_counts=counts["source_counts"],
+            keyword_counts=counts["keyword_counts"],
+            priority_counts=counts["priority_counts"],
             has_more=has_more,
             next_cursor=next_cursor,
             large_case_search_plan=large_case_search_plan,
@@ -838,10 +466,7 @@ class CaseDatabase:
                 "total_returnable_count": total_returnable_count,
                 "has_more": has_more,
                 "next_cursor": next_cursor,
-                "source_counts": source_counts,
-                "hit_type_counts": hit_type_counts,
-                "keyword_counts": keyword_counts,
-                "priority_counts": priority_counts,
+                **counts,
                 "document_error_count": len(document_errors),
                 "search_index_health_status": str(
                     (large_case_search_plan.get("search_index_health") or {}).get("status") or "unknown"
@@ -1044,7 +669,7 @@ class CaseDatabase:
         if expected_version is not None:
             target[EXPECTED_VERSION_KEY] = expected_version
         with self.write_transaction() as connection:
-            return self._write_review_marks(
+            return write_review_marks(
                 connection,
                 normalize_identifier(case_id, fallback="case"),
                 [target],
@@ -1061,293 +686,6 @@ class CaseDatabase:
                 source_citation_package=source_citation_package,
                 carry_origin=carry_origin,
             )[0]
-
-    def _write_review_marks(
-        self,
-        connection: sqlite3.Connection,
-        normalized_case_id: str,
-        targets: list[dict[str, object]],
-        *,
-        status: str | None,
-        verification_status: str | None,
-        tags: Iterable[str] | None,
-        add_tags: Iterable[str] | None,
-        note: str | None,
-        include_in_report: bool | None,
-        reviewer: str | None,
-        assignee: str | None,
-        priority: str | None,
-        due_at: str | None,
-        source_citation_package: Mapping[str, object] | None = None,
-        carry_origin: CarriedReviewOrigin | None = None,
-        clear_omitted_tags: bool = False,
-    ) -> list[dict[str, object]]:
-        """Every target's mark inside the caller's write transaction; all-or-nothing on a conflict.
-
-        Every ``expected_updated_at`` is checked before the first write, so a conflict
-        on any target writes nothing (the transaction rolls back on the raise). Omitted
-        ``tags`` keep each mark's tags, or clear them with ``clear_omitted_tags`` (never on
-        an undo target: it stores the tags it had before the undone version).
-        """
-        if connection.execute("SELECT 1 FROM case_record WHERE case_id = ?", (normalized_case_id,)).fetchone() is None:
-            raise CaseDatabaseError(f"case not found: {normalized_case_id}")
-        status = normalize_review_status(status) if status is not None else None
-        if verification_status is not None:
-            verification_status = normalize_verification_status(verification_status)
-        add_tags = normalize_tags(add_tags or [])
-        tags = normalize_tags(tags) if tags is not None else None
-        conflicts = review_conflicts(connection, normalized_case_id, targets)
-        if conflicts:
-            raise ReviewConflictError(conflicts)
-        # Z writes undo only the mark's current version (re-review P3-D1) and put back exactly the
-        # state before it (audit 2026-11-29 #2): else 422, nothing written. ``restores`` holds the
-        # exact prior values each undo target stores.
-        restores = check_undo_versions(
-            connection,
-            normalized_case_id,
-            targets,
-            {
-                "status": status,
-                "include_in_report": include_in_report,
-                "verification_status": verification_status,
-                "note": note,
-                "tags": tags,
-                "add_tags": add_tags,
-            },
-        )
-        marks: list[dict[str, object]] = []
-        for target in targets:
-            target_type = str(target["target_type"])
-            target_id = str(target["target_id"])
-            timestamp = now_iso()
-            if target_type not in REVIEW_TARGET_TYPES:
-                raise CaseDatabaseError(
-                    f"unsupported review target type {target_type!r}; expected one of: {', '.join(REVIEW_TARGET_TYPES)}"
-                )
-            if not review_target_exists(connection, normalized_case_id, target_type, target_id):
-                raise CaseDatabaseError(
-                    f"review target not found: {target_type}:{target_id} in case {normalized_case_id}; "
-                    "run 'rapidtriage case-search' to find the exact target id before marking a review"
-                )
-            existing = connection.execute(
-                """
-                SELECT * FROM review_mark
-                WHERE case_id = ? AND target_type = ? AND target_id = ?
-                LIMIT 1
-                """,
-                (normalized_case_id, target_type, target_id),
-            ).fetchone()
-            previous_review = review_mark_to_dict(existing) if existing is not None else {}
-            previous_version = mark_version(connection, normalized_case_id, target_type, target_id)
-            is_undo = (target_type, target_id) in restores
-            restore = restores.get((target_type, target_id), {})
-            effective_status = str(
-                restore.get("status", status if status is not None else previous_review.get("status", "unreviewed"))
-            )
-            effective_verification = str(
-                restore.get(
-                    "verification_status",
-                    verification_status
-                    if verification_status is not None
-                    else previous_review.get("verification_status", "unverified"),
-                )
-            )
-            if "tags" in restore:
-                base_tags = restore["tags"]
-            elif tags is not None:
-                base_tags = tags
-            elif clear_omitted_tags and not is_undo:
-                base_tags = []
-            else:
-                base_tags = previous_review.get("tags", [])
-            effective_tags = normalize_tags([*base_tags, *add_tags])
-            effective_note = str(restore.get("note", note if note is not None else previous_review.get("note", "")))
-            effective_include = bool(
-                restore.get(
-                    "include_in_report",
-                    include_in_report if include_in_report is not None else previous_review.get("include_in_report", False),
-                )
-            )
-            effective_reviewer = str(reviewer if reviewer is not None else previous_review.get("reviewer", ""))
-            effective_assignee = str(assignee if assignee is not None else previous_review.get("assignee", ""))
-            effective_priority = normalize_review_priority(
-                str(priority if priority is not None else previous_review.get("priority", "normal"))
-            )
-            effective_due_at = str(due_at if due_at is not None else previous_review.get("due_at", ""))
-            effective_source_citation_package = normalize_source_citation_package(
-                source_citation_package
-                if source_citation_package is not None
-                else previous_review.get("source_citation_package", {})
-            )
-            tags_json = json.dumps(effective_tags, ensure_ascii=False)
-            source_citation_package_json = json.dumps(
-                effective_source_citation_package,
-                ensure_ascii=False,
-                sort_keys=True,
-            )
-            # P2-1: who set the verdict (status) and when, apart from the last writer of any field.
-            effective_actor = "rapidtriage-replay" if carry_origin else effective_reviewer or "local-user"
-            if carry_origin:
-                status_by, status_at = carry_origin.status_by, carry_origin.status_at
-            elif verdict_changed(previous_review, effective_status):
-                status_by, status_at = effective_actor, timestamp
-            elif existing is not None:
-                status_by, status_at = str(existing["status_by"] or ""), str(existing["status_at"] or "")
-            else:
-                status_by, status_at = "", ""
-            if existing is None:
-                citation_id = next_citation_id_for_connection(connection, normalized_case_id, "review")
-                connection.execute(
-                    """
-                    INSERT INTO review_mark (
-                        citation_id, case_id, target_type, target_id, status,
-                        verification_status, tags_json, note, include_in_report,
-                        reviewer, assignee, priority, due_at, source_citation_package_json,
-                        created_at, updated_at, status_by, status_at
-                    )
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                    """,
-                    (
-                        citation_id,
-                        normalized_case_id,
-                        target_type,
-                        target_id,
-                        effective_status,
-                        effective_verification,
-                        tags_json,
-                        effective_note,
-                        1 if effective_include else 0,
-                        effective_reviewer,
-                        effective_assignee,
-                        effective_priority,
-                        effective_due_at,
-                        source_citation_package_json,
-                        timestamp,
-                        timestamp,
-                        status_by,
-                        status_at,
-                    ),
-                )
-            else:
-                citation_id = str(existing["citation_id"])
-                connection.execute(
-                    """
-                    UPDATE review_mark
-                    SET status = ?, verification_status = ?, tags_json = ?, note = ?,
-                        include_in_report = ?, reviewer = ?, assignee = ?, priority = ?,
-                        due_at = ?, source_citation_package_json = ?, updated_at = ?,
-                        status_by = ?, status_at = ?
-                    WHERE id = ?
-                    """,
-                    (
-                        effective_status,
-                        effective_verification,
-                        tags_json,
-                        effective_note,
-                        1 if effective_include else 0,
-                        effective_reviewer,
-                        effective_assignee,
-                        effective_priority,
-                        effective_due_at,
-                        source_citation_package_json,
-                        timestamp,
-                        status_by,
-                        status_at,
-                        existing["id"],
-                    ),
-                )
-            # Review tags (AXIOM E3): the canonical case_tag ids; tags_json keeps the canonical names.
-            mark_tag_ids = sync_review_mark_tag_ids(
-                connection, normalized_case_id, citation_id, effective_tags, actor=effective_actor
-            )
-            effective_tags = tag_names_for_ids(connection, mark_tag_ids)
-            current_review = {
-                "citation_id": citation_id,
-                "case_id": normalized_case_id,
-                "target_type": target_type,
-                "target_id": target_id,
-                "status": effective_status,
-                "verification_status": effective_verification,
-                "tags": effective_tags,
-                "note": effective_note,
-                "include_in_report": effective_include,
-                "reviewer": effective_reviewer,
-                "assignee": effective_assignee,
-                "priority": effective_priority,
-                "due_at": effective_due_at,
-                "source_citation_package": effective_source_citation_package,
-                "source_citation_package_hash": source_citation_package_hash(effective_source_citation_package),
-                "updated_at": timestamp,
-            }
-            if carry_origin:
-                current_review["carried_from"] = asdict(carry_origin)
-            insert_review_history(
-                connection,
-                case_id=normalized_case_id,
-                review_citation_id=citation_id,
-                target_type=target_type,
-                target_id=target_id,
-                previous_review=previous_review,
-                current_review=current_review,
-                actor=effective_actor,
-                changed_at=timestamp,
-                kind="carry" if carry_origin else "",
-                # A Z write names the verdict version it undoes (re-review P2).
-                undo=undo_detail(
-                    connection, normalized_case_id, target_type, target_id, target.get(UNDO_OF_VERSION_KEY)
-                ),
-            )
-            connection.execute(
-                """
-                INSERT INTO audit_event (
-                    citation_id, case_id, actor, action, target_type, target_id,
-                    timestamp, tool_name, tool_version, params_json, result, error
-                )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                (
-                    next_citation_id_for_connection(connection, normalized_case_id, "audit"),
-                    normalized_case_id,
-                    effective_actor,
-                    "review.carried" if carry_origin else "review.marked",
-                    target_type,
-                    target_id,
-                    timestamp,
-                    "rapidtriage",
-                    "",
-                    json.dumps(
-                        {
-                            "status": effective_status,
-                            "verification_status": effective_verification,
-                            "tags": effective_tags,
-                            "include_in_report": effective_include,
-                            "assignee": effective_assignee,
-                            "priority": effective_priority,
-                            "due_at": effective_due_at,
-                            "source_citation_package_hash": source_citation_package_hash(effective_source_citation_package),
-                            "source_citation_package_attached": bool(effective_source_citation_package),
-                        },
-                        ensure_ascii=False,
-                        sort_keys=True,
-                    ),
-                    "ok",
-                    "",
-                ),
-            )
-            row = connection.execute(
-                "SELECT * FROM review_mark WHERE case_id = ? AND target_type = ? AND target_id = ? LIMIT 1",
-                (normalized_case_id, target_type, target_id),
-            ).fetchone()
-            mark = review_mark_to_dict(row)
-            # F14 / P3-1: the version token this write stored and the one it replaced (0 = none).
-            mark.update(
-                status_by=str(row["status_by"] or ""),
-                status_at=str(row["status_at"] or ""),
-                version=mark_version(connection, normalized_case_id, target_type, target_id),
-                previous_version=previous_version,
-            )
-            marks.append(mark)
-        return marks
 
     def mark_reviews_batch(
         self,
@@ -1383,7 +721,7 @@ class CaseDatabase:
             checked.append({**target, "target_type": target_type, "target_id": target_id})
         normalized_case_id = normalize_identifier(case_id, fallback="case")
         with self.write_transaction() as connection:
-            marks = self._write_review_marks(
+            marks = write_review_marks(
                 connection,
                 normalized_case_id,
                 checked,
@@ -1500,36 +838,24 @@ class CaseDatabase:
                 ),
             )
             audit_citation_id = next_citation_id_for_connection(connection, normalized_case_id, "audit")
-            connection.execute(
-                """
-                INSERT INTO audit_event (
-                    citation_id, case_id, actor, action, target_type, target_id,
-                    timestamp, tool_name, tool_version, params_json, result, error
-                )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                (
-                    audit_citation_id,
-                    normalized_case_id,
-                    operator.strip() or "local-user",
-                    "acquisition.metadata.recorded",
-                    "acquisition_metadata",
-                    citation_id,
-                    timestamp,
-                    "rapidtriage",
-                    "",
-                    json.dumps(
-                        {
-                            "evidence_source_citation_id": normalized_evidence_citation,
-                            "source_identifier": source_identifier.strip(),
-                            "write_blocker_recorded": bool(write_blocker.strip()),
-                            "whole_source_sha256_recorded": bool(whole_source_sha256.strip()),
-                        },
-                        ensure_ascii=False,
-                        sort_keys=True,
-                    ),
-                    "ok",
-                    "",
+            insert_audit_event(
+                connection,
+                citation_id=audit_citation_id,
+                case_id=normalized_case_id,
+                actor=operator.strip() or "local-user",
+                action="acquisition.metadata.recorded",
+                target_type="acquisition_metadata",
+                target_id=citation_id,
+                timestamp=timestamp,
+                params_json=json.dumps(
+                    {
+                        "evidence_source_citation_id": normalized_evidence_citation,
+                        "source_identifier": source_identifier.strip(),
+                        "write_blocker_recorded": bool(write_blocker.strip()),
+                        "whole_source_sha256_recorded": bool(whole_source_sha256.strip()),
+                    },
+                    ensure_ascii=False,
+                    sort_keys=True,
                 ),
             )
             connection.execute(
@@ -1568,853 +894,22 @@ class CaseDatabase:
         bounded_limit = max(1, min(int(max_items or REPORT_MAX_ITEMS), REPORT_MAX_ITEMS))
         with self.connect() as connection:
             apply_schema(connection)
-            case = connection.execute(
-                "SELECT * FROM case_record WHERE case_id = ?",
-                (normalized_case_id,),
-            ).fetchone()
-            if case is None:
-                raise CaseDatabaseError(f"case not found: {normalized_case_id}")
-            review_rows = connection.execute(
-                """
-                SELECT *
-                FROM review_mark
-                WHERE case_id = ?
-                  AND (? OR include_in_report = 1)
-                ORDER BY include_in_report DESC, updated_at DESC, id DESC
-                LIMIT ?
-                """,
-                (normalized_case_id, 1 if include_all else 0, bounded_limit),
-            ).fetchall()
-            items = [
-                build_review_export_item(connection, normalized_case_id, review_mark_to_dict(row))
-                for row in review_rows
-            ]
-            items = [attach_report_citation_profile(item) for item in items]
-            items = [attach_report_warning_display_profile(item) for item in items]
-            custody_workflow = build_custody_workflow(connection, normalized_case_id)
-            acquisition_hash_workflow = build_acquisition_hash_workflow(connection, normalized_case_id)
-            audit_integrity = build_audit_integrity_chain(connection, normalized_case_id)
-            acquisition_metadata = build_acquisition_metadata_record(connection, normalized_case_id)
-            timezone_validation = build_timezone_validation(connection, normalized_case_id)
-            clock_skew_analysis = build_clock_skew_analysis(connection, normalized_case_id)
-            contamination_warnings = build_evidence_contamination_warnings(connection, normalized_case_id)
-            synthetic_media_summary = build_synthetic_media_summary(connection, normalized_case_id)
-            # WHY: opt-in appendix "분석 메모(참고)": the notes and their verdict checks (the run report
-            # also re-reads the cited rows from the run output; the case DB alone cannot).
-            case_memory = case_memory_report(connection, normalized_case_id) if include_case_memory else None
-        status_counts: dict[str, int] = {}
-        verification_counts: dict[str, int] = {}
-        for item in items:
-            review = item.get("review") if isinstance(item.get("review"), Mapping) else {}
-            status = str(review.get("status") or "unreviewed")
-            verification = str(review.get("verification_status") or "unverified")
-            status_counts[status] = status_counts.get(status, 0) + 1
-            verification_counts[verification] = verification_counts.get(verification, 0) + 1
-        validation_warning_count = sum(
-            len(assessment.get("warnings") or [])
-            for item in items
-            for assessment in [item.get("validation_assessment") if isinstance(item.get("validation_assessment"), Mapping) else {}]
-        )
-        warning_ux_summary = build_report_warning_display_summary(items)
-        legal_limitation_count = sum(
-            len(item.get("legal_limitations") or [])
-            for item in items
-            if isinstance(item.get("legal_limitations"), list)
-        )
-        citation_index = build_report_citation_index(items)
-        report_citation_summary = build_report_citation_workflow_summary(items)
-        report_generation_package = build_case_db_report_generation_package(
-            case_id=normalized_case_id,
-            items=items,
-            citation_index=citation_index,
-            status_counts=status_counts,
-            verification_counts=verification_counts,
-            synthetic_media_summary=synthetic_media_summary,
-        )
-        reproducibility = build_report_reproducibility_manifest(items, citation_index)
-        forensic_integrity_matrix = build_forensic_integrity_matrix(
-            custody_workflow=custody_workflow,
-            acquisition_hash_workflow=acquisition_hash_workflow,
-            audit_integrity=audit_integrity,
-            reproducibility=reproducibility,
-            items=items,
-        )
-        court_exhibit_package = build_court_exhibit_package_manifest(
-            case_id=normalized_case_id,
-            items=items,
-            citation_index=citation_index,
-            report_generation_package=report_generation_package,
-            custody_workflow=custody_workflow,
-            acquisition_hash_workflow=acquisition_hash_workflow,
-            audit_integrity=audit_integrity,
-            reproducibility=reproducibility,
-        )
-        report_quality_matrix = build_report_quality_matrix(
-            items=items,
-            court_exhibit_package=court_exhibit_package,
-        )
-        functional_profiles = build_functional_reporting_profiles(
-            items=items,
-            citation_index=citation_index,
-            validation_warning_count=validation_warning_count,
-            legal_limitation_count=legal_limitation_count,
-            report_generation_package=report_generation_package,
-            court_exhibit_package=court_exhibit_package,
-        )
-        summary = {
-            "exported_item_count": len(items),
-            "review_status_counts": status_counts,
-            "verification_status_counts": verification_counts,
-            "review_workflow_gap_ids": ["#51"],
-            "review_assignment_enabled": True,
-            "functional_priority_gap_ids": ["#21", "#22", "#23", "#24"],
-            "functional_priority_status": functional_profiles["status"],
-            "report_citation_gap_ids": ["#64"],
-            "evidence_selection_gap_ids": ["#65"],
-            "forensic_integrity_gap_ids": [
-                CHAIN_OF_CUSTODY_GAP_ID,
-                ACQUISITION_HASH_GAP_ID,
-                IMMUTABLE_AUDIT_GAP_ID,
-                REPORT_REPRODUCIBILITY_GAP_ID,
-                SOURCE_PROVENANCE_GAP_ID,
-                WRITE_BLOCKER_ACQUISITION_METADATA_GAP_ID,
-                TIMEZONE_NORMALIZATION_GAP_ID,
-                CLOCK_SKEW_ANALYSIS_GAP_ID,
-                EVIDENCE_CONTAMINATION_WARNING_GAP_ID,
-            ],
-            "parser_confidence_gap_ids": [PARSER_CONFIDENCE_GAP_ID],
-            "validation_warning_ux_gap_ids": [VALIDATION_WARNING_UX_GAP_ID],
-            "legal_limitation_gap_ids": [LEGAL_LIMITATION_GAP_ID],
-            "report_quality_gap_ids": [
-                PARSER_CONFIDENCE_GAP_ID,
-                VALIDATION_WARNING_UX_GAP_ID,
-                LEGAL_LIMITATION_GAP_ID,
-                COURT_EXHIBIT_EXPORT_GAP_ID,
-            ],
-            "acquisition_metadata_gap_ids": [WRITE_BLOCKER_ACQUISITION_METADATA_GAP_ID],
-            "timezone_validation_gap_ids": [TIMEZONE_NORMALIZATION_GAP_ID],
-            "clock_skew_gap_ids": [CLOCK_SKEW_ANALYSIS_GAP_ID],
-            "contamination_warning_gap_ids": [EVIDENCE_CONTAMINATION_WARNING_GAP_ID],
-            "citation_count": len(citation_index),
-            "report_citation_profile_summary": report_citation_summary,
-            "report_citation_ready_count": report_citation_summary["ready_for_report_export_count"],
-            "report_citation_blocker_count": report_citation_summary["blocker_count"],
-            "report_generation_manifest_hash": report_generation_package["manifest"]["manifest_hash"],
-            "report_generation_hash_bundle_sha256": report_generation_package["hash_bundle_sha256"],
-            "court_exhibit_manifest_hash": court_exhibit_package["manifest"]["manifest_hash"],
-            "court_exhibit_package_hash": court_exhibit_package["package_hash"],
-            "court_exhibit_count": court_exhibit_package["manifest"]["exhibit_count"],
-            "report_quality_matrix_hash": report_quality_matrix["matrix_hash"],
-            "forensic_integrity_matrix_hash": forensic_integrity_matrix["matrix_hash"],
-            "custody_event_count": custody_workflow["summary"]["custody_event_count"],
-            "acquisition_hash_count": acquisition_hash_workflow["summary"]["hash_count"],
-            "audit_chain_event_count": audit_integrity["summary"]["event_count"],
-            "validation_warning_count": validation_warning_count,
-            "warning_ux_summary": warning_ux_summary,
-            "warning_ux_profile_count": warning_ux_summary["profile_count"],
-            "legal_limitation_count": legal_limitation_count,
-            "acquisition_metadata_missing_count": acquisition_metadata["summary"]["missing_required_field_count"],
-            "timezone_missing_count": timezone_validation["summary"]["missing_timezone_count"],
-            "clock_skew_warning_count": clock_skew_analysis["summary"]["warning_count"],
-            "contamination_warning_count": contamination_warnings["summary"]["warning_count"],
-            "synthetic_media_artifact_count": synthetic_media_summary["artifact_count"],
-            "synthetic_media_high_band_count": synthetic_media_summary["high_band_count"],
-            "synthetic_media_scan_error_count": synthetic_media_summary["scan_error_count"],
-        }
-        history_rows = [
-            history
-            for item in items
-            if isinstance(item.get("review_history"), list)
-            for history in item.get("review_history", [])
-            if isinstance(history, Mapping)
-        ]
-        review_reporting_qc_contract = build_review_reporting_contract(
-            review_marks=[
-                item.get("review") if isinstance(item.get("review"), Mapping) else {}
-                for item in items
-            ],
-            citation_index=citation_index,
-            history_rows=history_rows,
-        )
-        submission_qc_contract = build_submission_qc_contract(
-            court_exhibit_package=court_exhibit_package,
-            custody_workflow=custody_workflow,
-            acquisition_metadata=acquisition_metadata,
-            audit_integrity=audit_integrity,
-            report_generation_package=report_generation_package,
-            items=items,
-        )
-        summary["review_reporting_qc_gap_ids"] = ["#61", "#62", "#63", "#64", "#65"]
-        summary["review_reporting_qc_contract_hash"] = review_reporting_qc_contract["contract_hash"]
-        summary["submission_qc_gap_ids"] = ["#66", "#67", "#68", "#69", "#70"]
-        summary["submission_qc_contract_hash"] = submission_qc_contract["contract_hash"]
-        return {
-            "command": "case-db-report-export",
-            "generated_at": now_iso(),
-            "database": str(self.path),
-            "case": case_record_from_row(case).to_dict(),
-            "options": {
-                "include_all": include_all,
-                "max_items": bounded_limit,
-            },
-            "summary": summary,
-            "citation_index": citation_index,
-            "functional_reporting_profiles": functional_profiles,
-            "report_generation_package": report_generation_package,
-            "court_exhibit_package": court_exhibit_package,
-            "report_quality_matrix": report_quality_matrix,
-            "report_citation_manager": build_report_citation_manager(citation_index),
-            "evidence_selection_version_history": build_evidence_selection_version_history(items),
-            "review_reporting_qc_contract": review_reporting_qc_contract,
-            "submission_qc_contract": submission_qc_contract,
-            "custody_workflow": custody_workflow,
-            "acquisition_hash_workflow": acquisition_hash_workflow,
-            "audit_integrity": audit_integrity,
-            "reproducibility": reproducibility,
-            "forensic_integrity_matrix": forensic_integrity_matrix,
-            "acquisition_metadata": acquisition_metadata,
-            "timezone_validation": timezone_validation,
-            "clock_skew_analysis": clock_skew_analysis,
-            "contamination_warnings": contamination_warnings,
-            "synthetic_media_summary": synthetic_media_summary,
-            **({"case_memory": {**case_memory, "markdown": case_memory_markdown(case_memory)}} if case_memory is not None else {}),
-            "items": items,
-        }
-
-    def _insert_evidence_source(
-        self,
-        case_id: str,
-        summary: Mapping[str, object],
-        *,
-        hash_source: bool = True,
-        source_allowed: Callable[[str], bool] | None = None,
-    ) -> int:
-        source = summary.get("source")
-        source_payload = source if isinstance(source, Mapping) else {}
-        source_path = str(source_payload.get("source_path") or summary.get("root") or "")
-        analysis_root = str(source_payload.get("analysis_root") or summary.get("root") or "")
-        timestamp = now_iso()
-        readable = bool(source_path) and (source_allowed is None or source_allowed(source_path))
-        size = path_size(source_path) if readable else None
-        hashes = hash_existing_file(source_path) if hash_source and readable else {}
-        with self.connect() as connection:
-            citation_id = next_citation_id_for_connection(connection, case_id, "evidence")
-            cursor = connection.execute(
-                """
-                INSERT INTO evidence_source (
-                    citation_id, case_id, display_name, source_type, original_path, staged_path,
-                    size_bytes, hash_md5, hash_sha1, hash_sha256, detected_format,
-                    adapter_name, adapter_version, status, added_at
-                )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                (
-                    citation_id,
-                    case_id,
-                    Path(source_path).name if source_path else str(summary.get("mode") or "run-output"),
-                    str(source_payload.get("type") or "run-output"),
-                    source_path,
-                    analysis_root,
-                    size,
-                    hashes.get("md5"),
-                    hashes.get("sha1"),
-                    hashes.get("sha256"),
-                    str(source_payload.get("type") or ""),
-                    "run-output-import",
-                    "1",
-                    "imported",
-                    timestamp,
-                ),
+            sources = load_report_sources(
+                connection,
+                normalized_case_id,
+                include_all=include_all,
+                item_limit=bounded_limit,
+                include_case_memory=include_case_memory,
             )
-            return int(cursor.lastrowid)
-
-    def _import_files(
-        self,
-        case_id: str,
-        evidence_source_id: int,
-        outputs: Mapping[str, object],
-        *,
-        hash_files: bool = True,
-        source_allowed: Callable[[str], bool] | None = None,
-    ) -> int:
-        # Candidates first, then the lightweight inventory of every other
-        # scanned file (parser-quality r2): events/artifacts link to both;
-        # inventory rows are never hashed here (only recorded hashes).
-        rows = itertools.chain(
-            ((row, False) for row in iter_output_member(outputs, "files", "candidates")),
-            ((row, True) for row in iter_output_member(outputs, "files", "inventory")),
+        return build_report_export(
+            normalized_case_id,
+            sources,
+            database=str(self.path),
+            options={"include_all": include_all, "max_items": bounded_limit},
         )
-        count = 0
-        self._report_import("files", 0, force=True)
-        with self.connect() as connection, CitationAllocator(connection, case_id, "file") as citations:
-            for row, inventory_only in rows:
-                if not isinstance(row, Mapping):
-                    continue
-                path = str(row.get("path") or "")
-                if inventory_only and normalize_path_for_db(path) in self._file_ids:
-                    continue
-                rehash = hash_files and not inventory_only and (source_allowed is None or source_allowed(path))
-                hashes = hash_existing_file(path) if rehash else recorded_candidate_hashes(row)
-                recovery = recovery_record_from_payload(row)
-                candidate_kind = str(recovery.get("candidate_kind") or "")
-                times = file_record_times(row)
-                deleted = row.get("is_deleted") is True or is_deleted_candidate_kind(candidate_kind)
-                cursor = connection.execute(
-                    """
-                    INSERT INTO file_record (
-                        citation_id, case_id, evidence_source_id, path, normalized_path, extension,
-                        mime_type, size_bytes, created_at, modified_at, accessed_at, changed_at,
-                        hash_md5, hash_sha1, hash_sha256, is_deleted, is_recovered, source_offset
-                    )
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                    """,
-                    (
-                        citations.next(),
-                        case_id,
-                        evidence_source_id,
-                        path,
-                        normalize_path_for_db(path),
-                        str(row.get("extension") or ""),
-                        file_record_mime_type(row),
-                        optional_int(row.get("size")),
-                        times["created_at"],
-                        times["modified_at"],
-                        times["accessed_at"],
-                        times["changed_at"],
-                        hashes.get("md5"),
-                        hashes.get("sha1"),
-                        hashes.get("sha256"),
-                        1 if deleted else 0,
-                        1 if is_recovered_candidate_kind(candidate_kind) else 0,
-                        optional_int(recovery.get("source_offset")),
-                    ),
-                )
-                file_id = int(cursor.lastrowid)
-                self._file_ids.setdefault(normalize_path_for_db(path), file_id)
-                for algorithm, value in hashes.items():
-                    connection.execute(
-                        """
-                        INSERT INTO hash_record (
-                            citation_id, case_id, target_type, target_id, hash_scope, algorithm, value, calculated_at
-                        )
-                        VALUES (?, ?, 'file_record', ?, 'file-content', ?, ?, ?)
-                        """,
-                        (
-                            next_citation_id_for_connection(connection, case_id, "hash"),
-                            case_id,
-                            str(file_id),
-                            algorithm,
-                            value,
-                            now_iso(),
-                        ),
-                    )
-                    self._hash_record_count += 1
-                sync_fts_row_nfc(
-                    connection,
-                    "file_record_fts",
-                    int(cursor.lastrowid),
-                    {"path": path, "extension": str(row.get("extension") or "")},
-                )
-                count += 1
-                self._commit_periodically(connection, count, citations)
-                self._report_import("files", count)
-        return count
-
-    def _import_docs(
-        self,
-        case_id: str,
-        evidence_source_id: int,
-        outputs: Mapping[str, object],
-        *,
-        document_texts: Iterable[tuple[str, str, str | None]] | None = None,
-        source_allowed: Callable[[str], bool] | None = None,
-    ) -> int:
-        rows = iter_output_member(outputs, "docs", "candidates")
-        texts = iter(document_texts) if document_texts is not None else None
-        count = 0
-        office_text_imported = False
-        self._report_import("docs", 0, force=True)
-        with self.connect() as connection, CitationAllocator(connection, case_id, "indexed_document") as citations:
-            for row in rows:
-                if not isinstance(row, Mapping):
-                    continue
-                path = Path(str(row.get("path") or ""))
-                kind = str(row.get("kind") or "")
-                supplied = next(texts, None) if texts is not None else None
-                if supplied is not None and supplied[0] == str(path):
-                    body, extraction_error = supplied[1], supplied[2]
-                else:
-                    if supplied is not None:
-                        texts = None  # out of step: extract the rest directly
-                    if source_allowed is not None and not source_allowed(str(path)):
-                        body, extraction_error = "", "document outside the run's allowed roots was not read"
-                    else:
-                        body, extraction_error = safe_extract_text(path, kind)
-                # indexed_document is the content table of indexed_document_fts
-                # (external content): store NFC so the index, snippet() and
-                # 'rebuild' all see the same composed text (NFD Korean names).
-                body = normalize_nfc(body)
-                if body and kind in OFFICE_SEARCH_TEXT_KINDS:
-                    office_text_imported = True
-                title = normalize_nfc(path.name)
-                cursor = connection.execute(
-                    """
-                    INSERT INTO indexed_document (
-                        citation_id, case_id, evidence_source_id, file_record_id, source_type, field_name,
-                        title, body, language, indexed_at
-                    )
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                    """,
-                    (
-                        citations.next(),
-                        case_id,
-                        evidence_source_id,
-                        self._file_id_for(str(path)),
-                        "document",
-                        kind,
-                        title,
-                        body,
-                        "",
-                        now_iso(),
-                    ),
-                )
-                connection.execute(
-                    "INSERT INTO indexed_document_fts(rowid, title, body) VALUES (?, ?, ?)",
-                    (int(cursor.lastrowid), title, body),
-                )
-                insert_document_trigram_row(connection, int(cursor.lastrowid), title, body)
-                if extraction_error:
-                    connection.execute(
-                        """
-                        INSERT INTO audit_event (
-                            citation_id, case_id, actor, action, target_type, target_id,
-                            timestamp, tool_name, tool_version, params_json, result, error
-                        )
-                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                        """,
-                        (
-                            next_citation_id_for_connection(connection, case_id, "audit"),
-                            case_id,
-                            "case-db-import",
-                            "document-text-extraction",
-                            "indexed_document",
-                            str(cursor.lastrowid),
-                            now_iso(),
-                            "rapidtriage",
-                            "",
-                            json.dumps({"path": str(path), "kind": kind}, ensure_ascii=False, sort_keys=True),
-                            "failed",
-                            extraction_error,
-                        ),
-                    )
-                count += 1
-                self._commit_periodically(connection, count, citations)
-                self._report_import("docs", count)
-            if office_text_imported:
-                connection.execute(
-                    "INSERT INTO schema_info (key, value) VALUES (?, ?)",
-                    (f"office_text_revision:{evidence_source_id}", OFFICE_SEARCH_TEXT_VERSION),
-                )
-        return count
-
-    def _import_artifacts(self, case_id: str, evidence_source_id: int, outputs: Mapping[str, object]) -> int:
-        count = 0
-        self._report_import("artifacts", 0, force=True)
-        with self.connect() as connection, CitationAllocator(connection, case_id, "artifact") as citations:
-            if artifact_fts_is_external(connection):
-                # Compressed layout (fresh run-persist DB): batched load.
-                return bulk_import_run_artifacts(
-                    connection,
-                    citations,
-                    case_id=case_id,
-                    evidence_source_id=evidence_source_id,
-                    outputs=outputs,
-                    file_id_for=self._file_id_for,
-                    artifact_ids=self._artifact_ids,
-                    on_rows=lambda rows: self._report_import("artifacts", rows, force=True),
-                )
-            for output_name, raw_path in sorted(outputs.items()):
-                name = str(output_name)
-                if not name.startswith("artifacts_"):
-                    continue
-                try:
-                    views = iter_artifact_output_row_views(Path(str(raw_path)))
-                    first = next(views, None)
-                except (OSError, ValueError):
-                    continue
-                if first is None:
-                    continue
-                for row_index, row, varying_row in itertools.chain((first,), views):
-                    artifact_type = str(row.get("artifact_type") or name.removeprefix("artifacts_"))
-                    details = artifact_details(row)
-                    title = artifact_title(row)
-                    summary = artifact_summary(row)
-                    # Store/index what varies per row (per-type boilerplate stays
-                    # in the output's artifact_type_profiles) plus a locator back
-                    # to the run output row (``/artifacts/<row_index>``).
-                    stored = indexed_artifact_data(row, varying_row, {"output_name": name, "row_index": row_index})
-                    data_json = json.dumps(stored, ensure_ascii=False, sort_keys=True, default=str)
-                    cursor = connection.execute(
-                        """
-                        INSERT INTO artifact (
-                            citation_id, case_id, evidence_source_id, file_record_id, artifact_type, parser_name,
-                            parser_version, title, summary, data_json, confidence, created_at
-                        )
-                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                        """,
-                        (
-                            citations.next(),
-                            case_id,
-                            evidence_source_id,
-                            self._file_id_for(str(row.get("path") or details.get("source_path") or "")),
-                            artifact_type,
-                            str(details.get("parser") or row.get("provider") or name),
-                            str(details.get("parser_version") or ""),
-                            title,
-                            summary,
-                            data_json,
-                            None,
-                            now_iso(),
-                        ),
-                    )
-                    sync_artifact_fts_nfc(connection, int(cursor.lastrowid), title, summary, data_json)
-                    self._artifact_ids[(name, int(row_index))] = int(cursor.lastrowid)
-                    count += 1
-                    self._commit_periodically(connection, count, citations)
-                    self._report_import("artifacts", count)
-        return count
-
-    def _file_id_for(self, path: str) -> int | None:
-        if not path:
-            return None
-        found = self._file_ids.get(normalize_path_for_db(path))
-        if found is not None:
-            return found
-        # Files rows carry resolved paths; an event/artifact path may still use
-        # an unresolved alias (macOS /var -> /private/var, Windows 8.3 short
-        # names such as RUNNER~1). Resolve once per distinct path.
-        resolved = self._resolved_path_keys.get(path)
-        if resolved is None:
-            try:
-                resolved = normalize_path_for_db(os.path.realpath(path))
-            except (OSError, ValueError):
-                resolved = ""
-            if len(self._resolved_path_keys) < RESOLVED_PATH_CACHE_LIMIT:
-                self._resolved_path_keys[path] = resolved
-        return self._file_ids.get(resolved) if resolved else None
-
-    def _link_counts(self, evidence_source_id: int) -> dict[str, int]:
-        with self.connect() as connection:
-            def count(sql: str) -> int:
-                row = connection.execute(sql, (evidence_source_id,)).fetchone()
-                return int(row[0]) if row else 0
-
-            return {
-                "event_with_artifact_id_count": count("SELECT count(*) FROM event WHERE evidence_source_id = ? AND artifact_id IS NOT NULL"),
-                "event_with_file_record_id_count": count("SELECT count(*) FROM event WHERE evidence_source_id = ? AND file_record_id IS NOT NULL"),
-                "artifact_with_file_record_id_count": count("SELECT count(*) FROM artifact WHERE evidence_source_id = ? AND file_record_id IS NOT NULL"),
-                "indexed_document_with_file_record_id_count": count(
-                    "SELECT count(*) FROM indexed_document WHERE evidence_source_id = ? AND file_record_id IS NOT NULL"
-                ),
-            }
-
-    def _import_timeline(self, case_id: str, evidence_source_id: int, outputs: Mapping[str, object]) -> int:
-        rows = iter_output_member(outputs, "timeline", "events")
-        count = 0
-        self._report_import("timeline", 0, force=True)
-        with self.connect() as connection, CitationAllocator(connection, case_id, "event") as citations:
-            if self.bulk_load:
-                return bulk_import_run_events(
-                    connection,
-                    citations,
-                    case_id=case_id,
-                    evidence_source_id=evidence_source_id,
-                    rows=rows,
-                    file_id_for=self._file_id_for,
-                    artifact_ids=self._artifact_ids,
-                    on_rows=lambda done: self._report_import("timeline", done, force=True),
-                )
-            for row in rows:
-                if not isinstance(row, Mapping):
-                    continue
-                timestamp = str(row.get("timestamp") or "")
-                if not timestamp:
-                    continue
-                details = row.get("details") if isinstance(row.get("details"), Mapping) else {}
-                source_record = details.get("source_record") if isinstance(details.get("source_record"), Mapping) else {}
-                artifact_id = None
-                if source_record.get("output") and source_record.get("row_index") is not None:
-                    artifact_id = self._artifact_ids.get(
-                        (str(source_record.get("output")), int(source_record.get("row_index") or 0))
-                    )
-                event_path = str(row.get("path") or "")
-                file_record_id = self._file_id_for(event_path) or self._file_id_for(
-                    str(details.get("target_path") or details.get("source_path") or "")
-                )
-                cursor = connection.execute(
-                    """
-                    INSERT INTO event (
-                        citation_id, case_id, evidence_source_id, artifact_id, file_record_id, event_type, timestamp,
-                        timestamp_kind, timezone, action, target, description, source, confidence
-                    )
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                    """,
-                    (
-                        citations.next(),
-                        case_id,
-                        evidence_source_id,
-                        artifact_id,
-                        file_record_id,
-                        str(row.get("event_type") or ""),
-                        timestamp,
-                        str(row.get("timestamp_kind") or ""),
-                        str(row.get("timezone") or ""),
-                        str(row.get("event_type") or ""),
-                        str(row.get("path") or ""),
-                        str(row.get("summary") or ""),
-                        str(row.get("source") or ""),
-                        None,
-                    ),
-                )
-                sync_fts_row_nfc(
-                    connection,
-                    "event_fts",
-                    int(cursor.lastrowid),
-                    {
-                        "event_type": str(row.get("event_type") or ""),
-                        "target": str(row.get("path") or ""),
-                        "description": str(row.get("summary") or ""),
-                        "source": str(row.get("source") or ""),
-                    },
-                )
-                count += 1
-                self._commit_periodically(connection, count, citations)
-                self._report_import("timeline", count)
-        return count
-
-    def _import_indicators(self, case_id: str, evidence_source_id: int, outputs: Mapping[str, object]) -> int:
-        self._report_import("indicators", 0, force=True)
-        payload = read_output(outputs, "indicators")
-        indicator_rows = payload.get("indicators") if isinstance(payload, Mapping) else None
-        scanner_rows = payload.get("ioc_scanner_hits") if isinstance(payload, Mapping) else None
-        indicator_summary = payload.get("summary") if isinstance(payload, Mapping) and isinstance(payload.get("summary"), Mapping) else {}
-        # Reconciles the DB artifact table with the run summary counts
-        # (indicator rows live in ``artifact`` next to parser rows).
-        self._indicator_disclosure = {
-            "indicator_row_count": len(indicator_rows) if isinstance(indicator_rows, list) else 0,
-            "ioc_scanner_row_count": len(scanner_rows) if isinstance(scanner_rows, list) else 0,
-            "indicator_total_before_cap": int(indicator_summary.get("total_before_cap") or 0),
-        }
-        if not isinstance(indicator_rows, list) and not isinstance(scanner_rows, list):
-            return 0
-        count = 0
-        with self.connect() as connection, CitationAllocator(connection, case_id, "artifact") as citations:
-            for index, row in enumerate(indicator_rows if isinstance(indicator_rows, list) else []):
-                if not isinstance(row, Mapping):
-                    continue
-                artifact = indicator_artifact_row(row, index=index)
-                details = artifact_details(artifact)
-                title = artifact_title(artifact)
-                summary = artifact_summary(artifact)
-                data_json = json.dumps(artifact, ensure_ascii=False, sort_keys=True)
-                cursor = connection.execute(
-                    """
-                    INSERT INTO artifact (
-                        citation_id, case_id, evidence_source_id, artifact_type, parser_name,
-                        parser_version, title, summary, data_json, confidence, created_at
-                    )
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                    """,
-                    (
-                        citations.next(),
-                        case_id,
-                        evidence_source_id,
-                        str(artifact.get("artifact_type") or "indicator"),
-                        str(details.get("parser") or "rapidtriage-indicators"),
-                        str(details.get("parser_version") or "1"),
-                        title,
-                        summary,
-                        data_json,
-                        None,
-                        now_iso(),
-                    ),
-                )
-                sync_artifact_fts_nfc(connection, int(cursor.lastrowid), title, summary, data_json)
-                count += 1
-                self._commit_periodically(connection, count, citations)
-            for index, row in enumerate(scanner_rows if isinstance(scanner_rows, list) else []):
-                if not isinstance(row, Mapping):
-                    continue
-                artifact = ioc_scanner_artifact_row(row, index=index)
-                details = artifact_details(artifact)
-                title = artifact_title(artifact)
-                summary = artifact_summary(artifact)
-                data_json = json.dumps(artifact, ensure_ascii=False, sort_keys=True)
-                cursor = connection.execute(
-                    """
-                    INSERT INTO artifact (
-                        citation_id, case_id, evidence_source_id, artifact_type, parser_name,
-                        parser_version, title, summary, data_json, confidence, created_at
-                    )
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                    """,
-                    (
-                        citations.next(),
-                        case_id,
-                        evidence_source_id,
-                        str(artifact.get("artifact_type") or "indicator-ioc-scanner-hit"),
-                        str(details.get("parser") or "rapidtriage-indicators"),
-                        str(details.get("parser_version") or "1"),
-                        title,
-                        summary,
-                        data_json,
-                        None,
-                        now_iso(),
-                    ),
-                )
-                sync_artifact_fts_nfc(connection, int(cursor.lastrowid), title, summary, data_json)
-                count += 1
-                self._commit_periodically(connection, count, citations)
-        return count
-
-    def _import_vsc_artifacts(self, case_id: str, evidence_source_id: int, payload: Mapping[str, object]) -> int:
-        comparisons = payload.get("comparisons")
-        if not isinstance(comparisons, list):
-            return 0
-        count = 0
-        with self.connect() as connection:
-            for comparison in comparisons:
-                if not isinstance(comparison, Mapping):
-                    continue
-                snapshot_label = str(comparison.get("snapshot_label") or "")
-                snapshot_root = str(comparison.get("snapshot_root") or "")
-                records = comparison.get("records")
-                if not isinstance(records, list):
-                    continue
-                for index, record in enumerate(records):
-                    if not isinstance(record, Mapping):
-                        continue
-                    artifact = vsc_artifact_row(record, snapshot_label=snapshot_label, snapshot_root=snapshot_root, index=index)
-                    details = artifact_details(artifact)
-                    title = artifact_title(artifact)
-                    summary = artifact_summary(artifact)
-                    data_json = json.dumps(artifact, ensure_ascii=False, sort_keys=True)
-                    cursor = connection.execute(
-                        """
-                        INSERT INTO artifact (
-                            citation_id, case_id, evidence_source_id, artifact_type, parser_name,
-                            parser_version, title, summary, data_json, confidence, created_at
-                        )
-                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                        """,
-                        (
-                            next_citation_id_for_connection(connection, case_id, "artifact"),
-                            case_id,
-                            evidence_source_id,
-                            str(artifact.get("artifact_type") or "vsc-change"),
-                            str(details.get("parser") or "rapidtriage-vsc-compare"),
-                            str(details.get("parser_version") or "1"),
-                            title,
-                            summary,
-                            data_json,
-                            None,
-                            now_iso(),
-                        ),
-                    )
-                    sync_artifact_fts_nfc(connection, int(cursor.lastrowid), title, summary, data_json)
-                    count += 1
-        return count
-
-    def _import_worker_jsonl_records(self, case_id: str, evidence_source_id: int, jsonl_path: Path) -> dict[str, int]:
-        artifact_count = 0
-        indexed_document_count = 0
-        rejected_count = 0
-        with self.connect() as connection:
-            for index, record in enumerate(read_jsonl_artifacts(jsonl_path), start=1):
-                validation_errors = validate_artifact_record(record)
-                if validation_errors:
-                    rejected_count += 1
-                    continue
-                artifact = worker_artifact_row(record, source_jsonl=str(jsonl_path), index=index)
-                title = artifact_title(artifact)
-                summary = artifact_summary(artifact)
-                data_json = json.dumps(artifact, ensure_ascii=False, sort_keys=True)
-                cursor = connection.execute(
-                    """
-                    INSERT INTO artifact (
-                        citation_id, case_id, evidence_source_id, artifact_type, parser_name,
-                        parser_version, title, summary, data_json, confidence, created_at
-                    )
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                    """,
-                    (
-                        next_citation_id_for_connection(connection, case_id, "artifact"),
-                        case_id,
-                        evidence_source_id,
-                        str(artifact.get("artifact_type") or "worker-artifact"),
-                        str(record.get("parser") or "rapid-worker"),
-                        str(record.get("parser_version") or ""),
-                        title,
-                        summary,
-                        data_json,
-                        optional_float(record.get("confidence")),
-                        now_iso(),
-                    ),
-                )
-                sync_artifact_fts_nfc(connection, int(cursor.lastrowid), title, summary, data_json)
-                artifact_id = int(cursor.lastrowid)
-                index_body = normalize_nfc(worker_record_index_text(artifact))
-                doc_cursor = connection.execute(
-                    """
-                    INSERT INTO indexed_document (
-                        citation_id, case_id, evidence_source_id, artifact_id, source_type,
-                        field_name, title, body, language, indexed_at
-                    )
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                    """,
-                    (
-                        next_citation_id_for_connection(connection, case_id, "indexed_document"),
-                        case_id,
-                        evidence_source_id,
-                        artifact_id,
-                        "worker-artifact",
-                        str(record.get("artifact_type") or ""),
-                        normalize_nfc(title),
-                        index_body,
-                        "",
-                        now_iso(),
-                    ),
-                )
-                connection.execute(
-                    "INSERT INTO indexed_document_fts(rowid, title, body) VALUES (?, ?, ?)",
-                    (int(doc_cursor.lastrowid), normalize_nfc(title), index_body),
-                )
-                insert_document_trigram_row(connection, int(doc_cursor.lastrowid), normalize_nfc(title), index_body)
-                artifact_count += 1
-                indexed_document_count += 1
-        return {
-            "artifact_count": artifact_count,
-            "indexed_document_count": indexed_document_count,
-            "rejected_count": rejected_count,
-        }
 
 
 def open_case_database(path: Path) -> CaseDatabase:
     database = CaseDatabase(path)
     database.initialize()
     return database
-
-
-def case_record_from_row(row: sqlite3.Row) -> CaseRecord:
-    return CaseRecord(
-        case_id=str(row["case_id"]),
-        name=str(row["name"]),
-        description=str(row["description"]),
-        examiner=str(row["examiner"]),
-        organization=str(row["organization"]),
-        case_root=str(row["case_root"]),
-        citation_prefix=str(row["citation_prefix"]),
-        status=str(row["status"]),
-        created_at=str(row["created_at"]),
-        updated_at=str(row["updated_at"]),
-    )

@@ -389,7 +389,7 @@ class CollectionAttributionTests(unittest.TestCase):
                 "outputs": {"artifacts_synthetic": str(artifact), "case_db": str(db_path)},
             }
             with mock.patch(
-                "rapidtriage.core.case_db.database.case_database.run_import_attribution",
+                "rapidtriage.core.case_db.database.run_import.run_import_attribution",
                 return_value={},
             ) if legacy else contextlib.nullcontext():
                 database.import_run_output(summary, case_id="same-synthetic-case", hash_files=False)

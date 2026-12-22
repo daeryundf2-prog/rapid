@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
+from ..citations import next_citation_id_for_connection
 from .case_database import CaseDatabase, open_case_database
-from .citations import next_citation_id_for_connection
 from .review_history import insert_review_history
 from .run_rows import ARTIFACT_SOURCE_LOCATOR_KEY, iter_output_member
 

@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import sqlite3
 
-from ..base import CaseDatabaseError
-from ..constants import CITATION_KIND_PREFIXES, CITATION_WIDTH
+from .base import CaseDatabaseError
+from .constants import CITATION_KIND_PREFIXES, CITATION_WIDTH
 
 
 class CitationAllocator:

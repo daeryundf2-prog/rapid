@@ -11,6 +11,7 @@ from dataclasses import dataclass
 
 from ...textnorm import normalize_nfc
 from ..base import now_iso
+from ..citations import next_citation_id_for_connection
 from .drafts import (
     CLOSED_STATES,
     SOURCES_MAX,
@@ -29,13 +30,6 @@ from .reads import (
     get_entry,
 )
 from .schema import AUDIT_TARGET_TYPE, apply_case_memory_schema, memory_tables_present
-
-
-def _next_citation(connection: sqlite3.Connection, case_id: str, kind: str) -> str:
-    # WHY: function-local because database.py (the case SQLite schema owner) imports this module (mark hook), so a module-level import cycles.
-    from ..database import next_citation_id_for_connection
-
-    return next_citation_id_for_connection(connection, case_id, kind)
 
 
 def _audit(
@@ -58,7 +52,7 @@ def _audit(
         VALUES (?, ?, ?, ?, ?, ?, ?, 'rapidtriage', '', ?, 'ok', '')
         """,
         (
-            _next_citation(connection, case_id, "audit"),
+            next_citation_id_for_connection(connection, case_id, "audit"),
             case_id,
             actor,
             action,
@@ -146,7 +140,7 @@ def write_entries(
                 raise CaseMemoryError(
                     f"이미 닫힌 메모 항목입니다(상태 {superseded['state']}): {draft.supersedes}", status=409
                 )
-        citation_id = _next_citation(connection, case_id, "memory")
+        citation_id = next_citation_id_for_connection(connection, case_id, "memory")
         cursor = connection.execute(
             """
             INSERT INTO case_memory_entry (

@@ -6,7 +6,9 @@ import json
 import sqlite3
 from collections.abc import Mapping
 
+from ..audit_events import insert_audit_event
 from ..base import now_iso
+from ..citations import next_citation_id_for_connection
 from ..review import normalize_tags, review_mark_to_dict
 from ..review_schema import (
     apply_review_schema,
@@ -15,7 +17,6 @@ from ..review_schema import (
     tag_names_for_ids,
 )
 from ..schema import register_schema_extension
-from .citations import next_citation_id_for_connection
 
 
 def insert_review_history(
@@ -214,36 +215,24 @@ def merge_duplicate_review_marks(connection: sqlite3.Connection) -> int:
             actor=REVIEW_MARK_MERGE_ACTOR,
             changed_at=timestamp,
         )
-        connection.execute(
-            """
-            INSERT INTO audit_event (
-                citation_id, case_id, actor, action, target_type, target_id,
-                timestamp, tool_name, tool_version, params_json, result, error
-            )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """,
-            (
-                next_citation_id_for_connection(connection, case_id, "audit"),
-                case_id,
-                REVIEW_MARK_MERGE_ACTOR,
-                "review.duplicates-merged",
-                target_type,
-                target_id,
-                timestamp,
-                "rapidtriage",
-                "",
-                json.dumps(
-                    {
-                        "dropped_tags": dropped_tags,
-                        "kept_citation_id": citation_id,
-                        "removed_citation_ids": removed,
-                        "tags": tags,
-                    },
-                    ensure_ascii=False,
-                    sort_keys=True,
-                ),
-                "ok",
-                "",
+        insert_audit_event(
+            connection,
+            citation_id=next_citation_id_for_connection(connection, case_id, "audit"),
+            case_id=case_id,
+            actor=REVIEW_MARK_MERGE_ACTOR,
+            action="review.duplicates-merged",
+            target_type=target_type,
+            target_id=target_id,
+            timestamp=timestamp,
+            params_json=json.dumps(
+                {
+                    "dropped_tags": dropped_tags,
+                    "kept_citation_id": citation_id,
+                    "removed_citation_ids": removed,
+                    "tags": tags,
+                },
+                ensure_ascii=False,
+                sort_keys=True,
             ),
         )
         removed_count += len(extra)
