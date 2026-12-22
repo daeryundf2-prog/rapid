@@ -159,6 +159,12 @@ class CaseSearchReferenceTests(unittest.TestCase):
         self.assertEqual(result["matches"][0]["matched_keywords"], ["급여대장", "비밀번호", "ab"])
         self.assertEqual(result["summary"]["keyword_counts"], {"급여대장": 1, "비밀번호": 1, "ab": 1, "없음": 0})
 
+    def test_a_short_keyword_in_capital_letters_outside_a_z_is_found(self) -> None:
+        self.import_documents(["поставщик ИП Иванов", "ип петров", "계약 AB", "무관"])
+        for keyword, count in (("ИП", 2), ("ип", 2), ("ab", 1), ("계약", 1)):
+            with self.subTest(keyword=keyword):
+                self.assertEqual(self.search(keyword)["summary"]["source_counts"], {"documents": count})
+
     def test_a_keyword_the_index_cannot_look_up_is_disclosed_as_a_bounded_scan(self) -> None:
         self.import_texts(["★ 중요", "무관"])
         plan = {row["source"]: row for row in self.search("★")["large_case_search_plan"]["sources"]}

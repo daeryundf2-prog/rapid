@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import itertools
 import sqlite3
 from collections.abc import Mapping
 
@@ -76,6 +77,17 @@ def search_indexed_documents(
 DOCUMENT_SUBSTRING_SCAN_BUDGET = 200_000
 
 
+def _letter_case_spellings(term: str) -> list[str]:
+    """Every upper/lower-case spelling of a short ``term``, A-Z in lower case.
+
+    WHY: SQLite lower() folds A-Z only, so other letters must be compared in each case they can have in a document.
+    """
+    if not term:
+        return []
+    choices = [{char.lower()} if char.isascii() else {char, char.lower(), char.upper()} for char in term]
+    return sorted("".join(chars) for chars in itertools.product(*choices))
+
+
 def _document_substring_matches(
     connection: sqlite3.Connection,
     case_id: str,
@@ -94,14 +106,15 @@ def _document_substring_matches(
     matches: list[dict[str, object]] = []
     seen: set[str] = set()
     for term in terms:
-        needle = normalize_nfc(term.strip())
-        if not needle:
+        spellings = _letter_case_spellings(normalize_nfc(term.strip()))
+        if not spellings:
             continue
-        lowered = needle.lower()
+        found_in = " OR ".join(f"instr(lower({column}), ?) > 0" for column in ("body", "title") for _ in spellings)
+        first_hit = ", ".join("instr(lower(body), ?) - 40" for _ in spellings)
         rows = connection.execute(
-            """
+            f"""
             SELECT id, citation_id, field_name, title,
-                   substr(body, max(1, instr(lower(body), ?) - 40), 120) AS snippet
+                   substr(body, max(1, {first_hit}), 120) AS snippet
             FROM (
                 SELECT id, citation_id, field_name, title, body
                 FROM indexed_document
@@ -109,11 +122,11 @@ def _document_substring_matches(
                 ORDER BY id
                 LIMIT ?
             )
-            WHERE instr(lower(body), ?) > 0 OR instr(lower(title), ?) > 0
+            WHERE {found_in}
             ORDER BY id
             LIMIT ?
             """,
-            (lowered, case_id, budget, lowered, lowered, limit or -1),
+            (*spellings, case_id, budget, *spellings, *spellings, limit or -1),
         ).fetchall()
         for row in rows:
             target_id = str(row["id"])
