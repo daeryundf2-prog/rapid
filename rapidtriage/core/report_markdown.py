@@ -12,6 +12,8 @@ differently in every format. Values are therefore encoded, never pasted:
   plain text (CommonMark backslash escapes).
 * :func:`markdown_line` does the same for a one-line field, so a line break in
   the value cannot start a heading or a list entry of its own.
+* :func:`markdown_note` keeps the lines of an analyst note and escapes what
+  would make one of them a heading, a list entry or a quote.
 
 :func:`inline_segments` is the matching reader the exporters use.
 """
@@ -24,6 +26,14 @@ import string
 ASCII_PUNCTUATION = frozenset(string.punctuation)
 # Code spans are one line; control characters are shown as Unicode control
 # pictures (U+2400 block) instead of breaking the line or vanishing.
+# WHY: a character is escaped only where CommonMark (https://spec.commonmark.org/0.31.2/) gives it a meaning, so
+# ordinary evidence text stays readable in the .md file. "_" and "~" mean emphasis only at a word edge or doubled.
+_INLINE_MARKUP = re.compile(
+    r"[`*]|\\(?=[!-/:-@\[-`{-~]|\n|\Z)|<(?=[A-Za-z/!?])|&(?=#?[A-Za-z0-9]+;)"
+    r"|_(?![^\W_])|(?<![^\W_])_|~(?=~)|(?<=~)~"
+)
+_LINK_CLOSE = re.compile(r"\][(\[:]")
+_BLOCK_MARKUP = re.compile(r"(\n[ \t]*\d*)([#>|=~.)+-])")
 CONTROL_PICTURES = {code: 0x2400 + code for code in range(0x20)} | {0x7F: 0x2421}
 
 
@@ -40,21 +50,18 @@ def markdown_code(value: object) -> str:
 
 
 def markdown_text(value: object) -> str:
-    text = str(value)
-    out: list[str] = []
-    for index, char in enumerate(text):
-        if char in "`*":
-            out.append("\\" + char)
-        elif char == "\\" and (index + 1 == len(text) or text[index + 1] in ASCII_PUNCTUATION):
-            out.append("\\\\")
-        else:
-            out.append(char)
-    return "".join(out)
+    text = _INLINE_MARKUP.sub(r"\\\g<0>", str(value))
+    return text.replace("[", "\\[") if _LINK_CLOSE.search(text) else text
 
 
 def markdown_line(value: object) -> str:
     """:func:`markdown_text` for a value that must stay on its line: control characters show as pictures."""
     return markdown_text(str(value).translate(CONTROL_PICTURES))
+
+
+def markdown_note(value: object) -> str:
+    """:func:`markdown_text` of a text that keeps its lines; none of them starts a heading, list or quote."""
+    return _BLOCK_MARKUP.sub(r"\1\\\2", markdown_text(value))
 
 
 def inline_segments(value: str) -> list[tuple[str, str]]:
