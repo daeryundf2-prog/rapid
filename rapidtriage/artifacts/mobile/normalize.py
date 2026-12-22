@@ -121,51 +121,20 @@ def normalize_message(row: Mapping[str, object], path: Path) -> dict[str, object
     media_reference = optional_text(first_value(row, MEDIA_REFERENCE_KEYS))
     reaction = optional_text(first_value(row, REACTION_KEYS))
     deleted_state = optional_text(first_value(row, ("deleted", "deletedstate", "isdeleted", "deletionstatus")))
-    kakaotalk_profile = kakaotalk_message_review_profile(
-        service=service,
-        row=row,
-        app_version=app_version,
-        text=text,
-        media_reference=media_reference,
-        reaction=reaction,
-        deleted_state=deleted_state,
-    )
-    whatsapp_profile = whatsapp_message_review_profile(
-        service=service,
-        row=row,
-        app_version=app_version,
-        text=text,
-        media_reference=media_reference,
-        reaction=reaction,
-        deleted_state=deleted_state,
-    )
-    telegram_profile = telegram_message_review_profile(
-        service=service,
-        row=row,
-        app_version=app_version,
-        text=text,
-        media_reference=media_reference,
-        reaction=reaction,
-        deleted_state=deleted_state,
-    )
-    signal_profile = signal_message_review_profile(
-        service=service,
-        row=row,
-        app_version=app_version,
-        text=text,
-        media_reference=media_reference,
-        reaction=reaction,
-        deleted_state=deleted_state,
-    )
-    extended_messenger_profile = extended_messenger_message_review_profile(
-        service=service,
-        row=row,
-        app_version=app_version,
-        text=text,
-        media_reference=media_reference,
-        reaction=reaction,
-        deleted_state=deleted_state,
-    )
+    review_row = {
+        "service": service,
+        "row": row,
+        "app_version": app_version,
+        "text": text,
+        "media_reference": media_reference,
+        "reaction": reaction,
+        "deleted_state": deleted_state,
+    }
+    kakaotalk_profile = kakaotalk_message_review_profile(**review_row)
+    whatsapp_profile = whatsapp_message_review_profile(**review_row)
+    telegram_profile = telegram_message_review_profile(**review_row)
+    signal_profile = signal_message_review_profile(**review_row)
+    extended_messenger_profile = extended_messenger_message_review_profile(**review_row)
     return {
         "event_type": "message",
         **timestamp,
@@ -204,31 +173,27 @@ def normalize_message(row: Mapping[str, object], path: Path) -> dict[str, object
             "reaction_present": bool(reaction),
             "app_schema_validated": False,
             "kakaotalk_review_profile_emitted": bool(kakaotalk_profile),
-            "kakaotalk_message_hash_present": bool(kakaotalk_profile.get("message_text_sha256_present")) if kakaotalk_profile else False,
-            "kakaotalk_attachment_metadata_present": bool(kakaotalk_profile.get("attachment_metadata_present")) if kakaotalk_profile else False,
-            "kakaotalk_read_or_deleted_state_tracked": bool(kakaotalk_profile.get("read_state_present") or kakaotalk_profile.get("deleted_state_present")) if kakaotalk_profile else False,
+            "kakaotalk_message_hash_present": bool(kakaotalk_profile.get("message_text_sha256_present")),
+            "kakaotalk_attachment_metadata_present": bool(kakaotalk_profile.get("attachment_metadata_present")),
+            "kakaotalk_read_or_deleted_state_tracked": bool(
+                kakaotalk_profile.get("read_state_present") or kakaotalk_profile.get("deleted_state_present")
+            ),
             "whatsapp_review_profile_emitted": bool(whatsapp_profile),
-            "whatsapp_message_hash_present": bool(whatsapp_profile.get("message_text_sha256_present")) if whatsapp_profile else False,
-            "whatsapp_media_metadata_present": bool(whatsapp_profile.get("media_metadata_present")) if whatsapp_profile else False,
-            "whatsapp_jid_attribution_present": bool(whatsapp_profile.get("jid_attribution_present")) if whatsapp_profile else False,
+            "whatsapp_message_hash_present": bool(whatsapp_profile.get("message_text_sha256_present")),
+            "whatsapp_media_metadata_present": bool(whatsapp_profile.get("media_metadata_present")),
+            "whatsapp_jid_attribution_present": bool(whatsapp_profile.get("jid_attribution_present")),
             "telegram_review_profile_emitted": bool(telegram_profile),
-            "telegram_message_hash_present": bool(telegram_profile.get("message_text_sha256_present")) if telegram_profile else False,
-            "telegram_account_or_dialog_attribution_present": bool(telegram_profile.get("account_or_dialog_attribution_present")) if telegram_profile else False,
-            "telegram_media_cache_metadata_present": bool(telegram_profile.get("media_cache_metadata_present")) if telegram_profile else False,
+            "telegram_message_hash_present": bool(telegram_profile.get("message_text_sha256_present")),
+            "telegram_account_or_dialog_attribution_present": bool(telegram_profile.get("account_or_dialog_attribution_present")),
+            "telegram_media_cache_metadata_present": bool(telegram_profile.get("media_cache_metadata_present")),
             "signal_review_profile_emitted": bool(signal_profile),
-            "signal_message_hash_present": bool(signal_profile.get("message_text_sha256_present")) if signal_profile else False,
-            "signal_thread_or_recipient_attribution_present": bool(signal_profile.get("thread_or_recipient_attribution_present")) if signal_profile else False,
-            "signal_attachment_metadata_present": bool(signal_profile.get("attachment_metadata_present")) if signal_profile else False,
+            "signal_message_hash_present": bool(signal_profile.get("message_text_sha256_present")),
+            "signal_thread_or_recipient_attribution_present": bool(signal_profile.get("thread_or_recipient_attribution_present")),
+            "signal_attachment_metadata_present": bool(signal_profile.get("attachment_metadata_present")),
             "extended_messenger_review_profile_emitted": bool(extended_messenger_profile),
-            "extended_messenger_service_attribution_present": (
-                bool(extended_messenger_profile.get("service_attribution_present")) if extended_messenger_profile else False
-            ),
-            "extended_messenger_thread_or_channel_present": (
-                bool(extended_messenger_profile.get("thread_or_channel_attribution_present")) if extended_messenger_profile else False
-            ),
-            "extended_messenger_attachment_metadata_present": (
-                bool(extended_messenger_profile.get("attachment_metadata_present")) if extended_messenger_profile else False
-            ),
+            "extended_messenger_service_attribution_present": bool(extended_messenger_profile.get("service_attribution_present")),
+            "extended_messenger_thread_or_channel_present": bool(extended_messenger_profile.get("thread_or_channel_attribution_present")),
+            "extended_messenger_attachment_metadata_present": bool(extended_messenger_profile.get("attachment_metadata_present")),
         },
         **({"kakaotalk_message_review_profile": kakaotalk_profile} if kakaotalk_profile else {}),
         **({"whatsapp_message_review_profile": whatsapp_profile} if whatsapp_profile else {}),

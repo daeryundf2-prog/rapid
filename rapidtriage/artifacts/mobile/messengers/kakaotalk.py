@@ -12,8 +12,6 @@ from ..constants import (
     KAKAOTALK_REPORT_GRADE_BLOCKERS,
     KAKAOTALK_REPORT_GRADE_VALIDATION_PLAN_VERSION,
     MAX_SQLITE_TABLES,
-    QC_PREP_CHAT_APP_CONTRACTS,
-    QC_PREP_CHAT_APP_GOALS,
 )
 from ..helpers import (
     classify_kakaotalk_export_attachment,
@@ -22,10 +20,10 @@ from ..helpers import (
     mapping_or_empty,
     optional_text,
     source_record_id,
-    stable_mobile_sha256,
     version_at_least,
 )
 from ..validation_plans import evidence_slot_summary, seal_manifest
+from .parser_manifest import service_parser_manifest
 
 
 def kakaotalk_message_review_profile(
@@ -130,23 +128,6 @@ def build_kakaotalk_parser_manifest(
     message_profile = mapping_or_empty(details.get("kakaotalk_message_review_profile"))
     validation = mapping_or_empty(details.get("validation_checks"))
     table_summaries = list_or_empty(details.get("table_summaries"))
-    row_payload = {
-        "artifact_type": artifact_type,
-        "source_tool": source_tool,
-        "source_format": source_format,
-        "source_index": source_index,
-        "source_sha256": source_hashes.get("sha256", ""),
-        "service": "KakaoTalk",
-        "timestamp": optional_text(details.get("timestamp")),
-        "conversation_id": optional_text(details.get("conversation_id")),
-        "conversation_title": optional_text(details.get("conversation_title")),
-        "message_id": optional_text(details.get("message_id")),
-        "message_text_sha256": optional_text(details.get("message_text_sha256")),
-        "media_reference_sha256": optional_text(details.get("media_reference_sha256")),
-        "schema_version": optional_text(details.get("schema_version")),
-        "app_version": optional_text(details.get("app_version")),
-        "database_name": optional_text(details.get("database_name")),
-    }
     selected_track = optional_text(
         compatibility.get("strategy_profile", {}).get("selected_track")
         if isinstance(compatibility.get("strategy_profile"), Mapping)
@@ -191,92 +172,72 @@ def build_kakaotalk_parser_manifest(
             "reportable_as": "not-message-content-complete",
         },
     ]
-    manifest: dict[str, object] = {
-        "manifest_version": "kakaotalk-parser-manifest-v1",
-        "item_number": 31,
-        "batch_id": "commercial-uplift-031-035",
-        "gap_id": "#31",
-        "qc_prep_item_number": 37,
-        "qc_prep_item_goal": QC_PREP_CHAT_APP_GOALS[37],
-        "qc_prep_contract": dict(QC_PREP_CHAT_APP_CONTRACTS[37]),
-        "artifact_type": artifact_type,
-        "service": "KakaoTalk",
-        "source_tool": source_tool,
-        "source_format": source_format,
-        "source_index": source_index,
-        "source_path": str(source_path.resolve()),
-        "source_sha256": source_hashes.get("sha256", ""),
-        "source_record_id": source_record_id(details, source_index),
-        "row_citation": {
-            **row_payload,
-            "row_hash": stable_mobile_sha256(row_payload),
-            "source_viewer_locator": {
-                "viewer": "kakaotalk-message-row" if artifact_type == "mobile-message" else "kakaotalk-database-inventory",
-                "source_path": str(source_path.resolve()),
-                "source_index": source_index,
-                "source_record_id": source_record_id(details, source_index),
-                "database_name": optional_text(details.get("database_name")),
+    return service_parser_manifest(
+        slug="kakaotalk",
+        item_number=31,
+        qc_prep_item_number=37,
+        service="KakaoTalk",
+        viewer="kakaotalk-message-row" if artifact_type == "mobile-message" else "kakaotalk-database-inventory",
+        artifact_type=artifact_type,
+        source_tool=source_tool,
+        source_format=source_format,
+        source_index=source_index,
+        source_hashes=source_hashes,
+        source_path=source_path,
+        details=details,
+        sections={
+            "compatibility": {
+                "status": optional_text(compatibility.get("status")),
+                "app_version": optional_text(compatibility.get("app_version")),
+                "selected_track": selected_track,
+                "legacy_method_applicable": compatibility.get("legacy_method_applicable"),
+                "report_grade_ready": bool(compatibility.get("report_grade_ready")),
+                "bigbang_minimum_version": optional_text(compatibility.get("bigbang_minimum_version")),
+                "bigbang_release_date": optional_text(compatibility.get("bigbang_release_date")),
+            },
+            "parser_tracks": parser_tracks,
+            "message_review": {
+                "present": bool(message_profile),
+                "message_text_sha256_present": bool(message_profile.get("message_text_sha256_present")),
+                "attachment_metadata_present": bool(message_profile.get("attachment_metadata_present")),
+                "attachment_class": optional_text(message_profile.get("attachment_class")),
+                "read_state_present": bool(message_profile.get("read_state_present")),
+                "deleted_state_present": bool(message_profile.get("deleted_state_present")),
+                "message_type_present": bool(message_profile.get("message_type_present")),
+                "content_source_status": optional_text(message_profile.get("content_source_status")),
+            },
+            "database_review": {
+                "present": bool(database_profile),
+                "table_count": database_profile.get("table_count", len(table_inventory)),
+                "message_table_candidates": list(database_profile.get("message_table_candidates") or [])[:25],
+                "media_table_candidates": list(database_profile.get("media_table_candidates") or [])[:25],
+                "participant_table_candidates": list(database_profile.get("participant_table_candidates") or [])[:25],
+                "table_inventory": table_inventory,
+                "native_decode_status": optional_text(database_profile.get("native_decode_status")),
+            },
+            "validation": {
+                "source_hash_present": bool(source_hashes.get("sha256")),
+                "service_detected": bool(validation.get("service_detected", True)),
+                "message_id_present": bool(details.get("message_id")),
+                "conversation_id_present": bool(details.get("conversation_id")),
+                "app_version_present": bool(details.get("app_version")),
+                "schema_version_present": bool(details.get("schema_version")),
+                "attachment_bytes_verified": False,
+                "trusted_export_or_native_db_diff_attached": False,
+                "known_answer_corpus_attached": False,
+                "commercial_grade": False,
             },
         },
-        "compatibility": {
-            "status": optional_text(compatibility.get("status")),
-            "app_version": optional_text(compatibility.get("app_version")),
-            "selected_track": selected_track,
-            "legacy_method_applicable": compatibility.get("legacy_method_applicable"),
-            "report_grade_ready": bool(compatibility.get("report_grade_ready")),
-            "bigbang_minimum_version": optional_text(compatibility.get("bigbang_minimum_version")),
-            "bigbang_release_date": optional_text(compatibility.get("bigbang_release_date")),
-        },
-        "parser_tracks": parser_tracks,
-        "message_review": {
-            "present": bool(message_profile),
-            "message_text_sha256_present": bool(message_profile.get("message_text_sha256_present")),
-            "attachment_metadata_present": bool(message_profile.get("attachment_metadata_present")),
-            "attachment_class": optional_text(message_profile.get("attachment_class")),
-            "read_state_present": bool(message_profile.get("read_state_present")),
-            "deleted_state_present": bool(message_profile.get("deleted_state_present")),
-            "message_type_present": bool(message_profile.get("message_type_present")),
-            "content_source_status": optional_text(message_profile.get("content_source_status")),
-        },
-        "database_review": {
-            "present": bool(database_profile),
-            "table_count": database_profile.get("table_count", len(table_inventory)),
-            "message_table_candidates": list(database_profile.get("message_table_candidates") or [])[:25],
-            "media_table_candidates": list(database_profile.get("media_table_candidates") or [])[:25],
-            "participant_table_candidates": list(database_profile.get("participant_table_candidates") or [])[:25],
-            "table_inventory": table_inventory,
-            "native_decode_status": optional_text(database_profile.get("native_decode_status")),
-        },
-        "validation": {
-            "source_hash_present": bool(source_hashes.get("sha256")),
-            "service_detected": bool(validation.get("service_detected", True)),
-            "message_id_present": bool(details.get("message_id")),
-            "conversation_id_present": bool(details.get("conversation_id")),
-            "app_version_present": bool(details.get("app_version")),
-            "schema_version_present": bool(details.get("schema_version")),
-            "attachment_bytes_verified": False,
-            "trusted_export_or_native_db_diff_attached": False,
-            "known_answer_corpus_attached": False,
-            "commercial_grade": False,
-        },
-        "large_data_controls": {
-            "raw_text_hash_only_by_default": True,
-            "metadata_collapsed_by_default": True,
-            "max_sqlite_tables": MAX_SQLITE_TABLES,
-            "table_inventory_count": len(table_inventory),
-            "table_inventory_capped": len(table_summaries) >= MAX_SQLITE_TABLES,
-            "viewer_default": "conversation-grouped-virtualized-chat-review",
-        },
-        "commercial_blockers": [
+        commercial_blockers=[
             "post-bigbang-kakaotalk-known-answer-corpus-required",
             "trusted-kakaotalk-export-or-native-db-diff-required",
             "schema-version-specific-parser-map-required",
             "attachment-bytes-and-deleted-record-validation-required",
             "encrypted-store-authority-workflow-required",
         ],
-        "reporting_status": "kakaotalk-review-ready-not-commercial-grade",
-    }
-    return seal_manifest(manifest)
+        table_inventory_count=len(table_inventory),
+        cites_title=True,
+    )
 
 
 def build_kakaotalk_report_grade_validation_plan(

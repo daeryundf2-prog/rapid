@@ -6,9 +6,6 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 from ..constants import (
-    MAX_SQLITE_TABLES,
-    QC_PREP_CHAT_APP_CONTRACTS,
-    QC_PREP_CHAT_APP_GOALS,
     SIGNAL_REPORT_GRADE_BLOCKERS,
     SIGNAL_REPORT_GRADE_VALIDATION_PLAN_VERSION,
 )
@@ -19,9 +16,9 @@ from ..helpers import (
     mapping_or_empty,
     optional_text,
     source_record_id,
-    stable_mobile_sha256,
 )
 from ..validation_plans import evidence_slot_summary, seal_manifest
+from .parser_manifest import service_parser_manifest, table_inventory_by_column
 
 
 def signal_message_review_profile(
@@ -134,147 +131,97 @@ def build_signal_parser_manifest(
     """Signal-specific review manifest for export rows and SQLCipher inventories."""
     message_profile = mapping_or_empty(details.get("signal_message_review_profile"))
     database_profile = mapping_or_empty(details.get("signal_database_review_profile"))
-    table_summaries = list_or_empty(details.get("table_summaries"))
     validation = mapping_or_empty(details.get("validation_checks"))
-    row_payload = {
-        "artifact_type": artifact_type,
-        "source_tool": source_tool,
-        "source_format": source_format,
-        "source_index": source_index,
-        "source_sha256": source_hashes.get("sha256", ""),
-        "service": "Signal",
-        "timestamp": optional_text(details.get("timestamp")),
-        "conversation_id": optional_text(details.get("conversation_id")),
-        "message_id": optional_text(details.get("message_id")),
-        "message_text_sha256": optional_text(details.get("message_text_sha256")),
-        "media_reference_sha256": optional_text(details.get("media_reference_sha256")),
-        "schema_version": optional_text(details.get("schema_version")),
-        "app_version": optional_text(details.get("app_version")),
-        "database_name": optional_text(details.get("database_name")),
-    }
-    table_inventory = [
-        {
-            "table": optional_text(table.get("table")) if isinstance(table, Mapping) else "",
-            "row_count": table.get("row_count") if isinstance(table, Mapping) else None,
-            "message_table_candidate": bool(table.get("message_table_candidate")) if isinstance(table, Mapping) else False,
-            "recipient_thread_column_candidates": [
-                str(column)
-                for column in (table.get("columns") or [])
-                if isinstance(table, Mapping)
-                and any(token in str(column).lower() for token in ("recipient", "thread", "address", "uuid"))
-            ][:10],
-            "media_column_candidates": list(table.get("media_column_candidates") or [])[:10]
-            if isinstance(table, Mapping)
-            else [],
-        }
-        for table in table_summaries[:MAX_SQLITE_TABLES]
-    ]
-    manifest: dict[str, object] = {
-        "manifest_version": "signal-parser-manifest-v1",
-        "item_number": 34,
-        "batch_id": "commercial-uplift-031-035",
-        "gap_id": "#34",
-        "qc_prep_item_number": 40,
-        "qc_prep_item_goal": QC_PREP_CHAT_APP_GOALS[40],
-        "qc_prep_contract": dict(QC_PREP_CHAT_APP_CONTRACTS[40]),
-        "artifact_type": artifact_type,
-        "service": "Signal",
-        "source_tool": source_tool,
-        "source_format": source_format,
-        "source_index": source_index,
-        "source_path": str(source_path.resolve()),
-        "source_sha256": source_hashes.get("sha256", ""),
-        "source_record_id": source_record_id(details, source_index),
-        "row_citation": {
-            **row_payload,
-            "row_hash": stable_mobile_sha256(row_payload),
-            "source_viewer_locator": {
-                "viewer": "signal-message-row" if artifact_type == "mobile-message" else "signal-sqlcipher-inventory",
-                "source_path": str(source_path.resolve()),
-                "source_index": source_index,
-                "source_record_id": source_record_id(details, source_index),
-                "database_name": optional_text(details.get("database_name")),
+    table_inventory = table_inventory_by_column(
+        details,
+        "recipient_thread_column_candidates",
+        ("recipient", "thread", "address", "uuid"),
+    )
+    return service_parser_manifest(
+        slug="signal",
+        item_number=34,
+        qc_prep_item_number=40,
+        service="Signal",
+        viewer="signal-message-row" if artifact_type == "mobile-message" else "signal-sqlcipher-inventory",
+        artifact_type=artifact_type,
+        source_tool=source_tool,
+        source_format=source_format,
+        source_index=source_index,
+        source_hashes=source_hashes,
+        source_path=source_path,
+        details=details,
+        sections={
+            "parser_tracks": [
+                {
+                    "track": "authorized-export-row-normalization",
+                    "status": "implemented" if artifact_type == "mobile-message" else "not-applicable",
+                    "reportable_as": "message-row-triage-pivot",
+                },
+                {
+                    "track": "signal-sqlcipher-database-inventory",
+                    "status": "implemented" if artifact_type == "mobile-chat-database" else "not-applicable",
+                    "reportable_as": "schema-and-row-count-inventory",
+                },
+                {
+                    "track": "sqlcipher-key-authority-workflow",
+                    "status": "authority-gated-validation-required",
+                    "reportable_as": "not-sqlcipher-complete-without-key-evidence",
+                },
+                {
+                    "track": "attachment-disappearing-deleted-validation",
+                    "status": "known-answer-required",
+                    "reportable_as": "not-attachment-or-deleted-complete",
+                },
+            ],
+            "message_review": {
+                "present": bool(message_profile),
+                "message_text_sha256_present": bool(message_profile.get("message_text_sha256_present")),
+                "thread_or_recipient_attribution_present": bool(message_profile.get("thread_or_recipient_attribution_present")),
+                "thread_id_present": bool(message_profile.get("thread_id_present")),
+                "recipient_id_present": bool(message_profile.get("recipient_id_present")),
+                "sender_present": bool(message_profile.get("sender_present")),
+                "attachment_metadata_present": bool(message_profile.get("attachment_metadata_present")),
+                "attachment_class": optional_text(message_profile.get("attachment_class")),
+                "read_or_delivery_state_present": bool(message_profile.get("read_or_delivery_state_present")),
+                "deleted_state_present": bool(message_profile.get("deleted_state_present")),
+                "disappearing_timer_present": bool(message_profile.get("disappearing_timer_present")),
+                "sqlcipher_key_authority_status": optional_text(message_profile.get("sqlcipher_key_authority_status")),
+                "sqlcipher_decode_status": optional_text(message_profile.get("sqlcipher_decode_status")),
+            },
+            "database_review": {
+                "present": bool(database_profile),
+                "table_count": database_profile.get("table_count", len(table_inventory)),
+                "message_table_candidates": list(database_profile.get("message_table_candidates") or [])[:25],
+                "recipient_thread_table_candidates": list(database_profile.get("recipient_thread_table_candidates") or [])[:25],
+                "attachment_table_candidates": list(database_profile.get("attachment_table_candidates") or [])[:25],
+                "signal_schema_shape_present": bool(database_profile.get("signal_schema_shape_present")),
+                "native_decode_status": optional_text(database_profile.get("native_decode_status")),
+                "table_inventory": table_inventory,
+            },
+            "validation": {
+                "source_hash_present": bool(source_hashes.get("sha256")),
+                "service_detected": bool(validation.get("service_detected", True)),
+                "thread_or_recipient_attribution_present": bool(
+                    message_profile.get("thread_or_recipient_attribution_present")
+                    or database_profile.get("recipient_thread_table_candidates")
+                ),
+                "sqlcipher_key_authority_attached": False,
+                "sqlcipher_decode_complete": False,
+                "trusted_export_or_native_db_diff_attached": False,
+                "attachment_bytes_verified": False,
+                "deleted_disappearing_known_answer_attached": False,
+                "commercial_grade": False,
             },
         },
-        "parser_tracks": [
-            {
-                "track": "authorized-export-row-normalization",
-                "status": "implemented" if artifact_type == "mobile-message" else "not-applicable",
-                "reportable_as": "message-row-triage-pivot",
-            },
-            {
-                "track": "signal-sqlcipher-database-inventory",
-                "status": "implemented" if artifact_type == "mobile-chat-database" else "not-applicable",
-                "reportable_as": "schema-and-row-count-inventory",
-            },
-            {
-                "track": "sqlcipher-key-authority-workflow",
-                "status": "authority-gated-validation-required",
-                "reportable_as": "not-sqlcipher-complete-without-key-evidence",
-            },
-            {
-                "track": "attachment-disappearing-deleted-validation",
-                "status": "known-answer-required",
-                "reportable_as": "not-attachment-or-deleted-complete",
-            },
-        ],
-        "message_review": {
-            "present": bool(message_profile),
-            "message_text_sha256_present": bool(message_profile.get("message_text_sha256_present")),
-            "thread_or_recipient_attribution_present": bool(message_profile.get("thread_or_recipient_attribution_present")),
-            "thread_id_present": bool(message_profile.get("thread_id_present")),
-            "recipient_id_present": bool(message_profile.get("recipient_id_present")),
-            "sender_present": bool(message_profile.get("sender_present")),
-            "attachment_metadata_present": bool(message_profile.get("attachment_metadata_present")),
-            "attachment_class": optional_text(message_profile.get("attachment_class")),
-            "read_or_delivery_state_present": bool(message_profile.get("read_or_delivery_state_present")),
-            "deleted_state_present": bool(message_profile.get("deleted_state_present")),
-            "disappearing_timer_present": bool(message_profile.get("disappearing_timer_present")),
-            "sqlcipher_key_authority_status": optional_text(message_profile.get("sqlcipher_key_authority_status")),
-            "sqlcipher_decode_status": optional_text(message_profile.get("sqlcipher_decode_status")),
-        },
-        "database_review": {
-            "present": bool(database_profile),
-            "table_count": database_profile.get("table_count", len(table_inventory)),
-            "message_table_candidates": list(database_profile.get("message_table_candidates") or [])[:25],
-            "recipient_thread_table_candidates": list(database_profile.get("recipient_thread_table_candidates") or [])[:25],
-            "attachment_table_candidates": list(database_profile.get("attachment_table_candidates") or [])[:25],
-            "signal_schema_shape_present": bool(database_profile.get("signal_schema_shape_present")),
-            "native_decode_status": optional_text(database_profile.get("native_decode_status")),
-            "table_inventory": table_inventory,
-        },
-        "validation": {
-            "source_hash_present": bool(source_hashes.get("sha256")),
-            "service_detected": bool(validation.get("service_detected", True)),
-            "thread_or_recipient_attribution_present": bool(
-                message_profile.get("thread_or_recipient_attribution_present")
-                or database_profile.get("recipient_thread_table_candidates")
-            ),
-            "sqlcipher_key_authority_attached": False,
-            "sqlcipher_decode_complete": False,
-            "trusted_export_or_native_db_diff_attached": False,
-            "attachment_bytes_verified": False,
-            "deleted_disappearing_known_answer_attached": False,
-            "commercial_grade": False,
-        },
-        "large_data_controls": {
-            "raw_text_hash_only_by_default": True,
-            "metadata_collapsed_by_default": True,
-            "max_sqlite_tables": MAX_SQLITE_TABLES,
-            "table_inventory_count": len(table_inventory),
-            "table_inventory_capped": len(table_summaries) >= MAX_SQLITE_TABLES,
-            "viewer_default": "conversation-grouped-virtualized-chat-review",
-        },
-        "commercial_blockers": [
+        commercial_blockers=[
             "signal-sqlcipher-key-authority-workflow-required",
             "trusted-signal-export-or-native-db-diff-required",
             "recipient-thread-schema-known-answer-required",
             "attachment-locality-validation-required",
             "deleted-and-disappearing-message-validation-required",
         ],
-        "reporting_status": "signal-review-ready-not-commercial-grade",
-    }
-    return seal_manifest(manifest)
+        table_inventory_count=len(table_inventory),
+    )
 
 
 def build_signal_report_grade_validation_plan(

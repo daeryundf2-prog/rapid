@@ -9,11 +9,7 @@ from ..constants import (
     EXTENDED_MESSENGER_REPORT_GRADE_BLOCKERS,
     EXTENDED_MESSENGER_REPORT_GRADE_VALIDATION_PLAN_VERSION,
     EXTENDED_MESSENGER_REVIEW_SERVICES,
-    MAX_SQLITE_TABLES,
-    QC_PREP_CHAT_APP_CONTRACTS,
-    QC_PREP_CHAT_APP_GOALS,
 )
-from ..detect import service_family
 from ..helpers import (
     classify_extended_messenger_attachment,
     extended_messenger_source_track,
@@ -21,10 +17,9 @@ from ..helpers import (
     list_or_empty,
     mapping_or_empty,
     optional_text,
-    source_record_id,
-    stable_mobile_sha256,
 )
 from ..validation_plans import evidence_slot_summary, seal_manifest
+from .parser_manifest import service_parser_manifest, table_inventory_by_column
 from .service_profiles import chat_app_profile
 
 
@@ -168,146 +163,91 @@ def build_extended_messenger_parser_manifest(
     """Extended messenger review manifest for service-specific export/schema triage."""
     message_profile = mapping_or_empty(details.get("extended_messenger_message_review_profile"))
     database_profile = mapping_or_empty(details.get("extended_messenger_database_review_profile"))
-    table_summaries = list_or_empty(details.get("table_summaries"))
     validation = mapping_or_empty(details.get("validation_checks"))
-    row_payload = {
-        "artifact_type": artifact_type,
-        "source_tool": source_tool,
-        "source_format": source_format,
-        "source_index": source_index,
-        "source_sha256": source_hashes.get("sha256", ""),
-        "service": service,
-        "timestamp": optional_text(details.get("timestamp")),
-        "conversation_id": optional_text(details.get("conversation_id")),
-        "message_id": optional_text(details.get("message_id")),
-        "message_text_sha256": optional_text(details.get("message_text_sha256")),
-        "media_reference_sha256": optional_text(details.get("media_reference_sha256")),
-        "schema_version": optional_text(details.get("schema_version")),
-        "app_version": optional_text(details.get("app_version")),
-        "database_name": optional_text(details.get("database_name")),
-    }
-    table_inventory = [
-        {
-            "table": optional_text(table.get("table")) if isinstance(table, Mapping) else "",
-            "row_count": table.get("row_count") if isinstance(table, Mapping) else None,
-            "message_table_candidate": bool(table.get("message_table_candidate")) if isinstance(table, Mapping) else False,
-            "actor_or_thread_column_candidates": [
-                str(column)
-                for column in (table.get("columns") or [])
-                if isinstance(table, Mapping)
-                and any(
-                    token in str(column).lower()
-                    for token in ("user", "member", "contact", "author", "sender", "recipient", "channel", "thread", "room")
-                )
-            ][:10],
-            "media_column_candidates": list(table.get("media_column_candidates") or [])[:10]
-            if isinstance(table, Mapping)
-            else [],
-        }
-        for table in table_summaries[:MAX_SQLITE_TABLES]
-    ]
-    manifest: dict[str, object] = {
-        "manifest_version": "extended-messenger-parser-manifest-v1",
-        "item_number": 35,
-        "batch_id": "commercial-uplift-031-035",
-        "gap_id": "#35",
-        "qc_prep_item_number": 41,
-        "qc_prep_item_goal": QC_PREP_CHAT_APP_GOALS[41],
-        "qc_prep_contract": dict(QC_PREP_CHAT_APP_CONTRACTS[41]),
-        "artifact_type": artifact_type,
-        "service": service or "unknown",
-        "service_family": service_family(service),
-        "source_tool": source_tool,
-        "source_format": source_format,
-        "source_index": source_index,
-        "source_path": str(source_path.resolve()),
-        "source_sha256": source_hashes.get("sha256", ""),
-        "source_record_id": source_record_id(details, source_index),
-        "row_citation": {
-            **row_payload,
-            "row_hash": stable_mobile_sha256(row_payload),
-            "source_viewer_locator": {
-                "viewer": "extended-messenger-message-row"
-                if artifact_type == "mobile-message"
-                else "extended-messenger-database-inventory",
-                "source_path": str(source_path.resolve()),
-                "source_index": source_index,
-                "source_record_id": source_record_id(details, source_index),
-                "service": service,
-                "database_name": optional_text(details.get("database_name")),
+    table_inventory = table_inventory_by_column(
+        details,
+        "actor_or_thread_column_candidates",
+        ("user", "member", "contact", "author", "sender", "recipient", "channel", "thread", "room"),
+    )
+    return service_parser_manifest(
+        slug="extended-messenger",
+        item_number=35,
+        qc_prep_item_number=41,
+        service=service,
+        viewer="extended-messenger-message-row" if artifact_type == "mobile-message" else "extended-messenger-database-inventory",
+        artifact_type=artifact_type,
+        source_tool=source_tool,
+        source_format=source_format,
+        source_index=source_index,
+        source_hashes=source_hashes,
+        source_path=source_path,
+        details=details,
+        sections={
+            "parser_tracks": [
+                {
+                    "track": extended_messenger_source_track(service),
+                    "status": "implemented" if artifact_type == "mobile-message" else "inventory-only",
+                    "reportable_as": "service-export-or-schema-inventory-triage-pivot",
+                },
+                {
+                    "track": "service-specific-native-store-decode",
+                    "status": "schema-and-authority-validation-required",
+                    "reportable_as": "not-native-store-complete",
+                },
+                {
+                    "track": "media-reaction-read-deleted-ephemeral-validation",
+                    "status": "known-answer-required",
+                    "reportable_as": "not-state-or-media-complete",
+                },
+            ],
+            "message_review": {
+                "present": bool(message_profile),
+                "message_text_sha256_present": bool(message_profile.get("message_text_sha256_present")),
+                "service_attribution_present": bool(message_profile.get("service_attribution_present", service)),
+                "thread_or_channel_attribution_present": bool(message_profile.get("thread_or_channel_attribution_present")),
+                "account_or_actor_attribution_present": bool(message_profile.get("account_or_actor_attribution_present")),
+                "recipient_or_peer_attribution_present": bool(message_profile.get("recipient_or_peer_attribution_present")),
+                "attachment_metadata_present": bool(message_profile.get("attachment_metadata_present")),
+                "attachment_class": optional_text(message_profile.get("attachment_class")),
+                "reaction_present": bool(message_profile.get("reaction_present")),
+                "read_state_present": bool(message_profile.get("read_state_present")),
+                "edited_state_present": bool(message_profile.get("edited_state_present")),
+                "deleted_state_present": bool(message_profile.get("deleted_state_present")),
+                "ephemeral_or_vanish_hint_present": bool(message_profile.get("ephemeral_or_vanish_hint_present")),
+                "native_decode_status": optional_text(message_profile.get("native_decode_status")),
+            },
+            "database_review": {
+                "present": bool(database_profile),
+                "table_count": database_profile.get("table_count", len(table_inventory)),
+                "message_table_candidates": list(database_profile.get("message_table_candidates") or [])[:25],
+                "actor_or_thread_table_candidates": list(database_profile.get("actor_or_thread_table_candidates") or [])[:25],
+                "attachment_table_candidates": list(database_profile.get("attachment_table_candidates") or [])[:25],
+                "state_semantics_table_candidates": list(database_profile.get("state_semantics_table_candidates") or [])[:25],
+                "native_decode_status": optional_text(database_profile.get("native_decode_status")),
+                "table_inventory": table_inventory,
+            },
+            "validation": {
+                "source_hash_present": bool(source_hashes.get("sha256")),
+                "service_detected": bool(validation.get("service_detected", True)),
+                "schema_version_present": bool(details.get("schema_version")),
+                "thread_or_channel_present": bool(message_profile.get("thread_or_channel_attribution_present")),
+                "trusted_export_or_native_db_diff_attached": False,
+                "media_bytes_verified": False,
+                "deleted_or_ephemeral_known_answer_attached": False,
+                "commercial_grade": False,
             },
         },
-        "parser_tracks": [
-            {
-                "track": extended_messenger_source_track(service),
-                "status": "implemented" if artifact_type == "mobile-message" else "inventory-only",
-                "reportable_as": "service-export-or-schema-inventory-triage-pivot",
-            },
-            {
-                "track": "service-specific-native-store-decode",
-                "status": "schema-and-authority-validation-required",
-                "reportable_as": "not-native-store-complete",
-            },
-            {
-                "track": "media-reaction-read-deleted-ephemeral-validation",
-                "status": "known-answer-required",
-                "reportable_as": "not-state-or-media-complete",
-            },
-        ],
-        "message_review": {
-            "present": bool(message_profile),
-            "message_text_sha256_present": bool(message_profile.get("message_text_sha256_present")),
-            "service_attribution_present": bool(message_profile.get("service_attribution_present", service)),
-            "thread_or_channel_attribution_present": bool(message_profile.get("thread_or_channel_attribution_present")),
-            "account_or_actor_attribution_present": bool(message_profile.get("account_or_actor_attribution_present")),
-            "recipient_or_peer_attribution_present": bool(message_profile.get("recipient_or_peer_attribution_present")),
-            "attachment_metadata_present": bool(message_profile.get("attachment_metadata_present")),
-            "attachment_class": optional_text(message_profile.get("attachment_class")),
-            "reaction_present": bool(message_profile.get("reaction_present")),
-            "read_state_present": bool(message_profile.get("read_state_present")),
-            "edited_state_present": bool(message_profile.get("edited_state_present")),
-            "deleted_state_present": bool(message_profile.get("deleted_state_present")),
-            "ephemeral_or_vanish_hint_present": bool(message_profile.get("ephemeral_or_vanish_hint_present")),
-            "native_decode_status": optional_text(message_profile.get("native_decode_status")),
-        },
-        "database_review": {
-            "present": bool(database_profile),
-            "table_count": database_profile.get("table_count", len(table_inventory)),
-            "message_table_candidates": list(database_profile.get("message_table_candidates") or [])[:25],
-            "actor_or_thread_table_candidates": list(database_profile.get("actor_or_thread_table_candidates") or [])[:25],
-            "attachment_table_candidates": list(database_profile.get("attachment_table_candidates") or [])[:25],
-            "state_semantics_table_candidates": list(database_profile.get("state_semantics_table_candidates") or [])[:25],
-            "native_decode_status": optional_text(database_profile.get("native_decode_status")),
-            "table_inventory": table_inventory,
-        },
-        "validation": {
-            "source_hash_present": bool(source_hashes.get("sha256")),
-            "service_detected": bool(validation.get("service_detected", True)),
-            "schema_version_present": bool(details.get("schema_version")),
-            "thread_or_channel_present": bool(message_profile.get("thread_or_channel_attribution_present")),
-            "trusted_export_or_native_db_diff_attached": False,
-            "media_bytes_verified": False,
-            "deleted_or_ephemeral_known_answer_attached": False,
-            "commercial_grade": False,
-        },
-        "large_data_controls": {
-            "raw_text_hash_only_by_default": True,
-            "metadata_collapsed_by_default": True,
-            "max_sqlite_tables": MAX_SQLITE_TABLES,
-            "table_inventory_count": len(table_inventory),
-            "table_inventory_capped": len(table_summaries) >= MAX_SQLITE_TABLES,
-            "viewer_default": "service-grouped-virtualized-chat-review",
-        },
-        "commercial_blockers": [
+        commercial_blockers=[
             "extended-messenger-service-schema-known-answer-required",
             "trusted-extended-messenger-export-or-native-db-diff-required",
             "media-locality-validation-required",
             "reaction-read-edited-deleted-state-validation-required",
             "ephemeral-or-encrypted-store-boundary-validation-required",
         ],
-        "reporting_status": "extended-messenger-review-ready-not-commercial-grade",
-    }
-    return seal_manifest(manifest)
+        table_inventory_count=len(table_inventory),
+        viewer_default="service-grouped-virtualized-chat-review",
+        covers_many_services=True,
+    )
 
 
 def build_extended_messenger_report_grade_validation_plan(

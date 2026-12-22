@@ -6,9 +6,6 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 from ..constants import (
-    MAX_SQLITE_TABLES,
-    QC_PREP_CHAT_APP_CONTRACTS,
-    QC_PREP_CHAT_APP_GOALS,
     WHATSAPP_REPORT_GRADE_BLOCKERS,
     WHATSAPP_REPORT_GRADE_VALIDATION_PLAN_VERSION,
 )
@@ -20,10 +17,10 @@ from ..helpers import (
     mapping_or_empty,
     optional_text,
     source_record_id,
-    stable_mobile_sha256,
     whatsapp_actor_shape,
 )
 from ..validation_plans import evidence_slot_summary, seal_manifest
+from .parser_manifest import service_parser_manifest, table_inventory_by_column
 
 
 def whatsapp_message_review_profile(
@@ -131,141 +128,92 @@ def build_whatsapp_parser_manifest(
     """WhatsApp-specific review manifest for exports and msgstore inventory."""
     message_profile = mapping_or_empty(details.get("whatsapp_message_review_profile"))
     database_profile = mapping_or_empty(details.get("whatsapp_database_review_profile"))
-    table_summaries = list_or_empty(details.get("table_summaries"))
     validation = mapping_or_empty(details.get("validation_checks"))
-    row_payload = {
-        "artifact_type": artifact_type,
-        "source_tool": source_tool,
-        "source_format": source_format,
-        "source_index": source_index,
-        "source_sha256": source_hashes.get("sha256", ""),
-        "service": "WhatsApp",
-        "timestamp": optional_text(details.get("timestamp")),
-        "conversation_id": optional_text(details.get("conversation_id")),
-        "message_id": optional_text(details.get("message_id")),
-        "message_text_sha256": optional_text(details.get("message_text_sha256")),
-        "media_reference_sha256": optional_text(details.get("media_reference_sha256")),
-        "schema_version": optional_text(details.get("schema_version")),
-        "app_version": optional_text(details.get("app_version")),
-        "database_name": optional_text(details.get("database_name")),
-    }
-    table_inventory = [
-        {
-            "table": optional_text(table.get("table")) if isinstance(table, Mapping) else "",
-            "row_count": table.get("row_count") if isinstance(table, Mapping) else None,
-            "message_table_candidate": bool(table.get("message_table_candidate")) if isinstance(table, Mapping) else False,
-            "jid_column_candidates": [
-                str(column)
-                for column in (table.get("columns") or [])
-                if isinstance(table, Mapping) and "jid" in str(column).lower()
-            ][:10],
-            "media_column_candidates": list(table.get("media_column_candidates") or [])[:10]
-            if isinstance(table, Mapping)
-            else [],
-        }
-        for table in table_summaries[:MAX_SQLITE_TABLES]
-    ]
-    manifest: dict[str, object] = {
-        "manifest_version": "whatsapp-parser-manifest-v1",
-        "item_number": 32,
-        "batch_id": "commercial-uplift-031-035",
-        "gap_id": "#32",
-        "qc_prep_item_number": 38,
-        "qc_prep_item_goal": QC_PREP_CHAT_APP_GOALS[38],
-        "qc_prep_contract": dict(QC_PREP_CHAT_APP_CONTRACTS[38]),
-        "artifact_type": artifact_type,
-        "service": "WhatsApp",
-        "source_tool": source_tool,
-        "source_format": source_format,
-        "source_index": source_index,
-        "source_path": str(source_path.resolve()),
-        "source_sha256": source_hashes.get("sha256", ""),
-        "source_record_id": source_record_id(details, source_index),
-        "row_citation": {
-            **row_payload,
-            "row_hash": stable_mobile_sha256(row_payload),
-            "source_viewer_locator": {
-                "viewer": "whatsapp-message-row" if artifact_type == "mobile-message" else "whatsapp-msgstore-inventory",
-                "source_path": str(source_path.resolve()),
-                "source_index": source_index,
-                "source_record_id": source_record_id(details, source_index),
-                "database_name": optional_text(details.get("database_name")),
+    table_inventory = table_inventory_by_column(
+        details,
+        "jid_column_candidates",
+        ("jid",),
+    )
+    return service_parser_manifest(
+        slug="whatsapp",
+        item_number=32,
+        qc_prep_item_number=38,
+        service="WhatsApp",
+        viewer="whatsapp-message-row" if artifact_type == "mobile-message" else "whatsapp-msgstore-inventory",
+        artifact_type=artifact_type,
+        source_tool=source_tool,
+        source_format=source_format,
+        source_index=source_index,
+        source_hashes=source_hashes,
+        source_path=source_path,
+        details=details,
+        sections={
+            "parser_tracks": [
+                {
+                    "track": "authorized-export-row-normalization",
+                    "status": "implemented" if artifact_type == "mobile-message" else "not-applicable",
+                    "reportable_as": "message-row-triage-pivot",
+                },
+                {
+                    "track": "msgstore-wa-db-inventory",
+                    "status": "implemented" if artifact_type == "mobile-chat-database" else "not-applicable",
+                    "reportable_as": "schema-and-row-count-inventory",
+                },
+                {
+                    "track": "crypt-backup-key-workflow",
+                    "status": "authority-gated-validation-required",
+                    "reportable_as": "not-crypt-complete-without-key-evidence",
+                },
+                {
+                    "track": "deleted-row-and-media-locality-validation",
+                    "status": "known-answer-required",
+                    "reportable_as": "not-deleted-or-media-complete",
+                },
+            ],
+            "message_review": {
+                "present": bool(message_profile),
+                "message_text_sha256_present": bool(message_profile.get("message_text_sha256_present")),
+                "jid_attribution_present": bool(message_profile.get("jid_attribution_present")),
+                "sender_shape": optional_text(message_profile.get("sender_shape")),
+                "recipient_shape": optional_text(message_profile.get("recipient_shape")),
+                "media_metadata_present": bool(message_profile.get("media_metadata_present")),
+                "media_class": optional_text(message_profile.get("media_class")),
+                "quoted_message_present": bool(message_profile.get("quoted_message_present")),
+                "read_state_present": bool(message_profile.get("read_state_present")),
+                "deleted_state_present": bool(message_profile.get("deleted_state_present")),
+                "crypt_key_authority_status": optional_text(message_profile.get("crypt_key_authority_status")),
+            },
+            "database_review": {
+                "present": bool(database_profile),
+                "table_count": database_profile.get("table_count", len(table_inventory)),
+                "message_table_candidates": list(database_profile.get("message_table_candidates") or [])[:25],
+                "jid_table_candidates": list(database_profile.get("jid_table_candidates") or [])[:25],
+                "media_table_candidates": list(database_profile.get("media_table_candidates") or [])[:25],
+                "msgstore_shape_present": bool(database_profile.get("msgstore_shape_present")),
+                "wa_contacts_shape_present": bool(database_profile.get("wa_contacts_shape_present")),
+                "native_decode_status": optional_text(database_profile.get("native_decode_status")),
+                "table_inventory": table_inventory,
+            },
+            "validation": {
+                "source_hash_present": bool(source_hashes.get("sha256")),
+                "service_detected": bool(validation.get("service_detected", True)),
+                "jid_attribution_present": bool(message_profile.get("jid_attribution_present") or database_profile.get("jid_table_candidates")),
+                "crypt_key_authority_attached": False,
+                "trusted_export_or_native_db_diff_attached": False,
+                "deleted_row_known_answer_attached": False,
+                "media_bytes_verified": False,
+                "commercial_grade": False,
             },
         },
-        "parser_tracks": [
-            {
-                "track": "authorized-export-row-normalization",
-                "status": "implemented" if artifact_type == "mobile-message" else "not-applicable",
-                "reportable_as": "message-row-triage-pivot",
-            },
-            {
-                "track": "msgstore-wa-db-inventory",
-                "status": "implemented" if artifact_type == "mobile-chat-database" else "not-applicable",
-                "reportable_as": "schema-and-row-count-inventory",
-            },
-            {
-                "track": "crypt-backup-key-workflow",
-                "status": "authority-gated-validation-required",
-                "reportable_as": "not-crypt-complete-without-key-evidence",
-            },
-            {
-                "track": "deleted-row-and-media-locality-validation",
-                "status": "known-answer-required",
-                "reportable_as": "not-deleted-or-media-complete",
-            },
-        ],
-        "message_review": {
-            "present": bool(message_profile),
-            "message_text_sha256_present": bool(message_profile.get("message_text_sha256_present")),
-            "jid_attribution_present": bool(message_profile.get("jid_attribution_present")),
-            "sender_shape": optional_text(message_profile.get("sender_shape")),
-            "recipient_shape": optional_text(message_profile.get("recipient_shape")),
-            "media_metadata_present": bool(message_profile.get("media_metadata_present")),
-            "media_class": optional_text(message_profile.get("media_class")),
-            "quoted_message_present": bool(message_profile.get("quoted_message_present")),
-            "read_state_present": bool(message_profile.get("read_state_present")),
-            "deleted_state_present": bool(message_profile.get("deleted_state_present")),
-            "crypt_key_authority_status": optional_text(message_profile.get("crypt_key_authority_status")),
-        },
-        "database_review": {
-            "present": bool(database_profile),
-            "table_count": database_profile.get("table_count", len(table_inventory)),
-            "message_table_candidates": list(database_profile.get("message_table_candidates") or [])[:25],
-            "jid_table_candidates": list(database_profile.get("jid_table_candidates") or [])[:25],
-            "media_table_candidates": list(database_profile.get("media_table_candidates") or [])[:25],
-            "msgstore_shape_present": bool(database_profile.get("msgstore_shape_present")),
-            "wa_contacts_shape_present": bool(database_profile.get("wa_contacts_shape_present")),
-            "native_decode_status": optional_text(database_profile.get("native_decode_status")),
-            "table_inventory": table_inventory,
-        },
-        "validation": {
-            "source_hash_present": bool(source_hashes.get("sha256")),
-            "service_detected": bool(validation.get("service_detected", True)),
-            "jid_attribution_present": bool(message_profile.get("jid_attribution_present") or database_profile.get("jid_table_candidates")),
-            "crypt_key_authority_attached": False,
-            "trusted_export_or_native_db_diff_attached": False,
-            "deleted_row_known_answer_attached": False,
-            "media_bytes_verified": False,
-            "commercial_grade": False,
-        },
-        "large_data_controls": {
-            "raw_text_hash_only_by_default": True,
-            "metadata_collapsed_by_default": True,
-            "max_sqlite_tables": MAX_SQLITE_TABLES,
-            "table_inventory_count": len(table_inventory),
-            "table_inventory_capped": len(table_summaries) >= MAX_SQLITE_TABLES,
-            "viewer_default": "conversation-grouped-virtualized-chat-review",
-        },
-        "commercial_blockers": [
+        commercial_blockers=[
             "whatsapp-crypt-key-authority-workflow-required",
             "trusted-whatsapp-export-or-native-db-diff-required",
             "msgstore-wa-db-schema-version-known-answer-required",
             "deleted-row-and-media-locality-validation-required",
             "timezone-ack-read-state-semantics-validation-required",
         ],
-        "reporting_status": "whatsapp-review-ready-not-commercial-grade",
-    }
-    return seal_manifest(manifest)
+        table_inventory_count=len(table_inventory),
+    )
 
 
 def build_whatsapp_report_grade_validation_plan(

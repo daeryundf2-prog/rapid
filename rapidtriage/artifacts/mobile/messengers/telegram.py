@@ -6,9 +6,6 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 from ..constants import (
-    MAX_SQLITE_TABLES,
-    QC_PREP_CHAT_APP_CONTRACTS,
-    QC_PREP_CHAT_APP_GOALS,
     TELEGRAM_REPORT_GRADE_BLOCKERS,
     TELEGRAM_REPORT_GRADE_VALIDATION_PLAN_VERSION,
 )
@@ -19,9 +16,9 @@ from ..helpers import (
     mapping_or_empty,
     optional_text,
     source_record_id,
-    stable_mobile_sha256,
 )
 from ..validation_plans import evidence_slot_summary, seal_manifest
+from .parser_manifest import service_parser_manifest, table_inventory_by_column
 
 
 def telegram_message_review_profile(
@@ -133,147 +130,97 @@ def build_telegram_parser_manifest(
     """Telegram-specific review manifest for export, cache, and DB inventory."""
     message_profile = mapping_or_empty(details.get("telegram_message_review_profile"))
     database_profile = mapping_or_empty(details.get("telegram_database_review_profile"))
-    table_summaries = list_or_empty(details.get("table_summaries"))
     validation = mapping_or_empty(details.get("validation_checks"))
-    row_payload = {
-        "artifact_type": artifact_type,
-        "source_tool": source_tool,
-        "source_format": source_format,
-        "source_index": source_index,
-        "source_sha256": source_hashes.get("sha256", ""),
-        "service": "Telegram",
-        "timestamp": optional_text(details.get("timestamp")),
-        "conversation_id": optional_text(details.get("conversation_id")),
-        "conversation_title": optional_text(details.get("conversation_title")),
-        "message_id": optional_text(details.get("message_id")),
-        "message_text_sha256": optional_text(details.get("message_text_sha256")),
-        "media_reference_sha256": optional_text(details.get("media_reference_sha256")),
-        "schema_version": optional_text(details.get("schema_version")),
-        "app_version": optional_text(details.get("app_version")),
-        "database_name": optional_text(details.get("database_name")),
-    }
-    table_inventory = [
-        {
-            "table": optional_text(table.get("table")) if isinstance(table, Mapping) else "",
-            "row_count": table.get("row_count") if isinstance(table, Mapping) else None,
-            "message_table_candidate": bool(table.get("message_table_candidate")) if isinstance(table, Mapping) else False,
-            "account_or_peer_column_candidates": [
-                str(column)
-                for column in (table.get("columns") or [])
-                if isinstance(table, Mapping)
-                and any(token in str(column).lower() for token in ("user", "peer", "account", "dialog"))
-            ][:10],
-            "media_column_candidates": list(table.get("media_column_candidates") or [])[:10]
-            if isinstance(table, Mapping)
-            else [],
-        }
-        for table in table_summaries[:MAX_SQLITE_TABLES]
-    ]
-    manifest: dict[str, object] = {
-        "manifest_version": "telegram-parser-manifest-v1",
-        "item_number": 33,
-        "batch_id": "commercial-uplift-031-035",
-        "gap_id": "#33",
-        "qc_prep_item_number": 39,
-        "qc_prep_item_goal": QC_PREP_CHAT_APP_GOALS[39],
-        "qc_prep_contract": dict(QC_PREP_CHAT_APP_CONTRACTS[39]),
-        "artifact_type": artifact_type,
-        "service": "Telegram",
-        "source_tool": source_tool,
-        "source_format": source_format,
-        "source_index": source_index,
-        "source_path": str(source_path.resolve()),
-        "source_sha256": source_hashes.get("sha256", ""),
-        "source_record_id": source_record_id(details, source_index),
-        "row_citation": {
-            **row_payload,
-            "row_hash": stable_mobile_sha256(row_payload),
-            "source_viewer_locator": {
-                "viewer": "telegram-message-row" if artifact_type == "mobile-message" else "telegram-database-cache-inventory",
-                "source_path": str(source_path.resolve()),
-                "source_index": source_index,
-                "source_record_id": source_record_id(details, source_index),
-                "database_name": optional_text(details.get("database_name")),
+    table_inventory = table_inventory_by_column(
+        details,
+        "account_or_peer_column_candidates",
+        ("user", "peer", "account", "dialog"),
+    )
+    return service_parser_manifest(
+        slug="telegram",
+        item_number=33,
+        qc_prep_item_number=39,
+        service="Telegram",
+        viewer="telegram-message-row" if artifact_type == "mobile-message" else "telegram-database-cache-inventory",
+        artifact_type=artifact_type,
+        source_tool=source_tool,
+        source_format=source_format,
+        source_index=source_index,
+        source_hashes=source_hashes,
+        source_path=source_path,
+        details=details,
+        sections={
+            "parser_tracks": [
+                {
+                    "track": "official-export-json-normalization",
+                    "status": "implemented" if artifact_type == "mobile-message" else "not-applicable",
+                    "reportable_as": "message-row-triage-pivot",
+                },
+                {
+                    "track": "cache-or-database-inventory",
+                    "status": "implemented" if artifact_type == "mobile-chat-database" else "not-applicable",
+                    "reportable_as": "schema-and-row-count-inventory",
+                },
+                {
+                    "track": "desktop-tdata-local-store-decode",
+                    "status": "encrypted-local-store-validation-required",
+                    "reportable_as": "not-local-store-complete",
+                },
+                {
+                    "track": "secret-chat-deleted-cache-recovery",
+                    "status": "known-answer-required",
+                    "reportable_as": "not-secret-chat-or-deleted-complete",
+                },
+            ],
+            "message_review": {
+                "present": bool(message_profile),
+                "message_text_sha256_present": bool(message_profile.get("message_text_sha256_present")),
+                "account_or_dialog_attribution_present": bool(message_profile.get("account_or_dialog_attribution_present")),
+                "account_id_present": bool(message_profile.get("account_id_present")),
+                "dialog_id_present": bool(message_profile.get("dialog_id_present")),
+                "author_present": bool(message_profile.get("author_present")),
+                "media_cache_metadata_present": bool(message_profile.get("media_cache_metadata_present")),
+                "media_class": optional_text(message_profile.get("media_class")),
+                "edited_state_present": bool(message_profile.get("edited_state_present")),
+                "deleted_state_present": bool(message_profile.get("deleted_state_present")),
+                "secret_or_ephemeral_hint_present": bool(message_profile.get("secret_or_ephemeral_hint_present")),
+                "local_store_decryption_status": optional_text(message_profile.get("local_store_decryption_status")),
+            },
+            "database_review": {
+                "present": bool(database_profile),
+                "table_count": database_profile.get("table_count", len(table_inventory)),
+                "message_table_candidates": list(database_profile.get("message_table_candidates") or [])[:25],
+                "account_or_peer_table_candidates": list(database_profile.get("account_or_peer_table_candidates") or [])[:25],
+                "media_cache_table_candidates": list(database_profile.get("media_cache_table_candidates") or [])[:25],
+                "dialog_shape_present": bool(database_profile.get("dialog_shape_present")),
+                "media_cache_shape_present": bool(database_profile.get("media_cache_shape_present")),
+                "native_decode_status": optional_text(database_profile.get("native_decode_status")),
+                "table_inventory": table_inventory,
+            },
+            "validation": {
+                "source_hash_present": bool(source_hashes.get("sha256")),
+                "service_detected": bool(validation.get("service_detected", True)),
+                "account_or_dialog_attribution_present": bool(
+                    message_profile.get("account_or_dialog_attribution_present")
+                    or database_profile.get("account_or_peer_table_candidates")
+                ),
+                "local_store_decryption_complete": False,
+                "trusted_export_or_native_db_diff_attached": False,
+                "secret_chat_deleted_known_answer_attached": False,
+                "cache_media_bytes_verified": False,
+                "commercial_grade": False,
             },
         },
-        "parser_tracks": [
-            {
-                "track": "official-export-json-normalization",
-                "status": "implemented" if artifact_type == "mobile-message" else "not-applicable",
-                "reportable_as": "message-row-triage-pivot",
-            },
-            {
-                "track": "cache-or-database-inventory",
-                "status": "implemented" if artifact_type == "mobile-chat-database" else "not-applicable",
-                "reportable_as": "schema-and-row-count-inventory",
-            },
-            {
-                "track": "desktop-tdata-local-store-decode",
-                "status": "encrypted-local-store-validation-required",
-                "reportable_as": "not-local-store-complete",
-            },
-            {
-                "track": "secret-chat-deleted-cache-recovery",
-                "status": "known-answer-required",
-                "reportable_as": "not-secret-chat-or-deleted-complete",
-            },
-        ],
-        "message_review": {
-            "present": bool(message_profile),
-            "message_text_sha256_present": bool(message_profile.get("message_text_sha256_present")),
-            "account_or_dialog_attribution_present": bool(message_profile.get("account_or_dialog_attribution_present")),
-            "account_id_present": bool(message_profile.get("account_id_present")),
-            "dialog_id_present": bool(message_profile.get("dialog_id_present")),
-            "author_present": bool(message_profile.get("author_present")),
-            "media_cache_metadata_present": bool(message_profile.get("media_cache_metadata_present")),
-            "media_class": optional_text(message_profile.get("media_class")),
-            "edited_state_present": bool(message_profile.get("edited_state_present")),
-            "deleted_state_present": bool(message_profile.get("deleted_state_present")),
-            "secret_or_ephemeral_hint_present": bool(message_profile.get("secret_or_ephemeral_hint_present")),
-            "local_store_decryption_status": optional_text(message_profile.get("local_store_decryption_status")),
-        },
-        "database_review": {
-            "present": bool(database_profile),
-            "table_count": database_profile.get("table_count", len(table_inventory)),
-            "message_table_candidates": list(database_profile.get("message_table_candidates") or [])[:25],
-            "account_or_peer_table_candidates": list(database_profile.get("account_or_peer_table_candidates") or [])[:25],
-            "media_cache_table_candidates": list(database_profile.get("media_cache_table_candidates") or [])[:25],
-            "dialog_shape_present": bool(database_profile.get("dialog_shape_present")),
-            "media_cache_shape_present": bool(database_profile.get("media_cache_shape_present")),
-            "native_decode_status": optional_text(database_profile.get("native_decode_status")),
-            "table_inventory": table_inventory,
-        },
-        "validation": {
-            "source_hash_present": bool(source_hashes.get("sha256")),
-            "service_detected": bool(validation.get("service_detected", True)),
-            "account_or_dialog_attribution_present": bool(
-                message_profile.get("account_or_dialog_attribution_present")
-                or database_profile.get("account_or_peer_table_candidates")
-            ),
-            "local_store_decryption_complete": False,
-            "trusted_export_or_native_db_diff_attached": False,
-            "secret_chat_deleted_known_answer_attached": False,
-            "cache_media_bytes_verified": False,
-            "commercial_grade": False,
-        },
-        "large_data_controls": {
-            "raw_text_hash_only_by_default": True,
-            "metadata_collapsed_by_default": True,
-            "max_sqlite_tables": MAX_SQLITE_TABLES,
-            "table_inventory_count": len(table_inventory),
-            "table_inventory_capped": len(table_summaries) >= MAX_SQLITE_TABLES,
-            "viewer_default": "conversation-grouped-virtualized-chat-review",
-        },
-        "commercial_blockers": [
+        commercial_blockers=[
             "telegram-local-store-decryption-validation-required",
             "trusted-telegram-export-or-native-db-diff-required",
             "account-dialog-peer-attribution-known-answer-required",
             "secret-chat-edited-deleted-semantics-validation-required",
             "cache-media-locality-validation-required",
         ],
-        "reporting_status": "telegram-review-ready-not-commercial-grade",
-    }
-    return seal_manifest(manifest)
+        table_inventory_count=len(table_inventory),
+        cites_title=True,
+    )
 
 
 def build_telegram_report_grade_validation_plan(
