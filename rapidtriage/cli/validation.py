@@ -36,6 +36,9 @@ from .helpers import (
 )
 
 
+IMAGE_WORKFLOW_MAX_ROWS = 50_000
+
+
 def handle_validation(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_set) -> int:
         try:
             payload = build_validation_package(
@@ -179,19 +182,25 @@ def handle_image_workflow_validate(args: argparse.Namespace, parser: argparse.Ar
         rapid_path = resolved_path(args.rapid_output)
         trusted_path = resolved_path(args.trusted_output)
         try:
-            rapid_rows = load_image_workflow_rows(rapid_path, max_rows=50000)
-            trusted_rows = load_image_workflow_rows(trusted_path, max_rows=50000)
+            rapid_rows = load_image_workflow_rows(rapid_path, max_rows=IMAGE_WORKFLOW_MAX_ROWS + 1)
+            trusted_rows = load_image_workflow_rows(trusted_path, max_rows=IMAGE_WORKFLOW_MAX_ROWS + 1)
+            rapid_truncated = len(rapid_rows) > IMAGE_WORKFLOW_MAX_ROWS
+            trusted_truncated = len(trusted_rows) > IMAGE_WORKFLOW_MAX_ROWS
+            del rapid_rows[IMAGE_WORKFLOW_MAX_ROWS:], trusted_rows[IMAGE_WORKFLOW_MAX_ROWS:]
             payload = build_image_workflow_trusted_diff(
                 args.item_number,
                 rapid_rows,
                 trusted_rows,
                 trusted_tool=args.trusted_tool,
+                rapid_truncated=rapid_truncated,
+                trusted_truncated=trusted_truncated,
             )
             payload["command"] = "image-workflow-validate"
             payload["rapid_output"] = str(rapid_path)
             payload["trusted_output"] = str(trusted_path)
             payload["rapid_row_count"] = len(rapid_rows)
             payload["trusted_row_count"] = len(trusted_rows)
+            payload["row_cap"] = IMAGE_WORKFLOW_MAX_ROWS
             if args.output:
                 output_path = resolved_path(args.output)
                 output_path.parent.mkdir(parents=True, exist_ok=True)
