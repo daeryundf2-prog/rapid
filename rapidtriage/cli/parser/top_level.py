@@ -11,7 +11,7 @@ from .analyze import (
     register_search_commands,
     register_source_commands,
 )
-from .benchmark import register_benchmark_commands, register_large_database_commands
+from .benchmark import register_benchmark_commands, register_sqlite_commands
 from .case import (
     register_case_bookmark_command,
     register_case_catalog_command,
@@ -41,7 +41,7 @@ from .scan import (
     register_file_commands,
 )
 from .system import (
-    register_plugin_commands,
+    register_keyword_pack_command,
     register_system_commands,
     register_web_command,
 )
@@ -91,14 +91,10 @@ def build_parser() -> argparse.ArgumentParser:
               rapidtriage evidence ./case.E01
               rapidtriage benchmark --output-dir ./rapidtriage-benchmark --file-count 1000
               rapidtriage validation --output-dir ./rapidtriage-validation --overwrite
-              rapidtriage commercial-readiness --output-dir ./commercial-readiness --json
               rapidtriage cross-tool-validate --rapid-output rapidtriage-artifacts-eventlog.json --reference-output evtxecmd=EvtxECmd.csv
-              rapidtriage confidence-dashboard ./rapidtriage-run --json
               rapidtriage case-catalog --add-run ./rapidtriage-run --case-id CASE-001 --list
               rapidtriage timeline-export ./rapidtriage-run --source artifacts --output timeline-export.json
-              rapidtriage normalize ./rapidtriage-run --output normalized-case.json
               rapidtriage bundle ./rapidtriage-case.json --allowed-root /cases/mount --output-dir ./submission-bundle
-              rapidtriage plugins --list
               rapidtriage doctor --json
               rapidtriage web --host 127.0.0.1 --port 8765
             """
@@ -136,13 +132,13 @@ def build_parser() -> argparse.ArgumentParser:
     register_case_db_export_commands(sub)
     register_evidence_image_commands(sub)
     register_benchmark_commands(sub)
-    register_large_database_commands(sub)
+    register_sqlite_commands(sub)
     register_validation_package_commands(sub)
     register_trusted_diff_commands(sub)
     register_reproducibility_command(sub)
     register_case_catalog_command(sub)
     register_case_report_commands(sub)
-    register_plugin_commands(sub)
+    register_keyword_pack_command(sub)
     register_case_bookmark_command(sub)
     register_run_command(sub)
     register_run_control_commands(sub)

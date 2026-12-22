@@ -11,7 +11,6 @@ from ..artifacts.email_external import (
     run_email_external_parse,
 )
 from ..artifacts.media import MediaImageProvider
-from ..core.artifact_taxonomy import build_taxonomy_audit
 from ..core.artifacts import media_hash_audit_files
 from ..core.audit import audit_path_for, write_audit_record
 from ..core.compare import CompareError, compare_many_paths, compare_paths
@@ -19,7 +18,6 @@ from ..core.docs import build_manifest, query_docs_index, run_docs_search, write
 from ..core.extract import DEFAULT_EXTRACT_MANIFEST_NAME, ExtractError, run_extract
 from ..core.files import FileScanError, build_known_good_index_payload, run_files_scan
 from ..core.input_root import resolve_input_root
-from ..core.normalize import NormalizationError, build_normalized_case
 from ..core.textnorm import normalize_search_text
 from .helpers import optional_path, print_json, resolved_path
 
@@ -355,59 +353,6 @@ def handle_known_good_index(args: argparse.Namespace, parser: argparse.ArgumentP
 
 
 
-def handle_normalize(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_set) -> int:
-        try:
-            payload = build_normalized_case(resolved_path(args.run_output), case_id=args.case_id)
-        except (NormalizationError, OSError, json.JSONDecodeError) as exc:
-            parser.error(str(exc))
-        output = resolved_path(args.output)
-        write_result(payload, output)
-        if args.json:
-            print_json(payload)
-        else:
-            print(f"Saved normalized case JSON: {output}")
-            print(f"Models: {payload['summary']}")
-        return 0
-
-
-
-def handle_taxonomy_audit(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_set) -> int:
-        repo_root = resolved_path(args.repo_root)
-        output = resolved_path(args.output)
-        payload = build_taxonomy_audit(repo_root)
-        write_result(payload, output)
-        if args.json:
-            print_json(payload)
-        else:
-            summary = payload["summary"]
-            print("RapidTriage forensic artifact taxonomy audit")
-            print(f"Saved taxonomy audit JSON: {output}")
-            print(
-                "Targets: "
-                f"{summary['target_count']}  Covered: {summary['covered_count']}  "
-                f"Partial: {summary['partial_count']}  Missing: {summary['missing_count']}"
-            )
-            print(
-                "Implementation evidence: "
-                f"collectors={summary['collector_count']}  "
-                f"artifact_type_literals={summary['artifact_type_literal_count']}"
-            )
-            priority_missing = payload.get("priority_missing")
-            if isinstance(priority_missing, list) and priority_missing:
-                print("Priority missing targets:")
-                for item in priority_missing[:8]:
-                    if isinstance(item, dict):
-                        print(f"- {item.get('id')}: {item.get('title')}")
-            priority_partial = payload.get("priority_partial")
-            if isinstance(priority_partial, list) and priority_partial:
-                print("Priority partial targets:")
-                for item in priority_partial[:8]:
-                    if isinstance(item, dict):
-                        print(f"- {item.get('id')}: {item.get('title')}")
-        return 1 if args.strict and not payload["summary"]["strict_pass"] else 0
-
-
-
 def handle_email_external_parse(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_set) -> int:
         try:
             payload = run_email_external_parse(
@@ -440,7 +385,5 @@ HANDLERS = {
     "extract": handle_extract,
     "compare": handle_compare,
     "known-good-index": handle_known_good_index,
-    "normalize": handle_normalize,
-    "taxonomy-audit": handle_taxonomy_audit,
     "email-external-parse": handle_email_external_parse,
 }

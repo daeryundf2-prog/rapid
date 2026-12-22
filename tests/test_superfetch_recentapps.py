@@ -19,7 +19,6 @@ from rapidtriage.artifacts.windows.prefetch import WindowsPrefetchProvider
 from rapidtriage.artifacts.windows.registry import WindowsRegistryProvider
 from rapidtriage.artifacts.windows.registry_depth import RECENT_APPS_ARTIFACT_TYPES
 from rapidtriage.core.artifact_domains import artifact_type_domain
-from rapidtriage.core.artifact_taxonomy import KNOWN_DYNAMIC_ARTIFACT_TYPES
 from rapidtriage.core.timeline import TIMELINE_FIELD_MAP
 from rapidtriage.core.triage_rules import load_catalog
 from tests import registry_depth_fixtures as fx
@@ -277,7 +276,6 @@ class ExecutionGapRegistrationTests(unittest.TestCase):
 
     def test_types_are_registered_in_the_taxonomy_and_execution_domain(self) -> None:
         for artifact_type in RECENT_APPS_ARTIFACT_TYPES:
-            self.assertIn(artifact_type, KNOWN_DYNAMIC_ARTIFACT_TYPES)
             self.assertEqual(artifact_type_domain("windows-registry", artifact_type), "execution")
         for artifact_type in ("superfetch-db", "superfetch-path-candidate"):
             self.assertEqual(artifact_type_domain("windows-prefetch", artifact_type), "execution")

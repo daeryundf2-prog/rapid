@@ -15,7 +15,6 @@ from rapidtriage.core.bundle import (
     court_exhibit_core_accuracy_gates,
     tamper_evident_bundle_core_accuracy_gates,
 )
-from rapidtriage.core.normalize import normalize_artifacts
 from rapidtriage.core.sample_case import run_sample_workflow
 from rapidtriage.core.validation import (
     build_known_answer_trusted_diff,
@@ -136,10 +135,8 @@ class RapidTriageFinalRoadmapTests(unittest.TestCase):
 
         self.assertIn("timeline-export", commands)
         self.assertIn("--event-type", commands["timeline-export"].format_help())
-        self.assertIn("normalize", commands)
         self.assertIn("bundle", commands)
         self.assertIn("--allowed-root", commands["bundle"].format_help())
-        self.assertIn("plugins", commands)
         self.assertIn("validation", commands)
         self.assertIn("--output-dir", commands["validation"].format_help())
         self.assertIn("--known-answer-manifest", commands["validation"].format_help())
@@ -197,13 +194,12 @@ class RapidTriageFinalRoadmapTests(unittest.TestCase):
             self.assertEqual(artifact_manifest["artifact_count"], 2)
             self.assertTrue(all(item["sha256"] for item in artifact_manifest["artifacts"]))
 
-    def test_timeline_export_and_normalize_outputs(self) -> None:
+    def test_timeline_export_output(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             root = Path(tmp_dir)
             sample = run_sample_workflow(root / "sample", overwrite=True, read_only=True)
             run_output = Path(sample["run"]["output_dir"])
             timeline_output = root / "timeline-export.json"
-            normalize_output = root / "normalized.json"
 
             timeline_exit = main(
                 [
@@ -215,58 +211,12 @@ class RapidTriageFinalRoadmapTests(unittest.TestCase):
                     "10",
                 ]
             )
-            normalize_exit = main(
-                [
-                    "normalize",
-                    str(run_output),
-                    "--case-id",
-                    "CASE-NORMALIZED",
-                    "--output",
-                    str(normalize_output),
-                ]
-            )
 
             self.assertEqual(timeline_exit, 0)
-            self.assertEqual(normalize_exit, 0)
             timeline_payload = json.loads(timeline_output.read_text(encoding="utf-8"))
-            normalized_payload = json.loads(normalize_output.read_text(encoding="utf-8"))
             self.assertEqual(timeline_payload["command"], "timeline-export")
             self.assertLessEqual(timeline_payload["summary"]["event_count"], 10)
             self.assertTrue(timeline_payload["events"][0]["event_id"].startswith("evt-"))
-            self.assertEqual(normalized_payload["command"], "normalize")
-            self.assertEqual(normalized_payload["case"]["case_id"], "CASE-NORMALIZED")
-            self.assertGreaterEqual(normalized_payload["summary"]["file_record_count"], 1)
-            self.assertIn("artifacts", normalized_payload["models"])
-
-    def test_normalize_artifacts_promotes_parser_confidence(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp_dir:
-            artifacts_path = Path(tmp_dir) / "artifacts-media.json"
-            artifacts_path.write_text(
-                json.dumps(
-                    {
-                        "artifacts": [
-                            {
-                                "provider": "media-image-artifacts",
-                                "artifact_type": "media-image",
-                                "path": "/case/screen.png",
-                                "details": {
-                                    "parser": "media-image",
-                                    "parser_version": "media-image-v3",
-                                    "parser_confidence": 0.86,
-                                    "entry_name": "screen.png",
-                                },
-                            }
-                        ]
-                    }
-                ),
-                encoding="utf-8",
-            )
-
-            rows = normalize_artifacts({"artifacts_media": str(artifacts_path)})
-
-            self.assertEqual(rows[0]["parser"], "media-image")
-            self.assertEqual(rows[0]["parser_version"], "media-image-v3")
-            self.assertEqual(rows[0]["confidence"], 0.86)
 
     def test_bundle_command_builds_submission_archive_with_integrity_hash(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
@@ -494,41 +444,6 @@ class RapidTriageFinalRoadmapTests(unittest.TestCase):
             selected = json.loads((bundle_dir / "rapidtriage-selected-evidence.json").read_text(encoding="utf-8"))
             self.assertEqual(selected["items"][0]["hash_status"], "hashed")
             self.assertIn("note", selected["items"][0])
-
-    def test_plugins_command_lists_builtins_and_validates_external_manifest(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp_dir:
-            root = Path(tmp_dir)
-            plugin_dir = root / "plugins" / "sample"
-            plugin_dir.mkdir(parents=True)
-            manifest = plugin_dir / "plugin.json"
-            manifest.write_text(
-                json.dumps(
-                    {
-                        "id": "sample.parser",
-                        "name": "Sample Parser",
-                        "version": "0.1",
-                        "kind": "parser",
-                        "entrypoint": "sample.parser:parse",
-                    }
-                ),
-                encoding="utf-8",
-            )
-            stdout = io.StringIO()
-
-            with contextlib.redirect_stdout(stdout):
-                exit_code = main(["plugins", "--plugin-dir", str(root / "plugins"), "--json"])
-
-            self.assertEqual(exit_code, 0)
-            payload = json.loads(stdout.getvalue())
-            plugin_ids = {plugin["id"] for plugin in payload["plugins"]}
-            self.assertIn("rapidtriage.files", plugin_ids)
-            self.assertIn("rapidtriage.local-ioc-enrichment", plugin_ids)
-            self.assertIn("sample.parser", plugin_ids)
-            enrichment = next(plugin for plugin in payload["plugins"] if plugin["id"] == "rapidtriage.local-ioc-enrichment")
-            self.assertEqual(enrichment["kind"], "ti-enrichment")
-            self.assertFalse(enrichment["enabled"])
-            self.assertEqual(payload["summary"]["error_count"], 0)
-
 
 if __name__ == "__main__":
     unittest.main()

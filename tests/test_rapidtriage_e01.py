@@ -28,7 +28,6 @@ from rapidtriage.core.e01 import (
     build_e01_report_grade_validation_plan,
     build_e01_segment_set_profile,
     build_image_workflow_trusted_diff,
-    build_windows11_e01_known_answer_manifest,
     collect_tool_preflight,
     e01_failure_guidance,
     e01_preflight_summary,
@@ -38,12 +37,6 @@ from rapidtriage.core.e01 import (
     parse_mmls_partitions,
     select_mmls_filesystem,
     tsk_recover_timeout_seconds,
-)
-from rapidtriage.core.e01_smoke import (
-    E01_STAGE_STATUS_RUN_COPY_NAME,
-    E01_STAGE_STATUS_RUN_OUTPUT_KEY,
-    register_stage_status_with_run,
-    run_windows11_e01_smoke,
 )
 from rapidtriage.core.run import (
     RunProgress,
@@ -119,42 +112,6 @@ def _output_root(directory: Path, stats: dict[str, int]) -> Any:
 
 
 class RapidTriageE01Tests(unittest.TestCase):
-    def test_windows11_e01_known_answer_manifest_records_source_expected_outputs_and_validation_gates(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp_dir:
-            root = Path(tmp_dir)
-            e01_path = root / "case.E01"
-            e01_path.write_bytes(b"EVF-known-answer")
-
-            manifest = build_windows11_e01_known_answer_manifest(
-                e01_path,
-                case_id="CASE-E01-001",
-                expected_partition_start_sector=2048,
-                expected_artifacts=["Security.evtx has event 4624", "$MFT contains Users/alice/Documents"],
-                validation_commands=["rapidtriage evidence case.E01 --json"],
-            )
-
-            self.assertEqual(manifest["schema"], "rapidforensic-windows11-e01-known-answer-manifest-v1")
-            self.assertEqual(manifest["case_id"], "CASE-E01-001")
-            self.assertEqual(manifest["status"], "draft-needs-execution")
-            self.assertFalse(manifest["commercial_grade_ready"])
-            self.assertEqual(manifest["source_image"]["integrity"]["hash_status"], "computed")
-            self.assertEqual(manifest["source_image"]["segment_set_profile"]["segment_count"], 1)
-            self.assertEqual(manifest["expected"]["partitions"][0]["start_sector"], 2048)
-            self.assertEqual(len(manifest["expected"]["high_value_artifacts"]), 2)
-            self.assertEqual(manifest["validation_commands"][0]["status"], "not-run")
-            self.assertIn("e01-hash", manifest["validation_commands"][0]["command"])
-            validation_plan = manifest["report_grade_validation_plan"]
-            self.assertEqual(validation_plan["profile_version"], "e01-ex01-report-grade-validation-plan-v1")
-            self.assertEqual(validation_plan["gap_id"], "#22")
-            self.assertIn("source-full-hash", {row["id"] for row in validation_plan["validation_commands"]})
-            self.assertIn("trusted-workflow-diff", {row["id"] for row in validation_plan["validation_commands"]})
-            self.assertIn("partition-and-recovery-diff", validation_plan["blocking_slot_ids"])
-            self.assertEqual(len(validation_plan["manifest_sha256"]), 64)
-            self.assertEqual(manifest["core_accuracy_gates"][0]["gap_id"], "#22")
-            self.assertIn("source hash and segment integrity", manifest["core_accuracy_gates"][0]["satisfied_checks"])
-            self.assertIn("partition offset correctness", manifest["core_accuracy_gates"][0]["satisfied_checks"])
-            self.assertEqual(len(manifest["manifest_sha256"]), 64)
-
     def test_e01_report_grade_validation_plan_preserves_commands_slots_and_blockers(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             root = Path(tmp_dir)
@@ -195,160 +152,6 @@ class RapidTriageE01Tests(unittest.TestCase):
             self.assertIn("corrupt-encrypted-corpus", [slot["id"] for slot in plan["evidence_slots"]])
             self.assertEqual(plan["expected_artifacts"][0]["description"], "Security.evtx event 4624")
             self.assertEqual(len(plan["manifest_sha256"]), 64)
-
-    def test_e01_known_answer_cli_writes_manifest(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp_dir:
-            root = Path(tmp_dir)
-            e01_path = root / "case.E01"
-            output = root / "known-answer.json"
-            e01_path.write_bytes(b"EVF-cli")
-
-            exit_code = main(
-                [
-                    "e01-known-answer",
-                    str(e01_path),
-                    "--case-id",
-                    "CASE-CLI",
-                    "--expected-partition-start-sector",
-                    "2048",
-                    "--expected-artifact",
-                    "Security.evtx event 4624",
-                    "--output",
-                    str(output),
-                ]
-            )
-
-            self.assertEqual(exit_code, 0)
-            payload = json.loads(output.read_text(encoding="utf-8"))
-            self.assertEqual(payload["case_id"], "CASE-CLI")
-            self.assertEqual(payload["expected"]["partitions"][0]["start_sector"], 2048)
-            self.assertEqual(payload["expected"]["high_value_artifacts"][0]["description"], "Security.evtx event 4624")
-
-    def test_e01_smoke_records_known_answer_preflight_and_blocked_run(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp_dir:
-            root = Path(tmp_dir)
-            e01_path = root / "case.E01"
-            output_dir = root / "smoke"
-            e01_path.write_bytes(b"EVF-smoke")
-
-            payload = run_windows11_e01_smoke(
-                e01_path,
-                output_dir=output_dir,
-                case_id="CASE-SMOKE",
-                expected_partition_start_sector=2048,
-                expected_artifacts=["Security.evtx event 4624"],
-            )
-
-            self.assertEqual(payload["schema"], "rapidforensic-e01-smoke-report-v1")
-            self.assertEqual(payload["case_id"], "CASE-SMOKE")
-            self.assertEqual(payload["status"], "blocked")
-            self.assertFalse(payload["commercial_grade_ready"])
-            self.assertTrue((output_dir / "windows11-e01-known-answer.json").is_file())
-            self.assertTrue((output_dir / "rapidtriage-evidence-preflight.json").is_file())
-            self.assertTrue((output_dir / "rapidforensic-e01-validation-plan.json").is_file())
-            self.assertTrue((output_dir / "rapidforensic-e01-smoke.json").is_file())
-            self.assertTrue((output_dir / "rapidforensic-e01-workflow-stage-status.json").is_file())
-            stage_status = {stage["id"]: stage["status"] for stage in payload["stages"]}
-            self.assertEqual(stage_status["known-answer-manifest"], "complete")
-            self.assertEqual(stage_status["evidence-preflight"], "blocked")
-            self.assertEqual(stage_status["report-grade-validation-plan"], "complete")
-            self.assertEqual(stage_status["triage-run"], "blocked")
-            self.assertEqual(payload["stage_status"]["schema"], "rapidforensic-e01-workflow-stage-status-v1")
-            self.assertEqual(payload["stage_status"]["stage_counts"]["blocked"], 2)
-            self.assertEqual(payload["stage_status"]["blocked_stage_ids"], ["evidence-preflight", "triage-run"])
-            self.assertEqual(
-                payload["stage_status"]["qc_links"]["validation_plan"],
-                str((output_dir / "rapidforensic-e01-validation-plan.json").resolve()),
-            )
-            self.assertEqual(payload["outputs"]["stage_status"]["exists"], True)
-            self.assertEqual(payload["outputs"]["validation_plan"]["exists"], True)
-            self.assertEqual(payload["report_grade_validation_plan"]["profile_version"], "e01-ex01-report-grade-validation-plan-v1")
-            self.assertIn("trusted-workflow-diff", {row["id"] for row in payload["report_grade_validation_plan"]["validation_commands"]})
-            self.assertEqual(payload["known_answer_manifest"]["expected"]["partitions"][0]["start_sector"], 2048)
-            self.assertIn("failure_guidance", payload["run_error"])
-            self.assertIsNone(payload["outputs"]["smoke_report"]["sha256"])
-            self.assertIn("Self-referential", payload["outputs"]["smoke_report"]["hash_note"])
-
-    def test_register_stage_status_with_run_copies_and_registers_output(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp_dir:
-            root = Path(tmp_dir)
-            run_dir = root / "run"
-            run_dir.mkdir()
-            stage_status_path = root / "rapidforensic-e01-workflow-stage-status.json"
-            stage_status_path.write_text(
-                json.dumps({"schema": "rapidforensic-e01-workflow-stage-status-v1", "stages": []}),
-                encoding="utf-8",
-            )
-            (run_dir / "rapidtriage-run-summary.json").write_text(
-                json.dumps({"outputs": {"summary": "rapidtriage-run-summary.json"}}),
-                encoding="utf-8",
-            )
-
-            copy_path = register_stage_status_with_run(run_dir, stage_status_path)
-
-            self.assertIsNotNone(copy_path)
-            self.assertTrue(copy_path.is_file())
-            self.assertEqual(copy_path.name, E01_STAGE_STATUS_RUN_COPY_NAME)
-            summary = json.loads((run_dir / "rapidtriage-run-summary.json").read_text(encoding="utf-8"))
-            self.assertEqual(
-                summary["outputs"][E01_STAGE_STATUS_RUN_OUTPUT_KEY],
-                E01_STAGE_STATUS_RUN_COPY_NAME,
-            )
-            self.assertEqual(summary["outputs"]["summary"], "rapidtriage-run-summary.json")
-            copied = json.loads(copy_path.read_text(encoding="utf-8"))
-            self.assertEqual(copied["schema"], "rapidforensic-e01-workflow-stage-status-v1")
-
-    def test_register_stage_status_with_run_without_summary_still_copies(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp_dir:
-            root = Path(tmp_dir)
-            run_dir = root / "run"
-            run_dir.mkdir()
-            stage_status_path = root / "rapidforensic-e01-workflow-stage-status.json"
-            stage_status_path.write_text(json.dumps({"stages": []}), encoding="utf-8")
-
-            copy_path = register_stage_status_with_run(run_dir, stage_status_path)
-
-            self.assertIsNotNone(copy_path)
-            self.assertTrue(copy_path.is_file())
-            self.assertFalse((run_dir / "rapidtriage-run-summary.json").exists())
-
-    def test_register_stage_status_with_missing_source_returns_none(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp_dir:
-            root = Path(tmp_dir)
-            run_dir = root / "run"
-            run_dir.mkdir()
-
-            self.assertIsNone(register_stage_status_with_run(run_dir, root / "missing.json"))
-
-    def test_e01_smoke_cli_writes_single_case_outputs(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp_dir:
-            root = Path(tmp_dir)
-            e01_path = root / "case.E01"
-            output_dir = root / "smoke-cli"
-            e01_path.write_bytes(b"EVF-smoke-cli")
-
-            exit_code = main(
-                [
-                    "e01-smoke",
-                    str(e01_path),
-                    "--output-dir",
-                    str(output_dir),
-                    "--case-id",
-                    "CASE-SMOKE-CLI",
-                    "--expected-partition-start-sector",
-                    "2048",
-                ]
-            )
-
-            self.assertEqual(exit_code, 0)
-            payload = json.loads((output_dir / "rapidforensic-e01-smoke.json").read_text(encoding="utf-8"))
-            self.assertEqual(payload["case_id"], "CASE-SMOKE-CLI")
-            self.assertEqual(payload["status"], "blocked")
-            self.assertEqual(payload["outputs"]["known_answer_manifest"]["exists"], True)
-            self.assertEqual(payload["outputs"]["evidence_preflight"]["exists"], True)
-            self.assertEqual(payload["outputs"]["validation_plan"]["exists"], True)
-            self.assertEqual(payload["outputs"]["stage_status"]["exists"], True)
-            self.assertEqual(payload["outputs"]["smoke_report"]["exists"], True)
 
     def test_mmls_partition_selection_prefers_largest_supported_filesystem(self) -> None:
         text = """

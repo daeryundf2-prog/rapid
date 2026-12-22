@@ -363,7 +363,6 @@ class CoreHelperGoldenTests(unittest.TestCase):
 
     def test_sha256_file_copies_match_artifact_store(self) -> None:
         locations = [
-            ("rapidtriage.core.macos_live_smoke", "sha256_file"),
             ("rapidtriage.core.sqlite_wal", "file_sha256"),
             ("rapidtriage.core.artifact_store", "sha256_file"),
         ]

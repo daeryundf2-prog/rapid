@@ -9,7 +9,6 @@ from pathlib import Path
 from ..core.cross_tool import (
         CrossToolValidationError,
         build_cross_tool_validation_report,
-        write_usn_state_replay_known_answer_template,
 )
 from ..core.e01 import build_image_workflow_trusted_diff
 from ..core.known_answer_qc import run_known_answer_qc
@@ -145,26 +144,6 @@ def handle_image_workflow_validate(args: argparse.Namespace, parser: argparse.Ar
 
 
 
-def handle_usn_state_replay_template(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_set) -> int:
-        try:
-            payload = write_usn_state_replay_known_answer_template(
-                resolved_path(args.output),
-                include_examples=not args.empty,
-            )
-        except OSError as exc:
-            parser.error(str(exc))
-        if args.json:
-            print_json(payload)
-        else:
-            print("RapidTriage USN state replay known-answer template")
-            print(f"Saved CSV: {payload['csv_path']}")
-            print(f"Saved manifest: {payload['manifest_path']}")
-            print(f"Rows: {payload['row_count']}")
-            print(f"Trusted tool name: {payload['trusted_tool_name']}")
-        return 0
-
-
-
 def handle_run_attach_validation_diff(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_set) -> int:
         diff_outputs = {
             name: resolved_path(path)
@@ -223,7 +202,6 @@ HANDLERS = {
     "known-answer-qc": handle_known_answer_qc,
     "cross-tool-validate": handle_cross_tool_validate,
     "image-workflow-validate": handle_image_workflow_validate,
-    "usn-state-replay-template": handle_usn_state_replay_template,
     "run-attach-validation-diff": handle_run_attach_validation_diff,
     "reproducibility-kit": handle_reproducibility_kit,
 }

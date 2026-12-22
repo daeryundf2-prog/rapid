@@ -20,18 +20,10 @@ from ..core.artifacts import (
 from ..core.audit import audit_path_for, write_audit_record
 from ..core.docs import write_result
 from ..core.doctor import format_doctor_text, run_doctor
-from ..core.enterprise import build_enterprise_policy
 from ..core.files import MOBILE_INNER_DIR_NAME, path_is_within
 from ..core.input_root import resolve_input_root
 from ..core.jobs import default_run_output_dir
 from ..core.keyword_packs import keyword_pack_library_assessment, list_keyword_packs
-from ..core.plugins import (
-    PluginError,
-    load_plugin_registry,
-    read_plugin_manifest,
-    validate_plugin_manifest,
-)
-from ..core.rearchitecture import build_rearchitecture_status
 from ..core.review_carryover import CARRYOVER_FILE_NAME, carry_review_decisions
 from ..core.rules import RuleConfigError, load_rule_set
 from ..core.run import (
@@ -854,50 +846,6 @@ def handle_doctor(args: argparse.Namespace, parser: argparse.ArgumentParser, rul
 
 
 
-def handle_enterprise_policy(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_set) -> int:
-        payload = build_enterprise_policy()
-        if args.json:
-            print_json(payload)
-        else:
-            print("RapidTriage enterprise policy")
-            print(f"Telemetry enabled: {payload['telemetry']['enabled']}")
-            print(f"License required: {payload['license_activation']['required']}")
-            print(f"RBAC status: {payload['rbac']['status']}")
-            print(f"Multi-user server: {payload['multi_user_case_server']['status']}")
-        return 0
-
-
-
-def handle_rearchitecture_status(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_set) -> int:
-        payload = build_rearchitecture_status()
-        if args.json:
-            print_json(payload)
-        else:
-            print("RapidTriage re-architecture status")
-            print(f"Overall: {payload['overall_status']}")
-            print(f"Checks: {payload['passed_count']}/{payload['check_count']} passed")
-            focus = payload.get("focus_balance") if isinstance(payload.get("focus_balance"), dict) else {}
-            if focus:
-                print(f"Focus lanes: {focus.get('lane_count')} ({', '.join(sorted(focus.get('lanes', {}).keys()))})")
-            if payload["blocked_count"]:
-                print(f"Blocked checks: {payload['blocked_count']}")
-            plan_items = payload.get("balanced_next_stage_plan")
-            if isinstance(plan_items, list) and plan_items:
-                print("Balanced 1-18 plan:")
-                for item in plan_items:
-                    if not isinstance(item, dict):
-                        continue
-                    print(
-                        f"- {item.get('number')}. {item.get('title')} "
-                        f"[{item.get('lane')}, {item.get('status')}]"
-                    )
-            print("Next steps:")
-            for item in payload["next_steps"]:
-                print(f"- {item}")
-        return 0
-
-
-
 def handle_worker_parse(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_set) -> int:
         env_worker = os.environ.get("RAPIDTRIAGE_RUST_WORKER") or ""
         client = (
@@ -929,29 +877,6 @@ def handle_worker_parse(args: argparse.Namespace, parser: argparse.ArgumentParse
 
 
 
-def handle_plugins(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_set) -> int:
-        try:
-            if args.validate:
-                plugin = validate_plugin_manifest(
-                    read_plugin_manifest(resolved_path(args.validate)),
-                    manifest_path=resolved_path(args.validate),
-                )
-                payload = {"command": "plugins", "validated": plugin, "plugins": [plugin], "errors": []}
-            else:
-                payload = load_plugin_registry([Path(path) for path in (args.plugin_dir or [])])
-        except PluginError as exc:
-            parser.error(str(exc))
-        if args.json:
-            print_json(payload)
-        else:
-            for plugin in payload.get("plugins", []):
-                print(f"- {plugin['id']} [{plugin['kind']}] {plugin['version']} enabled={plugin['enabled']}")
-            for error in payload.get("errors", []):
-                print(f"! {error['path']}: {error['error']}")
-        return 0
-
-
-
 def handle_keyword_packs(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_set) -> int:
         payload = {
             "command": "keyword-packs",
@@ -977,9 +902,6 @@ HANDLERS = {
     "artifacts": handle_artifacts,
     "web": handle_web,
     "doctor": handle_doctor,
-    "enterprise-policy": handle_enterprise_policy,
-    "rearchitecture-status": handle_rearchitecture_status,
     "worker-parse": handle_worker_parse,
-    "plugins": handle_plugins,
     "keyword-packs": handle_keyword_packs,
 }

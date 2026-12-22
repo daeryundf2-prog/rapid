@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import contextlib
-import csv
 import io
 import json
 import tempfile
@@ -14,56 +13,6 @@ from rapidtriage.core.cross_tool import build_cross_tool_validation_report
 
 
 class RapidTriageCrossToolTests(unittest.TestCase):
-    def test_usn_state_replay_template_command_writes_csv_and_manifest(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp_dir:
-            root = Path(tmp_dir)
-            output = root / "usn-state-replay-known-answer.csv"
-
-            stdout = io.StringIO()
-            with contextlib.redirect_stdout(stdout):
-                exit_code = main(
-                    [
-                        "usn-state-replay-template",
-                        "--output",
-                        str(output),
-                        "--json",
-                    ]
-                )
-
-            self.assertEqual(exit_code, 0)
-            payload = json.loads(stdout.getvalue())
-            self.assertEqual(payload["profile_version"], "usn-state-replay-known-answer-template-v1")
-            self.assertEqual(payload["trusted_tool_name"], "known-answer-state-replay")
-            self.assertEqual(payload["row_count"], 4)
-            self.assertTrue(output.is_file())
-            manifest = Path(payload["manifest_path"])
-            self.assertTrue(manifest.is_file())
-            self.assertEqual(len(payload["csv_sha256"]), 64)
-            self.assertEqual(len(payload["manifest_sha256"]), 64)
-            with output.open("r", encoding="utf-8-sig", newline="") as handle:
-                rows = list(csv.DictReader(handle))
-            self.assertEqual(len(rows), 4)
-            self.assertEqual(rows[0]["Transition"], "create")
-            self.assertEqual(rows[-1]["Transition"], "delete")
-            self.assertIn("cross-tool-validate", payload["cross_tool_command_template"])
-
-    def test_usn_state_replay_template_command_can_write_headers_only(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp_dir:
-            output = Path(tmp_dir) / "empty-state-replay.csv"
-
-            stdout = io.StringIO()
-            with contextlib.redirect_stdout(stdout):
-                exit_code = main(["usn-state-replay-template", "--output", str(output), "--empty", "--json"])
-
-            self.assertEqual(exit_code, 0)
-            payload = json.loads(stdout.getvalue())
-            self.assertEqual(payload["row_count"], 0)
-            with output.open("r", encoding="utf-8-sig", newline="") as handle:
-                rows = list(csv.DictReader(handle))
-                self.assertEqual(handle.name, str(output))
-            self.assertEqual(rows, [])
-            self.assertIn("USN", payload["csv_columns"])
-
     def test_cross_tool_validate_compares_nested_usn_state_replay_transitions(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             root = Path(tmp_dir)

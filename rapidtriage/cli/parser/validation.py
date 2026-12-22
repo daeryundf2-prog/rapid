@@ -40,7 +40,7 @@ def register_validation_package_commands(sub: argparse._SubParsersAction) -> Non
 
 
 def register_trusted_diff_commands(sub: argparse._SubParsersAction) -> None:
-    """cross-tool-validate, image-workflow-validate, usn-state-replay-template and run-attach-validation-diff."""
+    """cross-tool-validate, image-workflow-validate and run-attach-validation-diff."""
     cross_tool = sub.add_parser(
         "cross-tool-validate",
         help="Compare RapidTriage output against external forensic tool exports",
@@ -128,23 +128,6 @@ def register_trusted_diff_commands(sub: argparse._SubParsersAction) -> None:
     )
     image_workflow_validate.add_argument("--output", help="Optional JSON trusted-diff path")
     image_workflow_validate.add_argument("--json", action="store_true", help="Print machine-readable JSON")
-
-    usn_state_template = sub.add_parser(
-        "usn-state-replay-template",
-        help="Write a known-answer CSV template for USN state replay validation",
-        description="Write a USN create/rename/delete state replay known-answer CSV and manifest for cross-tool validation",
-        formatter_class=argparse.RawDescriptionHelpFormatter,
-        epilog=textwrap.dedent(
-            """\
-            Examples:
-              rapidtriage usn-state-replay-template --output ./usn-state-replay-known-answer.csv
-              rapidtriage usn-state-replay-template --output ./usn-state-replay-known-answer.csv --empty --json
-            """
-        ),
-    )
-    usn_state_template.add_argument("--output", required=True, help="CSV template output path")
-    usn_state_template.add_argument("--empty", action="store_true", help="Write headers only, without example rows")
-    usn_state_template.add_argument("--json", action="store_true", help="Print machine-readable manifest JSON")
 
     run_attach_validation_diff = sub.add_parser(
         "run-attach-validation-diff",

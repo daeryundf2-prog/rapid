@@ -260,7 +260,7 @@ def register_case_catalog_command(sub: argparse._SubParsersAction) -> None:
 
 
 def register_case_report_commands(sub: argparse._SubParsersAction) -> None:
-    """timeline-export, normalize, bundle and report-numbers."""
+    """timeline-export, bundle and report-numbers."""
     timeline_export = sub.add_parser(
         "timeline-export",
         help="Export an AXIOM-style normalized timeline from a completed run",
@@ -284,16 +284,6 @@ def register_case_report_commands(sub: argparse._SubParsersAction) -> None:
     )
     timeline_export.add_argument("--output", default="rapidtriage-timeline-export.json", help="JSON output path")
     timeline_export.add_argument("--json", action="store_true", help="Print machine-readable JSON")
-
-    normalize = sub.add_parser(
-        "normalize",
-        help="Normalize completed run outputs into stable forensic model collections",
-        description="Normalize completed run outputs into stable forensic model collections",
-    )
-    normalize.add_argument("run_output", help="Completed run output directory or summary JSON")
-    normalize.add_argument("--case-id", help="Case ID to write into the normalized model")
-    normalize.add_argument("--output", default="rapidtriage-normalized-case.json", help="JSON output path")
-    normalize.add_argument("--json", action="store_true", help="Print machine-readable JSON")
 
     bundle = sub.add_parser(
         "bundle",

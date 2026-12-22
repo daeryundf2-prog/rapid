@@ -67,7 +67,6 @@ from .tools import (
 from .trusted_diff import build_image_workflow_trusted_diff
 from .validation_plan import (
     build_e01_report_grade_validation_plan,
-    build_windows11_e01_known_answer_manifest,
 )
 from .workflow import (
     build_e01_ex01_integrated_workflow_manifest,
@@ -97,7 +96,6 @@ __all__ = [
     "build_image_workflow_trusted_diff",
     "build_recovered_root_manifest",
     "build_tsk_recover_recovery_scope",
-    "build_windows11_e01_known_answer_manifest",
     "collect_tool_preflight",
     "command_record",
     "default_runner",
