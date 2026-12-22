@@ -12,10 +12,6 @@ from .reg_export import export_sources, read_export_lines
 from .rows import DepthStats, timestamp_kind
 from .sources import HiveKeySource
 
-# ---------------------------------------------------------------------------
-# Hive integration
-# ---------------------------------------------------------------------------
-
 
 def hive_kind_for_path(path: Path) -> str:
     upper = path.name.upper()

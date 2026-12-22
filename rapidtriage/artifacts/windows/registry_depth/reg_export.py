@@ -13,10 +13,6 @@ from .rows import DepthStats
 from .sources import ExportKeySource
 from .values import text
 
-# ---------------------------------------------------------------------------
-# .reg export integration
-# ---------------------------------------------------------------------------
-
 EXPORT_ROOTS: tuple[tuple[str, str, str], ...] = (
     ("hkey_local_machine\\software\\", "SOFTWARE", "HKLM\\SOFTWARE"),
     ("hklm\\software\\", "SOFTWARE", "HKLM\\SOFTWARE"),

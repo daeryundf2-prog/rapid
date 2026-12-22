@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from collections.abc import Iterable
 
-from .rows import DepthRow
+from .rows import DepthRow, last_written_row
 from .sources import KeySource, KeyView
 from .values import base_name, filetime_text, text, value_ci
 
@@ -93,7 +93,7 @@ def office_identity_rows(source: KeySource) -> Iterable[DepthRow]:
             sign_in = text(value_ci(values, "SignInName")).strip()
             if not (email or sign_in or provider):
                 continue
-            yield DepthRow(
+            yield last_written_row(
                 artifact_type="office-identity",
                 label="Office 연결 계정",
                 view=identity,
@@ -109,7 +109,5 @@ def office_identity_rows(source: KeySource) -> Iterable[DepthRow]:
                     "identity_provider": text(value_ci(values, "IdP")).strip(),
                     "evidence_note": "Office에 로그인한 계정(회사·개인). 시각은 계정 키 마지막 기록입니다.",
                 },
-                timestamp=identity.last_written,
-                timestamp_label="last_written" if identity.last_written else "",
                 preview=f"{email or sign_in} ({OFFICE_PROVIDER_LABELS.get(provider.casefold(), provider) or '-'})",
             )

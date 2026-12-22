@@ -6,10 +6,6 @@ from dataclasses import dataclass
 
 from .constants import MAX_DEPTH_KEYS_PER_DECODER, MAX_SUBKEYS_PER_LIST
 
-# ---------------------------------------------------------------------------
-# Key sources
-# ---------------------------------------------------------------------------
-
 
 class RegistryValueMap(dict[str, object]):
     """Value name -> data. Keys keep the stored spelling for display; lookups follow Windows'

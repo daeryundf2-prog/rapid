@@ -6,7 +6,7 @@ import re
 from collections.abc import Iterable
 
 from .constants import EXPLORER
-from .rows import DepthRow
+from .rows import DepthRow, last_written_row
 from .sources import KeySource
 from .values import as_bytes, text, value_ci
 
@@ -34,7 +34,7 @@ def default_browser_rows(source: KeySource) -> Iterable[DepthRow]:
         prog_id = text(key.values.get("ProgId"))
         lowered = prog_id.casefold()
         browser = next((label for prefix, label in BROWSER_PROG_IDS if lowered.startswith(prefix)), "")
-        yield DepthRow(
+        yield last_written_row(
             "registry-default-browser",
             "기본 브라우저",
             key,
@@ -46,8 +46,6 @@ def default_browser_rows(source: KeySource) -> Iterable[DepthRow]:
                 "user_choice_hash": text(key.values.get("Hash")),
                 "timestamp_semantics": "UserChoice 키 마지막 기록 = 기본 브라우저를 마지막으로 설정한 시각(근사).",
             },
-            timestamp=key.last_written,
-            timestamp_label="last_written" if key.last_written else "",
             preview=f"{protocol}: {browser or prog_id}",
         )
 
@@ -64,7 +62,7 @@ def wallpaper_rows(source: KeySource) -> Iterable[DepthRow]:
         current = text(value_ci(desktop.values, "WallPaper")).strip()
         original = transcoded_image_cache_path(value_ci(desktop.values, "TranscodedImageCache"))
         if current or original:
-            yield DepthRow(
+            yield last_written_row(
                 artifact_type="desktop-wallpaper",
                 label="바탕 화면 배경(레지스트리)",
                 view=desktop,
@@ -78,8 +76,6 @@ def wallpaper_rows(source: KeySource) -> Iterable[DepthRow]:
                     "tile_wallpaper": text(value_ci(desktop.values, "TileWallpaper")),
                     "evidence_note": "WallPaper = 현재 배경 파일(보통 TranscodedWallpaper), TranscodedImageCache = 원본 이미지 경로.",
                 },
-                timestamp=desktop.last_written,
-                timestamp_label="last_written" if desktop.last_written else "",
                 preview=original or current,
             )
     history = source.key(f"{EXPLORER}\\Wallpapers")

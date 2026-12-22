@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 
 from .constants import EXPLORER, NETWORKLIST
-from .rows import DepthRow
+from .rows import DepthRow, last_written_row
 from .sources import KeySource, KeyView
 from .values import (
     as_bytes,
@@ -30,11 +30,6 @@ SHARE_KIND_LABELS = {
     "drive-letter": "드라이브 문자",
     "other": "기타",
 }
-
-
-# ---------------------------------------------------------------------------
-# Decoders: SOFTWARE
-# ---------------------------------------------------------------------------
 
 
 def network_profile_rows(source: KeySource) -> Iterable[DepthRow]:
@@ -148,7 +143,7 @@ def wlan_profile_rows(source: KeySource) -> Iterable[DepthRow]:
             metadata = source.key(f"{profile.rel}\\MetaData")
             meta = metadata.values if metadata is not None else {}
             ssid = channel_hints_ssid(meta.get("Channel Hints"))
-            yield DepthRow(
+            yield last_written_row(
                 "registry-wlan-profile",
                 "무선 프로필(WlanSvc)",
                 profile,
@@ -164,15 +159,8 @@ def wlan_profile_rows(source: KeySource) -> Iterable[DepthRow]:
                     "first_connected_at": "",
                     "last_connected_at": "",
                 },
-                timestamp=profile.last_written,
-                timestamp_label="last_written" if profile.last_written else "",
                 preview=f"Wi-Fi {ssid or profile.name}",
             )
-
-
-# ---------------------------------------------------------------------------
-# Decoders: NTUSER
-# ---------------------------------------------------------------------------
 
 
 def network_share_rows(source: KeySource) -> Iterable[DepthRow]:
@@ -187,7 +175,7 @@ def network_share_rows(source: KeySource) -> Iterable[DepthRow]:
             kind, share = "drive-letter", f"{name.upper()}:"
         else:
             kind, share = "other", name
-        yield DepthRow(
+        yield last_written_row(
             "registry-network-share",
             "네트워크 공유·마운트(MountPoints2)",
             entry,
@@ -203,8 +191,6 @@ def network_share_rows(source: KeySource) -> Iterable[DepthRow]:
                 "drive_letter": share if kind == "drive-letter" else "",
                 "mru_position": None,
             },
-            timestamp=entry.last_written,
-            timestamp_label="last_written" if entry.last_written else "",
             preview=share,
         )
     mru = source.key(f"{EXPLORER}\\Map Network Drive MRU")
@@ -240,7 +226,7 @@ def network_share_rows(source: KeySource) -> Iterable[DepthRow]:
     network = source.key("Network")
     for drive in source.subkeys(network) if network is not None else []:
         remote = text(drive.values.get("RemotePath"))
-        yield DepthRow(
+        yield last_written_row(
             "registry-network-share",
             "매핑 드라이브(Network)",
             drive,
@@ -258,7 +244,5 @@ def network_share_rows(source: KeySource) -> Iterable[DepthRow]:
                 "connection_type": as_int(drive.values.get("ConnectionType")),
                 "mru_position": None,
             },
-            timestamp=drive.last_written,
-            timestamp_label="last_written" if drive.last_written else "",
             preview=f"{drive.name.upper()}: → {remote}",
         )

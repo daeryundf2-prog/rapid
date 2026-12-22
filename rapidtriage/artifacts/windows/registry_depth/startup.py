@@ -4,13 +4,9 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 
-from .rows import DepthRow
+from .rows import DepthRow, last_written_row
 from .sources import KeySource
 from .values import as_bytes, filetime_text, text, value_ci
-
-# ---------------------------------------------------------------------------
-# Decoders: R5 L2 (startup items, logon banner, SSH clients, Office identities, wallpaper)
-# ---------------------------------------------------------------------------
 
 STARTUP_APPROVED_SOURCES = (
     ("Run", "run", "Run(자동 실행 값)"),
@@ -103,7 +99,7 @@ def logon_banner_rows(source: KeySource) -> Iterable[DepthRow]:
         body = text(value_ci(key.values, "legalnoticetext")).strip()
         if not caption and not body:
             continue
-        yield DepthRow(
+        yield last_written_row(
             artifact_type="registry-logon-banner",
             label=f"로그온 배너({policy_label})",
             view=key,
@@ -115,7 +111,5 @@ def logon_banner_rows(source: KeySource) -> Iterable[DepthRow]:
                 "banner_source_label": policy_label,
                 "evidence_note": "로그온 전 표시되는 법적 고지(보안 서약·모니터링 고지). 시각은 키 마지막 기록입니다.",
             },
-            timestamp=key.last_written,
-            timestamp_label="last_written" if key.last_written else "",
             preview=f"{caption} — {body[:160]}",
         )

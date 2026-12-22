@@ -13,10 +13,6 @@ from .constants import (
 )
 from .sources import KeyView
 
-# ---------------------------------------------------------------------------
-# Rows
-# ---------------------------------------------------------------------------
-
 
 @dataclass
 class DepthRow:
@@ -29,6 +25,28 @@ class DepthRow:
     timestamp_timezone: str = "UTC"
     preview: str = ""
     risk_flags: tuple[str, ...] = ()
+
+
+def last_written_row(
+    artifact_type: str,
+    label: str,
+    view: KeyView,
+    fields: dict[str, object],
+    *,
+    preview: str,
+    risk_flags: tuple[str, ...] = (),
+) -> DepthRow:
+    """A row dated by the LastWrite of its key (undated for an export, which has none)."""
+    return DepthRow(
+        artifact_type,
+        label,
+        view,
+        fields,
+        timestamp=view.last_written,
+        timestamp_label="last_written" if view.last_written else "",
+        preview=preview,
+        risk_flags=risk_flags,
+    )
 
 
 # ``timestamp_label`` -> ``timestamp_kind`` (the console's time-semantics column). A key LastWrite

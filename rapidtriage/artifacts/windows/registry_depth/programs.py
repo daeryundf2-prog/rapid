@@ -7,7 +7,7 @@ from collections.abc import Iterable
 
 from ..taskband import decode_taskband_value
 from .constants import EXPLORER
-from .rows import DepthRow
+from .rows import DepthRow, last_written_row
 from .sources import KeySource
 from .values import as_bytes, as_int, base_name, filetime_text, text
 
@@ -54,7 +54,7 @@ def install_state_rows(source: KeySource) -> Iterable[DepthRow]:
         parent = source.key(base)
         for app in source.subkeys(parent) if parent is not None else []:
             executable = text(app.values.get("")).strip().strip('"')
-            yield DepthRow(
+            yield last_written_row(
                 "registry-install-state",
                 "설치 상태(App Paths)",
                 app,
@@ -67,8 +67,6 @@ def install_state_rows(source: KeySource) -> Iterable[DepthRow]:
                     "display_name": app.name,
                     "wow6432": base.startswith("Wow6432Node"),
                 },
-                timestamp=app.last_written,
-                timestamp_label="last_written" if app.last_written else "",
                 preview=f"{app.name} → {executable}",
             )
     if prefix:
@@ -82,7 +80,7 @@ def install_state_rows(source: KeySource) -> Iterable[DepthRow]:
                 continue
             values = properties.values
             name = text(values.get("DisplayName"))
-            yield DepthRow(
+            yield last_written_row(
                 "registry-install-state",
                 "설치 상태(MSI 제품)",
                 properties,
@@ -101,15 +99,8 @@ def install_state_rows(source: KeySource) -> Iterable[DepthRow]:
                     "local_package": text(values.get("LocalPackage")),
                     "uninstall_string": text(values.get("UninstallString")),
                 },
-                timestamp=properties.last_written,
-                timestamp_label="last_written" if properties.last_written else "",
                 preview=f"{name or product.name} {text(values.get('DisplayVersion'))}".strip(),
             )
-
-
-# ---------------------------------------------------------------------------
-# Decoders: SYSTEM
-# ---------------------------------------------------------------------------
 
 
 def known_dll_rows(source: KeySource) -> Iterable[DepthRow]:
@@ -122,7 +113,7 @@ def known_dll_rows(source: KeySource) -> Iterable[DepthRow]:
         directory = name.casefold() in KNOWN_DLL_DIRECTORY_VALUES
         in_baseline = directory or dll.casefold() in KNOWN_DLL_BASELINE
         flags = () if in_baseline else ("known-dll-not-in-baseline",)
-        yield DepthRow(
+        yield last_written_row(
             "registry-known-dll",
             "알려진 DLL(KnownDLLs)",
             key,
@@ -134,8 +125,6 @@ def known_dll_rows(source: KeySource) -> Iterable[DepthRow]:
                 "control_set": ccs,
                 "baseline_note": "기본 목록에 없는 항목은 검토 단서입니다(서드파티·변조 가능성).",
             },
-            timestamp=key.last_written,
-            timestamp_label="last_written" if key.last_written else "",
             preview=f"{name} = {dll}",
             risk_flags=flags,
         )
@@ -151,7 +140,7 @@ def pca_registry_rows(source: KeySource) -> Iterable[DepthRow]:
             if not name:
                 continue
             data = as_bytes(value)
-            yield DepthRow(
+            yield last_written_row(
                 "execution-pca",
                 f"프로그램 호환성 도우미({label})",
                 key,
@@ -164,8 +153,6 @@ def pca_registry_rows(source: KeySource) -> Iterable[DepthRow]:
                     "value_sha256": hashlib.sha256(data).hexdigest() if data else "",
                     "evidence_note": "PCA 레지스트리 항목은 실행 시도 흔적입니다(키 마지막 기록 시각은 키 전체에 공통).",
                 },
-                timestamp=key.last_written,
-                timestamp_label="last_written" if key.last_written else "",
                 preview=name,
             )
 
@@ -178,7 +165,7 @@ def feature_usage_rows(source: KeySource) -> Iterable[DepthRow]:
             if not name:
                 continue
             count = value if isinstance(value, int) and 0 <= value <= 0xFFFFFFFF else None
-            yield DepthRow(
+            yield last_written_row(
                 "execution-feature-usage",
                 f"FeatureUsage({label})",
                 feature,
@@ -193,8 +180,6 @@ def feature_usage_rows(source: KeySource) -> Iterable[DepthRow]:
                     "count": count,
                     "evidence_note": "횟수는 작업 표시줄 상호작용 누적 값이며 시각은 키 단위입니다.",
                 },
-                timestamp=feature.last_written,
-                timestamp_label="last_written" if feature.last_written else "",
                 preview=f"{label}: {name} ({count if count is not None else '-'}회)",
             )
 
@@ -293,13 +278,11 @@ def taskband_rows(source: KeySource) -> Iterable[DepthRow]:
         common = {"user": source.user, "value_name": value_name, "key_last_written_filetime": key.last_written_filetime}
         pins, coverage = decode_taskband_value(value_name, value)
         for fields in pins:
-            yield DepthRow(
+            yield last_written_row(
                 "registry-taskband-pin",
                 "작업 표시줄 고정 항목",
                 key,
                 {**common, **fields},
-                timestamp=key.last_written,
-                timestamp_label="last_written" if key.last_written else "",
                 preview=str(fields["application"]),
             )
         # Every walk is disclosed: undecoded frames, a lost boundary or a cap leave fewer pins than entries.

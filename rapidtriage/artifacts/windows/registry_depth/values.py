@@ -5,10 +5,6 @@ from __future__ import annotations
 from collections.abc import Mapping
 from datetime import datetime
 
-# ---------------------------------------------------------------------------
-# Value helpers
-# ---------------------------------------------------------------------------
-
 
 def text(value: object) -> str:
     if value is None:

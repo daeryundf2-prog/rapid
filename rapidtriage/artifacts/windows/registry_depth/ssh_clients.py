@@ -6,7 +6,7 @@ import hashlib
 import re
 from collections.abc import Iterable, Mapping
 
-from .rows import DepthRow
+from .rows import DepthRow, last_written_row
 from .sources import HiveKeySource, KeySource
 from .values import as_int, text, value_ci
 
@@ -76,7 +76,7 @@ def ssh_client_rows(source: KeySource) -> Iterable[DepthRow]:
             for name, value in sorted(host_keys.values.items()):
                 match = PUTTY_HOST_KEY_NAME.match(name or "")
                 material = text(value)
-                yield DepthRow(
+                yield last_written_row(
                     artifact_type="ssh-known-host",
                     label=f"SSH 호스트 키({client_label})",
                     view=host_keys,
@@ -91,8 +91,6 @@ def ssh_client_rows(source: KeySource) -> Iterable[DepthRow]:
                         "value_name": name,
                         "evidence_note": "SSH 서버에 처음 접속할 때 저장한 서버 공개키입니다(접속 이력). 시각은 키 단위 마지막 기록입니다.",
                     },
-                    timestamp=host_keys.last_written,
-                    timestamp_label="last_written" if host_keys.last_written else "",
                     preview=f"{client_label} {name}",
                 )
         sessions = source.key(f"{base}\\Sessions")
@@ -102,7 +100,7 @@ def ssh_client_rows(source: KeySource) -> Iterable[DepthRow]:
                 continue  # "Default Settings" and other templates without a host
             protocol_raw = value_ci(session.values, "Protocol") if client == "putty" else as_int(value_ci(session.values, "FSProtocol"))
             protocol = text(protocol_raw) if client == "putty" else WINSCP_PROTOCOLS.get(protocol_raw, "") if isinstance(protocol_raw, int) else ""
-            yield DepthRow(
+            yield last_written_row(
                 artifact_type="ssh-client-session",
                 label=f"저장된 접속 세션({client_label})",
                 view=session,
@@ -114,8 +112,6 @@ def ssh_client_rows(source: KeySource) -> Iterable[DepthRow]:
                     **fields,
                     "evidence_note": "저장된 세션 설정입니다. 비밀번호 값은 복사하지 않고 저장 여부만 표시합니다.",
                 },
-                timestamp=session.last_written,
-                timestamp_label="last_written" if session.last_written else "",
                 preview=f"{client_label} {fields['user_name']}@{fields['host_name']}:{fields['port'] or ''}".rstrip(":"),
                 risk_flags=("ssh-password-saved",) if fields["password_saved"] else (),
             )
