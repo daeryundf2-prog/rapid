@@ -243,68 +243,68 @@
     1,
     "The SQLite header probe and schema snapshot precede a separate whole-file digest."
   ],
-  "split-open|rapidtriage/artifacts/windows/system.py|build_windows_recall_snapshot_record|c2c3b320792c92c43759": [
-    1,
-    "Snapshot string candidates are scanned from a bounded prefix before hashing the file separately."
-  ],
-  "split-open|rapidtriage/artifacts/windows/system.py|collect_bits_qmgr_artifacts|14aef8f7bebfee179ea4": [
-    2,
-    "Transfer and SQLite row inventories hash the database separately from the header and bounded candidate scans."
-  ],
-  "split-open|rapidtriage/artifacts/windows/system.py|collect_bits_qmgr_artifacts|834079455953b87115f3": [
-    2,
-    "Transfer and SQLite row inventories hash the database separately from the header and bounded candidate scans."
-  ],
-  "split-open|rapidtriage/artifacts/windows/system.py|collect_explorer_cache_artifacts|b7bda9f0d85bbf0e241c": [
-    1,
-    "Cache signature and entry scans use the path separately from the digest attached to their rows."
-  ],
-  "split-open|rapidtriage/artifacts/windows/system.py|collect_explorer_cache_artifacts|dd0cb78f3d7a8b35fb34": [
-    1,
-    "Cache signature and entry scans use the path separately from the digest attached to their rows."
-  ],
-  "split-open|rapidtriage/artifacts/windows/system.py|collect_firewall_logs|d10c56279dac3c7bd9bc": [
-    3,
-    "Log rows are parsed before separate whole-file hash calls in the inventory and validation fields."
-  ],
-  "split-open|rapidtriage/artifacts/windows/system.py|collect_print_spooler_artifacts|aac0fe9336bd350351c4": [
-    1,
-    "Spooler classification uses a bounded prefix and records a separately opened whole-file digest."
-  ],
-  "split-open|rapidtriage/artifacts/windows/system.py|collect_setupapi_usb_artifacts|b865d10ad5ea56178766": [
-    1,
-    "The device sections are streamed from the log before its inventory hash reopens the path."
-  ],
-  "split-open|rapidtriage/artifacts/windows/system.py|collect_wer_reports|247f22974b3b399e5a22": [
-    1,
-    "Report fields are parsed before the source is hashed for the inventory and normalized records."
-  ],
   "split-open|rapidtriage/artifacts/windows/system.py|collect_wer_reports|bd411f7d3c7fe99e550c": [
     1,
     "Report fields are parsed before the source is hashed for the inventory and normalized records."
-  ],
-  "split-open|rapidtriage/artifacts/windows/system.py|collect_wifi_profile_artifacts|581251f608030274b062": [
-    1,
-    "Profile XML fields and their source digest are obtained by separate path opens."
   ],
   "split-open|rapidtriage/artifacts/windows/system.py|collect_wmi_repository|4368e0c76e807c10ecca": [
     1,
     "Candidate strings and pivots use a bounded prefix while the inventory and pivot records hash the full source separately."
   ],
-  "split-open|rapidtriage/artifacts/windows/system.py|collect_wmi_repository|c039e00a7e93b107824d": [
+  "split-open|rapidtriage/artifacts/windows/system/bits.py|collect_bits_qmgr_artifacts|14aef8f7bebfee179ea4": [
     1,
-    "Candidate strings and pivots use a bounded prefix while the inventory and pivot records hash the full source separately."
+    "Transfer and SQLite row inventories hash the database separately from the header and bounded candidate scans."
   ],
-  "split-open|rapidtriage/artifacts/windows/system.py|find_webshell_rule_sidecars|2ff52bcd84042bd76f97": [
+  "split-open|rapidtriage/artifacts/windows/system/bits.py|collect_bits_qmgr_artifacts|834079455953b87115f3": [
     1,
-    "The bounded rule sidecar JSON is decoded independently of the digest attached to the result."
+    "Transfer and SQLite row inventories hash the database separately from the header and bounded candidate scans."
   ],
-  "split-open|rapidtriage/artifacts/windows/system.py|profile_sid_candidates_from_native_blob|505b6eeed4fc9320183e": [
+  "split-open|rapidtriage/artifacts/windows/system/explorer_cache.py|collect_explorer_cache_artifacts|b7bda9f0d85bbf0e241c": [
+    1,
+    "Cache signature and entry scans use the path separately from the digest attached to their rows."
+  ],
+  "split-open|rapidtriage/artifacts/windows/system/explorer_cache.py|collect_explorer_cache_artifacts|dd0cb78f3d7a8b35fb34": [
+    1,
+    "Cache signature and entry scans use the path separately from the digest attached to their rows."
+  ],
+  "split-open|rapidtriage/artifacts/windows/system/network.py|collect_firewall_logs|d10c56279dac3c7bd9bc": [
+    1,
+    "Log rows are parsed before separate whole-file hash calls in the inventory and validation fields."
+  ],
+  "split-open|rapidtriage/artifacts/windows/system/network.py|collect_wifi_profile_artifacts|581251f608030274b062": [
+    1,
+    "Profile XML fields and their source digest are obtained by separate path opens."
+  ],
+  "split-open|rapidtriage/artifacts/windows/system/print_spooler.py|collect_print_spooler_artifacts|aac0fe9336bd350351c4": [
+    1,
+    "Spooler classification uses a bounded prefix and records a separately opened whole-file digest."
+  ],
+  "split-open|rapidtriage/artifacts/windows/system/profile_attribution.py|profile_sid_candidates_from_native_blob|505b6eeed4fc9320183e": [
     1,
     "Native profile candidates are found in bytes read before reopening the source for their digest."
   ],
-  "split-open|rapidtriage/artifacts/windows/system.py|profile_sid_candidates|6f2272458299a86be4d3": [
+  "split-open|rapidtriage/artifacts/windows/system/profile_attribution.py|profile_sid_candidates|6f2272458299a86be4d3": [
     1,
     "Native hive and text export readers run on mutually exclusive filename branches. The rule pairs their path arguments across branches."
+  ],
+  "split-open|rapidtriage/artifacts/windows/system/recall.py|build_windows_recall_snapshot_record|c2c3b320792c92c43759": [
+    1,
+    "Snapshot string candidates are scanned from a bounded prefix before hashing the file separately."
+  ],
+  "split-open|rapidtriage/artifacts/windows/system/setupapi_usb.py|collect_setupapi_usb_artifacts|b865d10ad5ea56178766": [
+    1,
+    "The device sections are streamed from the log before its inventory hash reopens the path."
+  ],
+  "split-open|rapidtriage/artifacts/windows/system/webshell.py|find_webshell_rule_sidecars|2ff52bcd84042bd76f97": [
+    1,
+    "The bounded rule sidecar JSON is decoded independently of the digest attached to the result."
+  ],
+  "split-open|rapidtriage/artifacts/windows/system/wer.py|collect_wer_reports|247f22974b3b399e5a22": [
+    1,
+    "Report fields are parsed before the source is hashed for the inventory and normalized records."
+  ],
+  "split-open|rapidtriage/artifacts/windows/system/wmi.py|collect_wmi_repository|c039e00a7e93b107824d": [
+    1,
+    "Candidate strings and pivots use a bounded prefix while the inventory and pivot records hash the full source separately."
   ]
 }

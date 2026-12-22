@@ -5744,7 +5744,7 @@ class RapidTriageWindowsArtifactsCollectorTests(unittest.TestCase):
             records = {}
             # WHY: byte cap 100 ends on a line boundary; byte cap 110 cuts the fifth line short.
             for cap in (100, 110):
-                with mock.patch.object(system, "HOSTS_MAX_BYTES", cap):
+                with mock.patch.object(system.network, "HOSTS_MAX_BYTES", cap):
                     records[cap] = list(collect_hosts_file(root))
         expected = ["host000.example", "host001.example", "host002.example", "host003.example"]
         for cap, rows in records.items():
@@ -5900,8 +5900,8 @@ class RapidTriageWindowsArtifactsCollectorTests(unittest.TestCase):
             unit = "CommandLineEventConsumer".encode("utf-16le") + b"\x00\x00"
             self._write_wmi_objects_data(root, unit * 400)
 
-            with mock.patch.object(system, "WMI_SCAN_LIMIT", len(unit) * 300), mock.patch.object(
-                system, "WMI_PERSISTENCE_CANDIDATE_LIMIT", 5
+            with mock.patch.object(system.wmi, "WMI_SCAN_LIMIT", len(unit) * 300), mock.patch.object(
+                system.wmi, "WMI_PERSISTENCE_CANDIDATE_LIMIT", 5
             ):
                 records = list(collect_wmi_repository(root))
 

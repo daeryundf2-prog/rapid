@@ -36,8 +36,11 @@ R5_MODULES = (
     "rapidtriage/artifacts/mobile/adb_backup.py",
     "rapidtriage/artifacts/windows/browser_analytics.py",
     "rapidtriage/artifacts/windows/phone_link.py",
-    "rapidtriage/artifacts/windows/system_extras.py",
-    *(path.relative_to(ROOT).as_posix() for path in sorted((ROOT / "rapidtriage/artifacts/windows/registry_depth").glob("*.py"))),
+    *(
+        path.relative_to(ROOT).as_posix()
+        for package in ("system_extras", "registry_depth")
+        for path in sorted((ROOT / "rapidtriage/artifacts/windows" / package).glob("*.py"))
+    ),
     "rapidtriage/artifacts/windows/media_players.py",
     "rapidtriage/artifacts/email_clients.py",
 )
