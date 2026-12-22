@@ -7,6 +7,7 @@ const fields = {
   open: [],
   click: [],
   fill: ["value"],
+  choose: ["value"],
   filter: ["value"],
   selectRows: ["rows"],
   shortcut: [],
@@ -73,7 +74,7 @@ export function compileScenario(scenario, features, runId) {
         fail("rowCount requires grid.rows and a positive count");
       checkpoints.add(name);
     }
-    if ((action === "filter" || action === "fill") && typeof step.value !== "string")
+    if (["filter", "fill", "choose"].includes(action) && typeof step.value !== "string")
       fail(`${action} requires a string value`);
     if (
       action === "selectRows" &&
@@ -169,9 +170,11 @@ export async function performStep(page, step, options) {
     }
     case "fill":
     case "filter":
-      if (await target.evaluate((el) => el.tagName === "SELECT")) await target.selectOption(step.value);
-      else await target.fill(step.value);
+      await target.fill(step.value);
       if (step.action === "filter") await target.press("Enter");
+      break;
+    case "choose":
+      await target.selectOption(step.value);
       break;
     case "selectRows": {
       const grid = page.getByTestId("grid-region").getByRole("grid");

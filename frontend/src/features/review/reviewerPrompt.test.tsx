@@ -33,7 +33,7 @@ describe("reviewer name prompt", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
     const written = firstVerdict();
     const input = await screen.findByRole("textbox", { name: "검토자 이름" });
-    expect(document.activeElement).toBe(input);
+    await waitFor(() => expect(document.activeElement).toBe(input));
     expect(screen.getByRole("dialog").getAttribute("aria-modal")).toBeNull();
     expect(written).not.toHaveBeenCalled();
     fireEvent.change(input, { target: { value: "김검토" } });
