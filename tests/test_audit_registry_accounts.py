@@ -667,5 +667,26 @@ class DefenderPolicyTests(unittest.TestCase):
         self.assertLess(len(profile["policy_entries"]), 2500)
 
 
+class ProfileSidTests(unittest.TestCase):
+    def test_profile_name_is_matched_whole(self) -> None:
+        """ProfileList maps one SID to one folder: "kim" is not the profile of "kim2" or "kim.PC"."""
+        import re
+
+        from rapidtriage.artifacts.windows.system.profile_attribution import (
+            profile_sid_candidates,
+        )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            lines = []
+            for rid, folder in ((1001, "kim2"), (1002, "kim lee"), (1003, "kim.PC"), (1004, "kim")):
+                lines += [f"[HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\ProfileList\\S-1-5-21-1-2-3-{rid}]"]
+                lines += [f'"ProfileImagePath"="C:\\Users\\{folder}"']
+            (root / "software-profilelist.reg").write_text("\n".join(lines), encoding="utf-8")
+            found = {name: [item["sid"] for item in profile_sid_candidates(root, name)] for name in ("kim", "kim lee")}
+        self.assertEqual(found, {"kim": ["S-1-5-21-1-2-3-1004"], "kim lee": ["S-1-5-21-1-2-3-1002"]})
+        self.assertTrue(all(re.fullmatch(r"S-1-5-21-1-2-3-\d+", sid) for sids in found.values() for sid in sids))
+
+
 if __name__ == "__main__":
     unittest.main()

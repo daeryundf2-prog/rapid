@@ -52,7 +52,8 @@ def windows_user_profile_attribution(path: Path, *, root: Path | None = None) ->
 def profile_sid_candidates(root: Path | None, profile_name: str, *, max_files: int = 80, max_bytes: int = 2 * 1024 * 1024) -> list[dict[str, object]]:
     if root is None or not profile_name:
         return []
-    profile_token = rf"\\users\\{re.escape(profile_name.lower())}"
+    # WHY: the folder name must end here: "kim" is neither the profile "kim2" nor "kim lee".
+    profile_token = rf"\\{{1,2}}users\\{{1,2}}{re.escape(profile_name.lower())}" + r'(?=["\\\x00]|\s*$)'
     sid_candidates: list[dict[str, object]] = []
     scanned = 0
     for candidate in sorted_evidence_files(root):
@@ -75,7 +76,9 @@ def profile_sid_candidates(root: Path | None, profile_name: str, *, max_files: i
             continue
         scanned += 1
         if lowered_name in {"software", "software.dat"}:
-            sid_candidates.extend(profile_sid_candidates_from_native_blob(candidate, profile_token))
+            sid_candidates.extend(
+                profile_sid_candidates_from_native_blob(candidate, profile_token, rf"\users\{profile_name.lower()}")
+            )
         else:
             try:
                 text = candidate.read_text(encoding="utf-8", errors="replace")
@@ -115,13 +118,14 @@ def profile_sid_candidates_from_text(text: str, source_path: Path, profile_token
     return candidates
 
 
-def profile_sid_candidates_from_native_blob(source_path: Path, profile_token: str) -> list[dict[str, object]]:
+def profile_sid_candidates_from_native_blob(
+    source_path: Path, profile_token: str, profile_fragment: str
+) -> list[dict[str, object]]:
     try:
         blob = source_path.read_bytes()
     except OSError:
         return []
     candidates: list[dict[str, object]] = []
-    profile_fragment = profile_token.replace("\\\\", "\\")
     for encoding, text in (
         ("utf-16le", blob.decode("utf-16le", errors="ignore")),
         ("latin1", blob.decode("latin1", errors="ignore")),
@@ -137,7 +141,7 @@ def profile_sid_candidates_from_native_blob(source_path: Path, profile_token: st
                 profile_fragment=profile_fragment,
             )
             candidates.append(candidate)
-        compact_text = re.sub(r"\s+", " ", normalized_text)
+        compact_text = re.sub(r"[^\S\x00]+", " ", re.sub(r"\s*\n\s*", "\x00", normalized_text))
         for match in re.finditer(
             r"ProfileList\\(?P<sid>S-\d-\d+(?:-\d+){1,14}).{0,400}?ProfileImagePath.{0,400}?"
             + profile_token,
