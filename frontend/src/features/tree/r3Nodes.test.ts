@@ -8,7 +8,12 @@ import type { RunTree } from "../../api/runs";
 import { applyFiltersToQuery, EMPTY_FILTERS, partitionFilters } from "../filters/filterModel";
 import { DOMAINS, flattenDomainNodes, targetKey } from "./domains";
 import { CARVE_NEVER_RAN, type DomainNodeDef, NTFS_META_NEVER_RAN } from "./domains/targets";
-import { analysisEmptyReason, analysisSubCount, UNKNOWN_COUNT } from "./model/analysisCounts";
+import {
+  analysisEmptyReason,
+  analysisSubCount,
+  MISMATCH_NOT_SPLIT_REASON,
+  UNKNOWN_COUNT,
+} from "./model/analysisCounts";
 import { domainNodeCount, emptyNodeReason } from "./model/domainCounts";
 import { domainRoute } from "./model/domainNodes";
 
@@ -41,6 +46,7 @@ function job(
 describe("파일시스템 › 타임스탬프 불일치 / $LogFile 트랜잭션", () => {
   const mismatch = node("filesystem", "fs-timestamp-mismatch");
   const mismatchDeleted = node("filesystem", "fs-timestamp-mismatch-deleted");
+  const mismatchSystem = node("filesystem", "fs-timestamp-mismatch-system");
   const logfile = node("filesystem", "fs-logfile");
   const mft = node("filesystem", "fs-mft");
 
@@ -105,6 +111,46 @@ describe("파일시스템 › 타임스탬프 불일치 / $LogFile 트랜잭션"
     });
     expect(none.count).toBe(0);
     expect(emptyNodeReason(none)).toBe("이 처리 작업에는 해당 데이터가 없습니다");
+  });
+
+  it("operating system / program folder rows have their own detail node and count", () => {
+    expect(mismatchSystem.label).toBe("타임스탬프 불일치(운영체제·프로그램 폴더)");
+    expect(mismatchSystem.detail).toBe(true);
+    expect(domainRoute(mismatchSystem.target).cf).toEqual([
+      { col: "f:source", op: ":", value: "timestamp-mismatch-system" },
+    ]);
+    const analyses = [
+      job("ntfs-meta", {
+        source_counts: { mft: 480, "timestamp-mismatch": 3, "timestamp-mismatch-system": 70 },
+        source_in_use_counts: {
+          "timestamp-mismatch:in-use": 1,
+          "timestamp-mismatch:deleted": 2,
+          "timestamp-mismatch-system:in-use": 60,
+          "timestamp-mismatch-system:deleted": 10,
+        },
+        timestamp_mismatch_status: "parsed",
+        timestamp_mismatch_system_count: 70,
+      }),
+    ];
+    expect(domainNodeCount(mismatch.target, { analyses }).count).toBe(1);
+    expect(domainNodeCount(mismatchDeleted.target, { analyses }).count).toBe(2);
+    expect(domainNodeCount(mismatchSystem.target, { analyses }).count).toBe(70);
+  });
+
+  it("an analysis made before the split keeps its rows in the old nodes and says so", () => {
+    const old = {
+      source_counts: { mft: 480, "timestamp-mismatch": 3 },
+      source_in_use_counts: { "timestamp-mismatch:in-use": 1, "timestamp-mismatch:deleted": 2 },
+    };
+    const analyses = [job("ntfs-meta", { ...old, timestamp_mismatch_status: "parsed" })];
+    expect(domainNodeCount(mismatch.target, { analyses }).count).toBe(1);
+    expect(emptyNodeReason(domainNodeCount(mismatchSystem.target, { analyses }))).toBe(
+      MISMATCH_NOT_SPLIT_REASON,
+    );
+    const disabled = [job("ntfs-meta", { ...old, timestamp_mismatch_status: "disabled" })];
+    expect(emptyNodeReason(domainNodeCount(mismatchSystem.target, { analyses: disabled }))).toContain(
+      "판정 꺼짐",
+    );
   });
 
   it("MFT/USN pages only mft + usn rows on the server (R3 console fix #2)", () => {

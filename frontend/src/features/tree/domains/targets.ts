@@ -193,8 +193,8 @@ export const ntfsRows = (sources: string[]): DomainTarget => ({
 });
 
 /**
- * ntfs-meta `timestamp-mismatch` rows of in-use (`true`) or deleted (`false`) MFT records (server
- * `in_use=`): most real mismatch rows are deleted records, so the main node shows in-use ones.
+ * WHY: a deleted MFT record keeps the timestamp values of a file no longer on the volume, so in-use
+ * (`true`) and deleted (`false`) records have separate nodes (server `in_use=`).
  */
 export const ntfsMismatchRows = (inUse: boolean): DomainTarget => ({
   ...ntfsRows(["timestamp-mismatch"]),

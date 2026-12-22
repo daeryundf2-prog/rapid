@@ -218,6 +218,7 @@ function titleOf(kind: string, d: Record<string, unknown>, path: string | null, 
  */
 export const ANALYSIS_SOURCE_FAMILIES: Readonly<Record<string, string>> = {
   "timestamp-mismatch": "ntfs-timestamp-mismatch",
+  "timestamp-mismatch-system": "ntfs-timestamp-mismatch",
   "logfile-transaction": "ntfs-logfile-transaction",
   // R6 S2: the ntfs-meta $Boot/$Volume row (same family as the run's 볼륨 정보 rows).
   "volume-information": "ntfs-volume-information",

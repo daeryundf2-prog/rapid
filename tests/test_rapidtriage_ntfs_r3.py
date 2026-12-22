@@ -16,7 +16,9 @@ from rapidtriage.core.ntfs_logfile import (
     operation_label,
 )
 from rapidtriage.core.ntfs_timestamps import (
+    FULL_PATH_STATUS,
     REASON_CODES,
+    in_os_folder,
     mismatch_reasons,
     mismatch_row,
 )
@@ -89,7 +91,70 @@ class TimestampMismatchTests(unittest.TestCase):
             for name in ("created_at", "modified_at", "accessed_at", "mft_modified_at"):
                 self.assertTrue(row[f"{prefix}_{name}"], f"{prefix}_{name}")
         self.assertIn("$SI 생성이 $FN 생성보다 앞섬", row["reason"])
-        self.assertEqual(set(REASON_CODES), {"si_created_before_fn", "zero_subsecond", "fn_after_si_modified", "future_time"})
+        self.assertEqual(set(REASON_CODES), {"si_created_before_fn", "zero_subsecond", "fn_after_si_modified", "future_time", "wiped_time"})
+
+    def test_wiped_time_needs_a_created_modified_or_accessed_time(self) -> None:
+        wiped = "1601-01-01T00:00:00.001000+00:00"
+        reasons, evidence = mismatch_reasons(times(accessed=wiped), times(modified=wiped), reference=REFERENCE)
+        self.assertIn("wiped_time", reasons)
+        self.assertEqual(evidence["wiped_fields"], ["si_accessed_at", "fn_modified_at"])
+        # WHY: Internet Explorer cache files have only an odd MFT-modified timestamp; FILETIME 0 is an empty string.
+        for unwiped in (times(mft=wiped), times(accessed="")):
+            self.assertEqual(mismatch_reasons(unwiped, times(), reference=REFERENCE)[0], [])
+        self.assertEqual(mismatch_reasons(times(), times(mft=wiped), reference=REFERENCE)[0], [])
+        dos_epoch = mismatch_reasons(times(accessed="1980-01-01T00:00:00+00:00"), times(), reference=REFERENCE)
+        self.assertEqual(dos_epoch[0], [])
+
+    def test_os_folder_is_the_first_component_of_a_complete_path(self) -> None:
+        for path in (
+            "\\",
+            "\\WINDOWS\\System32\\a.dll",
+            "\\Program Files (x86)\\App\\a.exe",
+            "\\$Extend\\$UsnJrnl",
+            "\\$Windows.~BT\\Sources\\a.dll",
+            "\\Documents and Settings",
+            "\\Windows.old\\Users",
+            "\\Windows.old\\Windows\\a.dll",
+        ):
+            self.assertTrue(in_os_folder(path, FULL_PATH_STATUS), path)
+            self.assertFalse(in_os_folder(path, "partial-parent-sequence-mismatch"), path)
+            self.assertFalse(in_os_folder(path, None), path)
+        for path in (
+            "",
+            None,
+            "\\Users\\kim\\Windows\\a.dll",
+            "\\WindowsTools\\a.exe",
+            "\\$Recycle.Bin\\S-1-5-21\\$R1.exe",
+            "\\Documents and Settings\\kim\\a.doc",
+            "\\Windows.old\\Users\\kim\\a.doc",
+            "\\Windows.old\\Documents and Settings\\kim\\a.doc",
+        ):
+            self.assertFalse(in_os_folder(path, FULL_PATH_STATUS), path)
+
+    def test_only_ordinary_os_folder_rows_use_the_system_source(self) -> None:
+        old = "2019-01-01T00:00:00.5+00:00"
+        wiped = "1601-01-01T00:00:00.001000+00:00"
+
+        def row(path: str, status: str = FULL_PATH_STATUS, **si: str) -> dict[str, object]:
+            details = {
+                "path": path,
+                "path_status": status,
+                **{f"si_{key}": value for key, value in times(**{"created": old, **si}).items()},
+                **{f"fn_{key}": value for key, value in times().items()},
+            }
+            built = mismatch_row(details, reference=REFERENCE, mft_row_index=0)
+            assert built is not None
+            return built
+
+        self.assertEqual(row("\\Windows\\a.dll")["source"], "timestamp-mismatch-system")
+        self.assertEqual(row("\\Users\\kim\\a.exe")["source"], "timestamp-mismatch")
+        for path, status, si in (
+            ("\\Windows\\a.dll", FULL_PATH_STATUS, {"accessed": wiped}),
+            ("\\Windows\\a.dll", FULL_PATH_STATUS, {"accessed": "2031-01-01T00:00:00.5+00:00"}),
+            ("\\Windows\\a.dll", "partial-parent-sequence-mismatch", {}),
+            ("\\$Recycle.Bin\\S-1\\$R1.exe", FULL_PATH_STATUS, {"created": wiped}),
+        ):
+            self.assertEqual(row(path, status, **si)["source"], "timestamp-mismatch", (path, si))
 
     def test_missing_file_name_only_checks_future(self) -> None:
         row = mismatch_row({**{f"si_{k}": v for k, v in times().items()}}, reference=REFERENCE, mft_row_index=None)

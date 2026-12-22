@@ -64,11 +64,17 @@ const MISMATCH_STATUS_REASONS: Readonly<Record<string, string>> = {
   too_large: "$MFT가 파싱 한도를 넘어 타임스탬프 불일치를 판정하지 않았습니다(추출 파일은 보존됨)",
 };
 
+const MISMATCH_SOURCES: ReadonlySet<string> = new Set(["timestamp-mismatch", "timestamp-mismatch-system"]);
+
+export const MISMATCH_NOT_SPLIT_REASON =
+  "이 분석은 운영체제·프로그램 폴더를 나누기 전에 만들었습니다. 해당 행은 '타임스탬프 불일치'에 함께 있으며, NTFS 메타 분석을 다시 실행하면 나뉩니다";
+
 /** ntfs-meta extraction targets (`summary.skipped[].target`) each row source is parsed from. */
 const SOURCE_EXTRACTION_TARGETS: Readonly<Record<string, readonly string[]>> = {
   mft: ["mft"],
   usn: ["usn_journal"],
   "timestamp-mismatch": ["mft"],
+  "timestamp-mismatch-system": ["mft"],
   "logfile-transaction": ["logfile"],
   "volume-information": ["boot"],
 };
@@ -140,10 +146,17 @@ export function analysisEmptyReason(
     }
     if (LOGFILE_STATUS_REASONS[status]) return LOGFILE_STATUS_REASONS[status];
   }
-  if (sources.includes("timestamp-mismatch")) {
+  if (sources.some((source) => MISMATCH_SOURCES.has(source))) {
     const status =
       typeof summary.timestamp_mismatch_status === "string" ? summary.timestamp_mismatch_status : "";
     if (MISMATCH_STATUS_REASONS[status]) return MISMATCH_STATUS_REASONS[status];
+    if (
+      status === "parsed" &&
+      sources.includes("timestamp-mismatch-system") &&
+      summary.timestamp_mismatch_system_count === undefined
+    ) {
+      return MISMATCH_NOT_SPLIT_REASON;
+    }
   }
   const kinds = subViewValues(target, "f:signature_kind");
   const selected = Array.isArray(job.options?.kinds)
