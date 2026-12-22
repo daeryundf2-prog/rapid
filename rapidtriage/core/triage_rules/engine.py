@@ -26,12 +26,13 @@ import threading
 import time
 from collections import Counter, defaultdict
 from collections.abc import Callable, Iterable, Mapping, Sequence
+from contextlib import suppress
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 from ..json_safe import json_default
-from ..json_stream import iter_array_items
+from ..json_stream import JsonStreamError, iter_array_items, read_member
 from . import RULE_CLASSES
 from .base import (
     GRADE_RANK,
@@ -199,6 +200,20 @@ class FilesOutput:
             return
         yield from enumerate(iter_array_items(self.path, collection))
 
+    def unlisted_file_count(self, inventory_rows: int) -> int:
+        """Files the scan saw but neither collection lists: beyond the scan limit, hidden as known good, or
+        left out because the run kept no inventory."""
+        summary: object = None
+        if self.payload is not None:
+            summary = self.payload.get("summary")
+        elif self.path is not None:
+            with suppress(JsonStreamError):  # an output without a summary makes no statement about left-out files
+                summary = read_member(self.path, "summary")
+        if not isinstance(summary, Mapping):
+            return 0
+        excluded, seen, shown = (int(summary.get(key) or 0) for key in ("excluded_file_count", "raw_candidate_count", "candidate_count"))
+        return max(excluded + max(seen - shown, 0) - inventory_rows, 0)
+
     def has_rows(self, collection: str) -> bool:
         if self.payload is not None:
             rows = self.payload.get(collection)
@@ -211,11 +226,14 @@ def _files_context(ctx: FlagContext, files: FilesOutput, *, max_rows: int | None
     cap = FILES_CONTEXT_MAX_ROWS if max_rows is None else max_rows
     mtimes: dict[str, object] = {}
     folded = 0
+    unlisted = 0
     capped = False
     error: str | None = None
     try:
+        rows_read = Counter()
         for collection in FILES_COLLECTIONS:
             for _index, row in files.rows(collection):
+                rows_read[collection] += 1
                 if not isinstance(row, Mapping):
                     continue
                 if folded >= cap:
@@ -236,9 +254,11 @@ def _files_context(ctx: FlagContext, files: FilesOutput, *, max_rows: int | None
                     mtimes[path.casefold()] = modified
             if capped:
                 break
+        else:
+            unlisted = files.unlisted_file_count(rows_read["inventory"])
     except (OSError, ValueError) as exc:  # JsonStreamError is a ValueError
         error = f"{type(exc).__name__}: {exc}"[:300]
-    if capped or error:
+    if capped or error or unlisted:
         # A partial listing would make "target missing" rules claim absence: treat it as unknown.
         ctx.file_paths.clear()
         ctx.file_dirs.clear()
@@ -254,6 +274,8 @@ def _files_context(ctx: FlagContext, files: FilesOutput, *, max_rows: int | None
         "listing_known": ctx.file_paths_known,
         "streamed": files.streamed,
     }
+    if unlisted:
+        block["unlisted_file_count"] = unlisted
     if error:
         block["error"] = error
     return block

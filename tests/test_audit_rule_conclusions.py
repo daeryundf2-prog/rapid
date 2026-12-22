@@ -27,6 +27,7 @@ from rapidtriage.artifacts.windows.execution.shimcache import (
     build_shimcache_schema_entry_record,
 )
 from rapidtriage.artifacts.windows.registry import WindowsRegistryProvider
+from rapidtriage.core.files import run_files_scan
 from rapidtriage.core.triage_rules import RULE_CLASSES
 from rapidtriage.core.triage_rules.catalog import load_catalog
 from rapidtriage.core.triage_rules.engine import (
@@ -60,7 +61,7 @@ def event_xml(
     )
 
 
-def run_rows(kinds: dict[str, list[dict[str, object]]], **options: object) -> tuple[dict[str, list[dict[str, object]]], dict[str, object]]:
+def run_rows(kinds: dict[str, list[dict[str, object]]], *, files: dict[str, object] | None = None, **options: object) -> tuple[dict[str, list[dict[str, object]]], dict[str, object]]:
     """Engine pass over artifact rows: ``({rule id: [flag + kind/index]}, summary)``."""
     with tempfile.TemporaryDirectory() as temp:
         root = Path(temp)
@@ -68,7 +69,8 @@ def run_rows(kinds: dict[str, list[dict[str, object]]], **options: object) -> tu
         for kind, rows in kinds.items():
             paths[kind] = root / f"{kind}.json"
             paths[kind].write_text(json.dumps({"artifacts": rows, "record_count": len(rows)}, default=str), encoding="utf-8")
-        summary = run_triage_flags(TriageInputs(output_dir=root, artifact_payloads=paths), root / "out", source_label="test", **options)
+        inputs = TriageInputs(output_dir=root, artifact_payloads=paths, files_payload=files)
+        summary = run_triage_flags(inputs, root / "out", source_label="test", **options)
         flags: dict[str, list[dict[str, object]]] = {}
         for line in (root / "out" / FLAGS_FILE_NAME).read_text(encoding="utf-8").splitlines():
             entry = json.loads(line)
@@ -468,6 +470,23 @@ class MailboxOwnerTests(unittest.TestCase):
         flags, _ = run_rows({"email": rows})
         self.assertNotIn("email.external_forward_auto", flags)
         self.assertEqual([(flag["index"], flag["evidence"]["owner_domain"]) for flag in flags["email.bcc_self_or_personal"]], [(32, "corp.example")])
+
+class FileListingTests(unittest.TestCase):
+    def test_file_beyond_the_scan_limit_is_not_reported_missing(self) -> None:
+        """files.json file_exclusions: files past the limit are counted, not listed; absence from the list proves nothing."""
+        with tempfile.TemporaryDirectory() as temp:
+            folder = Path(temp) / "evidence" / "Users" / "kim" / "Downloads"
+            folder.mkdir(parents=True)
+            for name in ("a.docx", "b.docx", "tool.exe"):
+                (folder / name).write_bytes(b"x")
+            trace = {"artifact_type": "bam-schema-entry", "path": "SYSTEM", "details": {"executable_path": r"C:\Users\kim\Downloads\tool.exe"}}
+            for limit, inventory, known in ((1, True, False), (0, False, False), (0, True, True)):
+                payload = run_files_scan(
+                    folder.parents[2], categories=["documents"], limit=limit, inventory_all_files=inventory
+                )
+                flags, summary = run_rows({"windows-execution": [trace]}, files=payload)
+                self.assertNotIn("execution.deleted_executable", flags, (limit, inventory))
+                self.assertEqual(summary["file_listing_known"], known, (limit, inventory))
 
 
 if __name__ == "__main__":
