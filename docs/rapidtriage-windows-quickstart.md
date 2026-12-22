@@ -93,7 +93,7 @@ the variable to restore the original collection path, regardless of the selected
 `RAPIDTRIAGE_MEMSCAN_THREADS` limits Rust residue scan workers (CPU count by default, capped at 8).
 `RAPIDTRIAGE_COLLECT_THREADS` limits collection workers (1–64, default 8).
 
-`python -m rapidtriage doctor --json` reports the build and checkout Git commits for each
+`rapidtriage doctor --json` reports the build and checkout Git commits for each
 engine. A commit can differ after a documentation-only change. The loader compares Rust
 source digests to decide whether an extension is stale. EVTX reports its decoder contract
 as its ABI and NTFS reports its parser version. A wheel installed outside a checkout has
@@ -138,8 +138,8 @@ py -m venv .venv
 .\.venv\Scripts\Activate.ps1
 python -m pip install -U pip
 python -m pip install -e ".[web]"
-python -m rapidtriage doctor
-python -m rapidtriage web --host 127.0.0.1 --port 8765
+rapidtriage doctor
+rapidtriage web --host 127.0.0.1 --port 8765
 ```
 
 Then open:
@@ -154,14 +154,14 @@ When either the evidence or the output is on a Windows drive, opening many files
 WSL paths such as `/mnt/c` can slow a scan. Check both paths before starting in WSL:
 
 ```bash
-python -m rapidtriage doctor --input-path /mnt/c/evidence --output-dir /mnt/d/results
+rapidtriage doctor --input-path /mnt/c/evidence --output-dir /mnt/d/results
 ```
 
 The warning is advisory and the run continues. For direct drive access, activate the
 Windows virtual environment in PowerShell and use the same run options with Windows paths:
 
 ```powershell
-python -m rapidtriage run 'C:\evidence' --mode fraud --read-only --output-dir 'D:\results'
+rapidtriage run 'C:\evidence' --mode fraud --read-only --output-dir 'D:\results'
 ```
 
 Recommended first workflow:
@@ -222,7 +222,7 @@ Save stdout alongside the image's acquisition record. JSON records identify the 
 After the launcher finishes installing dependencies, you can create and run a small sample case:
 
 ```powershell
-python -m rapidtriage sample --run --overwrite
+rapidtriage sample --run --overwrite
 ```
 
 The run output will be written to:
@@ -258,7 +258,7 @@ If another process is using the default smoke-test port, run:
 Run:
 
 ```powershell
-python -m rapidtriage doctor
+rapidtriage doctor
 ```
 
 Common warnings:

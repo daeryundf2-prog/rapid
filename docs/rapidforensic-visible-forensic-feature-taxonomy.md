@@ -1438,7 +1438,7 @@ SQLite 기반 아티팩트는 브라우저 History, 카카오톡, Sticky Notes, 
   tests.test_rapidtriage_web_static \
   tests.test_rapidtriage_artifact_taxonomy
 
-.venv/bin/python -m rapidtriage commercial-readiness \
+.venv/bin/rapidtriage commercial-readiness \
   --validation-package docs/validation/rapidtriage-core-forensics-001-120-known-answer.json \
   --next-gate commercial_grade \
   --limit 5 \

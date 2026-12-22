@@ -110,7 +110,7 @@ WSL에서 `rapidtriage doctor --input-path /mnt/c/evidence --output-dir /mnt/d/r
 위 가상 환경을 활성화한 뒤 같은 실행 옵션과 Windows 경로를 사용하세요.
 
 ```powershell
-python -m rapidtriage run 'C:\evidence' --mode fraud --read-only --output-dir 'D:\results'
+rapidtriage run 'C:\evidence' --mode fraud --read-only --output-dir 'D:\results'
 ```
 
 ### 웹 UI 실행
@@ -154,8 +154,10 @@ rapidtriage sample --run --overwrite
 샘플 케이스는 실제 증거를 건드리지 않고 UI, 검색, 리뷰 보드, timeline,
 보고서 후보, validation warning을 확인하는 용도입니다.
 
-아래 명령에서 `rapidtriage` 실행 파일을 찾지 못하면 같은 명령을
-`python -m rapidtriage ...` 형태로 실행하세요.
+아래 명령에서 `rapidtriage` 실행 파일을 찾지 못하면 가상 환경을 활성화하거나
+`.venv/bin/rapidtriage`(Windows는 `.venv\Scripts\rapidtriage.exe`)처럼 전체 경로로 실행하세요.
+
+명령은 증거 폴더가 아닌 작업 폴더에서 실행하고, 증거와 출력 폴더는 전체 경로로 적으세요.
 
 ## 분석관 workflow
 
@@ -203,7 +205,7 @@ rapidtriage sample --run --overwrite
 전체 명령 목록은 다음으로 확인합니다.
 
 ```bash
-python -m rapidtriage --help
+rapidtriage --help
 ```
 
 ### 미디어 해시와 메모리 수집
@@ -352,17 +354,17 @@ offset/index/table pointer, reviewer state, limitation text, citation metadata�
 
 ```bash
 python -m unittest tests.test_rapidtriage_web_static tests.test_rapidtriage_artifact_taxonomy
-python -m rapidtriage taxonomy-audit --strict
-python -m rapidtriage commercial-readiness --json
+rapidtriage taxonomy-audit --strict
+rapidtriage commercial-readiness --json
 ```
 
 Mac-local 전체 검증 명령 (출력 폴더는 저장소 밖에 두십시오):
 
 ```bash
 sh scripts/smoke-test-rapidtriage.sh --output-dir ../rapid-qc/smoke --venv-dir .venv --port 8879
-python -m rapidtriage macos-live-smoke --output-dir ../rapid-qc/macos-live-smoke --benchmark-file-count 500 --fts-record-count 5000 --keyword password --overwrite --json
-python -m rapidtriage taxonomy-audit --strict --json
-python -m rapidtriage commercial-readiness --validation-package docs/validation/rapidtriage-core-forensics-001-120-known-answer.json --json
+rapidtriage macos-live-smoke --output-dir ../rapid-qc/macos-live-smoke --benchmark-file-count 500 --fts-record-count 5000 --keyword password --overwrite --json
+rapidtriage taxonomy-audit --strict --json
+rapidtriage commercial-readiness --validation-package docs/validation/rapidtriage-core-forensics-001-120-known-answer.json --json
 ```
 
 실제 release 전에는 아래 증거를 추가해야 합니다.

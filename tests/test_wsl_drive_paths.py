@@ -56,7 +56,7 @@ class WslDriveTests(unittest.TestCase):
             with self.assertLogs(wsl.LOGGER, level="WARNING"):
                 command = wsl.warn_wsl_drive_paths(Path("/mnt/c"), None)
             self.assertEqual(
-                command, "python -m rapidtriage doctor --input-path 'C:\\'"
+                command, "rapidtriage doctor --input-path 'C:\\'"
             )
 
     def test_output_only_wsl_warning_in_doctor_json_and_text(self):
@@ -93,7 +93,7 @@ class WslDriveTests(unittest.TestCase):
         command = check["details"]["windows_command"]
         self.assertEqual(
             command,
-            r"python -m rapidtriage doctor --input-path $InputPath --output-dir 'D:\results'",
+            r"rapidtriage doctor --input-path $InputPath --output-dir 'D:\results'",
         )
         self.assertIn(command, format_doctor_text(payload))
 
@@ -113,7 +113,7 @@ class WslDriveTests(unittest.TestCase):
                         root, mode="fraud", output_dir=output, read_only=True
                     )
             self.assertIn(
-                "python -m rapidtriage run 'C:\\case''s files' --mode fraud --read-only --output-dir 'D:\\out'",
+                "rapidtriage run 'C:\\case''s files' --mode fraud --read-only --output-dir 'D:\\out'",
                 log.output[0],
             )
             self.assertTrue(Path(summary["outputs"]["files"]).is_file())
