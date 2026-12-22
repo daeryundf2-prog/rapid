@@ -735,6 +735,25 @@ class ProviderKeyedCategoryTests(unittest.TestCase):
 
 
 class SlackAndRangeTests(unittest.TestCase):
+    def test_records_behind_a_damaged_live_record_stay_live(self) -> None:
+        """libevtx, "Event chunk": the free space offset ends the event records of the chunk. The public sample
+        ``sample-with-zero-data-size-event.evtx`` (omerbenamram/evtx, 450 records) has size 0 in record 3 of 117; the 114
+        records behind it were called "slack-recovered"."""
+        writer = EvtxWriter()
+        when = filetime(BASE_TIME)
+        live = [logon_event(record_id, when + record_id, user=f"user{record_id}", logon_id=record_id) for record_id in range(10, 15)]
+        records = writer.build_chunk(live, slack=[logon_event(12, when, user="old", logon_id=5)])
+        damaged = 512 + len(records[0]) + len(records[1])
+        struct.pack_into("<I", writer.chunks[-1], damaged + 4, 0)
+        with tempfile.TemporaryDirectory() as tmp:
+            rows, _stats = collect(write_evtx(Path(tmp) / "Security.evtx", writer), structure_rows=True)
+        self.assertEqual(
+            [(item["record_id"], item["evtx_record_state"]) for item in events_of(rows)],
+            [("10", "live"), ("11", "live"), ("13", "live"), ("14", "live"), ("12", "slack-recovered")],
+        )
+        [broken] = [row.details for row in rows if row.artifact_type == "eventlog-record-candidate"]
+        self.assertEqual(broken["evtx_record_offset"], 4096 + damaged)
+
     def test_slack_copy_of_live_record_is_not_an_event(self) -> None:
         writer = EvtxWriter()
         when = filetime(BASE_TIME)
