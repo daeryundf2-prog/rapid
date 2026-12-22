@@ -12,11 +12,12 @@ from .pages import EseColumn
 
 
 def _sevenbit_decompress(buf: bytes, *, wide: bool) -> bytes:
-    """ESE 7-bit ASCII/UNICODE decompression (native port)."""
+    """ESE 7-bit ASCII/UNICODE value: header byte (low 3 bits = used bits of the last byte - 1), then the packed bits."""
+    count = ((len(buf) - 2) * 8 + (buf[0] & 7) + 1) // 7 if len(buf) > 1 else 0
     out = bytearray()
     value = 0
     shift = 0
-    for byte in buf:
+    for byte in buf[1:]:
         value |= byte << shift
         out.append(value & 0x7F)
         if wide:
@@ -29,7 +30,7 @@ def _sevenbit_decompress(buf: bytes, *, wide: bool) -> bytes:
                 out.append(0)
             value >>= 7
             shift = 0
-    return bytes(out)
+    return bytes(out[: count * 2 if wide else count])
 
 
 def decompress_ese_value(buf: bytes, *, max_output: int | None = None) -> bytes | None:
@@ -48,9 +49,9 @@ def decompress_ese_value(buf: bytes, *, max_output: int | None = None) -> bytes 
     limit = ESE_MAX_LONG_VALUE_BYTES if max_output is None else max(0, min(max_output, ESE_MAX_LONG_VALUE_BYTES))
     identifier = buf[0] >> 3
     if identifier == 1:
-        return _sevenbit_decompress(buf[1:], wide=False)[:limit]
+        return _sevenbit_decompress(buf, wide=False)[:limit]
     if identifier == 2:
-        return _sevenbit_decompress(buf[1:], wide=True)[:limit]
+        return _sevenbit_decompress(buf, wide=True)[:limit]
     if identifier == 3:
         try:
             from dissect.util.compression import lzxpress

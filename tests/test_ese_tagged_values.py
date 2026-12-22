@@ -135,9 +135,14 @@ class SevenBitCompressionTests(unittest.TestCase):
 
     def test_lengths_around_the_byte_boundaries(self) -> None:
         text = b"HKLM\\Software\\Example~{}|\x7f\x00end of the value"
-        for length in (1, 2, 6, 8, 9, 13, 14, 16, 17, 24, 25, len(text)):
+        for length in range(1, len(text) + 1):
             with self.subTest(length=length):
                 self.assertEqual(decompress_ese_value(seven_bit(text[:length], 1)), text[:length])
+
+    def test_length_comes_from_the_header_when_seven_spare_bits_remain(self) -> None:
+        """ErrDecompress7BitAscii_/Unicode_: count = ((cb - 2) * 8 + (header & 7) + 1) / 7; 7 characters fill 49 of 56 bits."""
+        self.assertEqual(decompress_ese_value(seven_bit(b"cmd.exe", 1)), b"cmd.exe")
+        self.assertEqual(decompress_ese_value(seven_bit(b"cmd.exe", 2)), "cmd.exe".encode("utf-16-le"))
 
     def test_unsupported_schemes_are_not_returned_as_data(self) -> None:
         """Scheme 5 (XPRESS9) and 6 (XPRESS10) stay unresolved instead of showing compressed bytes."""
