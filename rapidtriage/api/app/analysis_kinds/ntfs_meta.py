@@ -40,14 +40,13 @@ def _default_ntfs_extractor(*args, **kwargs):
 NTFS_EXTRACTOR = _default_ntfs_extractor
 
 
-def _default_boot_fallback(*args, **kwargs):
-    from ....core.ntfs_metadata import extract_ntfs_boot_native
+def _default_native_extractor(*args, **kwargs):
+    from ....core.ntfs_metadata import extract_ntfs_metadata_native
 
-    return extract_ntfs_boot_native(*args, **kwargs)
+    return extract_ntfs_metadata_native(*args, **kwargs)
 
 
-# R6 S2: without Sleuth Kit, the partition boot sector is read natively (raw: stdlib, E01: pyewf).
-NTFS_BOOT_FALLBACK = _default_boot_fallback
+NTFS_NATIVE_EXTRACTOR = _default_native_extractor
 
 
 def mismatch_reference_time(image: Path) -> tuple[dt.datetime, str]:
@@ -102,16 +101,20 @@ ROW_SOURCE_NAMES = ("mft", "usn", "timestamp-mismatch", "logfile-transaction", "
 SOURCE_ROW_RANGES_KEY = "source_row_ranges"
 
 
-def _native_boot_manifest(ctx: AnalysisContext, image: Path, options: NtfsMetaOptions, tool_message: str) -> Mapping[str, object]:
-    """R6 S2 fallback without Sleuth Kit: only ``$Boot`` (the partition boot sector) read natively,
-    so the volume serial still reaches an ``ntfs-volume-information`` row; else the Sleuth Kit failure."""
+def _native_manifest(ctx: AnalysisContext, image: Path, options: NtfsMetaOptions, tool_message: str) -> Mapping[str, object]:
+    """The extraction without Sleuth Kit; its failure names the missing tools too."""
     from ....core.e01_native import NativeImageError
 
-    ctx.set_message("Sleuth Kit이 없어 파티션 부트 섹터만 직접 읽습니다")
+    ctx.set_message("내장 엔진으로 $MFT·$UsnJrnl·$LogFile 추출 중")
     try:
-        return NTFS_BOOT_FALLBACK(image, ctx.directory / "ntfs", partition_start_sector=options.partition_start_sector)
+        return NTFS_NATIVE_EXTRACTOR(
+            image,
+            ctx.directory / "ntfs",
+            partition_start_sector=options.partition_start_sector,
+            sparse_journal=not options.full_journal,
+        )
     except (NativeImageError, OSError) as exc:
-        raise AnalysisFailure(f"NTFS 메타 추출 실패: {tool_message} (부트 섹터 직접 읽기도 실패: {exc})") from exc
+        raise AnalysisFailure(f"NTFS 메타 추출 실패: {exc} ({tool_message})") from exc
 
 
 def _output_path(outputs: Mapping[str, object], name: str) -> Path | None:
@@ -217,10 +220,10 @@ def _raw_mft_manifest(ctx: AnalysisContext, options: NtfsMetaOptions, image: Pat
 
 
 def _image_manifest(ctx: AnalysisContext, options: NtfsMetaOptions, image: Path) -> Mapping[str, object]:
-    """Extraction manifest of a disk image (Sleuth Kit; natively only ``$Boot`` without it)."""
+    """Extraction manifest of a disk image (Sleuth Kit, or the built-in reader without it)."""
     from ....core.ntfs_metadata import NTFSMetadataError
 
-    ctx.set_total(2, unit="단계·레코드", message="Sleuth Kit으로 $MFT·$UsnJrnl 추출 중")
+    ctx.set_total(2, unit="단계·레코드", message="$MFT·$UsnJrnl 추출 중")
     try:
         return NTFS_EXTRACTOR(
             image,
@@ -232,8 +235,8 @@ def _image_manifest(ctx: AnalysisContext, options: NtfsMetaOptions, image: Path)
         message = str(exc)
         if not message.startswith("missing Sleuth Kit tools"):
             raise AnalysisFailure(f"NTFS 메타 추출 실패: {message}") from exc
-        message = f"Sleuth Kit 도구가 없습니다({message.split(':', 1)[-1].strip()}). mmls·fls·icat를 PATH에 설치하세요"
-        return _native_boot_manifest(ctx, image, options, message)
+        message = f"Sleuth Kit 도구가 없습니다({message.split(':', 1)[-1].strip()}). mmls·fls·icat를 PATH에 설치하면 다시 시도할 수 있습니다"
+        return _native_manifest(ctx, image, options, message)
     except OSError as exc:
         raise AnalysisFailure(f"NTFS 메타 추출 실패: {exc}") from exc
 

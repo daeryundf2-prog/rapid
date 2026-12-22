@@ -87,6 +87,8 @@
   keeps unread (encrypted, damaged, Outlook or nested archives) is reported.
 - The text of mail attachments is searchable, including documents in attached ZIP files. The report
   counts the attachments and says why the others were not read.
+- `ntfs-meta` works without Sleuth Kit: a built-in reader extracts `$MFT`, `$UsnJrnl:$J` and
+  `$LogFile` from raw and E01 images. Before, only the boot sector was read.
 - The `herdr-sessions` collector reads terminal layouts, named sessions and recovery
   copies. Each pane identifies its workspace, tab, working directory, worktree and
   detected agent from `session.json`, its `session-snapshots/` and `session-backups/`

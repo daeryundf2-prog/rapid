@@ -441,32 +441,75 @@ def _extract_boot(
     return entry, ""
 
 
-def extract_ntfs_boot_native(
-    image_path: Path, output_dir: Path, *, partition_start_sector: int | None = None
+def extract_ntfs_metadata_native(
+    image_path: Path,
+    output_dir: Path,
+    *,
+    partition_start_sector: int | None = None,
+    sparse_journal: bool = True,
 ) -> dict[str, object]:
-    """``ntfs-meta`` manifest with only ``outputs.boot`` read natively (no Sleuth Kit).
+    """:func:`extract_ntfs_metadata` without Sleuth Kit: raw images with the standard library, E01/Ex01 with pyewf.
 
-    Raw images: stdlib; E01/Ex01: pyewf (``core.e01_native.dump_boot_sector``). ``$MFT`` /
-    ``$UsnJrnl`` / ``$LogFile`` need Sleuth Kit and are listed in ``skipped``. Raises
-    ``core.e01_native.NativeImageError`` (Korean) when the boot sector cannot be read."""
-    from .e01_native import dump_boot_sector
+    Raises ``core.e01_native.NativeImageError`` (Korean) when no NTFS boot sector can be read; a stream
+    that cannot be read is listed in ``skipped``."""
+    from .e01_native import EwfSectorReader, NativeImageError, dump_boot_sector
+    from .e01_native.media import open_image_media
+    from .e01_native.ntfs_streams import LOGFILE_RECORD, NtfsMetadataStreams, NtfsStream
+    from .ntfs_unalloc import NtfsUnallocError
 
     source = Path(image_path).expanduser().resolve()
     out_dir = Path(output_dir).expanduser().resolve()
-    entry = dump_boot_sector(source, out_dir / BOOT_FILE_NAME, partition_start_sector=partition_start_sector)
-    partition = entry.pop("partition")
-    reason = "Sleuth Kit(icat)이 없어 추출하지 않았습니다(네이티브 경로는 $Boot만 읽음)"
+    boot = dump_boot_sector(source, out_dir / BOOT_FILE_NAME, partition_start_sector=partition_start_sector)
+    partition: dict[str, object] = boot.pop("partition")  # type: ignore[assignment]
+    outputs: dict[str, object] = {}
+    skipped: list[dict[str, object]] = []
+
+    def journal(volume: NtfsMetadataStreams) -> tuple[int, NtfsStream | None]:
+        number = volume.find_usn_journal()
+        if number is None:
+            raise NativeImageError("$Extend 폴더에 $UsnJrnl이 없습니다(변경 저널이 꺼져 있던 볼륨)")
+        return number, volume.open_stream(number, USN_JOURNAL_DATA_STREAM)
+
+    with open_image_media(source) as (handle, _kind):
+        reader = EwfSectorReader(handle, base=int(partition["byte_offset"]))  # type: ignore[call-overload]
+        try:
+            volume = NtfsMetadataStreams(reader)
+        except (NativeImageError, OSError) as exc:
+            volume = None
+            skipped += [{"target": target, "reason": str(exc)} for target in ("mft", "usn_journal", "logfile")]
+        for target, name, find in (
+            ("mft", "MFT.bin", lambda ntfs: (MFT_INODE, ntfs.open_stream(MFT_INODE))),
+            ("usn_journal", "UsnJrnl_J.bin", journal),
+            ("logfile", "LogFile.bin", lambda ntfs: (LOGFILE_RECORD, ntfs.open_stream(LOGFILE_RECORD))),
+        ) if volume is not None else ():
+            try:
+                number, stream = find(volume)
+                if stream is None:
+                    raise NativeImageError(f"MFT 레코드 #{number}에 읽을 데이터 스트림이 없습니다")
+                entry = volume.copy_stream(stream, out_dir / name, skip_holes=target == "usn_journal" and sparse_journal)
+            except (NativeImageError, NtfsUnallocError, OSError) as exc:
+                (out_dir / name).unlink(missing_ok=True)
+                skipped.append({"target": target, "reason": str(exc)})
+                continue
+            if not entry["size_bytes"]:
+                (out_dir / name).unlink(missing_ok=True)
+                skipped.append({"target": target, "reason": str(entry.get("incomplete_reason") or "스트림이 비어 있습니다")})
+                continue
+            outputs[target] = {"inode": number, **entry}
+    required = {"mft", "usn_journal"} & set(outputs)
     manifest: dict[str, object] = {
         "command": "ntfs-meta",
         "image": str(source),
         "generated_at": dt.datetime.now(dt.timezone.utc).isoformat(),
         "partition": partition,
         "tools": {},
-        "outputs": {"boot": entry},
-        "skipped": [{"target": target, "reason": reason} for target in ("mft", "usn_journal", "logfile")],
-        "extraction_status": "boot-only-native",
+        "engine": "native",
+        "outputs": {**outputs, "boot": boot},
+        "skipped": skipped,
+        "extraction_status": "complete" if len(required) == 2 else ("partial" if outputs else "boot-only-native"),
         "limitations": [
-            "Native fallback: only the partition boot sector was read; $MFT, $UsnJrnl:$J and $LogFile need Sleuth Kit.",
+            "The copies are content streams of the metadata files, not a forensic acquisition; acquisition integrity remains the source image hash chain.",
+            "$Boot holds the first sector of the partition only.",
         ],
     }
     manifest_path = out_dir / "rapidtriage-ntfs-meta.json"
