@@ -80,6 +80,8 @@ import { useRowRestore } from "./useRowRestore";
 import { useRunTreeNotices } from "./useRunTreeNotices";
 import { useSlashFocus } from "./useSlashFocus";
 import "./grid.css";
+import "./gridStates.css";
+import "./gridColumns.css";
 
 const EMPTY_ROWS: GridRow[] = [];
 const PRESETS: readonly GridPreset[] = ["analysis", "compact", "source", "axiom"];
