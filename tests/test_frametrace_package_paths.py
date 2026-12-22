@@ -106,6 +106,25 @@ class VerificationTests(PackageCase):
                 imported = import_frametrace_package(self.package, case_id="C", db_path=database)
                 self.assertEqual((imported["status"], imported["video_count"]), ("imported-with-integrity-findings", 2))
 
+    def test_a_video_index_without_a_checksum_is_a_finding(self) -> None:
+        (self.package / "package-manifest.json").unlink()
+        sums = self.package / "manifest.sha256"
+        whole = sums.read_text(encoding="utf-8")
+        for names in (("db/video_index.json",), ("db/videos.jsonl",), ("db/video_index.json", "db/videos.jsonl")):
+            sums.write_text("".join(line for line in whole.splitlines(True) if not line.rstrip().endswith(names)), encoding="utf-8")
+            with self.subTest(names=names):
+                result = verify_frametrace_package(self.package)
+                self.assertEqual({entry["relative_path"] for entry in result["entries"] if entry["status"] == "not-in-checksum"}, set(names))
+                self.assertEqual((result["status"], result["summary"]["unlisted_index_count"], result["summary"]["listed_file_count"]),
+                                 ("incomplete", len(names), 6 - len(names)))
+                imported = import_frametrace_package(self.package, case_id="C", db_path=self.root / f"{len(names)}{names[0][-4:]}.db")
+                self.assertEqual(imported["status"], "imported-with-integrity-findings")
+                (self.package / "case.json").write_bytes(b"changed")
+                self.assertEqual(verify_frametrace_package(self.package)["status"], "mismatch")
+                (self.package / "case.json").write_bytes(b'{"case_id":"FT-1"}')
+        sums.write_text(whole.replace("  db/video", "  ./db/video"), encoding="utf-8")
+        self.assertEqual(verify_frametrace_package(self.package)["status"], "verified")
+
     def test_checksum_lines(self) -> None:
         """GNU coreutils sha256sum: hash, then two spaces (text) or a space and ``*`` (binary), then the name."""
         path = self.root / "sums"
