@@ -7,7 +7,7 @@ import { buildViewerTarget } from "../grid/gridCommands";
 import { resetViewerAdapter, setViewerTarget } from "./adapter";
 import { type FetchCall, installFetch, metadata, preview, target } from "./testSupport";
 import { Viewer } from "./Viewer";
-import { EvidenceTail, TAIL_REASONS } from "./views/MetaView";
+import { EvidenceTail, TAIL_REASONS } from "./views/meta/EvidenceTail";
 
 // D30 viewer findings: a record opens on itself, never on another record of its container.
 

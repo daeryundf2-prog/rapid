@@ -121,11 +121,6 @@ export function setViewerTarget(target: ViewerTarget | null, row?: GridRow | nul
   setState({ target, row: nextRow });
 }
 
-/** Publish the GridRow for the current (or the next) target — the grid calls this on focus. */
-export function setViewerRowContext(row: GridRow | null): void {
-  if (state.row !== row) setState({ row });
-}
-
 export function useViewerFocusRequest(): number {
   return useAdapter((s) => s.focusSeq);
 }

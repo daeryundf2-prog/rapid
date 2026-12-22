@@ -31,7 +31,8 @@ import {
 } from "../adapter";
 import { tabId } from "../ModeTabs";
 import { MODE_LABELS, MODE_ORDER } from "../modes";
-import { targetTitle, Viewer } from "../Viewer";
+import { targetTitle } from "../targetTitle";
+import { Viewer } from "../Viewer";
 import {
   type ChannelLike,
   cloneable,
@@ -91,6 +92,51 @@ function selectModeTab(mode: ViewerMode): void {
   }
   tab.click();
   tab.focus();
+}
+
+function windowCommands(post: (message: PopoutToMain) => void): Command[] {
+  return [
+    ...MARK_KEYS.map(
+      ({ id, shortcut, label }): Command => ({
+        id,
+        label: `${label} (메인 창의 같은 행)`,
+        group: "review",
+        shortcut,
+        icon: id.endsWith("bookmark") ? "bookmark" : "flag",
+        disabledReason: () => (getViewerTarget() ? undefined : "뷰어에 표시된 행이 없습니다"),
+        run: () => post({ type: "command", id }),
+      }),
+    ),
+    {
+      id: "navigate.rows-for-source",
+      label: "같은 출처의 다른 행 (메인 창 목록)",
+      group: "navigate",
+      icon: "filter",
+      disabledReason: () => (getViewerTarget()?.sourcePath ? undefined : "원본 파일 경로가 없는 행입니다."),
+      run: () => post({ type: "command", id: "navigate.rows-for-source" }),
+    },
+    ...MODE_ORDER.map(
+      (mode, index): Command => ({
+        id: `popout.mode.${mode}`,
+        label: `뷰어 모드: ${MODE_LABELS[mode]}`,
+        group: "viewer",
+        shortcut: String(index + 1),
+        icon: "eye",
+        disabledReason: () => (getViewerTarget() ? undefined : "뷰어에 표시된 행이 없습니다"),
+        run: () => selectModeTab(mode),
+      }),
+    ),
+    {
+      id: "popout.return",
+      label: "뷰어 창 닫고 메인 창으로 되돌리기",
+      group: "viewer",
+      icon: "panel-right",
+      run: () => {
+        post({ type: "return" });
+        window.close();
+      },
+    },
+  ];
 }
 
 export function PopoutApp() {
@@ -162,18 +208,21 @@ export function PopoutApp() {
       setPhase("ready");
     };
 
+    const acceptToken = () => {
+      tokenReady = true;
+      if (!pending) return;
+      const next = pending;
+      pending = null;
+      apply(next);
+    };
+
     const onToken = (event: MessageEvent) => {
       // Only the main window that opened us, only our origin.
       if (event.origin !== window.location.origin || event.source !== window.opener) return;
       const data = event.data as { type?: unknown; token?: unknown } | null;
       if (!data || data.type !== TOKEN_MESSAGE || typeof data.token !== "string" || !data.token) return;
       setAuthToken(data.token);
-      tokenReady = true;
-      if (pending) {
-        const next = pending;
-        pending = null;
-        apply(next);
-      }
+      acceptToken();
     };
     window.addEventListener("message", onToken);
 
@@ -190,14 +239,7 @@ export function PopoutApp() {
       };
     }
     // A token copied with sessionStorage is fine too; never wait forever.
-    const tokenTimer = setTimeout(() => {
-      tokenReady = true;
-      if (pending) {
-        const next = pending;
-        pending = null;
-        apply(next);
-      }
-    }, TOKEN_WAIT_MS);
+    const tokenTimer = setTimeout(acceptToken, TOKEN_WAIT_MS);
 
     // Changes made inside the window (history, tab choice) go back to the main window.
     const offAdapter = subscribeViewerAdapter(() => {
@@ -251,49 +293,7 @@ export function PopoutApp() {
 
     post({ type: "hello" });
 
-    const commands: Command[] = [
-      ...MARK_KEYS.map(
-        ({ id, shortcut, label }): Command => ({
-          id,
-          label: `${label} (메인 창의 같은 행)`,
-          group: "review",
-          shortcut,
-          icon: id.endsWith("bookmark") ? "bookmark" : "flag",
-          disabledReason: () => (getViewerTarget() ? undefined : "뷰어에 표시된 행이 없습니다"),
-          run: () => post({ type: "command", id }),
-        }),
-      ),
-      {
-        id: "navigate.rows-for-source",
-        label: "같은 출처의 다른 행 (메인 창 목록)",
-        group: "navigate",
-        icon: "filter",
-        disabledReason: () => (getViewerTarget()?.sourcePath ? undefined : "원본 파일 경로가 없는 행입니다."),
-        run: () => post({ type: "command", id: "navigate.rows-for-source" }),
-      },
-      ...MODE_ORDER.map(
-        (mode, index): Command => ({
-          id: `popout.mode.${mode}`,
-          label: `뷰어 모드: ${MODE_LABELS[mode]}`,
-          group: "viewer",
-          shortcut: String(index + 1),
-          icon: "eye",
-          disabledReason: () => (getViewerTarget() ? undefined : "뷰어에 표시된 행이 없습니다"),
-          run: () => selectModeTab(mode),
-        }),
-      ),
-      {
-        id: "popout.return",
-        label: "뷰어 창 닫고 메인 창으로 되돌리기",
-        group: "viewer",
-        icon: "panel-right",
-        run: () => {
-          post({ type: "return" });
-          window.close();
-        },
-      },
-    ];
-    const offCommands = registerCommands(commands);
+    const offCommands = registerCommands(windowCommands(post));
 
     return () => {
       clearTimeout(tokenTimer);

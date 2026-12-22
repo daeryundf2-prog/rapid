@@ -127,14 +127,6 @@ export function buildCitation(
 // Review marks
 // ---------------------------------------------------------------------------
 
-export {
-  bookmarkPointer,
-  bookmarkSource,
-  caseDbTargetType,
-  markDisabledReason,
-  targetAsGridRow,
-} from "./reviewTarget";
-
 /**
  * Apply a mark through the shared review implementation (case-db review-batch or case.json
  * bookmark). `row`: the grid row the viewer shows for `target`; its mark version is what the

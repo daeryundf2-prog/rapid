@@ -6,8 +6,9 @@
 import { type Command, KEY_MAP } from "../../contracts/command";
 import type { MarkAction, ViewerTarget } from "../../contracts/viewer";
 import { citationDisabledReason } from "../case/caseLink";
-import { MARK_LABELS, MARK_ORDER, markDisabledReason } from "./citation";
+import { MARK_LABELS, MARK_ORDER } from "./citation";
 import { REASONS } from "./modes";
+import { markDisabledReason } from "./reviewTarget";
 
 export const NO_TARGET_REASON = "뷰어에 표시된 행이 없습니다.";
 

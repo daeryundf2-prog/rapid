@@ -80,11 +80,6 @@ function load(key: string, runId: string, ref: SourceRecordRef): void {
   );
 }
 
-export function resetSourceRecords(): void {
-  entries.clear();
-  for (const listener of listeners) listener();
-}
-
 export interface SourceRecordState {
   ref: SourceRecordRef;
   status: "loading" | "loaded" | "missing" | "failed";

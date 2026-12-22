@@ -374,12 +374,24 @@ export function lintConsole(path, text) {
   return findings;
 }
 
+/** Rule, component and code hash of an exception id: unchanged when the code moves to another file. */
+function withoutPath(id) {
+  const [rule, , ...occurrence] = id.split("|");
+  return [rule, ...occurrence].join("|");
+}
+
 export function checkAllowlist(findings, allowed, previous) {
   const messages = [];
   const remaining = new Set(Object.keys(allowed));
+  const moved = Object.keys(previous ?? {})
+    .filter((id) => !Object.hasOwn(allowed, id))
+    .map(withoutPath);
   for (const key of remaining) {
     if (!allowed[key]?.trim()) messages.push(`Missing exception reason: ${key}`);
-    if (previous && !Object.hasOwn(previous, key)) messages.push(`New exception: ${key}`);
+    if (!previous || Object.hasOwn(previous, key)) continue;
+    const source = moved.indexOf(withoutPath(key));
+    if (source < 0) messages.push(`New exception: ${key}`);
+    else moved.splice(source, 1);
   }
   for (const f of findings) {
     if (!remaining.delete(f.id)) messages.push(`${f.path}:${f.line}: ${f.rule} (${f.location})`);
