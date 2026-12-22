@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import xml.etree.ElementTree as ET
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 
 from ....core.audit import compute_sha256
@@ -78,33 +78,7 @@ def collect_hosts_file(root: Path) -> Iterable[ArtifactRecord]:
         if byte_truncated and not text.endswith(("\n", "\r")):
             # WHY: the retained byte cap cut the last kept hosts line short.
             lines = lines[:-1]
-        entries: list[dict[str, object]] = []
-        comment_lines = 0
-        unparsed_lines = 0
-        for index, line in enumerate(lines[:HOSTS_MAX_LINES]):
-            stripped = line.strip()
-            if not stripped:
-                continue
-            if stripped.startswith("#"):
-                comment_lines += 1
-                continue
-            parts = stripped.split("#", 1)[0].split()
-            if len(parts) < 2:
-                unparsed_lines += 1
-                continue
-            address, *names = parts
-            entries.append(
-                {
-                    "line_number": index + 1,
-                    "address": address,
-                    "host_names": names[:HOSTS_MAX_NAMES_PER_LINE],
-                    "host_name": names[0],
-                    "redirect_kind": hosts_redirect_kind(address),
-                    "raw_line": stripped[:300],
-                }
-            )
-            if len(entries) >= HOSTS_MAX_ENTRIES:
-                break
+        entries, comment_lines, unparsed_lines = parse_hosts_lines(lines)
         source = source_details(path, "hosts-file")
         for entry in entries:
             yield ArtifactRecord(
@@ -156,6 +130,38 @@ def collect_hosts_file(root: Path) -> Iterable[ArtifactRecord]:
                 ),
             },
         )
+
+
+def parse_hosts_lines(lines: Sequence[str]) -> tuple[list[dict[str, object]], int, int]:
+    """Entries, comment line count and unparsed line count; reading stops at ``HOSTS_MAX_ENTRIES``."""
+    entries: list[dict[str, object]] = []
+    comment_lines = 0
+    unparsed_lines = 0
+    for line_number, line in enumerate(lines[:HOSTS_MAX_LINES], start=1):
+        stripped = line.strip()
+        if not stripped:
+            continue
+        if stripped.startswith("#"):
+            comment_lines += 1
+            continue
+        parts = stripped.split("#", 1)[0].split()
+        if len(parts) < 2:
+            unparsed_lines += 1
+            continue
+        address, *names = parts
+        entries.append(
+            {
+                "line_number": line_number,
+                "address": address,
+                "host_names": names[:HOSTS_MAX_NAMES_PER_LINE],
+                "host_name": names[0],
+                "redirect_kind": hosts_redirect_kind(address),
+                "raw_line": stripped[:300],
+            }
+        )
+        if len(entries) >= HOSTS_MAX_ENTRIES:
+            break
+    return entries, comment_lines, unparsed_lines
 
 
 def hosts_redirect_kind(address: str) -> str:
