@@ -19,6 +19,16 @@ from .stage_control import (
     build_e01_operator_runbook,
     build_image_stage_control_contract,
 )
+from .workflow_records import (
+    artifact_analysis_stage,
+    classify_run_outputs,
+    recovered_file_count,
+    recovered_root_summary,
+    recovery_command_succeeded,
+    run_stage_dir,
+    search_indexing_stage,
+    vsc_handoff_stage,
+)
 
 E01_INTEGRATED_WORKFLOW_MANIFEST_VERSION = "e01-ex01-integrated-workflow-manifest-v1"
 
@@ -217,42 +227,7 @@ def build_e01_ex01_integrated_workflow_manifest(
     command_rows = [dict(row) for row in command_history or []]
     recovered_manifest = dict(recovered_root_manifest or {})
     outputs = dict(run_outputs or {})
-    output_status = {
-        key: {
-            "path": str(value),
-            "expected": key
-            in {
-                "e01",
-                "manifest",
-                "docs",
-                "docs_index",
-                "files",
-                "timeline",
-                "timeline_report",
-                "indicators",
-                "summary",
-                "report",
-            }
-            or key.startswith("artifacts_"),
-        }
-        for key, value in outputs.items()
-    }
-    analysis_outputs = [
-        key
-        for key in output_status
-        if key
-        in {
-            "manifest",
-            "docs",
-            "docs_index",
-            "files",
-            "timeline",
-            "timeline_report",
-            "indicators",
-        }
-        or key.startswith("artifacts_")
-    ]
-    report_outputs = [key for key in output_status if key in {"summary", "report"}]
+    output_status, analysis_outputs, report_outputs = classify_run_outputs(outputs, "e01")
     provenance_profile = build_e01_provenance_profile(
         source_path=source_path,
         source_integrity=source_integrity,
@@ -268,19 +243,12 @@ def build_e01_ex01_integrated_workflow_manifest(
     source_hash_status = str((source_integrity or {}).get("hash_status") or "not-recorded")
     dependency_status = str((preflight_summary or {}).get("status") or "not-recorded")
     selected_sector = (partition_selection or {}).get("selected_start_sector")
-    recovered_count = int(
-        recovered_manifest.get("visited_file_count")
-        or recovered_manifest.get("hashed_file_count")
-        or recovered_manifest.get("file_count")
-        or 0
-    )
-    extraction_complete = bool(recovered_count or any(row.get("purpose") == "read-only-filesystem-recovery" and row.get("returncode") == 0 for row in command_rows))
+    recovered_count = recovered_file_count(recovered_manifest)
+    extraction_complete = bool(recovered_count) or recovery_command_succeeded(command_rows)
     vsc_ready = extraction_complete or bool(analysis_outputs) or (status_context == "run-summary" and bool(outputs))
-    stage_hint = Path(str(outputs.get("e01") or source_path.parent))
-    if stage_hint.suffix:
-        stage_hint = stage_hint.parent
+    stage_hint = run_stage_dir(outputs, "e01", source_path)
     vsc_handoff = build_vsc_image_workflow_handoff(
-        current_root=str((recovered_manifest or {}).get("root") or "<analysis-root>") if vsc_ready else None,
+        current_root=str(recovered_manifest.get("root") or "<analysis-root>") if vsc_ready else None,
         source_kind="e01-ex01",
         source_path=source_path,
         stage_dir=stage_hint,
@@ -332,36 +300,9 @@ def build_e01_ex01_integrated_workflow_manifest(
                 "resumed_from_checkpoint": bool((resume_status or {}).get("resumed_from_checkpoint")),
             },
         },
-        {
-            "id": "vsc-discovery-extraction",
-            "label": "Volume Shadow Copy discovery/extraction handoff",
-            "status": "ready-after-extraction" if vsc_ready else "blocked",
-            "evidence": {
-                "handoff_profile": vsc_handoff["profile_version"],
-                "direct_image_level_mount_supported": vsc_handoff["direct_image_level_mount_supported"],
-                "discover_command_available": bool(vsc_handoff["commands"].get("discover")),
-                "extract_command_available": bool(vsc_handoff["commands"].get("extract")),
-            },
-        },
-        {
-            "id": "artifact-analysis",
-            "label": "Artifact analysis",
-            "status": "complete" if analysis_outputs else ("ready-after-extraction" if extraction_complete else "blocked"),
-            "evidence": {
-                "analysis_output_keys": sorted(analysis_outputs),
-                "artifact_output_count": sum(1 for key in output_status if key.startswith("artifacts_")),
-            },
-        },
-        {
-            "id": "unified-search-indexing",
-            "label": "Unified search and indexing",
-            "status": "complete" if {"docs", "docs_index", "files"}.issubset(output_status) else ("ready-after-analysis" if analysis_outputs else "blocked"),
-            "evidence": {
-                "docs_output": "docs" in output_status,
-                "docs_index_output": "docs_index" in output_status,
-                "files_output": "files" in output_status,
-            },
-        },
+        vsc_handoff_stage(vsc_handoff, ready=vsc_ready),
+        artifact_analysis_stage(output_status, analysis_outputs, extraction_complete=extraction_complete),
+        search_indexing_stage(output_status, analysis_outputs),
         {
             "id": "review-workflow",
             "label": "Review and source verification",
@@ -392,7 +333,7 @@ def build_e01_ex01_integrated_workflow_manifest(
     stage_control = build_image_stage_control_contract(
         source_kind="e01-ex01",
         stage_dir=stage_hint,
-        checkpoint_path=Path(str(stage_hint)) / E01_STAGE_CHECKPOINT_NAME,
+        checkpoint_path=stage_hint / E01_STAGE_CHECKPOINT_NAME,
         resume_status=resume_status,
         stages=stages,
         checkpoint_supported=True,
@@ -414,13 +355,7 @@ def build_e01_ex01_integrated_workflow_manifest(
         "partition_selection": dict(partition_selection or {}),
         "partition_table_row_count": len(partition_rows),
         "command_history_count": len(command_rows),
-        "recovered_root_summary": {
-            "profile_version": recovered_manifest.get("profile_version"),
-            "visited_file_count": recovered_manifest.get("visited_file_count", 0),
-            "hashed_file_count": recovered_manifest.get("hashed_file_count", 0),
-            "skipped_large_file_count": recovered_manifest.get("skipped_large_file_count", 0),
-            "truncated": bool(recovered_manifest.get("truncated", False)),
-        },
+        "recovered_root_summary": recovered_root_summary(recovered_manifest),
         "run_output_status": output_status,
         "provenance_profile": provenance_profile,
         "vsc_workflow_handoff": vsc_handoff,

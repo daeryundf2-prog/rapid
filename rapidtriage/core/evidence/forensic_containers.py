@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import shlex
 from pathlib import Path
 
 from ..audit import compute_sha256
@@ -15,6 +14,12 @@ from ..e01 import (
     image_reportability_decision,
     image_workflow_analyst_review_profile,
     stable_manifest_sha256,
+)
+from ..e01.workflow_records import (
+    expected_comparison_rows,
+    split_evidence_slots,
+    trusted_workflow_diff_command,
+    validation_command,
 )
 from .result import EvidenceAdapterResult, evidence_forensic_review
 
@@ -215,23 +220,15 @@ def build_forensic_container_report_grade_validation_plan(
     vendor_logged = bool(manifest_profile.get("vendor_tool") and manifest_profile.get("vendor_tool_version"))
     export_root_hashed = bool(manifest_profile.get("export_root_sha256"))
     hashed_file_count = int(manifest_profile.get("hashed_file_count") or 0)
-    expected_rows = [
-        {
-            "id": f"expected-export-entry-{index + 1:03d}",
-            "description": str(item),
-            "status": "pending-trusted-comparison",
-        }
-        for index, item in enumerate(expected_export_entries or [])
-        if str(item).strip()
-    ]
+    expected_rows = expected_comparison_rows("expected-export-entry", expected_export_entries)
     validation_commands = [
-        _forensic_container_validation_command(
+        validation_command(
             "source-container-hash",
             ["rapidtriage", "e01-hash", str(source_path), "--output-dir", str(output_root / "source-hash"), "--json"],
             purpose="Compute and preserve the original proprietary container hash.",
             expected_output=str(output_root / "source-hash" / "e01-streaming-hash.json"),
         ),
-        _forensic_container_validation_command(
+        validation_command(
             "evidence-preflight",
             [
                 "rapidtriage",
@@ -244,7 +241,7 @@ def build_forensic_container_report_grade_validation_plan(
             purpose="Record adapter detection, source integrity, export-first blockers, and sidecar manifest status.",
             expected_output=str(output_root / "rapidtriage-evidence-preflight.json"),
         ),
-        _forensic_container_validation_command(
+        validation_command(
             "vendor-export",
             [
                 "<trusted-vendor-tool>",
@@ -257,7 +254,7 @@ def build_forensic_container_report_grade_validation_plan(
             trusted_tool=True,
             status="operator-action-required",
         ),
-        _forensic_container_validation_command(
+        validation_command(
             "export-manifest-author",
             [
                 "<analyst>",
@@ -269,7 +266,7 @@ def build_forensic_container_report_grade_validation_plan(
             trusted_tool=True,
             status="complete" if manifest_linked else "operator-action-required",
         ),
-        _forensic_container_validation_command(
+        validation_command(
             "scan-derived-export",
             [
                 "rapidtriage",
@@ -285,26 +282,13 @@ def build_forensic_container_report_grade_validation_plan(
             expected_output=str(output_root / "derived-run" / "rapidtriage-run.json"),
             status="ready-after-verified-export" if manifest_linked else "pending-verified-export-manifest",
         ),
-        _forensic_container_validation_command(
-            "trusted-workflow-diff",
-            [
-                "rapidtriage",
-                "image-workflow-validate",
-                "--item-number",
-                "25",
-                "--rapid-output",
-                str(output_root / "rapidtriage-evidence-preflight.json"),
-                "--trusted-output",
-                str(output_root / "trusted-container-export.csv"),
-                "--trusted-tool",
-                "vendor-export-manifest",
-                "--output",
-                str(output_root / "container-trusted-diff.json"),
-                "--json",
-            ],
+        trusted_workflow_diff_command(
+            25,
+            rapid_output=output_root / "rapidtriage-evidence-preflight.json",
+            trusted_output=output_root / "trusted-container-export.csv",
+            trusted_tool="vendor-export-manifest",
+            output=output_root / "container-trusted-diff.json",
             purpose="Compare source hash, container type, manifest hash, and exported-file rows against trusted vendor/export references.",
-            expected_output=str(output_root / "container-trusted-diff.json"),
-            trusted_tool=True,
         ),
     ]
     source_hash_complete = bool(source_row.get("sha256"))
@@ -395,12 +379,7 @@ def build_forensic_container_report_grade_validation_plan(
             "formats": ["AD1", "L01", "Lx01", "AFF", "AFF4", "XVA"],
         },
     ]
-    ready_slots = [slot["id"] for slot in evidence_slots if str(slot.get("status", "")).startswith("complete")]
-    blocker_slots = [
-        slot["id"]
-        for slot in evidence_slots
-        if slot.get("required_before_report") and not str(slot.get("status", "")).startswith("complete")
-    ]
+    ready_slots, blocker_slots = split_evidence_slots(evidence_slots)
     payload: dict[str, object] = {
         "profile_version": FORENSIC_CONTAINER_REPORT_GRADE_VALIDATION_PLAN_VERSION,
         "item_number": 25,
@@ -442,27 +421,6 @@ def build_forensic_container_report_grade_validation_plan(
     }
     payload["manifest_sha256"] = stable_manifest_sha256(payload)
     return payload
-
-
-def _forensic_container_validation_command(
-    command_id: str,
-    argv: list[str],
-    *,
-    purpose: str,
-    expected_output: str,
-    trusted_tool: bool = False,
-    status: str = "pending-run",
-) -> dict[str, object]:
-    clean_argv = [str(item) for item in argv if str(item) != ""]
-    return {
-        "id": command_id,
-        "argv": clean_argv,
-        "command": " ".join(shlex.quote(item) for item in clean_argv),
-        "purpose": purpose,
-        "expected_output": expected_output,
-        "status": status,
-        "trusted_tool_required": trusted_tool,
-    }
 
 
 def discover_forensic_container_export_manifest(source: Path) -> Path | None:

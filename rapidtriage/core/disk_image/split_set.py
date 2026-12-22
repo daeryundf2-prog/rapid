@@ -7,7 +7,8 @@ import shutil
 from collections.abc import Sequence
 from pathlib import Path
 
-from .contract import RAW_IMAGE_REQUIRED_TOOLS, RAW_IMAGE_SUFFIXES, ToolResolver
+from ..e01.contract import ToolResolver
+from .contract import RAW_IMAGE_REQUIRED_TOOLS, RAW_IMAGE_SUFFIXES
 
 
 def is_raw_image_path(path: Path) -> bool:

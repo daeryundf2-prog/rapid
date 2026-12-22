@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import shutil
 import subprocess
 from collections.abc import Mapping, Sequence
@@ -30,6 +29,8 @@ from ..e01 import (
     sleuthkit_direct_fs_probe,
     tsk_recover_tool_inputs_match,
 )
+from ..e01.checkpoint import load_e01_stage_checkpoint, write_e01_stage_checkpoint
+from ..e01.contract import CommandRunner, ToolResolver
 from ..e01_native import partition_gap_facts
 from ..process_bounds import run_bounded_command
 from ..vsc import build_vsc_image_workflow_handoff
@@ -39,9 +40,7 @@ from .contract import (
     RAW_IMAGE_REQUIRED_TOOLS,
     RAW_IMAGE_STAGE_CHECKPOINT_NAME,
     RAW_IMAGE_STAGE_CHECKPOINT_VERSION,
-    CommandRunner,
     DiskImageExtractionError,
-    ToolResolver,
 )
 from .split_set import (
     build_split_set_profile,
@@ -220,23 +219,6 @@ def raw_image_source_signature(image_paths: Sequence[Path]) -> dict[str, object]
     }
 
 
-def load_raw_image_stage_checkpoint(path: Path) -> dict[str, object]:
-    if not path.is_file():
-        return {}
-    try:
-        payload = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return {}
-    return payload if isinstance(payload, dict) else {}
-
-
-def write_raw_image_stage_checkpoint(path: Path, payload: Mapping[str, object]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temp_path = path.with_suffix(path.suffix + ".tmp")
-    temp_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2, sort_keys=True), encoding="utf-8")
-    temp_path.replace(path)
-
-
 def raw_image_checkpoint_resume_ready(
     checkpoint: Mapping[str, object],
     *,
@@ -261,6 +243,37 @@ def raw_image_checkpoint_resume_ready(
         return False
     current_fingerprint = recovered_inventory_fingerprint(build_recovered_root_manifest(extract_dir))
     return current_fingerprint.get("fingerprint_sha256") == expected_fingerprint.get("fingerprint_sha256")
+
+
+def _select_recovery_sector(
+    image_paths: Sequence[Path],
+    mmls_result: subprocess.CompletedProcess[str],
+    partition_table: Sequence[Mapping[str, object]],
+    requested_sector: int | None,
+    *,
+    runner: CommandRunner,
+    tool_resolver: ToolResolver,
+    command_history: list[dict[str, object]],
+) -> int | None:
+    """Start sector to recover from; ``None`` recovers the whole image without an offset."""
+    if requested_sector is None:
+        return mmls_first_filesystem(mmls_result.stdout) if mmls_result.returncode == 0 else None
+    if requested_sector == 0 and not partition_table:
+        volume_probe = sleuthkit_direct_fs_probe(
+            image_paths[0], additional_parts=image_paths[1:], runner=runner, tool_resolver=tool_resolver
+        )
+        if volume_probe is not None:
+            command_history.append(command_record(
+                "whole-volume-filesystem-detection", ["fsstat", "-o", "0", *map(str, image_paths)], volume_probe
+            ))
+            return 0
+    if mmls_result.returncode != 0:
+        detail = (mmls_result.stderr or "").strip() or (mmls_result.stdout or "").strip()
+        raise DiskImageExtractionError(f"mmls failed for raw/split image: {detail}")
+    try:
+        return select_mmls_filesystem(mmls_result.stdout, preferred_start_sector=requested_sector)
+    except E01ExtractionError as exc:
+        raise DiskImageExtractionError(str(exc)) from exc
 
 
 def extract_raw_image_to_directory(
@@ -297,7 +310,7 @@ def extract_raw_image_to_directory(
 
     checkpoint_path = stage / RAW_IMAGE_STAGE_CHECKPOINT_NAME
     source_signature = raw_image_source_signature(image_paths)
-    checkpoint = load_raw_image_stage_checkpoint(checkpoint_path)
+    checkpoint = load_e01_stage_checkpoint(checkpoint_path)
     if raw_image_checkpoint_resume_ready(
         checkpoint,
         source_signature=source_signature,
@@ -326,32 +339,20 @@ def extract_raw_image_to_directory(
             recovery_scope=build_tsk_recover_recovery_scope(),
         )
 
-    mmls_result = runner(["mmls", *[str(path) for path in image_paths]])
-    command_history = [command_record("partition-enumeration", ["mmls", *[str(path) for path in image_paths]], mmls_result)]
+    image_arguments = [str(path) for path in image_paths]
+    mmls_command = ["mmls", *image_arguments]
+    mmls_result = runner(mmls_command)
+    command_history = [command_record("partition-enumeration", mmls_command, mmls_result)]
     partition_table = parse_mmls_partitions(mmls_result.stdout) if mmls_result.returncode == 0 else []
-    volume_probe = None
-    if partition_start_sector == 0 and not partition_table:
-        volume_probe = sleuthkit_direct_fs_probe(
-            image_paths[0], additional_parts=image_paths[1:], runner=runner, tool_resolver=tool_resolver
-        )
-    if volume_probe is not None:
-        command_history.append(command_record(
-            "whole-volume-filesystem-detection", ["fsstat", "-o", "0", *map(str, image_paths)], volume_probe
-        ))
-        start_sector = 0
-    elif partition_start_sector is not None:
-        if mmls_result.returncode != 0:
-            detail = (mmls_result.stderr or "").strip() or (mmls_result.stdout or "").strip()
-            raise DiskImageExtractionError(f"mmls failed for raw/split image: {detail}")
-        try:
-            start_sector = select_mmls_filesystem(
-                mmls_result.stdout,
-                preferred_start_sector=partition_start_sector,
-            )
-        except E01ExtractionError as exc:
-            raise DiskImageExtractionError(str(exc)) from exc
-    else:
-        start_sector = mmls_first_filesystem(mmls_result.stdout) if mmls_result.returncode == 0 else None
+    start_sector = _select_recovery_sector(
+        image_paths,
+        mmls_result,
+        partition_table,
+        partition_start_sector,
+        runner=runner,
+        tool_resolver=tool_resolver,
+        command_history=command_history,
+    )
 
     recovery_scope = build_tsk_recover_recovery_scope()
     command = ["tsk_recover", *TSK_RECOVER_SCOPE_FLAGS]
@@ -359,7 +360,7 @@ def extract_raw_image_to_directory(
     if start_sector is not None:
         command.extend(["-o", str(start_sector)])
         recovery_mode = "partition-offset"
-    command.extend([*[str(path) for path in image_paths], str(extract_dir)])
+    command.extend([*image_arguments, str(extract_dir)])
 
     recover_result = runner(command)
     command_history.append(command_record("read-only-filesystem-recovery", command, recover_result))
@@ -372,8 +373,9 @@ def extract_raw_image_to_directory(
             detail = f"{detail}; mmls failed before whole-image fallback: {mmls_detail}".strip("; ")
         raise DiskImageExtractionError(f"tsk_recover failed for raw/split image: {detail}")
     recovered_manifest = build_recovered_root_manifest(extract_dir)
+    selected_partition_table = mark_selected_partition(partition_table, start_sector)
 
-    write_raw_image_stage_checkpoint(
+    write_e01_stage_checkpoint(
         checkpoint_path,
         {
             "profile_version": RAW_IMAGE_STAGE_CHECKPOINT_VERSION,
@@ -385,10 +387,10 @@ def extract_raw_image_to_directory(
                 "partition_tool": "mmls",
                 "recovery_tool": "tsk_recover",
                 "recovery_scope": recovery_scope,
-                "mmls_argv": ["mmls", *[str(path) for path in image_paths]],
+                "mmls_argv": mmls_command,
                 "tsk_recover_argv": command,
             },
-            "partition_table": [dict(row) for row in mark_selected_partition(partition_table, start_sector)],
+            "partition_table": selected_partition_table,
             "recovered_root_manifest": recovered_manifest,
             "recovered_inventory_fingerprint": recovered_inventory_fingerprint(recovered_manifest),
             "command_history": command_history,
@@ -406,7 +408,7 @@ def extract_raw_image_to_directory(
         recovery_mode=recovery_mode,
         source_integrity=tuple(describe_source_integrity(path) for path in image_paths),
         tool_preflight=tuple(tool_preflight),
-        partition_table=tuple(mark_selected_partition(partition_table, start_sector)),
+        partition_table=tuple(selected_partition_table),
         split_part_warnings=split_part_warnings,
         split_set_profile=split_set_profile,
         recovered_root_manifest=recovered_manifest,

@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
+
+from .contract import mapping_or_empty
 
 IMAGE_WORKFLOW_TRUSTED_TOOLS = {
     "ewfverify",
@@ -88,197 +90,31 @@ def index_image_workflow_rows(rows: Sequence[Mapping[str, object]]) -> dict[str,
     indexed: dict[str, dict[str, str]] = {}
     for row in rows:
         for payload in image_workflow_diff_payloads(row):
-            source_integrity = image_source_integrity_payload(payload)
-            partition_selection = (
-                payload.get("partition_selection")
-                if isinstance(payload.get("partition_selection"), Mapping)
-                else {}
-            )
-            segment_set_profile = (
-                payload.get("segment_set_profile")
-                if isinstance(payload.get("segment_set_profile"), Mapping)
-                else {}
-            )
-            split_set_profile = (
-                payload.get("split_set_profile")
-                if isinstance(payload.get("split_set_profile"), Mapping)
-                else {}
-            )
-            recovered_root_manifest = (
-                payload.get("recovered_root_manifest")
-                if isinstance(payload.get("recovered_root_manifest"), Mapping)
-                else {}
-            )
-            source_path = normalized_image_diff_value(
-                first_present(
-                    first_image_alias(payload, "source_path", "source", "source_file", "image_path", "container_path"),
-                    first_image_alias(source_integrity, "path", "source_path"),
-                )
-            )
-            source_sha256 = normalized_image_diff_value(
-                first_present(
-                    first_image_alias(payload, "source_sha256", "sha256", "source_hash"),
-                    first_image_alias(source_integrity, "sha256", "source_sha256", "source_hash"),
-                )
-            )
-            partition_start = normalized_image_int_text(
-                first_present(
-                    first_image_alias(payload, "partition_start_sector", "start_sector", "offset_sector"),
-                    first_image_alias(partition_selection, "selected_start_sector", "start_sector", "offset_sector"),
-                )
-            )
-            recovery_mode = normalized_image_diff_value(
-                first_image_alias(payload, "recovery_mode", "mode", "workflow")
-                or ("partition-offset" if partition_start else "")
-            )
-            converted_raw_sha256 = normalized_image_diff_value(
-                first_present(
-                    first_image_alias(payload, "converted_raw_sha256", "converted_sha256", "raw_sha256"),
-                    first_image_alias(
-                        payload.get("converted_raw_integrity")
-                        if isinstance(payload.get("converted_raw_integrity"), Mapping)
-                        else {},
-                        "sha256",
-                    ),
-                )
-            )
-            virtual_disk_chain_profile = (
-                payload.get("virtual_disk_chain_profile")
-                if isinstance(payload.get("virtual_disk_chain_profile"), Mapping)
-                else {}
-            )
-            container_type = normalized_image_diff_value(
-                first_present(
-                    first_image_alias(payload, "container_type", "detected_format", "format", "virtual_disk_format"),
-                    first_image_alias(virtual_disk_chain_profile, "detected_format", "format"),
-                )
-            )
-            export_manifest_sha256 = normalized_image_diff_value(
-                first_present(
-                    first_image_alias(payload, "export_manifest_sha256", "manifest_sha256", "vendor_manifest_sha256"),
-                    first_image_alias(
-                        payload.get("verified_export_manifest_profile")
-                        if isinstance(payload.get("verified_export_manifest_profile"), Mapping)
-                        else {},
-                        "manifest_sha256",
-                    ),
-                )
-            )
-            extracted_path = normalized_image_diff_value(
-                first_image_alias(payload, "extracted_file_path", "file_path", "relative_path", "path", "name")
-            )
-            extracted_sha256 = normalized_image_diff_value(
-                first_image_alias(payload, "extracted_sha256", "file_sha256", "recovered_sha256", "sha256")
-            )
-            key = "|".join(
-                item
-                for item in (
-                    source_path,
-                    partition_start,
-                    recovery_mode,
-                    container_type,
-                    extracted_path,
-                )
-                if item
-            )
-            if not key:
-                continue
-            indexed[key] = {
-                "source_path": source_path,
-                "source_sha256": source_sha256,
-                "partition_start_sector": partition_start,
-                "recovery_mode": recovery_mode,
-                "converted_raw_sha256": converted_raw_sha256,
-                "container_type": container_type,
-                "export_manifest_sha256": export_manifest_sha256,
-                "extracted_file_path": extracted_path,
-                "extracted_sha256": extracted_sha256,
-                "virtual_disk_format": normalized_image_diff_value(
-                    first_present(
-                        first_image_alias(payload, "virtual_disk_format"),
-                        first_image_alias(virtual_disk_chain_profile, "detected_format"),
-                    )
-                ),
-                "virtual_disk_chain_status": normalized_image_diff_value(
-                    first_present(
-                        first_image_alias(payload, "virtual_disk_chain_status", "chain_status"),
-                        first_image_alias(virtual_disk_chain_profile, "chain_validation_status"),
-                    )
-                ),
-                "suspected_snapshot_or_differencing_member": normalized_image_bool_text(
-                    first_present(
-                        first_image_alias(payload, "suspected_snapshot_or_differencing_member", "snapshot_member"),
-                        first_image_alias(virtual_disk_chain_profile, "suspected_snapshot_or_differencing_member"),
-                    )
-                ),
-                "parent_chain_resolution": normalized_image_diff_value(
-                    first_present(
-                        first_image_alias(payload, "parent_chain_resolution"),
-                        first_image_alias(virtual_disk_chain_profile, "parent_chain_resolution"),
-                    )
-                ),
-                "ewf_segment_count": normalized_image_int_text(
-                    first_present(
-                        first_image_alias(payload, "ewf_segment_count", "segment_count"),
-                        first_image_alias(segment_set_profile, "segment_count"),
-                    )
-                ),
-                "ewf_segment_numbers": normalized_image_list(
-                    first_present(
-                        first_image_alias(payload, "ewf_segment_numbers", "segment_numbers"),
-                        first_image_alias(segment_set_profile, "segment_numbers"),
-                    )
-                ),
-                "ewf_segments_contiguous": normalized_image_bool_text(
-                    first_present(
-                        first_image_alias(payload, "ewf_segments_contiguous", "contiguous"),
-                        first_image_alias(segment_set_profile, "contiguous"),
-                    )
-                ),
-                "selected_is_first_segment": normalized_image_bool_text(
-                    first_present(
-                        first_image_alias(payload, "selected_is_first_segment", "first_segment"),
-                        first_image_alias(segment_set_profile, "selected_is_first_segment"),
-                        first_image_alias(split_set_profile, "selected_is_first_segment"),
-                    )
-                ),
-                "split_part_count": normalized_image_int_text(
-                    first_present(
-                        first_image_alias(payload, "split_part_count", "part_count"),
-                        first_image_alias(split_set_profile, "part_count"),
-                    )
-                ),
-                "split_segment_numbers": normalized_image_list(
-                    first_present(
-                        first_image_alias(payload, "split_segment_numbers", "split_part_numbers"),
-                        first_image_alias(split_set_profile, "segment_numbers"),
-                    )
-                ),
-                "split_set_contiguous": normalized_image_bool_text(
-                    first_present(
-                        first_image_alias(payload, "split_set_contiguous"),
-                        first_image_alias(split_set_profile, "contiguous"),
-                    )
-                ),
-                "recovered_file_count": normalized_image_int_text(
-                    first_present(
-                        first_image_alias(payload, "recovered_file_count", "visited_file_count"),
-                        first_image_alias(recovered_root_manifest, "visited_file_count"),
-                    )
-                ),
-                "hashed_file_count": normalized_image_int_text(
-                    first_present(
-                        first_image_alias(payload, "hashed_file_count"),
-                        first_image_alias(recovered_root_manifest, "hashed_file_count"),
-                    )
-                ),
-            }
+            fields = _image_workflow_diff_fields(payload)
+            key = "|".join(filter(None, (fields[name] for name in _DIFF_KEY_FIELDS)))
+            if key:
+                indexed[key] = fields
     return indexed
+
+
+def _image_workflow_diff_fields(payload: Mapping[str, object]) -> dict[str, str]:
+    lookups = {"payload": _alias_lookup(payload), "source_integrity": _alias_lookup(image_source_integrity_payload(payload))}
+    for name in _NESTED_DIFF_SOURCES:
+        lookups[name] = _alias_lookup(mapping_or_empty(payload, name))
+    fields: dict[str, str] = {}
+    for name, normalize, sources in _DIFF_FIELDS:
+        value = first_present(
+            *(lookups[source].get(normalize_image_key(alias)) for source, aliases in sources for alias in aliases)
+        )
+        if name == "recovery_mode" and not value:
+            value = "partition-offset" if fields["partition_start_sector"] else ""
+        fields[name] = normalize(value)
+    return fields
 
 
 def image_workflow_diff_payloads(row: Mapping[str, object]) -> list[Mapping[str, object]]:
     payload = image_workflow_row_payload(row)
-    raw_extraction = payload.get("raw_extraction") if isinstance(payload.get("raw_extraction"), Mapping) else {}
+    raw_extraction = mapping_or_empty(payload, "raw_extraction")
     if raw_extraction:
         raw_payload = dict(raw_extraction)
         if payload.get("source_path"):
@@ -298,12 +134,7 @@ def image_workflow_diff_payloads(row: Mapping[str, object]) -> list[Mapping[str,
         expanded_raw = image_workflow_diff_payloads(raw_payload)
         if expanded_raw:
             return expanded_raw
-    recovered_root_manifest = (
-        payload.get("recovered_root_manifest")
-        if isinstance(payload.get("recovered_root_manifest"), Mapping)
-        else {}
-    )
-    files = recovered_root_manifest.get("files")
+    files = mapping_or_empty(payload, "recovered_root_manifest").get("files")
     if isinstance(files, Sequence) and not isinstance(files, (str, bytes, bytearray)):
         expanded: list[Mapping[str, object]] = []
         for item in files:
@@ -415,13 +246,13 @@ def normalized_image_list(value: object) -> str:
     return "|".join(sorted({normalized_image_diff_value(part) for part in parts if part}))
 
 
+def _alias_lookup(row: Mapping[str, object]) -> dict[str, object]:
+    return {normalize_image_key(key): value for key, value in row.items()}
+
+
 def first_image_alias(row: Mapping[str, object], *aliases: str) -> object:
-    normalized = {normalize_image_key(key): value for key, value in row.items()}
-    for alias in aliases:
-        value = normalized.get(normalize_image_key(alias))
-        if value not in (None, ""):
-            return value
-    return ""
+    lookup = _alias_lookup(row)
+    return first_present(*(lookup.get(normalize_image_key(alias)) for alias in aliases))
 
 
 def normalize_image_key(value: object) -> str:
@@ -430,3 +261,103 @@ def normalize_image_key(value: object) -> str:
 
 def normalized_image_diff_value(value: object) -> str:
     return " ".join(str(value or "").strip().lower().replace("\\", "/").split())
+
+
+_DIFF_KEY_FIELDS = ("source_path", "partition_start_sector", "recovery_mode", "container_type", "extracted_file_path")
+_NESTED_DIFF_SOURCES = (
+    "partition_selection",
+    "segment_set_profile",
+    "split_set_profile",
+    "recovered_root_manifest",
+    "converted_raw_integrity",
+    "virtual_disk_chain_profile",
+    "verified_export_manifest_profile",
+)
+# WHY: tools name one evidence fact differently; the first non-empty alias wins, and a mismatch reports
+# only the first differing field, so row order and alias order are both part of the diff output.
+_DIFF_FIELDS: tuple[tuple[str, Callable[[object], str], tuple[tuple[str, tuple[str, ...]], ...]], ...] = (
+    ("source_path", normalized_image_diff_value, (
+        ("payload", ("source_path", "source", "source_file", "image_path", "container_path")),
+        ("source_integrity", ("path", "source_path")),
+    )),
+    ("source_sha256", normalized_image_diff_value, (
+        ("payload", ("source_sha256", "sha256", "source_hash")),
+        ("source_integrity", ("sha256", "source_sha256", "source_hash")),
+    )),
+    ("partition_start_sector", normalized_image_int_text, (
+        ("payload", ("partition_start_sector", "start_sector", "offset_sector")),
+        ("partition_selection", ("selected_start_sector", "start_sector", "offset_sector")),
+    )),
+    ("recovery_mode", normalized_image_diff_value, (("payload", ("recovery_mode", "mode", "workflow")),)),
+    ("converted_raw_sha256", normalized_image_diff_value, (
+        ("payload", ("converted_raw_sha256", "converted_sha256", "raw_sha256")),
+        ("converted_raw_integrity", ("sha256",)),
+    )),
+    ("container_type", normalized_image_diff_value, (
+        ("payload", ("container_type", "detected_format", "format", "virtual_disk_format")),
+        ("virtual_disk_chain_profile", ("detected_format", "format")),
+    )),
+    ("export_manifest_sha256", normalized_image_diff_value, (
+        ("payload", ("export_manifest_sha256", "manifest_sha256", "vendor_manifest_sha256")),
+        ("verified_export_manifest_profile", ("manifest_sha256",)),
+    )),
+    ("extracted_file_path", normalized_image_diff_value, (
+        ("payload", ("extracted_file_path", "file_path", "relative_path", "path", "name")),
+    )),
+    ("extracted_sha256", normalized_image_diff_value, (
+        ("payload", ("extracted_sha256", "file_sha256", "recovered_sha256", "sha256")),
+    )),
+    ("virtual_disk_format", normalized_image_diff_value, (
+        ("payload", ("virtual_disk_format",)),
+        ("virtual_disk_chain_profile", ("detected_format",)),
+    )),
+    ("virtual_disk_chain_status", normalized_image_diff_value, (
+        ("payload", ("virtual_disk_chain_status", "chain_status")),
+        ("virtual_disk_chain_profile", ("chain_validation_status",)),
+    )),
+    ("suspected_snapshot_or_differencing_member", normalized_image_bool_text, (
+        ("payload", ("suspected_snapshot_or_differencing_member", "snapshot_member")),
+        ("virtual_disk_chain_profile", ("suspected_snapshot_or_differencing_member",)),
+    )),
+    ("parent_chain_resolution", normalized_image_diff_value, (
+        ("payload", ("parent_chain_resolution",)),
+        ("virtual_disk_chain_profile", ("parent_chain_resolution",)),
+    )),
+    ("ewf_segment_count", normalized_image_int_text, (
+        ("payload", ("ewf_segment_count", "segment_count")),
+        ("segment_set_profile", ("segment_count",)),
+    )),
+    ("ewf_segment_numbers", normalized_image_list, (
+        ("payload", ("ewf_segment_numbers", "segment_numbers")),
+        ("segment_set_profile", ("segment_numbers",)),
+    )),
+    ("ewf_segments_contiguous", normalized_image_bool_text, (
+        ("payload", ("ewf_segments_contiguous", "contiguous")),
+        ("segment_set_profile", ("contiguous",)),
+    )),
+    ("selected_is_first_segment", normalized_image_bool_text, (
+        ("payload", ("selected_is_first_segment", "first_segment")),
+        ("segment_set_profile", ("selected_is_first_segment",)),
+        ("split_set_profile", ("selected_is_first_segment",)),
+    )),
+    ("split_part_count", normalized_image_int_text, (
+        ("payload", ("split_part_count", "part_count")),
+        ("split_set_profile", ("part_count",)),
+    )),
+    ("split_segment_numbers", normalized_image_list, (
+        ("payload", ("split_segment_numbers", "split_part_numbers")),
+        ("split_set_profile", ("segment_numbers",)),
+    )),
+    ("split_set_contiguous", normalized_image_bool_text, (
+        ("payload", ("split_set_contiguous",)),
+        ("split_set_profile", ("contiguous",)),
+    )),
+    ("recovered_file_count", normalized_image_int_text, (
+        ("payload", ("recovered_file_count", "visited_file_count")),
+        ("recovered_root_manifest", ("visited_file_count",)),
+    )),
+    ("hashed_file_count", normalized_image_int_text, (
+        ("payload", ("hashed_file_count",)),
+        ("recovered_root_manifest", ("hashed_file_count",)),
+    )),
+)

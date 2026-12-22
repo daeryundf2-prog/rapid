@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import shlex
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -13,6 +12,20 @@ from ..e01 import (
     describe_source_integrity,
     image_reportability_decision,
     stable_manifest_sha256,
+)
+from ..e01.workflow_records import (
+    artifact_analysis_stage,
+    classify_run_outputs,
+    expected_comparison_rows,
+    recovered_file_count,
+    recovered_root_summary,
+    recovery_command_succeeded,
+    run_stage_dir,
+    search_indexing_stage,
+    split_evidence_slots,
+    trusted_workflow_diff_command,
+    validation_command,
+    vsc_handoff_stage,
 )
 from ..vsc import build_vsc_image_workflow_handoff
 from .contract import (
@@ -51,58 +64,13 @@ def build_raw_split_integrated_workflow_manifest(
     split_profile = dict(split_set_profile or {})
     recovered_manifest = dict(recovered_root_manifest or {})
     outputs = dict(run_outputs or {})
-    output_status = {
-        key: {
-            "path": str(value),
-            "expected": key
-            in {
-                "disk_image",
-                "manifest",
-                "docs",
-                "docs_index",
-                "files",
-                "timeline",
-                "timeline_report",
-                "indicators",
-                "summary",
-                "report",
-            }
-            or key.startswith("artifacts_"),
-        }
-        for key, value in outputs.items()
-    }
-    analysis_outputs = [
-        key
-        for key in output_status
-        if key
-        in {
-            "manifest",
-            "docs",
-            "docs_index",
-            "files",
-            "timeline",
-            "timeline_report",
-            "indicators",
-        }
-        or key.startswith("artifacts_")
-    ]
-    report_outputs = [key for key in output_status if key in {"summary", "report"}]
-    recovered_count = int(
-        recovered_manifest.get("visited_file_count")
-        or recovered_manifest.get("hashed_file_count")
-        or recovered_manifest.get("file_count")
-        or 0
-    )
-    extraction_complete = bool(
-        recovered_count
-        or any(row.get("purpose") == "read-only-filesystem-recovery" and row.get("returncode") == 0 for row in command_rows)
-    )
+    output_status, analysis_outputs, report_outputs = classify_run_outputs(outputs, "disk_image")
+    recovered_count = recovered_file_count(recovered_manifest)
+    extraction_complete = bool(recovered_count) or recovery_command_succeeded(command_rows)
     vsc_ready = extraction_complete or bool(analysis_outputs) or (status_context == "run-summary" and bool(outputs))
-    stage_hint = Path(str(outputs.get("disk_image") or source_path.parent))
-    if stage_hint.suffix:
-        stage_hint = stage_hint.parent
+    stage_hint = run_stage_dir(outputs, "disk_image", source_path)
     vsc_handoff = build_vsc_image_workflow_handoff(
-        current_root=str((recovered_manifest or {}).get("root") or "<analysis-root>") if vsc_ready else None,
+        current_root=str(recovered_manifest.get("root") or "<analysis-root>") if vsc_ready else None,
         source_kind="raw-split-image",
         source_path=source_path,
         stage_dir=stage_hint,
@@ -169,36 +137,9 @@ def build_raw_split_integrated_workflow_manifest(
                 "deleted_file_flag": any("-e" in row.get("command", []) for row in command_rows),
             },
         },
-        {
-            "id": "vsc-discovery-extraction",
-            "label": "Volume Shadow Copy discovery/extraction handoff",
-            "status": "ready-after-extraction" if vsc_ready else "blocked",
-            "evidence": {
-                "handoff_profile": vsc_handoff["profile_version"],
-                "direct_image_level_mount_supported": vsc_handoff["direct_image_level_mount_supported"],
-                "discover_command_available": bool(vsc_handoff["commands"].get("discover")),
-                "extract_command_available": bool(vsc_handoff["commands"].get("extract")),
-            },
-        },
-        {
-            "id": "artifact-analysis",
-            "label": "Artifact analysis",
-            "status": "complete" if analysis_outputs else ("ready-after-extraction" if extraction_complete else "blocked"),
-            "evidence": {
-                "analysis_output_keys": sorted(analysis_outputs),
-                "artifact_output_count": sum(1 for key in output_status if key.startswith("artifacts_")),
-            },
-        },
-        {
-            "id": "unified-search-indexing",
-            "label": "Unified search and indexing",
-            "status": "complete" if {"docs", "docs_index", "files"}.issubset(output_status) else ("ready-after-analysis" if analysis_outputs else "blocked"),
-            "evidence": {
-                "docs_output": "docs" in output_status,
-                "docs_index_output": "docs_index" in output_status,
-                "files_output": "files" in output_status,
-            },
-        },
+        vsc_handoff_stage(vsc_handoff, ready=vsc_ready),
+        artifact_analysis_stage(output_status, analysis_outputs, extraction_complete=extraction_complete),
+        search_indexing_stage(output_status, analysis_outputs),
         {
             "id": "review-report",
             "label": "Review and report export",
@@ -236,13 +177,7 @@ def build_raw_split_integrated_workflow_manifest(
         "recovery_mode": recovery_mode,
         "partition_start_sector": partition_start_sector,
         "command_history_count": len(command_rows),
-        "recovered_root_summary": {
-            "profile_version": recovered_manifest.get("profile_version"),
-            "visited_file_count": recovered_manifest.get("visited_file_count", 0),
-            "hashed_file_count": recovered_manifest.get("hashed_file_count", 0),
-            "skipped_large_file_count": recovered_manifest.get("skipped_large_file_count", 0),
-            "truncated": bool(recovered_manifest.get("truncated", False)),
-        },
+        "recovered_root_summary": recovered_root_summary(recovered_manifest),
         "run_output_status": output_status,
         "vsc_workflow_handoff": vsc_handoff,
         "stage_control_contract": stage_control,
@@ -308,15 +243,7 @@ def build_raw_split_report_grade_validation_plan(
     partition_rows = [dict(row) for row in partition_table or []]
     command_rows = [dict(row) for row in command_history or []]
     recovered_manifest = dict(recovered_root_manifest or {})
-    expected_file_rows = [
-        {
-            "id": f"expected-file-{index + 1:03d}",
-            "description": str(item),
-            "status": "pending-trusted-comparison",
-        }
-        for index, item in enumerate(expected_files or [])
-        if str(item).strip()
-    ]
+    expected_file_rows = expected_comparison_rows("expected-file", expected_files)
     tsk_recover_argv = ["tsk_recover", *TSK_RECOVER_SCOPE_FLAGS]
     if expected_partition_start_sector is not None:
         tsk_recover_argv.extend(["-o", str(expected_partition_start_sector)])
@@ -326,26 +253,26 @@ def build_raw_split_report_grade_validation_plan(
         fsstat_argv.extend(["-o", str(expected_partition_start_sector)])
     fsstat_argv.extend(str(path) for path in parts)
     validation_commands = [
-        _raw_validation_command(
+        validation_command(
             "source-part-hashes",
             ["rapidtriage", "e01-hash", str(source), "--output-dir", str(output_root / "source-hash"), "--json"],
             purpose="Compute full source or split-part hashes with checkpoint evidence.",
             expected_output=str(output_root / "source-hash" / "e01-streaming-hash.json"),
         ),
-        _raw_validation_command(
+        validation_command(
             "evidence-preflight",
             ["rapidtriage", "evidence", str(source), "--output", str(output_root / "rapidtriage-evidence-preflight.json"), "--json"],
             purpose="Record RAW/split adapter readiness, split inventory, FDE hints, and dependency versions.",
             expected_output=str(output_root / "rapidtriage-evidence-preflight.json"),
         ),
-        _raw_validation_command(
+        validation_command(
             "trusted-partition-enumeration",
             ["mmls", *[str(path) for path in parts]],
             purpose="Preserve Sleuth Kit partition table transcript used for automatic or manual partition selection.",
             expected_output=str(output_root / "mmls-partitions.txt"),
             trusted_tool=True,
         ),
-        _raw_validation_command(
+        validation_command(
             "trusted-filesystem-stats",
             fsstat_argv,
             purpose="Preserve filesystem metadata transcript for the selected partition or whole-image fallback.",
@@ -353,45 +280,27 @@ def build_raw_split_report_grade_validation_plan(
             trusted_tool=True,
             status="pending-partition-selection" if expected_partition_start_sector is None else "pending-run",
         ),
-        _raw_validation_command(
+        validation_command(
             "read-only-recovery",
             tsk_recover_argv,
             purpose="Recover supported filesystem content read-only with deleted-file expectations preserved.",
             expected_output=str(output_root / "filesystem"),
             trusted_tool=True,
         ),
-        _raw_validation_command(
-            "trusted-workflow-diff",
-            [
-                "rapidtriage",
-                "image-workflow-validate",
-                "--item-number",
-                "23",
-                "--rapid-output",
-                str(output_root / "rapidtriage-disk-image.json"),
-                "--trusted-output",
-                str(output_root / "trusted-raw-workflow.csv"),
-                "--trusted-tool",
-                "sleuthkit",
-                "--output",
-                str(output_root / "raw-trusted-diff.json"),
-                "--json",
-            ],
+        trusted_workflow_diff_command(
+            23,
+            rapid_output=output_root / "rapidtriage-disk-image.json",
+            trusted_output=output_root / "trusted-raw-workflow.csv",
+            trusted_tool="sleuthkit",
+            output=output_root / "raw-trusted-diff.json",
             purpose="Compare split order, selected partition, recovery mode, and recovered file hashes against trusted rows.",
-            expected_output=str(output_root / "raw-trusted-diff.json"),
-            trusted_tool=True,
         ),
     ]
     source_hash_complete = bool(source_rows) and all(row.get("sha256") for row in source_rows)
     split_complete = bool(split_profile.get("part_count"))
     split_warnings = list(split_profile.get("warnings") or [])
     partition_ready = bool(partition_rows and expected_partition_start_sector is not None)
-    recovered_count = int(
-        recovered_manifest.get("visited_file_count")
-        or recovered_manifest.get("hashed_file_count")
-        or recovered_manifest.get("file_count")
-        or 0
-    )
+    recovered_count = recovered_file_count(recovered_manifest)
     recovery_command_seen = any(row.get("purpose") == "read-only-filesystem-recovery" for row in command_rows)
     evidence_slots = [
         {
@@ -465,12 +374,7 @@ def build_raw_split_report_grade_validation_plan(
             "accepted_evidence": ["lawful unlock log", "decrypted export hash", "rerun on decrypted root"],
         },
     ]
-    ready_slots = [slot["id"] for slot in evidence_slots if str(slot.get("status", "")).startswith("complete")]
-    blocker_slots = [
-        slot["id"]
-        for slot in evidence_slots
-        if slot.get("required_before_report") and not str(slot.get("status", "")).startswith("complete")
-    ]
+    ready_slots, blocker_slots = split_evidence_slots(evidence_slots)
     payload: dict[str, object] = {
         "profile_version": RAW_SPLIT_REPORT_GRADE_VALIDATION_PLAN_VERSION,
         "item_number": 23,
@@ -513,27 +417,6 @@ def build_raw_split_report_grade_validation_plan(
     }
     payload["manifest_sha256"] = stable_manifest_sha256(payload)
     return payload
-
-
-def _raw_validation_command(
-    command_id: str,
-    argv: Sequence[str],
-    *,
-    purpose: str,
-    expected_output: str,
-    trusted_tool: bool = False,
-    status: str = "pending-run",
-) -> dict[str, object]:
-    clean_argv = [str(item) for item in argv if str(item) != ""]
-    return {
-        "id": command_id,
-        "argv": clean_argv,
-        "command": " ".join(shlex.quote(item) for item in clean_argv),
-        "purpose": purpose,
-        "expected_output": expected_output,
-        "status": status,
-        "trusted_tool_required": trusted_tool,
-    }
 
 
 def _raw_source_integrity_rows(

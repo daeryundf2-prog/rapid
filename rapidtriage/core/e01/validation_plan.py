@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import shlex
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
@@ -20,6 +19,12 @@ from .segments import (
     is_e01_path,
 )
 from .tools import E01_VALIDATION_TOOLS
+from .workflow_records import (
+    expected_comparison_rows,
+    split_evidence_slots,
+    trusted_workflow_diff_command,
+    validation_command,
+)
 
 E01_REPORT_GRADE_VALIDATION_PLAN_VERSION = "e01-ex01-report-grade-validation-plan-v1"
 
@@ -214,15 +219,7 @@ def build_e01_report_grade_validation_plan(
 
     source = source_path.expanduser().resolve()
     output_root = Path(output_dir).expanduser().resolve() if output_dir else Path("rapidforensic-e01-validation")
-    expected_artifact_rows = [
-        {
-            "id": f"expected-artifact-{index + 1:03d}",
-            "description": str(item),
-            "status": "pending-trusted-comparison",
-        }
-        for index, item in enumerate(expected_artifacts or [])
-        if str(item).strip()
-    ]
+    expected_artifact_rows = expected_comparison_rows("expected-artifact", expected_artifacts)
     segment_profile = dict(segment_set_profile or {})
     integrity = dict(source_integrity or {})
     preflight = dict(preflight_summary or {})
@@ -239,51 +236,38 @@ def build_e01_report_grade_validation_plan(
     if expected_partition_start_sector is not None:
         smoke_argv.extend(["--expected-partition-start-sector", str(expected_partition_start_sector)])
     command_rows = [
-        _e01_validation_command(
+        validation_command(
             "source-full-hash",
             ["rapidtriage", "e01-hash", str(source), "--output-dir", str(output_root / "source-hash"), "--json"],
             purpose="Compute full source-image hashes with checkpoint evidence.",
             expected_output=str(output_root / "source-hash" / "e01-streaming-hash.json"),
         ),
-        _e01_validation_command(
+        validation_command(
             "dependency-preflight",
             ["rapidtriage", "evidence", str(source), "--output", str(output_root / "rapidtriage-evidence-preflight.json"), "--json"],
             purpose="Record E01 adapter, dependency versions, segment inventory, and blocker guidance.",
             expected_output=str(output_root / "rapidtriage-evidence-preflight.json"),
         ),
-        _e01_validation_command(
+        validation_command(
             "trusted-ewfverify",
             ["ewfverify", str(source)],
             purpose="Preserve libewf/acquisition validation transcript for source integrity comparison.",
             expected_output=str(output_root / "ewfverify-transcript.txt"),
             trusted_tool=True,
         ),
-        _e01_validation_command(
+        validation_command(
             "workflow-smoke",
             smoke_argv,
             purpose="Run the end-to-end smoke workflow and preserve stage status, extraction, analysis, and report outputs.",
             expected_output=str(output_root / "smoke" / "rapidforensic-e01-smoke.json"),
         ),
-        _e01_validation_command(
-            "trusted-workflow-diff",
-            [
-                "rapidtriage",
-                "image-workflow-validate",
-                "--item-number",
-                "22",
-                "--rapid-output",
-                str(output_root / "smoke" / "run" / "rapidtriage-e01.json"),
-                "--trusted-output",
-                str(output_root / "trusted-e01-workflow.csv"),
-                "--trusted-tool",
-                "ewfverify",
-                "--output",
-                str(output_root / "e01-trusted-diff.json"),
-                "--json",
-            ],
+        trusted_workflow_diff_command(
+            22,
+            rapid_output=output_root / "smoke" / "run" / "rapidtriage-e01.json",
+            trusted_output=output_root / "trusted-e01-workflow.csv",
+            trusted_tool="ewfverify",
+            output=output_root / "e01-trusted-diff.json",
             purpose="Compare RapidForensic source/partition/recovered-file provenance against trusted workflow rows.",
-            expected_output=str(output_root / "e01-trusted-diff.json"),
-            trusted_tool=True,
         ),
     ]
     for index, command in enumerate(validation_commands or [], start=1):
@@ -353,12 +337,7 @@ def build_e01_report_grade_validation_plan(
             "platforms": ["macOS", "Windows WSL2", "Linux"],
         },
     ]
-    ready_slots = [slot["id"] for slot in evidence_slots if str(slot.get("status", "")).startswith(("complete", "available"))]
-    blocker_slots = [
-        slot["id"]
-        for slot in evidence_slots
-        if slot.get("required_before_report") and not str(slot.get("status", "")).startswith(("complete", "available"))
-    ]
+    ready_slots, blocker_slots = split_evidence_slots(evidence_slots)
     payload: dict[str, object] = {
         "profile_version": E01_REPORT_GRADE_VALIDATION_PLAN_VERSION,
         "item_number": 22,
@@ -392,23 +371,3 @@ def build_e01_report_grade_validation_plan(
     }
     payload["manifest_sha256"] = stable_manifest_sha256(payload)
     return payload
-
-
-def _e01_validation_command(
-    command_id: str,
-    argv: Sequence[str],
-    *,
-    purpose: str,
-    expected_output: str,
-    trusted_tool: bool = False,
-) -> dict[str, object]:
-    clean_argv = [str(item) for item in argv if str(item) != ""]
-    return {
-        "id": command_id,
-        "argv": clean_argv,
-        "command": " ".join(shlex.quote(item) for item in clean_argv),
-        "purpose": purpose,
-        "expected_output": expected_output,
-        "status": "pending-run",
-        "trusted_tool_required": trusted_tool,
-    }

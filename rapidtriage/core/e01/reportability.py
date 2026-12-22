@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 
 from ..forensic_accuracy import build_accuracy_gate
-from .contract import DIRECT_IMAGE_HASH_LIMIT_BYTES
+from .contract import DIRECT_IMAGE_HASH_LIMIT_BYTES, mapping_or_empty
 from .trusted_diff import IMAGE_WORKFLOW_TRUSTED_DIFF_BLOCKERS
 
 
@@ -80,7 +80,7 @@ def image_reportability_decision(
     }
     decision, allowed_use = decisions.get(number, ("do-not-report-image-workflow-as-commercial-grade", "image-workflow-triage-pivot"))
     source_integrity = details.get("source_integrity")
-    trusted_diff = details.get("image_trusted_diff") if isinstance(details.get("image_trusted_diff"), Mapping) else {}
+    trusted_diff = mapping_or_empty(details, "image_trusted_diff")
     if isinstance(source_integrity, Mapping):
         source_hash_statuses = [str(source_integrity.get("hash_status") or "")]
     elif isinstance(source_integrity, list):
@@ -195,13 +195,9 @@ def image_commercial_uplift_evidence(number: int, details: Mapping[str, object])
         if isinstance(details.get("image_trusted_diff"), Mapping)
         else {"status": "not-attached", "commercial_grade_evidence": False}
     )
-    segment_set_profile = details.get("segment_set_profile") if isinstance(details.get("segment_set_profile"), Mapping) else {}
-    split_set_profile = details.get("split_set_profile") if isinstance(details.get("split_set_profile"), Mapping) else {}
-    virtual_disk_chain_profile = (
-        details.get("virtual_disk_chain_profile")
-        if isinstance(details.get("virtual_disk_chain_profile"), Mapping)
-        else {}
-    )
+    segment_set_profile = mapping_or_empty(details, "segment_set_profile")
+    split_set_profile = mapping_or_empty(details, "split_set_profile")
+    virtual_disk_chain_profile = mapping_or_empty(details, "virtual_disk_chain_profile")
     return {
         "batch_id": "commercial-uplift-021-025",
         "item_numbers": [number],
@@ -261,14 +257,10 @@ def image_core_accuracy_gates(number: int, details: dict[str, object]) -> list[d
     warnings = [str(item) for item in details.get("warnings") or [] if str(item)]
     limitations = [str(item) for item in details.get("limitations") or [] if str(item)]
     native_capabilities = details.get("native_capabilities") if isinstance(details.get("native_capabilities"), dict) else {}
-    trusted_diff = details.get("image_trusted_diff") if isinstance(details.get("image_trusted_diff"), Mapping) else {}
-    segment_set_profile = details.get("segment_set_profile") if isinstance(details.get("segment_set_profile"), Mapping) else {}
-    split_set_profile = details.get("split_set_profile") if isinstance(details.get("split_set_profile"), Mapping) else {}
-    virtual_disk_chain_profile = (
-        details.get("virtual_disk_chain_profile")
-        if isinstance(details.get("virtual_disk_chain_profile"), Mapping)
-        else {}
-    )
+    trusted_diff = mapping_or_empty(details, "image_trusted_diff")
+    segment_set_profile = mapping_or_empty(details, "segment_set_profile")
+    split_set_profile = mapping_or_empty(details, "split_set_profile")
+    virtual_disk_chain_profile = mapping_or_empty(details, "virtual_disk_chain_profile")
 
     evidence_refs = [f"source_path:{details.get('source_path', '')}"]
     for value in source_hashes[:5]:
@@ -342,6 +334,27 @@ def image_core_accuracy_gates(number: int, details: dict[str, object]) -> list[d
     return [build_accuracy_gate(number, satisfied_checks=satisfied, evidence_refs=evidence_refs)]
 
 
+def _primary_source_hash(source_integrity: object) -> tuple[str, str]:
+    """``(sha256, hash status)`` of the source, or of the first part of a split set."""
+    if not isinstance(source_integrity, Mapping):
+        return "", "not-recorded"
+    hash_status = str(source_integrity.get("hash_status") or "not-recorded")
+    if not isinstance(source_integrity.get("parts"), list):
+        return str(source_integrity.get("sha256") or ""), hash_status
+    parts = [part for part in source_integrity["parts"] if isinstance(part, Mapping)]
+    if not parts:
+        return "", hash_status
+    return str(parts[0].get("sha256") or ""), "split-parts-recorded"
+
+
+def _stage_ids(stages: Sequence[object], matches: Callable[[str], bool]) -> list[str]:
+    return [
+        str(stage.get("id") or stage.get("label") or "")
+        for stage in stages
+        if isinstance(stage, Mapping) and matches(str(stage.get("status") or ""))
+    ]
+
+
 def image_workflow_analyst_review_profile(number: int, details: Mapping[str, object]) -> dict[str, object]:
     """Compact review card for image/container workflows.
 
@@ -360,39 +373,17 @@ def image_workflow_analyst_review_profile(number: int, details: Mapping[str, obj
         if isinstance(details.get("image_report_grade_assessment"), Mapping)
         else image_report_grade_assessment(gap_id, [str(item) for item in details.get("limitations") or []])
     )
-    native_capabilities = (
-        details.get("native_capabilities") if isinstance(details.get("native_capabilities"), Mapping) else {}
-    )
-    workflow_manifest = (
-        details.get("workflow_manifest") if isinstance(details.get("workflow_manifest"), Mapping) else {}
-    )
-    source_integrity = details.get("source_integrity")
-    source_hash = ""
-    hash_status = "not-recorded"
-    if isinstance(source_integrity, Mapping):
-        if isinstance(source_integrity.get("parts"), list):
-            parts = [part for part in source_integrity.get("parts") or [] if isinstance(part, Mapping)]
-            source_hash = str((parts[0] or {}).get("sha256") or "") if parts else ""
-            hash_status = "split-parts-recorded" if parts else str(source_integrity.get("hash_status") or "not-recorded")
-        else:
-            source_hash = str(source_integrity.get("sha256") or "")
-            hash_status = str(source_integrity.get("hash_status") or "not-recorded")
+    native_capabilities = mapping_or_empty(details, "native_capabilities")
+    workflow_manifest = mapping_or_empty(details, "workflow_manifest")
+    source_hash, hash_status = _primary_source_hash(details.get("source_integrity"))
     tool_preflight = [row for row in details.get("tool_preflight") or [] if isinstance(row, Mapping)]
     missing_tools = [str(item) for item in details.get("missing_tools") or [] if str(item)]
     if not missing_tools:
         missing_tools = [str(row.get("tool") or "") for row in tool_preflight if not row.get("available")]
     blockers = [str(item) for item in report_grade.get("blockers") or [] if str(item)]
     stages = workflow_manifest.get("stages") if isinstance(workflow_manifest.get("stages"), list) else []
-    blocked_stages = [
-        str(stage.get("id") or stage.get("label") or "")
-        for stage in stages
-        if isinstance(stage, Mapping) and str(stage.get("status") or "").startswith("blocked")
-    ]
-    review_required_stages = [
-        str(stage.get("id") or stage.get("label") or "")
-        for stage in stages
-        if isinstance(stage, Mapping) and "review" in str(stage.get("status") or "")
-    ]
+    blocked_stages = _stage_ids(stages, lambda status: status.startswith("blocked"))
+    review_required_stages = _stage_ids(stages, lambda status: "review" in status)
 
     type_guidance = {
         22: {

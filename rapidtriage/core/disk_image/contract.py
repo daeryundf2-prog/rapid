@@ -2,9 +2,6 @@
 
 from __future__ import annotations
 
-import subprocess
-from collections.abc import Callable, Sequence
-
 RAW_IMAGE_SUFFIXES = (".dd", ".raw", ".img", ".001", ".000", ".0000", ".0001", ".00001", ".ima")
 RAW_IMAGE_REQUIRED_TOOLS = ("mmls", "tsk_recover")
 RAW_IMAGE_STAGE_CHECKPOINT_NAME = "rapidtriage-raw-image-stage-status.json"
@@ -30,8 +27,6 @@ RAW_IMAGE_REPORT_GRADE_BLOCKERS = [
     "volume-shadow-native-handling-not-implemented",
     "large-raw-image-known-answer-corpus-required",
 ]
-CommandRunner = Callable[[Sequence[str]], subprocess.CompletedProcess[str]]
-ToolResolver = Callable[[str], str | None]
 
 
 class DiskImageExtractionError(RuntimeError):
