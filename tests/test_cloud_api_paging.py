@@ -230,7 +230,7 @@ class CloudApiHttpTests(unittest.TestCase):
 
 
 class NextPageAddressTests(unittest.TestCase):
-    """RFC 3986 5.2 reference resolution; an opaque token replaces the old token in the query."""
+    """RFC 3986 5.2 reference resolution; an opaque token (base64 has "/", RFC 4648 4) replaces the old one in the query."""
 
     CURRENT = "https://api.example/v1/files?size=2&pageToken=old&q=a%26b"
 
@@ -239,6 +239,8 @@ class NextPageAddressTests(unittest.TestCase):
             ("https://api.example/v1/files?cursor=2", "https://api.example/v1/files?cursor=2"),
             ("/v1/files?cursor=3", "https://api.example/v1/files?cursor=3"),
             ("../v2/files", "https://api.example/v2/files"),
+            ("./files2", "https://api.example/v1/files2"),
+            ("abc/def==", "https://api.example/v1/files?size=2&q=a%26b&pageToken=abc%2Fdef%3D%3D"),
             ("tok+en==&x", "https://api.example/v1/files?size=2&q=a%26b&pageToken=tok%2Ben%3D%3D%26x"),
         ):
             with self.subTest(value=value):

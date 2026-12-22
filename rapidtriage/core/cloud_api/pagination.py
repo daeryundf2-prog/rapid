@@ -199,10 +199,11 @@ def decode_json_response(content: object, *, content_type: str) -> object:
 
 
 def next_page_url_from_value(*, current_url: str, next_value: str, query_param: str) -> str:
+    """The next page's URL from an absolute URL, a ``/``, ``./`` or ``../`` reference, else from an opaque token."""
     parsed_next = urllib.parse.urlparse(next_value)
     if parsed_next.scheme and parsed_next.netloc:
         return next_value
-    if next_value.startswith("/") or parsed_next.path and not parsed_next.query and "/" in next_value:
+    if next_value.startswith(("/", "./", "../")):
         return urllib.parse.urljoin(current_url, next_value)
     parsed = urllib.parse.urlparse(current_url)
     query_items = [
