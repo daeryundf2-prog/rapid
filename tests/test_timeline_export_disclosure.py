@@ -41,3 +41,10 @@ def test_whole_export_omits_nothing(tmp_path: Path) -> None:
 def test_negative_limit_is_refused_instead_of_dropping_the_last_events(tmp_path: Path) -> None:
     with pytest.raises(TimelineExportError):
         build_unified_timeline_export(_run(tmp_path), limit=-1)
+
+
+@pytest.mark.parametrize("bound", ["2026/01/01", "yesterday", "2026-13-01T00:00:00Z"])
+def test_range_bound_that_is_no_time_is_refused_not_compared_as_text(tmp_path: Path, bound: str) -> None:
+    for name in ("start", "end"):
+        with pytest.raises(TimelineExportError, match=name):
+            build_unified_timeline_export(_run(tmp_path), **{name: bound})

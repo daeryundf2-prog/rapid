@@ -53,6 +53,9 @@ def build_unified_timeline_export(
     """
     if limit < 0:
         raise TimelineExportError("limit must be 0 (every event) or a positive number of events")
+    for name, bound in (("start", start), ("end", end)):
+        if bound and event_utc_ticks({"timestamp": bound}) is None:
+            raise TimelineExportError(f"{name} is not an ISO 8601 time: {bound!r}")
     summary = load_run_summary(run_output)
     outputs = summary.get("outputs") if isinstance(summary.get("outputs"), Mapping) else {}
     timeline_path = Path(str(outputs.get("timeline") or ""))
