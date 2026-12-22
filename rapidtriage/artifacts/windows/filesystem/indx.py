@@ -76,6 +76,11 @@ def collect_ntfs_indx_artifacts(root: Path) -> Iterable[ArtifactRecord]:
             yield build_indx_entry_record(path, row, index, scan, source_hashes, directory_name)
 
 
+def indx_name_left_index(row: Mapping[str, object]) -> bool:
+    """A slack entry whose file (record and sequence number) no used entry of the index names any more."""
+    return row.get("entry_region") == "slack" and not row.get("also_in_allocated") and not row.get("current_file_name")
+
+
 def indx_entry_recovery_record(row: Mapping[str, object], deleted: bool) -> dict[str, object]:
     """Classify an index entry in the unified taxonomy.
 
@@ -93,8 +98,19 @@ def indx_entry_recovery_record(row: Mapping[str, object], deleted: bool) -> dict
             source_offset=row.get("entry_offset"),
             limitation=(
                 "Name and $FILE_NAME timestamps carved from directory index slack; "
-                "the MFT record may have been reused and file content is not recoverable from this row."
+                "the MFT record may have been reused and file content is not recoverable from this row. "
+                "The $INDEX_ROOT of the directory is not part of this stream and can still list the name."
             ),
+        )
+    if row.get("current_file_name"):
+        return build_recovery_record(
+            CANDIDATE_KIND_EXISTING,
+            subtype="indx-former-name-of-live-file",
+            confidence="high",
+            deletion_state="index-entry-in-node-slack",
+            source_record_id=row.get("file_record_number"),
+            source_offset=row.get("entry_offset"),
+            limitation=f"Former name of a file that the index still lists as {row['current_file_name']}.",
         )
     return build_recovery_record(
         CANDIDATE_KIND_EXISTING,
@@ -116,8 +132,7 @@ def build_indx_entry_record(
     directory_name: str,
 ) -> ArtifactRecord:
     slack = str(row.get("entry_region")) == "slack"
-    # Only a matching name and file reference in the used area corroborate a slack copy.
-    deleted = slack and not bool(row.get("also_in_allocated"))
+    deleted = indx_name_left_index(row)
     file_name = str(row.get("file_name") or "")
     file_path = f"{directory_name}\\{file_name}" if directory_name else file_name
     created = str(row.get("created_at") or "")
@@ -163,6 +178,7 @@ def build_indx_entry_record(
         "deleted_hint": deleted,
         "entry_region": str(row.get("entry_region") or ""),
         "also_in_allocated": bool(row.get("also_in_allocated")),
+        "current_file_name": str(row.get("current_file_name") or ""),
         "entry_offset": row.get("entry_offset", 0),
         "entry_length": row.get("entry_length", 0),
         "index_buffer_offset": row.get("buffer_offset", 0),
@@ -232,11 +248,7 @@ def build_indx_inventory_record(
     directory_name: str,
 ) -> ArtifactRecord:
     stat_result = path.stat()
-    deleted_rows = [
-        row
-        for row in rows
-        if str(row.get("entry_region")) == "slack" and not bool(row.get("also_in_allocated"))
-    ]
+    deleted_rows = [row for row in rows if indx_name_left_index(row)]
     details = {
         "parser": "windows-ntfs-indx-inventory",
         "parser_version": PARSER_VERSION,

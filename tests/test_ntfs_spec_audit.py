@@ -14,6 +14,7 @@ from pathlib import Path
 from rapidtriage.artifacts.windows import filesystem
 from rapidtriage.core import ntfs_unalloc, ntfs_volume
 from tests import ntfs_synthetic as synth
+from tests import test_rapidtriage_ntfs_indx as indx
 from tests.test_rapid_ntfs_parity import run_ntfs_meta
 
 USERS = synth.reference(64, 2)
@@ -455,6 +456,30 @@ class UsnReplayTests(unittest.TestCase):
         )["records"]
         self.assertEqual(filesystem.usn_rename_pair_preview(records)["candidate_pair_count"], 0)
         self.assertEqual(filesystem.usn_delete_lifecycle_preview(records)["paired_create_delete_count"], 0)
+
+
+class IndexSlackTests(unittest.TestCase):
+    """libfsntfs, "The index entry"; Carrier p. 268: entries that move to another node stay in the slack of the old one."""
+
+    def rows(self, blob: bytes) -> list[dict[str, object]]:
+        with tempfile.TemporaryDirectory() as tmp:
+            Path(tmp, "Docs_$I30").write_bytes(blob)
+            return [row.details for row in filesystem.WindowsFilesystemProvider().collect(Path(tmp)) if row.artifact_type.startswith("indx-")]
+
+    def test_entry_moved_by_a_node_split_is_not_deleted(self) -> None:
+        moved, gone = indx.index_entry(71, "zebra.docx", indx.ALPHA), indx.index_entry(72, "zero.docx", indx.ALPHA)
+        first = indx.index_buffer([indx.index_entry(70, "alpha.docx", indx.ALPHA)], moved + gone)
+        inventory, *rows = self.rows(first + indx.index_buffer([moved], vcn=1))
+        slack = {row["file_name"]: row for row in rows if row["entry_region"] == "slack"}
+        self.assertEqual({name: row["deleted_hint"] for name, row in slack.items()}, {"zebra.docx": False, "zero.docx": True})
+        self.assertEqual(slack["zebra.docx"]["recovery"]["candidate_kind"], "existing")
+        self.assertEqual((inventory["deleted_name_count"], inventory["deleted_name_samples"]), (1, ["zero.docx"]))
+
+    def test_former_name_of_a_renamed_file_is_not_a_deleted_file(self) -> None:
+        """The same file reference (record and sequence number) is in the used area under its new name."""
+        blob = indx.index_buffer([indx.index_entry(70, "contract signed.docx", indx.ALPHA)], indx.index_entry(70, "contract.docx", indx.ALPHA))
+        _inventory, _live, former = self.rows(blob)
+        self.assertEqual((former["file_name"], former["deleted_hint"], former["current_file_name"]), ("contract.docx", False, "contract signed.docx"))
 
 
 if __name__ == "__main__":

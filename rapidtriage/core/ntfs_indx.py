@@ -346,14 +346,6 @@ def parse_index_buffer(buffer: bytes, scan: IndxScan) -> list[dict[str, object]]
         allocated_rows, stopped_at = _walk_allocated(data, first, used_end, scan)
         slack_rows = _carve_slack(data, max(stopped_at, used_end), allocated_end, scan)
 
-    # A file reference includes both the MFT record number and its reuse sequence.
-    allocated_entries = {(row["file_reference"], str(row["file_name"]).casefold()) for row in allocated_rows}
-    for row in slack_rows:
-        if (row["file_reference"], str(row["file_name"]).casefold()) in allocated_entries:
-            row["also_in_allocated"] = True
-            row["warnings"] = [*row["warnings"], "name-also-allocated-in-same-node"]
-        else:
-            row["also_in_allocated"] = False
     for row in (*allocated_rows, *slack_rows):
         row["index_buffer_vcn"] = vcn
         row["index_node_flags"] = node_flags
@@ -403,11 +395,36 @@ def iter_indx_rows(blob: bytes, scan: IndxScan, *, max_entries: int = MAX_ENTRIE
         offset = found + max(size, SECTOR_SIZE)
 
 
+def _mark_live_slack_names(rows: list[dict[str, object]]) -> None:
+    """Tell slack copies of names and files that are still in the index from names that left it."""
+    # A file reference includes both the MFT record number and its reuse sequence.
+    names: dict[object, dict[str, str]] = {}
+    for row in rows:
+        if row["entry_region"] == "allocated":
+            names.setdefault(row["file_reference"], {})[str(row["file_name"]).casefold()] = str(row["file_name"])
+    buffers = {(row["buffer_offset"], row["file_reference"], str(row["file_name"]).casefold()) for row in rows if row["entry_region"] == "allocated"}
+    for row in rows:
+        row["also_in_allocated"] = False
+        if row["entry_region"] != "slack":
+            continue
+        name, live = str(row["file_name"]).casefold(), names.get(row["file_reference"], {})
+        if name in live:
+            row["also_in_allocated"] = True
+            # WHY: Record format: a node that is full is split; its upper half moves to another index buffer and the
+            # old bytes stay behind as slack.
+            same_node = (row["buffer_offset"], row["file_reference"], name) in buffers
+            row["warnings"] = [*row["warnings"], f"name-also-allocated-in-{'same' if same_node else 'another'}-node"]
+        elif live:
+            row["current_file_name"] = next(iter(live.values()))
+            row["warnings"] = [*row["warnings"], "file-reference-allocated-under-another-name"]
+
+
 def parse_indx_blob(blob: bytes, *, source_size: int | None = None) -> tuple[list[dict[str, object]], IndxScan]:
     """Rows and counters of one bounded ``$I30`` read."""
     scan = IndxScan(source_size=source_size if source_size is not None else len(blob))
     scan.scan_truncated = scan.source_size > len(blob)
     rows = list(iter_indx_rows(blob, scan))
+    _mark_live_slack_names(rows)
     return rows, scan
 
 
