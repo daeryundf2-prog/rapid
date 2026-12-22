@@ -383,7 +383,6 @@ def build_cluster_report_grade_validation_plan(
         "validation_commands": [
             "rapidtriage search <case-db-or-output> --keyword <keyword> --output search-results.json",
             "rapidtriage cross-tool-validate --rapid-output search-results.json --reference-output <hand-labeled-cluster-review> --backlog-item 46 --json",
-            "rapidtriage commercial-readiness --validation-package docs/validation/rapidtriage-core-forensics-041-050-known-answer.json --limit 46 --json",
         ],
         "report_guidance": {
             "allowed_use": "bounded-large-result-cluster-review-pivot",

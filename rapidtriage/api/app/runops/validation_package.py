@@ -1,4 +1,4 @@
-"""Run validation package, its audit record and the commercial readiness payload."""
+"""Run validation package and its audit record."""
 
 from __future__ import annotations
 
@@ -10,7 +10,6 @@ from pathlib import Path
 
 from ....core.audit import audit_path_for, write_audit_record
 from ....core.jobs import RunJobStore
-from ..constants import DEFAULT_INTERNAL_VALIDATION_PACKAGE
 from ..finished_runs import get_finished_job
 from ..helpers import (
     default_case_path,
@@ -26,9 +25,6 @@ from ..viewer_core import (
     build_run_validation_review_status,
     build_run_validation_source_integrity,
     build_run_validation_warning_inventory,
-    commercial_readiness_focus_item,
-    commercial_readiness_validation_package_mode,
-    commercial_readiness_validation_package_profile,
 )
 
 
@@ -148,94 +144,6 @@ def build_run_validation_package(store: RunJobStore, run_id: str) -> dict[str, o
         "generated_at": generated_at,
         "output_path": str(default_run_validation_package_path(store, run_id)),
         "package_manifest_hash": manifest_hash,
-    }
-
-
-def build_commercial_readiness_api_payload(
-    report: Mapping[str, object],
-    *,
-    next_gate: str,
-    limit: int,
-    validation_package_path: Path | None = None,
-    include_internal_validation: bool = False,
-) -> dict[str, object]:
-    maturity_summary = report.get("maturity_gate_summary") if isinstance(report.get("maturity_gate_summary"), Mapping) else {}
-    gate_counts = maturity_summary.get("gate_counts") if isinstance(maturity_summary.get("gate_counts"), Mapping) else {}
-    blocker_separation = (
-        report.get("blocker_separation_profile")
-        if isinstance(report.get("blocker_separation_profile"), Mapping)
-        else {}
-    )
-    blocker_summary = (
-        blocker_separation.get("summary")
-        if isinstance(blocker_separation.get("summary"), Mapping)
-        else {}
-    )
-    items = [item for item in report.get("all_items", []) if isinstance(item, Mapping)]
-    normalized_next_gate = next_gate.strip()
-    if normalized_next_gate.lower() == "priority":
-        focused_source = [item for item in report.get("priority_work_plan", []) if isinstance(item, Mapping)]
-    else:
-        focused_source = [
-            item
-            for item in items
-            if str(item.get("next_required_gate") or "") == normalized_next_gate
-        ]
-    focused_items = [
-        commercial_readiness_focus_item(item)
-        for item in focused_source[: max(limit, 0)]
-    ]
-    return {
-        "command": "commercial-readiness",
-        "api_profile": {
-            "profile_version": "commercial-readiness-gui-gate-v1",
-            "gui_binding": "commercial-readiness-gate",
-            "claim_policy": "do-not-claim-commercial-parity-when-commercial_claim_allowed-is-false",
-            "default_next_gate": "commercial_grade",
-            "validation_package_mode": commercial_readiness_validation_package_mode(
-                validation_package_path,
-                include_internal_validation=include_internal_validation,
-            ),
-            "internal_validation_package_available": DEFAULT_INTERNAL_VALIDATION_PACKAGE.is_file(),
-        },
-        "generated_at": report.get("generated_at"),
-        "status": report.get("status"),
-        "release_claim": report.get("release_claim"),
-        "commercial_claim_allowed": bool(report.get("commercial_claim_allowed")),
-        "readiness_score": int(report.get("readiness_score") or 0),
-        "item_count": int(report.get("item_count") or 0),
-        "commercial_ready_count": int(report.get("commercial_ready_count") or 0),
-        "non_commercial_count": int(report.get("non_commercial_count") or 0),
-        "maturity_gate_summary": maturity_summary,
-        "gate_counts": gate_counts,
-        "validation_evidence_summary": report.get("validation_evidence_summary", {}),
-        "mac_first_evidence_summary": report.get("mac_first_evidence_summary", {}),
-        "validation_package": commercial_readiness_validation_package_profile(validation_package_path),
-        "blocker_separation_summary": blocker_summary,
-        "focused_next_gate": normalized_next_gate,
-        "focused_limit": limit,
-        "focused_items": focused_items,
-        "operator_guidance": list(report.get("operator_guidance", []))[:6]
-        if isinstance(report.get("operator_guidance"), list)
-        else [],
-        "workbench_actions": [
-            {
-                "id": "open-validation-package",
-                "label": "Open run validation package",
-                "required_before_claim": True,
-            },
-            {
-                "id": "attach-trusted-diff",
-                "label": "Attach trusted-tool diff / known-answer evidence",
-                "required_before_claim": True,
-            },
-            {
-                "id": "rerun-commercial-readiness",
-                "label": "Rerun commercial-readiness after evidence is attached",
-                "required_before_claim": True,
-                "command": "rapidtriage commercial-readiness --validation-package <package.json> --json",
-            },
-        ],
     }
 
 

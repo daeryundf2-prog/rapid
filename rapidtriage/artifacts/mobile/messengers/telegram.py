@@ -410,16 +410,6 @@ def build_telegram_report_grade_validation_plan(
                 "purpose": "Compare Telegram message/cache rows with authorized export or validated native parser output",
                 "command": "rapidtriage cross-tool-validate --rapid-output <case>/telegram-mobile-export.json --reference-output telegram=<trusted-telegram-output.json> --backlog-item 33 --json",
             },
-            {
-                "id": "telegram-local-store-authority-review",
-                "purpose": "Attach lawful local-store/key provenance and controlled-reveal audit evidence before local-store claims",
-                "command": "rapidtriage forensic-validation-pack --case <case> --artifact telegram-local-store-authority --json",
-            },
-            {
-                "id": "telegram-known-answer-run",
-                "purpose": "Attach export schema, account/dialog, secret/deleted/edit, and cache-media known-answer evidence",
-                "command": "rapidtriage commercial-readiness --validation-package <telegram-known-answer.json> --limit 33 --json",
-            },
         ],
         **evidence_slot_summary(evidence_slots),
         "commercial_grade_blockers": list(TELEGRAM_REPORT_GRADE_BLOCKERS),

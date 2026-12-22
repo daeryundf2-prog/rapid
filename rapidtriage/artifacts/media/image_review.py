@@ -281,7 +281,6 @@ def build_korean_ocr_translation_report_grade_validation_plan(
         "validation_commands": [
             "rapidtriage artifacts <case-root> --kind media-image",
             "GET /api/runs/<run_id>/source-ocr-translation?path=<image-path>&include_text=true",
-            "rapidtriage commercial-readiness --validation-package docs/validation/rapidtriage-core-forensics-051-060-known-answer.json --limit 59 --json",
         ],
         "report_guidance": {
             "allowed_use": "side-by-side-korean-ocr-translation-triage-pivot",

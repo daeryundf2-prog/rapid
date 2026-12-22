@@ -87,9 +87,6 @@
     "/api/collect/profiles": {
       "get": "collect_profiles_api_collect_profiles_get"
     },
-    "/api/commercial-readiness": {
-      "get": "commercial_readiness_api_commercial_readiness_get"
-    },
     "/api/crash-reports": {
       "get": "crash_reports_api_crash_reports_get"
     },

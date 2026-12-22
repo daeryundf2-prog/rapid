@@ -46,7 +46,6 @@ from .text_scan import (
     search_text_content,
 )
 from .validation_package import (
-    build_commercial_readiness_api_payload,
     build_run_validation_package,
     write_run_validation_package_audit,
 )
@@ -62,7 +61,6 @@ __all__ = [
     "attach_search_result_source_actions",
     "build_archived_source_api_preview",
     "build_archived_source_search",
-    "build_commercial_readiness_api_payload",
     "build_directory_metadata",
     "build_directory_preview",
     "build_run_artifact_export",

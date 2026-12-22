@@ -1,15 +1,5 @@
 from __future__ import annotations
 
-from pathlib import Path
-
-DEFAULT_INTERNAL_VALIDATION_PACKAGE = (
-    Path(__file__).resolve().parents[3]
-    / "docs"
-    / "validation"
-    / "rapidtriage-core-forensics-001-120-known-answer.json"
-)
-
-
 SQLITE_PREVIEW_EXTS = {".sqlite", ".sqlite3", ".db", ".db3"}
 
 

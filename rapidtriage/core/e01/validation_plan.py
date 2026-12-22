@@ -179,7 +179,7 @@ def build_windows11_e01_known_answer_manifest(
             "Fill expected high-value artifacts from a trusted baseline case review.",
             "Run the validation commands and attach command transcripts plus output hashes.",
             "Diff extracted artifacts against trusted parser/export outputs before changing status to pass.",
-            "Keep this manifest with the case validation package and cite it in commercial-readiness input.",
+            "Keep this manifest with the case validation package.",
         ],
     }
     payload["manifest_sha256"] = stable_manifest_sha256(payload)
@@ -193,7 +193,6 @@ def default_windows11_e01_validation_commands(source: Path) -> list[str]:
         f"rapidtriage evidence {json.dumps(source_arg)} --json",
         f"rapidtriage run {json.dumps(source_arg)} --mode hacking --output-dir rapidforensic-e01-smoke --read-only",
         "rapidtriage image-workflow-validate --item-number 22 --rapid-output rapidforensic-e01-smoke/run/rapidtriage-e01.json --trusted-output rapidforensic-e01-validation/trusted-e01-workflow.csv --trusted-tool ewfverify --output rapidforensic-e01-validation/e01-trusted-diff.json --json",
-        "rapidtriage commercial-readiness --json",
     ]
 
 

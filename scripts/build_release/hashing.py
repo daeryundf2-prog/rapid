@@ -1,11 +1,9 @@
-"""Content hashes, evidence slot matrix and SHA256SUMS of a release directory."""
+"""SHA256SUMS of a release directory."""
 
 from __future__ import annotations
 
 import hashlib
-import json
 import sys
-from collections.abc import Mapping
 from pathlib import Path
 
 
@@ -18,43 +16,6 @@ def write_sha256s(output_dir: Path) -> None:
         digest = hashlib.sha256(path.read_bytes()).hexdigest()
         rows.append(f"{digest}  {path.name}")
     checksum_path.write_text("\n".join(rows) + ("\n" if rows else ""), encoding="utf-8")
-
-
-def stable_release_sha256(payload: object) -> str:
-    return hashlib.sha256(json.dumps(payload, ensure_ascii=False, sort_keys=True, default=str).encode("utf-8")).hexdigest()
-
-
-def release_file_hash_entry(path: Path) -> dict[str, object]:
-    if not path.is_file():
-        return {"name": path.name, "present": False, "size_bytes": 0, "sha256": ""}
-    return {
-        "name": path.name,
-        "present": True,
-        "size_bytes": path.stat().st_size,
-        "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
-    }
-
-
-def release_artifact_hash_entry(path: Path) -> dict[str, object]:
-    entry = release_file_hash_entry(path)
-    return {
-        "name": entry["name"],
-        "size_bytes": entry["size_bytes"],
-        "sha256": entry["sha256"],
-    }
-
-
-def sorted_unique_strings(values: list[object]) -> list[str]:
-    return sorted({str(value) for value in values if str(value)})
-
-
-def blocker_list(payload: object) -> list[str]:
-    if not isinstance(payload, Mapping):
-        return []
-    blockers = payload.get("blockers")
-    if isinstance(blockers, list):
-        return sorted_unique_strings(blockers)
-    return []
 
 
 def verify_sha256s(output_dir: Path) -> int:

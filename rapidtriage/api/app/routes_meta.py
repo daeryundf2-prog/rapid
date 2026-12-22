@@ -12,10 +12,6 @@ from ...core.collect_plan import (
     build_collect_plan,
     supported_collect_profiles,
 )
-from ...core.commercial_readiness import (
-    CommercialReadinessError,
-    build_commercial_readiness_report,
-)
 from ...core.crash import (
     export_crash_report_bundle,
     list_crash_reports,
@@ -37,55 +33,10 @@ from .models import (
     CollectPlanRequest,
     EvidenceIdentifyRequest,
 )
-from .runops import (
-    build_commercial_readiness_api_payload,
-)
 from .viewer_core import (
-    INTERNAL_VALIDATION_PACKAGE_NAMES,
     build_workbench_large_result_evidence,
     build_workbench_smoke_contract,
-    resolve_commercial_readiness_validation_package,
 )
-
-
-def commercial_readiness_payload(
-    *,
-    next_gate: str,
-    limit: int,
-    validation_package: str | None,
-    mac_first_evidence: str | None,
-    include_internal_validation: bool,
-) -> dict[str, object]:
-    """Readiness report built from the named validation evidence."""
-    try:
-        if validation_package and validation_package.strip() not in INTERNAL_VALIDATION_PACKAGE_NAMES:
-            validation_package = checked_local_path(
-                validation_package, label="검증 패키지", confine_to_analysis_roots=True
-            )
-        validation_package_path = resolve_commercial_readiness_validation_package(
-            validation_package,
-            include_internal_validation=include_internal_validation,
-        )
-        mac_first_evidence_paths = (
-            [Path(checked_local_path(mac_first_evidence, label="Mac 우선 증거", confine_to_analysis_roots=True)).resolve()]
-            if mac_first_evidence
-            else []
-        )
-        report = build_commercial_readiness_report(
-            validation_package_path=validation_package_path,
-            mac_first_evidence_paths=mac_first_evidence_paths,
-            uplift_targets=limit,
-            uplift_batch_size=5,
-        )
-    except CommercialReadinessError as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
-    return build_commercial_readiness_api_payload(
-        report,
-        next_gate=next_gate,
-        limit=limit,
-        validation_package_path=validation_package_path,
-        include_internal_validation=include_internal_validation,
-    )
 
 
 def _register_status_routes(router: APIRouter) -> None:
@@ -104,23 +55,6 @@ def _register_status_routes(router: APIRouter) -> None:
     @router.get("/api/workbench/large-result-evidence")
     def workbench_large_result_evidence(record_count: int = Query(100_000, ge=1, le=10_000_000)) -> dict[str, object]:
         return build_workbench_large_result_evidence(record_count=record_count)
-
-
-    @router.get("/api/commercial-readiness")
-    def commercial_readiness(
-        next_gate: str = Query("commercial_grade", min_length=1, max_length=64),
-        limit: int = Query(8, ge=1, le=50),
-        validation_package: str | None = Query(default=None, max_length=4096),
-        mac_first_evidence: str | None = Query(default=None, max_length=4096),
-        include_internal_validation: bool = Query(False),
-    ) -> dict[str, object]:
-        return commercial_readiness_payload(
-            next_gate=next_gate,
-            limit=limit,
-            validation_package=validation_package,
-            mac_first_evidence=mac_first_evidence,
-            include_internal_validation=include_internal_validation,
-        )
 
 
     @router.get("/api/doctor")

@@ -179,7 +179,6 @@ def build_email_viewer_report_grade_validation_plan(
         "validation_commands": [
             "rapidtriage web -> source-preview for an EML/MBOX source",
             "GET /api/runs/<run_id>/source-email-attachment?path=<path>&message_index=<n>&attachment_index=<n>",
-            "rapidtriage commercial-readiness --validation-package docs/validation/rapidtriage-core-forensics-051-060-known-answer.json --limit 55 --json",
         ],
         "report_guidance": {
             "allowed_use": "bounded-email-conversation-triage-pivot",

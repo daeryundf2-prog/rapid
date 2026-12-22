@@ -352,7 +352,6 @@ def build_timeline_report_grade_validation_plan(
         "validation_commands": [
             "rapidtriage search <case> --query <keyword> --json",
             "rapidtriage cross-tool-validate --rapid-output search-results.json --reference-output <timeline-known-answer> --backlog-item 49 --json",
-            "rapidtriage commercial-readiness --validation-package docs/validation/rapidtriage-core-forensics-041-050-known-answer.json --limit 49 --json",
         ],
         "report_guidance": {
             "allowed_use": "bounded-search-result-timeline-triage-pivot",

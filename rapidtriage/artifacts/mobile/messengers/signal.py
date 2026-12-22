@@ -413,16 +413,6 @@ def build_signal_report_grade_validation_plan(
                 "purpose": "Compare Signal message/inventory rows with authorized export or validated SQLCipher parser output",
                 "command": "rapidtriage cross-tool-validate --rapid-output <case>/signal-mobile-export.json --reference-output signal=<trusted-signal-output.json> --backlog-item 34 --json",
             },
-            {
-                "id": "signal-sqlcipher-authority-review",
-                "purpose": "Attach lawful key provenance and controlled-reveal audit evidence before SQLCipher content claims",
-                "command": "rapidtriage forensic-validation-pack --case <case> --artifact signal-sqlcipher-authority --json",
-            },
-            {
-                "id": "signal-known-answer-run",
-                "purpose": "Attach schema, recipient/thread, attachment, delivery/read, deleted/disappearing known-answer evidence",
-                "command": "rapidtriage commercial-readiness --validation-package <signal-known-answer.json> --limit 34 --json",
-            },
         ],
         **evidence_slot_summary(evidence_slots),
         "commercial_grade_blockers": list(SIGNAL_REPORT_GRADE_BLOCKERS),

@@ -33,9 +33,6 @@ from .kakao import (
     register_kakaotalk_message_commands,
     register_kakaotalk_windows_commands,
 )
-from .readiness import (
-    register_commercial_readiness_command,
-)
 from .run import register_run_command, register_run_control_commands
 from .scan import (
     register_artifact_commands,
@@ -141,7 +138,6 @@ def build_parser() -> argparse.ArgumentParser:
     register_benchmark_commands(sub)
     register_large_database_commands(sub)
     register_validation_package_commands(sub)
-    register_commercial_readiness_command(sub)
     register_trusted_diff_commands(sub)
     register_reproducibility_command(sub)
     register_case_catalog_command(sub)

@@ -445,16 +445,6 @@ def build_extended_messenger_report_grade_validation_plan(
                 "purpose": "Compare service rows with trusted export/native parser output",
                 "command": "rapidtriage cross-tool-validate --rapid-output <case>/extended-messenger-export.json --reference-output <service>=<trusted-service-output.json> --backlog-item 35 --json",
             },
-            {
-                "id": "extended-messenger-authority-review",
-                "purpose": "Attach lawful authority and controlled-reveal evidence before encrypted/native-store claims",
-                "command": "rapidtriage forensic-validation-pack --case <case> --artifact extended-messenger-authority --json",
-            },
-            {
-                "id": "extended-messenger-known-answer-run",
-                "purpose": "Attach per-service schema, state, media, and coverage known-answer evidence",
-                "command": "rapidtriage commercial-readiness --validation-package <extended-messenger-known-answer.json> --limit 35 --json",
-            },
         ],
         **evidence_slot_summary(evidence_slots),
         "commercial_grade_blockers": list(EXTENDED_MESSENGER_REPORT_GRADE_BLOCKERS),

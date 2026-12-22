@@ -400,7 +400,6 @@ def browser_secret_report_grade_validation_plan(
         "blockers": sorted({str(item["blocker_id"]) for item in validation_slots if "blocker_id" in item}),
         "validation_commands": [
             "rapidtriage artifacts <mounted-profile-root> --kind browser --output browser-artifacts.json",
-            "rapidtriage commercial-readiness --validation-package docs/validation/rapidtriage-core-forensics-041-050-known-answer.json --limit 45 --json",
         ],
         "report_guidance": {
             "allowed_use": "browser-secret-store-inventory-triage-pivot",

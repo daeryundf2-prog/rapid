@@ -276,11 +276,6 @@ def build_android_app_data_report_grade_validation_plan(details: dict[str, objec
                 "purpose": "Compare package/path/category/hash rows with ALEAPP or vendor Android export output",
                 "command": "rapidtriage cross-tool-validate --rapid-output <case>/android-app-data.json --reference-output aleapp=<trusted-android-export.json> --backlog-item 29 --json",
             },
-            {
-                "id": "app-schema-fixture-run",
-                "purpose": "Attach version-specific app DB known-answer fixtures before decoded-content claims",
-                "command": "rapidtriage commercial-readiness --validation-package <android-app-schema-known-answer.json> --limit 30 --json",
-            },
         ],
         **evidence_slot_summary(evidence_slots),
         "commercial_grade_blockers": list(ANDROID_APP_DATA_REPORT_GRADE_BLOCKERS),

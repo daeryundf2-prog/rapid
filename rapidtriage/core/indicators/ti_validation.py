@@ -369,7 +369,6 @@ def build_ioc_ti_report_grade_validation_plan(
         "validation_commands": [
             "rapidtriage indicators <run-output> --ti-feed <local-feed.json> --json",
             "rapidtriage cross-tool-validate --rapid-output rapidtriage-indicators.json --reference-output <trusted-ioc-ti-manifest> --backlog-item 63 --json",
-            "rapidtriage commercial-readiness --validation-package docs/validation/rapidtriage-core-forensics-061-070-known-answer.json --limit 63 --json",
         ],
         "report_guidance": {
             "allowed_use": "offline-ioc-ti-triage-pivot",

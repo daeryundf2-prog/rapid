@@ -412,16 +412,6 @@ def build_whatsapp_report_grade_validation_plan(
                 "purpose": "Compare WhatsApp message/DB rows with authorized export or validated native parser output",
                 "command": "rapidtriage cross-tool-validate --rapid-output <case>/whatsapp-mobile-export.json --reference-output whatsapp=<trusted-whatsapp-output.json> --backlog-item 32 --json",
             },
-            {
-                "id": "whatsapp-crypt-authority-review",
-                "purpose": "Attach lawful key provenance and controlled-reveal audit evidence before crypt backup claims",
-                "command": "rapidtriage forensic-validation-pack --case <case> --artifact whatsapp-crypt-authority --json",
-            },
-            {
-                "id": "whatsapp-version-known-answer-run",
-                "purpose": "Attach schema, deleted-row, ack/read, and media-byte known-answer evidence",
-                "command": "rapidtriage commercial-readiness --validation-package <whatsapp-known-answer.json> --limit 32 --json",
-            },
         ],
         **evidence_slot_summary(evidence_slots),
         "commercial_grade_blockers": list(WHATSAPP_REPORT_GRADE_BLOCKERS),

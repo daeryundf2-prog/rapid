@@ -204,7 +204,6 @@ def build_image_gallery_report_grade_validation_plan(
         "validation_commands": [
             "rapidtriage web -> source-preview for an image source",
             "GET /api/runs/<run_id>/source-image-gallery?path=<path>&offset=<n>&limit=<n>",
-            "rapidtriage commercial-readiness --validation-package docs/validation/rapidtriage-core-forensics-051-060-known-answer.json --limit 56 --json",
         ],
         "report_guidance": {
             "allowed_use": "image-gallery-metadata-triage-pivot",

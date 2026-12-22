@@ -421,7 +421,6 @@ def build_mobile_actor_report_grade_validation_plan(
         "validation_commands": [
             "rapidtriage artifacts <mobile-export-root> --kind mobile-export --output rapidtriage-mobile-export.json",
             "rapidtriage cross-tool-validate --rapid-output rapidtriage-mobile-export.json --reference-output <trusted-mobile-actor-report> --backlog-item 44 --json",
-            "rapidtriage commercial-readiness --validation-package docs/validation/rapidtriage-core-forensics-041-050-known-answer.json --limit 45 --json",
         ],
         "report_guidance": {
             "allowed_use": "mobile-contact-call-sms-actor-review-pivot",
