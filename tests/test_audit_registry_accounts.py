@@ -636,5 +636,20 @@ class TaskTests(CollectorTestCase):
         self.assertEqual(records[0].details["reason"], "invalid-task-xml")
 
 
+class FirewallLogTests(CollectorTestCase):
+    def test_every_entry_is_counted(self) -> None:
+        """pfirewall.log grows to its configured size (4,096 KB by default), far beyond 500 lines."""
+        from rapidtriage.artifacts.windows.system.network import collect_firewall_logs
+
+        head = "#Version: 1.5\r\n#Software: Microsoft Windows Firewall\r\n#Time Format: Local\r\n#Fields: date time action protocol src-ip dst-ip\r\n\r\n"
+        lines = [f"2024-05-01 10:00:00 {'DROP' if index % 3 else 'ALLOW'} TCP 10.0.0.1 10.0.0.2" for index in range(3000)]
+        path = self.root / "Windows" / "System32" / "LogFiles" / "Firewall" / "pfirewall.log"
+        path.parent.mkdir(parents=True)
+        path.write_text(head + "\r\n".join(lines), encoding="utf-8")
+        (record,) = collect_firewall_logs(self.root)
+        self.assertEqual((record.details["entry_count"], record.details["blocked_count"]), (3000, 2000))
+        self.assertEqual(len(record.details["sample_entries"]), 20)
+
+
 if __name__ == "__main__":
     unittest.main()

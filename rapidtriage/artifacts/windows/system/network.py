@@ -34,6 +34,7 @@ FIREWALL_LOG_PATHS = (
     ("Windows", "System32", "LogFiles", "Firewall", "pfirewall.log"),
     ("Windows", "System32", "LogFiles", "Firewall", "pfirewall.log.old"),
 )
+FIREWALL_SAMPLE_LIMIT = 20
 # hosts 와 그 곁의 이름 해석 설정 파일. 경로는 윈도우가 고정으로 쓰는 자리다.
 HOSTS_FILE_PATHS = (
     ("Windows", "System32", "drivers", "etc", "hosts"),
@@ -342,14 +343,21 @@ def collect_firewall_logs(root: Path) -> Iterable[ArtifactRecord]:
         path = root.joinpath(*parts)
         if not path.is_file():
             continue
-        rows = parse_firewall_log(path)
+        samples: list[dict[str, str]] = []
+        entry_count = blocked_count = allowed_count = 0
+        for row in parse_firewall_log(path):
+            entry_count += 1
+            action = row.get("action", "").upper()
+            blocked_count += action == "DROP"
+            allowed_count += action == "ALLOW"
+            if len(samples) < FIREWALL_SAMPLE_LIMIT:
+                samples.append(row)
         stat_result = path.stat()
         source_hashes = {"sha256": compute_sha256(path)}
-        blocked_count = sum(1 for row in rows if row.get("action", "").upper() == "DROP")
         validation_checks = {
-            "w3c_fields_present": bool(rows),
+            "w3c_fields_present": bool(entry_count),
             "blocked_entries_present": bool(blocked_count),
-            "allowed_entries_present": any(row.get("action", "").upper() == "ALLOW" for row in rows),
+            "allowed_entries_present": bool(allowed_count),
             "firewall_rule_store_correlated": False,
             "firewall_policy_export_validated": False,
         }
@@ -360,20 +368,20 @@ def collect_firewall_logs(root: Path) -> Iterable[ArtifactRecord]:
             supported=True,
             details=with_system_deep_parser_manifest("firewall", {
                 **source_details(path, "w3c-log"),
-                "entry_count": len(rows),
+                "entry_count": entry_count,
                 "blocked_count": blocked_count,
-                "sample_entries": rows[:20],
+                "sample_entries": samples,
                 "coverage_status": "firewall-w3c-log-normalized",
                 "reportability": "triage",
-                "parser_confidence": "medium" if rows else "low",
+                "parser_confidence": "medium" if entry_count else "low",
                 "validation_required": True,
                 **system_review_fields(
                     "firewall",
                     path,
                     source_hashes,
                     validation_checks,
-                    gate_evidence={"sample_entries": rows[:20]},
-                    primary_evidence=[f"entry_count={len(rows)}", f"blocked_count={blocked_count}"],
+                    gate_evidence={"sample_entries": samples},
+                    primary_evidence=[f"entry_count={entry_count}", f"blocked_count={blocked_count}"],
                 ),
                 "commercial_grade_ready": False,
                 "commercial_grade_blockers": SYSTEM_REPORT_GRADE_BLOCKERS,
@@ -386,15 +394,13 @@ def collect_firewall_logs(root: Path) -> Iterable[ArtifactRecord]:
         )
 
 
-def parse_firewall_log(path: Path) -> list[dict[str, str]]:
-    rows: list[dict[str, str]] = []
+def parse_firewall_log(path: Path) -> Iterable[dict[str, str]]:
+    """Every entry of a W3C firewall log, one at a time (the log can hold hundreds of thousands)."""
     fields: list[str] = []
-    for line in read_lines(path, limit=500):
+    for line in read_lines(path, limit=None):
         if line.startswith("#Fields:"):
             fields = line.removeprefix("#Fields:").strip().split()
             continue
         if not line or line.startswith("#") or not fields:
             continue
-        values = line.split()
-        rows.append(dict(zip(fields, values)))
-    return rows
+        yield dict(zip(fields, line.split()))
