@@ -23,43 +23,22 @@ import { Icon, isIconName } from "../../icons";
 import { useRoute } from "../../state/hooks";
 import {
   applyNote,
-  applyReviewAction,
   type ExpectedVersions,
-  MARK_LABELS,
   pinExpected,
   ReviewConflictError,
   storeNotice,
   unmarkActionOf,
 } from "../grid/reviewActions";
 import { getSessionNote, noteKey, setSessionNote } from "../grid/sessionNotes";
-import { NOTE_PANEL_COMMAND, TAG_MANAGER_COMMAND } from "../review/commands";
-import {
-  defaultPropagationTags,
-  isSystemTagName,
-  PROPAGATE_COMMAND,
-  propagateReason,
-  runPropagation,
-} from "../review/gridTools";
 import { useViewerRowContext, useViewerTarget } from "./adapter";
 import { VIEWER_COMMAND_IDS } from "./commands";
-import { type PivotId, recordPivots } from "./pivots";
+import { pivotItems, propagationItems, reviewToolItems } from "./menuItems";
+import { NoteForm } from "./NoteForm";
 import { markDisabledReason, targetAsGridRow } from "./reviewTarget";
+import { useRowVerdicts } from "./useRowVerdicts";
 
 /** The verdicts with a header button and a key (F20): 관련 있음 R · 재검토 I · 제외 X · 북마크 B. */
 const HEADER_VERDICTS: readonly string[] = ["relevant", "needs-review", "excluded", "bookmark"];
-
-/** Menu icons of the pivots. */
-const PIVOT_ICONS: Record<PivotId, MenuItem["icon"]> = {
-  "same-user": "filter",
-  "same-logon": "filter",
-  "same-hash": "filter",
-  "same-target": "filter",
-  "same-key": "filter",
-  "same-source": "filter",
-  "timeline-window": "clock",
-  "matched-event": "external",
-  "source-artifact": "external",
-};
 
 interface ViewerToolbarProps {
   sourceCommands: Command[];
@@ -71,41 +50,6 @@ interface ViewerToolbarProps {
 }
 
 const MARK_PREFIX = "viewer.mark.";
-/** A shell command that is not registered in this window (the pop-out viewer). */
-export const POPOUT_ONLY_REASON = "이 창에서는 쓸 수 없습니다. 메인 창의 뷰어에서 실행하세요";
-
-/**
- * "같은 해시 행에 전파" section of the viewer menu, always on the viewer row: the default entry
- * spreads every user tag of the row; then one entry per tag on the row (system tags 북마크 ·
- * 우선순위 n only this way) so the examiner chooses what spreads.
- */
-export function propagationItems(row: GridRow | null, runId: string | null): MenuItem[] {
-  const rows = row ? [row] : [];
-  const user = defaultPropagationTags(rows);
-  const all: MenuItem = {
-    id: PROPAGATE_COMMAND,
-    label: user.length
-      ? `같은 해시 행에 태그 전파: 사용자 태그 전부 (${user.join(", ")})`
-      : "같은 해시 행에 태그 전파",
-    command: PROPAGATE_COMMAND,
-    icon: "tag",
-    section: "같은 해시 행에 전파",
-    disabledReason: propagateReason(runId, rows),
-    onSelect: () => void runPropagation(runId, rows),
-  };
-  const each = (row?.tags ?? []).map(
-    (name): MenuItem => ({
-      id: `${PROPAGATE_COMMAND}.${name}`,
-      label: `'${name}'만 전파${isSystemTagName(name) ? " (시스템 태그)" : ""}`,
-      command: `${PROPAGATE_COMMAND}.one`,
-      icon: "tag",
-      disabledReason: propagateReason(runId, rows, [name]),
-      onSelect: () => void runPropagation(runId, rows, [name]),
-    }),
-  );
-  return [all, ...each];
-}
-const EXCLUSIVE = ["relevant", "needs-review", "excluded"];
 
 /**
  * Levels of the 더보기 menu (console complexity review: one flat list of 20 entries). MenuButton
@@ -121,53 +65,38 @@ const STAGE_BACK: Record<Exclude<MenuStage, "root">, MenuStage> = {
   pivot: "root",
 };
 
-/** Inline 메모 form: textarea (the row's current note, which a save replaces) + 저장/취소, Esc cancels. */
-function NoteForm({
-  initial,
-  onSave,
-  onCancel,
+function VerdictButton({
+  action,
+  commandId,
+  reason,
+  pressed,
+  onClick,
 }: {
-  initial: string;
-  onSave: (text: string) => void;
-  onCancel: () => void;
+  action: string;
+  commandId: string;
+  reason: string | undefined;
+  pressed: boolean;
+  onClick: () => void;
 }) {
-  const [text, setText] = useState(initial);
-  const ref = useRef<HTMLTextAreaElement>(null);
-  useEffect(() => ref.current?.focus(), []);
+  const shortcut = verdictShortcut(action);
+  const label = STATUS_META[action as keyof typeof STATUS_META]?.label ?? action;
   return (
-    <form
-      className="note-form"
-      aria-label="메모 입력"
-      onSubmit={(event) => {
-        event.preventDefault();
-        if (text.trim()) onSave(text);
-      }}
-    >
-      <label>
-        <span className="sr-only">메모</span>
-        <textarea
-          ref={ref}
-          value={text}
-          placeholder="이 항목에 대한 메모"
-          onChange={(event) => setText(event.target.value)}
-          onKeyDown={(event) => {
-            if (event.key === "Escape") {
-              event.preventDefault();
-              event.stopPropagation();
-              onCancel();
-            }
-          }}
-        />
-      </label>
-      <div className="note-form-actions">
-        <button type="submit" className="button primary" disabled={!text.trim()}>
-          저장
-        </button>
-        <button type="button" className="button ghost" onClick={onCancel}>
-          취소
-        </button>
-      </div>
-    </form>
+    <DisabledReason reason={reason}>
+      <button
+        data-testid="viewer-toolbar.button.on-click"
+        type="button"
+        className="viewer-verdict"
+        data-command={commandId}
+        data-status-button={action}
+        aria-pressed={pressed}
+        aria-keyshortcuts={shortcut}
+        title={reason ? undefined : pressed ? `${label} — 다시 누르면 판정을 해제합니다` : undefined}
+        onClick={onClick}
+      >
+        <span>{label}</span>
+        <KeyCap shortcut={shortcut} />
+      </button>
+    </DisabledReason>
   );
 }
 
@@ -188,14 +117,11 @@ export function ViewerToolbar({
   // The open note form, with the mark version pinned when it opened (P1-1): a review-map reload
   // while the examiner types must not turn someone else's newer note into the expected one.
   const [noteForm, setNoteForm] = useState<{ pin: ExpectedVersions; initial: string } | null>(null);
-  const [applied, setApplied] = useState<{ key: string; actions: string[]; cleared: string[] }>({
-    key: "",
-    actions: [],
-    cleared: [],
-  });
   const moreRef = useRef<HTMLSpanElement>(null);
   const key = target ? noteKey(target.runId, target.ref) : "";
   const noteReason = target ? markDisabledReason(target, "relevant") : "뷰어에 표시된 행이 없습니다.";
+
+  const { isPressed, markApplied, markCleared, unmark } = useRowVerdicts(target, row, key);
 
   // A different row closes the form and returns the menu to its first level.
   // biome-ignore lint/correctness/useExhaustiveDependencies: close on target change only
@@ -217,40 +143,6 @@ export function ViewerToolbar({
     setReopen((count) => count + 1);
   };
 
-  const isPressed = (action: string): boolean => {
-    if (applied.key === key && applied.actions.includes(action)) return true;
-    if (applied.key === key && applied.cleared.includes(action)) return false;
-    if (!row) return false;
-    if (action === "bookmark") return row.tags.includes("북마크");
-    if (action === "include-in-report") {
-      return row.fields.includeInReport === true || row.reviewStatus === "include-in-report";
-    }
-    return row.reviewStatus === action;
-  };
-
-  /** A pressed review toggle un-presses: status back to `unreviewed` / out of the report. */
-  const unmark = async (action: string) => {
-    const undo = unmarkActionOf(action);
-    if (!target || !undo) return;
-    try {
-      const result = await applyReviewAction(target.runId, [row ?? targetAsGridRow(target)], undo, {
-        surface: "viewer",
-      });
-      setApplied((prev) => {
-        const base = prev.key === key ? prev : { actions: [], cleared: [] };
-        const clears = undo === "clear-review" ? EXCLUSIVE : [action];
-        return {
-          key,
-          actions: base.actions.filter((a) => !clears.includes(a)),
-          cleared: [...base.cleared.filter((a) => !clears.includes(a)), ...clears],
-        };
-      });
-      announce(`표시 해제됨: ${MARK_LABELS[undo]}${storeNotice(result)}`);
-    } catch (error) {
-      announce(`표시 해제 실패: ${error instanceof Error ? error.message : String(error)}`);
-    }
-  };
-
   const run = (command: Command) => {
     const markAction = command.id.startsWith(MARK_PREFIX) ? command.id.slice(MARK_PREFIX.length) : "";
     if (markAction && !command.disabledReason?.(ctx) && unmarkActionOf(markAction) && isPressed(markAction)) {
@@ -258,21 +150,7 @@ export function ViewerToolbar({
       return;
     }
     onRun(command);
-    if (markAction && !command.disabledReason?.(ctx)) {
-      const action = markAction;
-      setApplied((prev) => {
-        const base = prev.key === key ? prev : { actions: [], cleared: [] };
-        // Review statuses are exclusive; bookmark / include-in-report accumulate.
-        const kept = EXCLUSIVE.includes(action)
-          ? base.actions.filter((a) => !EXCLUSIVE.includes(a))
-          : base.actions;
-        return {
-          key,
-          actions: [...kept.filter((a) => a !== action), action],
-          cleared: base.cleared.filter((a) => a !== action),
-        };
-      });
-    }
+    if (markAction && !command.disabledReason?.(ctx)) markApplied(key, markAction);
   };
 
   const noteRow = (): GridRow | null => (target ? (row ?? targetAsGridRow(target)) : null);
@@ -323,10 +201,7 @@ export function ViewerToolbar({
     const own = markCommands.find((command) => markOf(command) === action);
     const command = shell ?? own;
     if (!command) return null;
-    const reason = command.disabledReason?.(ctx);
     const pressed = scope.kind !== "selection" && isPressed(action);
-    const shortcut = verdictShortcut(action);
-    const label = STATUS_META[action as keyof typeof STATUS_META]?.label ?? action;
     const onClick = () => {
       if (!shell) {
         run(command);
@@ -336,42 +211,19 @@ export function ViewerToolbar({
       const judged = key; // the row the verdict is for (the list may move on right after)
       void runCommand(clear ? CLEAR_VERDICT_COMMAND : shellId).then((result) => {
         if (!result.ok || scope.kind === "selection") return;
-        setApplied((prev) => {
-          const base = prev.key === judged ? prev : { actions: [], cleared: [] };
-          if (clear) {
-            return {
-              key: judged,
-              actions: base.actions.filter((a) => !EXCLUSIVE.includes(a)),
-              cleared: EXCLUSIVE,
-            };
-          }
-          const kept = EXCLUSIVE.includes(action)
-            ? base.actions.filter((a) => !EXCLUSIVE.includes(a))
-            : base.actions;
-          return {
-            key: judged,
-            actions: [...kept, action],
-            cleared: base.cleared.filter((a) => a !== action),
-          };
-        });
+        if (clear) markCleared(judged);
+        else markApplied(judged, action);
       });
     };
     return (
-      <DisabledReason key={action} reason={reason}>
-        <button
-          type="button"
-          className="viewer-verdict"
-          data-command={command.id}
-          data-status-button={action}
-          aria-pressed={pressed}
-          aria-keyshortcuts={shortcut}
-          title={reason ? undefined : pressed ? `${label} — 다시 누르면 판정을 해제합니다` : undefined}
-          onClick={onClick}
-        >
-          <span>{label}</span>
-          <KeyCap shortcut={shortcut} />
-        </button>
-      </DisabledReason>
+      <VerdictButton
+        key={action}
+        action={action}
+        commandId={command.id}
+        reason={command.disabledReason?.(ctx)}
+        pressed={pressed}
+        onClick={onClick}
+      />
     );
   };
 
@@ -403,20 +255,6 @@ export function ViewerToolbar({
     onSelect: openNote,
   };
 
-  // Review tools (AXIOM E3): note history with author/time, tag manager — behind 고급….
-  const reviewToolItems: MenuItem[] = [NOTE_PANEL_COMMAND, TAG_MANAGER_COMMAND].map((id, index): MenuItem => {
-    const command = getCommand(id);
-    return {
-      id,
-      label: command?.label ?? id,
-      command: id,
-      icon: id === NOTE_PANEL_COMMAND ? "clock" : "tag",
-      section: index === 0 ? "리뷰 도구" : undefined,
-      disabledReason: command ? command.disabledReason?.(ctx) : POPOUT_ONLY_REASON,
-      onSelect: () => void runCommand(id),
-    };
-  });
-
   const sourceItem = (command: Command, section?: string): MenuItem => ({
     id: command.id,
     label: command.label,
@@ -442,23 +280,6 @@ export function ViewerToolbar({
     onSelect: rowsForSource.run,
   };
 
-  // Pivots (viewer redesign §5): the same list as the grid row menu, each with its reason. The
-  // same nine also exist as grid.pivot.* commands (palette, keys) — 피벗… only groups them.
-  const pivotItems: MenuItem[] = recordPivots(target ? row : null, target?.runId ?? "", route.tz).map(
-    (pivot) => ({
-      id: `viewer.pivot.${pivot.id}`,
-      label: pivot.value
-        ? `${pivot.label}: ${pivot.value.length > 40 ? `${pivot.value.slice(0, 39)}…` : pivot.value}`
-        : pivot.label,
-      command: `viewer.pivot.${pivot.id}`,
-      icon: PIVOT_ICONS[pivot.id],
-      disabledReason: pivot.reason,
-      onSelect: () => {
-        if (pivot.route) navigate(pivot.route);
-      },
-    }),
-  );
-
   /** Entry that opens another level of the menu; "…" marks it as a group, like a submenu. */
   const stageItem = (
     to: Exclude<MenuStage, "root">,
@@ -483,27 +304,34 @@ export function ViewerToolbar({
   });
 
   /** The entries of the open level. */
-  const menuItems: MenuItem[] =
-    stage === "copy"
-      ? [backItem("copy", "복사"), ...copyCommands.map((command) => sourceItem(command))]
-      : stage === "pivot"
-        ? [backItem("pivot", "피벗"), ...pivotItems]
-        : stage === "advanced"
-          ? [
-              backItem("advanced", "고급"),
-              ...reviewToolItems,
-              ...propagationItems(target ? (row ?? targetAsGridRow(target)) : null, target?.runId ?? null),
-            ]
-          : [
-              ...markItems,
-              noteItem,
-              ...(openCommand ? [sourceItem(openCommand, "원본")] : []),
-              ...(citeCommand ? [sourceItem(citeCommand, openCommand ? undefined : "원본")] : []),
-              rowsForSourceItem,
-              stageItem("copy", "복사", "copy", { separator: true }),
-              stageItem("pivot", "피벗", "filter"),
-              stageItem("advanced", "고급", "more"),
-            ];
+  const menuItems = (): MenuItem[] => {
+    switch (stage) {
+      case "copy":
+        return [backItem("copy", "복사"), ...copyCommands.map((command) => sourceItem(command))];
+      case "pivot":
+        return [
+          backItem("pivot", "피벗"),
+          ...pivotItems(target ? row : null, target?.runId ?? "", route.tz, navigate),
+        ];
+      case "advanced":
+        return [
+          backItem("advanced", "고급"),
+          ...reviewToolItems(ctx),
+          ...propagationItems(noteRow(), target?.runId ?? null),
+        ];
+      default:
+        return [
+          ...markItems,
+          noteItem,
+          ...(openCommand ? [sourceItem(openCommand, "원본")] : []),
+          ...(citeCommand ? [sourceItem(citeCommand, openCommand ? undefined : "원본")] : []),
+          rowsForSourceItem,
+          stageItem("copy", "복사", "copy", { separator: true }),
+          stageItem("pivot", "피벗", "filter"),
+          stageItem("advanced", "고급", "more"),
+        ];
+    }
+  };
 
   return (
     <>
@@ -536,7 +364,7 @@ export function ViewerToolbar({
         >
           <MenuButton
             label="더보기"
-            items={menuItems}
+            items={menuItems()}
             triggerClassName="viewer-icon-button"
             onDisabled={(reason) => announce(reason)}
             testId="viewer-actions-menu"

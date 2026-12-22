@@ -21,7 +21,7 @@ import type { GridCommandHost } from "../grid/gridCommands";
 import { resetCaseDbHandles } from "../grid/reviewActions";
 import type { ColumnSpec } from "../grid/types";
 import { showCaseTagNodes } from "../stages/ReviewReportStage";
-import { propagationItems } from "../viewer/ViewerToolbar";
+import { propagationItems } from "../viewer/menuItems";
 import { ImageView } from "../viewer/views/ImageView";
 import { CompareBars, compareBarTarget, deltaText } from "./BaselineHistogram";
 import {
