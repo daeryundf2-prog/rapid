@@ -11,6 +11,7 @@ from collections.abc import Mapping
 from ..query import QueryError
 from ..textutil import format_offset, ms_to_iso
 from .compiler import AFTER_HOURS_END, AFTER_HOURS_START
+from .values import ascii_lower
 
 MAX_GAPS = 500
 MAX_BUCKETS = 2000
@@ -48,10 +49,20 @@ def _after_hours_sql(column: str) -> str:
     return f"({column} IS NOT NULL AND ({expression} >= ? OR {expression} < ?))"
 
 
+def _merge_case(counter: Counter[str]) -> Counter[str]:
+    """Counts per name without ASCII case, as ``actor:`` / ``computer:`` compare; keyed by the most frequent spelling."""
+    merged: dict[str, tuple[str, int]] = {}
+    for name, count in sorted(counter.items(), key=lambda item: (-item[1], item[0])):
+        shown, total = merged.get(ascii_lower(name), (name, 0))
+        merged[ascii_lower(name)] = (shown, total + count)
+    return Counter(dict(merged.values()))
+
+
 def _facet_payload(counters: Mapping[str, Counter[str]], ts_kinds: Counter[str], *, exact: bool) -> dict[str, object]:
     payload: dict[str, object] = {"exact": exact}
     for name, limit in FACET_LIMITS:
-        ordered = sorted(counters[name].items(), key=lambda item: (-item[1], item[0]))[:limit]
+        counter = _merge_case(counters[name]) if name in {"actor", "computer"} else counters[name]
+        ordered = sorted(counter.items(), key=lambda item: (-item[1], item[0]))[:limit]
         payload[name] = [{"key": key, "count": count} for key, count in ordered]
     ordered_kinds = sorted(((key, count) for key, count in ts_kinds.items() if count > 0), key=lambda item: (-item[1], item[0]))[:30]
     payload["ts_kind"] = [{"key": key, "count": count} for key, count in ordered_kinds]

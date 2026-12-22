@@ -72,5 +72,17 @@ class PathQueryTests(IndexedRowsCase):
         self.assertEqual([row["path"] for row in self.query("type:sample-row")["rows"]], ["/a.txt", "/ev-copy/b.txt"])
 
 
+class FacetTests(IndexedRowsCase):
+    def test_a_facet_count_equals_the_rows_its_filter_shows(self) -> None:
+        names = ("Admin", "admin", "ADMIN", "admin", "bsh", "김경리")
+        self.build([{"details": {"user_name": name, "computer": f"PC-{name}", "message": "행"}} for name in names])
+        facets = self.query("행")["facets"]
+        self.assertEqual(facets["actor"], [{"key": "admin", "count": 4}, {"key": "bsh", "count": 1}, {"key": "김경리", "count": 1}])
+        for field in ("actor", "computer"):
+            for facet in facets[field]:
+                with self.subTest(field=field, key=facet["key"]):
+                    self.assertEqual(len(self.found(f'행 {field}:"{facet["key"]}"')), facet["count"])
+
+
 if __name__ == "__main__":
     unittest.main()
