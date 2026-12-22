@@ -164,7 +164,7 @@ class ReviewConflictCoreTests(unittest.TestCase):
     def test_version_token_survives_two_writes_in_one_clock_tick(self) -> None:
         # P3-1: on a coarse clock (Windows, 15.6 ms) two writes share an updated_at; the history
         # version still moves, so the stale expectation is refused.
-        with mock.patch("rapidtriage.core.case_db.database.now_iso", return_value="2026-11-28T00:00:00+00:00"):
+        with mock.patch("rapidtriage.core.case_db.database.case_database.now_iso", return_value="2026-11-28T00:00:00+00:00"):
             first = self._mark("1", status="relevant", reviewer="kim", expected_version=0)
             seen = int(first["version"])
             again = self._mark("1", status="excluded", reviewer="kim", expected_version=seen)

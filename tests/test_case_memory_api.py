@@ -315,7 +315,7 @@ class CaseMemoryApiTests(unittest.TestCase):
         bad = self.client.post(url, json={**body, "memory": {"text": " "}})
         self.assertEqual(bad.status_code, 422)
         with mock.patch(
-            "rapidtriage.core.case_db.database.write_pending_mark_memory", side_effect=CaseDatabaseError("memory failed")
+            "rapidtriage.core.case_db.database.case_database.write_pending_mark_memory", side_effect=CaseDatabaseError("memory failed")
         ):
             failed = self.client.post(url, json={**body, "dry_run": False})
         self.assertEqual(failed.status_code, 400, failed.text)

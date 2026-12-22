@@ -476,7 +476,7 @@ class ReplayVerdictProvenanceTests(unittest.TestCase):
             with source.connect() as connection:
                 target_id = str(connection.execute("SELECT id FROM file_record").fetchone()[0])
             verdict_time = "2025-01-01T10:00:00+00:00"
-            with unittest.mock.patch("rapidtriage.core.case_db.database.now_iso", return_value=verdict_time):
+            with unittest.mock.patch("rapidtriage.core.case_db.database.case_database.now_iso", return_value=verdict_time):
                 source.mark_review(case_id=case_id, target_type="file_record", target_id=target_id,
                                    status="relevant", tags=["first"], reviewer="reviewer-a")
             with source.write_transaction() as connection:

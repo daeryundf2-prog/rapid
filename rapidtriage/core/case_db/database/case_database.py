@@ -1,4 +1,4 @@
-"""SQLite-backed case database."""
+"""The case database: cases, run imports, search, reviews and the report export."""
 
 from __future__ import annotations
 
@@ -11,50 +11,44 @@ from contextlib import contextmanager
 from dataclasses import asdict
 from pathlib import Path
 
-from ..artifact_profiles import iter_artifact_output_row_views
-from ..artifact_store import read_jsonl_artifacts, validate_artifact_record
-from ..docs import OFFICE_SEARCH_TEXT_KINDS, OFFICE_SEARCH_TEXT_VERSION
-from ..json_stream import JsonStreamError, iter_array_items
-from ..recovery import (
+from ...artifact_profiles import iter_artifact_output_row_views
+from ...artifact_store import read_jsonl_artifacts, validate_artifact_record
+from ...docs import OFFICE_SEARCH_TEXT_KINDS, OFFICE_SEARCH_TEXT_VERSION
+from ...recovery import (
     is_deleted_candidate_kind,
     is_recovered_candidate_kind,
     recovery_record_from_payload,
 )
-from ..review_reporting_controls import build_review_reporting_contract
-from ..search import load_run_summary
-from ..submission import REPORT_MAX_ITEMS
-from ..submission_qc_controls import build_submission_qc_contract
-from ..textnorm import normalize_nfc
-from .acquisition import (
+from ...review_reporting_controls import build_review_reporting_contract
+from ...search import load_run_summary
+from ...submission import REPORT_MAX_ITEMS
+from ...submission_qc_controls import build_submission_qc_contract
+from ...textnorm import normalize_nfc
+from ..acquisition import (
     build_acquisition_metadata_record,
     build_evidence_contamination_warnings,
 )
-from .audit_trail import (
+from ..audit_trail import (
     build_audit_integrity_chain,
     build_report_reproducibility_manifest,
 )
-from .base import (
+from ..base import (
     CaseDatabaseError,
     CaseRecord,
     default_citation_prefix,
     normalize_identifier,
     now_iso,
 )
-from .bulk_import import (
-    bulk_import_run_artifacts,
-    bulk_import_run_events,
-)
-from .case_memory import (
+from ..bulk_import import bulk_import_run_artifacts, bulk_import_run_events
+from ..case_memory import (
     case_memory_markdown,
     case_memory_report,
     write_pending_mark_memory,
 )
-from .constants import (
+from ..constants import (
     ACQUISITION_HASH_GAP_ID,
     CASE_SEARCH_CURSOR_VERSION,
     CHAIN_OF_CUSTODY_GAP_ID,
-    CITATION_KIND_PREFIXES,
-    CITATION_WIDTH,
     CLOCK_SKEW_ANALYSIS_GAP_ID,
     COURT_EXHIBIT_EXPORT_GAP_ID,
     EVIDENCE_CONTAMINATION_WARNING_GAP_ID,
@@ -68,17 +62,14 @@ from .constants import (
     VALIDATION_WARNING_UX_GAP_ID,
     WRITE_BLOCKER_ACQUISITION_METADATA_GAP_ID,
 )
-from .custody import (
-    build_acquisition_hash_workflow,
-    build_custody_workflow,
-)
-from .fts import (
+from ..custody import build_acquisition_hash_workflow, build_custody_workflow
+from ..fts import (
     case_db_fts_optimization_assessment,
     case_db_search_index_health,
     rebuild_case_db_search_indexes,
     sync_fts_row_nfc,
 )
-from .helpers import (
+from ..helpers import (
     artifact_details,
     artifact_summary,
     artifact_title,
@@ -91,7 +82,6 @@ from .helpers import (
     normalize_path_for_db,
     optional_float,
     optional_int,
-    optional_str,
     parse_metadata_filters,
     path_size,
     read_json_path,
@@ -101,7 +91,7 @@ from .helpers import (
     worker_artifact_row,
     worker_record_index_text,
 )
-from .reporting import (
+from ..reporting import (
     attach_report_citation_profile,
     attach_report_warning_display_profile,
     build_case_db_report_generation_package,
@@ -116,7 +106,7 @@ from .reporting import (
     build_review_export_item,
     build_synthetic_media_summary,
 )
-from .review import (
+from ..review import (
     acquisition_metadata_to_dict,
     build_case_search_review_workflow_summary,
     normalize_review_priority,
@@ -129,24 +119,18 @@ from .review import (
     saved_search_to_dict,
     source_citation_package_hash,
 )
-from .review_conflict import (
+from ..review_conflict import (
     EXPECTED_UPDATED_AT_KEY,
     EXPECTED_VERSION_KEY,
     ReviewConflictError,
     mark_version,
     review_conflicts,
 )
-from .review_schema import (
-    apply_review_schema,
-    mark_tag_names,
-    migrate_string_tags,
-    sync_review_mark_tag_ids,
-    tag_names_for_ids,
-)
-from .review_undo import UNDO_OF_VERSION_KEY, check_undo_versions, undo_detail
-from .review_verdict import CarriedReviewOrigin, verdict_changed
-from .run_attribution import RUN_IMPORTED_ACTION, run_import_attribution
-from .schema import (
+from ..review_schema import sync_review_mark_tag_ids, tag_names_for_ids
+from ..review_undo import UNDO_OF_VERSION_KEY, check_undo_versions, undo_detail
+from ..review_verdict import CarriedReviewOrigin, verdict_changed
+from ..run_attribution import RUN_IMPORTED_ACTION, run_import_attribution
+from ..schema import (
     apply_schema,
     artifact_fts_is_external,
     assert_supported_existing_schema_version,
@@ -155,9 +139,8 @@ from .schema import (
     insert_document_trigram_row,
     list_tables,
     register_case_db_functions,
-    register_schema_extension,
 )
-from .search import (
+from ..search import (
     CASE_SEARCH_HIT_TYPE_LABELS,
     attach_review_marks,
     build_case_search_execution_plan,
@@ -176,25 +159,17 @@ from .search import (
     search_file_records,
     search_indexed_documents,
 )
-from .time_analysis import (
-    build_clock_skew_analysis,
-    build_timezone_validation,
+from ..time_analysis import build_clock_skew_analysis, build_timezone_validation
+from ..trusted_diffs import build_forensic_integrity_matrix
+from .citations import CitationAllocator, next_citation_id_for_connection
+from .review_history import insert_review_history
+from .run_rows import (
+    file_record_mime_type,
+    file_record_times,
+    iter_output_member,
+    recorded_candidate_hashes,
+    sync_artifact_fts_nfc,
 )
-from .trusted_diffs import (
-    build_forensic_integrity_matrix,
-)
-
-
-def recorded_candidate_hashes(row: Mapping[str, object]) -> dict[str, str]:
-    """Hashes a file candidate already carries (``hashes`` map or top-level keys)."""
-    nested = row.get("hashes")
-    source = nested if isinstance(nested, Mapping) else row
-    return {
-        algorithm: str(source[algorithm])
-        for algorithm in ("md5", "sha1", "sha256")
-        if isinstance(source.get(algorithm), str) and source.get(algorithm)
-    }
-
 
 # Run-output imports commit every N rows so one 280k-row output is not one
 # transaction (bounded journal/page-cache growth; a failure keeps the rows
@@ -214,71 +189,9 @@ ImportProgress = Callable[[str, int], None]
 RESOLVED_PATH_CACHE_LIMIT = 200_000
 
 
-class CitationAllocator:
-    """Citation ids for a bulk import from one ``citation_sequence`` read.
-
-    ``next_citation_id_for_connection`` costs four statements per row (a
-    fifth of a 280k-row import); this reads the sequence and prefix on the
-    first id, counts in Python and writes the sequence back on ``flush``
-    (before each periodic commit and on exit, before the connection's own
-    commit). Ids are identical to per-row allocation.
-    """
-
-    def __init__(self, connection: sqlite3.Connection, case_id: str, kind: str) -> None:
-        self._connection = connection
-        self._case_id = case_id
-        self._kind = kind.strip().lower()
-        self._stem = ""
-        self._last: int | None = None
-        self._flushed: int | None = None
-
-    def __enter__(self) -> CitationAllocator:
-        return self
-
-    def __exit__(self, exc_type: object, *_exc: object) -> None:
-        if exc_type is None:
-            self.flush()
-
-    def next(self) -> str:
-        if self._last is None:
-            first = next_citation_id_for_connection(self._connection, self._case_id, self._kind)
-            self._stem, _, number = first.rpartition("-")
-            self._last = int(number)
-            self._flushed = self._last + 1
-        else:
-            self._last += 1
-        return f"{self._stem}-{self._last:0{CITATION_WIDTH}d}"
-
-    def flush(self) -> None:
-        if self._last is None or self._last + 1 == self._flushed:
-            return
-        self._connection.execute(
-            "UPDATE citation_sequence SET next_value = MAX(next_value, ?) WHERE case_id = ? AND kind = ?",
-            (self._last + 1, self._case_id, self._kind),
-        )
-        self._flushed = self._last + 1
-
-
 # Seconds a connection waits for another writer's lock before "database is
 # locked": concurrent console users serialise on the write lock (R4).
 CASE_DB_BUSY_TIMEOUT_SECONDS = 30.0
-
-# Key added to imported artifact rows: which run output row they came from.
-ARTIFACT_SOURCE_LOCATOR_KEY = "source_locator"
-
-
-def iter_output_member(outputs: Mapping[str, object], name: str, member: str) -> Iterator[object]:
-    """Stream the ``member`` array of a run output file (bounded memory)."""
-    raw_path = outputs.get(name)
-    if not raw_path:
-        return
-    path = Path(str(raw_path)).expanduser()
-    if not path.is_file():
-        return
-    try:
-        yield from iter_array_items(path, member)
-    except (JsonStreamError, OSError):
-        return
 
 
 def _keyword_list(keywords: Iterable[str] | str) -> list[str]:
@@ -2486,327 +2399,6 @@ class CaseDatabase:
         }
 
 
-def next_citation_id_for_connection(connection: sqlite3.Connection, case_id: str, kind: str) -> str:
-    normalized_kind = kind.strip().lower()
-    prefix = CITATION_KIND_PREFIXES.get(normalized_kind)
-    if prefix is None:
-        supported = ", ".join(sorted(CITATION_KIND_PREFIXES))
-        raise CaseDatabaseError(f"unsupported citation kind: {kind} (supported: {supported})")
-    case = connection.execute(
-        "SELECT citation_prefix FROM case_record WHERE case_id = ?",
-        (case_id,),
-    ).fetchone()
-    if case is None:
-        raise CaseDatabaseError(f"case not found: {case_id}")
-    connection.execute(
-        """
-        INSERT INTO citation_sequence (case_id, kind, next_value)
-        VALUES (?, ?, 1)
-        ON CONFLICT(case_id, kind) DO NOTHING
-        """,
-        (case_id, normalized_kind),
-    )
-    row = connection.execute(
-        "SELECT next_value FROM citation_sequence WHERE case_id = ? AND kind = ?",
-        (case_id, normalized_kind),
-    ).fetchone()
-    value = int(row["next_value"])
-    connection.execute(
-        "UPDATE citation_sequence SET next_value = ? WHERE case_id = ? AND kind = ?",
-        (value + 1, case_id, normalized_kind),
-    )
-    return f"{case['citation_prefix']}-{prefix}-{value:0{CITATION_WIDTH}d}"
-
-
-def insert_review_history(
-    connection: sqlite3.Connection,
-    *,
-    case_id: str,
-    review_citation_id: str,
-    target_type: str,
-    target_id: str,
-    previous_review: Mapping[str, object],
-    current_review: Mapping[str, object],
-    actor: str,
-    changed_at: str,
-    undo: Mapping[str, object] | None = None,
-    kind: str = "",
-) -> None:
-    """Append the mark's next history version; ``undo`` (``review_undo.undo_detail``) marks a Z write."""
-    row = connection.execute(
-        """
-        SELECT COALESCE(MAX(version), 0) AS version
-        FROM review_mark_history
-        WHERE case_id = ? AND target_type = ? AND target_id = ?
-        """,
-        (case_id, target_type, target_id),
-    ).fetchone()
-    version = int(row["version"] or 0) + 1 if row is not None else 1
-    changed_fields = review_changed_fields(previous_review, current_review)
-    values = (
-        case_id,
-        review_citation_id,
-        target_type,
-        target_id,
-        version,
-        changed_at,
-        actor,
-        json.dumps(changed_fields, ensure_ascii=False, sort_keys=True),
-        json.dumps(previous_review, ensure_ascii=False, sort_keys=True),
-        json.dumps(current_review, ensure_ascii=False, sort_keys=True),
-    )
-    columns = (
-        "case_id, review_citation_id, target_type, target_id, version, "
-        "changed_at, actor, changed_fields_json, previous_json, current_json"
-    )
-    if kind:
-        columns += ", kind"
-        values = (*values, kind)
-    elif undo:
-        columns += ", kind, undone_version, undone_reviewer, restored_version, restored_reviewer, restored_at"
-        values = (
-            *values,
-            str(undo["kind"]),
-            undo["undone_version"],
-            str(undo["undone_reviewer"]),
-            undo["restored_version"],
-            str(undo["restored_reviewer"]),
-            str(undo["restored_at"]),
-        )
-    connection.execute(
-        f"INSERT INTO review_mark_history ({columns}) VALUES ({', '.join('?' * len(values))})",
-        values,
-    )
-
-
-def review_changed_fields(previous_review: Mapping[str, object], current_review: Mapping[str, object]) -> list[str]:
-    tracked = (
-        "status",
-        "verification_status",
-        "tags",
-        "note",
-        "include_in_report",
-        "reviewer",
-        "assignee",
-        "priority",
-        "due_at",
-        "source_citation_package",
-    )
-    return [
-        field
-        for field in tracked
-        if previous_review.get(field) != current_review.get(field)
-    ]
-
-
-REVIEW_MARK_TARGET_INDEX = "idx_review_mark_case_target"
-REVIEW_MARK_MERGE_ACTOR = "rapidtriage-migration"
-
-
-def _review_mark_target_index_is_unique(connection: sqlite3.Connection) -> bool:
-    row = connection.execute(
-        "SELECT \"unique\" FROM pragma_index_list('review_mark') WHERE name = ?", (REVIEW_MARK_TARGET_INDEX,)
-    ).fetchone()
-    return row is not None and bool(row[0])
-
-
-def ensure_unique_review_mark_targets(connection: sqlite3.Connection) -> None:
-    """One review mark per (case, target): merge legacy duplicates, then make the index UNIQUE (R4).
-
-    Schema extension, a no-op once the index is unique. Without an open caller
-    transaction it runs under its own ``BEGIN IMMEDIATE``, so two connections
-    opening an old DB at once do not merge the same duplicates twice.
-    """
-    if _review_mark_target_index_is_unique(connection):
-        return
-    own_transaction = not connection.in_transaction
-    if own_transaction:
-        connection.execute("BEGIN IMMEDIATE")
-    try:
-        if not _review_mark_target_index_is_unique(connection):
-            merge_duplicate_review_marks(connection)
-            connection.execute(f"DROP INDEX IF EXISTS {REVIEW_MARK_TARGET_INDEX}")
-            connection.execute(
-                f"CREATE UNIQUE INDEX {REVIEW_MARK_TARGET_INDEX} ON review_mark(case_id, target_type, target_id)"
-            )
-    except BaseException:
-        if own_transaction:
-            connection.rollback()
-        raise
-    if own_transaction:
-        connection.commit()
-
-
-def merge_duplicate_review_marks(connection: sqlite3.Connection) -> int:
-    """Merge every target's extra review marks into its first one; returns the removed row count.
-
-    The first mark (lowest id) keeps its citation id; status, note, reviewer,
-    tags and the other fields come from the most recently updated mark. After
-    a race every later edit went to the first mark only, so the other marks
-    hold stale state: a union of their tags would bring back tags an examiner
-    removed. Tags are taken by id (``tag_ids_json``, the canonical link) and
-    limited to live ``case_tag`` rows, so the merge never creates a tag or
-    revives a deleted one. The removed marks' history stays in the append-only
-    ``review_mark_history``; a ``review.duplicates-merged`` audit event per
-    target names the removed citation ids, the kept tags and the dropped ones.
-    """
-    groups = connection.execute(
-        "SELECT case_id, target_type, target_id FROM review_mark "
-        "GROUP BY case_id, target_type, target_id HAVING COUNT(*) > 1"
-    ).fetchall()
-    if not groups:
-        return 0
-    # Tag ids for every mark: a DB from before tag ids gets them from its string tags first.
-    apply_review_schema(connection)
-    migrate_string_tags(connection)
-    timestamp = now_iso()
-    removed_count = 0
-    for case_id, target_type, target_id in groups:
-        rows = connection.execute(
-            "SELECT * FROM review_mark WHERE case_id = ? AND target_type = ? AND target_id = ? ORDER BY id",
-            (case_id, target_type, target_id),
-        ).fetchall()
-        kept, extra = rows[0], rows[1:]
-        newest = max(rows, key=lambda row: (str(row["updated_at"]), int(row["id"])))
-        tag_ids = _live_tag_ids(connection, case_id, newest["tag_ids_json"])
-        tags = tag_names_for_ids(connection, tag_ids)
-        kept_names = {tag.casefold() for tag in tags}
-        dropped_tags = [
-            tag
-            for tag in normalize_tags(tag for row in rows for tag in mark_tag_names(row["tags_json"]))
-            if tag.casefold() not in kept_names
-        ]
-        connection.execute(
-            """
-            UPDATE review_mark
-            SET status = ?, verification_status = ?, tags_json = ?, tag_ids_json = ?, note = ?, include_in_report = ?,
-                reviewer = ?, assignee = ?, priority = ?, due_at = ?, source_citation_package_json = ?, updated_at = ?
-            WHERE id = ?
-            """,
-            (
-                newest["status"],
-                newest["verification_status"],
-                json.dumps(tags, ensure_ascii=False),
-                json.dumps(tag_ids),
-                newest["note"],
-                newest["include_in_report"],
-                newest["reviewer"],
-                newest["assignee"],
-                newest["priority"],
-                newest["due_at"],
-                newest["source_citation_package_json"],
-                newest["updated_at"],
-                int(kept["id"]),
-            ),
-        )
-        connection.executemany("DELETE FROM review_mark WHERE id = ?", [(int(row["id"]),) for row in extra])
-        citation_id = str(kept["citation_id"])
-        removed = [str(row["citation_id"]) for row in extra]
-        merged = connection.execute("SELECT * FROM review_mark WHERE id = ?", (int(kept["id"]),)).fetchone()
-        insert_review_history(
-            connection,
-            case_id=case_id,
-            review_citation_id=citation_id,
-            target_type=target_type,
-            target_id=target_id,
-            previous_review=review_mark_to_dict(kept),
-            current_review=review_mark_to_dict(merged),
-            actor=REVIEW_MARK_MERGE_ACTOR,
-            changed_at=timestamp,
-        )
-        connection.execute(
-            """
-            INSERT INTO audit_event (
-                citation_id, case_id, actor, action, target_type, target_id,
-                timestamp, tool_name, tool_version, params_json, result, error
-            )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """,
-            (
-                next_citation_id_for_connection(connection, case_id, "audit"),
-                case_id,
-                REVIEW_MARK_MERGE_ACTOR,
-                "review.duplicates-merged",
-                target_type,
-                target_id,
-                timestamp,
-                "rapidtriage",
-                "",
-                json.dumps(
-                    {
-                        "dropped_tags": dropped_tags,
-                        "kept_citation_id": citation_id,
-                        "removed_citation_ids": removed,
-                        "tags": tags,
-                    },
-                    ensure_ascii=False,
-                    sort_keys=True,
-                ),
-                "ok",
-                "",
-            ),
-        )
-        removed_count += len(extra)
-    return removed_count
-
-
-def _live_tag_ids(connection: sqlite3.Connection, case_id: str, raw_tag_ids: object) -> list[int]:
-    """Ids in a mark's ``tag_ids_json`` that are live ``case_tag`` rows of the case, in mark order."""
-    rows = connection.execute(
-        "SELECT j.value FROM json_each(CASE WHEN json_valid(?1) THEN ?1 ELSE '[]' END) AS j "
-        "JOIN case_tag ON case_tag.id = j.value AND case_tag.case_id = ?2 AND case_tag.deleted_at = '' "
-        "WHERE j.type = 'integer' ORDER BY j.key",
-        (str(raw_tag_ids or "[]"), case_id),
-    ).fetchall()
-    return list(dict.fromkeys(int(row[0]) for row in rows))
-
-
-register_schema_extension(ensure_unique_review_mark_targets)
-
-
-_FILE_TIME_ORIGINS_WITH_EVIDENCE_TIMES = {"filesystem", "listing"}
-
-
-def file_record_times(row: Mapping[str, object]) -> dict[str, str | None]:
-    """Filesystem times of a files.json candidate (never acquisition-copy times).
-
-    ``fs_*`` win; a legacy candidate without provenance keeps ``modified_at``;
-    an acquisition copy's host time stays out of ``file_record``.
-    """
-    origin = str(row.get("modified_at_origin") or "")
-    legacy = "modified_at_origin" not in row and "time_origin" not in row
-    modified = row.get("fs_modified_at")
-    if not modified and (legacy or origin in _FILE_TIME_ORIGINS_WITH_EVIDENCE_TIMES):
-        modified = row.get("modified_at")
-    return {
-        "created_at": optional_str(row.get("fs_created_at")),
-        "modified_at": optional_str(modified),
-        "accessed_at": optional_str(row.get("fs_accessed_at")),
-        "changed_at": optional_str(row.get("fs_changed_at")),
-    }
-
-
-def file_record_mime_type(row: Mapping[str, object]) -> str:
-    import mimetypes
-
-    signature = row.get("file_signature") if isinstance(row.get("file_signature"), Mapping) else {}
-    detected = str(signature.get("detected") or "")
-    by_signature = {
-        "pdf": "application/pdf",
-        "jpeg": "image/jpeg",
-        "png": "image/png",
-        "gif": "image/gif",
-        "windows-pe": "application/vnd.microsoft.portable-executable",
-        "ole-cfb": "application/x-ole-storage",
-        "zip-ooxml": "application/zip",
-        "sqlite": "application/vnd.sqlite3",
-    }
-    if detected in by_signature:
-        return by_signature[detected]
-    guessed, _encoding = mimetypes.guess_type(str(row.get("name") or row.get("path") or ""), strict=False)
-    return guessed or ""
-
-
 def open_case_database(path: Path) -> CaseDatabase:
     database = CaseDatabase(path)
     database.initialize()
@@ -2825,20 +2417,4 @@ def case_record_from_row(row: sqlite3.Row) -> CaseRecord:
         status=str(row["status"]),
         created_at=str(row["created_at"]),
         updated_at=str(row["updated_at"]),
-    )
-
-
-def sync_artifact_fts_nfc(
-    connection: sqlite3.Connection,
-    artifact_id: int,
-    title: str,
-    summary: str,
-    data_json: str,
-) -> None:
-    """NFC the artifact_fts row the insert trigger copied from ``artifact``."""
-    sync_fts_row_nfc(
-        connection,
-        "artifact_fts",
-        artifact_id,
-        {"title": title, "summary": summary, "metadata": data_json},
     )
