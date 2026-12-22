@@ -188,6 +188,31 @@ def is_sqlite_text_type(declared_type: str) -> bool:
     return not declared or any(token in declared for token in ("CHAR", "CLOB", "TEXT"))
 
 
+def sqlite_text_only_sql(column: str) -> str:
+    """SELECT term of ``column`` that is NULL unless the value's own storage class is text.
+
+    SQLite keeps text in a column of any declared type (https://www.sqlite.org/datatype3.html section 3);
+    ``typeof`` reads the record header only, so blobs are not loaded.
+    """
+    quoted = quote_sqlite_identifier(column)
+    return f"CASE WHEN typeof({quoted}) = 'text' THEN {quoted} END AS {quoted}"
+
+
+def sqlite_holds_text(connection: sqlite3.Connection, table: str, columns: Sequence[str], *, max_rows: int | None = None) -> bool:
+    """Whether one of the first ``max_rows`` rows (``None``: any row) has a text value in ``columns``."""
+    quoted = [quote_sqlite_identifier(column) for column in columns]
+    source = quote_sqlite_identifier(table)
+    if max_rows is not None:
+        source = f"(SELECT {', '.join(quoted)} FROM {source} LIMIT {int(max_rows)})"
+    types = ", ".join(f"typeof({column})" for column in quoted)
+    return connection.execute(f"SELECT 1 FROM {source} WHERE 'text' IN ({types}) LIMIT 1").fetchone() is not None
+
+
+def decode_sqlite_text(raw: bytes) -> str:
+    """``text_factory`` of a keyword search: one damaged text value must not end the search."""
+    return raw.decode("utf-8", "replace")
+
+
 def quote_sqlite_identifier(value: str) -> str:
     return '"' + value.replace('"', '""') + '"'
 

@@ -5,10 +5,13 @@ from __future__ import annotations
 import datetime as dt
 import sqlite3
 import struct
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from pathlib import Path
 
-from ....core.source_reader.sqlite_tables import quote_sqlite_identifier
+from ....core.source_reader.sqlite_tables import (
+    quote_sqlite_identifier,
+    sqlite_text_only_sql,
+)
 from ....core.sqlite_snapshot import open_sqlite_snapshot
 from ..constants import (
     SQLITE_WAL_FRAME_HEADER_SIZE,
@@ -193,14 +196,21 @@ def sqlite_primary_key_columns(column_rows: Sequence[sqlite3.Row]) -> list[str]:
 
 
 def select_sqlite_rows(
-    connection: sqlite3.Connection, columns: Sequence[str], source_sql: str, params: Sequence[object]
+    connection: sqlite3.Connection,
+    columns: Sequence[str],
+    source_sql: str,
+    params: Sequence[object],
+    *,
+    text_only: Collection[str] = (),
 ) -> tuple[sqlite3.Cursor, bool]:
     """``(cursor, rowid_available)`` of ``columns`` FROM ``source_sql``.
 
     The rowid is selected as ``__rapid_source_rowid``; an object without one (a view, a WITHOUT ROWID
-    table) is read without it.
+    table) is read without it. A ``text_only`` column is NULL where its value is not text.
     """
-    select_clause = ", ".join(quote_sqlite_identifier(column) for column in columns)
+    select_clause = ", ".join(
+        sqlite_text_only_sql(column) if column in text_only else quote_sqlite_identifier(column) for column in columns
+    )
     try:
         return connection.execute(f"SELECT rowid AS __rapid_source_rowid, {select_clause} FROM {source_sql}", params), True
     except sqlite3.DatabaseError as exc:

@@ -201,6 +201,56 @@ class KeywordSearchTests(_DatabaseCase):
         self.assertEqual(preview["table_profiles"][0]["text_columns"], columns)
         self.assertEqual(preview["large_sqlite_fts_optimization"]["searchable_text_column_count"], len(columns))
 
+    def test_text_is_found_in_a_column_of_any_declared_type(self) -> None:
+        """https://www.sqlite.org/datatype3.html 3: any column can store any type; only the value's storage class counts."""
+        types = ("INTEGER", "BLOB", "STRING", "DATETIME", "REAL", "JSON", "BOOLEAN")
+        columns = [f"c{index}" for index in range(len(types))]
+        typed = ", ".join(f"{c} {t}" for c, t in zip(columns, types))
+        self.create(
+            f"CREATE TABLE typed ({typed}); CREATE TABLE mixed (note TEXT, {typed}); CREATE TABLE numbers (n INTEGER, b BLOB);"
+            "CREATE TABLE keyed (id INTEGER PRIMARY KEY, k BLOB)",
+        )
+        with closing(sqlite3.connect(self.path)) as connection:
+            connection.execute(f"INSERT INTO typed VALUES ({','.join('?' * len(types))})", [None] * len(types))
+            connection.execute(f"INSERT INTO typed VALUES ({','.join('?' * len(types))})", ["needle"] * len(types))
+            connection.execute(f"INSERT INTO mixed VALUES (?{',?' * len(types)})", ["x", *["a needle"] * len(types)])
+            connection.executemany("INSERT INTO numbers VALUES (?, ?)", [(4711, b"needle 4711")] * 5)
+            connection.execute("INSERT INTO keyed VALUES (8, 'needle')")
+            connection.commit()
+        matches, truncated, state = self.search("needle", "4711")
+        expected = [("keyed", "k", 1)] + [("mixed", c, 1) for c in columns] + [("typed", c, 2) for c in columns]
+        self.assertEqual([(m["table"], m["column"], m["row_number"]) for m in matches], expected)
+        self.assertEqual((matches[0]["rowid"], matches[0]["primary_key_values"]), (8, {"id": 8}))
+        self.assertEqual((truncated, state["sqlite_full_cursor_scan"]), (False, True))
+        found, _ = search_sqlite_source(self.path, ["needle", "4711"], relative_path="t.db", limit=50, context=10)
+        self.assertEqual([(m["table"], m["column"]) for m in found], [(table, column) for table, column, _ in expected])
+
+    def test_tables_of_numbers_use_no_part_of_the_row_limit(self) -> None:
+        self.create("CREATE TABLE a (n INTEGER); CREATE TABLE b (v TEXT)", "a", [(n,) for n in range(50)])
+        with closing(sqlite3.connect(self.path)) as connection:
+            connection.execute("INSERT INTO b VALUES ('needle')")
+            connection.commit()
+        matches, truncated, _ = self.search("needle", row_scan_limit=3)
+        self.assertEqual(([m["line"] for m in matches], truncated), (["b:1"], False))
+        found, _ = search_sqlite_source(self.path, ["needle"], relative_path="t.db", limit=9, context=10, row_scan_limit=3)
+        self.assertEqual([m["table"] for m in found], ["b"])
+
+    def test_text_behind_the_row_limit_of_a_number_table_is_reached_by_resuming(self) -> None:
+        self.create("CREATE TABLE a (n INTEGER)", "a", [(n,) for n in range(9)] + [("needle",)])
+        self.assertEqual(self.drain(row_scan_limit=4), [("a:10", "n")])
+
+    def test_a_text_value_that_is_not_utf8_does_not_end_the_search(self) -> None:
+        self.create("CREATE TABLE a (v TEXT, n INTEGER); INSERT INTO a VALUES (CAST(x'ff41' AS TEXT), CAST(x'fe' AS TEXT)); INSERT INTO a VALUES ('needle', 1)")
+        self.assertEqual([m["line"] for m in self.search("needle")[0]], ["a:2"])
+        self.assertEqual(len(search_sqlite_source(self.path, ["needle"], relative_path="t.db", limit=9, context=10)[0]), 1)
+
+    def test_a_very_wide_number_table_is_searched(self) -> None:
+        self.create(f"CREATE TABLE w ({','.join(f'c{i} INTEGER' for i in range(1500))})", "w", None)
+        with closing(sqlite3.connect(self.path)) as connection:
+            connection.execute("INSERT INTO w (c1499) VALUES ('needle')")
+            connection.commit()
+        self.assertEqual([m["column"] for m in self.search("needle")[0]], ["c1499"])
+
     def test_a_column_behind_the_preview_width_is_searched(self) -> None:
         self.create(f"CREATE TABLE w ({','.join(f'c{i} TEXT' for i in range(40))})", "w", [("",) * 39 + ("needle",)])
         matches, truncated, _ = self.search("needle")
@@ -283,7 +333,7 @@ class KeywordSearchTests(_DatabaseCase):
         with self.assertRaises(HTTPException) as raised:
             build_source_search(self.path, ["needle"], sqlite_resume_token=old)
         self.assertEqual(raised.exception.status_code, 400)
-        self.assertIn("older version", raised.exception.detail)
+        self.assertIn("검색을 처음부터 다시 실행하세요", raised.exception.detail)
 
     def test_resume_point_of_a_table_that_is_gone_is_not_a_clean_empty_result(self) -> None:
         self.create("CREATE TABLE a (v TEXT)", "a", [("needle",)])

@@ -20,9 +20,12 @@ from .constants import (
 )
 from .read import run_source_read
 from .sqlite_tables import (
+    decode_sqlite_text,
     is_sqlite_text_type,
     quote_sqlite_identifier,
+    sqlite_holds_text,
     sqlite_table_has_rowid,
+    sqlite_text_only_sql,
 )
 from .values import (
     int_or_default,
@@ -295,6 +298,7 @@ def search_sqlite_source(
                 "sqlite_scanned_rows": 0,
                 "sqlite_searchable_columns": 0,
             }
+        connection.text_factory = decode_sqlite_text
         try:
             table_rows = connection.execute(
                 "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name"
@@ -311,17 +315,19 @@ def search_sqlite_source(
             if len(matches) >= normalized_limit or scanned_rows >= max_rows:
                 break
             table = str(table_row["name"])
-            columns = sqlite_searchable_columns(connection, table)
+            columns = sqlite_searchable_columns(connection, table, max_rows=max_rows - scanned_rows)
             if not columns:
                 continue
             scanned_tables += 1
             searchable_columns += len(columns)
-            quoted_columns = ", ".join(quote_sqlite_identifier(column) for column in columns)
+            select_columns = ", ".join(
+                quote_sqlite_identifier(column) if is_text else sqlite_text_only_sql(column) for column, is_text in columns.items()
+            )
             has_rowid = sqlite_table_has_rowid(connection, table)
             rowid_select = "rowid AS __rapid_rowid, " if has_rowid else ""
             try:
                 rows = connection.execute(
-                    f"SELECT {rowid_select}{quoted_columns} "
+                    f"SELECT {rowid_select}{select_columns} "
                     f"FROM {quote_sqlite_identifier(table)} LIMIT ?",
                     (max_rows - scanned_rows,),
                 )
@@ -377,14 +383,17 @@ def search_sqlite_source(
     }
 
 
-def sqlite_searchable_columns(connection: sqlite3.Connection, table: str) -> list[str]:
+def sqlite_searchable_columns(connection: sqlite3.Connection, table: str, *, max_rows: int) -> dict[str, bool]:
+    """Column -> whether its declared type is a text type; empty when the table has no text to search.
+
+    A table without a text type is searched only when one of its first ``max_rows`` rows holds text,
+    so tables of numbers do not use up the row limit.
+    """
     try:
         rows = connection.execute(f"PRAGMA table_info({quote_sqlite_identifier(table)})").fetchall()
+        columns = {str(row[1]): is_sqlite_text_type(str(row[2] or "")) for row in rows}
+        if columns and not any(columns.values()) and not sqlite_holds_text(connection, table, list(columns), max_rows=max_rows):
+            return {}
     except sqlite3.Error:
-        return []
-    columns: list[str] = []
-    for row in rows:
-        name = str(row[1])
-        if is_sqlite_text_type(str(row[2] or "")):
-            columns.append(name)
+        return {}
     return columns

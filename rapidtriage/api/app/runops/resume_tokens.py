@@ -91,7 +91,7 @@ def decode_source_search_resume_token(
     if "next_table" not in state or not isinstance(pending, list):
         raise HTTPException(
             status_code=400,
-            detail="sqlite_resume_token was issued by an older version whose search could miss rows; repeat the search without it",
+            detail="이전 버전에서 만든 이어찾기 값(sqlite_resume_token)입니다. 그 검색은 일부 행을 빠뜨렸을 수 있으므로 이어 가지 않습니다. 검색을 처음부터 다시 실행하세요.",
         )
     return {
         **_table_state(state),

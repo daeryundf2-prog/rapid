@@ -1,16 +1,18 @@
-"""Keyword search over the text columns of a SQLite file."""
+"""Keyword search over the text values of a SQLite file."""
 
 from __future__ import annotations
 
 import sqlite3
 import time
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Collection, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from ....core.source_reader.sqlite_tables import (
+    decode_sqlite_text,
     is_sqlite_text_type,
     quote_sqlite_identifier,
+    sqlite_holds_text,
 )
 from ....core.textnorm import lowered_offset_map
 from ..helpers import optional_int_for_api, stable_payload_sha256
@@ -113,17 +115,21 @@ def _row_matches(
     row_number: int,
     start_row_number: int,
     rowid_available: bool,
-    text_columns: Sequence[str],
+    columns: Sequence[str],
+    typed_columns: Collection[str],
     first_column: int,
     primary_key_columns: Sequence[str],
     keywords: Sequence[str],
     context: int,
     row_scan_limit: int | None,
 ) -> Iterator[dict[str, object]]:
-    """One match per text column of ``row`` that holds a keyword (the first keyword found in it)."""
-    for column in text_columns[first_column:]:
+    """One match per column of ``row`` that holds a keyword (the first keyword found in it).
+
+    A column in ``typed_columns`` (declared INTEGER, BLOB, ...) counts only where its value is text.
+    """
+    for column in columns[first_column:]:
         value = row[column]
-        if value is None:
+        if value is None or (column in typed_columns and not isinstance(value, str)):
             continue
         text = str(value)
         lowered = text.lower()
@@ -137,7 +143,7 @@ def _row_matches(
             query_hash = stable_payload_sha256(
                 {
                     "table": table,
-                    "columns": text_columns,
+                    "columns": columns,
                     "mode": "source-search",
                     "keyword": keyword,
                     "row_scan_limit": int(row_scan_limit or 0) or "unbounded",
@@ -189,19 +195,15 @@ def _search_table(
     table = start.table
     quoted = quote_sqlite_identifier(table)
     column_rows = connection.execute(f"PRAGMA table_info({quoted})").fetchall()
-    text_columns = [
-        str(row["name"])
-        for row in column_rows
-        if is_sqlite_text_type(str(row["type"] or ""))
-    ]
-    if not text_columns:
+    columns = [str(row["name"]) for row in column_rows]
+    if not columns:
         return False
+    typed_columns = {str(row["name"]) for row in column_rows if not is_sqlite_text_type(str(row["type"] or ""))}
     primary_key_columns = sqlite_primary_key_columns(column_rows)
     state.scanned_tables += 1
-    scan_columns = [*text_columns, *[column for column in primary_key_columns if column not in text_columns]]
     scan_limit = int(row_scan_limit or 0)
     start_row_number = start.row_number
-    resumed_column = text_columns.index(start.after_column) + 1 if start.after_column in text_columns else 0
+    resumed_column = columns.index(start.after_column) + 1 if start.after_column in columns else 0
     table_offset = max(0, start_row_number - 1)
     page_sql = ""
     params: list[object] = []
@@ -215,7 +217,17 @@ def _search_table(
         params.append(table_offset)
     try:
         with budget.statement_limit(SQLITE_SEARCH_TABLE_SECONDS) as table_budget:
-            row_cursor, rowid_available = select_sqlite_rows(connection, scan_columns, f"{quoted}{page_sql}", params)
+            # WHY: most tables without a text type hold no text at all; SQLite tells that from the record headers of
+            # the whole table, which costs less than reading its rows and is not cut at the row limit.
+            if start_row_number == 1 and len(typed_columns) == len(columns) and not sqlite_holds_text(connection, table, columns):
+                return False
+            row_cursor, rowid_available = select_sqlite_rows(
+                connection,
+                columns,
+                f"{quoted}{page_sql}",
+                params,
+                text_only=typed_columns.difference(primary_key_columns),
+            )
             try:
                 for page_row_index, row in enumerate(row_cursor):
                     row_number = start_row_number + page_row_index
@@ -234,7 +246,8 @@ def _search_table(
                         row_number=row_number,
                         start_row_number=start_row_number,
                         rowid_available=rowid_available,
-                        text_columns=text_columns,
+                        columns=columns,
+                        typed_columns=typed_columns,
                         first_column=resumed_column if page_row_index == 0 else 0,
                         primary_key_columns=primary_key_columns,
                         keywords=keywords,
@@ -295,6 +308,7 @@ def search_sqlite_file(
     provenance: dict[str, object] = {}
 
     with open_sqlite_viewer_snapshot(source_path, provenance=provenance) as (connection, budget):
+        connection.text_factory = decode_sqlite_text
         started: list[_TablePoint] = []
         plan: list[_TablePoint] = []
         plan_index = 0
