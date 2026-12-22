@@ -87,6 +87,7 @@ NTFS_VOLUME_FLAGS = {
     0x0008: "mounted-on-nt4",
     0x0010: "delete-usn-underway",
     0x0020: "repair-object-ids",
+    0x4000: "chkdsk-underway",
     0x8000: "chkdsk-modified",
 }
 

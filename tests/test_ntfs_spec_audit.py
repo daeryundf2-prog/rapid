@@ -647,5 +647,13 @@ class InventoryLimitTests(unittest.TestCase):
         self.assertFalse(details["validation_checks"]["full_journal_pagination_validated"])
 
 
+class VolumeFlagTests(unittest.TestCase):
+    def test_check_disk_was_interrupted(self) -> None:
+        """libfsntfs, "Volume flags": 0x4000 VOLUME_CHKDSK_UNDERWAY."""
+        information = bytes(8) + bytes([3, 1]) + struct.pack("<HI", 0x4001, 0)
+        fields = ntfs_volume.parse_volume_record(large_sector_record([synth._resident(0x70, information, attribute_id=1)]))
+        self.assertEqual((fields["volume_flags"], fields["volume_flag_names"]), (0x4001, ["dirty", "chkdsk-underway"]))
+
+
 if __name__ == "__main__":
     unittest.main()
