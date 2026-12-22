@@ -10,6 +10,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 
 from ..._shared import counter_items, decode_utf16le_string, read_u16, read_u32
+from .binxml_decoder import EVTX_ENTITY_REFERENCES
 from .binxml_values import (
     binxml_value_field_map,
     binxml_value_type_counts,
@@ -30,12 +31,19 @@ from .constants import (
 )
 from .values import filetime_to_iso
 
+# WHY: MS-EVEN6 2.2.12 format: AttributeCharData = 0*(ValueText / Substitution / CharRef / EntityRef); 0x07 is CDATA.
+_CHARACTER_DATA_TOKENS = frozenset({0x05, 0x07, 0x08, 0x09, 0x0D, 0x0E})
+_NO_ATTRIBUTE_VALUE = "missing-value-text-token"
+
 
 @dataclass(slots=True)
 class _BinxmlScan:
-    """What one pass over a BinXML token stream collected; ``stack`` holds the (name, path) of open elements."""
+    """What one pass over a BinXML token stream collected; ``stack`` holds the (name, path) of open elements.
+
+    ``attribute`` is the value field of the attribute whose character data is being read."""
 
     stack: list[tuple[str, str]] = field(default_factory=list)
+    attribute: dict[str, object] | None = None
     elements: list[Mapping[str, object]] = field(default_factory=list)
     value_fields: list[Mapping[str, object]] = field(default_factory=list)
     template_values: list[Mapping[str, object]] = field(default_factory=list)
@@ -50,8 +58,35 @@ class _BinxmlScan:
             return NATIVE_EVTX_BINXML_STATUS
         return "partial-tokenized" if self.warnings else "basic-rendered"
 
+    def add_values(self, *values: Mapping[str, object]) -> None:
+        """Add the value fields of one character data token to the open attribute, or as fields of the element."""
+        if self.attribute is None:
+            self.value_fields.extend(values)
+            return
+        for value in values:
+            _append_attribute_part(self.attribute, value)
+
+    def close_attribute(self) -> None:
+        if self.attribute is not None:
+            self.attribute = None
+            self.rendered.append('"')
+
     def substitution_count(self) -> int:
         return sum(1 for item in self.value_fields if item.get("confidence") == "binxml-template-substitution")
+
+
+def _append_attribute_part(attribute: dict[str, object], part: Mapping[str, object]) -> None:
+    text = str(part.get("text") or "")
+    if part.get("value_type") == "EntityReference":
+        text = EVTX_ENTITY_REFERENCES.get(text, f"&{text};")
+    first = attribute["value_type"] == _NO_ATTRIBUTE_VALUE
+    attribute["text"] = f"{attribute['text']}{text}"
+    attribute["value_type"] = part.get("value_type") if first else "StringType"
+    for key in ("substitution_id", "expected_value_type", "optional", "nested_binxml"):
+        if key in part:
+            attribute[key] = part[key]
+    if part.get("confidence") == "binxml-template-substitution":
+        attribute["confidence"] = part["confidence"]
 
 
 def parse_native_evtx_binxml(payload: bytes) -> dict[str, object]:
@@ -94,6 +129,8 @@ def _scan_binxml_tokens(
         more = bool(token & 0x40)
         scan.tokens[binxml_token_name(token)] += 1
         element, path = scan.stack[-1] if scan.stack else ("", "")
+        if token_kind not in _CHARACTER_DATA_TOKENS:
+            scan.close_attribute()
 
         if token == 0x00:
             break
@@ -139,22 +176,19 @@ def _scan_binxml_tokens(
             if not name:
                 scan.warnings.append(f"truncated-attribute:{offset}")
                 break
-            detail = read_inline_binxml_value_detail(payload, after_name)
-            text = str(detail.get("text") or "")
-            value_field = {
+            scan.attribute = {
                 "element": element,
                 "element_path": f"{path}/@{name}" if path else f"@{name}",
                 "attribute": name,
-                "text": text,
-                "value_type": str(detail.get("value_type") or ""),
+                "text": "",
+                "value_type": _NO_ATTRIBUTE_VALUE,
                 "offset": offset,
                 "confidence": "binxml-attribute",
                 "more": more,
             }
-            _attach_nested_binxml(value_field, detail)
-            scan.value_fields.append(value_field)
-            scan.rendered.append(f' {name}="{html.escape(text)}"')
-            offset = int(detail.get("next_offset") or after_name)
+            scan.value_fields.append(scan.attribute)
+            scan.rendered.append(f' {name}="')
+            offset = after_name
         elif token_kind == 0x02:
             scan.rendered.append(">")
             offset += 1
@@ -181,13 +215,13 @@ def _scan_binxml_tokens(
                 "more": more,
             }
             _attach_nested_binxml(value_field, detail)
-            scan.value_fields.append(value_field)
+            scan.add_values(value_field)
             scan.rendered.append(html.escape(text))
             offset = int(detail.get("next_offset") or offset + 1)
         elif token_kind in {0x07, 0x08, 0x09, 0x0A, 0x0B}:
             parsed = parse_binxml_misc_token(payload, offset, current_path=path)
             scan.warnings.extend(parsed["warnings"])
-            scan.value_fields.extend(parsed["value_fields"])
+            scan.add_values(*parsed["value_fields"])
             scan.rendered.append(str(parsed.get("rendered") or ""))
             offset = int(parsed.get("next_offset") or offset + 1)
         elif token_kind == 0x0C and not template_body:
@@ -203,6 +237,7 @@ def _scan_binxml_tokens(
         else:
             scan.warnings.append(f"unsupported-{'template-' if template_body else ''}token:0x{token:02x}@{offset}")
             offset += 1
+    scan.close_attribute()
     return scan
 
 
@@ -265,14 +300,15 @@ def _apply_substitution(
         "optional": optional,
     }
     _attach_nested_binxml(value_field, value)
-    scan.value_fields.append(value_field)
+    scan.add_values(value_field)
     scan.rendered.append(html.escape(text))
 
 
 def parse_binxml_template_instance(blob: bytes, offset: int) -> dict[str, object]:
     cursor = offset + 1
-    if cursor >= len(blob) or blob[cursor] != 0xB0:
-        return _template_instance_failure("template-header-invalid", offset, offset + 1, f"template-marker-missing:{offset}")
+    if cursor >= len(blob) or blob[cursor] != 0x00:
+        # WHY: the on-disk EVTX format has 0x01 here and chunk offsets behind it: nothing after it is a token.
+        return _template_instance_failure("template-header-invalid", offset, len(blob), f"template-marker-missing:{offset}")
     if cursor + 21 > len(blob):
         return _template_instance_failure("template-header-truncated", offset, len(blob), f"template-header-truncated:{offset}")
 
@@ -298,7 +334,7 @@ def parse_binxml_template_instance(blob: bytes, offset: int) -> dict[str, object
             "value_type": "TemplateInstance",
             "offset": offset,
             "confidence": "binxml-template-header",
-            "template_marker": "0xb0",
+            "template_marker": "0x00",
             "template_id": template_id,
             "template_definition_length": template_length,
         },

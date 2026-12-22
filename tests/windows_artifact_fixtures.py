@@ -784,7 +784,7 @@ def build_minimal_binxml_template_instance(command: str) -> bytes:
         + encoded_command
     )
     template_id = bytes.fromhex("00112233445566778899aabbccddeeff")
-    return b"\x0c\xb0" + template_id + len(template_body).to_bytes(4, "little") + template_body + value_spec
+    return b"\x0c\x00" + template_id + len(template_body).to_bytes(4, "little") + template_body + value_spec
 
 
 def build_minimal_binxml_fragment(strings: list[str]) -> bytes:

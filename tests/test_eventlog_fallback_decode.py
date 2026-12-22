@@ -8,6 +8,7 @@ import unittest
 from pathlib import Path
 
 from rapidtriage.artifacts.windows.eventlog import (
+    EvtxChunkDecoder,
     collect_native_evtx_events,
     parse_native_evtx_binxml,
 )
@@ -18,12 +19,21 @@ from tests.evtx_engine_corpus import (
     BASE_TIME,
     CHUNK_SIZE,
     CharRef,
+    Chunk,
+    Event,
+    add_event,
     file_bytes,
     filetime,
     undecodable_chunk,
 )
 
 WHEN = filetime(BASE_TIME)
+EXAMPLES = Path(__file__).parent / "fixtures" / "evtx"
+
+
+def specification_example(name: str) -> bytes:
+    """Bytes printed in MS-EVEN6 4.7 "Simple BinXml Example" and 4.8 "BinXml Example Using Templates"."""
+    return bytes.fromhex((EXAMPLES / f"ms-even6-{name}.hex").read_text(encoding="ascii"))
 
 
 def event_details(blob: bytes) -> list[dict[str, object]]:
@@ -72,7 +82,7 @@ class UnsupportedTokenProfileTests(unittest.TestCase):
 
     def test_template_instance_token_inside_a_template_body(self) -> None:
         body = b"\x0f\x01\x01\x00\x0c\x00"
-        payload = b"\x0f\x01\x01\x00\x0c\xb0" + bytes(16) + struct.pack("<I", len(body)) + body + struct.pack("<I", 0) + b"\x00"
+        payload = b"\x0f\x01\x01\x00\x0c\x00" + bytes(16) + struct.pack("<I", len(body)) + body + struct.pack("<I", 0) + b"\x00"
         size = 24 + len(payload) + 4
         record = struct.pack("<4sIQQ", b"**\0\0", size, 9, WHEN) + payload + struct.pack("<I", size)
         (row,) = event_details(file_bytes([]) + record)
@@ -81,18 +91,6 @@ class UnsupportedTokenProfileTests(unittest.TestCase):
 
 class StartElementLayoutTests(unittest.TestCase):
     """MS-EVEN6 2.2.12: StartElement = token [DependencyId] ElementByteLength Name [AttributeListByteLength 1*Attribute]."""
-
-    # WHY: bytes of the format's own example, MS-EVEN6 4.7 "Simple BinXml Example".
-    SIMPLE_EXAMPLE = bytes.fromhex(
-        "0f 01 01 00 01 f2 00 00 00 ba 0c 05 00 45 00 76 00 65 00 6e 00 74 00 00 00 02 01 22 00 00 00 b5"
-        "79 08 00 45 00 6c 00 65 00 6d 00 65 00 6e 00 74 00 31 00 00 00 02 05 01 03 00 61 00 62 00 63 00"
-        "04 01 44 00 00 00 b6 79 08 00 45 00 6c 00 65 00 6d 00 65 00 6e 00 74 00 32 00 00 00 02 45 01 05"
-        "00 20 00 64 00 65 00 66 00 20 00 49 24 fb 03 00 61 00 6d 00 70 00 00 00 48 3c 00 05 01 05 00 20"
-        "00 67 00 68 00 69 00 20 00 04 41 6b 00 00 00 b7 79 08 00 45 00 6c 00 65 00 6d 00 65 00 6e 00 74"
-        "00 33 00 00 00 50 00 00 00 46 90 d8 05 00 41 00 74 00 74 00 72 00 41 00 00 00 05 01 03 00 61 00"
-        "62 00 63 00 06 91 d8 05 00 41 00 74 00 74 00 72 00 42 00 00 00 45 01 03 00 64 00 65 00 66 00 49"
-        "24 fb 03 00 61 00 6d 00 70 00 00 00 48 3c 00 05 01 03 00 67 00 68 00 69 00 03 04 00"
-    )
 
     @staticmethod
     def name(text: str) -> bytes:
@@ -103,7 +101,7 @@ class StartElementLayoutTests(unittest.TestCase):
         return b"\x05\x01" + struct.pack("<H", len(text)) + text.encode("utf-16le")
 
     def test_example_without_a_template_has_no_dependency_id(self) -> None:
-        parsed = parse_native_evtx_binxml(self.SIMPLE_EXAMPLE)
+        parsed = parse_native_evtx_binxml(specification_example("4.7-simple-fragment"))
         self.assertEqual(
             [(item["path"], item["dependency_id"], item["byte_length"], item["has_attribute_list"]) for item in parsed["elements"]],
             [
@@ -127,6 +125,57 @@ class StartElementLayoutTests(unittest.TestCase):
         self.assertEqual(parsed["value_field_map"], {"Event/Provider/@Name": ["PROV"], "Event/EventID": ["4104"]})
         self.assertEqual(parsed["elements"][0]["dependency_id"], 0xFFFF)
         self.assertEqual(parse_native_evtx_binxml(event[:-2])["warnings"], [f"truncated-attribute-list:{len(event) - len(provider)}"])
+
+
+class SpecificationExampleTests(unittest.TestCase):
+    def test_attribute_value_made_of_several_parts(self) -> None:
+        """MS-EVEN6 2.2.12: AttributeCharData = 0*(ValueText / Substitution / CharRef / EntityRef)."""
+        parsed = parse_native_evtx_binxml(specification_example("4.7-simple-fragment"))
+        self.assertEqual(parsed["value_field_map"]["Event/Element3/@AttrB"], ["def&<ghi"])
+        self.assertNotIn("Event/Element3", parsed["value_field_map"])
+        self.assertIn("<Element3 AttrA=\"abc\" AttrB=\"def&amp;&lt;ghi\"/>", parsed["rendered_preview"])
+
+    def test_template_instance(self) -> None:
+        """MS-EVEN6 4.8: "0c 00" (the grammar's %b0 is a binary zero) and substitutions inside attributes."""
+        parsed = parse_native_evtx_binxml(specification_example("4.8-template-instance"))
+        self.assertEqual((parsed["warnings"], parsed["template_ids"]), ([], ["cc4c464a-dc16-8e46-80a2-dc45ea949cbd"]))
+        fields = parsed["value_field_map"]
+        self.assertEqual(fields["Event/System/Provider/@Guid"], ["{03f41308-fa7b-4fb3-98b8-c2ed0a40d1ef}"])
+        system_fields = native_evtx_promoted_fields(parsed)["system_fields"]
+        self.assertLessEqual(
+            {
+                "ProviderName": "Microsoft-Windows-Wevttest",
+                "EventID": "100",
+                "Version": "0",
+                "Level": "1",
+                "Task": "100",
+                "Opcode": "1",
+                "Keywords": "0x4000000000e00000",
+                "TimeCreated": "2006-06-14T21:40:54.625807+00:00",
+                "EventRecordID": "6",
+                "ProcessID": "2088",
+                "ThreadID": "2464",
+                "Channel": "Microsoft-Windows-Wevttest/Operational/Wevttest",
+                "Computer": "michaelm4-lh.ntdev.corp.microsoft.com",
+                "UserID": "S-1-5-21-397955417-626881126-188441444-2967838",
+            }.items(),
+            system_fields.items(),
+        )
+        nested = next(item["nested_binxml"] for item in parsed["value_fields"] if item["element_path"] == "Event/UserData")
+        self.assertEqual(nested["value_field_map"]["MyEvent/Property2"], ["2"])
+
+    def test_on_disk_template_instance_is_not_scanned_as_tokens(self) -> None:
+        """libevtx EVTX format: on disk 0x01 and chunk offsets follow the token; only the chunk decoder resolves them."""
+        chunk = Chunk()
+        self.assertTrue(add_event(chunk, Event(7, WHEN)))
+        blob = bytearray(chunk.finish())
+        record = chunk.last_record_offset
+        definition = struct.unpack_from("<I", blob, record + 24 + 10)[0]
+        struct.pack_into("<I", blob, definition, 0x40)
+        size = struct.unpack_from("<I", blob, record + 4)[0]
+        parsed = parse_native_evtx_binxml(bytes(blob[record + 24 : record + size - 4]))
+        self.assertEqual((parsed["elements"], parsed["warnings"]), ([], ["template-marker-missing:4"]))
+        self.assertEqual(EvtxChunkDecoder(bytes(blob)).decode_record(record, size)["system_fields"]["EventRecordID"], "7")
 
 
 class EmptyEventDataTests(unittest.TestCase):
