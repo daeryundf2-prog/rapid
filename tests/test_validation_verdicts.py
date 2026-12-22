@@ -23,7 +23,7 @@ from rapidtriage.validation.trusted_diff_result import TrustedDiffResult
 from rapidtriage.validation.truth_manifest import load_truth_manifest
 from tests.trusted_diff_helpers import MANIFEST, RAPID_RESULTS, TRUSTED_RESULTS
 
-# FIPS 180-4 example: SHA-256("abc").
+# WHY: FIPS 180-4 example: SHA-256("abc").
 ABC_SHA256 = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
 ITEM_COUNT = 2
 Change = Callable[[dict], None]
@@ -402,7 +402,7 @@ class EvidenceBundleInventoryTests(_TempCase):
         (self.dir / "empty.log").write_bytes(b"")
         result = build_bundle_manifest(self.dir)
         rows = {a["relative_path"]: (a["size_bytes"], a["sha256"]) for a in result.document["artifacts"]}
-        # FIPS 180-4 / NIST CAVP: SHA-256 of the empty message.
+        # WHY: FIPS 180-4 / NIST CAVP: SHA-256 of the empty message.
         empty = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
         self.assertEqual(rows, {"rapid-results/하위/abc.txt": (3, ABC_SHA256), "empty.log": (0, empty)})
         self.assertEqual((result.exit_code, result.document["summary"]["total_size_bytes"]), (0, 3))

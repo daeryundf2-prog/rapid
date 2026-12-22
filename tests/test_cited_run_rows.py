@@ -146,7 +146,7 @@ class CitedRowTests(_RunCase):
         (source,) = memory_sources(self.rows(), [target])
         path = self.dir / "rapidtriage-timeline.json"
         payload = json.loads(path.read_text(encoding="utf-8"))
-        # Canonical JSON digest (sorted keys, compact) of the row, computed here from the file.
+        # WHY: canonical JSON digest (sorted keys, compact) of the row, computed here from the file.
         text = json.dumps(payload["events"][2], ensure_ascii=False, sort_keys=True, separators=(",", ":"))
         self.assertEqual(source.row_sha256, hashlib.sha256(text.encode()).hexdigest())
         self.assertEqual((source.row_time, source.target_id), ("2025-05-28T11:05:00+00:00", "9"))

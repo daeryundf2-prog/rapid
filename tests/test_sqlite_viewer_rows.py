@@ -41,7 +41,7 @@ try:
 except ModuleNotFoundError:  # pragma: no cover - optional dependency
     HAS_FASTAPI = False
 
-# FIPS 180-4 example: SHA-256("abc") starts with these 8 bytes.
+# WHY: FIPS 180-4 example: SHA-256("abc") starts with these 8 bytes.
 ABC_SHA256_PREFIX = "ba7816bf8f01cfea"
 
 

@@ -50,7 +50,6 @@ Units are in 512-byte sectors
 """
 
 
-# One parser serves every call of the module: building it takes most of a command's time.
 _PARSER = functools.cache(build_parser)
 
 

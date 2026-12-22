@@ -77,13 +77,13 @@ class SortOrderTests(_RecordsCase):
     def test_instants_outside_the_filetime_range_and_bare_dates_keep_their_place(self) -> None:
         """2024-01-01 alone is midnight UTC; 1600 precedes the FILETIME epoch; text without a time follows both ways."""
         values = [
-            "2024-01-01T00:00:00.0000001Z",  # 0: 100 ns after midnight
-            "2024-01-01",  # 1
-            "1600-12-31T23:59:59Z",  # 2
-            "2024-01-01T08:59:59+09:00",  # 3: 2023-12-31T23:59:59Z
-            "no time",  # 4
-            None,  # 5
-            "2023-12-31T20:00:00-05:00",  # 6: 01:00Z on 2024-01-01
+            "2024-01-01T00:00:00.0000001Z",  # WHY: timestamp 100 ns after midnight
+            "2024-01-01",
+            "1600-12-31T23:59:59Z",
+            "2024-01-01T08:59:59+09:00",  # WHY: 2023-12-31T23:59:59 in UTC
+            "no time",
+            None,
+            "2023-12-31T20:00:00-05:00",  # WHY: 01:00 UTC on 2024-01-01
         ]
         ascending, descending = self.order("timestamp", values)
         self.assertEqual(ascending, [2, 3, 1, 0, 6, 4, 5])
@@ -174,7 +174,7 @@ class FilterPageTests(_RecordsCase):
 
     def test_cached_and_streamed_pages_hold_the_same_rows(self) -> None:
         payload, path = self.records("kind", [*ROWS[:4], b"{cut", *ROWS[4:]])
-        expected = [0, 3, 7, 10]  # .exe rows; the damaged record holds index 4
+        expected = [0, 3, 7, 10]  # WHY: the damaged source record holds index 4
         for limit in (1, 2, 4, 9):
             for offset in range(6):
                 pages = [
@@ -202,7 +202,7 @@ class FilterPageTests(_RecordsCase):
         path = Path(str(payload["records_path"]))
         found = kind_matches(("k",), path, None, lambda row: str(row["path"]).endswith("exe"), 100)
         self.assertEqual([row["details"]["event_id"] for row in found.read(path, range(1, 3))], [3, 6])
-        # Same line lengths: every old offset still starts a readable, but different, record.
+        # WHY: same line lengths: every old offset still starts a readable, but different, record.
         self.records("kind", [{**row, "path": str(row["path"]).replace("증거", "다른")} for row in ROWS] + ROWS)
         self.assertIsNone(found.read(path, range(1, 3)))
 
