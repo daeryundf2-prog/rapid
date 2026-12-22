@@ -196,6 +196,7 @@ rapidtriage sample --run --overwrite
 | 리뷰 상태 부여 | `rapidtriage case-review <case.db> --case-id CASE-001 --target-type indexed_document --target-id 1 --status relevant` |
 | 보고서 후보 export | `rapidtriage case-db-report <case.db> --case-id CASE-001 --output report-candidates.json` |
 | 제출 bundle 생성 | `rapidtriage bundle <case-json> --allowed-root <evidence-root> --output-dir <bundle-dir>` |
+| 받은 bundle·산출물 폴더의 해시 확인 | `rapidtriage verify <bundle.zip 또는 산출물 폴더>` |
 | taxonomy audit | `rapidtriage taxonomy-audit --strict` |
 | validation package | `rapidtriage validation --output-dir ./rapidtriage-validation --overwrite` |
 | commercial readiness | `rapidtriage commercial-readiness --json` |

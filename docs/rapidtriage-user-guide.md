@@ -719,13 +719,29 @@ Case DB report exports also include legal-defensibility metadata for reviewed it
 
 ## Portable Reviewer Bundle
 
-Use a bundle when a reviewer should see selected evidence metadata, review state, hashes, and the report draft without receiving the original evidence image:
+Use a bundle when a reviewer should see selected evidence metadata, review state, hashes, and the report draft without receiving any evidence file (neither the image nor copies of the selected files):
 
 ```bash
 rapidtriage bundle ./rapidtriage-case.json --allowed-root ./mounted-case --output-dir ./review-bundle --json
 ```
 
 The bundle includes `rapidtriage-reviewer.html`, selected evidence JSON, a hash manifest, report drafts/exports, report export hashes, `rapidtriage-court-exhibit-index.json`, `rapidtriage-tamper-evident-audit-bundle.json`, `rapidtriage-submission-readiness.json`, `rapidtriage-bundle-manifest.json`, an audit file, and an archive SHA256. The court exhibit index assigns exhibit IDs to selected rows, records exhibit row hashes, generated-output hashes, selected-evidence manifest hashes, `court-exhibit-package-manifest-v1`, external signing slots, and verification steps. The tamper-evident audit bundle records an export-time hash chain for generated outputs, `tamper-evident-audit-manifest-v1`, and an external signing slot. `rapidtriage-submission-readiness.json` ties #64 citation verification, #89 report reproducibility, #90 source provenance completeness, #94 court exhibit ZIP readiness, and #100 tamper-evident audit readiness into one matrix with row hashes, final archive SHA256, detached-signature slots, and explicit external blockers. The reviewer HTML includes a quick preview, review status counts, reviewer checklist, selected evidence table, and the report draft. It does not include the original evidence image, so reviewers must request the authoritative source evidence if a path needs re-checking.
+
+Every case report template states the Rapid version and source digest that analysed the evidence, the engines used and why one was replaced, the source image SHA-256, time zones, caps and truncations, and every step that failed, stopped early or was skipped. These come from the run summary and the run audit; a value they do not hold is printed as `알 수 없음(기록 없음)`. The web server passes both records by itself. The `bundle` command reads `rapidtriage-run-summary.json` beside the case JSON, or the file given with `--run-summary`, and the `rapidtriage-run-audit.json` in the same folder.
+
+### Verifying a received deliverable
+
+The recipient checks a bundle, or a whole run output folder, with nothing but the deliverable and an offline Rapid install:
+
+```bash
+rapidtriage verify ./review-bundle.zip
+rapidtriage verify ./rapidtriage-run-fraud
+rapidtriage verify ./rapidtriage-run-fraud/rapidtriage-run-audit.json --json
+```
+
+Every recorded hash of a delivered file and the audit hash chain are computed again. The Korean output names each file that is missing, changed or not in any record, and each broken chain. Exit code 0 means every recorded hash matched; 1 means a mismatch, an unreadable input, or an item that could not be checked (a bundle made before this command has two files without a recorded hash). Work done after the run ended (review marks in `rapidtriage-case.db`, new analyses) shows up as changed or extra files. ZIPs with unsafe or repeated names, or beyond the size limits, are refused; nothing is unpacked to disk and links are not followed.
+
+`verify` checks integrity only. The records are not signed, so it does not show who made them or whether files and records were replaced together. Give the archive SHA-256 to the recipient separately: it is in `<bundle>.zip.sha256` beside the archive and in the `X-RapidTriage-SHA256` header of the bundle download.
 
 Before handing a case report over, check its numbers against the records it was made from (useful after the markdown was edited by hand):
 

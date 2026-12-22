@@ -174,7 +174,7 @@ Direct E01 input is supported only when the required external tools are availabl
 
 Image thumbnails and image previews (size, perceptual hash) need Pillow, which ships in the `web` extra (Pillow 13, so the web console needs Python 3.11+). If `rapidtriage doctor` shows `web:thumbnails` as `썸네일 꺼짐(Pillow 없음)`, rerun `python -m pip install -e ".[web]"` (the start scripts do this on every start). Until then the console's thumbnail grid loads the originals and says 썸네일 꺼짐.
 
-When sharing results from Windows, prefer the Review board's reviewer bundle export. The ZIP contains static reviewer HTML, selected evidence JSON, report exports, hash manifests, and a bundle manifest, but it does not include the original image. Verify the ZIP SHA256 from `rapidtriage-bundle-manifest.json` before external handoff.
+When sharing results from Windows, prefer the Review board's reviewer bundle export. The ZIP contains static reviewer HTML, selected evidence JSON, report exports, hash manifests, and a bundle manifest, but no evidence file. Run `rapidtriage verify <bundle>.zip` before external handoff and give the recipient the ZIP SHA-256 from `<bundle>.zip.sha256` separately.
 
 ### Use directory metadata for the run fingerprint
 

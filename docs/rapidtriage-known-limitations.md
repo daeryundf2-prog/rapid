@@ -75,7 +75,9 @@ Rapid is a local triage and review tool, not a full commercial forensic suite.
   directory that untrusted users cannot rename or replace, on the approved volume when
   reports must remain encrypted at rest. A process crash can leave `.rapid-report-*`
   directories for the server operator to remove.
-- Reviewer bundles are review packages, not source evidence. They include selected evidence metadata, hashes, review notes, report exports, audit JSON, and a bundle manifest, but they intentionally do not copy the original evidence image.
+- The PDF names a standard Korean CID font (`HYGoThic-Medium`) and does not embed it. The viewer draws the text with its own Korean font, so the look differs between viewers while line breaks and column widths stay the same. A viewer without any Korean font shows blanks; use the HTML or DOCX file there. Characters outside the Korean character set (emoji, some Chinese and Japanese characters) may be blank, and such a report says so at its end.
+- `rapidtriage verify` proves that files match the hashes recorded in the deliverable, not who made it.
+- Reviewer bundles are review packages, not source evidence. They include selected evidence metadata, hashes, review notes, report exports, audit JSON, and a bundle manifest, but no evidence file: neither the original image nor copies of the selected files.
 - Digital signing, notarization, and court-specific certification packets still require external release infrastructure and independent validation.
 - Reports should include analyst review notes and hash manifests for defensibility.
 - The validation package can attach known-answer manifests, fixture coverage, parser FP/FN notes, independent report hashes, and generated artifact hashes, but it still does not replace actual third-party legal validation, signed installer infrastructure, or a maintained support program.

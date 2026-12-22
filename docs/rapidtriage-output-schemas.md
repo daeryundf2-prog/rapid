@@ -554,6 +554,13 @@ The sample JSON uses a few placeholders so the examples stay stable across machi
 - Reviewed indicator bookmarks are rendered as an IOC/Indicator review pivot section even when they are not directly hashable as standalone evidence files.
 - The report draft includes case metadata, analysis scope, run steps, reviewed/report-candidate counts, evidence hashes, skipped hash rows, conclusion/opinion text, and attachment references. HTML supports quick browser review/printing; DOCX supports portable analyst/legal editing; PDF supports quick handoff; the export manifest hashes each generated report file.
 
+### `verify`
+
+- Output: standard output only (`rapidtriage verify <target> --json`); nothing is written.
+- Top-level keys: `command`, `target`, `kind` (`bundle-zip`, `bundle-folder`, `run-folder`, `record`, `unknown`), `archive_sha256` (ZIP only), `verdict` (`passed`, `failed`, `incomplete`), `counts` per status, `items[]` (`name`, `status`, `detail`), `notes[]`, `scope`.
+- `items[].status`: `pass`, `missing`, `changed`, `extra`, `broken` (hash chain), `unsafe` (refused name, duplicate, link), `unreadable`, `unverified` (no recorded hash to compare). `incomplete` means only `unverified` items besides matches.
+- `rapidtriage-bundle-manifest.json` carries `member_hashes` (`sha256` and `size` of every other bundle file). The manifest's own hash cannot be inside it; compare the archive SHA-256.
+
 ### `submission-readiness`
 
 - Output: `rapidtriage-submission-readiness.json`
@@ -561,7 +568,7 @@ The sample JSON uses a few placeholders so the examples stay stable across machi
 - Covers commercial backlog items #64, #89, #90, #94, and #100 for portable reviewer bundles.
 - Top-level keys include `matrix_hash`, `row_count`, `implemented_count`, `usable_count`, `internal_validated_count`, `external_evidence_required_count`, `commercial_grade_count`, `archive_hashes`, `source_hash_completeness`, `report_reproducibility_profile`, `citation_external_verification`, `detached_signature_slots`, `rows`, and `blockers`.
 - The `rows[]` entries are stable-hashed control rows for citation manager external verification, report reproducibility, source provenance completeness, court exhibit ZIP readiness, and tamper-evident audit readiness.
-- The final ZIP SHA256 is recorded in this external readiness file and `rapidtriage-bundle-manifest.json`. It is not embedded as a final value inside the same ZIP because doing so would mutate the ZIP and change the hash.
+- The final ZIP SHA256 is recorded in this external readiness file, in `rapidtriage-bundle-manifest.json` and in `<bundle>.zip.sha256`. It is not embedded as a final value inside the same ZIP because doing so would mutate the ZIP and change the hash.
 - `detached_signature_slots` are explicit placeholders for final archive, court exhibit index, and tamper audit bundle signatures; they remain `not-attached` until a lab or operator provides signing/notarization material.
 
 ## Artifact collector rows
