@@ -69,6 +69,11 @@
   last 8,192 characters. It also reports pane starts and exits, workspace, tab, save
   and API events, warnings, plugins, storage settings and the last detection-rule
   check. See `docs/ai-agent-artifacts.md` (#87).
+- Mail and rows inside Takeout and other export ZIPs are read up to 200,000 messages per mbox
+  (was 50; 200 for a loose mbox) and 200,000 CSV or JSON rows; CP949 and UTF-16 files are read,
+  with the encoding on each row. SRUM is read up to 1,000,000 rows (was 20,000).
+- A file that could not be read, or was cut at a limit, appears with its Korean reason and next
+  step as a `collection-error` row, in the run summary and in the report.
 - The `orca-bots` collector reads `profiles/<id>/profile-state.db`, legacy
   `orca-data.json` and bot homes in `.orca/bots`. Records cover bot identity, agent,
   model, permission mode, request channels, chat session and member count.
@@ -691,6 +696,8 @@
 
 ### Fixed
 
+- One user folder that cannot be read no longer ends a collector: the next user is collected and
+  the folder is reported.
 - Run search `re:` terms no longer match at the guard's internal slice boundaries
   (`rapidtriage/core/search_index/regex_guard.py`). Each 384-character window is now
   searched in place on the whole row (`pos`/`endpos`), so `^`, `\b` and lookbehinds see the
