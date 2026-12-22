@@ -180,6 +180,19 @@ class ServerLogTests(WebSourceTestCase):
         found = {Path(record.path).name: record.artifact_type for record in records}
         self.assertEqual(found, {**dict.fromkeys(blocked, "collection-error"), "b.aspx": "webshell-source-candidate"})
 
+    def test_requests_for_a_page_of_the_same_name_elsewhere_count_apart(self) -> None:
+        """The URI stem names the resource requested; /blog/index.php and /shop/index.php are different files."""
+        for folder in ("blog", "shop", "old"):
+            self.put(f"xampp/htdocs/{folder}/index.php", "<html/>")
+        lines = ("08:00:00 10.0.0.1 GET /blog/index.php", "09:00:00 10.0.0.2 GET /shop/index.php")
+        self.put(self.LOG, W3C_FIELDS + "".join(f"2026-05-01 {line} - 200 Edge\r\n" for line in lines))
+        rows = self.rows()
+        shop, old = (rows[f"xampp/htdocs/{name}/index.php"]["webshell_log_correlation"] for name in ("shop", "old"))
+        self.assertEqual((shop["first_seen"], shop["source_ips"]), ("2026-05-01T09:00:00+00:00", ["10.0.0.2"]))
+        self.assertEqual((shop["matched_request_count"], shop["same_name_other_path_request_count"]), (1, 1))
+        self.assertEqual({match["match_basis"] for match in shop["matches"]}, {"web-log-request-path"})
+        self.assertEqual({match["match_basis"] for match in old["matches"]}, {"web-log-request-basename"})
+
     def test_user_agent_of_an_iis_row_is_examined(self) -> None:
         self.put(self.LOG, W3C_FIELDS + "2026-05-01 09:00:00 10.0.0.9 GET / - 200 WindowsPowerShell/5.1\r\n")
         (request,) = self.rows()[self.LOG]["parsed_log"]["suspicious_requests"]

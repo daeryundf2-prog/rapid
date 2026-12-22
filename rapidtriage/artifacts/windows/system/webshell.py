@@ -7,7 +7,7 @@ import hashlib
 import json
 import re
 import xml.etree.ElementTree as ET
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from functools import partial
 from pathlib import Path
 
@@ -37,6 +37,7 @@ from .web_logs import (
 )
 
 LINE_RE = re.compile(r"[^\r\n]*(?:\r\n|\r|\n)|[^\r\n]+")
+WEB_ROOT_FOLDERS = frozenset({"wwwroot", "htdocs", "public_html", "webapps"})
 WEB_SOURCE_READ_LIMIT = 16 * 1024 * 1024
 REQUEST_VALUE = r"\s*\(?\s*request\b"
 # WHY: a web page names ``System.Web`` or binds ``Eval("Title")`` without running anything, so the evidence
@@ -109,7 +110,9 @@ def build_webshell_candidate(
     evidence_spans = webshell_evidence_spans(text, suspicious_terms)
     rule_sidecars = find_webshell_rule_sidecars(path)
     iis_site_correlation = correlate_webshell_to_iis_config(iis_profiles, path)
-    web_log_correlation = correlate_webshell_to_web_logs(index, path)
+    web_log_correlation = correlate_webshell_to_web_logs(
+        index, path, expected_uri_paths(path, iis_site_correlation["matches"])
+    )
     stat_result = path.stat()
     timeline_correlation = webshell_timeline_correlation(stat_result, web_log_correlation)
     risk_score = webshell_risk_score(suspicious_terms, semantic_profile, rule_sidecars=rule_sidecars)
@@ -528,24 +531,45 @@ class WebRequestIndex:
                     "time_parse_status": time_profile.get("parse_status"),
                     "risk_flags": risk_flags,
                     "query_keys": extract_query_keys(uri),
-                    "match_basis": "web-log-request-basename",
                     "validation_required": True,
                 }
             )
 
 
-def correlate_webshell_to_web_logs(index: WebRequestIndex, path: Path) -> dict[str, object]:
-    groups = list(index.groups.get(path.name.lower(), {}).values())
+def expected_uri_paths(path: Path, iis_matches: object) -> set[str]:
+    """URI paths that reach ``path``: from the IIS applications it lies in and from a usual web root folder name."""
+    expected: set[str] = set()
+    for match in iis_matches if isinstance(iis_matches, list) else []:
+        parts = [str(match[key]) for key in ("application_path", "virtual_path", "relative_webshell_path")]
+        expected.add("/".join(["", *(part for part in "/".join(parts).replace("\\", "/").split("/") if part)]).lower())
+    folders = [part.lower() for part in path.parts]
+    for index, folder in enumerate(folders[:-1]):
+        if folder in WEB_ROOT_FOLDERS:
+            below = folders[index + 1 :]
+            expected.add("/".join(["", *(below[1:] if below[0] == "root" and folder == "webapps" else below)]))
+    return expected
+
+
+def correlate_webshell_to_web_logs(
+    index: WebRequestIndex, path: Path, expected_paths: Collection[str] = ()
+) -> dict[str, object]:
+    """Requests for ``path``; those for a script of the same name in another folder count apart when the URI is known."""
+    by_uri = index.groups.get(path.name.lower(), {})
+    exact = [group for uri_path, group in by_uri.items() if uri_path in expected_paths]
+    groups = exact or list(by_uri.values())
+    basis = "web-log-request-path" if exact else "web-log-request-basename"
     times = sorted(time for group in groups for time in group.times)
     source_ips = sorted(set().union(*(group.source_ips for group in groups)))
     matches = sorted(
-        (match for group in groups for match in group.matches), key=lambda match: str(match["normalized_time"] or "~")
+        ({**match, "match_basis": basis} for group in groups for match in group.matches), key=lambda match: str(match["normalized_time"] or "~")
     )
     return {
         "profile_version": "webshell-log-correlation-v1",
         "status": "matched" if matches else "no-log-match",
         "scanned_log_count": index.log_count,
         "matched_request_count": sum(group.count for group in groups),
+        "same_name_other_path_request_count": sum(group.count for group in by_uri.values())
+        - sum(group.count for group in groups),
         "suspicious_request_count": sum(group.suspicious_count for group in groups),
         "source_ip_count": len(source_ips),
         "source_ips": source_ips[:50],
