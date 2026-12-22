@@ -363,6 +363,16 @@ class NormalizerTests(_TempCase):
             with self.subTest(name):
                 self.assert_refused(self.tsv(good, row, end=""), *words)
 
+    def test_an_export_that_is_not_utf8_is_an_error_result(self) -> None:
+        tsv = self.dir / "cp949.tsv"
+        tsv.write_bytes(f"{self.HEADER}\n한글.txt\t\t\tnot_found\tnone\t\n".encode("cp949"))
+        self.assert_refused(normalize_export("synthetic-tsv", tsv), "could not be read")
+        document = self.dir / "cp949.json"
+        document.write_bytes('{"notes": "한글"}'.encode("cp949"))
+        self.assert_refused(normalize_export("manual-json", document), "could not be read")
+        result = compare(MANIFEST, RAPID_RESULTS, document)
+        self.assertEqual((result.status, len(result.document["errors"])), ("ERROR", 1))
+
     def test_unavailable_inputs_and_unimplemented_tools_never_succeed(self) -> None:
         missing = self.dir / "missing.tsv"
         for tool in ("synthetic-tsv", "manual-json"):

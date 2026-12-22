@@ -91,7 +91,7 @@ def _synthetic_tsv(input_path: Path) -> NormalizerResult:
                     error_count += 1
                 if status == "inconclusive":
                     inconclusive_count += 1
-    except OSError as exc:
+    except (OSError, UnicodeDecodeError, csv.Error) as exc:
         return _error(f"input file could not be read: {exc}")
 
     document: JsonObject = {
