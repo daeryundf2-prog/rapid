@@ -325,7 +325,7 @@ def normalize_cloud_message(row: Mapping[str, object], *, source_path: str) -> d
     return {
         "service": service,
         "event_type": "message",
-        "timestamp": normalize_timestamp(first_value(row, ("createdDateTime", "lastModifiedDateTime", "time", "timestamp", "date"))),
+        "timestamp": normalize_timestamp(first_value(row, ("createdDateTime", "lastModifiedDateTime", "time", "timestamp", "date", "ts", "event_ts"))),
         "team_id": optional_text(first_value(row, ("teamId", "teamid", "team_id"))),
         "channel_id": optional_text(first_value(row, ("channelId", "channelid", "channel_id", "channel", "roomId", "room_id"))),
         "chat_id": optional_text(first_value(row, ("chatId", "chatid", "conversationId"))),

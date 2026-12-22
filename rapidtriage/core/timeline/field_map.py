@@ -366,7 +366,7 @@ TIMELINE_FIELD_MAP: dict[str, tuple[TimelineField, ...]] = {
         F("cloud_archive_manifest.entry_manifest[].modified_at", "archive-entry-modified", timezone="local-unknown"),
     ),
     "mobile-message": (F("message_timestamp", "message"), F("sent_at", "message"), F("edited_at", "edited")),
-    "cloud-message": (F("message_timestamp", "message"), F("sent_at", "message")),
+    "cloud-message": (F("timestamp", "message", timezone=""),),
     # Cloud sync clients (R2 M4): events/files use the row-level contract
     # (``timestamp`` + ``timestamp_kind`` cloud-upload/cloud-modified/...);
     # account and inventory rows carry no evidence time.

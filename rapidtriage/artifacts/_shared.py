@@ -495,6 +495,11 @@ def normalize_timestamp(value: object) -> str:
             # WHY: a raw timestamp on another epoch (chat.db nanoseconds since 2001) must keep its
             # evidence row and the rest of the export; it stays verbatim like an unparsed date string.
             return text
+    if re.fullmatch(r"\d{9,10}\.\d{1,9}", text):
+        # WHY: Slack writes a message timestamp as epoch seconds with a decimal fraction.
+        seconds, fraction = text.split(".")
+        elapsed = dt.timedelta(seconds=int(seconds), microseconds=int(f"{fraction[:6]:0<6}"))
+        return (dt.datetime(1970, 1, 1, tzinfo=dt.timezone.utc) + elapsed).isoformat()
     try:
         return dt.datetime.fromisoformat(portable_iso_text(text.replace("Z", "+00:00"))).isoformat()
     except ValueError:

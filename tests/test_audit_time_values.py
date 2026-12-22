@@ -14,11 +14,13 @@ from pathlib import Path
 from typing import ClassVar
 
 from rapidtriage.artifacts.cloud.activity import normalize_google_location
+from rapidtriage.artifacts.cloud.messages import normalize_cloud_message
 from rapidtriage.artifacts.email.message_parts import email_date_to_utc
 from rapidtriage.artifacts.generic.pdf import pdf_date_to_iso, pdf_document_profile
 from rapidtriage.artifacts.generic.sticky_notes import collect_sticky_notes_sqlite
 from rapidtriage.artifacts.generic.values import normalize_sqlite_time
 from rapidtriage.artifacts.macos import MacOsSystemArtifactsProvider
+from rapidtriage.artifacts.mobile.normalize import normalize_message
 from rapidtriage.artifacts.windows.browser.ai_export_rows import ai_export_timestamp
 from rapidtriage.artifacts.windows.browser.ai_exports import (
     collect_ai_service_export_artifacts,
@@ -40,6 +42,7 @@ from rapidtriage.core.case_db.time_analysis import (
     build_clock_skew_analysis,
     build_timezone_validation,
 )
+from rapidtriage.core.models import ArtifactRecord
 from rapidtriage.core.search_index.writer import _timeline_offset
 from rapidtriage.core.source_reader.previews import build_archived_source_preview
 from rapidtriage.core.timeline.artifact_events import extract_artifact_events
@@ -178,6 +181,20 @@ class EpochUnitTests(TempCase):
         ):
             with self.subTest(raw=raw):
                 self.assertEqual(normalize_google_location({"timestampMs": raw, "latitudeE7": 1, "longitudeE7": 1})["timestamp"], expected)
+
+    def test_cloud_messages_are_dated_and_on_the_timeline(self) -> None:
+        """Slack API: ``ts`` is the message time, Unix seconds with six decimals. Microsoft Graph: ``createdDateTime``."""
+        for row, expected in (
+            ({"type": "message", "user": "U1", "text": "hi", "ts": f"{UNIX_S}.000100"}, "2023-11-14T22:13:20.000100+00:00"),
+            ({"id": "1", "chatId": "c", "createdDateTime": "2023-11-14T22:13:20.5Z", "body": {"content": "x"}}, "2023-11-14T22:13:20.500000+00:00"),
+        ):
+            with self.subTest(row=row):
+                record = ArtifactRecord("p", "cloud-message", "a.json", True, normalize_cloud_message(row, source_path="slack/general/a.json"))
+                self.assertEqual(timeline_of([record], "cloud-message"), [("artifact-cloud-message-message", expected, "message")])
+
+    def test_an_edited_flag_is_no_edit_time(self) -> None:
+        rows = [normalize_message({"message": "x", "edited": value}, Path("a.csv")) for value in ("1", "0", str(UNIX_S))]
+        self.assertEqual([row["edited_at"] for row in rows], ["", "", "2023-11-14T22:13:20+00:00"])
 
     def test_windows_store_times_keep_every_microsecond(self) -> None:
         """[MS-DTYP] 2.3.3: a FILETIME is a 64-bit integer, above the 2**53 a double holds exactly (wpndatabase, Phone Link)."""
