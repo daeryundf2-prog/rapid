@@ -6,6 +6,7 @@
 //   GET /api/runs/{run}/media/similar?ref_id=&max_distance=&limit=
 //   GET /api/runs/{run}/media/groups?by=camera|date[&key=]
 
+import { pathArgument } from "../contracts/evidenceText";
 import { api } from "./client";
 
 const enc = encodeURIComponent;
@@ -13,7 +14,7 @@ const enc = encodeURIComponent;
 function query(params: Record<string, string | number | undefined>): string {
   const search = new URLSearchParams();
   for (const [key, value] of Object.entries(params)) {
-    if (value !== undefined) search.set(key, String(value));
+    if (value !== undefined) search.set(key, pathArgument(String(value)));
   }
   const text = search.toString();
   return text ? `?${text}` : "";

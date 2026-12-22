@@ -26,4 +26,4 @@ def diff_value(value: object) -> str:
 
 def stable_id(*parts: object) -> str:
     serialized = json.dumps([str(part) for part in parts], ensure_ascii=False, sort_keys=True, separators=(",", ":"))
-    return hashlib.sha256(serialized.encode("utf-8")).hexdigest()[:16]
+    return hashlib.sha256(serialized.encode("utf-8", "backslashreplace")).hexdigest()[:16]

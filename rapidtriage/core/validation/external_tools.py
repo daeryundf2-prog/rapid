@@ -12,6 +12,7 @@ from collections.abc import Mapping, Sequence
 
 from ..forensic_accuracy import build_accuracy_gate
 from ..trusted_diff import trusted_diff_result
+from ..validation_state import move_unrecorded_slots
 from .constants import (
     EXTERNAL_TOOL_VERSION_GAP_ID,
     EXTERNAL_TOOL_VERSION_REPORT_GRADE_BLOCKERS,
@@ -168,8 +169,8 @@ def build_external_tool_capture_matrix(tools: Sequence[Mapping[str, object]]) ->
         "item_number": 95,
         "tool_count": len(rows),
         "rows": rows,
-        "all_rows_hashed": all(row.get("row_hash") for row in rows) if rows else True,
-        "all_commands_recorded_or_missing": all(row.get("command_present") or not row.get("available") for row in rows) if rows else True,
+        "all_rows_hashed": all(row.get("row_hash") for row in rows) if rows else None,
+        "all_commands_recorded_or_missing": all(row.get("command_present") or not row.get("available") for row in rows) if rows else None,
         "commercial_claim_allowed": False,
     }
     return {**matrix_core, "matrix_hash": hashlib.sha256(
@@ -352,6 +353,7 @@ def build_external_tool_version_report_grade_validation_plan(
             },
         ]
     )
+    move_unrecorded_slots(ready_slots, blocking_slots)
     plan_core: dict[str, object] = {
         "profile_version": EXTERNAL_TOOL_VERSION_REPORT_GRADE_VALIDATION_PLAN_VERSION,
         "item_number": 95,

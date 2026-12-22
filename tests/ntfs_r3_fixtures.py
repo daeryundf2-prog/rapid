@@ -222,12 +222,13 @@ def logfile(*, bad_fixup_page: bool = True, empty_page: bool = True) -> bytes:
     return b"".join(parts)
 
 
-def page_with(blob: bytes, next_record_offset: int, *, flags: int = 0, last_lsn: int = 0) -> bytes:
-    """An RCRD page holding ``blob`` from the data offset (``next_record_offset`` and header LSN as given)."""
+def page_with(blob: bytes, next_record_offset: int, *, flags: int = 0, last_lsn: int = 0, copy_of: int = 0) -> bytes:
+    """An RCRD page holding ``blob`` from the data offset; ``copy_of`` = file offset of the page that a tail copy stands for."""
     page = bytearray(PAGE)
     page[0:4] = b"RCRD"
     page[DATA_OFFSET : DATA_OFFSET + len(blob)] = blob
-    struct.pack_into("<QIHHH", page, 8, last_lsn, flags, 1, 1, next_record_offset)
+    struct.pack_into("<QIHHH", page, 8, copy_of or last_lsn, flags, 1, 1, next_record_offset)
+    struct.pack_into("<Q", page, 0x20, last_lsn)
     return bytes(_fixup(page, 0x28))
 
 

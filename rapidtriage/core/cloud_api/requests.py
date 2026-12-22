@@ -110,7 +110,7 @@ def execute_request(
         "service": prepared["service"],
         "method": prepared["method"],
         "url": redact_url(str(prepared["url"]), placeholder=REDACTED_VALUE),
-        "url_sha256": hashlib.sha256(str(prepared["url"]).encode("utf-8")).hexdigest(),
+        "url_sha256": hashlib.sha256(str(prepared["url"]).encode("utf-8", "surrogatepass")).hexdigest(),
         "started_at": started_at,
         "request_headers": redact_headers(dict(prepared["headers"])),
         "credential_handling": request_credential_handling(prepared),
@@ -126,7 +126,7 @@ def execute_request(
     original_url = str(prepared["url"])
     original_origin = url_origin(original_url)
     current_url = original_url
-    seen_url_hashes = {hashlib.sha256(current_url.encode("utf-8")).hexdigest()}
+    seen_url_hashes = {hashlib.sha256(current_url.encode("utf-8", "surrogatepass")).hexdigest()}
     page_limit = int(pagination.get("max_pages") or 1) if pagination.get("mode") not in {"", "none", None} else 1
     for page_number in range(1, page_limit + 1):
         page_headers = dict(prepared["headers"])
@@ -198,7 +198,7 @@ def execute_request(
             else:
                 pagination_profile["status"] = "complete"
             break
-        next_url_hash = hashlib.sha256(next_url.encode("utf-8")).hexdigest()
+        next_url_hash = hashlib.sha256(next_url.encode("utf-8", "surrogatepass")).hexdigest()
         if next_url_hash in seen_url_hashes:
             pagination_profile["repeated_next_url_detected"] = True
             pagination_profile["status"] = "stopped-repeated-next-url"
@@ -370,8 +370,8 @@ def encode_body(value: object) -> bytes | None:
     if isinstance(value, bytes):
         return value
     if isinstance(value, str):
-        return value.encode("utf-8")
-    return json.dumps(value, ensure_ascii=False).encode("utf-8")
+        return value.encode("utf-8", "surrogatepass")
+    return json.dumps(value, ensure_ascii=False).encode("utf-8", "backslashreplace")
 
 
 def response_path_for(

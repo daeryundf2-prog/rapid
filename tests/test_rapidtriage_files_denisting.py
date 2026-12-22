@@ -334,6 +334,26 @@ class FileKnownGoodSuppressionTests(unittest.TestCase):
         self.assertEqual(match["source_detail"]["feed_container_format"], "zip")
         self.assertEqual(match["source_detail"]["nsrl_file_name"], "windows-calc.exe")
 
+    def test_an_nsrl_malicious_record_does_not_hide_a_file(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "case"
+            root.mkdir()
+            rows = ["SHA-1,MD5,CRC32,FileName,FileSize,ProductCode,OpSystemCode,SpecialCode"]
+            for name, code in (("tool.txt", "M"), ("tool.txt", ""), ("help.txt", "")):
+                (root / name).write_text(f"payload of {name}\n", encoding="utf-8")
+                body = (root / name).read_bytes()
+                rows.append(f"{hashlib.sha1(body).hexdigest()},{hashlib.md5(body).hexdigest()},0,{name},1,1,WIN,{code}")
+            feed = Path(tmp) / "NSRLFile.txt"
+            feed.write_text("\n".join(rows) + "\n", encoding="utf-8")
+            index = Path(tmp) / "index.json"
+            self.assertEqual(main(["known-good-index", str(feed), "--output", str(index)]), 0)
+            for source in (feed, index):
+                with self.subTest(source=source.name):
+                    reset_hash_cache()
+                    payload = run_files_scan(root, categories=["documents"], known_good_hash_feeds=[source], hide_known_good=True)
+                    self.assertEqual([row["name"] for row in payload["candidates"]], ["tool.txt"])
+                    self.assertEqual(payload["candidates"][0]["known_good_status"], "not-known-good")
+
     def test_unified_search_can_hide_known_good_file_hits(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp) / "case"

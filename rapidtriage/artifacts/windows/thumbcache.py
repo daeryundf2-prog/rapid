@@ -100,7 +100,7 @@ CACHE_TYPE_NAMES: dict[int, tuple[str, ...]] = {
     ),
 }
 THUMBCACHE_SCAN_LIMIT = 24 * 1024 * 1024
-THUMBCACHE_ENTRY_LIMIT = 200
+THUMBCACHE_ENTRY_LIMIT = 5_000
 THUMBCACHE_MAX_ENTRY_BYTES = 32 * 1024 * 1024
 THUMBCACHE_MAX_IDENTIFIER_BYTES = 4096
 THUMBCACHE_MAX_PREVIEW_DATA_BYTES = 8 * 1024 * 1024
@@ -113,7 +113,7 @@ DAMAGED_ENTRY_STATUSES = frozenset(
         "image-decode-failed",
     }
 )
-# Statuses that break the entry chain: offsets after them cannot be trusted.
+# WHY: format of the cache: these statuses break the entry chain; the walk goes on at the next entry signature, if there is one.
 STOP_SCAN_STATUSES = frozenset({"signature-mismatch", "entry-size-out-of-range", "beyond-scan-window"})
 # BMP data is stored without the 14-byte BITMAPFILEHEADER in some cache types;
 # the raw data then starts with the 40-byte BITMAPINFOHEADER size field.
@@ -147,6 +147,8 @@ def parse_thumbcache_file(
     header["scan_truncated"] = file_size > len(blob)
     header["size_class"] = thumbcache_size_class(path.name)
     header["parser"] = PARSER_VERSION
+    if path.name.lower().startswith("iconcache_"):
+        header["cache_type_name"] = str(header["cache_type_name"]).replace("thumbcache_", "iconcache_", 1)
     if header["header_status"] != "parsed":
         return {
             **header,
@@ -158,6 +160,8 @@ def parse_thumbcache_file(
         }
     start = int(header["entry_scan_offset"])  # type: ignore[arg-type]
     available = int(header["first_available_entry_offset"])  # type: ignore[arg-type]
+    if available < int(header["first_entry_offset"]):  # type: ignore[arg-type]
+        available = file_size
     # Bound the entire parser, including payload decoding, to the allocated bytes.
     allocated = blob[:available]
     entries_in_unread_tail = start < available and available > len(blob)
@@ -209,7 +213,7 @@ def parse_thumbcache_header(blob: bytes) -> dict[str, object]:
     else:
         first_entry = first_available = entry_count = None
     status = "parsed" if version in ENTRY_HEADER_SIZES else "unsupported-format-version"
-    if first_entry is not None and not FILE_HEADER_SIZE <= first_entry <= first_available:
+    if first_available is not None and first_available < FILE_HEADER_SIZE:
         status = "invalid-entry-range"
     type_names = CACHE_TYPE_NAMES.get(version, ())
     return {
@@ -221,7 +225,9 @@ def parse_thumbcache_header(blob: bytes) -> dict[str, object]:
         "first_entry_offset": first_entry,
         "first_available_entry_offset": first_available,
         "reported_entry_count": entry_count,
-        "entry_scan_offset": first_entry,
+        # WHY: the format stores the entries as one array behind the file header; the index of a used
+        # Windows 10 cache points at entries below the "first entry" offset, so it does not start the array.
+        "entry_scan_offset": FILE_HEADER_SIZE,
     }
 
 
@@ -246,12 +252,23 @@ def iter_thumbcache_entries(
         )
         yield entry
         index += 1
-        step = int(entry.get("entry_size") or 0)
-        if entry.get("decode_status") in STOP_SCAN_STATUSES:
+        if entry.get("decode_status") not in STOP_SCAN_STATUSES:
+            offset += int(entry["entry_size"])
+        elif entry["decode_status"] == "beyond-scan-window":
             return
-        if step < header_size:
-            return
-        offset += step
+        else:
+            offset = next_plausible_entry(blob, offset + 4, header_size)
+
+
+def next_plausible_entry(blob: bytes, offset: int, header_size: int) -> int:
+    """Offset of the next ``CMMM`` whose entry size stays inside ``blob``; the end of ``blob`` when there is none."""
+    while (offset := blob.find(CACHE_SIGNATURE, offset)) >= 0:
+        if offset + header_size <= len(blob):
+            size = struct.unpack_from("<I", blob, offset + 4)[0]
+            if header_size <= size <= len(blob) - offset:
+                return offset
+        offset += 4
+    return len(blob)
 
 
 def parse_thumbcache_entry(
@@ -274,7 +291,7 @@ def parse_thumbcache_entry(
             **entry,
             "entry_size": 0,
             "decode_status": "signature-mismatch",
-            "decode_reason": "캐시 항목 시그니처(CMMM)가 아닙니다. 이 지점부터 항목 연결이 끊어집니다.",
+            "decode_reason": "캐시 항목 시그니처(CMMM)가 아닙니다. 다음 시그니처부터 이어서 읽습니다.",
         }
     entry_size = struct.unpack_from("<I", blob, offset + 4)[0]
     entry["entry_size"] = int(entry_size)

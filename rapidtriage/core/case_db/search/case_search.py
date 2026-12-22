@@ -14,7 +14,12 @@ from .matches import (
     case_search_hit_type,
     enrich_case_search_matches,
 )
-from .records import search_artifacts, search_events, search_file_records
+from .records import (
+    ARTIFACT_SOURCES,
+    search_artifacts,
+    search_events,
+    search_file_records,
+)
 
 
 def collect_case_matches(
@@ -38,7 +43,8 @@ def collect_case_matches(
     if case_search_source_requested(source_filter, "files"):
         matches.extend(search_file_records(connection, case_id, keywords, query_limit, scan_candidate_limit))
     if case_search_source_requested(source_filter, "artifacts", "indicators"):
-        matches.extend(search_artifacts(connection, case_id, keywords, query_limit, scan_candidate_limit))
+        wanted = ARTIFACT_SOURCES & source_filter or ARTIFACT_SOURCES
+        matches.extend(search_artifacts(connection, case_id, keywords, query_limit, scan_candidate_limit, wanted))
     if case_search_source_requested(source_filter, "timeline"):
         matches.extend(search_events(connection, case_id, keywords, query_limit, scan_candidate_limit))
     matches = attach_review_marks(connection, case_id, matches)

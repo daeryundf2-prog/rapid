@@ -11,6 +11,7 @@ from ..core.backup import BackupError, build_case_backup, restore_case_backup
 from ..core.bundle import BundleError, build_submission_bundle
 from ..core.case import (
         CaseBookmarkError,
+        case_json_lock,
         create_or_update_case_payload,
         load_case_payload,
         save_case_payload,
@@ -39,6 +40,28 @@ from .helpers import (
 )
 
 
+def _write_case_audit(args: argparse.Namespace, case_path: Path, source_path: Path | None) -> Path:
+    """Audit record of one ``case`` write; returns its path."""
+    audit_output = audit_path_for(case_path)
+    write_audit_record(
+        audit_output,
+        command="case",
+        options={
+            "case_id": args.case_id,
+            "title": args.title,
+            "source": str(source_path) if source_path else None,
+            "pointer": args.pointer,
+            "bookmark_id": args.bookmark_id,
+            "tags": args.tag or [],
+            "review_status": args.review_status,
+            "include_in_report": args.include_in_report,
+        },
+        input_files=[("source-json", source_path)] if source_path else [],
+        output_files=[("case-json", case_path)],
+    )
+    return audit_output
+
+
 def handle_case(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_set) -> int:
         case_path = resolved_path(args.case_json)
         if args.show:
@@ -51,38 +74,23 @@ def handle_case(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_
 
         source_path = optional_path(args.source)
         try:
-            payload = create_or_update_case_payload(
-                case_path,
-                case_id=args.case_id,
-                title=args.title,
-                source_path=source_path,
-                source_pointer=args.pointer,
-                bookmark_id=args.bookmark_id,
-                tags=args.tag or [],
-                note=args.note,
-                review_status=args.review_status,
-                include_in_report=args.include_in_report or None,
-            )
+            with case_json_lock(case_path):
+                payload = create_or_update_case_payload(
+                    case_path,
+                    case_id=args.case_id,
+                    title=args.title,
+                    source_path=source_path,
+                    source_pointer=args.pointer,
+                    bookmark_id=args.bookmark_id,
+                    tags=args.tag or [],
+                    note=args.note,
+                    review_status=args.review_status,
+                    include_in_report=args.include_in_report or None,
+                )
+                save_case_payload(case_path, payload)
+                audit_output = _write_case_audit(args, case_path, source_path)
         except (FileNotFoundError, CaseBookmarkError) as exc:
             parser.error(str(exc))
-        save_case_payload(case_path, payload)
-        audit_output = audit_path_for(case_path)
-        write_audit_record(
-            audit_output,
-            command="case",
-            options={
-                "case_id": args.case_id,
-                "title": args.title,
-                "source": str(source_path) if source_path else None,
-                "pointer": args.pointer,
-                "bookmark_id": args.bookmark_id,
-                "tags": args.tag or [],
-                "review_status": args.review_status,
-                "include_in_report": args.include_in_report,
-            },
-            input_files=[("source-json", source_path)] if source_path else [],
-            output_files=[("case-json", case_path)],
-        )
         print(f"Saved case JSON: {case_path}")
         print(f"Saved audit JSON: {audit_output}")
         print(f"Bookmarks: {payload['summary']['bookmark_count']}")
@@ -114,6 +122,7 @@ def handle_case_restore(args: argparse.Namespace, parser: argparse.ArgumentParse
                 manifest_path=resolved_path(args.manifest),
                 output_path=resolved_path(args.output),
                 overwrite=args.overwrite,
+                force=args.force,
             )
         except (BackupError, OSError) as exc:
             parser.error(str(exc))
@@ -399,6 +408,9 @@ def handle_case_db_report(args: argparse.Namespace, parser: argparse.ArgumentPar
             print_json(payload)
         else:
             print(f"Case DB report candidates: {payload['summary']['exported_item_count']}")
+            changed = payload["audit_integrity"]["summary"]["recorded_head_mismatch_count"]
+            if changed:
+                print(f"경고: 감사 기록이 이전에 저장한 해시 {changed}개와 다릅니다. 그 뒤에 감사 기록이 바뀌었습니다.")
             for item in payload["items"]:
                 print(
                     f"- {item['review_citation_id']} -> {item['target_citation_id']} "

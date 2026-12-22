@@ -7,13 +7,34 @@ from pathlib import Path
 from unittest.mock import patch
 
 from rapidtriage.artifacts import journald
+from rapidtriage.artifacts._zstd import zstd_module
+from tests.unified_trace_fixture import lz4_block
 
 FILE_ID = bytes(range(16, 32))
 
 
+class Packed(bytes):
+    """Compressed bytes that remember their text."""
+
+    text = b""
+
+    @classmethod
+    def of(cls, packed, text):
+        value = cls(packed)
+        value.text = text
+        return value
+
+
+def lz4_payload(text):
+    """systemd compress_blob_lz4: the unpacked size as 64-bit little-endian, then one raw LZ4 block."""
+    return Packed.of(struct.pack("<Q", len(text)) + lz4_block(text), text)
+
+
 def data_hash(payload, flag, keyed):
     """The stored DATA hash: of the uncompressed payload, keyed by the file ID when requested."""
-    if flag == 1:
+    if isinstance(payload, Packed):
+        payload = payload.text
+    elif flag == 1:
         try:
             payload = lzma.decompress(payload)
         except lzma.LZMAError:
@@ -69,6 +90,8 @@ def make_journal(entries, *, compact=False, keyed=False, state=0):
                      objects[-1], len(objects))
     struct.pack_into("<4Q", data, 152, len(entries), len(entries), int(bool(entries)),
                      offsets["arrays"][0] if entries else 0)
+    if entries:  # WHY: header format: realtime of the first and the last entry, monotonic time of the last
+        struct.pack_into("<3Q", data, 184, 1_000_001, len(entries) * 1_000_001, len(entries) * 50)
     return data, offsets
 
 
@@ -115,7 +138,7 @@ class JournalTests(unittest.TestCase):
 
     def test_xz_large_and_unsupported_compression_and_dirty_file(self):
         value = "긴메시지" * 20_000
-        fields = [(1, lzma.compress(("MESSAGE=" + value).encode())), (2, b"opaque-lz4"), (4, b"opaque-zstd")]
+        fields = [(1, lzma.compress(("MESSAGE=" + value).encode())), (2, b"opaque-lz4-data"), (4, b"opaque-zstd")]
         data, offsets = make_journal([fields], compact=True, keyed=True, state=1)
         self.path = self.path.with_suffix(".journal~")
         dirty, row = self.rows(data)
@@ -123,11 +146,39 @@ class JournalTests(unittest.TestCase):
         self.assertEqual(row["journal_state"], "online")
         self.assertEqual(row["coverage_status"], "partial")
         self.assertEqual(row["fields"]["MESSAGE"], value)
+        zstd = ({"reason": "invalid-zstd"} if zstd_module() else
+                {"reason": "compressed-unsupported", "codec": "ZSTD", "format_reference": journald.FORMAT_REFERENCE})
         self.assertEqual(row["limitations"], [
-            {"reason": "compressed-unsupported", "source_offset": address, "codec": codec,
-             "format_reference": journald.FORMAT_REFERENCE, "reference_offset": offsets["entries"][0] + 64 + idx * 4}
-            for idx, (codec, address) in enumerate(zip(("LZ4", "ZSTD"), offsets["data"][1:]), 1)
+            {**issue, "source_offset": address, "reference_offset": offsets["entries"][0] + 64 + idx * 4}
+            for idx, (issue, address) in enumerate(zip(({"reason": "field-size-limit"}, zstd), offsets["data"][1:]), 1)
         ])
+
+    def test_lz4_fields_match_their_stored_hash(self):
+        text = "MESSAGE=" + "연결 거부 connection refused " * 60
+        for keyed in (False, True):
+            row, = self.rows(make_journal([[(2, lz4_payload(text.encode())), b"PRIORITY=4"]], keyed=keyed)[0])
+            self.assertEqual((row["fields"]["MESSAGE"], row["limitations"]), (text[8:], []))
+        short = lz4_payload(text.encode())
+        bad, = self.rows(make_journal([[(2, bytes(short[:-4])), b"PRIORITY=4"]])[0])
+        self.assertEqual((bad["fields"]["PRIORITY"], [issue["reason"] for issue in bad["limitations"]]), ("4", ["invalid-lz4"]))
+
+    @unittest.skipUnless(zstd_module(), "this Python has no Zstandard decoder")
+    def test_zstd_fields_match_their_stored_hash(self):
+        text = "MESSAGE=" + "연결 거부 connection refused " * 60
+        packed = Packed.of(zstd_module().compress(text.encode()), text.encode())
+        row, = self.rows(make_journal([[(4, packed)]], keyed=True)[0])
+        self.assertEqual((row["fields"]["MESSAGE"], row["limitations"]), (text[8:], []))
+
+    def test_limits_keep_the_newest_entries(self):
+        data, _ = make_journal([[f"MESSAGE={number}".encode()] for number in range(6)])
+        archive = self.path.with_name("older@1.journal")
+        archive.write_bytes(make_journal([[b"MESSAGE=old"]])[0])
+        for limit in ({"MAX_ENTRIES": 2}, {"MAX_DATA_REFS": 2}):
+            with self.subTest(limit=limit), patch.multiple(journald, **limit):
+                *rows, notice = self.rows(data)
+                self.assertEqual([row["fields"]["MESSAGE"] for row in rows], ["4", "5"])
+                self.assertEqual((notice["skipped_older_entries"], notice["unread_journal_files"]), (4, 1))
+                self.assertEqual(notice["earliest_event_read"], "1970-01-01T00:00:05.000005+00:00")
 
     def test_capped_and_invalid_xz_keep_other_fields(self):
         data, _ = make_journal([[
@@ -277,8 +328,8 @@ class JournalTests(unittest.TestCase):
         data, offsets = make_journal([[b"MESSAGE=first"], [b"MESSAGE=second"]])
         rows = self.rows(data[:-4])
         self.assertEqual([r.get("reason", "entry") for r in rows],
-                         ["truncated-arena", "entry", "truncated-array", "incomplete-entry-index"])
-        self.assertEqual(rows[1]["fields"]["MESSAGE"], "first")
+                         ["truncated-arena", "truncated-array", "entry", "incomplete-entry-index"])
+        self.assertEqual(rows[2]["fields"]["MESSAGE"], "first")
         array = offsets["arrays"][0]
         struct.pack_into("<Q", data, array + 16, array)
         first, diag = self.rows(data)
@@ -308,15 +359,18 @@ class JournalTests(unittest.TestCase):
         data, _ = make_journal([[b"A=first", b"B=capped"], [b"MESSAGE=later"]])
         with patch.object(journald, "MAX_FIELDS", 1), patch.object(journald, "MAX_ENTRIES", 1):
             first, issue = self.rows(data)
+        self.assertEqual(first["fields"]["MESSAGE"], "later")
+        self.assertEqual(issue["reason"], "entry-limit")
+        with patch.object(journald, "MAX_FIELDS", 1):
+            first, _ = self.rows(data)
         self.assertEqual(first["fields"]["A"], "first")
         self.assertNotIn("B", first["fields"])
         self.assertEqual(first["limitations"][0]["reason"], "field-count-limit")
-        self.assertEqual(issue["reason"], "entry-limit")
         with patch.object(journald, "MAX_BYTES", 208):
             self.assertEqual(self.rows(data)[0]["reason"], "byte-limit")
         with patch.object(journald, "MAX_DATA_REFS", 2):
             first, issue = self.rows(data)
-            self.assertEqual(first["fields"]["A"], "first")
+            self.assertEqual(first["fields"]["MESSAGE"], "later")
             self.assertEqual(issue["reason"], "data-reference-limit")
         with patch.object(journald, "MAX_FILES", 0):
             self.assertEqual(self.rows(data)[0]["reason"], "file-limit")

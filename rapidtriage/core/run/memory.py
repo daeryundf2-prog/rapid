@@ -12,6 +12,7 @@ from collections.abc import (
 )
 
 from ..forensic_accuracy import build_accuracy_gate
+from ..validation_state import move_unrecorded_slots
 from .constants import (
     MEMORY_CAP_ENV,
     MEMORY_CAP_GAP_ID,
@@ -226,7 +227,7 @@ def memory_cap_stage_check_row(
     }
     return {
         **row_core,
-        "row_hash": hashlib.sha256(json.dumps(row_core, sort_keys=True).encode("utf-8")).hexdigest(),
+        "row_hash": hashlib.sha256(json.dumps(row_core, sort_keys=True).encode("utf-8", "backslashreplace")).hexdigest(),
     }
 
 
@@ -363,7 +364,7 @@ def memory_cap_enforcement_manifest(
         "breach_action": policy.get("breach_action"),
         "rss_reporting_note": "ru_maxrss semantics differ across Windows, macOS, and Linux; attach platform RSS validation before commercial claim.",
         "policy_profile_hash": hashlib.sha256(
-            json.dumps(dict(policy), sort_keys=True).encode("utf-8")
+            json.dumps(dict(policy), sort_keys=True).encode("utf-8", "backslashreplace")
         ).hexdigest(),
         "required_external_evidence": [
             "Windows Job Object or Linux cgroup hard-limit validation",
@@ -375,7 +376,7 @@ def memory_cap_enforcement_manifest(
     }
     return {
         **manifest_core,
-        "manifest_hash": hashlib.sha256(json.dumps(manifest_core, sort_keys=True).encode("utf-8")).hexdigest(),
+        "manifest_hash": hashlib.sha256(json.dumps(manifest_core, sort_keys=True).encode("utf-8", "backslashreplace")).hexdigest(),
     }
 
 
@@ -386,7 +387,7 @@ def memory_cap_stage_telemetry_manifest(
 ) -> dict[str, object]:
     rows = [dict(row) for row in stage_checks if isinstance(row, Mapping)]
     row_hashes = [str(row.get("row_hash") or "") for row in rows if row.get("row_hash")]
-    row_head_hash = hashlib.sha256("\n".join(row_hashes).encode("utf-8")).hexdigest()
+    row_head_hash = hashlib.sha256("\n".join(row_hashes).encode("utf-8", "surrogatepass")).hexdigest()
     over_cap_stage_count = sum(1 for row in rows if bool(row.get("over_cap")))
     manifest_core = {
         "profile_version": "memory-cap-stage-telemetry-manifest-v1",
@@ -416,7 +417,7 @@ def memory_cap_stage_telemetry_manifest(
     }
     return {
         **manifest_core,
-        "manifest_hash": hashlib.sha256(json.dumps(manifest_core, sort_keys=True).encode("utf-8")).hexdigest(),
+        "manifest_hash": hashlib.sha256(json.dumps(manifest_core, sort_keys=True).encode("utf-8", "backslashreplace")).hexdigest(),
     }
 
 
@@ -428,16 +429,16 @@ def memory_cap_report_grade_validation_plan(
     stage_telemetry: Mapping[str, object],
     warning_count: int,
 ) -> dict[str, object]:
-    policy_hash = hashlib.sha256(json.dumps(dict(policy), sort_keys=True).encode("utf-8")).hexdigest()
+    policy_hash = hashlib.sha256(json.dumps(dict(policy), sort_keys=True).encode("utf-8", "backslashreplace")).hexdigest()
     rss_context = {
         "memory_cap_bytes": memory_cap_bytes,
         "current_rss_bytes": current_rss_bytes,
         "platform": sys.platform,
         "warning_count": warning_count,
     }
-    rss_context_hash = hashlib.sha256(json.dumps(rss_context, sort_keys=True).encode("utf-8")).hexdigest()
+    rss_context_hash = hashlib.sha256(json.dumps(rss_context, sort_keys=True).encode("utf-8", "backslashreplace")).hexdigest()
     stage_telemetry_hash = str(stage_telemetry.get("manifest_hash") or "")
-    stage_row_head_hash = str(stage_telemetry.get("row_head_hash") or "")
+    stage_row_head_hash = str(stage_telemetry.get("row_head_hash") or "") if stage_telemetry.get("stage_check_count") else ""
     ready_slots: list[dict[str, object]] = [
         {
             "slot_id": "rss-snapshot",
@@ -471,7 +472,7 @@ def memory_cap_report_grade_validation_plan(
             "slot_id": "breach-action-policy",
             "status": "ready",
             "evidence_ref": "breach_action",
-            "evidence_hash": hashlib.sha256(str(policy.get("breach_action") or "").encode("utf-8")).hexdigest(),
+            "evidence_hash": hashlib.sha256(str(policy.get("breach_action") or "").encode("utf-8", "surrogatepass")).hexdigest(),
             "description": "Configured caps fail before the next stage output when RSS is over the limit.",
         },
         {
@@ -520,6 +521,7 @@ def memory_cap_report_grade_validation_plan(
             "required_evidence": "allocation-level or parser-subprocess enforcement proof instead of stage-boundary-only checks",
         },
     ]
+    move_unrecorded_slots(ready_slots, blocking_slots)
     plan_core = {
         "profile_version": MEMORY_CAP_REPORT_GRADE_VALIDATION_PLAN_VERSION,
         "item_number": 72,
@@ -546,7 +548,7 @@ def memory_cap_report_grade_validation_plan(
         "ready_for_court_report": False,
         "report_use_warning": "Use as Python process stage-boundary RSS evidence only; do not claim OS hard memory limiting until blocker slots are satisfied.",
     }
-    validation_plan_hash = hashlib.sha256(json.dumps(plan_core, sort_keys=True).encode("utf-8")).hexdigest()
+    validation_plan_hash = hashlib.sha256(json.dumps(plan_core, sort_keys=True).encode("utf-8", "backslashreplace")).hexdigest()
     return {**plan_core, "validation_plan_hash": validation_plan_hash}
 
 
@@ -594,7 +596,7 @@ def build_memory_cap_trusted_diff(
                         "trusted": trusted_policy.get(field),
                     }
                 )
-    status = "pass" if not mismatched else "fail"
+    status = "pass" if trusted_assessment and not mismatched else "fail"
     return {
         "profile": "memory-cap-trusted-rss-diff-v1",
         "item_number": 72,

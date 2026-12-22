@@ -66,7 +66,7 @@ def _review_fields(
         "email_mailbox_parser_manifest_hash": mailbox_manifest["manifest_sha256"],
         "email_report_grade_validation_plan": report_plan,
         "email_report_grade_validation_plan_hash": report_plan["manifest_sha256"],
-        "email_validation_matrix": email_validation_matrix(source_format, facts["validation_checks"]),
+        "email_validation_matrix": email_validation_matrix(source_format, facts["validation_checks"], source_hashes),
         "email_report_grade_assessment": email_report_grade_assessment(source_format),
         "commercial_uplift_evidence": email_commercial_uplift_evidence(
             source_format=source_format, source_hashes=source_hashes, details=facts
@@ -215,7 +215,7 @@ def build_mailbox_record(
     source_hashes: dict[str, str],
     *,
     source_format: str,
-    message_count: int,
+    message_count: int | None,
     validation_checks: dict[str, object],
     extra_details: dict[str, object] | None = None,
 ) -> ArtifactRecord:
@@ -252,7 +252,7 @@ def build_mailbox_record(
             source_hashes=source_hashes,
             primary_evidence=[
                 f"mailbox={path.name}",
-                f"message_count={message_count}",
+                f"message_count={'not-decoded' if message_count is None else message_count}",
                 f"source_format={source_format}",
             ],
         ),

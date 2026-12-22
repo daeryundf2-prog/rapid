@@ -34,7 +34,8 @@ class SharedValueTests(TemporaryRoot):
     def test_a_stopped_collector_and_dropped_rows_are_reported(self) -> None:
         self.write("Users/a/.ssh/known_hosts", f"h1 ssh-ed25519 {KEY_TEXT}\nh2 ssh-ed25519 {KEY_TEXT}\nh3 ssh-ed25519 {KEY_TEXT}\n")
 
-        def stopped(root: Path, provider: str) -> list[object]:
+        def stopped(root: Path, provider: str):
+            yield from ()
             raise PermissionError(13, "denied")
 
         with mock.patch.object(extras, "collect_wallpaper_files", stopped), mock.patch.object(extras, "MAX_ROWS_PER_TYPE", 1):
@@ -43,6 +44,32 @@ class SharedValueTests(TemporaryRoot):
         self.assertEqual(sum(record.artifact_type == "ssh-known-host" for record in records), 1)
         self.assertEqual((errors["row-limit-reached"]["limited_artifact_type"], errors["row-limit-reached"]["omitted_row_count"]), ("ssh-known-host", 2))
         self.assertEqual((errors["collector-stopped"]["collector"], errors["collector-stopped"]["parser_error"]), ("stopped", True))
+
+    def test_a_denied_home_does_not_stop_the_other_users(self) -> None:
+        for user in ("a", "b", "c"):
+            self.write(f"Users/{user}/.ssh/known_hosts", f"{user}.example ssh-ed25519 {KEY_TEXT}\n")
+            self.write(f"Users/{user}/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Startup/{user}.cmd", "x")
+        listed = Path.iterdir
+
+        def iterdir(folder: Path):
+            if "b" in folder.parts:
+                raise PermissionError(13, "Permission denied")
+            return listed(folder)
+
+        with mock.patch.object(Path, "iterdir", iterdir):
+            records = list(collect_system_extras(self.root, "p"))
+        for artifact_type in ("ssh-known-host", "startup-item"):
+            users = [record.details["user"] for record in records if record.artifact_type == artifact_type]
+            self.assertEqual(users, ["a", "c"], artifact_type)
+        errors = [Path(record.path).relative_to(self.root).parts[1] for record in records if record.artifact_type == "collection-error"]
+        self.assertEqual(errors, ["b", "b"])
+
+    def test_a_folder_with_thousands_of_files_is_listed_whole(self) -> None:
+        folder = self.write("Users/a/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Startup/0000.txt", "").parent
+        for number in range(1, 2_003):
+            (folder / f"{number:04}.txt").touch()
+        names = [record.details["item_name"] for record in collect_system_extras(self.root, "p") if record.artifact_type == "startup-item"]
+        self.assertEqual((len(names), names[-1]), (2_003, "2002.txt"))
 
 
 if __name__ == "__main__":

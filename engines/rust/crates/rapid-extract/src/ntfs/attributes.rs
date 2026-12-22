@@ -3,7 +3,7 @@
 use std::collections::HashSet;
 use std::rc::Rc;
 
-use super::raw::{u16_at, u32_at, u64_at, utf16_strict, varint};
+use super::raw::{u16_at, u32_at, u64_at, utf16_name, varint};
 use super::stream::{Run, Stream};
 use super::{Media, Ntfs, Record, Res, VolRead, REFUSED_READ};
 
@@ -84,7 +84,7 @@ pub fn parse_file_name(value: &[u8]) -> Res<FileNameInfo> {
     }
     Ok(FileNameInfo {
         flags: data[0x41],
-        name: utf16_strict(&data[0x42..end])?,
+        name: utf16_name(&data[0x42..end]),
         parent: u32_at(&data, 0) as u64 | ((u16_at(&data, 4) as u64) << 32),
         parent_sequence: u16_at(&data, 6),
         times: RecordTimes {
@@ -147,7 +147,6 @@ fn parse_attribute_list(value: &[u8]) -> Res<Vec<u64>> {
         if name_end > value.len() {
             break;
         }
-        utf16_strict(&value[offset + 0x1A..name_end])?;
         if record_length == 0 {
             break;
         }
@@ -185,10 +184,10 @@ pub struct Attr {
 }
 
 impl Attr {
-    pub fn name(&self) -> Res<String> {
+    pub fn name(&self) -> String {
         let from = (self.offset + self.name_offset).min(self.data.len());
         let to = (from + self.name_length * 2).min(self.data.len());
-        utf16_strict(&self.data[from..to])
+        utf16_name(&self.data[from..to])
     }
 
     pub(super) fn resident_bytes(&self) -> Vec<u8> {
@@ -281,7 +280,7 @@ impl AttrMap {
         let wanted = name.to_lowercase();
         let mut out = Vec::new();
         for attr in self.get(type_code) {
-            if attr.name()?.to_lowercase() == wanted {
+            if attr.name().to_lowercase() == wanted {
                 out.push(attr.clone());
             }
         }

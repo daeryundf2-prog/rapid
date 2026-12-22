@@ -8,6 +8,7 @@ from pathlib import Path
 from ..audit import compute_sha256
 from ..forensic_accuracy import build_accuracy_gate
 from ..trusted_diff import missing_trusted_diff, trusted_diff_result
+from ..validation_state import move_unrecorded_slots
 from .constants import (
     FUNCTIONAL_VALIDATION_BATCH_ID,
     INDEPENDENT_VALIDATION_GAP_ID,
@@ -375,6 +376,7 @@ def build_independent_validation_report_grade_validation_plan(
                 "required_evidence": "independent reviewer, forensic lead, and release owner signoff evidence or trusted signoff manifest",
             }
         )
+    move_unrecorded_slots(ready_slots, blocking_slots)
     manifest_core = {
         "profile_version": INDEPENDENT_VALIDATION_REPORT_GRADE_VALIDATION_PLAN_VERSION,
         "item_number": 84,

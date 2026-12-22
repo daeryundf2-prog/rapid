@@ -8,6 +8,7 @@ from pathlib import Path
 from ..audit import compute_sha256
 from ..forensic_accuracy import build_accuracy_gate
 from ..trusted_diff import missing_trusted_diff, trusted_diff_result
+from ..validation_state import move_unrecorded_slots
 from .constants import (
     VALIDATION_ARTIFACTS_NAME,
     VALIDATION_PACKAGE_GAP_ID,
@@ -196,7 +197,7 @@ def build_validation_package_report_grade_validation_plan(
             "slot_id": "artifact-set-hash",
             "status": "ready",
             "evidence_ref": "validation_package_manifest.artifact_set_hash",
-            "evidence_hash": str(package_manifest.get("artifact_set_hash") or ""),
+            "evidence_hash": str(package_manifest.get("artifact_set_hash") or "") if artifact_count else "",
             "description": "Generated validation-package artifacts are bound by path-independent SHA256 rows when present.",
         },
         {
@@ -278,6 +279,7 @@ def build_validation_package_report_grade_validation_plan(
             },
         ]
     )
+    move_unrecorded_slots(ready_slots, blocking_slots)
     manifest_core = {
         "profile_version": VALIDATION_PACKAGE_REPORT_GRADE_VALIDATION_PLAN_VERSION,
         "item_number": 85,

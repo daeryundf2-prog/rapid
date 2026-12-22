@@ -22,7 +22,7 @@ from collections import Counter
 from collections.abc import Mapping
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, ClassVar
 from unittest.mock import patch
 
 from rapidtriage.core import e01_extract_engine, e01_native
@@ -466,6 +466,44 @@ class OutputNameCollisionTests(EngineParityBase):
                     self.assertTrue(rerun.startswith("output path collision"), rerun)
                 else:
                     self.assertIsNone(rerun)
+
+
+class InvalidUnicodeNameTests(EngineParityBase):
+    """A name with an unpaired surrogate costs neither its own file nor its folder, in both engines."""
+
+    FILES: ClassVar[dict[str, bytes]] = {
+        "before.txt": b"before", "doc\ud800.txt": b"one", "doc%ud800.txt": b"real name", "dir\udfff/in.txt": b"inside",
+        "after.txt": b"after",
+    }
+
+    def setUp(self) -> None:
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.image = Path(self.temp.name) / "names.raw"
+        builder = ntfs_volume_gen.VolumeBuilder(5)
+        folder = builder.makedirs("Odd")
+        for path, content in self.FILES.items():
+            parent = builder.add_dir(folder, path.split("/")[0]) if "/" in path else folder
+            builder.add_file(parent, path.rsplit("/", 1)[-1], content)
+        build_disk_image(self.image, bulk_files=2, bulk_dirs=1, builder=builder)
+
+    def recovered(self, run: tuple) -> dict[str, str]:
+        return {name: digest for name, (_, digest) in run[1]["files"].items() if name.startswith("Odd/")}
+
+    def test_every_file_of_the_folder_is_recovered(self) -> None:
+        engines = [name for name, usable in (("python", e01_native.NTFS is not None), ("rust", not _missing())) if usable]
+        if not engines:
+            self.skipTest("no NTFS engine is installed")
+        for engine in engines:
+            with self.subTest(engine):
+                files = self.recovered(self.run_engine(engine))
+                self.assertEqual(
+                    sorted(files.values()), sorted(hashlib.sha256(content).hexdigest() for content in self.FILES.values())
+                )
+                self.assertEqual(files["Odd/dir%udfff/in.txt"], hashlib.sha256(b"inside").hexdigest())
+                self.assertIn(files["Odd/doc%ud800.txt"], {hashlib.sha256(data).hexdigest() for data in (b"one", b"real name")})
+        if len(engines) == 2:
+            self.assert_same(self.run_engine("python"), self.run_engine("rust"))
 
 
 class CaseTwinTests(EngineParityBase):

@@ -13,6 +13,30 @@ EVIDENCE_PAYLOAD_MEMBERS: frozenset[str] = frozenset(
 # WHY: an artifact manifest nests one payload per provider in ``providers``; each has a head of its own schema.
 _PAYLOAD_HEAD_RE = re.compile(r"(?:/providers/\d+)?")
 _SOURCE_PATH_MAP_RE = re.compile(_PAYLOAD_HEAD_RE.pattern + r"/artifact_type_profiles/[^/]+/contexts")
+# WHY: the member names of these mappings come from the evidence (registry value names, EventData names, columns of an
+# exported row), so ``output`` or ``file_hash`` there names no tool field. Only the direct members: the tool may describe
+# a value below its name, with its own digest. ``data`` is not listed: native event rows add tool fields to it.
+EVIDENCE_NAMED_MAPS: frozenset[str] = frozenset(
+    {
+        "account_fields",
+        "binxml_event_data_fields",
+        "binxml_event_data_values_by_name",
+        "decoded_values",
+        "environment_variables",
+        "event_data",
+        "event_data_fields",
+        "fields",
+        "params",
+        "properties",
+        "raw",
+        "raw_fields",
+        "row_fields",
+        "structured_metadata",
+        "trailer_metadata",
+        "values",
+        "zone_identifier_fields",
+    }
+)
 # Indicators are extracted only from evidence-derived values. Subtrees that
 # hold tool provenance (manifests, validation plans, accuracy gates, hash
 # blocks the tool computed, review profiles that copy primary fields) are
@@ -143,9 +167,10 @@ def is_payload_head(pointer: str) -> bool:
     return _PAYLOAD_HEAD_RE.fullmatch(pointer) is not None
 
 
-def is_source_path_map(pointer: str) -> bool:
-    """True for a type profile's ``contexts``: its keys are evidence file paths, not field names."""
-    return _SOURCE_PATH_MAP_RE.fullmatch(pointer) is not None
+def is_evidence_named_map(pointer: str) -> bool:
+    """True for a mapping keyed by names or file paths of the evidence, not by field names of the output format."""
+    name = pointer[pointer.rfind("/") + 1 :]
+    return name in EVIDENCE_NAMED_MAPS or (name == "contexts" and _SOURCE_PATH_MAP_RE.fullmatch(pointer) is not None)
 
 
 def is_provenance_leaf(key: str) -> bool:
@@ -167,13 +192,13 @@ def pointer_field_key(pointer: str) -> str:
 # Evidence-recorded hash fields sit directly under a row's details (Amcache
 # SHA-1/FileId, Sysmon Hashes); the same key nested deeper (ole_streams[].sha256,
 # redacted samples) is a hash the tool computed.
-EVIDENCE_HASH_POINTER_RE = re.compile(r"/details/(?:decoded_values/|event_data/|values/)?[^/]+$")
+EVIDENCE_HASH_POINTER_RE = re.compile(rf"/details/(?:({'|'.join(sorted(EVIDENCE_NAMED_MAPS))})/)?[^/]+$")
 
 
 def is_evidence_hash_field(pointer: str, field_key: str) -> bool:
     key = field_key.lower()
-    if key not in EVIDENCE_HASH_KEYS and not key.endswith(("_sha1", "_md5", "_sha256")):
+    named = key in EVIDENCE_HASH_KEYS
+    if not named and not key.endswith(("_sha1", "_md5", "_sha256", "_hash")):
         return False
-    if key not in EVIDENCE_HASH_KEYS and is_provenance_leaf(field_key):
-        return False
-    return bool(EVIDENCE_HASH_POINTER_RE.search(pointer))
+    place = EVIDENCE_HASH_POINTER_RE.search(pointer)
+    return place is not None and (named or place.group(1) is not None)

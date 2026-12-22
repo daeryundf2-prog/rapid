@@ -1,4 +1,4 @@
-import { baseName, formatBytes, str } from "../common";
+import { baseName, formatBytes, joinList, str } from "../common";
 import { type ArtifactSummary, clip, count, type Details, dot, firstStr, num } from "./values";
 
 // WHY: format of the TCC artifact field `allowed`: true / false / "limited" / "unknown"; earlier runs wrote "" for unknown.
@@ -32,8 +32,20 @@ export function macosSummary(type: string, details: Details, name: string): Arti
       detail: dot(
         str(details.program),
         str(details.owner),
-        details.run_at_load === true ? "부팅 시 실행" : "",
+        details.disabled === true ? "사용 안 함" : joinList(details.start_conditions),
       ),
+    };
+  }
+  if (type === "macos-login-item") {
+    return {
+      title: firstStr(details, ["item_name", "program"]) ?? name,
+      detail: dot(clip(str(details.program)), str(details.user), str(details.developer_name)),
+    };
+  }
+  if (type === "macos-install-history") {
+    return {
+      title: [str(details.name), str(details.version)].filter(Boolean).join(" ") || name,
+      detail: str(details.process_name),
     };
   }
   if (

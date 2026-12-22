@@ -261,7 +261,7 @@ def build_trusted_tool_diff_manifest(
     }
     return {
         **manifest_core,
-        "manifest_hash": hashlib.sha256(json.dumps(manifest_core, sort_keys=True).encode("utf-8")).hexdigest(),
+        "manifest_hash": hashlib.sha256(json.dumps(manifest_core, sort_keys=True).encode("utf-8", "backslashreplace")).hexdigest(),
     }
 
 
@@ -391,7 +391,7 @@ def file_integrity(path: Path) -> dict[str, object]:
             if not entry.is_file():
                 continue
             entry_hash = hashlib.sha256(entry.read_bytes()).hexdigest()
-            hasher.update(f"{entry.relative_to(resolved).as_posix()}|{entry.stat().st_size}|{entry_hash}\n".encode())
+            hasher.update(f"{entry.relative_to(resolved).as_posix()}|{entry.stat().st_size}|{entry_hash}\n".encode("utf-8", "surrogatepass"))
             size += entry.stat().st_size
         return {
             "path": str(resolved),

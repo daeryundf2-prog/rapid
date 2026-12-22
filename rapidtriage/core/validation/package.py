@@ -118,7 +118,7 @@ def build_validation_package(
         "score_target": 100,
         "internal_roadmap_score": 100,
         "commercial_readiness_score": commercial_readiness_gate["readiness_score"],
-        "status": "release-validation-package-ready",
+        "status": "outputs-not-written",
         "output_dir": str(output_dir),
         "outputs": {
             "json": str(json_path),
@@ -170,8 +170,22 @@ def build_validation_package(
     )
     payload["validation_package_assessment"] = validation_package_assessment
     payload["validation_legal_defensibility_matrix"] = legal_defensibility_matrix(validation_package_assessment)
+    payload["status"] = _package_status(final_output_presence, str(known_answer_validation["status"]))
     write_outputs()
     return payload
+
+
+def _package_status(output_presence: Mapping[str, bool], known_answer_status: str) -> str:
+    """``release-validation-package-ready`` only with every output and without a failed or open known answer.
+
+    The release scripts gate on this value (``scripts/verify-release-evidence.py``). A package
+    without a known-answer manifest is still ready; its ``known_answer_validation`` says so.
+    """
+    if not all(output_presence.values()):
+        return "outputs-missing"
+    if known_answer_status not in {"not-provided", "all-passed"}:
+        return "known-answer-results-open"
+    return "release-validation-package-ready"
 
 
 def build_validation_package_assessment(

@@ -10,6 +10,7 @@ import tempfile
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from rapidtriage.artifacts.windows.filesystem import (
@@ -40,6 +41,8 @@ from rapidtriage.core.extraction_failures import (
     recover_long_path_files,
     select_long_path_targets,
 )
+from rapidtriage.core.extraction_failures.recovery import write_extraction_inode_map
+from rapidtriage.core.extraction_failures.sidecars import load_extraction_inode_index
 from rapidtriage.core.files import run_files_scan
 
 TS = "2024-10-07 22:23:30 (UTC)"
@@ -60,7 +63,7 @@ def sample_listing() -> bytes:
         [
             fls_row("d/d 30-144-1", "Users", 56),
             fls_row("r/r 64-128-4", "Users/evidence.txt", 13),
-            fls_row("r/r 64-128-5", "Users/evidence.txt:Zone.Identifier", 80),
+            fls_row("r/r 64-128-5", "Users/evidence.txt:Zone.Identifier", len(ZONE_BLOB)),
             fls_row("r/r 70-128-4", LONG_REL, 5),
             fls_row("r/r 71-128-4", "Users/empty.docx", 0),
             fls_row("r/r * 72-128-4", "Users/deleted.docx", 9),
@@ -219,6 +222,18 @@ class MatchingTests(unittest.TestCase):
         self.assertEqual(matches["Docs/emoji \U0001f600.txt"][1], "path-wildcard")
         self.assertEqual(matches["Docs/real-name.bin"], (entries[2], "parent-size"))
         self.assertEqual([item.relative_path for item in unmatched], ["Docs/orphan.bin"])
+
+
+    def test_inode_map_finds_a_file_whose_name_is_not_valid_unicode(self) -> None:
+        names = dict(zip(("Docs/doc\ud800.txt", "Docs/doc\ud801.txt"), (7, 9), strict=True))
+        with tempfile.TemporaryDirectory() as folder:
+            stage = Path(folder) / "stage"
+            (stage / "fs").mkdir(parents=True)
+            (stage / E01_STAGE_STATUS_NAME).write_text("{}", encoding="utf-8")
+            matches = {name: (SimpleNamespace(inode=inode, size=1), "path-exact") for name, inode in names.items()}
+            write_extraction_inode_map(stage, matches, [ExtractedFile("Docs/other\udcff", 1)])
+            index = load_extraction_inode_index(stage / "fs")
+        self.assertEqual(index, {name.casefold(): inode for name, inode in names.items()})
 
 
 class GapRecoveryTests(unittest.TestCase):

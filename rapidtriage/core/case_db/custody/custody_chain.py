@@ -8,7 +8,9 @@ import sqlite3
 from collections.abc import Mapping, Sequence
 
 from ...trusted_diff import missing_trusted_diff
+from ...validation_state import move_unrecorded_slots
 from ..constants import (
+    AUDIT_HEAD_ACTION,
     CHAIN_OF_CUSTODY_GAP_ID,
     CUSTODY_REPORT_GRADE_VALIDATION_PLAN_VERSION,
     CUSTODY_TRUSTED_DIFF_BLOCKER_86,
@@ -40,10 +42,11 @@ def build_custody_workflow(
         """
         SELECT citation_id, actor, action, target_type, target_id, timestamp, result
         FROM audit_event
-        WHERE case_id = ?
+        WHERE case_id = ? AND action != ?
         ORDER BY timestamp ASC, id ASC
         """,
-        (case_id,),
+        # WHY: a recorded head is no evidence handling; audit_integrity.recorded_heads lists it.
+        (case_id, AUDIT_HEAD_ACTION),
     ).fetchall()
     evidence_sources = [
         {
@@ -148,7 +151,10 @@ def build_custody_workflow(
 
 def attach_custody_row_hash(row: Mapping[str, object], *, row_type: str) -> dict[str, object]:
     output = dict(row)
+    # WHY: every field of an exported evidence record is hashed (its size, name and time too), so none can change under an unchanged digest.
+    source_fields = ("display_name", "source_type", "staged_path", "size_bytes", "added_at")
     hash_core = {
+        **({field: row.get(field) for field in source_fields} if row_type == "evidence_source" else {}),
         "row_type": row_type,
         "citation_id": str(row.get("citation_id") or ""),
         "actor": str(row.get("actor") or ""),
@@ -162,7 +168,7 @@ def attach_custody_row_hash(row: Mapping[str, object], *, row_type: str) -> dict
         "result": str(row.get("result") or ""),
     }
     output["custody_row_hash"] = hashlib.sha256(
-        json.dumps(hash_core, ensure_ascii=False, sort_keys=True).encode("utf-8")
+        json.dumps(hash_core, ensure_ascii=False, sort_keys=True).encode("utf-8", "backslashreplace")
     ).hexdigest()
     return output
 
@@ -188,7 +194,7 @@ def build_custody_event_manifest(
         "commercial_claim_allowed": False,
     }
     manifest_hash = hashlib.sha256(
-        json.dumps(manifest_core, ensure_ascii=False, sort_keys=True).encode("utf-8")
+        json.dumps(manifest_core, ensure_ascii=False, sort_keys=True).encode("utf-8", "backslashreplace")
     ).hexdigest()
     return {**manifest_core, "manifest_hash": manifest_hash}
 
@@ -244,7 +250,7 @@ def build_custody_chain_manifest(
         "missing_stage_names": missing_stages,
         "trusted_diff_status": trusted_status,
         "trusted_diff_hash": hashlib.sha256(
-            json.dumps(dict(trusted_diff), ensure_ascii=False, sort_keys=True).encode("utf-8")
+            json.dumps(dict(trusted_diff), ensure_ascii=False, sort_keys=True).encode("utf-8", "backslashreplace")
         ).hexdigest()
         if trusted_diff
         else "",
@@ -267,7 +273,7 @@ def build_custody_chain_manifest(
     return {
         **manifest_core,
         "manifest_hash": hashlib.sha256(
-            json.dumps(manifest_core, ensure_ascii=False, sort_keys=True).encode("utf-8")
+            json.dumps(manifest_core, ensure_ascii=False, sort_keys=True).encode("utf-8", "backslashreplace")
         ).hexdigest(),
     }
 
@@ -415,6 +421,7 @@ def build_custody_report_grade_validation_plan(
             ),
         ]
     )
+    move_unrecorded_slots(ready_slots, blocking_slots)
     plan_core: dict[str, object] = {
         "profile_version": CUSTODY_REPORT_GRADE_VALIDATION_PLAN_VERSION,
         "item_number": 86,
@@ -487,10 +494,8 @@ def build_custody_completeness_matrix(
 def custody_event_stage_counts(custody_events: Sequence[Mapping[str, object]]) -> dict[str, int]:
     stages = {"acquisition": 0, "transfer": 0, "review": 0, "export": 0, "report": 0}
     for event in custody_events:
-        text = " ".join(
-            str(event.get(field) or "").lower()
-            for field in ("action", "target_type", "target_id", "result")
-        )
+        # WHY: only the recorded action says what happened; a target path such as "C:/Users/mark/export" is no evidence of a stage.
+        text = str(event.get("action") or "").lower()
         if any(token in text for token in ("acquisition", "acquire", "evidence_source", "import", "ingest")):
             stages["acquisition"] += 1
         if any(token in text for token in ("transfer", "handoff", "receipt", "custody")):

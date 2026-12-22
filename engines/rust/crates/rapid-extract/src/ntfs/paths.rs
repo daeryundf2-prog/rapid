@@ -4,7 +4,7 @@ use std::collections::HashSet;
 use std::rc::Rc;
 
 use super::attributes::{Attr, Parsed, TAG_MOUNT_POINT, TAG_SYMLINK};
-use super::raw::utf16_strict;
+use super::raw::utf16_name;
 use super::{Media, Ntfs, Record, Res};
 
 impl<M: Media> Ntfs<M> {
@@ -30,7 +30,7 @@ impl<M: Media> Ntfs<M> {
             return Err("reparse attribute without a parsed value".into());
         };
         let mut target = match &info.print_name {
-            Some(bytes) => utf16_strict(bytes)?,
+            Some(bytes) => utf16_name(bytes),
             None => return Err("no reparse target".into()),
         };
         if info.tag == TAG_SYMLINK && info.flags == Some(1) {

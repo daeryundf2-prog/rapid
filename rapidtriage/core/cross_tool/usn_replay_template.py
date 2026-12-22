@@ -8,6 +8,7 @@ import json
 from collections.abc import Mapping
 from pathlib import Path
 
+from ..evidence_text import PLAIN_ERRORS
 from .trusted_manifest import file_sha256
 
 USN_STATE_REPLAY_TEMPLATE_COLUMNS = [
@@ -108,7 +109,7 @@ def build_usn_state_replay_known_answer_template(*, include_examples: bool = Tru
     }
     return {
         **core,
-        "template_hash": hashlib.sha256(json.dumps(core, ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest(),
+        "template_hash": hashlib.sha256(json.dumps(core, ensure_ascii=False, sort_keys=True).encode("utf-8", "backslashreplace")).hexdigest(),
     }
 
 
@@ -121,7 +122,7 @@ def write_usn_state_replay_known_answer_template(
     output.parent.mkdir(parents=True, exist_ok=True)
     payload = build_usn_state_replay_known_answer_template(include_examples=include_examples)
     rows = payload.get("rows") if isinstance(payload.get("rows"), list) else []
-    with output.open("w", encoding="utf-8-sig", newline="") as handle:
+    with output.open("w", encoding="utf-8-sig", errors=PLAIN_ERRORS, newline="") as handle:
         writer = csv.DictWriter(handle, fieldnames=USN_STATE_REPLAY_TEMPLATE_COLUMNS, extrasaction="ignore")
         writer.writeheader()
         for row in rows:
@@ -133,7 +134,7 @@ def write_usn_state_replay_known_answer_template(
         "csv_path": str(output),
         "csv_sha256": file_sha256(output),
     }
-    manifest.write_text(json.dumps(manifest_payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    manifest.write_text(json.dumps(manifest_payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", errors="backslashreplace")
     return {
         **manifest_payload,
         "manifest_path": str(manifest),

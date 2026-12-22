@@ -196,10 +196,18 @@ ARTIFACT_ACTION_MAP: dict[str, dict[str, tuple[ArtifactActionRule, ...]]] = {
         "browser-history": (
             ArtifactActionRule(
                 WEB_VISIT,
+                ("last_visited_at", "accessed_at"),
+                ("url",),
+                ("browser",),
+                when=("row_kind", ("webcache-history",)),
+            ),
+            ArtifactActionRule(
+                WEB_VISIT,
                 ("accessed_at",),
                 ("url",),
                 ("browser",),
-                when=("row_kind", ("webcache-history", "webcache-history-period")),
+                other_times=(("last_visited_local_at", "마지막 방문 시각(PC 현지 시각)"),),
+                when=("row_kind", ("webcache-history-period",)),
             ),
         ),
         "browser-download": (ArtifactActionRule(DOWNLOAD, ("started_at",), ("target_path", "url"), ("browser",)),),

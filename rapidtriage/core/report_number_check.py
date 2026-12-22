@@ -28,6 +28,7 @@ years, and bare single digits without a unit (``3건`` and ``7%`` are checked;
 
 from __future__ import annotations
 
+import io
 import math
 import re
 from collections.abc import Iterator, Mapping
@@ -40,7 +41,7 @@ BOUND_FIELDS: dict[str, tuple[str, tuple[str, ...]]] = {
     "보고서 포함 후보 수": ("case", ("summary", "report_item_count")),
     "보고서 포함 항목 수": ("case", ("summary", "report_item_count")),
     "해시 산출 항목 수": ("manifest", ("summary", "hashed_item_count")),
-    "인계 증거 항목 수": ("manifest", ("summary", "hashed_item_count")),
+    "해시를 계산한 제출 항목 수": ("manifest", ("summary", "hashed_item_count")),
     "해시 산출 제외 항목 수": ("manifest", ("summary", "skipped_count")),
     "Processing warning count": ("run_summary", ("processing", "warning_count")),
 }
@@ -81,7 +82,8 @@ def check_report_numbers(markdown: str, records: Mapping[str, object]) -> dict[s
         "records": sorted(name for name, payload in records.items() if payload is not None),
     }
     bound: list[dict[str, object]] = result["bound"]  # type: ignore[assignment]
-    lines = markdown.splitlines()
+    # WHY: the report format breaks lines only at CR, LF and CRLF (case_report.py), so U+2028 in an evidence name is no new line.
+    lines = [line.rstrip("\n") for line in io.StringIO(markdown, newline=None)]
     bound_lines: set[int] = set()
     evidence_index: int | None = None
     for number, line in enumerate(lines, start=1):

@@ -210,7 +210,7 @@ def run_browser_large_result_stress(
         "console_errors": console_errors,
         "artifacts": artifacts,
         "error": error,
-        "commercial_grade_ready": status == "pass",
+        "commercial_grade_ready": status == "pass" and bool(checks) and not plan["commercial_grade_blockers"],
     }
     _write_browser_stress_payload(payload, output_dir)
     return payload

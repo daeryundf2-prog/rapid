@@ -63,7 +63,7 @@ function BuildProgress({ runId, index }: { runId: string; index: SearchIndexStat
         max={total ?? undefined}
         aria-label="검색 색인 만들기 진행"
       />
-      {percent !== null ? <span className="num">{Math.round(percent)}%</span> : null}
+      {percent !== null ? <span className="num">{Math.floor(percent)}%</span> : null}
       {total ? (
         <span className="num">
           {unit} {formatCount(done)}/{formatCount(total)}
@@ -131,7 +131,7 @@ export function SearchStatus({ runId }: { runId: string }) {
     announce("검색을 취소했습니다.");
   };
   const notice = index && !scanReason ? indexNotice(index) : null;
-  const warnings = arrived?.backend === "index" ? arrived.warnings : [];
+  const warnings = arrived?.warnings ?? [];
   const waitLabel =
     pending === "scan"
       ? SCAN_WAIT

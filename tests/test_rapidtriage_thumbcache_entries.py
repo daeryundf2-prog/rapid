@@ -118,21 +118,36 @@ class ThumbcacheParserTests(unittest.TestCase):
                         self.assertTrue(capped["scan_truncated"])
                         self.assertFalse(capped["entries_truncated"])
 
-    def test_start_beyond_read_window_does_not_restart_at_file_header(self) -> None:
-        png = png_bytes((1, 2, 3), (2, 2))
-        stale = build_cache_entry(entry_hash=1, identifier="stale", data=png)
-        live = build_cache_entry(entry_hash=2, identifier="live", data=png)
-        start = FILE_HEADER_SIZE + len(stale) + 32
-        header = b"CMMM" + struct.pack("<5I", 32, 4, 0, start, start + len(live))
+    def test_pictures_behind_the_first_two_hundred_entries_are_listed(self) -> None:
+        """CFReDS 2015 PC image, thumbcache_256.db of the suspect: 370 entries, the first 200 without data and all 170 pictures
+        behind them. A limit of 200 entries showed no picture of this cache."""
+        empty = build_cache_entry(entry_hash=1, identifier="1", data=b"", format_version=21)
+        picture = build_cache_entry(entry_hash=2, identifier="2", data=png_bytes((1, 2, 3), (2, 2)), format_version=21)
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp) / "thumbcache_256.db"
-            path.write_bytes(header + stale + bytes(32) + live)
-            for cap in (start - 1, start):
-                with self.subTest(cap=cap):
-                    profile = parse_thumbcache_file(path, scan_limit=cap)
-                    self.assertEqual(profile["entries"], [])
-                    self.assertTrue(profile["entries_truncated"])
-            self.assertEqual([row["identifier_string"] for row in parse_thumbcache_file(path)["entries"]], ["live"])
+            path.write_bytes(build_cache_file([empty] * 200 + [picture] * 170, format_version=21, cache_type=2))
+            profile = parse_thumbcache_file(path)
+        self.assertEqual((profile["entry_count"], profile["decoded_image_count"], profile["entries_truncated"]), (370, 170, False))
+
+    def test_entries_below_the_first_entry_offset_are_read(self) -> None:
+        """libwtcdb "Cache file": the 24-byte file header, then the array of cache entries. In a used Windows 10
+        ``thumbcache_96.db`` the header named offset 1,241,262,568 while ``thumbcache_idx.db`` pointed, with equal
+        hashes, at 51,794 entries below it; Thumbcache Viewer starts at offset 24 as well."""
+        png = png_bytes((1, 2, 3), (2, 2))
+        entries = [build_cache_entry(entry_hash=index, identifier=f"{index:x}", data=png) for index in (1, 2)]
+        end = FILE_HEADER_SIZE + sum(map(len, entries))
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "thumbcache_256.db"
+            for first, available in ((FILE_HEADER_SIZE + len(entries[0]), end), (0, end), (end - 8, FILE_HEADER_SIZE + 8)):
+                with self.subTest(first=first, available=available):
+                    path.write_bytes(b"CMMM" + struct.pack("<5I", 32, 4, 0, first, available) + b"".join(entries))
+                    profile = parse_thumbcache_file(path)
+                    self.assertEqual(profile["header_status"], "parsed")
+                    self.assertEqual([row["identifier_string"] for row in profile["entries"]], ["1", "2"])
+                    self.assertFalse(profile["entries_truncated"])
+                    capped = parse_thumbcache_file(path, scan_limit=FILE_HEADER_SIZE + len(entries[0]))
+                    self.assertEqual([row["identifier_string"] for row in capped["entries"]], ["1"])
+                    self.assertTrue(capped["entries_truncated"])
 
     def test_entry_straddling_free_space_is_diagnosed_without_decoding(self) -> None:
         entry = build_cache_entry(entry_hash=1, identifier="demo", data=png_bytes((1, 2, 3), (2, 2)))
@@ -150,7 +165,7 @@ class ThumbcacheParserTests(unittest.TestCase):
         entry = build_cache_entry(entry_hash=1, identifier="demo", data=png_bytes((1, 2, 3), (2, 2)))
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp) / "thumbcache_256.db"
-            for start, end in ((0, FILE_HEADER_SIZE + len(entry)), (FILE_HEADER_SIZE, 0)):
+            for start, end in ((0, 0), (FILE_HEADER_SIZE, 0)):
                 with self.subTest(start=start, end=end):
                     path.write_bytes(b"CMMM" + struct.pack("<5I", 32, 4, 0, start, end) + entry)
                     profile = parse_thumbcache_file(path)
@@ -284,6 +299,24 @@ class ThumbcacheParserTests(unittest.TestCase):
             self.assertEqual(mismatch["signature"], "XXXX")
             self.assertEqual(profile["decoded_image_count"], 0)
 
+    def test_entries_behind_a_damaged_entry_are_read(self) -> None:
+        """Thumbcache Viewer (read_thumbcache.cpp, scan_memory) goes on at the next ``CMMM`` signature."""
+        png = png_bytes((1, 2, 3), (2, 2))
+        good, last = (build_cache_entry(entry_hash=index, identifier=f"{index:x}", data=png) for index in (1, 3))
+        broken = bytearray(build_cache_entry(entry_hash=2, identifier="2", data=png))
+        zero_size = bytes(broken[:4]) + bytes(4) + bytes(broken[8:])
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "thumbcache_256.db"
+            for name, damaged, status in (
+                ("signature", b"\x00\x00\x00\x00" + bytes(broken[4:]), "signature-mismatch"),
+                ("size", zero_size, "entry-size-out-of-range"),
+            ):
+                with self.subTest(name):
+                    path.write_bytes(build_cache_file([good, damaged, last]))
+                    entries = parse_thumbcache_file(path)["entries"]
+                    self.assertEqual([entry["decode_status"] for entry in entries], ["decoded", status, "decoded"])
+                    self.assertEqual(entries[-1]["identifier_string"], "3")
+
     def test_non_thumbcache_file_reports_header_status_without_entries(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp) / "thumbcache_32.db"
@@ -414,6 +447,7 @@ class ThumbcacheEntryRecordTests(unittest.TestCase):
             entries = [record for record in self.collect(root) if record.artifact_type == "thumbcache-entry"]
             self.assertTrue(entries)
             self.assertEqual(entries[0].details["cache_family"], "icon")
+            self.assertEqual(entries[0].details["cache_type_name"], "iconcache_256.db")
             self.assertEqual(entries[0].details["parent_artifact_type"], "icon-cache-file")
             self.assertIn("icon-cache-entry", entries[0].details["risk_flags"])
 

@@ -17,6 +17,7 @@ from .base import (
     parse_time,
     register,
     select,
+    shortcut_written,
 )
 from .lnk import normalize_vsn, volume_serial
 from .registry import normalize_serial
@@ -61,6 +62,7 @@ class NewDevice(Rule):
     """USB device first installed/connected inside the incident window (needs ``incident_start``/``incident_end``)."""
 
     selector = USB_DEVICE
+    needs = "incident-window"
 
     def apply(self, row: RowView, ctx: FlagContext) -> RuleResult | None:
         if not ctx.has_incident_window:
@@ -120,7 +122,7 @@ class MassStorageActivity(Rule):
                 if moments:
                     self.devices.append((row.ref, row.text("friendly_name", "product"), moments))
             return None
-        moment = row.time("modified_at", "key_last_written_at", "last_written_at")
+        moment = row.time("key_last_written_at", "last_written_at") or shortcut_written(row, ctx)
         if moment is not None:
             self.activity.append(moment)
         return None

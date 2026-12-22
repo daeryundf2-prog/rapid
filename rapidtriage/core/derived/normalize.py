@@ -219,6 +219,6 @@ def credential_record(text: str, *, sha256: str | None = None, length: int | Non
     """
     digest = sha256.lower() if isinstance(sha256, str) and re.fullmatch(r"[0-9a-fA-F]{64}", sha256) else None
     if digest is None:
-        digest = hashlib.sha256(text.encode("utf-8")).hexdigest()
+        digest = hashlib.sha256(text.encode("utf-8", "surrogatepass")).hexdigest()
     size = length if isinstance(length, int) and not isinstance(length, bool) and length >= 0 else len(text)
     return {"masked": mask_secret(text), "length": size, "sha256": digest}

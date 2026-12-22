@@ -65,7 +65,7 @@ export function eventRecordXml(fields: Record<string, unknown>): string {
   }
   element("Channel", fields.channel);
   element("Computer", fields.computer);
-  const sid = text(fields.user_sid ?? fields.security_user_id);
+  const sid = text(fields.user_sid);
   if (sid) lines.push(`    <Security UserID="${esc(sid)}" />`);
   lines.push("  </System>");
   const data = eventDataOf(fields);

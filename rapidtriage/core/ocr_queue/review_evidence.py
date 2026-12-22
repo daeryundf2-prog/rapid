@@ -9,6 +9,7 @@ from pathlib import Path
 
 from ..forensic_accuracy import build_accuracy_gate
 from ..report_grade import validation_slot
+from ..trusted_diff import compare_trusted_rows
 
 OCR_QUEUE_NATIVE_CAPABILITIES = {
     "retryable_queue_manifest": True,
@@ -546,7 +547,7 @@ def ocr_queue_item_core_accuracy_gates(*, item_context: Mapping[str, object]) ->
 
 
 def stable_payload_sha256(value: object) -> str:
-    encoded = json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"), default=str).encode("utf-8")
+    encoded = json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"), default=str).encode("utf-8", "backslashreplace")
     return hashlib.sha256(encoded).hexdigest()
 
 
@@ -576,35 +577,19 @@ def build_ocr_queue_trusted_diff(
     blocker = OCR_QUEUE_TRUSTED_DIFF_BLOCKERS.get(number, "ocr-queue-trusted-diff-required")
     rapid_index = index_ocr_queue_trusted_rows(number, rapid_rows)
     trusted_index = index_ocr_queue_trusted_rows(number, trusted_rows)
-    missing = sorted(set(rapid_index) - set(trusted_index))
-    extra = sorted(set(trusted_index) - set(rapid_index))
-    mismatches: list[dict[str, object]] = []
-    for key in sorted(set(rapid_index) & set(trusted_index)):
-        for field, rapid_value in rapid_index[key].items():
-            trusted_value = trusted_index[key].get(field, "")
-            if rapid_value and trusted_value and rapid_value != trusted_value:
-                mismatches.append({"row_key": key, "field": field, "rapid_value": rapid_value, "trusted_value": trusted_value})
-    recognized = trusted_tool.strip().lower().replace(" ", "") in {item.replace(" ", "").lower() for item in OCR_QUEUE_TRUSTED_TOOLS}
-    status = "pass" if recognized and rapid_index and trusted_index and not missing and not extra and not mismatches else "diffs-present"
-    return {
-        "mode": "ocr-queue-trusted-diff-v1",
-        "gap_id": f"#{number}",
-        "status": status,
-        "trusted_tool": trusted_tool,
-        "trusted_tool_recognized": recognized,
-        "rapid_indexed_count": len(rapid_index),
-        "trusted_indexed_count": len(trusted_index),
-        "matched_count": len(set(rapid_index) & set(trusted_index)) - len(mismatches),
-        "mismatch_count": len(mismatches),
-        "missing_in_trusted_count": len(missing),
-        "extra_in_trusted_count": len(extra),
-        "mismatches": mismatches[:25],
-        "commercial_grade_evidence": status == "pass",
-        "reportability_decision": {
-            "decision": "trusted-diff-passed" if status == "pass" else "do-not-use-ocr-output-as-engine-validated-finding",
-            "blockers": [] if status == "pass" else [blocker],
-        },
-    }
+    return compare_trusted_rows(
+        rapid_index,
+        trusted_index,
+        trusted_tool=trusted_tool,
+        recognized_tools=OCR_QUEUE_TRUSTED_TOOLS,
+        mode="ocr-queue-trusted-diff-v1",
+        key_label="row_key",
+        failed_decision="do-not-use-ocr-output-as-engine-validated-finding",
+        blockers=[blocker],
+        identity=(),
+        gap_id=f"#{number}",
+        every_field=True,
+    )
 
 
 def index_ocr_queue_trusted_rows(number: int, rows: Sequence[Mapping[str, object]]) -> dict[str, dict[str, str]]:

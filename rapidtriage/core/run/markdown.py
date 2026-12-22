@@ -107,6 +107,9 @@ def apply_report_disclosures(markdown: str, summary_payload: Mapping[str, object
     markdown = _DOC_MATCH_LINE_RE.sub(lambda match: f"- 문서 키워드 일치(후보 중): {match.group(1)}", markdown)
     markdown = markdown.replace("Deep - uncapped extraction", "Deep - extraction without size limits")
     section = build_disclosure_section(disclosures)
+    for step in summary_payload.get("steps") or []:
+        if isinstance(step, Mapping) and step.get("name") == "persist" and step.get("warning_messages"):
+            section = section.rstrip("\n") + "\n" + "\n".join(f"- 케이스 DB: {message}" for message in step["warning_messages"]) + "\n"
     plan_section = build_plan_section(summary_payload.get("plan"))
     if plan_section:
         section = section.rstrip("\n") + "\n\n" + plan_section
@@ -203,7 +206,7 @@ def build_disclosure_section(disclosures: Mapping[str, object]) -> str:
             lines.append(f"- {label}: `{registry.get(key)}`")
     tools = disclosures.get("missing_tools") if isinstance(disclosures.get("missing_tools"), Mapping) else {}
     missing = [f"{name} — {info.get('note')}" for name, info in tools.items() if isinstance(info, Mapping) and not info.get("available")]
-    lines.append("- 누락 도구: " + ("; ".join(missing) if missing else "없음"))
+    lines.append("- 누락 도구: " + ("; ".join(missing) if missing else "없음" if tools else "확인 기록 없음"))
     caps = disclosures.get("caps") if isinstance(disclosures.get("caps"), Mapping) else {}
     if caps:
         lines.append("- 상한/절단 적용 단계 (결과가 전수가 아님):")
@@ -211,7 +214,7 @@ def build_disclosure_section(disclosures: Mapping[str, object]) -> str:
             shown = ", ".join(str(item) for item in list(flags)[:8])
             lines.append(f"  - `{step}`: {shown}")
     else:
-        lines.append("- 상한/절단 적용 단계: 없음")
+        lines.append("- 상한/절단 적용 단계: " + ("없음" if "caps" in disclosures else "기록 없음"))
     excluded = disclosures.get("timeline_excluded") if isinstance(disclosures.get("timeline_excluded"), Mapping) else {}
     if excluded:
         lines.append(
@@ -256,6 +259,9 @@ def build_disclosure_section(disclosures: Mapping[str, object]) -> str:
             f"- 행 단위 절단: 원문 일부만 보존 {row_truncation.get('payload_truncated_rows', 0)}건,"
             f" 표시용 미리보기만 절단 {row_truncation.get('preview_truncated_rows', 0)}건 ({steps})"
         )
+    for name, builds in (disclosures.get("reused_from_other_builds") or {}).items():
+        shown = ", ".join(f"{str(build['package_source_sha256'])[:12]} (Python {build['python_version']})" if build["package_source_sha256"] else "기록 없음" for build in builds)
+        lines.append(f"- `{name}`: 다른 빌드가 만든 산출물 재사용 — 만든 빌드 {shown}")
     notes = disclosures.get("collection_notes") if isinstance(disclosures.get("collection_notes"), Mapping) else {}
     for kind, items in notes.items():
         lines.append(f"- `{kind}` 수집 메모: {'; '.join(str(item) for item in items)}")

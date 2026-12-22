@@ -546,6 +546,42 @@ describe("summary rules (§4.3)", () => {
       ).detail,
     ).toBe("Y helper");
   });
+  it("timers, package changes, login items and installations show what they start or change", () => {
+    const row = (type: string, details: Record<string, unknown>) => summarizeArtifact(type, details, "/f");
+    expect(
+      row("linux-systemd-timer", {
+        unit_name: "a.timer",
+        schedule: ["OnBootSec=5min", "OnCalendar=daily"],
+        exec_start: ["/tmp/a.sh"],
+        activates: "a.service",
+      }),
+    ).toEqual({ title: "a.timer", detail: "OnBootSec=5min, OnCalendar=daily · /tmp/a.sh" });
+    expect(
+      row("linux-package-event", {
+        package: "nmap",
+        version: "7.40",
+        action: "install",
+        requested_by: "jxs (1005)",
+      }),
+    ).toEqual({ title: "nmap 7.40", detail: "install · jxs (1005)" });
+    expect(
+      row("macos-login-item", {
+        item_name: "Sync",
+        program: "/Library/Sync/agent",
+        user: "kim",
+        developer_name: "",
+      }),
+    ).toEqual({ title: "Sync", detail: "/Library/Sync/agent · kim" });
+    expect(
+      row("macos-install-history", { name: "OS X", version: "10.9", process_name: "Installer" }),
+    ).toEqual({
+      title: "OS X 10.9",
+      detail: "Installer",
+    });
+    expect(
+      row("macos-shell-history", { command: "ls", user: "kim", shell_history: ".zsh_history" }).title,
+    ).toBe("ls");
+  });
   it("kakaotalk-memory-*: a Korean label, never the internal token (`dump-skipped`); file name as detail", () => {
     expect(
       summarizeArtifact(

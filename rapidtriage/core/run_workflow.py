@@ -516,7 +516,7 @@ def build_run_workflow_contract(
             ],
             sort_keys=True,
             separators=(",", ":"),
-        ).encode("utf-8")
+        ).encode("utf-8", "backslashreplace")
     ).hexdigest()
 
     return {

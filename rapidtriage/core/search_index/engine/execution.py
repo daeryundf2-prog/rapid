@@ -3,13 +3,15 @@
 from __future__ import annotations
 
 import sqlite3
-from collections.abc import Callable, Iterable, Mapping
+from collections import Counter
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from ..query import ParsedQuery, QueryError, parse_query
+from ..row_values import NO_MATCH_NOTE
 from ..schema import INDEX_VERSION
-from ..textutil import ms_to_iso
+from ..textutil import fold, ms_to_iso
 from .aggregates import BUCKETS, EMPTY_FACETS, build_aggregates
 from .budget import Budget, Interrupted
 from .compiler import HashsetResolver, ReviewProvider, SearchOptions
@@ -81,6 +83,27 @@ def truncated_warning(meta: Mapping[str, object], domains: Iterable[str]) -> str
     return f"색인 상한에서 본문 일부가 잘린 행이 있어 그 부분은 검색되지 않습니다({detail})"
 
 
+def stale_index_warnings(reasons: Sequence[str]) -> list[str]:
+    if not reasons:
+        return []
+    return [f"검색 색인이 최신이 아니어서 빠지거나 옛 결과가 나올 수 있습니다: {'; '.join(reasons)}. 색인을 다시 만드세요"]
+
+
+def _shared_value_warnings(meta: Mapping[str, object], terms: Iterable[tuple[str, str]]) -> list[str]:
+    """Large artifact types whose rows all hold a searched value that is not indexed per row."""
+    summary = meta.get("summary") if isinstance(meta.get("summary"), Mapping) else {}
+    shared = summary.get("shared_values") if isinstance(summary.get("shared_values"), Mapping) else {}
+    found: list[str] = []
+    for _name, literal in terms:
+        for artifact_type, values in shared.items():
+            found.extend(
+                f"'{literal}'은(는) {artifact_type} 유형의 모든 행에 있는 값({field})이라 행마다 색인하지 않았습니다. 이 행들은 type:{artifact_type}로 보세요"
+                for field, value in values.items()
+                if fold(literal) in fold(str(value))
+            )
+    return list(dict.fromkeys(found))
+
+
 def run_query(
     index_path: Path,
     meta: Mapping[str, object],
@@ -90,7 +113,7 @@ def run_query(
     review_provider: ReviewProvider | None = None,
     review_lookup: Callable[[list[dict[str, object]]], None] | None = None,
     hashset_resolver: HashsetResolver | None = None,
-    stale: bool = False,
+    stale_reasons: Sequence[str] = (),
 ) -> dict[str, object]:
     """Execute one ``search/query`` request (plan §3.2 response shape). Raises :class:`QueryError` for 4xx."""
     parsed = parse_query(request.q)
@@ -103,7 +126,7 @@ def run_query(
     sort = "ts" if request.view == "timeline" and request.sort == "relevance" else request.sort
     try:
         with SearchIndex(index_path, meta, budget=budget) as index:
-            return _run_query(index, parsed, request, sort, limit, budget, review_provider, review_lookup, hashset_resolver, stale)
+            return _run_query(index, parsed, request, sort, limit, budget, review_provider, review_lookup, hashset_resolver, stale_reasons)
     except (sqlite3.OperationalError, sqlite3.IntegrityError, OverflowError) as exc:
         raise _sql_error(exc) from exc
     except sqlite3.DatabaseError as exc:
@@ -138,7 +161,7 @@ def _run_query(
     review_provider: ReviewProvider | None,
     review_lookup: Callable[[list[dict[str, object]]], None] | None,
     hashset_resolver: HashsetResolver | None,
-    stale: bool,
+    stale_reasons: Sequence[str],
 ) -> dict[str, object]:
     meta = index.meta
     qhash = query_hash(request.q, request.options, request.collapse, index.build_id)
@@ -147,6 +170,8 @@ def _run_query(
     cursor_sort: str | None = None
     if request.cursor:
         key, row_id, direction, cursor_sort = decode_cursor(request.cursor, qhash, sort)
+        if cursor_sort == "path":
+            key = _path_key_of(index.connection, row_id)
         after = (key, row_id)
     wants_full = request.aggregates or sort != "relevance" or (cursor_sort is not None and cursor_sort != "relevance")
     prepared = index.prepare(
@@ -155,8 +180,8 @@ def _run_query(
     ctx = prepared.ctx
     warnings = ctx.warnings
     missing_hash_counts = index.hash_coverage(ctx.hash_algorithms, warnings)
-    if stale:
-        warnings.append("색인이 처리 작업 출력보다 오래되었습니다. 결과가 최신이 아닐 수 있습니다")
+    warnings.extend(stale_index_warnings(stale_reasons))
+    warnings.extend(_shared_value_warnings(meta, ctx.text_terms))
     truncated_reason = _regex_pre_pass(index, prepared, warnings)
     connection = index.connection
     total: int | None = None
@@ -246,6 +271,8 @@ def _run_query(
         facets = {"exact": False, **EMPTY_FACETS}
     if capped:
         warnings.append(f"결과가 {TOTAL_CAP:,}건을 넘어 건수·집계는 처음 {TOTAL_CAP:,}건 기준입니다")
+    if ctx.text_terms and total == 0:
+        warnings.append(NO_MATCH_NOTE)
     if ctx.text_terms or ctx.regex_jobs:
         message = truncated_warning(meta, {domain for domain in matched_domains if domain})
         if message:
@@ -269,7 +296,7 @@ def _run_query(
         },
         "facets": facets,
         "histogram": histogram,
-        "index": {"build_id": index.build_id, "built_at": meta.get("built_at"), "stale": stale, "tokenizer": index.tokenizer, "index_tokenizer": index.tokenizer},
+        "index": {"build_id": index.build_id, "built_at": meta.get("built_at"), "stale": bool(stale_reasons), "stale_reasons": list(stale_reasons), "tokenizer": index.tokenizer, "index_tokenizer": index.tokenizer},
         "elapsed_ms": budget.elapsed_ms(),
         "truncated": truncated_reason is not None,
         "truncated_reason": truncated_reason,
@@ -317,10 +344,18 @@ def _page_cursors(
         return None, None
     first, last = page_rows[0], page_rows[-1]
     has_next, has_previous = (more, resumed) if direction == "next" else (True, more)
-    return (
-        encode_cursor(qhash, sort, effective, last[2], last[0], "next") if has_next else None,
-        encode_cursor(qhash, sort, effective, first[2], first[0], "prev") if has_previous else None,
-    )
+
+    def cursor(row: tuple[int, int, object], towards: str) -> str:
+        # WHY: an evidence path can be 32,767 characters, longer than a request may carry; the row names it.
+        return encode_cursor(qhash, sort, effective, "" if effective == "path" else row[2], row[0], towards)
+
+    return cursor(last, "next") if has_next else None, cursor(first, "prev") if has_previous else None
+
+
+def _path_key_of(connection: sqlite3.Connection, row_id: int) -> str:
+    """The path sort key of a page entry (a row, or the first row of its group: both have one path)."""
+    row = connection.execute("SELECT path_fold FROM search_doc WHERE doc_id = ?", (row_id,)).fetchone()
+    return str(row[0]) if row is not None else ""
 
 
 def _fast_page(
@@ -488,10 +523,12 @@ def run_hashes(
         warnings: list[str] = []
         missing_hash_counts = index.hash_coverage((algorithm for algorithm, _ in hashes), warnings)
         hits: dict[tuple[str, str], list[int]] = {}
+        counts: Counter[tuple[str, str]] = Counter()
         for algorithm, value, doc_id in connection.execute(
             "SELECT h.algorithm, h.value, h.doc_id FROM temp.wanted w JOIN search_hash h ON h.algorithm = w.algorithm AND h.value = w.value ORDER BY h.doc_id"
         ):
             bucket = hits.setdefault((str(algorithm), str(value)), [])
+            counts[str(algorithm), str(value)] += 1
             if len(bucket) < docs_per_hash:
                 bucket.append(int(doc_id))
         tz = index.tz(None)
@@ -502,7 +539,7 @@ def run_hashes(
             budget.check()
         for (algorithm, value), ids in sorted(hits.items()):
             docs = [_row_payload(details[doc_id], tz=tz, terms=[], regexes=[], highlight=False, ts_kinds=None) for doc_id in ids if doc_id in details]
-            matched.append({"hash": value, "algorithm": algorithm, "docs": docs, "doc_count": len(docs)})
+            matched.append({"hash": value, "algorithm": algorithm, "docs": docs, "doc_count": counts[algorithm, value]})
         unique = int(connection.execute("SELECT COUNT(*) FROM temp.wanted").fetchone()[0])
     return {
         "matched": matched,

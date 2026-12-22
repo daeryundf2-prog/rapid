@@ -1,4 +1,5 @@
 import type { GridRow } from "../../contracts/collection";
+import { plainText } from "../../contracts/evidenceText";
 import type { RowRef } from "../../contracts/rowRef";
 import { flatValue, isScalarish } from "../../utils/flatValue";
 import type { CellValue, ColumnSpec } from "./types";
@@ -15,9 +16,9 @@ export function compareValues(a: CellValue, b: CellValue): number {
 }
 
 export function displayText(spec: ColumnSpec, row: GridRow): string {
-  if (spec.format) return spec.format(row);
+  if (spec.format) return plainText(spec.format(row));
   const value = spec.value(row);
-  return value === null || value === undefined ? "" : String(value);
+  return value === null || value === undefined ? "" : plainText(String(value));
 }
 
 const haystacks = new WeakMap<GridRow, string>();

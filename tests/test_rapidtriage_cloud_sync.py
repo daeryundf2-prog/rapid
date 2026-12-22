@@ -290,6 +290,21 @@ class CloudSyncOtherClientTests(unittest.TestCase):
         self.assertTrue(files[0].details["deleted"])
         self.assertTrue(files[0].details["shared"])
 
+    def test_backup_and_sync_with_only_its_log_says_that_the_log_has_events(self) -> None:
+        """CFReDS 2015 PC image: ``user_default`` keeps ``sync_log.log`` only (CCleaner removed the databases). The log has
+        the uploads of the published answers, but the row said that there was no source with events."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            base = appdata_local(root) / "Google" / "Drive" / "user_default"
+            base.mkdir(parents=True)
+            line = "2015-03-23 16:32:35,072 -0400 INFO pid=2576 4004:LocalWatcher common.aggregator:114 Received event"
+            (base / "sync_log.log").write_text(line, encoding="utf-8")
+            rows, _provider = collect(root)
+        [row] = of(rows, "cloud-sync-inventory", "google-drive")
+        self.assertEqual(row.details["file_roles"], {"sync-log": 1})
+        [reason] = row.details["inventory_reasons"]
+        self.assertIn("sync_log.log", reason)
+
     def test_mybox_is_inventoried_and_the_web_origin_is_not_a_client(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

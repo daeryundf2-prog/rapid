@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import mimetypes
 from pathlib import Path
-from urllib.parse import quote
 
 from ....core.docs import SUPPORTED_DOC_EXTS
+from ....core.evidence_text import quote_path as quote
 from ..constants import (
     DOCUMENT_PREVIEW_MAX_BYTES,
     EMAIL_PREVIEW_MAX_BYTES,

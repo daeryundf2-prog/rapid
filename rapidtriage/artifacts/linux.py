@@ -1,56 +1,64 @@
 from __future__ import annotations
 
+import bz2
 import datetime as dt
+import gzip
 import hashlib
+import io
 import json
+import lzma
 import re
 import shlex
-from collections.abc import Generator, Iterable
+from collections.abc import Generator, Iterable, Mapping
 from pathlib import Path
 
 from ..core.models import ArtifactRecord
-from ._shared import hashed_source_or_refusal
+from ._shared import (
+    collection_error_record,
+    guarded_records,
+    hashed_source_or_refusal,
+    unpacked_prefix,
+)
 from ._walk import sorted_evidence_files
+from .linux_accounts import shadow_accounts
 from .linux_login import collect_login_accounting
+from .linux_packages import apt_transactions, rpm_events
+from .linux_units import timer_details, unit_index
+from .windows.system_extras.ssh import b64_blob, parse_public_key_line
 
 PARSER_VERSION = "linux-system-v2"
 SKIP_USERS = {"daemon", "nobody", "sync", "shutdown", "halt", "mail", "news", "uucp", "operator", "games"}
-MAX_TEXT_BYTES = 4 * 1024 * 1024
-MAX_LOG_LINES = 5000
-AUTH_LOG_RELATIVE_PATHS = (
-    ("var", "log", "auth.log"),
-    ("var", "log", "auth.log.1"),
-    ("var", "log", "secure"),
-    ("var", "log", "secure.1"),
-)
-AUDIT_LOG_RELATIVE_PATHS = (
-    ("var", "log", "audit", "audit.log"),
-    ("var", "log", "audit", "audit.log.1"),
-)
+MAX_TEXT_BYTES = 16 * 1024 * 1024
+MAX_LOG_LINES = 100_000
+LOG_DIRECTORY = ("var", "log")
+AUTH_LOG_NAMES = ("auth.log", "secure")
+AUDIT_LOG_DIRECTORY = ("var", "log", "audit")
 DPKG_STATUS = ("var", "lib", "dpkg", "status")
-DPKG_LOG_RELATIVE_PATHS = (
-    ("var", "log", "dpkg.log"),
-    ("var", "log", "dpkg.log.1"),
-)
+# WHY: evidence file names of logrotate(8): numbered or dated (dateext) copies, compressed with the program named by ``compresscmd``.
+ROTATION = re.compile(r"(?:\.(?P<number>\d{1,4})|-(?P<date>\d{8}))?(?P<compression>\.(?:gz|bz2|xz|zst|lz4|Z))?")
+DECOMPRESSORS = {".gz": gzip.open, ".bz2": bz2.open, ".xz": lzma.open}
 DOCKER_CONTAINER_ROOT = ("var", "lib", "docker", "containers")
 SHELL_HISTORY_NAMES = (".bash_history", ".zsh_history", ".sh_history", ".ash_history")
-SYSTEMD_DIRS = (
-    ("etc", "systemd", "system"),
-    ("usr", "lib", "systemd", "system"),
-    ("lib", "systemd", "system"),
-)
+SYSTEMD_ROOTS = (("etc", "systemd"), ("usr", "lib", "systemd"), ("lib", "systemd"))
 CRON_PATHS = (
     ("etc", "crontab"),
     ("etc", "cron.d"),
     ("var", "spool", "cron"),
 )
-AUTH_PATTERNS = (
-    ("ssh-accepted", re.compile(r"Accepted \S+ for (?P<user>\S+) from (?P<src_ip>\S+) port (?P<src_port>\d+)")),
-    ("ssh-failed", re.compile(r"Failed \S+ for (?:invalid user )?(?P<user>\S+) from (?P<src_ip>\S+) port (?P<src_port>\d+)")),
-    ("sudo-command", re.compile(r"sudo: +(?P<user>\S+) .*COMMAND=(?P<command>.+)$")),
-    ("user-added", re.compile(r"(?:useradd|adduser).*(?:new user|name=)(?P<user>[A-Za-z0-9_.-]+)?")),
-    ("cron-command", re.compile(r"CRON\[(?P<pid>\d+)\].*CMD \((?P<command>.+)\)")),
+# WHY: format of a syslog line: BSD time (RFC 3164: no year, no zone) or RFC 3339 time, host, program, message.
+SYSLOG_LINE = re.compile(
+    r"^(?P<stamp>[A-Z][a-z]{2} [ \d]\d \d\d:\d\d:\d\d|\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\S*)"
+    r"\s+\S+\s+(?P<program>[^\s:\[]+)(?:\[(?P<pid>\d+)\])?: ?(?P<message>.*)$"
 )
+REPEATED_MESSAGE = re.compile(r"message repeated (?P<count>\d+) times: \[ ?(?P<message>.*)\]$")
+MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+# WHY: evidence attribution: a user name is typed by the remote side and can hold spaces or a whole fake log message, so each
+# message is matched from its start, for its program, up to the last " from <address> port <number>".
+SSHD_RESULT = re.compile(
+    r"(?P<result>Accepted|Failed) \S+ for (?P<invalid>invalid user )?(?P<user>.*) from (?P<src_ip>\S+) port (?P<src_port>\d+)"
+)
+NEW_USER = re.compile(r"new user: name=(?P<user>[^,]+)")
+CRON_COMMAND = re.compile(r"\((?P<user>[^)]*)\) CMD \((?P<command>.*)\)\s*$")
 SUSPICIOUS_COMMAND_TOKENS = (
     "curl ",
     "wget ",
@@ -85,16 +93,20 @@ class LinuxSystemArtifactsProvider:
         yield from collect_login_accounting(root)
         if not looks_like_linux_evidence(root):
             return
-        yield from collect_linux_users(root)
+        yield from guarded_records(self.name, root / "etc" / "passwd", collect_linux_users(root))
         for user_root in iter_linux_user_homes(root):
-            yield from collect_shell_history(user_root)
-            yield from collect_ssh_artifacts(user_root)
-        yield from collect_auth_logs(root)
-        yield from collect_auditd_logs(root)
-        yield from collect_package_artifacts(root)
-        yield from collect_container_artifacts(root)
-        yield from collect_cron(root)
-        yield from collect_systemd_units(root)
+            yield from guarded_records(self.name, user_root, collect_shell_history(user_root))
+            yield from guarded_records(self.name, user_root / ".ssh", collect_ssh_artifacts(user_root))
+        for collector in (
+            collect_auth_logs,
+            collect_auditd_logs,
+            collect_package_artifacts,
+            collect_package_transactions,
+            collect_container_artifacts,
+            collect_cron,
+            collect_systemd_units,
+        ):
+            yield from guarded_records(self.name, root, collector(root), collector=collector.__name__)
 
 
 def looks_like_linux_evidence(root: Path) -> bool:
@@ -106,6 +118,7 @@ def looks_like_linux_evidence(root: Path) -> bool:
             root / "var" / "log",
             root / "home",
             root / "root",
+            *(root.joinpath(*parts) for parts in (*SYSTEMD_ROOTS, *CRON_PATHS, DPKG_STATUS, DOCKER_CONTAINER_ROOT)),
         )
     )
 
@@ -138,6 +151,11 @@ def source_record(
     )
 
 
+def line_locator(index: int) -> dict[str, object]:
+    """``source_index`` counts from 0; the line number an editor shows is ``source_offset``."""
+    return {"source_index": index, "source_offset": index + 1, "source_offset_unit": "line"}
+
+
 def collect_linux_users(root: Path) -> Iterable[ArtifactRecord]:
     passwd_path = root / "etc" / "passwd"
     if not passwd_path.is_file():
@@ -145,14 +163,20 @@ def collect_linux_users(root: Path) -> Iterable[ArtifactRecord]:
             yield linux_user_record(user_root.name, str(user_root), "", "", source_path=user_root)
         return
     source_hashes, lines = yield from hashed_text_lines(passwd_path)
+    shadow: dict[str, dict[str, object]] = {}
+    shadow_path = root / "etc" / "shadow"
+    if shadow_path.is_file():
+        shadow_hashes, shadow_lines = yield from hashed_text_lines(shadow_path)
+        shadow = shadow_accounts(shadow_lines, source={"shadow_source_path": str(shadow_path.resolve()), "shadow_source_hashes": shadow_hashes})
     for index, line in enumerate(lines):
         if not line or line.startswith("#"):
             continue
         parts = line.split(":")
         if len(parts) < 7:
             continue
-        user, _, uid, gid, gecos, home, shell = parts[:7]
-        if user.lower() in SKIP_USERS:
+        user, password, uid, gid, gecos, home, shell = parts[:7]
+        # WHY: a system account that can log on or holds uid 0 is evidence of tampering, not noise.
+        if user.lower() in SKIP_USERS and uid != "0" and not is_login_shell(shell):
             continue
         yield linux_user_record(
             user,
@@ -164,6 +188,7 @@ def collect_linux_users(root: Path) -> Iterable[ArtifactRecord]:
             source_index=index,
             gid=gid,
             gecos=gecos,
+            password=shadow.get(user, {}) if password == "x" else next(iter(shadow_accounts([f"{user}:{password}:::::::"]).values())),
         )
 
 
@@ -178,6 +203,7 @@ def linux_user_record(
     source_index: int | None = None,
     gid: str = "",
     gecos: str = "",
+    password: Mapping[str, object] | None = None,
 ) -> ArtifactRecord:
     details: dict[str, object] = {
         "parser": "linux-user-inventory",
@@ -192,11 +218,14 @@ def linux_user_record(
         "home": home,
         "shell": shell,
         "risk_flags": linux_user_risk_flags(uid=uid, shell=shell),
+        **(password or {}),
     }
+    if details.get("password_status") == "empty":
+        details["risk_flags"].append("login-without-password")
     if source_hashes:
         details["source_hashes"] = source_hashes
     if source_index is not None:
-        details["source_index"] = source_index
+        details.update(line_locator(source_index))
     return ArtifactRecord(
         provider=LinuxSystemArtifactsProvider.name,
         artifact_type="linux-user-profile",
@@ -210,16 +239,21 @@ def linux_user_risk_flags(*, uid: str, shell: str) -> list[str]:
     flags: list[str] = []
     if uid == "0":
         flags.append("uid-zero-account")
-    if shell and not shell.endswith(("nologin", "false")):
+    # WHY: format rule (passwd(5)): an empty shell field means /bin/sh.
+    if is_login_shell(shell) if shell else uid:
         flags.append("interactive-shell")
     return flags
+
+
+def is_login_shell(shell: str) -> bool:
+    return bool(shell) and shell.rsplit("/", 1)[-1] not in {"nologin", "false", "true", "sync", "shutdown", "halt"}
 
 
 def iter_linux_user_homes(root: Path) -> Iterable[Path]:
     home_root = root / "home"
     if home_root.is_dir():
         for candidate in sorted(home_root.iterdir(), key=lambda item: item.name.lower()):
-            if candidate.is_dir() and candidate.name.lower() not in SKIP_USERS:
+            if candidate.is_dir():
                 yield candidate
     root_home = root / "root"
     if root_home.is_dir():
@@ -231,27 +265,59 @@ def collect_shell_history(user_root: Path) -> Iterable[ArtifactRecord]:
         path = user_root / name
         if not path.is_file():
             continue
-        source_hashes, lines = yield from hashed_text_lines(path)
-        for index, raw_line in enumerate(lines):
-            command, timestamp = parse_shell_history_line(raw_line)
-            if not command:
-                continue
-            flags = command_risk_flags(command)
-            yield source_record(
-                "linux-shell-history",
-                path,
-                source_hashes,
-                {
-                    "source_index": index,
-                    "user": user_root.name,
-                    "shell_history": name,
-                    "command": command,
-                    "timestamp": timestamp,
-                    "risk_flags": flags,
-                    "risk_score": command_risk_score(flags),
-                },
-                artifact_type="linux-shell-history",
-            )
+        source_hashes, rows = yield from shell_history_rows(path, name, user_root.name)
+        for row in rows:
+            yield source_record("linux-shell-history", path, source_hashes, row, artifact_type="linux-shell-history")
+
+
+def shell_history_rows(
+    path: Path, name: str, user: str, *, zsh: bool | None = None, provider: str = "linux-system-artifacts"
+) -> Generator[ArtifactRecord, None, tuple[dict[str, str], list[dict[str, object]]]]:
+    """Fields of each command in a history file; ``zsh`` when the name alone does not tell its format."""
+    zsh = name == ".zsh_history" if zsh is None else zsh
+    source_hashes, lines = yield from hashed_text_lines(path, metafied=zsh, provider=provider)
+    rows = []
+    for index, command, timestamp, entry_index in history_commands(lines, joined=zsh):
+        flags = command_risk_flags(command)
+        rows.append(
+            {
+                **line_locator(index),
+                "user": user,
+                "shell_history": name,
+                "command": command,
+                "timestamp": timestamp,
+                "timestamp_line": entry_index + 1 if entry_index is not None else None,
+                "risk_flags": flags,
+                "risk_score": command_risk_score(flags),
+            }
+        )
+    return source_hashes, rows
+
+
+def history_commands(lines: list[str], *, joined: bool) -> Iterable[tuple[int, str, str, int | None]]:
+    """``(line index, command, time, index of the bash time line)`` of a shell history.
+
+    bash writes ``#<epoch>`` before a command when HISTTIMEFORMAT is set (readline histfile.c). A command of several
+    lines keeps its lines, so a line after the first one gets no time of its own, only the place of the time line.
+    zsh joins the lines of one command with a backslash (hist.c ``readhistline``): ``joined``."""
+    stamp, stamp_index = "", None
+    index = 0
+    while index < len(lines):
+        first, line = index, lines[index]
+        index += 1
+        while joined and line.endswith("\\") and index < len(lines):
+            line = f"{line[:-1]}\n{lines[index]}"
+            index += 1
+        if match := HISTORY_TIME_LINE.match(line):
+            stamp, stamp_index = isoformat_from_unix(match[1]), first
+            continue
+        command, timestamp = parse_shell_history_line(line)
+        if command:
+            yield first, command, timestamp or stamp, stamp_index
+        stamp = ""
+
+
+HISTORY_TIME_LINE = re.compile(r"^#(\d{9,11})$")
 
 
 def parse_shell_history_line(line: str) -> tuple[str, str]:
@@ -265,10 +331,13 @@ def collect_ssh_artifacts(user_root: Path) -> Iterable[ArtifactRecord]:
     ssh_dir = user_root / ".ssh"
     if not ssh_dir.is_dir():
         return
-    authorized = ssh_dir / "authorized_keys"
-    if authorized.is_file():
+    for name in ("authorized_keys", "authorized_keys2"):
+        authorized = ssh_dir / name
+        if not authorized.is_file():
+            continue
         source_hashes, lines = yield from hashed_text_lines(authorized)
         for index, line in enumerate(lines):
+            line = line.strip()
             if not line or line.startswith("#"):
                 continue
             parsed = parse_authorized_key(line)
@@ -277,27 +346,36 @@ def collect_ssh_artifacts(user_root: Path) -> Iterable[ArtifactRecord]:
                 authorized,
                 source_hashes,
                 {
-                    "source_index": index,
+                    **line_locator(index),
                     "user": user_root.name,
                     **parsed,
                     "risk_flags": ssh_key_risk_flags(parsed),
                 },
                 artifact_type="linux-ssh-authorized-key",
             )
-    known_hosts = ssh_dir / "known_hosts"
-    if known_hosts.is_file():
+    for name in ("known_hosts", "known_hosts2", "known_hosts.old"):
+        known_hosts = ssh_dir / name
+        if not known_hosts.is_file():
+            continue
         source_hashes, lines = yield from hashed_text_lines(known_hosts)
         for index, line in enumerate(lines):
-            if not line or line.startswith("#"):
+            parts = line.split()
+            if not parts or parts[0].startswith("#"):
                 continue
+            # WHY: sshd(8), SSH_KNOWN_HOSTS FILE FORMAT: "@cert-authority" or "@revoked" may stand before the host.
+            marker = parts.pop(0) if parts[0].startswith("@") else ""
+            key = parse_public_key_line(" ".join(parts[1:]))
             yield source_record(
                 "linux-ssh-known-hosts",
                 known_hosts,
                 source_hashes,
                 {
-                    "source_index": index,
+                    **line_locator(index),
                     "user": user_root.name,
-                    "host_pattern": line.split()[0] if line.split() else "",
+                    "host_pattern": parts[0] if parts else "",
+                    "marker": marker,
+                    "key_type": key["key_type"],
+                    "fingerprint_sha256": key["fingerprint_sha256"],
                     "raw_preview": line[:240],
                 },
                 artifact_type="linux-ssh-known-host",
@@ -305,20 +383,18 @@ def collect_ssh_artifacts(user_root: Path) -> Iterable[ArtifactRecord]:
 
 
 def parse_authorized_key(line: str) -> dict[str, object]:
-    parts = shlex.split(line, comments=False, posix=True)
-    key_index = next((index for index, part in enumerate(parts) if part.startswith(("ssh-", "ecdsa-", "sk-"))), -1)
-    if key_index < 0:
-        return {"key_type": "", "key_comment": "", "options": "", "raw_preview": line[:240]}
-    options = " ".join(parts[:key_index])
-    key_type = parts[key_index]
-    key_body = parts[key_index + 1] if len(parts) > key_index + 1 else ""
-    key_comment = " ".join(parts[key_index + 2 :])
+    parsed = parse_public_key_line(line)
+    key_type, options, comment = (str(parsed[name]) for name in ("key_type", "options", "key_comment"))
+    if not key_type:
+        return {"key_type": "", "key_comment": "", "options": "", "key_sha256": "", "fingerprint_sha256": "", "raw_preview": line[:240]}
+    blob = b64_blob(line[line.index(key_type) + len(key_type) :].split()[0])
     return {
         "key_type": key_type,
-        "key_comment": key_comment,
+        "key_comment": comment,
         "options": options,
-        "key_sha256": hashlib.sha256(key_body.encode("utf-8")).hexdigest() if key_body else "",
-        "raw_preview": f"{options} {key_type} <key-redacted> {key_comment}".strip(),
+        "key_sha256": hashlib.sha256(blob).hexdigest() if blob else "",
+        "fingerprint_sha256": parsed["fingerprint_sha256"],
+        "raw_preview": f"{options} {key_type} <key-redacted> {comment}".strip(),
     }
 
 
@@ -333,22 +409,22 @@ def ssh_key_risk_flags(parsed: dict[str, object]) -> list[str]:
 
 
 def collect_auth_logs(root: Path) -> Iterable[ArtifactRecord]:
-    for relative_parts in AUTH_LOG_RELATIVE_PATHS:
-        path = root.joinpath(*relative_parts)
-        if not path.is_file():
-            continue
+    for path in rotated_logs(root.joinpath(*LOG_DIRECTORY), AUTH_LOG_NAMES):
         source_hashes, lines = yield from hashed_text_lines(path, max_lines=MAX_LOG_LINES)
+        years_left = years_before_last_line(lines)
         for index, line in enumerate(lines):
             parsed = parse_auth_log_line(line)
             if not parsed:
                 continue
+            if not parsed["timestamp"]:
+                parsed["years_before_last_line"] = years_left[index]
             flags = auth_log_risk_flags(parsed)
             yield source_record(
                 "linux-auth-log",
                 path,
                 source_hashes,
                 {
-                    "source_index": index,
+                    **line_locator(index),
                     **parsed,
                     "risk_flags": flags,
                     "risk_score": auth_log_risk_score(flags),
@@ -358,10 +434,7 @@ def collect_auth_logs(root: Path) -> Iterable[ArtifactRecord]:
 
 
 def collect_auditd_logs(root: Path) -> Iterable[ArtifactRecord]:
-    for relative_parts in AUDIT_LOG_RELATIVE_PATHS:
-        path = root.joinpath(*relative_parts)
-        if not path.is_file():
-            continue
+    for path in rotated_logs(root.joinpath(*AUDIT_LOG_DIRECTORY), ("audit.log",)):
         source_hashes, lines = yield from hashed_text_lines(path, max_lines=MAX_LOG_LINES)
         for index, line in enumerate(lines):
             parsed = parse_auditd_line(line)
@@ -373,7 +446,7 @@ def collect_auditd_logs(root: Path) -> Iterable[ArtifactRecord]:
                 path,
                 source_hashes,
                 {
-                    "source_index": index,
+                    **line_locator(index),
                     **parsed,
                     "risk_flags": flags,
                     "risk_score": auditd_risk_score(flags),
@@ -385,7 +458,8 @@ def collect_auditd_logs(root: Path) -> Iterable[ArtifactRecord]:
 def parse_auditd_line(line: str) -> dict[str, object]:
     if "type=" not in line or "msg=audit(" not in line:
         return {}
-    fields = dict(re.findall(r"([A-Za-z_][A-Za-z0-9_]*)=(\"[^\"]*\"|\S+)", line))
+    # WHY: format rule: enriched records append the interpreted values after a 0x1D byte (auditd.conf log_format).
+    fields = dict(re.findall(r"([A-Za-z_][A-Za-z0-9_]*(?:\[\d+\])?)=(\"[^\"]*\"|[^\s']+)", line.partition("\x1d")[0]))
     event_type = fields.get("type", "")
     timestamp = ""
     serial = ""
@@ -394,26 +468,59 @@ def parse_auditd_line(line: str) -> dict[str, object]:
     if match:
         timestamp = isoformat_from_unix(match.group("epoch"))
         serial = match.group("serial")
+    result = fields.get("res", "")
     normalized = {
         "event_type": event_type,
         "timestamp": timestamp,
         "audit_serial": serial,
-        "uid": strip_quotes(fields.get("uid", "")),
-        "auid": strip_quotes(fields.get("auid", "")),
-        "ses": strip_quotes(fields.get("ses", "")),
-        "comm": strip_quotes(fields.get("comm", "")),
-        "exe": strip_quotes(fields.get("exe", "")),
-        "cwd": strip_quotes(fields.get("cwd", "")),
-        "name": strip_quotes(fields.get("name", "")),
-        "key": strip_quotes(fields.get("key", "")),
-        "success": strip_quotes(fields.get("success", "")),
+        "uid": audit_id(fields.get("uid", "")),
+        "auid": audit_id(fields.get("auid", "")),
+        "ses": audit_id(fields.get("ses", "")),
+        **{name: audit_text(fields.get(name, "")) for name in ("comm", "exe", "cwd", "name", "key", "acct", "addr")},
+        "command_line": audit_command_line(event_type, fields),
+        "success": fields.get("success") or {"success": "yes", "1": "yes", "failed": "no", "0": "no"}.get(result, result),
         "raw_preview": line[:1000],
     }
     return normalized if event_type else {}
 
 
+AUDIT_ID_UNSET = "4294967295"
+
+
+def audit_id(value: str) -> str:
+    """``(uid_t)-1`` is "unset" (no login session), as ausearch --interpret writes it."""
+    return "unset" if value == AUDIT_ID_UNSET else value
+
+
+def audit_bytes(value: str) -> bytes:
+    """An audit string: quoted, or hex when it holds a space, a quote or a byte outside ASCII (auparse ``au_unescape``)."""
+    if value.startswith('"'):
+        return value.strip('"').encode("utf-8", "surrogateescape")
+    if value == "(null)":
+        return b""
+    return bytes.fromhex(value) if re.fullmatch(r"(?:[0-9A-Fa-f]{2})+", value) else value.encode("utf-8", "surrogateescape")
+
+
+def audit_text(value: str) -> str:
+    # WHY: format rule: several rule keys of one record are joined with 0x01 (AUDIT_KEY_SEPARATOR).
+    return audit_bytes(value).decode("utf-8", "replace").rstrip("\0").replace("\x01", ", ")
+
+
+def audit_command_line(event_type: str, fields: dict[str, str]) -> str:
+    """Arguments of an EXECVE record, or the PROCTITLE text (the kernel keeps its first 128 bytes)."""
+    if event_type == "PROCTITLE":
+        return " ".join(part for part in audit_bytes(fields.get("proctitle", "")).decode("utf-8", "replace").split("\0") if part)
+    if event_type != "EXECVE":
+        return ""
+    parts: dict[int, dict[int, bytes]] = {}
+    for name, value in fields.items():
+        if match := re.fullmatch(r"a(\d+)(?:\[(\d+)\])?", name):
+            parts.setdefault(int(match[1]), {})[int(match[2] or 0)] = audit_bytes(value)
+    return shlex.join(b"".join(piece for _, piece in sorted(parts[number].items())).decode("utf-8", "replace") for number in sorted(parts))
+
+
 def auditd_risk_flags(parsed: dict[str, object]) -> list[str]:
-    blob = " ".join(str(parsed.get(key) or "").lower() for key in ("comm", "exe", "cwd", "name", "key", "raw_preview"))
+    blob = " ".join(str(parsed.get(key) or "").lower() for key in ("comm", "exe", "cwd", "name", "key", "command_line", "raw_preview"))
     flags: list[str] = []
     if suspicious_command_tokens(blob):
         flags.append("suspicious-command-token")
@@ -432,7 +539,7 @@ def auditd_risk_score(flags: list[str]) -> int:
 def collect_package_artifacts(root: Path) -> Iterable[ArtifactRecord]:
     status_path = root.joinpath(*DPKG_STATUS)
     if status_path.is_file():
-        source_hashes, lines = yield from hashed_text_lines(status_path, max_lines=MAX_LOG_LINES * 4)
+        source_hashes, lines = yield from hashed_text_lines(status_path, max_lines=None)
         for index, package in enumerate(parse_dpkg_status(lines)):
             yield source_record(
                 "linux-dpkg-status",
@@ -444,10 +551,7 @@ def collect_package_artifacts(root: Path) -> Iterable[ArtifactRecord]:
                 },
                 artifact_type="linux-package",
             )
-    for relative_parts in DPKG_LOG_RELATIVE_PATHS:
-        path = root.joinpath(*relative_parts)
-        if not path.is_file():
-            continue
+    for path in rotated_logs(root.joinpath(*LOG_DIRECTORY), ("dpkg.log",)):
         source_hashes, lines = yield from hashed_text_lines(path, max_lines=MAX_LOG_LINES)
         for row in parse_dpkg_log(lines):
             yield source_record(
@@ -461,6 +565,20 @@ def collect_package_artifacts(root: Path) -> Iterable[ArtifactRecord]:
             )
 
 
+def collect_package_transactions(root: Path) -> Iterable[ArtifactRecord]:
+    for directory, names, parser, read in (
+        (root.joinpath(*LOG_DIRECTORY, "apt"), ("history.log",), "linux-apt-history", apt_transactions),
+        (root.joinpath(*LOG_DIRECTORY), ("dnf.rpm.log", "yum.log"), "linux-rpm-log", rpm_events),
+    ):
+        for path in rotated_logs(directory, names):
+            source_hashes, lines = yield from hashed_text_lines(path)
+            years_left = years_before_last_line(lines)
+            for index, row in read(lines):
+                if not row["timestamp"]:
+                    row["years_before_last_line"] = years_left[index]
+                yield source_record(parser, path, source_hashes, {**line_locator(index), **row}, artifact_type="linux-package-event")
+
+
 def parse_dpkg_status(lines: list[str]) -> list[dict[str, object]]:
     packages: list[dict[str, object]] = []
     current: dict[str, str] = {}
@@ -470,7 +588,7 @@ def parse_dpkg_status(lines: list[str]) -> list[dict[str, object]]:
                 packages.append(dpkg_package_payload(current))
             current = {}
             continue
-        if ":" not in line or line.startswith(" "):
+        if ":" not in line or line[0] in " \t":
             continue
         key, value = line.split(":", 1)
         current[key] = value.strip()
@@ -499,12 +617,16 @@ def parse_dpkg_log(lines: list[str]) -> list[dict[str, object]]:
         is_status = parts[2] == "status"
         if is_status and len(parts) < 5:
             continue
+        # WHY: log format (dpkg(1), --log): "status <state> <package> <version>", else "<action> <package> <old> <new version>".
+        versions = [part for part in parts[5 if is_status else 4 :] if part != "<none>"]
         rows.append(
             {
-                "source_index": index,
+                **line_locator(index),
                 "timestamp": f"{parts[0]}T{parts[1]}",
+                "timestamp_timezone": "local-unknown",
                 "action": parts[2],
                 "package": parts[4 if is_status else 3].split(":", 1)[0],
+                "version": versions[-1] if versions else "",
                 **({"status": parts[3]} if is_status else {}),
                 "raw_preview": line[:1000],
             }
@@ -543,6 +665,8 @@ def parse_docker_container_config(path: Path, data: bytes) -> dict[str, object]:
         payload = json.loads(data.decode("utf-8"))
     except (UnicodeError, json.JSONDecodeError):
         return {}
+    if not isinstance(payload, dict):
+        return {}
     config = payload.get("Config") if isinstance(payload.get("Config"), dict) else {}
     return {
         "container_id": str(payload.get("ID") or path.parent.name),
@@ -563,29 +687,87 @@ def container_risk_flags(details: dict[str, object]) -> list[str]:
     return sorted(set(flags))
 
 
+def years_before_last_line(lines: list[str]) -> list[int]:
+    """For each line, how many year changes follow it in the file: a BSD syslog time has no year of its own."""
+    left = [0] * len(lines)
+    years, later = 0, 0
+    for index in range(len(lines) - 1, -1, -1):
+        if lines[index][:3] in MONTHS:
+            month = MONTHS.index(lines[index][:3]) + 1
+            # WHY: evidence order: lines of neighbouring months can change places without a new year.
+            if later and month - later > 1:
+                years += 1
+            later = month
+        left[index] = years
+    return left
+
+
 def parse_auth_log_line(line: str) -> dict[str, object]:
-    for event_type, pattern in AUTH_PATTERNS:
-        match = pattern.search(line)
-        if not match:
-            continue
-        data = {key: value for key, value in match.groupdict().items() if value}
+    header = SYSLOG_LINE.match(line)
+    if header is None:
+        return {}
+    message, repeated = header["message"], 1
+    if repeat := REPEATED_MESSAGE.match(message):
+        message, repeated = repeat["message"], int(repeat["count"])
+    event = auth_event(header["program"].lower(), message)
+    if not event:
+        return {}
+    stamp = header["stamp"]
+    return {
+        "timestamp": utc_from_rfc3339(stamp) if stamp[0].isdigit() else "",
+        "timestamp_hint": stamp,
+        "process_hint": header["program"],
+        "message": line,
+        "repeat_count": repeated,
+        **({"pid": header["pid"]} if header["pid"] else {}),
+        **event,
+    }
+
+
+def auth_event(program: str, message: str) -> dict[str, object]:
+    # WHY: log format: OpenSSH 9.8 split sshd: the session process logs as sshd-session.
+    if program.startswith("sshd") and (match := SSHD_RESULT.match(message)):
         return {
-            "event_type": event_type,
-            "timestamp_hint": line[:15].strip(),
-            "process_hint": process_hint(line),
-            "message": line,
-            **data,
+            "event_type": "ssh-accepted" if match["result"] == "Accepted" else "ssh-failed",
+            "user": match["user"],
+            "invalid_user": bool(match["invalid"]),
+            "src_ip": match["src_ip"],
+            "src_port": match["src_port"],
         }
+    if program == "sudo":
+        return sudo_event(message)
+    if program in {"useradd", "adduser"} and (match := NEW_USER.match(message)):
+        return {"event_type": "user-added", "user": match["user"]}
+    if program in {"cron", "crond"} and (match := CRON_COMMAND.match(message)):
+        return {"event_type": "cron-command", "user": match["user"], "command": match["command"]}
     return {}
 
 
-def strip_quotes(value: object) -> str:
-    return str(value or "").strip("\"")
+def sudo_event(message: str) -> dict[str, object]:
+    """sudoers(5), LOG FORMAT: ``user : [reason ;] TTY=… ; PWD=… ; USER=… ; COMMAND=…``; a reason means it was refused."""
+    user, separator, entry = message.strip().partition(" : ")
+    match = re.search(r"(?:^| ; )COMMAND=(?P<command>.*)$", entry)
+    if not separator or match is None:
+        return {}
+    fields = dict(part.split("=", 1) for part in entry[: match.start()].split(" ; ") if re.match(r"[A-Z]+=", part))
+    refused = "" if re.match(r"[A-Z]+=", entry) else entry.split(" ; ", 1)[0]
+    return {
+        "event_type": "sudo-denied" if refused else "sudo-command",
+        "user": user,
+        "run_as": fields.get("USER", ""),
+        "cwd": fields.get("PWD", ""),
+        "tty": fields.get("TTY", ""),
+        "command": match["command"],
+        "denied_reason": refused,
+    }
 
 
-def process_hint(line: str) -> str:
-    match = re.search(r"\s([A-Za-z0-9_.\-/]+)(?:\[\d+\])?:\s", line)
-    return match.group(1) if match else ""
+def utc_from_rfc3339(stamp: str) -> str:
+    try:
+        value = dt.datetime.fromisoformat(re.sub(r"[Zz]$", "+00:00", stamp))
+    except ValueError:
+        return ""
+    return value.astimezone(dt.timezone.utc).isoformat() if value.tzinfo else ""
 
 
 def auth_log_risk_flags(parsed: dict[str, object]) -> list[str]:
@@ -595,6 +777,8 @@ def auth_log_risk_flags(parsed: dict[str, object]) -> list[str]:
         flags.append("failed-login")
     if event_type == "ssh-accepted":
         flags.append("remote-login")
+    if event_type == "sudo-denied":
+        flags.append("sudo-denied")
     if event_type == "sudo-command":
         flags.append("sudo-command")
         flags.extend(command_risk_flags(str(parsed.get("command") or "")))
@@ -611,6 +795,7 @@ def auth_log_risk_score(flags: list[str]) -> int:
         "failed-login": 15,
         "remote-login": 20,
         "sudo-command": 20,
+        "sudo-denied": 20,
         "account-created": 25,
         "cron-execution": 10,
         "suspicious-command-token": 25,
@@ -621,15 +806,10 @@ def auth_log_risk_score(flags: list[str]) -> int:
 def collect_cron(root: Path) -> Iterable[ArtifactRecord]:
     for relative_parts in CRON_PATHS:
         path = root.joinpath(*relative_parts)
-        if path.is_file():
-            yield from collect_cron_file(path, owner=path.name, has_user_field=cron_file_has_user_field(path))
-        elif path.is_dir():
-            for cron_file in sorted_evidence_files(path):
-                yield from collect_cron_file(
-                    cron_file,
-                    owner=cron_file.name,
-                    has_user_field=cron_file_has_user_field(cron_file),
-                )
+        files = [path] if path.is_file() else sorted_evidence_files(path) if path.is_dir() else []
+        for cron_file in files:
+            # WHY: format rule (crontab(5)): only the system tables under /etc name the user to run as.
+            yield from collect_cron_file(cron_file, owner=cron_file.name, has_user_field=relative_parts[0] == "etc")
 
 
 def collect_cron_file(path: Path, *, owner: str, has_user_field: bool) -> Iterable[ArtifactRecord]:
@@ -645,7 +825,7 @@ def collect_cron_file(path: Path, *, owner: str, has_user_field: bool) -> Iterab
             path,
             source_hashes,
             {
-                "source_index": index,
+                **line_locator(index),
                 "owner": owner,
                 **parsed,
                 "risk_flags": sorted(set(flags)),
@@ -655,60 +835,85 @@ def collect_cron_file(path: Path, *, owner: str, has_user_field: bool) -> Iterab
         )
 
 
-def cron_file_has_user_field(path: Path) -> bool:
-    parts = path.parts
-    return path.name == "crontab" or ("etc" in parts and "cron.d" in parts)
-
-
 def parse_cron_line(line: str, *, has_user_field: bool) -> dict[str, object]:
+    """crontab(5): five time fields or one ``@`` nickname, the user in system tables, and the command as written."""
     stripped = line.strip()
-    if not stripped or stripped.startswith("#") or "=" in stripped.split(maxsplit=1)[0]:
+    if not stripped or stripped.startswith("#") or re.match(r"[\"']?[A-Za-z_][^\s=]*\s*=", stripped):
         return {}
-    parts = stripped.split()
-    if len(parts) < 6:
+    time_fields = 1 if stripped.startswith("@") else 5
+    parts = stripped.split(None, time_fields)
+    if len(parts) <= time_fields:
         return {}
-    schedule = " ".join(parts[:5])
-    command_parts = parts[5:]
-    user = ""
-    if has_user_field and len(parts) >= 7:
-        user = command_parts[0]
-        command_parts = command_parts[1:]
-    return {"schedule": schedule, "user": user, "command": " ".join(command_parts)}
+    command, user = parts[time_fields], ""
+    if has_user_field and len(words := command.split(None, 1)) == 2:
+        user, command = words
+    return {"schedule": " ".join(parts[:time_fields]), "user": user, "command": command}
 
 
 def collect_systemd_units(root: Path) -> Iterable[ArtifactRecord]:
-    for relative_parts in SYSTEMD_DIRS:
-        directory = root.joinpath(*relative_parts)
-        if not directory.is_dir():
-            continue
-        for unit_path in sorted(directory.glob("*.service"), key=lambda item: str(item).lower()):
-            source_hashes, lines = yield from hashed_text_lines(unit_path)
+    homes = [(home, home.name) for home in iter_linux_user_homes(root)]
+    for scope, user, units in unit_index(root, homes):
+        services: dict[str, dict[str, object]] = {}
+        for unit in sorted(units, key=lambda unit: (not unit.name.endswith(".service"), unit.name.lower(), str(unit.path).lower())):
+            lines: list[str] = []
+            hashes: dict[str, str] = {}
+            for path in (unit.file, *unit.drop_ins):
+                if path is not None:
+                    # WHY: format rule (systemd.unit(5)): drop-in files are read after the unit file, so their settings win.
+                    path_hashes, path_lines = yield from hashed_text_lines(path)
+                    hashes = hashes or path_hashes
+                    lines += [*path_lines, ""]
+            shared = {
+                "unit_name": unit.name,
+                "unit_scope": scope,
+                "unit_owner": user,
+                "drop_in_files": [str(path.resolve()) for path in unit.drop_ins],
+                "unit_file_found": unit.file is not None,
+                "overridden_by": str(unit.overridden_by.resolve()) if unit.overridden_by else "",
+            }
+            if unit.name.endswith(".timer"):
+                details = timer_details(unit.name, unit_lines(lines))
+                if details:
+                    service = services.get(str(details["activates"]), {})
+                    fields = {**shared, **details, "exec_start": service.get("exec_start", []), "user": service.get("user", "")}
+                    yield source_record("linux-systemd-timer", unit.path, hashes, fields, artifact_type="linux-systemd-timer")
+                continue
             details = parse_systemd_unit(lines)
             if not details:
                 continue
+            if not unit.overridden_by:
+                services[unit.name] = details
+            flags = systemd_risk_flags(details, unit.path, drop_ins=unit.drop_ins)
+            if scope == "user":
+                flags = [flag for flag in flags if flag != "runs-as-root"]
             command = " ".join(details.get("exec_start", []))
-            flags = systemd_risk_flags(details, unit_path)
-            yield source_record(
-                "linux-systemd-service",
-                unit_path,
-                source_hashes,
-                {
-                    "unit_name": unit_path.name,
-                    **details,
-                    "risk_flags": flags,
-                    "risk_score": command_risk_score([*flags, *command_risk_flags(command)]),
-                },
-                artifact_type="linux-systemd-service",
-            )
+            fields = {**shared, **details, "risk_flags": flags, "risk_score": command_risk_score([*flags, *command_risk_flags(command)])}
+            yield source_record("linux-systemd-service", unit.path, hashes, fields, artifact_type="linux-systemd-service")
+
+
+def unit_lines(lines: list[str]) -> Iterable[str]:
+    """systemd.syntax(7): a line ending in a backslash goes on in the next one, past ``#`` and ``;`` comment lines."""
+    pending = ""
+    for line in lines:
+        stripped = line.strip()
+        if stripped.startswith(("#", ";")) or not (stripped or pending):
+            continue
+        if stripped.endswith("\\"):
+            pending += stripped[:-1] + " "
+            continue
+        yield pending + stripped
+        pending = ""
+    if pending:
+        yield pending.strip()
+
+
+EXEC_KEYS = {"ExecStart": "exec_start", "ExecStartPre": "exec_start_pre", "ExecStartPost": "exec_start_post"}
 
 
 def parse_systemd_unit(lines: list[str]) -> dict[str, object]:
-    details: dict[str, object] = {"exec_start": [], "exec_start_pre": [], "user": "", "description": "", "wanted_by": []}
+    details: dict[str, object] = {"exec_start": [], "exec_start_pre": [], "exec_start_post": [], "user": "", "description": "", "wanted_by": []}
     current_section = ""
-    for line in lines:
-        stripped = line.strip()
-        if not stripped or stripped.startswith("#"):
-            continue
+    for stripped in unit_lines(lines):
         if stripped.startswith("[") and stripped.endswith("]"):
             current_section = stripped.strip("[]")
             continue
@@ -719,15 +924,14 @@ def parse_systemd_unit(lines: list[str]) -> dict[str, object]:
         value = value.strip()
         if current_section == "Unit" and key == "Description":
             details["description"] = value
-        elif current_section == "Service" and key == "ExecStart":
-            details.setdefault("exec_start", []).append(value)
-        elif current_section == "Service" and key == "ExecStartPre":
-            details.setdefault("exec_start_pre", []).append(value)
+        elif current_section == "Service" and key in EXEC_KEYS:
+            name = EXEC_KEYS[key]
+            details[name] = [*details[name], value] if value else []
         elif current_section == "Service" and key == "User":
             details["user"] = value
         elif current_section == "Install" and key == "WantedBy":
-            details.setdefault("wanted_by", []).append(value)
-    return details if details.get("exec_start") or details.get("exec_start_pre") else {}
+            details["wanted_by"] = [*details["wanted_by"], value] if value else []
+    return details if any(details[name] for name in EXEC_KEYS.values()) else {}
 
 
 #: 누구나 쓸 수 있어 내용이 언제든 바뀌는 자리. 여기 있는 것을 돌리면, 자동 실행
@@ -735,12 +939,12 @@ def parse_systemd_unit(lines: list[str]) -> dict[str, object]:
 USER_WRITABLE_EXEC_DIRS = ("/tmp/", "/dev/shm/", "/var/tmp/", "/home/")
 
 
-def systemd_risk_flags(details: dict[str, object], unit_path: Path) -> list[str]:
+def systemd_risk_flags(details: dict[str, object], unit_path: Path, *, drop_ins: Iterable[Path] = ()) -> list[str]:
     flags: list[str] = []
-    command = " ".join([*list(details.get("exec_start", [])), *list(details.get("exec_start_pre", []))])
+    command = " ".join(line for name in EXEC_KEYS.values() for line in details.get(name) or [])
     if str(details.get("user") or "") in {"", "root"}:
         flags.append("runs-as-root")
-    if unit_path.parts[-3:-1] == ("etc", "systemd"):
+    if any(("etc", "systemd") in zip(path.parts, path.parts[1:]) for path in (unit_path, *drop_ins)):
         flags.append("local-systemd-unit")
     flags.extend(command_risk_flags(command))
     return sorted(set(flags))
@@ -771,20 +975,58 @@ def command_risk_score(flags: list[str]) -> int:
     return min(sum(weights.get(flag, 5) for flag in flags), 100)
 
 
+def rotated_logs(directory: Path, names: tuple[str, ...]) -> list[Path]:
+    """The live log of each name, then its rotated copies from the newest to the oldest."""
+    if not directory.is_dir():
+        return []
+    found = []
+    for path in directory.iterdir():
+        for position, name in enumerate(names):
+            match = ROTATION.fullmatch(path.name[len(name) :]) if path.name.startswith(name) else None
+            if match and path.is_file():
+                found.append((position, int(match["number"] or 0), -int(match["date"] or 99999999), path.name, path))
+    return [entry[-1] for entry in sorted(found)]
+
+
 def hashed_text_lines(
-    path: Path, *, max_lines: int = MAX_LOG_LINES
+    path: Path, *, max_lines: int | None = MAX_LOG_LINES, metafied: bool = False, provider: str = "linux-system-artifacts"
 ) -> Generator[ArtifactRecord, None, tuple[dict[str, str], list[str]]]:
     """Lines of the first ``MAX_TEXT_BYTES`` and the sha256 of the whole file, from one read.
 
-    Yields a refusal row instead when the file cannot be read or an indexed collection sees it change.
-    """
-    source = hashed_source_or_refusal(
-        LinuxSystemArtifactsProvider.name, path, algorithms=("sha256",), retain=MAX_TEXT_BYTES
-    )
+    Yields a refusal row instead when the file cannot be read or an indexed collection sees it change, and a
+    ``collection-error`` row when the text is cut or cannot be unpacked. ``metafied``: undo zsh's ``metafy``."""
+    source = hashed_source_or_refusal(provider, path, algorithms=("sha256",), retain=MAX_TEXT_BYTES)
     if isinstance(source, ArtifactRecord):
         yield source
         return {}, []
-    return source.hashes, source.read().decode("utf-8", errors="replace").splitlines()[:max_lines]
+    data, cut = source.read(), source.size > MAX_TEXT_BYTES
+    if path.suffix in {".gz", ".bz2", ".xz", ".zst", ".lz4", ".Z"}:
+        opener = DECOMPRESSORS.get(path.suffix)
+        if opener is None:
+            yield collection_error_record(provider, path, f"{path.suffix} is not supported", reason="unsupported-compression", source_hashes=source.hashes)
+            return source.hashes, []
+        data, error = unpacked_prefix(opener(io.BytesIO(data)), MAX_TEXT_BYTES + 1)
+        if error and not cut:
+            yield collection_error_record(provider, path, error, reason="damaged-compression", source_hashes=source.hashes)
+        cut = cut or len(data) > MAX_TEXT_BYTES
+        data = data[:MAX_TEXT_BYTES]
+    if metafied:
+        data = re.sub(rb"\x83(.)", lambda match: bytes([match[1][0] ^ 0x20]), data, flags=re.DOTALL)
+    lines = re.split(r"\r?\n", data.decode("utf-8", errors="replace"))
+    if cut or not lines[-1]:
+        lines.pop()
+    omitted = max(0, len(lines) - max_lines) if max_lines is not None else 0
+    if cut or omitted:
+        yield collection_error_record(
+            provider,
+            path,
+            f"only the first {len(lines) - omitted} lines were read; later lines are not listed",
+            reason="read-limit-reached",
+            read_line_count=len(lines) - omitted,
+            read_byte_limit=MAX_TEXT_BYTES,
+            source_hashes=source.hashes,
+        )
+    return source.hashes, lines[: len(lines) - omitted]
 
 
 def isoformat_from_unix(value: str) -> str:

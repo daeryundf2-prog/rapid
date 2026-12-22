@@ -180,7 +180,7 @@ def _normalize_execution_diff_row(row: Mapping[str, object], artifact_family: st
         ),
         "cache_order": normalize_int_text(execution_first_value(payload, "cache_order", "CacheOrder", "order", "Order")),
         "os_build": text("os_build", "OSBuild", "windows_build", "WindowsBuild").lower(),
-        "counter_sha256": hashlib.sha256(counter_text.encode("utf-8")).hexdigest() if any(counters.values()) else "",
+        "counter_sha256": hashlib.sha256(counter_text.encode("utf-8", "backslashreplace")).hexdigest() if any(counters.values()) else "",
         "semantics_warning": re.sub(
             r"\s+", " ", text("execution_caveat", "semantics_warning", "warning", "Warning")
         ).lower(),

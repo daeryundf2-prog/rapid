@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import sqlite3
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from pathlib import Path
 
 from ...json_stream import JsonStreamError, iter_array_items
@@ -26,18 +26,26 @@ def recorded_candidate_hashes(row: Mapping[str, object]) -> dict[str, str]:
 ARTIFACT_SOURCE_LOCATOR_KEY = "source_locator"
 
 
-def iter_output_member(outputs: Mapping[str, object], name: str, member: str) -> Iterator[object]:
-    """Stream the ``member`` array of a run output file (bounded memory)."""
+def iter_output_member(
+    outputs: Mapping[str, object], name: str, member: str, *, on_unread: Callable[[str], None] | None = None
+) -> Iterator[object]:
+    """Stream the ``member`` array of a run output file (bounded memory).
+
+    ``on_unread`` gets ``name`` when the file is missing or damaged; the rows before the damage still come.
+    """
     raw_path = outputs.get(name)
     if not raw_path:
         return
     path = Path(str(raw_path)).expanduser()
     if not path.is_file():
+        if on_unread is not None:
+            on_unread(name)
         return
     try:
         yield from iter_array_items(path, member)
     except (JsonStreamError, OSError):
-        return
+        if on_unread is not None:
+            on_unread(name)
 
 
 _FILE_TIME_ORIGINS_WITH_EVIDENCE_TIMES = {"filesystem", "listing"}

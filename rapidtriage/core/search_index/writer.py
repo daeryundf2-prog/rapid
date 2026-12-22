@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import datetime as dt
-import json
 import os
 import sqlite3
 from collections import Counter
@@ -11,7 +10,17 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
-from ..artifact_profiles import read_artifact_output_head, resolve_records_path
+from ..artifact_profiles import (
+    PROFILES_PAYLOAD_KEY,
+    read_artifact_output_head,
+    resolve_records_path,
+)
+from ..evidence_text import (
+    INVALID_UNICODE_FIELD,
+    is_invalid_unicode,
+    json_text,
+    plain_text,
+)
 from ..json_stream import JsonStreamError
 from .build_inputs import (
     CANCEL_EVERY_ROWS,
@@ -25,11 +34,15 @@ from .row_values import (
     ARTIFACT_TEXT_MAX_CHARS,
     FIELDS_MAX_CHARS,
     LIST_MAX_ITEMS,
+    ORIGINAL_PATH_FIELD,
+    VALUE_MAX_CHARS,
     BuildContext,
     Doc,
+    _usable_text,
+    is_noise_key,
     ts_family,
 )
-from .textutil import nfc, parse_offset, path_key, target_path_key
+from .textutil import fold, nfc, parse_offset, path_key, target_path_key
 
 BATCH_ROWS = 4000
 # Small artifact types (aggregates such as browser-history-downloads, jumplist
@@ -73,7 +86,8 @@ class IndexWriter:
         if len(body) > doc.text_cap:
             body = body[: doc.text_cap]
             doc.cuts["text-truncated:body"] += 1
-        text = nfc("\n".join(part for part in (doc.title, display_path if doc.text_path else "", body) if part))
+        # WHY: SQLite text functions, LIKE and the trigram tokenizer end at U+0000; record values can hold one.
+        text = nfc("\n".join(part for part in (doc.title, display_path if doc.text_path else "", body) if part)).replace("\0", " ")
         if len(text) > doc.text_cap + 1024:
             text = text[: doc.text_cap + 1024]
             doc.cuts["text-truncated:title"] += 1
@@ -90,7 +104,10 @@ class IndexWriter:
         hashes = {alg: value for alg, value in doc.hashes}
         times = sorted(set(doc.times), key=lambda item: (item[0], item[1])) or [(None, "", ())]
         primary = self.next_id
-        fields_json = json.dumps(doc.fields, ensure_ascii=False, default=str)[:FIELDS_MAX_CHARS] if doc.fields else "{}"
+        fields = doc.fields
+        if is_invalid_unicode(display_path):
+            fields = {INVALID_UNICODE_FIELD: True, ORIGINAL_PATH_FIELD: display_path, **fields}
+        fields_json = json_text(fields, default=str)[:FIELDS_MAX_CHARS] if fields else "{}"
         for position, (millis, label, labels) in enumerate(times):
             doc_id = self.next_id
             self.next_id += 1
@@ -137,7 +154,7 @@ class IndexWriter:
         self.fields.extend((primary, name, value, value_int) for name, value, value_int in doc.search_fields)
         self.hashes.extend((alg, value, primary) for alg, value in doc.hashes)
         self.doc_count += 1
-        self.text_bytes += len(text.encode("utf-8"))
+        self.text_bytes += len(text.encode("utf-8", "surrogatepass"))
         self.by_domain[doc.domain] += 1
         if len(self.docs) >= BATCH_ROWS:
             self.flush()
@@ -202,14 +219,31 @@ def _timeline_offset(path: Path | None) -> dt.timedelta | None:
     return active
 
 
+def _shared_values(head: Mapping[str, object], large: set[str]) -> dict[str, dict[str, str]]:
+    """Per large artifact type, the values its profile holds for all rows (no parser boilerplate)."""
+    profiles = head.get(PROFILES_PAYLOAD_KEY) if isinstance(head.get(PROFILES_PAYLOAD_KEY), Mapping) else {}
+    found: dict[str, dict[str, str]] = {}
+    for name in large:
+        profile = profiles.get(name)
+        details = profile.get("details") if isinstance(profile, Mapping) else None
+        for key, value in details.items() if isinstance(details, Mapping) else ():
+            text = _usable_text(value) if isinstance(value, str) and not is_noise_key(str(key)) else None
+            if text is not None:
+                found.setdefault(name, {})[str(key)] = plain_text(text[:VALUE_MAX_CHARS])
+    return found
+
+
 def _write_kind(writer: IndexWriter, ctx: BuildContext, kind: str, path: Path, hooks: BuildHooks, sources: dict[str, object]) -> None:
     head_signature = source_signature(path)
     if head_signature is None:
         ctx.skipped["missing-output"] += 1
         return
     sources[str(path)] = head_signature
+    shared: dict[str, dict[str, str]] = {}
     try:
-        large = large_types(read_artifact_output_head(path))
+        kind_head = read_artifact_output_head(path)
+        large = large_types(kind_head)
+        shared = _shared_values(kind_head, large)
     except (JsonStreamError, OSError, ValueError):
         large = set()
     count = 0
@@ -226,7 +260,12 @@ def _write_kind(writer: IndexWriter, ctx: BuildContext, kind: str, path: Path, h
             ctx.row_text_cap, ctx.row_list_cap = ARTIFACT_TEXT_MAX_CHARS, LIST_MAX_ITEMS
         else:
             ctx.row_text_cap, ctx.row_list_cap = SMALL_TYPE_TEXT_MAX_CHARS, SMALL_TYPE_LIST_MAX_ITEMS
-        for doc in flatten_artifact_row(ctx, kind, record_index, row, text):
+        docs = flatten_artifact_row(ctx, kind, record_index, row, text)
+        if values := shared.pop(str(row.get("artifact_type") or ""), None):
+            shown = fold(plain_text("\n".join(part for doc in docs for part in (doc.title, doc.path, *doc.body))))
+            if left_out := {name: value for name, value in values.items() if fold(value) not in shown}:
+                ctx.shared_values[str(row["artifact_type"])] = left_out
+        for doc in docs:
             writer.add(doc)
     try:
         head = read_artifact_output_head(path)

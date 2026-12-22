@@ -11,6 +11,7 @@ from .. import collection_index
 from ..artifacts import media_hash_audit_files
 from ..audit import describe_file, write_audit_record
 from ..docs import write_result
+from ..evidence_text import PLAIN_ERRORS
 from ..files import MOBILE_INNER_DIR_NAME, MOBILE_INNER_INDEX_NAME
 from ..incremental import EVIDENCE_DELTA_MANIFEST_NAME, build_evidence_delta_manifest
 from ..input_root import InputRoot
@@ -152,6 +153,7 @@ def run_report_stage(
         source=build_run_source_record(input_root, image_result=image_result, outputs=outputs),
         extra_steps=results.extra_steps,
         plan=final_plan,
+        case_db_record=results.case_db_record,
     )
     if changes := collection_index.collection_errors():
         summary_payload["collection_errors"] = changes
@@ -161,6 +163,8 @@ def run_report_stage(
     summary_payload["search_backend"] = str(results.case_db_record["search_backend"])
     summary_payload["case_db"] = dict(results.case_db_record)
     if results.carve is not None:
+        if other_builds := results.carve["resume"].get("other_builds"):
+            summary_payload["disclosures"]["reused_from_other_builds"]["carve"] = other_builds
         summary_payload["carving"] = {
             "enabled": True,
             "status": results.carve["status"],
@@ -190,6 +194,7 @@ def run_report_stage(
             indicators_payload=results.indicators,
         ),
         encoding="utf-8",
+        errors=PLAIN_ERRORS,
     )
     write_result(summary_payload, paths.summary)
     _write_run_audit(
@@ -229,7 +234,7 @@ def _run_outputs(
     case_db_status = results.case_db_record.get("status")
     if case_db_status == "completed":
         outputs["case_db"] = paths.case_db
-    elif case_db_status == "failed" and paths.case_db.is_file():
+    elif results.case_db_record.get("previous_database_kept") and paths.case_db.is_file():
         outputs["previous_case_db"] = paths.case_db
     if has_evidence_delta:
         outputs["evidence_delta"] = paths.output_dir / EVIDENCE_DELTA_MANIFEST_NAME

@@ -45,7 +45,8 @@ def _write_compact_docs_index(payload: dict[str, object], handle: TextIO) -> Non
 
 def write_result(payload: dict[str, object], output: Path, *, indent: int | None = 2) -> None:
     output.parent.mkdir(parents=True, exist_ok=True)
-    with output.open("w", encoding="utf-8", buffering=4 * 1024 * 1024) as handle:
+    # WHY: a lone surrogate of an evidence name has no UTF-8 bytes; backslashreplace writes the JSON escape that reads back as the same name.
+    with output.open("w", encoding="utf-8", errors="backslashreplace", buffering=4 * 1024 * 1024) as handle:
         if indent is None and payload.get("command") == "docs-index":
             _write_compact_docs_index(payload, handle)
         else:

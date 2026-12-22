@@ -11,6 +11,7 @@ from pathlib import Path
 from ..forensic_accuracy import build_accuracy_gate
 from ..submission import compute_hashes
 from ..trusted_diff import canonical_mismatches, trusted_diff_result
+from ..validation_state import move_unrecorded_slots
 from .constants import (
     COURT_EXHIBIT_EXPORT_GAP_ID,
     COURT_EXHIBIT_REPORT_GRADE_BLOCKERS,
@@ -46,7 +47,7 @@ def build_court_exhibit_index(
             "hash_status": str(item.get("hash_status") or ""),
         }
         exhibit_row["exhibit_row_hash"] = hashlib.sha256(
-            json.dumps(exhibit_row, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+            json.dumps(exhibit_row, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8", "backslashreplace")
         ).hexdigest()
         exhibit_items.append(exhibit_row)
     output_hashes = []
@@ -133,7 +134,7 @@ def build_court_exhibit_package_manifest(
     blockers: Sequence[str],
 ) -> dict[str, object]:
     selected_manifest_hash = hashlib.sha256(
-        json.dumps(selected, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        json.dumps(selected, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8", "backslashreplace")
     ).hexdigest()
     output_hash_manifest = [
         {
@@ -166,7 +167,7 @@ def build_court_exhibit_package_manifest(
         "commercial_claim_allowed": False,
     }
     manifest_hash = hashlib.sha256(
-        json.dumps(manifest_core, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        json.dumps(manifest_core, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8", "backslashreplace")
     ).hexdigest()
     return {**manifest_core, "manifest_hash": manifest_hash}
 
@@ -359,6 +360,7 @@ def build_court_exhibit_report_grade_validation_plan(
         exhibit_manifest=exhibit_manifest,
         trusted_status=trusted_status,
     )
+    move_unrecorded_slots(ready_slots, blocking_slots)
     plan_core: dict[str, object] = {
         "profile_version": COURT_EXHIBIT_REPORT_GRADE_VALIDATION_PLAN_VERSION,
         "item_number": 94,

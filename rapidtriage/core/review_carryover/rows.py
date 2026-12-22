@@ -140,7 +140,7 @@ class _Rows:
                     for item in sidecars
                 ]
             normalized = {**normalized, self.details_key: kept}
-        return hashlib.sha256(_canonical_json(normalized).encode("utf-8", "surrogatepass")).digest()
+        return hashlib.sha256(_canonical_json(normalized).encode("utf-8", "backslashreplace")).digest()
 
     def local(self, raw: str) -> Path:
         """A path the run recorded, read under where its output folder is now."""

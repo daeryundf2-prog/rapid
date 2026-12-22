@@ -19,7 +19,7 @@ JOB_QUEUE_TRUSTED_DIFF_BLOCKER_69 = "trusted-job-transition-log-diff-missing"
 
 def json_sha256(payload: object, *, ensure_ascii: bool = True) -> str:
     """SHA-256 of ``payload`` as key-sorted JSON."""
-    return hashlib.sha256(json.dumps(payload, ensure_ascii=ensure_ascii, sort_keys=True).encode("utf-8")).hexdigest()
+    return hashlib.sha256(json.dumps(payload, ensure_ascii=ensure_ascii, sort_keys=True).encode("utf-8", "backslashreplace")).hexdigest()
 
 
 def job_transition_log_profile(transition_log: Sequence[Mapping[str, object]]) -> dict[str, object]:

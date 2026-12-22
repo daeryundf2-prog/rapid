@@ -21,6 +21,7 @@ from ..e01 import (
     sleuthkit_direct_e01_probe,
     sleuthkit_direct_fs_probe,
 )
+from ..e01.damage_warnings import acquisition_error_warnings
 from .result import (
     EvidenceAdapterResult,
     evidence_forensic_review,
@@ -92,6 +93,7 @@ class EwfAdapter:
             "encrypted_volume_unlock_workflow": False,
         }
         message, warnings = _readiness_message(direct_ewf_read=direct_ewf_read, native_decode=native_decode, ready=ready)
+        warnings += acquisition_error_warnings(segment_set_profile or {})
         return EvidenceAdapterResult(
             adapter=self.name,
             source_path=str(source),

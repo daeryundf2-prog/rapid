@@ -19,11 +19,13 @@ import { useRehash } from "../case/IntegritySeal";
 import type { Seal } from "../case/integrity";
 import { ReasonButton } from "../case/ReasonButton";
 import { formatCount } from "../grid/gridUtils";
+import { reviewCount } from "../tree/model";
 import { UNKNOWN_COUNT } from "../tree/model/analysisCounts";
 import type { TreeModelNode } from "../tree/model/types";
 import {
   activityList,
   type QuestionCard,
+  shareText,
   type TodoItem,
   todoNoneSentence,
   todoRehashTargets,
@@ -75,10 +77,13 @@ const BRIEFING_ICON: Record<BriefingSeverity, IconName> = {
 // WHY: counts evidence rows the run already flagged (dashboard.py build_run_briefing), no new parsing.
 export function Briefing({
   lines,
+  processLines,
   ready,
   onOpen,
 }: {
   lines: BriefingLine[];
+  /** WHY: processing lines are no evidence findings; their count is said, not hidden. */
+  processLines: number;
   // WHY: ready = the run finished and the briefing evidence query settled (empty is genuine).
   ready: boolean;
   onOpen: (route: BriefingRoute) => void;
@@ -112,7 +117,10 @@ export function Briefing({
           ))}
         </ul>
       ) : (
-        <p className="dash-note">눈에 띄는 항목이 없습니다</p>
+        <p className="dash-note">
+          증거에 관한 브리핑 문장이 없습니다.
+          {processLines ? ` 처리 상태에 관한 ${formatCount(processLines)}건은 처리 화면에서 봅니다.` : ""}
+        </p>
       )}
     </section>
   );
@@ -217,7 +225,7 @@ function FigureList({
             value: activity.busiestHour
               ? `${clock(activity.busiestHour.startMs)}~${clock(activity.busiestHour.endMs - 60_000)}`
               : busiest.label,
-            pop: `${busiest.label} · ${formatCount(activity.busiestHour?.count ?? busiest.count)}건 (전체 ${formatCount(activity.total)}건의 ${activity.total ? Math.round(((activity.busiestHour?.count ?? busiest.count) / activity.total) * 100) : 0}%)`,
+            pop: `${busiest.label} · ${formatCount(activity.busiestHour?.count ?? busiest.count)}건 (시각이 확정된 ${formatCount(activity.total)}건의 ${shareText(activity.busiestHour?.count ?? busiest.count, activity.total)})`,
           };
   return (
     <ul className="dash-figures" aria-label="질문별 첫 답">
@@ -286,9 +294,9 @@ function FigureList({
                   type="button"
                   className="dash-link"
                   onClick={() => onOpenReview(row.status)}
-                  aria-label={`${row.label} ${formatCount(review?.by_status?.[row.status] ?? 0)}건 검토 보드에서 열기`}
+                  aria-label={`${row.label} ${formatCount(reviewCount(review, row.status) ?? 0)}건 검토 보드에서 열기`}
                 >
-                  {row.label} <span className="num">{formatCount(review?.by_status?.[row.status] ?? 0)}</span>
+                  {row.label} <span className="num">{formatCount(reviewCount(review, row.status) ?? 0)}</span>
                 </button>
               </li>
             ))}
@@ -435,6 +443,7 @@ export function ActivityByDate({
     completed && Boolean(events),
   );
   const undetermined = histogram.data?.zone_undetermined_events ?? 0;
+  const unplotted = (histogram.data?.out_of_range_count ?? 0) + (histogram.data?.unparsed_events ?? 0);
   const zone = zoneShort(timezone, new Date(activity.busiest?.startMs ?? Date.now()));
 
   let body: ReactNode;
@@ -448,14 +457,13 @@ export function ActivityByDate({
   else {
     const busiest = activity.busiest;
     const list = activityList(activity, unfolded);
-    const share = activity.total ? Math.round((busiest.count / activity.total) * 100) : 0;
     const unitWord = activity.unit === "day" ? "날" : activity.unit === "month" ? "달" : "구간";
     body = (
       <>
         <div className="dash-activity-lead">
           <p>
             가장 붐빈 {unitWord}은 <strong>{busiest.label}</strong>로 {formatCount(busiest.count)}건입니다
-            (전체 {formatCount(activity.total)}건의 {share}%).
+            (시각이 확정된 {formatCount(activity.total)}건의 {shareText(busiest.count, activity.total)}).
             {activity.busiestHour
               ? ` 그날 가장 많은 시간은 ${clock(activity.busiestHour.startMs)}~${clock(activity.busiestHour.endMs - 60_000)} (${formatCount(activity.busiestHour.count)}건)입니다.`
               : ""}
@@ -528,6 +536,11 @@ export function ActivityByDate({
       {undetermined ? (
         <p className="dash-note">
           시간대가 정해지지 않은 현지 시각 {formatCount(undetermined)}건은 날짜별 활동에서 제외됩니다.
+        </p>
+      ) : null}
+      {unplotted ? (
+        <p className="dash-note">
+          범위를 벗어나거나 읽을 수 없는 시각 {formatCount(unplotted)}건도 날짜별 활동에서 제외됩니다.
         </p>
       ) : null}
     </section>

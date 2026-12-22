@@ -35,6 +35,8 @@ import unicodedata
 from bisect import bisect_right
 from collections.abc import Callable
 
+from .evidence_text import plain_text
+
 __all__ = [
     "json_search_text",
     "locate_normalized",
@@ -70,14 +72,14 @@ _JSON_UNICODE_ESCAPE_RE = re.compile(r"\\u([0-9a-f]{4})")
 def json_search_text(encoded: str) -> str:
     """``encoded`` (``json.dumps(..., ensure_ascii=False)`` output) with its RFC 8259 string escapes undone."""
     if "\\" not in encoded:
-        return encoded
+        return plain_text(encoded)
     # WHY: the JSON format has no raw control character, so NUL can stand for the escaped backslash until the other escapes are undone.
     text = encoded.replace("\\\\", "\0")
     for escape, char in _JSON_ESCAPES:
         text = text.replace(escape, char)
     if "\\" not in text:
-        return text.replace("\0", "\\")
-    return "\\".join(_JSON_UNICODE_ESCAPE_RE.sub(lambda match: chr(int(match[1], 16)), part) for part in text.split("\0"))
+        return plain_text(text.replace("\0", "\\"))
+    return plain_text("\\".join(_JSON_UNICODE_ESCAPE_RE.sub(lambda match: chr(int(match[1], 16)), part) for part in text.split("\0")))
 
 
 @functools.lru_cache(maxsize=8192)

@@ -28,6 +28,8 @@ import { typeOptionsFor } from "./typeLabels";
 
 export const STATUS_ORDER: ReviewStatus[] = ["relevant", "needs-review", "excluded", "include-in-report"];
 
+/** WHY: evidence rules one list shows; the rest is counted under it. */
+const RULE_LIST_LIMIT = 40;
 const REVERSED_RANGE_MESSAGE = "시작이 종료보다 늦어 두 시각을 바꿔 적용합니다.";
 
 function toggle<T extends string>(list: T[], value: T): T[] {
@@ -263,7 +265,7 @@ export function FlagConditions() {
         {needle && rules.length === 0 ? (
           <span className="filter-empty">일치하는 지표가 없습니다.</span>
         ) : null}
-        {rules.slice(0, 40).map((rule) => (
+        {rules.slice(0, RULE_LIST_LIMIT).map((rule) => (
           <label key={rule.id} className="filter-type-option">
             <input
               type="checkbox"
@@ -280,11 +282,17 @@ export function FlagConditions() {
             <span className="filter-type-text">
               <span className="filter-type-label">
                 {rule.grade} · {rule.label_ko}
+                {rule.status === "unsupported" ? " (판정 안 함: 수집하지 않는 값)" : ""}
               </span>
               <span className="filter-type-id mono">{rule.id}</span>
             </span>
           </label>
         ))}
+        {rules.length > RULE_LIST_LIMIT ? (
+          <span className="filter-empty">
+            외 {rules.length - RULE_LIST_LIMIT}개 지표가 더 일치합니다. 검색어를 좁히세요.
+          </span>
+        ) : null}
       </div>
     </fieldset>
   );

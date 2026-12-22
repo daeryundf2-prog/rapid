@@ -12,6 +12,8 @@ import hashlib
 import json
 from pathlib import Path
 
+from rapidtriage.core.evidence_text import json_text
+
 DOC_TEXT = "2024년 급여대장 정리본\n직원 급여 지급 내역과 공제 내역을 기록한다.\n급여 대장 원본은 금고에 보관.\n"
 EXE_BYTES = b"MZ" + b"\x00" * 62 + b"tool"
 
@@ -25,7 +27,7 @@ def sha(data: bytes) -> dict[str, str]:
 
 
 def _jsonl(path: Path, rows: list[dict[str, object]]) -> None:
-    path.write_text("".join(json.dumps(row, ensure_ascii=False) + "\n" for row in rows), encoding="utf-8")
+    path.write_text("".join(json_text(row) + "\n" for row in rows), encoding="utf-8")
 
 
 def write_kind(run_dir: Path, kind: str, rows: list[dict[str, object]], *, profiles: dict[str, object] | None = None) -> Path:
@@ -48,7 +50,7 @@ def write_kind(run_dir: Path, kind: str, rows: list[dict[str, object]], *, profi
     if profiles:
         payload["artifact_type_profiles"] = profiles
     path = artifacts / f"rapidtriage-artifacts-{kind}.json"
-    path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+    path.write_text(json_text(payload), encoding="utf-8")
     return path
 
 

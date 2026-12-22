@@ -304,6 +304,14 @@ export interface TreeFlagsSection {
   by_grade?: Partial<Record<"A" | "B" | "C", number>>;
   by_rule?: Record<string, number> | Array<{ id: string; count: number; grade?: string; label?: string }>;
   policy?: Array<{ id: string; label?: string; count: number; note?: string }>;
+  /** WHY: rules without evidence input have no result; null for a flag set from before the server recorded it. */
+  not_evaluated?: Array<{
+    id: string;
+    label?: string;
+    grade?: string;
+    reason: string;
+    reason_ko: string;
+  }> | null;
   /** Rule-set versions the summary was computed with. */
   versions?: Record<string, string | number>;
 }

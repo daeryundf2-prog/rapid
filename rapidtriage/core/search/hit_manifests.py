@@ -12,7 +12,7 @@ SEARCH_TRUSTED_DIFF_BLOCKER_61 = "trusted-advanced-search-query-hit-diff-missing
 
 
 def stable_search_sha256(payload: object) -> str:
-    return hashlib.sha256(json.dumps(payload, ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest()
+    return hashlib.sha256(json.dumps(payload, ensure_ascii=False, sort_keys=True).encode("utf-8", "backslashreplace")).hexdigest()
 
 
 def enrich_unified_search_matches(
@@ -262,7 +262,7 @@ def build_advanced_search_trusted_diff(
         for key in sorted(set(rapid_index).intersection(trusted_index))
         if rapid_index[key] != trusted_index[key]
     ]
-    status = "pass" if not missing and not unexpected and not mismatched else "fail"
+    status = "pass" if trusted_rows and not missing and not unexpected and not mismatched else "fail"
     return {
         "profile": "advanced-search-trusted-query-hit-diff-v1",
         "item_number": 61,

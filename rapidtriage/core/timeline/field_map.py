@@ -46,7 +46,7 @@ def field_timezone(field: TimelineField, details: Mapping[str, object]) -> str:
 F = TimelineField
 _BROWSER_FIELDS: tuple[TimelineField, ...] = (
     F("visited_at", "visited"),
-    F("last_visited_at", "last-visited"),
+    F("last_visited_at", "last-visited", timezone_key="timestamp_timezone"),
     F("history[].visited_at", "visited"),
     F("history[].last_visited_at", "last-visited"),
     F("downloads[].started_at", "download-started"),
@@ -60,6 +60,21 @@ _BROWSER_FIELDS: tuple[TimelineField, ...] = (
 TIMELINE_FIELD_MAP: dict[str, tuple[TimelineField, ...]] = {
     "macos-knowledgec-event": (F("start_at", "started"), F("end_at", "ended")),
     "linux-journald-entry": (F("timestamp", "logged"),),
+    # WHY: evidence time: auth.log rows carry one only when syslog wrote RFC 3339; a BSD syslog time has no year.
+    "linux-auth-log-event": (F("timestamp", "event"),),
+    "linux-auditd-event": (F("timestamp", "event"),),
+    "linux-shell-history": (F("timestamp", "run"),),
+    "linux-package-event": (F("timestamp", "event", timezone="local-unknown", timezone_key="timestamp_timezone"),),
+    "linux-container-config": (F("created", "created"),),
+    "linux-user-profile": (F("password_last_changed_on", "password-last-set"), F("account_expires_on", "account-expires")),
+    "macos-shell-history": (F("timestamp", "run"),),
+    "macos-install-history": (F("installed_at", "installed"),),
+    "macos-login-item": (
+        F("item_modified_at", "item-modified"),
+        F("target_created_at", "target-created"),
+        F("executable_modified_at", "target-modified"),
+    ),
+    "macos-tcc-permission": (F("last_modified_at", "last-modified"),),
     "agent-message": (F("timestamp_utc", "message"),),
     "agent-tool-call": (F("timestamp_utc", "tool-call"),),
     "agent-tool-result": (F("timestamp_utc", "tool-result"),),

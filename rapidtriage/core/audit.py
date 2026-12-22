@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import errno
 import hashlib
 import json
 import logging
@@ -9,6 +10,7 @@ import re
 import shutil
 import time
 import uuid
+from collections import Counter
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -52,17 +54,19 @@ def build_input_root_record(
     file_count = 0
     total_size = 0
     truncated = False
+    gaps: Counter[str] = Counter()
 
-    for path in iter_regular_files(input_root.root_path, max_dirs=max_dirs):
+    for path in iter_regular_files(input_root.root_path, max_dirs=max_dirs, gaps=gaps):
         if max_files is not None and file_count >= max_files:
             truncated = True
             break
         try:
             stat_result = path.stat()
-        except (FileNotFoundError, PermissionError, OSError):
+        except OSError:
+            gaps["unreadable"] += 1
             continue
         relative = path.relative_to(input_root.root_path).as_posix()
-        digest.update(relative.encode("utf-8", errors="ignore"))
+        digest.update(relative.encode("utf-8", errors="surrogatepass"))
         digest.update(b"\0")
         digest.update(str(stat_result.st_size).encode("ascii"))
         digest.update(b"\0")
@@ -71,6 +75,7 @@ def build_input_root_record(
         file_count += 1
         total_size += stat_result.st_size
 
+    truncated = truncated or bool(gaps["directory_limit"])
     return {
         "source_path": input_root.source_path,
         "root_path": str(input_root.root_path),
@@ -80,6 +85,8 @@ def build_input_root_record(
         "total_size": total_size,
         "inventory_scope": "bounded" if truncated or max_files is not None or max_dirs is not None else "complete",
         "inventory_truncated": truncated,
+        # WHY: folders and files the walk could not list or stat are missing from this evidence inventory and its digest.
+        "inventory_unreadable_count": gaps["unreadable"],
         "inventory_limits": {
             "max_files": max_files,
             "max_dirs": max_dirs,
@@ -87,17 +94,22 @@ def build_input_root_record(
     }
 
 
-def iter_regular_files(root: Path, *, max_dirs: int | None = None) -> Iterable[Path]:
+def iter_regular_files(root: Path, *, max_dirs: int | None = None, gaps: Counter[str]) -> Iterable[Path]:
+    """Files under ``root``; ``gaps`` counts what was left out (``directory_limit``, ``unreadable``)."""
     pending = [root]
     visited_dirs = 0
     while pending:
         current = pending.pop()
         visited_dirs += 1
         if max_dirs is not None and visited_dirs > max_dirs:
+            gaps["directory_limit"] += 1
             return
         try:
             entries = sorted(current.iterdir(), key=lambda item: item.name)
-        except (FileNotFoundError, NotADirectoryError, PermissionError, OSError):
+        except NotADirectoryError:
+            continue
+        except OSError:
+            gaps["unreadable"] += 1
             continue
         for entry in entries:
             try:
@@ -106,8 +118,8 @@ def iter_regular_files(root: Path, *, max_dirs: int | None = None) -> Iterable[P
                     continue
                 if entry.is_file():
                     yield entry
-            except (FileNotFoundError, PermissionError, OSError):
-                continue
+            except OSError:
+                gaps["unreadable"] += 1
 
 
 def describe_file(path: Path, *, label: str | None = None, expected: FileIdentity | None = None) -> dict[str, object]:
@@ -170,11 +182,13 @@ def write_text_atomic(path: Path, text: str) -> None:
     entry is flushed too. The replace is retried briefly because Windows refuses it while a
     reader holds ``path`` open. The temp file is removed when anything fails, and temp files
     of this ``path`` older than :data:`STALE_TEMP_SECONDS` (a killed writer's) are removed first.
+    A lone surrogate, which UTF-8 cannot hold, is written as ``\\udXXX``: in JSON text that is
+    the escape that reads back as the same character.
     """
     _remove_stale_temps(path)
     temporary = path.with_name(f".{path.name}.{uuid.uuid4().hex}.tmp")
     try:
-        with temporary.open("x", encoding="utf-8") as handle:
+        with temporary.open("x", encoding="utf-8", errors="backslashreplace") as handle:
             handle.write(text)
             handle.flush()
             os.fsync(handle.fileno())
@@ -200,6 +214,27 @@ def write_text_atomic(path: Path, text: str) -> None:
         except OSError as exc:
             # WHY: some mounts (FUSE, vboxsf, WSL) refuse a folder fsync with EINVAL after the evidence record was already replaced; the write itself succeeded.
             LOGGER.warning("folder fsync failed after writing %s: %s", path, exc)
+
+
+def try_lock_file(path: Path, *, mode: int = 0o600) -> int | None:
+    """A descriptor holding the lock on ``path`` until closed (or this process ends); ``None`` when it is held."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    descriptor = os.open(path, os.O_RDWR | os.O_CREAT, mode)
+    try:
+        if os.name == "nt":
+            import msvcrt
+
+            msvcrt.locking(descriptor, msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+
+            fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError as exc:
+        os.close(descriptor)
+        if exc.errno in {errno.EACCES, errno.EAGAIN, errno.EDEADLK}:
+            return None
+        raise
+    return descriptor
 
 
 def write_audit_record(

@@ -25,6 +25,7 @@ fall back to a bounded rowid-order walk of the index tables.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import re
 import sqlite3
@@ -34,11 +35,22 @@ from collections.abc import Callable, Iterator, Mapping, Sequence
 from pathlib import Path
 
 from .case_db.run_attribution import attributed_evidence_source_id
+from .case_db.run_search_rows import (
+    IMPORT_REVISION,
+    ROW_FIELDS_MISSED,
+    SHARED_VALUES_MISSED,
+    EventRows,
+    event_row_index,
+    file_row_index,
+    import_revision,
+    outdated_import_warning,
+)
 from .case_db.schema import artifact_data_select_sql, artifact_row_data_json
 from .docs import build_preview
 from .json_stream import JsonStreamError, iter_array_items
 from .run.persist import CASE_DB_FILE_NAME
 from .search import (
+    MatchLimit,
     build_keyword_match_plan,
     build_search_match_metadata,
     compact_json_preview,
@@ -58,7 +70,9 @@ _REGEX_QUANTIFIER_CHARS = "?*{"
 # WHY: an FTS5 query ORing more vocabulary terms than this costs more than walking the SQLite rows in order.
 MAX_EXPANDED_TERMS = 1024
 MAX_CACHED_VOCABULARY_CHARS = 32 * 1024 * 1024
-_VOCABULARY_CACHE: dict[tuple[str, str], tuple[tuple[object, ...], str | None]] = {}
+# WHY: FTS5_MAX_TOKEN_SIZE: FTS5 indexes only the first 32768 UTF-8 bytes of a token.
+FTS5_MAX_TOKEN_BYTES = 32768
+_VOCABULARY_CACHE: dict[tuple[str, str], tuple[tuple[object, ...], str | None, dict[str, str | None]]] = {}
 _VOCABULARY_LOCK = threading.Lock()
 
 
@@ -208,15 +222,38 @@ def _fts_string(term: str) -> str:
     return '"' + term.replace('"', '""') + '"'
 
 
-def _starts_inside_token(text: str) -> bool:
-    """False when ``text`` opens with a character unicode61 separates on
-    (punctuation, symbol, space, control); unsure characters count as token."""
-    category = unicodedata.category(text[0]) if text else "Zs"
-    return category == "Co" or category[0] not in "PSZC"
+def _edge_probe(needle: str) -> str:
+    """Text the tokenizer keeps in one token when the first character of ``needle`` can sit inside a word."""
+    return f"q{needle[:1]}q"
+
+
+def _caseless_key(text: str) -> str:
+    """``text`` caseless and without combining marks: equal for a word and its unicode61 token."""
+    return "".join(
+        char for char in unicodedata.normalize("NFD", normalize_search_text(text)) if not unicodedata.combining(char)
+    )
+
+
+def _irregular_term(term: str) -> dict[str, str | None]:
+    """``{term: caseless key}`` of a term the scan reads differently than unicode61 stored it, else ``{}``.
+
+    unicode61 keeps ``ß`` and ``ﬁ`` (the scan folds them to ``ss`` / ``fi``) and has no case
+    pairs newer than Unicode 6.1. ``None``: the term was cut at ``FTS5_MAX_TOKEN_BYTES``.
+    """
+    if len(term.encode("utf-8")) > FTS5_MAX_TOKEN_BYTES - 4:
+        return {term: None}
+    return {} if term.casefold() == term else {term: _caseless_key(term)}
 
 
 def table_vocabulary(connection: sqlite3.Connection, db_path: Path, fts_table: str) -> str | None:
-    """Every index term of ``fts_table``, ``\\n``-delimited (``\\n`` first and last).
+    """The terms of :func:`_read_vocabulary`."""
+    return _read_vocabulary(connection, db_path, fts_table)[0]
+
+
+def _read_vocabulary(
+    connection: sqlite3.Connection, db_path: Path, fts_table: str
+) -> tuple[str | None, dict[str, str | None]]:
+    """Every index term of ``fts_table``, ``\\n``-delimited (``\\n`` first and last), and its irregular terms.
 
     Reading ``fts5vocab`` decodes the whole index, so the result is cached
     (one DB at a time) per DB file identity and FTS5 structure record, which
@@ -236,18 +273,22 @@ def table_vocabulary(connection: sqlite3.Connection, db_path: Path, fts_table: s
     with _VOCABULARY_LOCK:
         cached = _VOCABULARY_CACHE.get(key) if key else None
     if cached is not None and cached[0] == identity:
-        return cached[1]
+        return cached[1], cached[2]
     vocab = f"rt_vocab_{fts_table}"
     connection.execute(f"CREATE VIRTUAL TABLE IF NOT EXISTS temp.{vocab} USING fts5vocab(main, {fts_table}, row)")
     parts = [""]
     size = 0
     terms: str | None = None
-    for (term,) in connection.execute(f"SELECT term FROM temp.{vocab}"):
-        text = str(term)
+    irregular: dict[str, str | None] = {}
+    # WHY: FTS5 cuts a long token at a byte count, which can split a UTF-8 character of the evidence text.
+    for (term,) in connection.execute(f"SELECT CAST(term AS BLOB) FROM temp.{vocab}"):
+        text = term.decode("utf-8", "ignore")
         size += len(text) + 1
         if size > MAX_CACHED_VOCABULARY_CHARS:
             break
         parts.append(text)
+        if len(text) * 4 >= FTS5_MAX_TOKEN_BYTES or not text.isascii():
+            irregular.update(_irregular_term(text))
     else:
         parts.append("")
         terms = "\n".join(parts)
@@ -255,8 +296,8 @@ def table_vocabulary(connection: sqlite3.Connection, db_path: Path, fts_table: s
         with _VOCABULARY_LOCK:
             for stale in [cached_key for cached_key in _VOCABULARY_CACHE if cached_key[0] != key[0]]:
                 _VOCABULARY_CACHE.pop(stale, None)
-            _VOCABULARY_CACHE[key] = (identity, terms)
-    return terms
+            _VOCABULARY_CACHE[key] = (identity, terms, irregular)
+    return terms, irregular
 
 
 def _terms_containing(vocabulary: str, token: str) -> list[str] | None:
@@ -285,7 +326,8 @@ def build_candidate_query(
     Within a needle, every token after a separator starts an index token, so
     those tokens form a phrase whose last token is a prefix. A needle that is
     one token opening inside a word expands to the vocabulary terms that
-    contain it. ``""`` means no row can match; ``None`` means the table must
+    contain it. An irregular term that may hold part of a needle is added as it
+    is. ``""`` means no row can match; ``None`` means the table must
     be walked (custom tokenizer, untokenizable needle, control character, or more than
     ``MAX_EXPANDED_TERMS`` terms).
     """
@@ -294,7 +336,7 @@ def build_candidate_query(
     ).fetchone()
     if table_sql is None or "tokenize" in str(table_sql[0] or "").lower():
         return None
-    vocabulary: str | None = None
+    vocabulary, irregular = _read_vocabulary(connection, db_path, fts_table)
     expressions = []
     total = 0
     for needle in (needle for keyword in needles for needle in keyword):
@@ -302,20 +344,41 @@ def build_candidate_query(
         # WHY: artifact_fts indexes JSON text, where a tab before "kim" is the two characters \\t and the token is "tkim".
         if not tokens or any(char < " " for char in needle):
             return None
-        anchored = tokens if not _starts_inside_token(needle) else tokens[1:]
+        keys = [_caseless_key(token) for token in tokens]
+        for term, term_key in irregular.items():
+            if term_key is None or any(key in term_key for key in keys):
+                expressions.append(_fts_string(term) + "*")
+                total += 1
+        if total > MAX_EXPANDED_TERMS:
+            return None
+        anchored = tokens[1:] if len(needle_tokens.get(_edge_probe(needle)) or []) == 1 else tokens
         if anchored:
             expressions.append('"' + " ".join(token.replace('"', '""') for token in anchored) + '"*')
             continue
         if vocabulary is None:
-            vocabulary = table_vocabulary(connection, db_path, fts_table)
-            if vocabulary is None:
-                return None
+            return None
         terms = _terms_containing(vocabulary, tokens[0])
         total += len(terms) if terms is not None else MAX_EXPANDED_TERMS + 1
         if total > MAX_EXPANDED_TERMS:
             return None
         expressions.extend(_fts_string(term) for term in terms)
     return " OR ".join(dict.fromkeys(expressions))
+
+
+def split_indexed_keywords(
+    connection: sqlite3.Connection, fts_table: str, keywords: Sequence[str]
+) -> tuple[dict[str, str], list[str]]:
+    """``({keyword: candidate query}, keywords the index cannot narrow)`` for substring search over ``fts_table``."""
+    db_path = Path(str(connection.execute("PRAGMA database_list").fetchone()[2]))
+    needles = {keyword: normalize_search_text(keyword) for keyword in keywords}
+    tokens = fts_tokenize(connection, [*needles.values(), *map(_edge_probe, needles.values())])
+    queries = {
+        keyword: build_candidate_query(connection, db_path, fts_table, [[needle]], tokens) for keyword, needle in needles.items()
+    }
+    return (
+        {keyword: query for keyword, query in queries.items() if query is not None},
+        [keyword for keyword, query in queries.items() if query is None],
+    )
 
 
 # -- result collection --------------------------------------------------------
@@ -404,7 +467,7 @@ def _output_path(outputs: Mapping[str, object], name: str) -> Path | None:
 
 
 def _ascii_fragment(path_fragment: str) -> str:
-    return path_fragment if path_fragment and path_fragment.isascii() else ""
+    return path_fragment if path_fragment and path_fragment.isascii() and "%ud" not in path_fragment else ""
 
 
 def _iter_rows(
@@ -449,7 +512,7 @@ def fts_unified_matches(
     include_ocr: bool,
     limit: int,
     budget: SearchBudget,
-    ocr_search: Callable[[int, SourceScan], tuple[list[dict[str, object]], list[dict[str, str]]]] | None = None,
+    ocr_search: Callable[[MatchLimit, SourceScan], tuple[list[dict[str, object]], list[dict[str, str]]]] | None = None,
 ) -> tuple[list[dict[str, object]], list[dict[str, object]], list[dict[str, str]]]:
     """Unified-search matches from the case DB index.
 
@@ -496,6 +559,7 @@ def fts_unified_matches(
         if evidence_source_id is None:
             raise CaseIndexError("case DB rows cannot be attributed to this run")
         context.evidence_source_id = evidence_source_id
+        context.whole_rows = import_revision(connection, evidence_source_id) >= IMPORT_REVISION
         handlers = {
             "documents": _documents,
             "files": _files,
@@ -523,7 +587,11 @@ def fts_unified_matches(
             budget.skip_source("ocr", "limit")
         else:
             scan = budget.start_source("ocr", sources_left=1)
-            remaining = (limit - collector.visible) if limit else 0
+            remaining = MatchLimit(
+                (limit - collector.visible) if limit else 0,
+                accepts=lambda match: collector.accepts_path(str(match.get("path") or "")),
+                hidden=is_known_good_search_match if hide_known_good else None,
+            )
             ocr_matches, ocr_errors = ocr_search(remaining, scan)
             for match in ocr_matches:
                 if collector.full:
@@ -531,6 +599,17 @@ def fts_unified_matches(
                 collector.add(match)
             scan.finish(matches=len(ocr_matches), limit_reached=collector.full)
     return collector.matches, document_errors, ocr_errors
+
+
+def case_index_warnings(db_path: Path, summary: Mapping[str, object]) -> list[str]:
+    """What the case DB index of this run cannot find because an older version built it."""
+    try:
+        with contextlib.closing(sqlite3.connect(f"file:{db_path.as_posix()}?mode=ro", uri=True)) as connection:
+            source_id = attributed_evidence_source_id(connection, summary)
+            warning = outdated_import_warning(connection, [source_id], db_path, ROW_FIELDS_MISSED, SHARED_VALUES_MISSED) if source_id is not None else ""
+    except sqlite3.Error:
+        return []
+    return [warning] if warning else []
 
 
 class _SearchContext:
@@ -555,6 +634,7 @@ class _SearchContext:
         self.queries: dict[str, str | None] = {}
         self.collector = collector
         self.evidence_source_id = 0
+        self.whole_rows = False
 
     def matched(self, haystack: str) -> list[str]:
         return match_keywords(haystack, self.keywords, search_options=self.search_options, plan=self.plan)
@@ -568,7 +648,8 @@ class _SearchContext:
             return None
         if fts_table not in self.queries:
             if self.needle_tokens is None:
-                self.needle_tokens = fts_tokenize(connection, [needle for needles in self.needles for needle in needles])
+                needles = [needle for keyword_needle_list in self.needles for needle in keyword_needle_list]
+                self.needle_tokens = fts_tokenize(connection, [*needles, *map(_edge_probe, needles)])
             self.queries[fts_table] = build_candidate_query(
                 connection, self.db_path, fts_table, self.needles, self.needle_tokens
             )
@@ -652,7 +733,8 @@ def _document_errors(outputs: Mapping[str, object]) -> list[dict[str, object]]:
 def _files(connection: sqlite3.Connection, context: _SearchContext, scan: SourceScan, _sources: set[str]) -> None:
     collector = context.collector
     base = context.base_id(connection, "file_record")
-    fts_from, fts_where, params = _match_clause(connection, context, "file_record_fts")
+    index = file_row_index(context.evidence_source_id) if context.whole_rows else "file_record_fts"
+    fts_from, fts_where, params = _match_clause(connection, context, index)
     filters = ""
     filter_params: list[object] = []
     if collector.extensions:
@@ -804,7 +886,9 @@ def _indicators(connection: sqlite3.Connection, context: _SearchContext, scan: S
 def _timeline(connection: sqlite3.Connection, context: _SearchContext, scan: SourceScan, _sources: set[str]) -> None:
     collector = context.collector
     base = context.base_id(connection, "event")
-    fts_from, fts_where, params = _match_clause(connection, context, "event_fts")
+    index = event_row_index(context.evidence_source_id) if context.whole_rows else "event_fts"
+    whole_rows = EventRows(connection, context.evidence_source_id) if context.whole_rows else None
+    fts_from, fts_where, params = _match_clause(connection, context, index)
     sql = (
         "SELECT e.id, e.event_type, e.timestamp, e.timestamp_kind, e.target, e.description, e.source "
         f"FROM {fts_from}event e{' ON e.id = f.rowid' if fts_from else ''} "
@@ -815,14 +899,18 @@ def _timeline(connection: sqlite3.Connection, context: _SearchContext, scan: Sou
         path = str(row["target"] or "")
         if not collector.accepts_path(path):
             continue
-        event = {
-            "timestamp": row["timestamp"],
-            "timestamp_kind": row["timestamp_kind"],
-            "event_type": row["event_type"],
-            "source": row["source"],
-            "path": path,
-            "summary": row["description"],
-        }
+        event = whole_rows.get(int(row["id"])) if whole_rows is not None else None
+        if event is not None:
+            path = str(event.get("path") or "")
+        else:
+            event = {
+                "timestamp": row["timestamp"],
+                "timestamp_kind": row["timestamp_kind"],
+                "event_type": row["event_type"],
+                "source": row["source"],
+                "path": path,
+                "summary": row["description"],
+            }
         haystack = json_search_text(json.dumps(event, ensure_ascii=False))
         matched = context.matched(haystack)
         if not matched:
@@ -837,7 +925,7 @@ def _timeline(connection: sqlite3.Connection, context: _SearchContext, scan: Sou
                 "preview": compact_json_preview(event),
                 "search_match": context.match_metadata(haystack),
                 "pointer": f"/events/{int(row['id']) - base}",
-                "metadata": event,
+                "metadata": dict(event),
             }
         )
         if collector.full:

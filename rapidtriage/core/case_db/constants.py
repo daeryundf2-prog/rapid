@@ -50,6 +50,7 @@ ACQUISITION_HASH_GAP_ID = "#87"
 ACQUISITION_HASH_REPORT_GRADE_VALIDATION_PLAN_VERSION = "acquisition-hash-report-grade-validation-plan-v1"
 
 
+AUDIT_HEAD_ACTION = "audit.head-recorded"
 IMMUTABLE_AUDIT_GAP_ID = "#88"
 
 

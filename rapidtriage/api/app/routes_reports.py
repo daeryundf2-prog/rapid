@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import sqlite3
 import threading
 import time
 import weakref
@@ -20,15 +21,20 @@ from ...core.audit import audit_path_for, keep_previous_version, write_audit_rec
 from ...core.bundle import BundleError, build_submission_bundle
 from ...core.case import (
     CaseBookmarkError,
+    CaseJsonBusyError,
+    case_json_lock,
     create_or_update_case_payload,
     load_case_payload,
     save_case_payload,
 )
+from ...core.case_db import CaseDatabaseError
+from ...core.case_db.run_locator import canonical_run_case
 from ...core.case_report import (
     case_report_export_paths,
     write_case_report_exports,
 )
 from ...core.jobs import RunJobStore
+from ...core.source_handling import acquisition_records
 from ...core.submission import REPORT_MAX_ITEMS
 from .analyses import ACTIVE_STATUSES, ANALYSIS_RUNNER, public_state, run_scope
 from .analysis_kinds import ARTIFACT_EXPORT_KIND
@@ -69,9 +75,6 @@ from .search import (
     normalize_bookmark_tags,
 )
 
-#: Bookmark writes load, change and save ``rapidtriage-case.json``: one at a time, so two
-#: examiners editing at once never drop each other's change (one server process).
-CASE_JSON_WRITE_LOCK = threading.Lock()
 #: One run's report and reviewer-bundle generation (which first moves or copies the current
 #: deliverable into its history folder) runs one at a time: two examiners generating at once
 #: would otherwise move the folder the other is writing (one server process). Other runs are not
@@ -146,6 +149,22 @@ def _build_reviewer_bundle(store: RunJobStore, run_id: str, *, include_all: bool
         raise HTTPException(status_code=400, detail=str(exc))
 
 
+def recorded_source_handling(store: RunJobStore, run_id: str, workspace: CaseWorkspace) -> dict[str, object]:
+    """Acquisition records of the run's case and the hash check of the evidence item the run belongs to."""
+    job = get_finished_job(store, run_id)
+    handling: dict[str, object] = {"acquisitions": acquisition_records(*canonical_run_case(job.summary, run_id))}
+    if workspace.path().is_file():
+        try:
+            snapshot = workspace.intake.get_snapshot(run_id)
+            if snapshot and snapshot["evidence_citation_id"]:
+                handling["verification"] = workspace.present_evidence(
+                    workspace.intake.get_evidence(str(snapshot["case_id"]), str(snapshot["evidence_citation_id"]))
+                )
+        except (CaseDatabaseError, sqlite3.Error, OSError):
+            pass  # WHY: the report then prints the evidence hash check as not recorded.
+    return handling
+
+
 def generate_case_report(
     store: RunJobStore, run_id: str, request: CaseReportCreateRequest, workspace: CaseWorkspace
 ) -> dict[str, object]:
@@ -159,7 +178,9 @@ def generate_case_report(
         report_path = default_case_report_path(store, run_id)
         generated_by = recorded_actor()
         with run_deliverable_lock(run_id):
-            draft = build_run_case_report(store, run_id, request)
+            draft = build_run_case_report(
+                store, run_id, request, source_handling=recorded_source_handling(store, run_id, workspace)
+            )
             # The report it replaces (with its audit record naming its author) stays as a version.
             previous = keep_previous_version(
                 [*case_report_export_paths(report_path).values(), audit_path_for(report_path)],
@@ -181,7 +202,7 @@ def generate_case_report(
     }
 
 
-def case_report_file(store: RunJobStore, run_id: str, format_name: str) -> FileResponse:
+def case_report_file(store: RunJobStore, run_id: str, format_name: str, workspace: CaseWorkspace) -> FileResponse:
     """The case report in one format, generated first when the run has none."""
     normalized = format_name.lower()
     media_types = {
@@ -200,7 +221,9 @@ def case_report_file(store: RunJobStore, run_id: str, format_name: str) -> FileR
         # is missing now. An explicit POST, not a download, can replace that generation.
         if not any(os.path.lexists(path) for path in (*export_paths.values(), audit_path_for(report_path))):
             request = CaseReportCreateRequest()
-            draft = build_run_case_report(store, run_id, request)
+            draft = build_run_case_report(
+                store, run_id, request, source_handling=recorded_source_handling(store, run_id, workspace)
+            )
             actor = recorded_actor()
             write_case_report_exports(draft.markdown, report_path, generated_by=actor)
             write_case_report_audit(store, run_id, report_path, request, generated_by=actor)
@@ -231,43 +254,46 @@ def save_run_bookmark(store: RunJobStore, run_id: str, request: BookmarkCreateRe
     source_path = get_output_path(store, run_id, source_name)
     case_path = default_case_path(store, run_id)
     actor = recorded_actor()
-    with CASE_JSON_WRITE_LOCK:
-        try:
-            payload = create_or_update_case_payload(
-                case_path,
-                case_id=request.case_id or f"run-{run_id}",
-                title=request.title or f"rapidtriage run {run_id}",
-                source_path=source_path,
-                source_pointer=request.pointer,
-                bookmark_id=request.bookmark_id,
-                tags=normalize_bookmark_tags(request),
-                remove_tags=[str(item).strip() for item in (request.remove_tags or []) if str(item).strip()] or None,
-                note=request.note,
-                review_status=request.review_status,
-                include_in_report=request.include_in_report,
-                actor=actor,
+    try:
+        with case_json_lock(case_path):
+            try:
+                payload = create_or_update_case_payload(
+                    case_path,
+                    case_id=request.case_id or f"run-{run_id}",
+                    title=request.title or f"rapidtriage run {run_id}",
+                    source_path=source_path,
+                    source_pointer=request.pointer,
+                    bookmark_id=request.bookmark_id,
+                    tags=normalize_bookmark_tags(request),
+                    remove_tags=[str(item).strip() for item in (request.remove_tags or []) if str(item).strip()] or None,
+                    note=request.note,
+                    review_status=request.review_status,
+                    include_in_report=request.include_in_report,
+                    actor=actor,
+                )
+            except (FileNotFoundError, CaseBookmarkError) as exc:
+                raise HTTPException(status_code=400, detail=str(exc))
+            save_case_payload(case_path, payload)
+            audit_output = audit_path_for(case_path)
+            write_audit_record(
+                audit_output,
+                command="case",
+                options={
+                    "case_id": request.case_id,
+                    "title": request.title,
+                    "source": str(source_path),
+                    "pointer": request.pointer,
+                    "bookmark_id": request.bookmark_id,
+                    "tags": normalize_bookmark_tags(request),
+                    "review_status": request.review_status,
+                    "include_in_report": request.include_in_report,
+                    "actor": actor,
+                },
+                input_files=[("source-json", source_path)],
+                output_files=[("case-json", case_path)],
             )
-        except (FileNotFoundError, CaseBookmarkError) as exc:
-            raise HTTPException(status_code=400, detail=str(exc))
-        save_case_payload(case_path, payload)
-        audit_output = audit_path_for(case_path)
-        write_audit_record(
-            audit_output,
-            command="case",
-            options={
-                "case_id": request.case_id,
-                "title": request.title,
-                "source": str(source_path),
-                "pointer": request.pointer,
-                "bookmark_id": request.bookmark_id,
-                "tags": normalize_bookmark_tags(request),
-                "review_status": request.review_status,
-                "include_in_report": request.include_in_report,
-                "actor": actor,
-            },
-            input_files=[("source-json", source_path)],
-            output_files=[("case-json", case_path)],
-        )
+    except CaseJsonBusyError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     return {"case_path": str(case_path), "audit": str(audit_output), "case": payload}
 
 
@@ -350,13 +376,13 @@ def _register_case_report_routes(router: APIRouter, store: RunJobStore) -> None:
 
 
     @router.get("/api/runs/{run_id}/case-report/file")
-    def download_case_report(run_id: str) -> FileResponse:
-        return case_report_file(store, run_id, "md")
+    def download_case_report(run_id: str, http_request: Request) -> FileResponse:
+        return case_report_file(store, run_id, "md", http_request.app.state.case_workspace)
 
 
     @router.get("/api/runs/{run_id}/case-report/file/{format_name}")
-    def download_case_report_format(run_id: str, format_name: str) -> FileResponse:
-        return case_report_file(store, run_id, format_name)
+    def download_case_report_format(run_id: str, format_name: str, http_request: Request) -> FileResponse:
+        return case_report_file(store, run_id, format_name, http_request.app.state.case_workspace)
 
 
     @router.post("/api/runs/{run_id}/reviewer-bundle")

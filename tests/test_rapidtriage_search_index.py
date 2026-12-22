@@ -357,6 +357,49 @@ class PersistFailureTests(unittest.TestCase):
             self.assertIn("disk full", persist["error"])
             self.assertIn("search uses scan", persist_step_message(summary))
             self.assertEqual(run_unified_search(summary, ["powershell"], include_ocr=False)["backend"], "scan")
+            self.assert_loud(summary, output_dir, "disk full", "failed")
+
+    def assert_loud(self, summary: dict, output_dir: Path, text: str, level: str) -> None:
+        """The step, the summary's warning list, its issue count and the report all say it."""
+        (step,) = [row for row in summary["steps"] if row["name"] == "persist"]
+        self.assertEqual(step["warning_level"], level)
+        self.assertIn(text, " ".join(step["warning_messages"]))
+        listed = [item for item in summary["warnings"] if item["step"] == "persist"]
+        self.assertEqual([item["level"] for item in listed], [level])
+        self.assertGreaterEqual(summary["summary"]["counts"]["validation_issue_breakdown"]["step_warnings"], 1)
+        self.assertIn(text, (output_dir / "rapidtriage-run-report.md").read_text(encoding="utf-8"))
+
+    def test_a_failure_with_an_open_cursor_leaves_no_unfinished_database(self) -> None:
+        def stopped(database: CaseDatabase, *_args: object, **_options: object) -> None:
+            with database.connect() as connection:
+                rows = connection.execute("SELECT name FROM sqlite_master")
+                rows.fetchone()
+                raise RuntimeError("stopped halfway")
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root, output_dir = Path(tmp_dir) / "case-root", Path(tmp_dir) / "run-out"
+            root.mkdir()
+            build_run_fixture(root)
+            with mock.patch.object(CaseDatabase, "import_run_output", stopped):
+                summary = run_triage_mode(root, mode="fraud", output_dir=output_dir)
+            self.assertFalse((output_dir / CASE_DB_FILE_NAME).exists())
+            self.assertNotIn("previous_case_db", summary["outputs"])
+
+    def test_a_row_index_that_cannot_be_made_does_not_cost_the_case_database(self) -> None:
+        from rapidtriage.core.case_db import CaseDatabaseError
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root, output_dir = Path(tmp_dir) / "case-root", Path(tmp_dir) / "run-out"
+            root.mkdir()
+            build_run_fixture(root)
+            with mock.patch("rapidtriage.core.case_db.database.run_import.index_run_rows", side_effect=CaseDatabaseError("no row index")):
+                summary = run_triage_mode(root, mode="fraud", output_dir=output_dir)
+            self.assertEqual((summary["case_db"]["status"], summary["case_db"]["search_index_error"]), ("completed", "no row index"))
+            self.assert_loud(summary, output_dir, "no row index", "warning")
+            result = run_unified_search(summary, ["powershell"], include_ocr=False)
+            self.assertEqual(result["backend"], "fts")
+            self.assertTrue(result["matches"])
+            self.assertIn("--rebuild-search-indexes", " ".join(result["warnings"]))
 
     def test_no_case_db_flag_and_run_request_round_trip(self) -> None:
         args = build_parser().parse_args(["run", "root", "--mode", "fraud", "--no-case-db"])
@@ -583,9 +626,9 @@ class ScanBudgetTests(unittest.TestCase):
             self.assertEqual(payload["backend"], "scan")
             self.assertEqual(set(payload["scanned"]), {"timeline"})
             timeline = payload["scanned"]["timeline"]
-            self.assertEqual(timeline["rows"], 20)
+            self.assertEqual(timeline["rows"], 30)
             self.assertEqual(timeline["stopped"], "limit")
-            self.assertFalse(payload["truncated"])
+            self.assertTrue(payload["truncated"])
             self.assertEqual([m["pointer"] for m in payload["matches"]], ["/events/9", "/events/19"])
 
     def test_limit_left_after_earlier_sources_carries_over(self) -> None:
@@ -593,7 +636,7 @@ class ScanBudgetTests(unittest.TestCase):
             summary = write_synthetic_run(Path(tmp_dir), events=200, needle_every=10)
             payload = run_unified_search(summary, ["needle"], limit=3, include_ocr=False, include_analysis=False)
             self.assertEqual([m["source"] for m in payload["matches"]], ["files", "timeline", "timeline"])
-            self.assertEqual(payload["scanned"]["timeline"]["rows"], 20)
+            self.assertEqual(payload["scanned"]["timeline"]["rows"], 30)
 
     def test_wall_clock_budget_returns_partial_results_truncated(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:

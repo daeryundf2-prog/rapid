@@ -99,7 +99,7 @@ def _brief_digest(
     connection: sqlite3.Connection, case_id: str, entries: Sequence[Mapping[str, object]], budget: int, verdicts: _Verdicts
 ) -> tuple[str, int, int]:
     """``(digest, event watermark, verdict-history watermark)`` the brief is a pure function of."""
-    digest = hashlib.sha256(_json({"case_id": case_id, "budget": budget}).encode("utf-8"))
+    digest = hashlib.sha256(_json({"case_id": case_id, "budget": budget}).encode("utf-8", "backslashreplace"))
     for entry in entries:
         # WHY: citation IDs and version counters start over in another DB with the same case ID.
         # Bind the cursor to the note contents, its sources and the verdicts being displayed.
@@ -107,7 +107,7 @@ def _brief_digest(
             verdicts[str(source["target_type"]), str(source["target_id"])]
             for source in entry["sources"]
         ] if entry["state"] == "active" else []
-        digest.update(_json([entry, cited_verdicts]).encode("utf-8"))
+        digest.update(_json([entry, cited_verdicts]).encode("utf-8", "backslashreplace"))
     event_mark = connection.execute("SELECT COALESCE(MAX(id), 0) FROM case_memory_event WHERE case_id = ?", (case_id,)).fetchone()[0]
     # WHY: only re-marks of cited rows move the id: a verdict elsewhere in the case leaves the brief as it is.
     history_mark = connection.execute(
@@ -341,7 +341,7 @@ def _build_brief_snapshot(
     if present:
         digest, event_mark, history_mark = _brief_digest(connection, case_id, entries, budget, verdicts)
     else:
-        digest, event_mark, history_mark = hashlib.sha256(_json({"case_id": case_id, "budget": budget}).encode()).hexdigest(), 0, 0
+        digest, event_mark, history_mark = hashlib.sha256(_json({"case_id": case_id, "budget": budget}).encode("utf-8", "backslashreplace")).hexdigest(), 0, 0
     brief_id = _brief_id(digest, event_mark, history_mark)
     base: dict[str, object] = {
         "brief_id": brief_id,

@@ -13,6 +13,7 @@ from pathlib import Path
 
 from ..docs import MANIFEST_COLLECT_MAX_WORKERS, manifest_collect_workers
 from ..forensic_accuracy import build_accuracy_gate
+from ..validation_state import move_unrecorded_slots
 from .constants import (
     PARALLEL_PARSER_SCHEDULER_GAP_ID,
     SCHEDULER_REPORT_GRADE_BLOCKERS,
@@ -167,9 +168,11 @@ def parser_scheduler_report_grade_validation_plan(
         for row in event_rows
         if isinstance(row, Mapping)
     ]
-    event_status_head_hash = hashlib.sha256(
-        json.dumps(event_status_rows, sort_keys=True).encode("utf-8")
-    ).hexdigest()
+    event_status_head_hash = (
+        hashlib.sha256(json.dumps(event_status_rows, sort_keys=True).encode("utf-8", "backslashreplace")).hexdigest()
+        if event_status_rows
+        else ""
+    )
     local_threadpool_contract = {
         "max_workers": int(manifest.get("max_workers") or artifact_scheduler_workers(clean_kinds)),
         "cpu_worker_limit": int(resource_policy.get("cpu_worker_limit") or 0),
@@ -178,7 +181,7 @@ def parser_scheduler_report_grade_validation_plan(
         "live_worker_stream": bool(resource_policy.get("live_worker_stream")),
     }
     local_threadpool_contract_hash = hashlib.sha256(
-        json.dumps(local_threadpool_contract, sort_keys=True).encode("utf-8")
+        json.dumps(local_threadpool_contract, sort_keys=True).encode("utf-8", "backslashreplace")
     ).hexdigest()
     ready_slots: list[dict[str, object]] = [
         {
@@ -199,7 +202,7 @@ def parser_scheduler_report_grade_validation_plan(
             "slot_id": "deterministic-output-order",
             "status": "ready",
             "evidence_ref": "deterministic_output_order_hash",
-            "evidence_hash": hashlib.sha256("\n".join(deterministic_order).encode("utf-8")).hexdigest(),
+            "evidence_hash": hashlib.sha256("\n".join(deterministic_order).encode("utf-8", "surrogatepass")).hexdigest(),
             "description": "Parser outputs are emitted in profile order even when futures complete out of order.",
         },
         {
@@ -262,6 +265,7 @@ def parser_scheduler_report_grade_validation_plan(
             "required_evidence": "regression corpus proving long parsers do not starve short/high-priority artifact parsers",
         },
     ]
+    move_unrecorded_slots(ready_slots, blocking_slots)
     trusted_status = str((trusted_diff or {}).get("status") or "missing")
     plan_core = {
         "profile_version": SCHEDULER_REPORT_GRADE_VALIDATION_PLAN_VERSION,
@@ -295,7 +299,7 @@ def parser_scheduler_report_grade_validation_plan(
         "ready_for_court_report": False,
         "report_use_warning": "Use as local bounded scheduler evidence only; do not claim distributed or TB-scale scheduler fairness until blocker slots are satisfied.",
     }
-    validation_plan_hash = hashlib.sha256(json.dumps(plan_core, sort_keys=True).encode("utf-8")).hexdigest()
+    validation_plan_hash = hashlib.sha256(json.dumps(plan_core, sort_keys=True).encode("utf-8", "backslashreplace")).hexdigest()
     return {
         **plan_core,
         "validation_plan_hash": validation_plan_hash,
@@ -358,7 +362,7 @@ def build_parser_scheduler_manifest(
     reused_count = sum(1 for event in sorted_events if event.get("reused"))
     error_count = sum(int(event.get("parser_error_count") or 0) for event in sorted_events)
     event_row_hashes = [str(event["row_hash"]) for event in sorted_events if event.get("row_hash")]
-    events_head_hash = hashlib.sha256(json.dumps(sorted_events, sort_keys=True).encode("utf-8")).hexdigest()
+    events_head_hash = hashlib.sha256(json.dumps(sorted_events, sort_keys=True).encode("utf-8", "backslashreplace")).hexdigest()
     deterministic_order_verified = [
         str(event.get("kind") or "") for event in sorted_events
     ] == list(kinds)[: len(sorted_events)]
@@ -371,7 +375,7 @@ def build_parser_scheduler_manifest(
         "distributed_priority_queue": False,
         "live_worker_stream": False,
     }
-    resource_policy_hash = hashlib.sha256(json.dumps(resource_policy, sort_keys=True).encode("utf-8")).hexdigest()
+    resource_policy_hash = hashlib.sha256(json.dumps(resource_policy, sort_keys=True).encode("utf-8", "backslashreplace")).hexdigest()
     manifest_core = {
         "profile": "parser-scheduler-run-manifest-v1",
         "item_number": 75,
@@ -388,7 +392,7 @@ def build_parser_scheduler_manifest(
         "deterministic_order_verified": deterministic_order_verified,
         "events_head_hash": events_head_hash,
         "event_row_count": len(sorted_events),
-        "scheduler_event_row_head_hash": hashlib.sha256("\n".join(event_row_hashes).encode("utf-8")).hexdigest(),
+        "scheduler_event_row_head_hash": hashlib.sha256("\n".join(event_row_hashes).encode("utf-8", "surrogatepass")).hexdigest(),
         "resource_policy": resource_policy,
         "resource_policy_hash": resource_policy_hash,
         "operator_review_requirements": [
@@ -400,7 +404,7 @@ def build_parser_scheduler_manifest(
         "commercial_gap_ids": [PARALLEL_PARSER_SCHEDULER_GAP_ID],
         "commercial_claim_allowed": False,
     }
-    manifest_hash = hashlib.sha256(json.dumps(manifest_core, sort_keys=True).encode("utf-8")).hexdigest()
+    manifest_hash = hashlib.sha256(json.dumps(manifest_core, sort_keys=True).encode("utf-8", "backslashreplace")).hexdigest()
     return {**manifest_core, "manifest_hash": manifest_hash}
 
 
@@ -408,7 +412,7 @@ def scheduler_event_with_row_hash(event: Mapping[str, object]) -> dict[str, obje
     event_core = {key: value for key, value in dict(event).items() if key != "row_hash"}
     return {
         **event_core,
-        "row_hash": hashlib.sha256(json.dumps(event_core, sort_keys=True).encode("utf-8")).hexdigest(),
+        "row_hash": hashlib.sha256(json.dumps(event_core, sort_keys=True).encode("utf-8", "backslashreplace")).hexdigest(),
     }
 
 
@@ -436,7 +440,7 @@ def build_scheduler_trusted_diff(
                         "trusted": trusted_manifest.get(field),
                     }
                 )
-    status = "pass" if not mismatched else "fail"
+    status = "pass" if trusted_assessment and not mismatched else "fail"
     return {
         "profile": "parser-scheduler-trusted-manifest-diff-v1",
         "item_number": 75,

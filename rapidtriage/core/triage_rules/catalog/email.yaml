@@ -72,10 +72,6 @@ families:
   - key: received
     label: Received 체인
     format: mono
-  - key: x_originating_ip
-    semantic: device
-    label: 발신 IP (X-Originating-IP)
-    format: mono
   - key: thread_parent_id
     label: 상위 메시지 (In-Reply-To)
     aliases:

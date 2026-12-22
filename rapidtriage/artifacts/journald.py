@@ -12,15 +12,17 @@ from pathlib import Path
 from typing import BinaryIO
 
 from ..core.models import ArtifactRecord
+from ._lz4 import Lz4Error, decode_lz4_block
 from ._walk import iter_evidence_paths
+from ._zstd import zstd_module
 
 FORMAT_REFERENCE = "https://systemd.io/JOURNAL_FILE_FORMAT/"
 MAX_FILES = 64
-MAX_ENTRIES = 5000
-MAX_BYTES = 64 * 1024 * 1024  # I/O plus inflated payloads, shared across the collection
+MAX_ENTRIES = 10_000
+MAX_BYTES = 256 * 1024 * 1024  # I/O plus inflated payloads, shared across the collection
 MAX_PAYLOAD = 1024 * 1024  # compressed or decoded bytes per field
 MAX_FIELDS = 256
-MAX_DATA_REFS = 65536  # bounds aggregate per-field output, including damaged/empty references
+MAX_DATA_REFS = 500_000  # bounds aggregate per-field output, including damaged/empty references
 MAX_ARRAYS = 4096
 XZ_MEMORY = 64 * 1024 * 1024
 EPOCH = dt.datetime(1970, 1, 1, tzinfo=dt.timezone.utc)
@@ -173,6 +175,7 @@ class _Reader:
         self.end = min(self.end, self.start + arena_size)
         self.n_entries = struct.unpack_from("<Q", header, 152)[0]
         self.array_offset = struct.unpack_from("<Q", header, 176)[0]
+        self.skipped_entries = 0
 
     def read(self, offset: int, size: int) -> bytes:
         if offset + size > self.end:
@@ -207,13 +210,14 @@ class _Reader:
         if item_hash is not None and data_hash != item_hash:
             issues.append({"reason": "item-hash-mismatch", "source_offset": offset, "reference_offset": reference,
                            "item_hash": f"{item_hash:016x}", "data_hash": f"{data_hash:016x}"})
-        if flags in (2, 4):
-            raise JournalError("compressed-unsupported", offset, codec="LZ4" if flags == 2 else "ZSTD",
-                               format_reference=FORMAT_REFERENCE)
         if size - prefix > MAX_PAYLOAD:
             raise JournalError("field-size-limit", offset)
         payload = self.read(offset + prefix, size - prefix)
-        if flags == 1:
+        if flags == 2:
+            payload = self.unpacked_lz4(payload, offset)
+        elif flags == 4:
+            payload = self.unpacked_zstd(payload, offset)
+        elif flags == 1:
             decoder = lzma.LZMADecompressor(format=lzma.FORMAT_XZ, memlimit=XZ_MEMORY)
             try:
                 payload = decoder.decompress(payload, max_length=min(self.budget.bytes_left, MAX_PAYLOAD) + 1)
@@ -242,6 +246,33 @@ class _Reader:
         except UnicodeDecodeError:
             return name.decode("ascii"), {"encoding": "base64", "data": base64.b64encode(value).decode("ascii")}
         return name.decode("ascii"), decoded
+
+    def unpacked_lz4(self, payload: bytes, offset: int) -> bytes:
+        # WHY: format rule: systemd stores the unpacked size (64-bit) before one raw LZ4 block (compress_blob_lz4).
+        size = int.from_bytes(payload[:8], "little")
+        if size > MAX_PAYLOAD:
+            raise JournalError("field-size-limit", offset)
+        self.budget.charge(size, offset)
+        try:
+            return decode_lz4_block(payload[8:], size)
+        except Lz4Error as error:
+            raise JournalError("invalid-lz4", offset) from error
+
+    def unpacked_zstd(self, payload: bytes, offset: int) -> bytes:
+        zstd = zstd_module()
+        if zstd is None:
+            raise JournalError("compressed-unsupported", offset, codec="ZSTD", format_reference=FORMAT_REFERENCE)
+        decoder = zstd.ZstdDecompressor()
+        try:
+            unpacked = decoder.decompress(payload, max_length=min(self.budget.bytes_left, MAX_PAYLOAD) + 1)
+        except zstd.ZstdError as error:
+            raise JournalError("invalid-zstd", offset) from error
+        self.budget.charge(len(unpacked), offset)
+        if len(unpacked) > MAX_PAYLOAD:
+            raise JournalError("field-size-limit", offset)
+        if not decoder.eof or decoder.unused_data:
+            raise JournalError("invalid-zstd", offset)
+        return unpacked
 
     def entry(self, path: Path, offset: int, array: int) -> ArtifactRecord:
         _, size, _ = self.object(offset, 3, 64)
@@ -310,11 +341,47 @@ class _Reader:
         )
 
     def rows(self, path: Path) -> Iterator[ArtifactRecord]:
+        """Entries in the order of the index. A limit leaves out the oldest ones and says how many."""
         if self.truncated:
             yield _diagnostic(path, JournalError("truncated-arena", self.end))
         if self.state == "online":
             yield _diagnostic(path, JournalError("online-state", 16))
+        slots: list[tuple[int, int, int]] = []
+        index_error = None
+        try:
+            yield from self.index(path, slots)
+        except JournalError as error:
+            index_error = error
+        # WHY: evidence completeness: when a limit ends the read, the newest entries are the ones that are kept.
+        found: list[ArtifactRecord] = []
+        limit = None
+        skipped = self.skipped_entries
+        while slots:
+            array, position, offset = slots.pop()
+            self.budget.entries_left -= 1
+            try:
+                found.append(self.entry(path, offset, array))
+            except JournalError as error:
+                if error.details["reason"] in ("byte-limit", "data-reference-limit"):
+                    limit, skipped = error, skipped + len(slots) + 1
+                    break
+                error.details["reference_offset"] = position
+                found.append(_diagnostic(path, error))
+        yield from reversed(found)
+        if limit is None and skipped:
+            limit = JournalError("entry-limit", self.array_offset)
+        if limit is not None:
+            times = [row.details["timestamp"] for row in found if row.details.get("timestamp")]
+            limit.details.update(skipped_older_entries=skipped, earliest_event_read=min(times, default=None))
+            raise limit
+        if index_error is not None:
+            raise index_error
+
+    def index(self, path: Path, slots: list[tuple[int, int, int]]) -> Iterator[ArtifactRecord]:
+        """Fill ``slots`` with (array, slot, entry) offsets of the newest entries that the budget allows."""
         remaining = self.n_entries
+        self.skipped_entries = max(0, remaining - self.budget.entries_left)
+        skip = self.skipped_entries
         array = self.array_offset
         seen = set()
         last_entry = 0
@@ -332,28 +399,31 @@ class _Reader:
             capacity, remainder = divmod(size - 24, slot.size)
             if remainder or clipped:
                 yield _diagnostic(path, JournalError("truncated-array", array))
-            count = min(capacity, remaining, self.budget.entries_left)
-            contents = self.read(array + 24, count * slot.size)
-            for index, (offset,) in enumerate(slot.iter_unpack(contents)):
-                self.budget.entries_left -= 1
+            count = min(capacity, remaining)
+            first = min(skip, count)
+            skip -= first
+            contents = self.read(array + 24 + first * slot.size, (count - first) * slot.size)
+            for index, (offset,) in enumerate(slot.iter_unpack(contents), first):
+                position = array + 24 + index * slot.size
                 if offset <= last_entry:
-                    yield _diagnostic(path, JournalError("invalid-entry-order", array + 24 + index * slot.size,
-                                                         target_offset=offset))
+                    yield _diagnostic(path, JournalError("invalid-entry-order", position, target_offset=offset))
                     continue
-                try:
-                    yield self.entry(path, offset, array)
-                    last_entry = offset
-                except JournalError as error:
-                    if error.details["reason"] in ("byte-limit", "data-reference-limit"):
-                        raise
-                    error.details["reference_offset"] = array + 24 + index * slot.size
-                    yield _diagnostic(path, error)
+                slots.append((array, position, offset))
+                last_entry = offset
             remaining -= count
-            if remaining and not self.budget.entries_left:
-                raise JournalError("entry-limit", array + 24 + count * slot.size)
             array = next_array
         if remaining:
             raise JournalError("incomplete-entry-index", array or 176, missing_entries=remaining)
+
+
+def _newest_entry_time(path: Path) -> int:
+    """``tail_entry_realtime`` of the header; 0 when the file has none to read."""
+    try:
+        with path.open("rb") as stream:
+            header = stream.read(HEADER_SIZE)
+    except OSError:
+        return 0
+    return struct.unpack_from("<Q", header, 192)[0] if len(header) == HEADER_SIZE and header[:8] == b"LPKSHHRH" else 0
 
 
 class JournaldProvider:
@@ -373,12 +443,12 @@ class JournaldProvider:
                 return
         budget = _Budget()
         files = 0
-        # Sorted, so the file cap and row order do not depend on directory enumeration order.
+        # WHY: evidence order: the newest journal first, then by path, so a limit cuts old files and never by chance.
         candidates = sorted(path for path in iter_evidence_paths(directory)
-                            if path.name.endswith((".journal", ".journal~")))
+                            if path.name.endswith((".journal", ".journal~"))
+                            and not path.is_symlink() and path.is_file() and path.resolve().is_relative_to(directory))
+        candidates.sort(key=_newest_entry_time, reverse=True)
         for path in candidates:
-            if path.is_symlink() or not path.is_file() or not path.resolve().is_relative_to(directory):
-                continue
             if files >= MAX_FILES:
                 yield _diagnostic(path, JournalError("file-limit", 0))
                 return
@@ -387,8 +457,10 @@ class JournaldProvider:
                 with path.open("rb") as stream:
                     yield from _Reader(stream, budget).rows(path)
             except JournalError as error:
-                yield _diagnostic(path, error)
                 if error.details["reason"] in ("entry-limit", "byte-limit", "data-reference-limit"):
+                    error.details["unread_journal_files"] = len(candidates) - files
+                    yield _diagnostic(path, error)
                     return
+                yield _diagnostic(path, error)
             except OSError as error:
                 yield _diagnostic(path, JournalError("read-error", 0, errno=error.errno))

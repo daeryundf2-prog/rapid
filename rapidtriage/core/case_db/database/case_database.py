@@ -2,14 +2,15 @@
 
 from __future__ import annotations
 
-import json
 import sqlite3
 from collections.abc import Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from pathlib import Path
 
+from ...evidence_text import EvidenceConnection, json_text, plain_text
 from ...submission import REPORT_MAX_ITEMS
 from ..audit_events import insert_audit_event
+from ..audit_trail import record_audit_heads
 from ..base import (
     CaseDatabaseError,
     CaseRecord,
@@ -45,6 +46,12 @@ from ..review_conflict import (
     EXPECTED_VERSION_KEY,
 )
 from ..review_verdict import CarriedReviewOrigin
+from ..run_search_rows import (
+    SHARED_VALUES_MISSED,
+    outdated_import_warning,
+    run_imports,
+    upgrade_case_imports,
+)
 from ..schema import (
     apply_schema,
     assert_supported_existing_schema_version,
@@ -76,7 +83,7 @@ CASE_DB_BUSY_TIMEOUT_SECONDS = 30.0
 
 def _keyword_list(keywords: Iterable[str] | str) -> list[str]:
     """Stripped, non-blank search keywords; a bare string is one keyword, never its characters."""
-    return [keyword.strip() for keyword in ([keywords] if isinstance(keywords, str) else keywords) if keyword.strip()]
+    return [plain_text(keyword.strip()) for keyword in ([keywords] if isinstance(keywords, str) else keywords) if keyword.strip()]
 
 
 def _search_index_counts(plan: Mapping[str, object]) -> dict[str, object]:
@@ -101,6 +108,7 @@ class CaseDatabase(RunImports):
         self._resolved_path_keys: dict[str, str] = {}
         self._artifact_ids: dict[tuple[str, int], int] = {}
         self._hash_record_count = 0
+        self._unread_outputs: set[str] = set()
         self._import_progress: ImportProgress | None = None
         self._import_connection: sqlite3.Connection | None = None
 
@@ -122,7 +130,9 @@ class CaseDatabase(RunImports):
             yield self._import_connection
             return
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        connection = sqlite3.connect(self.path, timeout=CASE_DB_BUSY_TIMEOUT_SECONDS)
+        connection = sqlite3.connect(
+            self.path, timeout=CASE_DB_BUSY_TIMEOUT_SECONDS, factory=EvidenceConnection
+        )
         connection.row_factory = sqlite3.Row
         # SQL functions of the compressed artifact layout (view/triggers).
         register_case_db_functions(connection)
@@ -191,6 +201,10 @@ class CaseDatabase(RunImports):
             apply_schema(connection)
             ensure_case_exists(connection, normalized_case_id)
             payload = rebuild_case_db_search_indexes(connection, normalized_case_id)
+            upgrades = upgrade_case_imports(connection, normalized_case_id)
+            payload["actions"] = [*payload["actions"], *upgrades]
+            if any(action["status"] == "error" for action in upgrades):
+                payload["status"] = "partial"
             insert_audit_event(
                 connection,
                 citation_id=next_citation_id_for_connection(connection, normalized_case_id, "audit"),
@@ -200,16 +214,15 @@ class CaseDatabase(RunImports):
                 target_type="case",
                 target_id=normalized_case_id,
                 timestamp=now_iso(),
-                params_json=json.dumps(
+                params_json=json_text(
                     {
                         "before_status": payload["before"]["status"],
                         "after_status": payload["after"]["status"],
                         "actions": payload["actions"],
                     },
-                    ensure_ascii=False,
                     sort_keys=True,
                 ),
-                result="ok" if payload["after"]["status"] == "healthy" else "partial",
+                result="ok" if payload["status"] == "rebuilt" else "partial",
             )
             return payload
 
@@ -396,6 +409,7 @@ class CaseDatabase(RunImports):
                 cursor_offset=page_offset,
                 retrieval_limit=retrieval_limit,
                 scan_candidate_limit=scan_candidate_limit,
+                keywords=normalized_keywords,
             )
             matches, document_errors = collect_case_matches(
                 connection,
@@ -408,6 +422,7 @@ class CaseDatabase(RunImports):
                 query_limit=query_limit,
                 scan_candidate_limit=scan_candidate_limit,
             )
+            outdated = outdated_import_warning(connection, run_imports(connection, normalized_case_id), self.path, SHARED_VALUES_MISSED)
             total_returnable_count = len(matches)
             has_more = False
             next_cursor = ""
@@ -500,6 +515,7 @@ class CaseDatabase(RunImports):
             "documents": {
                 "errors": document_errors,
             },
+            "warnings": [outdated] if outdated else [],
             "large_case_search_plan": large_case_search_plan,
             "review_workflow_summary": review_workflow_summary,
             "case_search_result_window_manifest": result_window_manifest,
@@ -562,8 +578,8 @@ class CaseDatabase(RunImports):
                         citation_id,
                         normalized_case_id,
                         normalized_name,
-                        json.dumps(normalized_keywords, ensure_ascii=False),
-                        json.dumps(filters, ensure_ascii=False, sort_keys=True),
+                        json_text(normalized_keywords),
+                        json_text(filters, sort_keys=True),
                         created_by,
                         timestamp,
                         timestamp,
@@ -582,8 +598,8 @@ class CaseDatabase(RunImports):
                     WHERE id = ?
                     """,
                     (
-                        json.dumps(normalized_keywords, ensure_ascii=False),
-                        json.dumps(filters, ensure_ascii=False, sort_keys=True),
+                        json_text(normalized_keywords),
+                        json_text(filters, sort_keys=True),
                         timestamp,
                         timestamp,
                         row["id"],
@@ -600,7 +616,7 @@ class CaseDatabase(RunImports):
                 target_type="saved_search",
                 target_id=citation_id,
                 actor=created_by or "local-user",
-                params_json=json.dumps({"name": normalized_name, "filters": filters}, ensure_ascii=False, sort_keys=True),
+                params_json=json_text({"name": normalized_name, "filters": filters}, sort_keys=True),
             )
         return self.get_saved_search(normalized_case_id, name=normalized_name)
 
@@ -844,14 +860,13 @@ class CaseDatabase(RunImports):
                 target_type="acquisition_metadata",
                 target_id=citation_id,
                 timestamp=timestamp,
-                params_json=json.dumps(
+                params_json=json_text(
                     {
                         "evidence_source_citation_id": normalized_evidence_citation,
                         "source_identifier": source_identifier.strip(),
                         "write_blocker_recorded": bool(write_blocker.strip()),
                         "whole_source_sha256_recorded": bool(whole_source_sha256.strip()),
                     },
-                    ensure_ascii=False,
                     sort_keys=True,
                 ),
             )
@@ -891,6 +906,9 @@ class CaseDatabase(RunImports):
         bounded_limit = max(1, min(int(max_items or REPORT_MAX_ITEMS), REPORT_MAX_ITEMS))
         with self.connect() as connection:
             apply_schema(connection)
+            connection.commit()
+            # WHY: one read transaction, so another writer cannot make the custody, audit and item sections of one evidence report describe different moments.
+            connection.execute("BEGIN")
             sources = load_report_sources(
                 connection,
                 normalized_case_id,
@@ -898,12 +916,16 @@ class CaseDatabase(RunImports):
                 item_limit=bounded_limit,
                 include_case_memory=include_case_memory,
             )
-        return build_report_export(
+        export = build_report_export(
             normalized_case_id,
             sources,
             database=str(self.path),
             options={"include_all": include_all, "max_items": bounded_limit},
         )
+        with self.connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            record_audit_heads(connection, reason="report-export", case_id=normalized_case_id)
+        return export
 
 
 def open_case_database(path: Path) -> CaseDatabase:

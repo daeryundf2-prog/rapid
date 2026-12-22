@@ -256,21 +256,24 @@ families:
   - key: rule_title
     label: 탐지 규칙
     aliases:
-    - rule_name
+    - rule.title
     - matchedRules
   - key: rule_id
     label: 규칙 ID
+    aliases:
+    - rule.id
     format: mono
   - key: severity
     label: 탐지 심각도
     aliases:
     - rule_level
+    - rule.level
     format: detectionSeverity
   - key: mitre_tags
     label: 공격 기법 (MITRE ATT&CK)
     aliases:
-    - mitre_attack
-  - key: rule_description
+    - rule.mitre_tags
+  - key: rule.description
     label: 규칙 설명
   - key: matched_fields
     label: 일치한 필드

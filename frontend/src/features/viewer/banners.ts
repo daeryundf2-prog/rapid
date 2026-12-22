@@ -168,7 +168,7 @@ export function recordBanners(row: GridRow | null): RecordBanner[] {
       keys: ["event_data_key_status"],
     });
   }
-  const decodeError = fields.evtx_decode_error ?? fields.decode_error ?? fields.binxml_error;
+  const decodeError = fields.evtx_decode_error ?? fields.decode_error;
   if (text(decodeError)) {
     out.push({
       id: "decode-error",

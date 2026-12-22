@@ -122,6 +122,31 @@ class FuzzyDuplicateGroupTests(unittest.TestCase):
         self.assertEqual(len(groups), 1)
         self.assertEqual(groups[0]["file_count"], 3)  # type: ignore[index]
 
+    def test_korean_ansi_and_utf16_documents_are_compared_by_their_text(self) -> None:
+        first = "계약 해지 통보서 2024 05 01 갑은 을에게 다음과 같이 통보한다 위약금 없음"
+        second = "휴가 신청 안내문 2024 05 01 직원은 아래 양식을 작성해 제출한다 기한 엄수"
+        for encoding in ("cp949", "utf-16"):
+            with self.subTest(encoding=encoding):
+                bodies = {"a.txt": (first, encoding), "b.txt": (second, encoding), "copy.txt": (first, "utf-8")}
+                candidates = []
+                for name, (body, codec) in bodies.items():
+                    item = candidate(self.dir, name, body)
+                    (self.dir / name).write_bytes(body.encode(codec))
+                    candidates.append(item)
+                groups = build_fuzzy_text_duplicate_groups(candidates)
+                self.assertEqual([[pathlib.Path(str(path)).name for path in group["paths"]] for group in groups], [["a.txt", "copy.txt"]])
+
+    def test_unrelated_utf16_documents_are_not_grouped(self) -> None:
+        candidates = []
+        for name, body in (
+            ("a.txt", "The contract between both parties ends on Friday and no penalty is due from the buyer"),
+            ("b.txt", "Please submit your holiday request before the deadline and copy the team manager by mail"),
+        ):
+            item = candidate(self.dir, name, body)
+            (self.dir / name).write_bytes(body.encode("utf-16"))
+            candidates.append(item)
+        self.assertEqual(build_fuzzy_text_duplicate_groups(candidates), [])
+
     def test_unrelated_documents_are_not_grouped(self) -> None:
         rng = random.Random(3)
         candidates = [

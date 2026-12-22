@@ -511,6 +511,21 @@ class ReviewToolsApiTests(unittest.TestCase):
         self.assertIn("검토 이력", failed.json()["detail"])
         self.assertNotIn("entries", failed.json())
 
+    def test_review_history_tells_how_many_changes_it_left_out(self) -> None:
+        with sqlite3.connect(self.handle["database"]) as connection:
+            connection.executemany(
+                "INSERT INTO review_mark_history (case_id, review_citation_id, target_type, target_id, version, changed_at, actor) "
+                "VALUES (?, ?, 'file_record', '990001', ?, 't', 'kim')",
+                [(self.handle["case_id"], f"R-{version}", version) for version in range(1, 203)],
+            )
+        connection.close()
+
+        payload = self.client.get(
+            f"/api/runs/{self.run_id}/review-history", params={"target_type": "file_record", "target_id": "990001"}
+        ).json()
+
+        self.assertEqual((len(payload["entries"]), payload["entry_count"]), (200, 202))
+
     def test_review_batch_tag_ids_and_hash_propagation(self) -> None:
         tag = self.client.post(self._tags_url(), json={"name": "같은 해시"}).json()["tag"]
         connection = sqlite3.connect(self.handle["database"])

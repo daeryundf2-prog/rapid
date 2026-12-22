@@ -26,6 +26,7 @@ from ..docs import (
     OFFICE_SEARCH_TEXT_KINDS,
     OFFICE_SEARCH_TEXT_VERSION,
 )
+from ..evidence_text import stored_path
 from ..json_stream import iter_array_items
 from .row_values import MAX_TIMES_PER_ROW, TEXT_MAX_CHARS
 from .textutil import parse_ts_ms
@@ -167,16 +168,16 @@ def load_document_bodies(case_db: Path | None) -> dict[str, tuple[str, bool, boo
         return bodies
     try:
         rows = connection.execute(
-            "SELECT f.path, substr(d.body, 1, ?), length(d.body) > ?, "
+            "SELECT f.path, f.normalized_path, substr(d.body, 1, ?), length(d.body) > ?, "
             "d.field_name IN (?, ?, ?) AND s.value IS NOT ? "
             "FROM indexed_document d JOIN file_record f ON f.id = d.file_record_id "
             "LEFT JOIN schema_info s ON s.key = 'office_text_revision:' || d.evidence_source_id "
             "WHERE d.source_type = 'document'",
             (TEXT_MAX_CHARS, TEXT_MAX_CHARS, *OFFICE_SEARCH_TEXT_KINDS, OFFICE_SEARCH_TEXT_VERSION),
         )
-        for path, body, cut, legacy in rows:
+        for path, path_key, body, cut, legacy in rows:
             if path and body:
-                key = os.path.normcase(str(path))
+                key = os.path.normcase(stored_path(str(path), str(path_key)))
                 known = bodies.get(key)
                 if known is None or (known[2] and not legacy):
                     bodies[key] = (str(body), bool(cut), bool(legacy))
@@ -253,7 +254,7 @@ def source_signature(path: Path) -> list[int] | None:
 
 def summary_sha256(summary: Mapping[str, object]) -> str:
     outputs = summary.get("outputs") if isinstance(summary.get("outputs"), Mapping) else {}
-    return hashlib.sha256(json.dumps(outputs, ensure_ascii=False, sort_keys=True, default=str).encode("utf-8")).hexdigest()
+    return hashlib.sha256(json.dumps(outputs, ensure_ascii=False, sort_keys=True, default=str).encode("utf-8", "backslashreplace")).hexdigest()
 
 
 def indexable_analyses(

@@ -7,6 +7,7 @@ import sqlite3
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
+from ...validation_state import move_unrecorded_slots
 from ..constants import (
     CONTAMINATION_WARNING_REPORT_GRADE_BLOCKERS,
     CONTAMINATION_WARNING_REPORT_GRADE_VALIDATION_PLAN_VERSION,
@@ -307,6 +308,7 @@ def build_contamination_report_grade_validation_plan(
             ),
         ]
     )
+    move_unrecorded_slots(ready_slots, blocking_slots)
     plan_core: dict[str, object] = {
         "profile_version": CONTAMINATION_WARNING_REPORT_GRADE_VALIDATION_PLAN_VERSION,
         "item_number": 99,
@@ -355,6 +357,9 @@ def _source_warnings(row: sqlite3.Row, metadata: Mapping[str, object]) -> list[d
             metadata_citation_id=str(metadata.get("citation_id") or ""),
         )
     try:
+        if str(row["original_path"] or ""):
+            # WHY: exists() is False for an unplugged or deleted source, so without this stat the evidence would pass every check below unseen.
+            original.stat()
         if original.exists() and os.access(original, os.W_OK):
             warn("writable-source-permission", original)
         if original.exists() and original.is_dir() and (original / "rapidtriage-run-summary.json").exists():

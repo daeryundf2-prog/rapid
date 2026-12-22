@@ -28,6 +28,7 @@ import sqlite3
 import unicodedata
 from collections.abc import Iterable, Sequence
 
+from ..evidence_text import json_text
 from .base import CaseDatabaseError, now_iso
 from .schema import register_schema_extension
 
@@ -278,7 +279,7 @@ def sync_review_mark_tag_ids(
     ids = resolve_tag_names(connection, case_id, names, actor=actor)
     connection.execute(
         "UPDATE review_mark SET tag_ids_json = ?, tags_json = ? WHERE citation_id = ?",
-        (json.dumps(ids), json.dumps(tag_names_for_ids(connection, ids), ensure_ascii=False), citation_id),
+        (json_text(ids), json_text(tag_names_for_ids(connection, ids)), citation_id),
     )
     return ids
 
@@ -317,7 +318,7 @@ def migrate_string_tags(connection: sqlite3.Connection) -> int:
         ids = resolve_tag_names(connection, str(row[1]), names, actor=str(row[3] or "") or "migration")
         connection.execute(
             "UPDATE review_mark SET tag_ids_json = ?, tags_json = ? WHERE id = ?",
-            (json.dumps(ids), json.dumps(tag_names_for_ids(connection, ids), ensure_ascii=False), int(row[0])),
+            (json_text(ids), json_text(tag_names_for_ids(connection, ids)), int(row[0])),
         )
         migrated += 1
     return migrated

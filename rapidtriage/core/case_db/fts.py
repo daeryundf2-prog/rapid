@@ -9,6 +9,7 @@ from collections.abc import Mapping, Sequence
 
 from ..forensic_accuracy import build_accuracy_gate
 from ..textnorm import normalize_nfc
+from ..validation_state import move_unrecorded_slots, not_validated
 from .constants import (
     FUNCTIONAL_SCALE_BATCH_ID,
     LARGE_SQLITE_FTS_GAP_ID,
@@ -444,14 +445,18 @@ def case_db_large_sqlite_fts_report_grade_validation_plan(
     index_count: int,
 ) -> dict[str, object]:
     query_plan_hash = str(query_plan_profile.get("plan_hash") or "")
-    fts_table_head_hash = hashlib.sha256("\n".join(sorted(str(table) for table in fts_tables)).encode("utf-8")).hexdigest()
+    fts_table_head_hash = (
+        hashlib.sha256("\n".join(sorted(str(table) for table in fts_tables)).encode("utf-8", "surrogatepass")).hexdigest()
+        if fts_tables
+        else ""
+    )
     case_db_profile = {
         "fts_tables": sorted(str(table) for table in fts_tables),
         "index_count": index_count,
         "journal_mode": "WAL-when-supported",
         "optimize_on_close": True,
     }
-    case_db_profile_hash = hashlib.sha256(json.dumps(case_db_profile, sort_keys=True).encode("utf-8")).hexdigest()
+    case_db_profile_hash = hashlib.sha256(json.dumps(case_db_profile, sort_keys=True).encode("utf-8", "backslashreplace")).hexdigest()
     ready_slots: list[dict[str, object]] = [
         {
             "slot_id": "case-db-query-plan-profile",
@@ -528,6 +533,7 @@ def case_db_large_sqlite_fts_report_grade_validation_plan(
             "index maintenance, PRAGMA optimize, vacuum, and rebuild regression logs",
         ),
     ]
+    move_unrecorded_slots(ready_slots, blocking_slots)
     plan_core = {
         "profile_version": LARGE_SQLITE_FTS_REPORT_GRADE_VALIDATION_PLAN_VERSION,
         "item_number": 74,
@@ -548,7 +554,7 @@ def case_db_large_sqlite_fts_report_grade_validation_plan(
         "ready_for_court_report": False,
         "report_use_warning": "Use as Case DB SQLite/FTS readiness evidence only until trusted query-plan and large-row regression evidence are attached.",
     }
-    validation_plan_sha256 = hashlib.sha256(json.dumps(plan_core, sort_keys=True).encode("utf-8")).hexdigest()
+    validation_plan_sha256 = hashlib.sha256(json.dumps(plan_core, sort_keys=True).encode("utf-8", "backslashreplace")).hexdigest()
     return {
         **plan_core,
         "validation_plan_sha256": validation_plan_sha256,
@@ -609,7 +615,7 @@ def case_db_query_plan_profile(connection: sqlite3.Connection, *, fts_tables: Se
         except sqlite3.DatabaseError as exc:
             details = [f"query-plan-error:{exc}"]
         plans.append({"name": name, "details": details, "bounded_limit": 10})
-    plan_hash = hashlib.sha256(json.dumps(plans, ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest()
+    plan_hash = hashlib.sha256(json.dumps(plans, ensure_ascii=False, sort_keys=True).encode("utf-8", "backslashreplace")).hexdigest()
     return {
         "profile_version": "case-db-query-plan-profile-v1",
         "plan_count": len(plans),
@@ -636,7 +642,7 @@ def case_db_fts_functional_profile(
         "status": "implemented-case-db-fts5-validation-required",
         "implemented": True,
         "usable": True,
-        "validated": True,
+        **not_validated(),
         "ready_for_commercial_claim": False,
         "controls": {
             "fts_tables": list(fts_tables),
@@ -676,7 +682,7 @@ def build_case_db_fts_trusted_diff(
         for key in sorted(set(rapid).union(trusted))
         if rapid.get(key) != trusted.get(key)
     ]
-    status = "pass" if not mismatched else "fail"
+    status = "pass" if trusted_assessment and not mismatched else "fail"
     return {
         "profile": "case-db-sqlite-fts-trusted-query-plan-diff-v1",
         "item_number": 74,

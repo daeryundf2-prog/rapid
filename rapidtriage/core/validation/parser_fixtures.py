@@ -9,6 +9,7 @@ from pathlib import Path
 from ..audit import compute_sha256
 from ..forensic_accuracy import build_accuracy_gate
 from ..trusted_diff import missing_trusted_diff, trusted_diff_result
+from ..validation_state import move_unrecorded_slots
 from .constants import (
     FIXTURE_CORPUS_REPORT_GRADE_VALIDATION_PLAN_VERSION,
     FIXTURE_CORPUS_TRUSTED_DIFF_BLOCKER_82,
@@ -132,7 +133,7 @@ def build_parser_fixture_corpus(
         "report_grade_ready_slot_count": report_grade_validation_plan["ready_slot_count"],
         "report_grade_blocking_slot_count": report_grade_validation_plan["blocking_slot_count"],
         "commercial_gap_ids": [PARSER_FIXTURE_CORPUS_GAP_ID],
-        "ready_for_court_report": covered == len(rows),
+        "ready_for_court_report": report_grade_validation_plan["ready_for_court_report"],
         "trusted_fixture_corpus_diff": dict(trusted_diff) if trusted_diff else missing_trusted_diff(
             PARSER_FIXTURE_CORPUS_GAP_ID,
             FIXTURE_CORPUS_TRUSTED_DIFF_BLOCKER_82,
@@ -333,6 +334,7 @@ def build_fixture_corpus_report_grade_validation_plan(
             "required_evidence": "Windows, macOS, Linux, mobile, cloud, email, media, memory, and OCR corpus coverage for report-grade claims",
         },
     ]
+    move_unrecorded_slots(ready_slots, blocking_slots)
     plan_core = {
         "profile_version": FIXTURE_CORPUS_REPORT_GRADE_VALIDATION_PLAN_VERSION,
         "item_number": 82,

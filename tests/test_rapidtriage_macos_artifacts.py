@@ -31,6 +31,7 @@ from rapidtriage.artifacts.kakaotalk_windows import inspect_sqlite_database
 from rapidtriage.artifacts.macos import MacOsSystemArtifactsProvider, browser_records
 from rapidtriage.cli import main
 from rapidtriage.core.triage_rules.catalog import load_catalog
+from tests.test_macos_activity_records import archive, bookmark
 
 
 class KakaoTalkMacOsCsvTests(unittest.TestCase):
@@ -554,6 +555,9 @@ MACOS_SYSTEM_FAMILIES = {
     "macos-quarantine-event": "macos-quarantine",
     "macos-tcc-permission": "macos-tcc-permission",
     "macos-launch-agent": "macos-launch-agent",
+    "macos-login-item": "macos-login-item",
+    "macos-install-history": "macos-install-history",
+    "macos-shell-history": "macos-shell-history",
     "macos-user-profile": "macos-user-profile",
     "macos-apfs-snapshot-hint": "macos-apfs-snapshot",
 }
@@ -590,6 +594,14 @@ class MacOsCatalogColumnTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp_dir:
             root = Path(tmp_dir)
             build_macos_fixture(root)
+            (root / "Users/alice/.zsh_history").write_text("ls\n", encoding="utf-8")
+            receipts = root / "Library/Receipts/InstallHistory.plist"
+            receipts.parent.mkdir(parents=True, exist_ok=True)
+            receipts.write_bytes(plistlib.dumps([{"displayName": "a"}]))
+            background = root / "private/var/db/com.apple.backgroundtaskmanagement/BackgroundItems-v8.btm"
+            background.parent.mkdir(parents=True, exist_ok=True)
+            item = {"name": "a", "type": 4, "disposition": 3, "bookmark": bookmark(["a"], "/", "HD", 1.0)}
+            background.write_bytes(archive({"version": 8, "store": {"itemsByUserIdentifier": {"u": [item]}}}))
             records = list(MacOsSystemArtifactsProvider().collect(root))
         emitted: dict[str, set[str]] = {}
         for record in records:

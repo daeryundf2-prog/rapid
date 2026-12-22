@@ -75,6 +75,15 @@ class FixupStrideTests(unittest.TestCase):
             fields = ntfs_volume.read_volume_information(boot, mft)
         self.assertEqual((fields["bytes_per_sector"], fields["mft_record_size"], fields["volume_label"]), (4096, 4096, label))
 
+    def test_volume_record_of_a_4kn_disk_without_its_boot_sector(self) -> None:
+        """libfsntfs, "MFT entry header": offset 28 holds the total entry size (without $Boot, 1,024 was assumed)."""
+        volume = large_sector_record([synth._resident(0x60, "자료".encode("utf-16-le"), attribute_id=1)])
+        with tempfile.TemporaryDirectory() as tmp:
+            mft = Path(tmp, "$MFT")
+            mft.write_bytes(large_sector_record([]) * 3 + volume)
+            fields = ntfs_volume.read_volume_information(None, mft)
+        self.assertEqual((fields["volume_record_status"], fields.get("volume_label")), ("parsed", "자료"))
+
     def test_first_run_across_a_block_end_of_a_4kn_record(self) -> None:
         padding = synth._resident(0x50, bytes(344), attribute_id=1)
         runs = b"\x43" + (16).to_bytes(3, "little") + struct.pack("<I", 0x01020304) + b"\x00"
@@ -517,7 +526,7 @@ class IndexSlackTests(unittest.TestCase):
 class LogFilePageTests(unittest.TestCase):
     """Linux ntfs3 fslog.c: ``read_log_rec_buf`` (last LSN of the page, wrap to the first page), ``log_init_pg_hdr`` (first page 4)."""
 
-    def fill(self, page: int, sequence: int, rest: bytes, names: list[str], last: str = "") -> tuple[bytes, bytes]:
+    def fill(self, page: int, sequence: int, rest: bytes, names: list[str], last: str = "", *, copy: bool = False) -> tuple[bytes, bytes]:
         """``(page, rest of its last record)``: ``rest`` of an earlier record, one record per name, then one that crosses the end."""
         blob = rest + bytes(-len(rest) % 8)
         lsn = 0
@@ -529,7 +538,7 @@ class LogFilePageTests(unittest.TestCase):
                 image = image.rjust(log.PAGE - at + 60, b"\x11")
             blob += log.log_record(lsn=lsn, redo_op=0x02, undo_op=0, redo=image)
         room = log.PAGE - log.DATA_OFFSET
-        return log.page_with(blob[:room], log.PAGE if last else log.DATA_OFFSET + len(blob), last_lsn=lsn), blob[room:]
+        return log.page_with(blob[:room], log.PAGE if last else log.DATA_OFFSET + len(blob), last_lsn=lsn, copy_of=page * log.PAGE if copy else 0), blob[room:]
 
     def parse(self, *pages: bytes) -> tuple[list[tuple[object, object]], LogFileScan]:
         restart = log.rstr_page(log.lsn_for(4 * log.PAGE))
@@ -550,6 +559,17 @@ class LogFilePageTests(unittest.TestCase):
         rows, scan = self.parse(fifth, other, other, fifth, sixth, self.EMPTY)
         self.assertEqual(rows, [("one.txt", None), ("payroll.xlsx", True), ("x.txt", None), ("two.txt", None)])
         self.assertEqual((scan.unresolved_spanning_records, scan.duplicate_lsn_records), (0, 3))
+
+    def test_newest_page_that_is_only_in_the_tail_copies(self) -> None:
+        """As in the CFReDS data leakage image: both tail copies hold page 6, the page itself is still that of the round before."""
+        fifth, rest = self.fill(5, 4, b"", ["one.txt"], last="payroll.xlsx")
+        newest, _ = self.fill(6, 4, rest, ["two.txt", "three.txt"], copy=True)
+        copy, _ = self.fill(6, 4, rest, ["two.txt"], copy=True)
+        stale, _ = self.fill(6, 3, b"", ["earlier.txt"])
+        for copies in ((newest, copy), (copy, newest)):
+            rows, scan = self.parse(*copies, self.EMPTY, fifth, stale)
+            self.assertEqual(sorted(rows, key=str), sorted([("one.txt", None), ("payroll.xlsx", True), ("two.txt", None), ("three.txt", None), ("earlier.txt", None)], key=str))
+            self.assertEqual((scan.unresolved_spanning_records, scan.duplicate_lsn_records), (0, 1))
 
     def test_page_of_an_earlier_round_does_not_complete_a_record(self) -> None:
         fifth, _rest = self.fill(5, 4, b"", ["new.txt"], last="payroll.xlsx")
@@ -855,6 +875,15 @@ class SeveralVolumesTests(unittest.TestCase):
                 self.assertEqual(row["usn_bounded_mft_path"]["path_candidate"], path)
                 self.assertEqual(flagged_paths(rows, "ntfs.usn_basic_info_change"), flagged)
 
+    def test_burst_is_counted_in_one_journal(self) -> None:
+        """$UsnJrnl belongs to one volume; the evidence of a run can hold several."""
+        journal = b"".join(synth.usn_v2(f"{index}.txt", 0x8000_0200, synth.reference(40 + index, 1), ROOT, 8, synth.ticks(1)) for index in range(3))
+        for files, flagged in (({"C/$J": journal, "D/$J": journal}, 0), ({"C/$J": journal * 2}, 6)):
+            with self.subTest(files=list(files)):
+                rows = collected(files)
+                refs, _expected, _summary = run_case({"rows": rows, "params": {"min_count": 6}}, "ntfs.mass_change")
+                self.assertEqual(len(refs), flagged)
+
 
 class KnownPathTests(unittest.TestCase):
     """libfsntfs, "The file name attribute": a $FILE_NAME holds the name and the reference of the parent directory."""
@@ -872,6 +901,14 @@ class KnownPathTests(unittest.TestCase):
         self.assertEqual([found["mft", number]["file_path"] for number in ("40", "41")], ["\\plans\\a.txt", "lost.txt"])
         self.assertEqual([found["mft", number]["path_status"] for number in ("40", "41")], ["reconstructed-bounded-parent-cache", "partial-parent-outside-bounded-scan"])
         self.assertEqual([(found["usn", number]["file_path"], found["usn", number]["file_name"]) for number in ("40", "41")], [("\\plans\\a.txt", "a.txt"), ("lost.txt", "lost.txt")])
+
+    def test_text_in_the_record_is_not_the_path_of_the_file(self) -> None:
+        """libfsntfs, "The file name attribute": the place of a file is its parent reference; a text in $DATA is what somebody wrote."""
+        note = "C:\\Backup\\old\\a.txt\0".encode("utf-16le")
+        record = synth.MftSpec(40, names=[("a.txt", synth.WIN32, synth.reference(9_000, 1))], resident_data=note)
+        rows = [spec["row"]["details"] for spec in collected({"$MFT": synth.build_mft([ROOT_RECORD, record])})]
+        (row,) = [row for row in rows if row.get("record_number") == "40"]
+        self.assertEqual((row["file_path"], row["path_status"], row["path_candidates"]), ("a.txt", "partial-parent-outside-bounded-scan", ["C:\\Backup\\old\\a.txt"]))
 
     def test_inventory_reads_the_path_texts_after_the_fixups(self) -> None:
         """libfsntfs, "The fix-up values": the last two bytes of each 512-byte block are kept in the record header."""
@@ -935,6 +972,7 @@ class ContentSignatureTests(unittest.TestCase):
             resumed.write_bytes(b"RSTR" + bytes(4092))
             found = [classify_file_categories(path, root=Path(tmp))[0] for path in (journal, resumed)]
         self.assertEqual(found, [["other"], ["memory-dumps"]])
+
 
 if __name__ == "__main__":
     unittest.main()

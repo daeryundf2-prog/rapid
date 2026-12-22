@@ -7,6 +7,7 @@ import json
 from collections.abc import Mapping
 from pathlib import Path
 
+from ....core.validation_state import move_unrecorded_slots
 from ..constants import (
     HEX_PREVIEW_MAX_BYTES,
     PREVIEW_SANDBOX_REPORT_GRADE_BLOCKERS,
@@ -136,7 +137,7 @@ def source_preview_sandbox_manifest(*, policy_profile: Mapping[str, object]) -> 
         "gap_id": VIEWER_WORKFLOW_GAP_IDS["preview_sandbox"],
         "policy_profile_hash": ascii_json_sha256(policy),
         "source_policy_row": {**row_core, "row_hash": row_hash},
-        "row_head_hash": hashlib.sha256(row_hash.encode("utf-8")).hexdigest(),
+        "row_head_hash": hashlib.sha256(row_hash.encode("utf-8", "surrogatepass")).hexdigest(),
         "active_content_blocking_required": bool(policy.get("dangerous_extension_detected"))
         or bool(policy.get("active_content_blocked")),
         "no_exec_no_network_contract": {
@@ -220,7 +221,7 @@ def build_preview_sandbox_report_grade_validation_plan(
                         "max_hex_preview_bytes": int(policy.get("max_hex_preview_bytes") or 0),
                     },
                     sort_keys=True,
-                ).encode("utf-8")
+                ).encode("utf-8", "backslashreplace")
             ).hexdigest(),
             "description": "Inline text, structured, and hex preview caps are preserved.",
         },
@@ -263,6 +264,7 @@ def build_preview_sandbox_report_grade_validation_plan(
             "required_evidence": "browser E2E run proving preview pages do not execute active content or contact networks",
         },
     ]
+    move_unrecorded_slots(ready_slots, blocking_slots)
     plan_core = {
         "profile_version": PREVIEW_SANDBOX_REPORT_GRADE_VALIDATION_PLAN_VERSION,
         "item_number": 73,
@@ -311,7 +313,7 @@ def build_preview_sandbox_trusted_diff(
         for key in sorted(set(rapid).union(trusted))
         if rapid.get(key) != trusted.get(key)
     ]
-    status = "pass" if not mismatched else "fail"
+    status = "pass" if trusted_sandbox and not mismatched else "fail"
     return {
         "profile": "preview-sandbox-trusted-no-exec-diff-v1",
         "item_number": 73,

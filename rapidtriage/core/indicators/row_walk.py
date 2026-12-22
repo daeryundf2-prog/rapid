@@ -6,10 +6,10 @@ from collections.abc import Iterable, Mapping
 
 from .field_policy import (
     EVIDENCE_PAYLOAD_MEMBERS,
+    is_evidence_named_map,
     is_payload_head,
     is_provenance_leaf,
     is_provenance_subtree,
-    is_source_path_map,
 )
 
 MAX_SCALAR_LENGTH = 4096
@@ -25,11 +25,11 @@ def iter_scalar_contexts(value: object, pointer: str = "") -> Iterable[tuple[str
                 continue
             child_pointer = f"{pointer}/{escape_pointer(key_text)}"
             if isinstance(item, (Mapping, list)):
-                if is_provenance_subtree(key_text) and not is_source_path_map(pointer):
+                if key_text == "ioc_hits" or (is_provenance_subtree(key_text) and not is_evidence_named_map(pointer)):
                     continue
                 yield from iter_scalar_contexts(item, child_pointer)
                 continue
-            if item is None or is_provenance_leaf(key_text):
+            if item is None or (is_provenance_leaf(key_text) and not is_evidence_named_map(pointer)):
                 continue
             text = str(item)
             if text and len(text) <= MAX_SCALAR_LENGTH:

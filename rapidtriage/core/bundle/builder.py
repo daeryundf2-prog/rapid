@@ -12,6 +12,7 @@ from ..audit import keep_previous_version
 from ..case import load_case_payload
 from ..case_report import build_case_report_markdown, write_case_report_exports
 from ..docs import write_result
+from ..evidence_text import PLAIN_ERRORS
 from ..submission import (
     REPORT_MAX_ITEMS,
     build_submission_manifest,
@@ -109,7 +110,7 @@ def build_submission_bundle(
     missing = missing_submission_message(manifest)
     if missing:
         raise BundleError(missing)
-    zip_path = output_dir.with_suffix(".zip")
+    zip_path = output_dir.with_name(f"{output_dir.name}.zip")
     previous_version = keep_previous_version([output_dir, zip_path], history_dir, move=True) if history_dir else None
     attribution = {"generated_by": generated_by} if generated_by else {}
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -133,7 +134,7 @@ def build_submission_bundle(
         metadata={"title": title or case_payload.get("title") or "RapidTriage submission bundle"},
     )
     report_exports = write_case_report_exports(report_markdown, report_path, generated_by=generated_by)
-    reviewer_path.write_text(render_reviewer_html(manifest, selected, report_markdown), encoding="utf-8")
+    reviewer_path.write_text(render_reviewer_html(manifest, selected, report_markdown), encoding="utf-8", errors=PLAIN_ERRORS)
     outputs = {
         "manifest": str(manifest_path),
         "selected_evidence": str(selected_path),

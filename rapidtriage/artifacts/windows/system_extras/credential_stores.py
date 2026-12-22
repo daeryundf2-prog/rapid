@@ -7,11 +7,11 @@ from collections.abc import Iterable, Iterator
 from pathlib import Path
 
 from ....core.models import ArtifactRecord
+from ..._shared import guarded_records
 from ..common import iter_windows_user_homes
 from .values import (
     APPDATA_LOCAL,
     APPDATA_ROAMING,
-    MAX_DIR_FILES,
     _is_guid,
     base_details,
     file_mtime,
@@ -59,7 +59,7 @@ def _credential_entries(base: Path, family: str) -> Iterator[tuple[Path, str, st
             if entry.is_file():
                 yield entry, "dpapi-credhist" if entry.name.upper() == "CREDHIST" else "protect-other", "", ""
             elif entry.is_dir() and SID_PATTERN.match(entry.name):
-                for path in sorted(entry.rglob("*"), key=lambda item: str(item).lower())[:MAX_DIR_FILES]:
+                for path in sorted(entry.rglob("*"), key=lambda item: str(item).lower()):
                     if not path.is_file():
                         continue
                     kind = "dpapi-preferred" if path.name.lower() == "preferred" else "dpapi-master-key"
@@ -88,30 +88,33 @@ def collect_credential_store_presence(root: Path, provider: str) -> Iterable[Art
     for home, owner, roots in homes:
         for parts, family, family_label in roots:
             base = home.joinpath(*parts)
-            if not base.is_dir():
-                continue
-            for path, kind, sid, container in _credential_entries(base, family):
-                size = file_size(path)
-                details = base_details(path, source_format="windows-credential-store", recovery_method="inventory")
-                guid = path.name if _is_guid(path.name) or re.fullmatch(r"[0-9A-Fa-f]{32}", path.name) else ""
-                details.update(
-                    {
-                        "user": owner,
-                        "store_family": family,
-                        "store_family_label": family_label,
-                        "store_kind": kind,
-                        "store_kind_label": CREDENTIAL_KIND_LABELS.get(kind, kind),
-                        "file_name": path.name,
-                        "file_guid": guid,
-                        "vault_guid": container,
-                        "user_sid": sid,
-                        "file_size": size,
-                        "source_file_mtime": file_mtime(path),
-                        "contents_stored": False,
-                        "dpapi_decrypted": False,
-                        "label": "Windows 저장된 자격 증명(존재만)",
-                        "evidence_note": "정책상 DPAPI 복호와 blob 내용 해석은 하지 않습니다. 존재·크기·위치·GUID만 기록합니다.",
-                        "raw_preview": f"{owner} {CREDENTIAL_KIND_LABELS.get(kind, kind)} {path.name} ({size or 0} bytes)",
-                    }
-                )
-                yield make_record(provider, "credential-store-presence", path, details)
+            yield from guarded_records(provider, base, _credential_rows(base, provider, owner, family, family_label))
+
+
+def _credential_rows(base: Path, provider: str, owner: str, family: str, family_label: str) -> Iterable[ArtifactRecord]:
+    if base.is_dir():
+        for path, kind, sid, container in _credential_entries(base, family):
+            size = file_size(path)
+            details = base_details(path, source_format="windows-credential-store", recovery_method="inventory")
+            guid = path.name if _is_guid(path.name) or re.fullmatch(r"[0-9A-Fa-f]{32}", path.name) else ""
+            details.update(
+                {
+                    "user": owner,
+                    "store_family": family,
+                    "store_family_label": family_label,
+                    "store_kind": kind,
+                    "store_kind_label": CREDENTIAL_KIND_LABELS.get(kind, kind),
+                    "file_name": path.name,
+                    "file_guid": guid,
+                    "vault_guid": container,
+                    "user_sid": sid,
+                    "file_size": size,
+                    "source_file_mtime": file_mtime(path),
+                    "contents_stored": False,
+                    "dpapi_decrypted": False,
+                    "label": "Windows 저장된 자격 증명(존재만)",
+                    "evidence_note": "정책상 DPAPI 복호와 blob 내용 해석은 하지 않습니다. 존재·크기·위치·GUID만 기록합니다.",
+                    "raw_preview": f"{owner} {CREDENTIAL_KIND_LABELS.get(kind, kind)} {path.name} ({size or 0} bytes)",
+                }
+            )
+            yield make_record(provider, "credential-store-presence", path, details)

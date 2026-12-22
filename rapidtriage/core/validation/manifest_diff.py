@@ -16,6 +16,8 @@ def compare_indexed_manifests(
     fields: Sequence[str],
 ) -> list[dict[str, object]]:
     mismatches: list[dict[str, object]] = []
+    if not trusted_index:
+        mismatches.append({"id": "*", "field": "row", "rapid": None, "trusted": None, "reason": "trusted-manifest-has-no-row"})
     for key, trusted_row in sorted(trusted_index.items()):
         rapid_row = rapid_index.get(key)
         if rapid_row is None:

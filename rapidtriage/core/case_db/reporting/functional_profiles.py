@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 
+from ...validation_state import not_validated
 from ..constants import FUNCTIONAL_REPORTING_BATCH_ID
 from ..helpers import nested_mapping_str
 from .candidate_citations import build_report_citation_workflow_summary
@@ -44,7 +45,7 @@ def build_functional_reporting_profiles(
                 "review_citation_count": review_citation_count,
                 "source_citation_count": source_citation_count,
                 "source_reference_count": source_reference_count,
-                "source_reference_complete": source_reference_count >= item_count if item_count else True,
+                "source_reference_complete": source_reference_count >= item_count if item_count else None,
                 "report_candidate_profile_count": len(citation_profiles),
                 "ready_for_report_export_count": citation_profile_summary["ready_for_report_export_count"],
                 "source_path_count": citation_profile_summary["source_path_count"],
@@ -147,8 +148,8 @@ def build_functional_reporting_profiles(
                 "validation_warning_count": validation_warning_count,
                 "legal_limitation_count": legal_limitation_count,
                 "legal_limitation_assessment_count": limitation_assessment_count,
-                "warnings_attached_to_each_report_item": validation_assessment_count >= item_count if item_count else True,
-                "limitations_attached_to_each_report_item": limitation_assessment_count >= item_count if item_count else True,
+                "warnings_attached_to_each_report_item": validation_assessment_count >= item_count if item_count else None,
+                "limitations_attached_to_each_report_item": limitation_assessment_count >= item_count if item_count else None,
             },
             blockers=[
                 "trusted-validation-warning-checklist-diff-missing",
@@ -188,7 +189,7 @@ def build_functional_reporting_profile(
         "status": status,
         "implemented": True,
         "usable": True,
-        "validated": True,
+        **not_validated(),
         "ready_for_commercial_claim": False,
         "controls": dict(controls),
         "blockers": list(blockers),

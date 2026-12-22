@@ -9,7 +9,8 @@ from pathlib import Path
 from xml.parsers.expat import ExpatError
 
 from ....core.report_grade import as_mapping
-from ..._shared import optional_text
+from ....core.validation_state import not_validated
+from ..._shared import optional_text, plist_date_text
 from ..constants import (
     FUNCTIONAL_EXPANSION_BATCH_ID,
     IOS_BACKUP_REPORT_GRADE_BLOCKERS,
@@ -228,7 +229,7 @@ def build_ios_backup_deep_parser_manifest(
         "validation": {
             "implemented": True,
             "usable": True,
-            "internal_fixture_validated": True,
+            **not_validated("internal_fixture_validated"),
             "manifest_opened_readonly": bool(validation.get("opened_readonly")),
             "required_backup_files_present": bool(root_profile.get("required_files_present")),
             "encrypted_backup_authority_attached": False,
@@ -545,12 +546,10 @@ def sanitize_ios_plist(payload: Mapping[str, object]) -> dict[str, object]:
     for source_key, output_key in allowed.items():
         if source_key in payload:
             value = payload[source_key]
-            if isinstance(value, (dt.datetime, dt.date)):
-                sanitized[output_key] = value.isoformat()
-            elif isinstance(value, bool):
-                sanitized[output_key] = value
+            if isinstance(value, dt.datetime):
+                sanitized[output_key] = plist_date_text(value)
             else:
-                sanitized[output_key] = optional_text(value)
+                sanitized[output_key] = value if isinstance(value, bool) else optional_text(value)
     sanitized["available_key_count"] = len(payload)
     sanitized["available_keys"] = sorted(str(key) for key in payload)[:80]
     return sanitized

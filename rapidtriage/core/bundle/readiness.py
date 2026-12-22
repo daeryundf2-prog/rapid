@@ -7,6 +7,7 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 from ..submission import compute_hashes
+from ..validation_state import not_validated
 from .constants import (
     SUBMISSION_CITATION_TRUSTED_DIFF_BLOCKER_64,
     SUBMISSION_PROVENANCE_EXTERNAL_BLOCKER_90,
@@ -141,7 +142,7 @@ def build_submission_readiness_matrix(
         "row_count": len(rows),
         "implemented_count": len(rows),
         "usable_count": len(rows),
-        "internal_validated_count": sum(1 for row in rows if row.get("row_hash")),
+        "internal_validated_count": sum(1 for row in rows if row.get("validated") is True),
         "external_evidence_required_count": sum(1 for row in rows if row.get("external_evidence_required")),
         "commercial_grade_count": 0,
         "ready_for_court_report": False,
@@ -183,7 +184,7 @@ def build_submission_readiness_row(
         "status": status,
         "implemented": True,
         "usable": status != "blocked",
-        "validated": True,
+        **not_validated(),
         "external_evidence_required": bool(blocker_list),
         "commercial_grade_ready": False,
         "evidence": dict(evidence),

@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 from collections.abc import Mapping, Sequence
 
+from ...report_markdown import markdown_code, markdown_line
 from ..constants import COURT_EXHIBIT_EXPORT_GAP_ID
 from ..helpers import nested_mapping_str, stable_payload_sha256
 
@@ -46,7 +48,7 @@ def build_report_quality_matrix(
             and row["validation_warning_manifest_hash"]
             and row["legal_limitation_manifest_hash"]
             for row in rows
-        ) if rows else True,
+        ) if rows else None,
         "commercial_claim_allowed": False,
         "blockers": [
             "trusted-parser-confidence-calibration-diff-required",
@@ -67,6 +69,7 @@ def build_case_db_report_generation_package(
     verification_counts: Mapping[str, int],
     item_preview_limit: int = 200,
     synthetic_media_summary: Mapping[str, object] | None = None,
+    omitted_item_count: int = 0,
 ) -> dict[str, object]:
     markdown_document, markdown_truncated = render_case_db_report_markdown(
         case_id=case_id,
@@ -76,6 +79,7 @@ def build_case_db_report_generation_package(
         verification_counts=verification_counts,
         item_preview_limit=item_preview_limit,
         synthetic_media_summary=synthetic_media_summary,
+        omitted_item_count=omitted_item_count,
     )
     item_row_hashes = [
         stable_payload_sha256({"row_type": "case-db-report-generation-item", "row": item})
@@ -89,7 +93,7 @@ def build_case_db_report_generation_package(
         "profile_version": "case-db-report-generation-hash-bundle-v1",
         "item_number": 22,
         "case_id": case_id,
-        "markdown_sha256": stable_payload_sha256({"markdown_document": markdown_document}),
+        "markdown_sha256": hashlib.sha256(markdown_document.encode("utf-8", "backslashreplace")).hexdigest(),
         "item_row_hashes": item_row_hashes,
         "citation_row_hashes": citation_row_hashes,
     }
@@ -138,7 +142,7 @@ def build_case_db_report_generation_package(
         "manifest": manifest,
         "hash_bundle": hash_bundle,
         "hash_bundle_sha256": manifest["hash_bundle_sha256"],
-        "ready_for_case_export": True,
+        "ready_for_case_export": bool(items),
         "ready_for_court_report": False,
         "blockers": manifest["blockers"],
     }
@@ -153,12 +157,14 @@ def render_case_db_report_markdown(
     verification_counts: Mapping[str, int],
     item_preview_limit: int,
     synthetic_media_summary: Mapping[str, object] | None = None,
+    omitted_item_count: int = 0,
 ) -> tuple[str, bool]:
     lines = [
         "# RapidForensic Case DB Report Export",
         "",
         f"- Case ID: `{case_id}`",
         f"- Selected report candidates: {len(items)}",
+        *([f"- Items left out by the item limit: {omitted_item_count}"] if omitted_item_count else []),
         f"- Citation rows: {len(citation_index)}",
         f"- Review status counts: `{json.dumps(dict(sorted(status_counts.items())), ensure_ascii=False, sort_keys=True)}`",
         f"- Verification status counts: `{json.dumps(dict(sorted(verification_counts.items())), ensure_ascii=False, sort_keys=True)}`",
@@ -172,11 +178,11 @@ def render_case_db_report_markdown(
         blockers = profile.get("blockers") if isinstance(profile.get("blockers"), list) else []
         lines.extend(
             [
-                f"### {index}. {item.get('title') or item.get('target_citation_id') or 'report candidate'!s}",
+                f"### {index}. {markdown_line(item.get('title') or item.get('target_citation_id') or 'report candidate')}",
                 "",
                 f"- Review citation: `{item.get('review_citation_id', '')}`",
                 f"- Source citation: `{item.get('target_citation_id', '')}`",
-                f"- Source path: `{profile.get('source_path') or item.get('path') or ''}`",
+                f"- Source path: {markdown_code(profile.get('source_path') or item.get('path') or '')}",
                 f"- Review status: `{review.get('status', '')}` / verification `{review.get('verification_status', '')}`",
                 f"- Parser: `{profile.get('parser', '')}` version `{profile.get('parser_version', '')}` confidence `{profile.get('parser_confidence', '')}`",
                 f"- Source hash: `{profile.get('source_hash_status', 'missing')}`; locator: `{profile.get('source_locator_status', 'missing')}`",
@@ -218,7 +224,7 @@ def render_case_db_report_markdown(
     )
     for citation in citation_index[:item_preview_limit]:
         lines.append(
-            f"- `{citation.get('citation_id', '')}` {citation.get('role', '')}: {citation.get('copy_safe_citation', '')}"
+            f"- `{citation.get('citation_id', '')}` {citation.get('role', '')}: {markdown_line(citation.get('copy_safe_citation', ''))}"
         )
     if len(citation_index) > item_preview_limit:
         truncated = True
@@ -316,7 +322,7 @@ def build_court_exhibit_package_manifest(
         "court_exhibit_readiness_matrix": exhibit_readiness_matrix,
         "court_exhibit_readiness_matrix_hash": exhibit_readiness_matrix["matrix_hash"],
         "package_hash": package_hash,
-        "ready_for_internal_handoff": True,
+        "ready_for_internal_handoff": bool(exhibits),
         "ready_for_court_report": False,
         "blockers": manifest["blockers"],
     }

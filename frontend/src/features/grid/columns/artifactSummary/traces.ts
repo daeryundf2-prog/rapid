@@ -39,14 +39,14 @@ export function traceSummary(type: string, details: Details, name: string): Arti
     };
   }
   if (type.startsWith("registry-")) {
-    const key = firstStr(details, ["key_path", "source_key_path"]);
+    const key = firstStr(details, ["key_path", "key", "source_key_path"]);
     const value = firstStr(details, ["name", "value_name"]);
     const title = [key, value].filter(Boolean).join(" \\ ") || firstStr(details, ["hive_name"]) || name;
     return { title, detail: [str(details.value_type), str(details.hive_name)].filter(Boolean).join(" · ") };
   }
   if (type.startsWith("shellbag")) {
     const paths = details.shellbag_path_candidates;
-    const first = Array.isArray(paths) ? strOrNull(paths[0]) : null;
+    const first = strOrNull(details.shell_path) ?? (Array.isArray(paths) ? strOrNull(paths[0]) : null);
     return {
       title: first ?? firstStr(details, ["source_key_path"]) ?? name,
       detail: str(details.source_key_path),
@@ -69,7 +69,7 @@ export function traceSummary(type: string, details: Details, name: string): Arti
   if (type.startsWith("file-") || type.includes("usn") || type.includes("mft")) {
     const reason = firstStr(details, ["reason", "usn_reason", "reason_flags"]) ?? "";
     const flags = Array.isArray(details.risk_flags) ? details.risk_flags.map(str).join(", ") : "";
-    return { title: firstStr(details, ["file_name", "name"]) ?? name, detail: reason || flags };
+    return { title: firstStr(details, ["file_name", "name", "file_path"]) ?? name, detail: reason || flags };
   }
   return undefined;
 }

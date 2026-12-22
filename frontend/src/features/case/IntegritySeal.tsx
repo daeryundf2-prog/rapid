@@ -25,9 +25,9 @@ import {
   itemSeal,
   itemSealWord,
   runSeal,
-  SEAL_META,
   type Seal,
   type SealKind,
+  sealMeta,
   sealSentence,
   sealStampText,
   unhashableSentence,
@@ -152,7 +152,7 @@ export function SealDetails({ caseId, seal }: { caseId: string; seal: Seal }) {
           {association}
         </p>
       ) : (
-        <p className="seal-summary">{SEAL_META[seal.kind].description}</p>
+        <p className="seal-summary">{sealMeta(seal)?.description}</p>
       )}
       {folders ? (
         <p className="seal-summary" data-testid="seal-unhashable">
@@ -267,8 +267,8 @@ export function IntegritySeal() {
     previous.current = kind;
   }, [state, kind]);
 
-  if (!state || kind === "na") return null;
-  const meta = SEAL_META[kind];
+  const meta = state ? sealMeta(state.seal) : null;
+  if (!state || !meta) return null;
   return (
     <span className="popover-anchor integrity-seal-anchor">
       <button

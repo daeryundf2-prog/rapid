@@ -11,12 +11,15 @@ from pathlib import Path
 from xml.sax.saxutils import escape as xml_escape
 
 from .audit import compute_sha256
+from .evidence_text import plain_text
 from .korean_report import TEMPLATE_ID as KOREAN_EXPERT_TEMPLATE_ID
 from .korean_report import build_korean_expert_report
 from .report_markdown import (
     CONTROL_PICTURES,
     inline_segments,
     markdown_code,
+    markdown_line,
+    markdown_note,
     markdown_text,
 )
 from .reporting import append_omitted_line
@@ -62,11 +65,11 @@ def build_case_report_markdown(
         "",
         "## 1. 사건 정보",
         "",
-        f"- 보고서 제목: {markdown_text(case_title)}",
-        f"- 사건 번호: {markdown_text(case_id or '미기재')}",
-        f"- 분석자: {markdown_text(investigator or '미기재')}",
-        f"- 소속/기관: {markdown_text(organization or '미기재')}",
-        f"- 의뢰자/의뢰기관: {markdown_text(requester or '미기재')}",
+        f"- 보고서 제목: {markdown_line(case_title)}",
+        f"- 사건 번호: {markdown_line(case_id or '미기재')}",
+        f"- 분석자: {markdown_line(investigator or '미기재')}",
+        f"- 소속/기관: {markdown_line(organization or '미기재')}",
+        f"- 의뢰자/의뢰기관: {markdown_line(requester or '미기재')}",
         f"- 생성 시각: {markdown_code(submission_manifest.get('generated_at', ''))}",
         "",
     ]
@@ -82,7 +85,7 @@ def build_case_report_markdown(
             [
                 "## Executive summary",
                 "",
-                "This report highlights reviewed evidence selected for decision-makers. Technical hash details remain attached to each evidence item.",
+                "This report lists the evidence items of the submission manifest with their recorded review status and hashes.",
                 "",
             ]
         )
@@ -153,6 +156,8 @@ def build_case_report_markdown(
             "",
             "## 8. 첨부 산출물",
             "",
+            "아래 파일은 만들어진 경우 산출물 디렉터리에 있다. 이 보고서는 파일이 있는지 확인하지 않는다.",
+            "",
             "- `rapidtriage-case.json`: 검토/북마크/분류 기록",
             "- `rapidtriage-submission-manifest.json`: 제출 후보 증거 해시 목록",
             "- `rapidtriage-submission-manifest.audit.json`: 제출 해시 매니페스트 생성 감사 기록",
@@ -175,7 +180,7 @@ def _append_step_lines(lines: list[str], run_summary: Mapping[str, object]) -> N
             f", 소요={int(duration_ms) / 1000:.1f}s" if isinstance(duration_ms, int) else ""
         )
         lines.append(
-            f"- {markdown_code(step.get('name'))}: {markdown_text(step.get('status'))} "
+            f"- {markdown_code(step.get('name'))}: {markdown_line(step.get('status'))} "
             f"(output={markdown_code(step.get('output', ''))}{duration_suffix})"
         )
     if not any(line.startswith("- `") for line in lines[-20:]):
@@ -185,8 +190,8 @@ def _append_step_lines(lines: list[str], run_summary: Mapping[str, object]) -> N
 def _review_pivot_lines(rows: list[dict[str, object]], empty: str) -> list[str]:
     lines = [
         f"- {markdown_code(item.get('summary'))} status={markdown_code(item.get('status'))}"
-        f" report={item.get('include_in_report')} tags={markdown_text(item.get('tags') or '없음')}"
-        f" note={markdown_text(item.get('note') or '없음')}"
+        f" report={item.get('include_in_report')} tags={markdown_line(item.get('tags') or '없음')}"
+        f" note={markdown_note(item.get('note') or '없음')}"
         for item in rows
     ]
     return [*(lines or [empty]), ""]
@@ -198,7 +203,7 @@ def _evidence_item_lines(index: int, item: Mapping[str, object]) -> list[str]:
     review = item.get("review") if isinstance(item.get("review"), Mapping) else {}
     source_hits = extract_source_hit_notes(str(item.get("note") or ""))
     lines = [
-        f"### 5.{index}. {markdown_text(item.get('summary') or evidence.get('name') or 'Evidence')}",
+        f"### 5.{index}. {markdown_line(item.get('summary') or evidence.get('name') or 'Evidence')}",
         "",
         f"- 북마크 ID: {markdown_code(item.get('bookmark_id', ''))}",
         f"- 파일명: {markdown_code(evidence.get('name', ''))}",
@@ -206,8 +211,8 @@ def _evidence_item_lines(index: int, item: Mapping[str, object]) -> list[str]:
         f"- 크기: {evidence.get('size', 0)} bytes",
         *modified_time_lines(evidence),
         f"- 검토 상태: {markdown_code(review.get('status', ''))}",
-        f"- 태그: {markdown_text(', '.join(str(tag) for tag in item.get('tags', [])) or '없음')}",
-        f"- 분석자 메모: {markdown_text(item.get('note') or '없음')}",
+        f"- 태그: {markdown_line(', '.join(str(tag) for tag in item.get('tags', [])) or '없음')}",
+        f"- 분석자 메모: {markdown_note(item.get('note') or '없음')}",
     ]
     record_time_line = bookmark_record_time_line(item)
     if record_time_line:
@@ -215,21 +220,21 @@ def _evidence_item_lines(index: int, item: Mapping[str, object]) -> list[str]:
     if source_hits:
         lines.append("- Source-search cited hits:")
         for hit in source_hits:
-            lines.append(f"  - Citation: {markdown_text(hit.get('citation', ''))}")
+            lines.append(f"  - Citation: {markdown_line(hit.get('citation', ''))}")
             if hit.get("source_type"):
                 lines.append(f"    - Source type: {markdown_code(hit.get('source_type'))}")
             if hit.get("structured_citation"):
-                lines.append(f"    - Structured citation: {markdown_text(hit.get('structured_citation'))}")
+                lines.append(f"    - Structured citation: {markdown_line(hit.get('structured_citation'))}")
             if hit.get("source_locator"):
                 lines.append(f"    - Source locator: {markdown_code(hit.get('source_locator'))}")
             if hit.get("matched_terms"):
-                lines.append(f"    - Matched terms: {markdown_text(hit.get('matched_terms'))}")
+                lines.append(f"    - Matched terms: {markdown_line(hit.get('matched_terms'))}")
             if hit.get("result_hash"):
                 lines.append(f"    - Result hash: {markdown_code(hit.get('result_hash'))}")
             if hit.get("snippet"):
-                lines.append(f"    - Snippet: {markdown_text(hit.get('snippet'))}")
+                lines.append(f"    - Snippet: {markdown_line(hit.get('snippet'))}")
             if hit.get("review_hint"):
-                lines.append(f"    - Review hint: {markdown_text(hit.get('review_hint'))}")
+                lines.append(f"    - Review hint: {markdown_line(hit.get('review_hint'))}")
     lines.extend(
         [
             f"- MD5: {markdown_code(hashes.get('md5', ''))}",
@@ -246,7 +251,7 @@ def _skipped_item_lines(submission_manifest: Mapping[str, object]) -> list[str]:
     if not isinstance(skipped, list) or not skipped:
         return ["- 없음"]
     return [
-        f"- {markdown_code(item.get('path', ''))}: {markdown_text(item.get('reason', ''))}"
+        f"- {markdown_code(item.get('path', ''))}: {markdown_line(item.get('reason', ''))}"
         for item in skipped
         if isinstance(item, Mapping)
     ]
@@ -265,7 +270,7 @@ def _technical_appendix_lines(run_summary: Mapping[str, object]) -> list[str]:
         f"- Highest warning level: {markdown_code(processing.get('highest_warning_level', 'none'))}",
         f"- Max extract bytes: {markdown_code(caps.get('max_extract_size_bytes', 0))}",
         f"- Max extract files: {markdown_code(caps.get('max_file_count', 0))}",
-        f"- Source kind: {markdown_code(source.get('kind', ''))}",
+        f"- Source kind: {markdown_code(source.get('type', ''))}",
         f"- Source path: {markdown_code(source.get('source_path', ''))}",
         f"- Scan scope root: {markdown_code(run_summary.get('scan_scope_root', ''))}",
         "",
@@ -275,8 +280,8 @@ def _technical_appendix_lines(run_summary: Mapping[str, object]) -> list[str]:
         for item in warnings[:20]:
             if isinstance(item, Mapping):
                 lines.append(
-                    f"- {markdown_code(item.get('step', ''))} [{markdown_text(item.get('level', ''))}]: "
-                    f"{markdown_text(item.get('message', ''))}"
+                    f"- {markdown_code(item.get('step', ''))} [{markdown_line(item.get('level', ''))}]: "
+                    f"{markdown_line(item.get('message', ''))}"
                 )
         append_omitted_line(lines, shown=min(len(warnings), 20), total=len(warnings), source="실행 요약의 `processing.warnings`")
         lines.append("")
@@ -295,8 +300,8 @@ def bookmark_record_time_line(item: Mapping[str, object]) -> str:
     elif state == "live":
         state_text = " (레코드 상태: 활성)"
     else:
-        state_text = f" (레코드 상태: 복원 후보 `{state}` — 활성 기록이 아니며 활성 합계에 넣지 않음)"
-    return f"- 기록 시각: `{timestamp or '미상'}`{state_text}"
+        state_text = f" (레코드 상태: 복원 후보 {markdown_code(state)} — 활성 기록이 아니며 활성 합계에 넣지 않음)"
+    return f"- 기록 시각: {markdown_code(timestamp or '미상')}{state_text}"
 
 
 # WHY: which listing gave the run's recorded original mtime (submission evidence original_modified_at_origin), named so the timestamp's provenance is not mistaken.
@@ -319,9 +324,9 @@ def template_noise_policy(template: str) -> str:
     policies = {
         "executive-summary": "decision-maker view; parser paths and low-level step output are intentionally summarized.",
         "legal-handoff": "balanced handoff; includes procedure and evidence hashes while avoiding raw JSON dumps.",
-        "technical-appendix": "fuller technical appendix; includes processing caps, warnings, source path, and parser context.",
+        "technical-appendix": "fuller technical appendix; includes processing caps, warnings, and source path.",
         "hash-only": "hash appendix only; omits narrative analysis and most metadata.",
-        "korean-expert": "court-submission draft; 감정서 structure with CoC, tool validation, legal checklist, and limitations.",
+        "korean-expert": "court-submission draft; 감정서 structure with the recorded source handling, tool versions, legal checklist, and limitations.",
     }
     return policies.get(template, policies["legal-handoff"])
 
@@ -416,7 +421,7 @@ def build_hash_only_report(
             hashes = evidence.get("hashes") if isinstance(evidence.get("hashes"), Mapping) else {}
             lines.extend(
                 [
-                    f"### 2.{index}. {markdown_text(item.get('summary') or evidence.get('name') or 'Evidence')}",
+                    f"### 2.{index}. {markdown_line(item.get('summary') or evidence.get('name') or 'Evidence')}",
                     "",
                     f"- 경로: {markdown_code(evidence.get('path', ''))}",
                     f"- MD5: {markdown_code(hashes.get('md5', ''))}",
@@ -445,11 +450,12 @@ def write_case_report_exports(markdown: str, markdown_path: Path, *, generated_b
     manifest = build_case_report_export_manifest(paths)
     if generated_by:
         manifest["generated_by"] = generated_by
-    paths["manifest"].write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    paths["manifest"].write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", errors="backslashreplace")
     return {key: str(path) for key, path in paths.items()}
 
 
 def write_case_report_variant(markdown: str, path: Path, variant: str) -> None:
+    markdown = plain_text(markdown)
     if variant == "md":
         path.write_text(markdown, encoding="utf-8")
     elif variant == "html":
@@ -648,20 +654,40 @@ def markdown_to_pdf_lines(markdown: str) -> list[tuple[str, int]]:
             prefix = "> "
             line = line[2:].strip()
         cleaned = prefix + strip_markdown_inline(line)
-        for wrapped in wrap_pdf_text(cleaned, max_chars=92 if size <= 10 else 72):
+        for wrapped in wrap_pdf_text(cleaned, size=size):
             lines.append((wrapped, size))
     return lines
 
 
-def wrap_pdf_text(text: str, *, max_chars: int) -> list[str]:
-    if len(text) <= max_chars:
-        return [text]
-    chunks = []
-    remaining = text
-    while remaining:
-        chunks.append(remaining[:max_chars])
-        remaining = remaining[max_chars:]
-    return chunks
+# WHY: the PDF format advances a CID font by its declared widths, 1000 without one (ISO 32000-1, 9.7.4.3): a line of
+# evidence text is measured with the same widths the font object declares, so no character falls off the page.
+PDF_TEXT_WIDTH = 612 - 2 * 72
+
+
+def _pdf_char_width(char: str) -> int:
+    """Advance of ``char`` in 1/1000 of the font size; wide enough for a proportional Latin glyph."""
+    if not " " <= char <= "~" or char in "MW@%&mw":
+        return 1000
+    return 750 if char.isupper() else 600
+
+
+def pdf_font_widths() -> str:
+    """The font's ``/W`` array: Adobe-Korea1 CIDs 1-95 are U+0020-U+007E, 8094-8190 their half-width forms."""
+    return f"[1 [{' '.join(str(_pdf_char_width(chr(code))) for code in range(0x20, 0x7F))}] 8094 8190 600]"
+
+
+def wrap_pdf_text(text: str, *, size: int) -> list[str]:
+    """``text`` cut into lines that fit the page width at ``size`` points."""
+    limit = PDF_TEXT_WIDTH * 1000 // size
+    lines: list[str] = []
+    start = used = 0
+    for index, char in enumerate(text):
+        width = _pdf_char_width(char)
+        if used + width > limit:
+            lines.append(text[start:index])
+            start, used = index, 0
+        used += width
+    return [*lines, text[start:]]
 
 
 def paginate_pdf_lines(lines: list[tuple[str, int]]) -> list[list[tuple[str, int, float]]]:
@@ -685,8 +711,8 @@ def build_pdf_document(pages: list[list[tuple[str, int, float]]]) -> bytes:
     objects: list[bytes] = [
         b"",
         b"",
-        b"<< /Type /Font /Subtype /Type0 /BaseFont /HYGoThic-Medium /Encoding /UniKS-UCS2-H /DescendantFonts [4 0 R] >>",
-        b"<< /Type /Font /Subtype /CIDFontType0 /BaseFont /HYGoThic-Medium /CIDSystemInfo << /Registry (Adobe) /Ordering (Korea1) /Supplement 2 >> /FontDescriptor 5 0 R >>",
+        b"<< /Type /Font /Subtype /Type0 /BaseFont /HYGoThic-Medium /Encoding /UniKS-UTF16-H /DescendantFonts [4 0 R] >>",
+        b"<< /Type /Font /Subtype /CIDFontType0 /BaseFont /HYGoThic-Medium /CIDSystemInfo << /Registry (Adobe) /Ordering (Korea1) /Supplement 2 >> /DW 1000 /W " + pdf_font_widths().encode("ascii") + b" /FontDescriptor 5 0 R >>",
         b"<< /Type /FontDescriptor /FontName /HYGoThic-Medium /Flags 4 /FontBBox [-1000 -1000 1000 1000] /ItalicAngle 0 /Ascent 880 /Descent -120 /CapHeight 700 /StemV 80 >>",
     ]
     page_ids: list[int] = []

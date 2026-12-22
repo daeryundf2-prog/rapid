@@ -105,6 +105,10 @@ families:
     label: 생성(XMP)
     format: time
     ts_kind: created
+  - key: iptc_date_created
+    label: 생성(IPTC)
+  - key: iptc_digital_creation_date
+    label: 디지털화(IPTC)
   - key: xmp_modify_date
     label: 수정(XMP)
     format: time
@@ -517,8 +521,8 @@ rules:
   rationale_ko: '내장 썸네일 pHash가 본 이미지와 크게 다름: 편집 후 썸네일 미갱신.'
   false_positive_ko: 썸네일만 제거하는 도구.
   sources: *id001
-  version: 1
-  status: provisional
+  version: 2
+  status: unsupported
   params:
     min_distance: 16
 - id: media.screenshot_flag
@@ -561,10 +565,10 @@ rules:
   family: media-image
   grade: C
   label_ko: 메타데이터 날짜 충돌
-  rationale_ko: 'EXIF 원본/디지털화·XMP·IPTC 날짜가 서로 다름: 후처리·동기화 도구 개입.'
+  rationale_ko: 'EXIF 원본/디지털화·XMP·IPTC 날짜가 서로 다름: 후처리·동기화 도구 개입. XMP와 IPTC는 JPEG과 PSD에서만 읽음.'
   false_positive_ko: MWG 규칙을 적용하는 도구.
   sources: *id001
-  version: 1
+  version: 3
   status: verified
   params:
     tolerance_minutes: 1

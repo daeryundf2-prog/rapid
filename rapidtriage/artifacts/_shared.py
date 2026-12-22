@@ -6,17 +6,21 @@ Each function keeps the exact behavior of the copies it replaced
 
 from __future__ import annotations
 
+import bz2
 import csv
 import datetime as dt
 import errno
+import gzip
 import hashlib
 import io
 import json
+import lzma
 import mmap
 import re
 import shutil
 import sqlite3
 import tempfile
+import zlib
 from collections import Counter
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
@@ -265,6 +269,34 @@ def unreadable_source_record(provider: str, path: Path, exc: OSError) -> Artifac
     )
 
 
+def collection_error_record(provider: str, path: Path, error: str, **fields: object) -> ArtifactRecord:
+    """Row for evidence below ``path`` that is missing from the results; ``fields`` holds at least the ``reason``."""
+    name = str(path.absolute())
+    details = {"source_path": name, "parser_error": True, "error": error, "collection_status": "unreadable-partial", **fields}
+    return ArtifactRecord(provider=provider, artifact_type="collection-error", path=name, supported=True, details=details)
+
+
+def guarded_records(provider: str, path: Path, records: Iterable[ArtifactRecord], **fields: object) -> Iterator[ArtifactRecord]:
+    """``records`` of one user or source; when it fails, a ``collector-stopped`` row in place of the rest."""
+    try:
+        yield from records
+    except Exception as exc:
+        # WHY: evidence completeness: one denied or damaged source is reported and the others are still read.
+        yield collection_error_record(provider, path, f"{type(exc).__name__}: {exc}"[:500], reason="collector-stopped", **fields)
+
+
+def unpacked_prefix(stream: gzip.GzipFile | bz2.BZ2File | lzma.LZMAFile, limit: int) -> tuple[bytes, str]:
+    """Up to ``limit`` bytes of a compressed file and why the rest could not be read (a damaged end keeps its start)."""
+    data = bytearray()
+    try:
+        # WHY: read1() hands over what is unpacked before it raises, so a damaged end costs no evidence before it.
+        while len(data) < limit and (chunk := stream.read1(min(65536, limit - len(data)))):
+            data += chunk
+    except (OSError, EOFError, zlib.error, lzma.LZMAError) as exc:
+        return bytes(data), f"{type(exc).__name__}: {exc}"
+    return bytes(data), ""
+
+
 def read_prefix(path: Path, limit: int) -> bytes:
     try:
         with path.open("rb") as handle:
@@ -348,6 +380,12 @@ def optional_text(value: object) -> str:
     return str(value)
 
 
+def plist_date_text(value: dt.datetime) -> str:
+    """A property-list date as ISO text."""
+    # WHY: a property list stores UTC, but plistlib returns a naive date that evidence readers would take for local time.
+    return value.replace(tzinfo=dt.timezone.utc).isoformat()
+
+
 def normalize_key(value: object) -> str:
     """Lower-case letters and digits of a field name; any script's letters are kept."""
     return "".join(ch for ch in str(value).lower() if ch.isalnum())
@@ -374,7 +412,7 @@ def trusted_field_reader(row: Mapping[str, object]) -> Callable[..., str]:
 def stable_json_sha256(value: object) -> str:
     """SHA-256 of compact, key-sorted JSON; text with a lone surrogate raises ``UnicodeEncodeError``."""
     encoded = json.dumps(value, ensure_ascii=False, sort_keys=True, default=str, separators=(",", ":"))
-    return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+    return hashlib.sha256(encoded.encode("utf-8", "backslashreplace")).hexdigest()
 
 
 def stable_json_sha256_lossy(value: object) -> str:
@@ -402,7 +440,7 @@ def bounded_review_value(value: object) -> object:
         return value
     return {
         "truncated_json_preview": text[:2000],
-        "sha256": hashlib.sha256(text.encode("utf-8")).hexdigest(),
+        "sha256": hashlib.sha256(text.encode("utf-8", "backslashreplace")).hexdigest(),
     }
 
 

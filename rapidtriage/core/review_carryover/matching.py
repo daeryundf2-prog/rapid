@@ -22,6 +22,7 @@ from ..case import (
     split_json_pointer,
 )
 from ..case_db import CaseDatabaseError
+from ..case_db.helpers import SHARED_DETAILS_KEY
 from ..case_db.run_locator import ARTIFACT_LOCATOR_KEY
 from ..case_db.schema import artifact_data_select_sql, artifact_row_data_json
 from .comparison import _SHA256, _legacy_evtx_comparison
@@ -193,6 +194,7 @@ def _matches_indexed_artifact(
         if not isinstance(stored, dict):
             return False
         stored.pop(ARTIFACT_LOCATOR_KEY, None)
+        stored.pop(SHARED_DETAILS_KEY, None)
         payload = rows.payload(path)
         index = int(pointer.rsplit("/", 1)[1])
         raw = read_payload_record(payload, index, expand=False)

@@ -12,6 +12,7 @@ from pathlib import Path
 from ...files import CATEGORY_RULES
 from ..query import Group, Node, Not, QueryError, Term, Value, validate_regex
 from ..regex_guard import GuardedRegex
+from ..row_values import unindexed_value_note
 from ..schema import TOKENIZER_TRIGRAM
 from ..textutil import HASH_LENGTHS, fold, nfc, normalize_hash, path_key
 from .values import (
@@ -205,6 +206,10 @@ class Compiler:
             )
         return f"d.group_id IN (SELECT doc_id FROM temp.{table})", []
 
+    def warn_letter_case(self, literal: str) -> None:
+        if not self.ctx.options.case_sensitive and any(not char.isascii() and char.lower() != char.upper() for char in literal):
+            self.ctx.warn("영문자(A~Z)가 아닌 글자는 대소문자를 구분해 찾습니다(É와 é, И와 и는 다른 글자). 필요하면 OR로 함께 찾으세요")
+
     def text_term(self, term: Term, value: Value, negated: bool, top: bool) -> tuple[str, list[object]]:
         name = term.field
         if self.ctx.options.whole_word and name == "kw":
@@ -226,6 +231,7 @@ class Compiler:
                 raise QueryError("near: 거리는 0~100 단어여야 합니다", items[2].pos)
             if not left or not right:
                 raise QueryError("빈 검색어입니다", value.pos or term.pos)
+            self.warn_letter_case(left + right)
             if not negated and self.mode == "set":
                 self.ctx.text_terms.extend([("near", left), ("near", right)])
             self.add_driver(left, negated, top)
@@ -242,9 +248,19 @@ class Compiler:
             literal = nfc(_scalar(item, name))
             if not literal:
                 raise QueryError("빈 검색어입니다", item.pos or term.pos)
+            self.warn_letter_case(literal)
             if not negated and self.mode == "set":
                 self.ctx.text_terms.append((name, literal))
-            if len(items) == 1:
+                if note := unindexed_value_note(literal):
+                    self.ctx.warn(f"'{literal}': {note}")
+            digest = normalize_hash(literal)
+            if digest is not None:
+                # WHY: record digests are kept in search_hash and left out of the text index.
+                self.ctx.hash_algorithms.add(digest[0])
+                sql, sql_params = self._hash_clause([digest])
+                parts.append(sql)
+                params.extend(sql_params)
+            elif len(items) == 1:
                 self.add_driver(literal, negated, top)
             extra = ""
             extra_params: list[object] = []
@@ -508,33 +524,34 @@ class Compiler:
             parts.append(sql)
         return " OR ".join(parts), []
 
-    def _path_pattern(self, raw: str) -> str:
+    def _path_patterns(self, raw: str) -> list[str]:
+        """The folded path without its drive letter (evidence paths start at the volume root), then as typed when it had one."""
         text = path_key(nfc(raw))
         if len(text) >= 2 and text[1] == ":" and text[0].isalpha():
-            text = text[2:]
-        return text
+            return [text[2:], text]
+        return [text]
 
     def field_path(self, term: Term, value: Value, negated: bool) -> tuple[str, list[object]]:
         clauses: list[str] = []
         params: list[object] = []
         for item in _items(value):
-            pattern = self._path_pattern(_scalar(item, "path"))
-            if "*" not in pattern and "?" not in pattern:
-                pattern = f"*{pattern}*"
-            clauses.append("d.path_fold GLOB ? OR d.path2_fold GLOB ?")
-            params.extend([glob_escape(pattern)] * 2)
+            for pattern in self._path_patterns(_scalar(item, "path")):
+                if "*" not in pattern and "?" not in pattern:
+                    pattern = f"*{pattern}*"
+                clauses.append("d.path_fold GLOB ? OR d.path2_fold GLOB ?")
+                params.extend([glob_escape(pattern)] * 2)
         return " OR ".join(clauses), params
 
     def field_under(self, term: Term, value: Value, negated: bool) -> tuple[str, list[object]]:
         clauses: list[str] = []
         params: list[object] = []
         for item in _items(value):
-            prefix = self._path_pattern(_scalar(item, "under")).replace("*", "").replace("?", "")
-            if not prefix.startswith("/"):
-                prefix = "/" + prefix
-            prefix = prefix.rstrip("/") + "/"
-            clauses.append("d.path_fold GLOB ? OR d.path2_fold GLOB ?")
-            params.extend([glob_escape(prefix) + "*"] * 2)
+            root, *typed = self._path_patterns(_scalar(item, "under").replace("*", "").replace("?", ""))
+            if not root.startswith("/"):
+                root = "/" + root
+            for prefix in (root, *typed):
+                clauses.append("d.path_fold GLOB ? OR d.path2_fold GLOB ?")
+                params.extend([glob_escape(prefix.rstrip("/") + "/") + "*"] * 2)
         return " OR ".join(clauses), params
 
     def field_ext(self, term: Term, value: Value, negated: bool) -> tuple[str, list[object]]:

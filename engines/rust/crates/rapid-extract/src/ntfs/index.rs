@@ -1,7 +1,7 @@
 //! `$I30` directory indexes: listing and name lookup.
 
 use super::attributes::{collection_open, parse_file_name, FILE_NAME_DOS};
-use super::raw::{apply_fixup, u16_at, u32_at, u64_at, utf16_strict};
+use super::raw::{apply_fixup, u16_at, u32_at, u64_at};
 use super::stream::Stream;
 use super::{Media, Ntfs, Record, Res};
 
@@ -303,7 +303,8 @@ fn cmp_filename(entry: &IndexEntry, value: &str) -> Res<std::cmp::Ordering> {
     let length = *entry.buf.get(64).ok_or("index entry key too short")? as usize;
     let from = 66.min(entry.buf.len());
     let to = (66 + length * 2).min(entry.buf.len());
-    let test = utf16_strict(&entry.buf[from..to])?.to_uppercase();
+    // An unpaired surrogate sorts after every letter, as its code unit does.
+    let test = rapid_ntfs::bytes::utf16_replace(&entry.buf[from..to]).to_uppercase();
     Ok(value.cmp(test.as_str()))
 }
 

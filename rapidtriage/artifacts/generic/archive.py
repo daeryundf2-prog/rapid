@@ -4,16 +4,18 @@ from __future__ import annotations
 
 import contextlib
 import datetime as dt
+import io
 import re
 import struct
 import zipfile
 from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
+from typing import BinaryIO
 from zipfile import ZipInfo
 
 from ...core.models import ArtifactRecord
 from ...core.zip_names import ZIP_DIRECTORY_ERRORS, zip_entry_name
-from .._shared import HashedSnapshot, hashed_snapshot, read_prefix
+from .._shared import HashedSnapshot, hashed_snapshot
 from .._walk import sorted_evidence_files
 from .constants import (
     ARCHIVE_BOMB_RATIO_THRESHOLD,
@@ -89,10 +91,11 @@ def archive_inventory_profile(path: Path, snapshot: HashedSnapshot | None = None
         source = snapshot.local_path() if snapshot is not None else path
         return extended_archive_profile(source, EXTENDED_ARCHIVE_FORMATS[path.suffix.lower()])
     if path.suffix.lower() != ".zip":
-        if snapshot is None:
-            return archive_metadata_only_profile(path, read_prefix(path, 8))
-        with snapshot.open() as stream:
-            return archive_metadata_only_profile(path, stream.read(8))
+        try:
+            with snapshot.open() if snapshot is not None else path.open("rb") as stream:
+                return archive_metadata_only_profile(path, stream)
+        except OSError:
+            return archive_metadata_only_profile(path, io.BytesIO())
     try:
         with (
             snapshot.open() if snapshot is not None else contextlib.nullcontext(path) as source,
@@ -100,14 +103,7 @@ def archive_inventory_profile(path: Path, snapshot: HashedSnapshot | None = None
         ):
             entries = archive.infolist()
     except (OSError, *ZIP_DIRECTORY_ERRORS) as exc:
-        return {
-            "profile_version": "archive-inventory-profile-v1",
-            "analysis_status": "zip-open-failed",
-            "entry_count": 0,
-            "sample_entries": [],
-            "open_error": f"{type(exc).__name__}: {exc}"[:300],
-            "validation_guidance": "ZIP metadata could not be opened. Validate with a dedicated archive parser.",
-        }
+        return unreadable_zip_profile(path, snapshot, exc)
     sample_entries: list[dict[str, object]] = []
     total_compressed = 0
     total_uncompressed = 0
@@ -160,6 +156,58 @@ def archive_inventory_profile(path: Path, snapshot: HashedSnapshot | None = None
     }
 
 
+def unreadable_zip_profile(path: Path, snapshot: HashedSnapshot | None, error: Exception) -> dict[str, object]:
+    """Profile of a ZIP without a readable entry list: an encrypted central directory, or a damaged file."""
+    try:
+        with snapshot.open() if snapshot is not None else path.open("rb") as stream:
+            hidden = zip_directory_encrypted(stream)
+    except OSError:
+        hidden = False
+    return {
+        "profile_version": "archive-inventory-profile-v1",
+        "analysis_status": "zip-central-directory-encrypted" if hidden else "zip-open-failed",
+        **({"header_encrypted": True} if hidden else {}),
+        "entry_count": 0,
+        "sample_entries": [],
+        "open_error": f"{type(error).__name__}: {error}"[:300],
+        "validation_guidance": "The ZIP file list itself is encrypted; entries need the password."
+        if hidden
+        else "ZIP metadata could not be opened. Validate with a dedicated archive parser.",
+    }
+
+
+ZIP_TAIL_BYTES = 22 + 0xFFFF
+
+
+def zip_directory_encrypted(stream: BinaryIO) -> bool:
+    """Whether the ZIP hides its central directory (PKWARE APPNOTE 6.3.10, 4.4.4 bit 13 and 7.3.4).
+
+    The version 2 ZIP64 end record then carries, after its 56 fixed bytes, compression method (2),
+    compressed and original size (8, 8) and the encryption algorithm id (2). The first local header
+    has general purpose bit 13, which masks its name and sizes.
+    """
+    stream.seek(0)
+    head = stream.read(8)
+    if head[:4] == b"PK\x03\x04" and len(head) == 8 and int.from_bytes(head[6:8], "little") & 0x2000:
+        return True
+    size = stream.seek(0, 2)
+    start = max(0, size - ZIP_TAIL_BYTES - 20)
+    stream.seek(start)
+    tail = stream.read(ZIP_TAIL_BYTES + 20)
+    end = tail.rfind(b"PK\x05\x06")
+    if end < 20 or tail[end - 20 : end - 16] != b"PK\x06\x07":
+        return False
+    offset = int.from_bytes(tail[end - 12 : end - 4], "little")
+    if offset > size:
+        return False
+    stream.seek(offset)
+    record = stream.read(76)
+    if len(record) < 76 or record[:4] != b"PK\x06\x06" or int.from_bytes(record[4:12], "little") < 64:
+        return False
+    return record[14] >= 62 and int.from_bytes(record[74:76], "little") != 0
+
+
+MAX_FILE_OFFSET = (1 << 63) - 64
 EXTENDED_ARCHIVE_NOTES = {
     "egg": "EGG 시각은 파일 헤더의 Windows FILETIME(UTC) 또는 POSIX 시각입니다. AZO 압축·암호화·솔리드 항목은 목록만 냅니다.",
     "alz": "ALZ 시각은 DOS 시각(압축 당시 PC의 로컬 시각, 시간대 없음)입니다. ALZ는 목록만 냅니다(해제하지 않음).",
@@ -253,13 +301,51 @@ def extended_archive_profile(path: Path, fmt: str) -> dict[str, object]:
     return profile
 
 
-def archive_metadata_only_profile(path: Path, head: bytes) -> dict[str, object]:
-    signature = head[:8].hex()
+SEVEN_ZIP_HEADER_MAX_BYTES = 16 * 1024 * 1024
+SEVEN_ZIP_AES_CODER = b"\x24\x06\xf1\x07\x01"
+
+
+def encrypted_file_list(stream: BinaryIO) -> bool | None:
+    """Whether a RAR or 7z archive hides its file list behind the password; ``None`` when its headers cannot be read.
+
+    RAR 5: an archive encryption header (type 4) follows the signature. RAR 4: flag 0x0080 of the main header.
+    7z: the end header is an encoded header (id 0x17) whose coder is AES-256 + SHA-256 (06F10701)."""
+    stream.seek(0)
+    head = stream.read(32)
+    if head.startswith(b"Rar!\x1a\x07\x01\x00"):
+        position = 12
+        for _ in range(3):
+            if position >= len(head):
+                return None
+            if not head[position] & 0x80:
+                break
+            position += 1
+        return head[position + 1] == 4 if position + 1 < len(head) else None
+    if head.startswith(b"Rar!\x1a\x07\x00"):
+        return bool(int.from_bytes(head[10:12], "little") & 0x0080) if len(head) >= 12 and head[9] == 0x73 else None
+    if head.startswith(b"7z\xbc\xaf\x27\x1c") and len(head) == 32:
+        offset, size = struct.unpack_from("<QQ", head, 12)
+        if not size:
+            return False
+        if size > SEVEN_ZIP_HEADER_MAX_BYTES or offset > MAX_FILE_OFFSET:
+            return None
+        stream.seek(32 + offset)
+        header = stream.read(size)
+        if len(header) != size or header[0] not in (0x01, 0x17):
+            return None
+        return header[0] == 0x17 and SEVEN_ZIP_AES_CODER in header
+    return None
+
+
+def archive_metadata_only_profile(path: Path, stream: BinaryIO) -> dict[str, object]:
+    signature = stream.read(8).hex()
+    hidden = encrypted_file_list(stream)
     return {
         "profile_version": "archive-inventory-profile-v1",
         "analysis_status": "archive-metadata-only",
         "format_hint": archive_format_hint(path),
         "signature_hex": signature,
+        **({"header_encrypted": hidden} if hidden is not None else {}),
         "entry_count": 0,
         "encrypted_entry_count": 0,
         "path_traversal_entry_count": 0,

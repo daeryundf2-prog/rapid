@@ -425,7 +425,7 @@ def explorer_cache_candidate_hash(source_sha256: str, candidate_kind: str, candi
         "length": candidate.get("candidate_length") or candidate.get("length"),
         "sha256": candidate.get("sha256") or candidate.get("context_sha256"),
     }
-    return hashlib.sha256(json.dumps(payload, sort_keys=True, default=str).encode("utf-8")).hexdigest()
+    return hashlib.sha256(json.dumps(payload, sort_keys=True, default=str).encode("utf-8", "backslashreplace")).hexdigest()
 
 
 def explorer_cache_signature_profile(path: Path) -> dict[str, object]:

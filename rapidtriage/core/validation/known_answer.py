@@ -10,6 +10,7 @@ from pathlib import Path
 from ..audit import compute_sha256
 from ..forensic_accuracy import build_accuracy_gate
 from ..trusted_diff import missing_trusted_diff, trusted_diff_result
+from ..validation_state import move_unrecorded_slots
 from .constants import (
     FUNCTIONAL_VALIDATION_BATCH_ID,
     KNOWN_ANSWER_REPORT_GRADE_VALIDATION_PLAN_VERSION,
@@ -368,7 +369,9 @@ def build_known_answer_report_grade_validation_plan(
             "slot_id": "evidence-file-hash-rows",
             "status": "ready",
             "evidence_ref": "known_answer_validation.datasets[].evidence_files[].sha256",
-            "evidence_hash": hashlib_json({"evidence_hash_rows": evidence_hash_rows}),
+            "evidence_hash": hashlib_json({"evidence_hash_rows": evidence_hash_rows})
+            if any(row["sha256"] for row in evidence_hash_rows)
+            else "",
             "description": "Evidence files are represented by path, existence, size, and SHA256 rows.",
         },
         {
@@ -419,6 +422,7 @@ def build_known_answer_report_grade_validation_plan(
             "required_evidence": "release-owner signoff tying known-answer results to the shipped build/version",
         },
     ]
+    move_unrecorded_slots(ready_slots, blocking_slots)
     plan_core = {
         "profile_version": KNOWN_ANSWER_REPORT_GRADE_VALIDATION_PLAN_VERSION,
         "item_number": 81,

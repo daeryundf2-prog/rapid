@@ -2,16 +2,19 @@
 
 from __future__ import annotations
 
+import re
 import struct
 from collections import Counter
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from pathlib import Path
 
-from ..._shared import decode_utf16le_string, read_u32, read_u64
+from ..._shared import decode_utf16le_string, read_u16, read_u32, read_u64
 from ..registry_depth import RegistryValueMap
 from ..registry_engine import load_registry_extension, registry_engine_status
 from .cells import (
     align_registry_cell_size,
+    decode_registry_cell_name,
+    is_plausible_registry_cell_name,
     parse_registry_nk_cell,
     parse_registry_vk_cell,
     registry_hbin_offset_for_cell,
@@ -19,6 +22,7 @@ from .cells import (
 from .constants import (
     HIVE_BIN_BASE_OFFSET,
     HIVE_BIN_HEADER_SIZE,
+    REG_QWORD,
     REGF_BIG_DATA_SEGMENT_SIZE,
     REGF_KEY_COMP_NAME,
     REGF_MAX_SUBKEY_LIST_DEPTH,
@@ -32,6 +36,8 @@ from .values import (
     extract_utf16le_strings,
     filetime_to_iso_ticks,
 )
+
+CELL_SIGNATURE_RE = re.compile(rb"[nv]k")
 
 # ---------------------------------------------------------------------------
 # Native regf reader: full nk/vk/lf/lh/li/ri/db walk over a memory-mapped hive.
@@ -547,6 +553,38 @@ class RustRegistryHive(NativeRegistryHive):
         return self._native.utf16le_strings(scan_end)
 
 
+def iter_merged_free_cells(data: bytes, start: int, end: int) -> Iterator[tuple[int, int]]:
+    """``(offset, size)`` of the old nk/vk cells inside the free cell ``data[start:end]``, its first cell excepted.
+
+    A freed cell is joined with its free neighbours: only the first size field is rewritten, the header of the
+    others stays in the free space. A cell counts when its size, name and time or value type are valid. The search
+    goes on right after the record, not after its size: that size can itself cover neighbours it was joined with.
+    """
+    position = start + 8
+    for match in CELL_SIGNATURE_RE.finditer(data, start + 12, end):
+        cell = match.start() - 4
+        if cell < position or (cell - start) % 8:
+            continue
+        size = abs(int.from_bytes(data[cell : cell + 4], "little", signed=True))
+        fixed = 80 if match[0] == b"nk" else 24
+        if size < fixed or size % 8 or cell + size > end:
+            continue
+        name_length = read_u16(data, cell + (76 if fixed == 80 else 6))
+        if fixed + name_length > size:
+            continue
+        name_bytes = bytes(data[cell + fixed : cell + fixed + name_length])
+        if fixed == 80:
+            compressed = bool(read_u16(data, cell + 6) & REGF_KEY_COMP_NAME)
+            valid = bool(filetime_to_iso_ticks(read_u64(data, cell + 8)))
+        else:
+            compressed = bool(read_u16(data, cell + 20) & REGF_VALUE_COMP_NAME)
+            valid = read_u32(data, cell + 16) <= REG_QWORD
+        plausible = is_plausible_registry_cell_name(decode_registry_cell_name(name_bytes, compressed=compressed)[0])
+        if valid and (plausible or (fixed == 24 and not name_length)):
+            yield cell, size
+            position = cell + align_registry_cell_size(fixed + name_length)
+
+
 def iter_registry_free_cell_candidates(hive: NativeRegistryHive) -> tuple[list[dict[str, object]], dict[str, int]]:
     """hbin walk over the whole hive; returns free nk/vk cells (no cap) and allocator stats."""
     if isinstance(hive, RustRegistryHive):
@@ -581,22 +619,30 @@ def iter_registry_free_cell_candidates(hive: NativeRegistryHive) -> tuple[list[d
                 stats["allocated_nk" if raw_size < 0 else "free_nk"] += 1
             elif signature == b"vk":
                 stats["allocated_vk" if raw_size < 0 else "free_vk"] += 1
-            if raw_size > 0 and signature in (b"nk", b"vk"):
-                cell = bytes(data[cursor : cursor + size])  # type: ignore[index]
-                if signature == b"nk":
-                    candidate = parse_registry_nk_cell(cell, 0, 4, size, raw_size)
+            cells = [(cursor, size, "hbin-walk")] if raw_size > 0 and signature in (b"nk", b"vk") else []
+            if raw_size > 0:
+                merged = iter_merged_free_cells(data, cursor, cursor + size)  # type: ignore[arg-type]
+                cells.extend((start, length, "merged-free-cell") for start, length in merged)
+            for cell_offset, cell_size, scan_method in cells:
+                cell = bytes(data[cell_offset : cell_offset + cell_size])  # type: ignore[index]
+                is_key = cell[4:6] == b"nk"
+                if is_key:
+                    candidate = parse_registry_nk_cell(cell, 0, 4, cell_size, cell_size)
                 else:
-                    candidate = parse_registry_vk_cell(cell, 0, 4, size, raw_size, allow_default=True)
-                if candidate is not None:
-                    candidate["cell_offset"] = cursor
-                    candidate["cell_relative_offset"] = cursor - HIVE_BIN_BASE_OFFSET
-                    candidate["cell_scan_method"] = "hbin-walk"
-                    candidate["hbin_offset"] = offset
-                    candidate["cell_index"] = len(candidates)
-                    if signature == b"nk":
-                        candidate["stable_subkey_list_offset"] = 0
-                        candidate["volatile_subkey_list_offset"] = 0
-                    candidates.append(candidate)
+                    candidate = parse_registry_vk_cell(cell, 0, 4, cell_size, cell_size, allow_default=True)
+                if candidate is None:
+                    continue
+                candidate["cell_offset"] = cell_offset
+                candidate["cell_relative_offset"] = cell_offset - HIVE_BIN_BASE_OFFSET
+                candidate["cell_scan_method"] = scan_method
+                candidate["hbin_offset"] = offset
+                candidate["cell_index"] = len(candidates)
+                if is_key:
+                    candidate["stable_subkey_list_offset"] = 0
+                    candidate["volatile_subkey_list_offset"] = 0
+                if scan_method == "merged-free-cell":
+                    stats["merged_free_nk" if is_key else "merged_free_vk"] += 1
+                candidates.append(candidate)
             cursor += align_registry_cell_size(size)
         offset += hbin_size
     return candidates, dict(stats)

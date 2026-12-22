@@ -10,6 +10,7 @@ from typing import Any
 
 from ..compare import stable_payload_sha256
 from ..docs import extract_text
+from ..evidence_text import path_key
 from ..submission import compute_hashes
 from ..textnorm import (
     json_search_text,
@@ -72,7 +73,7 @@ def path_size(path: str) -> int | None:
 
 
 def normalize_path_for_db(path: str) -> str:
-    return path.replace("\\", "/").lower()
+    return path_key(path)
 
 
 def optional_int(value: Any) -> int | None:
@@ -123,11 +124,28 @@ def metadata_matches(metadata: object, filters: Mapping[str, str]) -> bool:
     return True
 
 
+SHARED_DETAILS_KEY = "shared_details"
+
+
+def shared_detail_values(full: Mapping[str, object], varying: Mapping[str, object]) -> dict[str, object]:
+    """The scalar values of ``full`` that ``varying`` leaves to the type profile, without parser boilerplate."""
+    from ..search_index.row_values import is_noise_key
+
+    return {
+        key: value
+        for key, value in full.items()
+        if key not in varying and value not in (None, "") and isinstance(value, (str, int, float)) and not isinstance(value, bool) and not is_noise_key(key)
+    }
+
+
 def indexed_artifact_data(row: dict[str, object], varying: dict[str, object], locator: Mapping[str, object]) -> dict[str, object]:
     stored = dict(varying)
     # WHY: Replay needs the digest of the expanded artifact because compact rows omit shared fields.
     if row is not varying:
         stored["indexed_row_sha256"] = stable_payload_sha256(row)
+        shared = shared_detail_values(artifact_details(row), artifact_details(varying))
+        if shared:
+            stored[SHARED_DETAILS_KEY] = shared
     stored["source_locator"] = locator
     return stored
 

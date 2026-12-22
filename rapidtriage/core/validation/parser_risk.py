@@ -6,6 +6,7 @@ from collections.abc import Mapping, Sequence
 
 from ..forensic_accuracy import build_accuracy_gate
 from ..trusted_diff import missing_trusted_diff, trusted_diff_result
+from ..validation_state import move_unrecorded_slots
 from .constants import (
     FP_FN_REPORT_GRADE_VALIDATION_PLAN_VERSION,
     FP_FN_TRUSTED_DIFF_BLOCKER_83,
@@ -263,6 +264,7 @@ def build_parser_fp_fn_report_grade_validation_plan(
             "required_evidence": "signoff that reports distinguish qualitative risks from measured accuracy claims",
         },
     ]
+    move_unrecorded_slots(ready_slots, blocking_slots)
     plan_core = {
         "profile_version": FP_FN_REPORT_GRADE_VALIDATION_PLAN_VERSION,
         "item_number": 83,

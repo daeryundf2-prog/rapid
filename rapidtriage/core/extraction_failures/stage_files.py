@@ -31,6 +31,9 @@ WINDOWS_MAX_DIR_PATH = 248
 LONG_PATH_SOURCE_ID = "icat-long-path-fallback"
 ZERO_BYTE_SOURCE_ID = "fls-listing-zero-byte"
 ADS_SOURCE_ID = "icat-ads-stream"
+# WHY: icat ended without an error, but the evidence file system lists another size than the copy has.
+SIZE_MISMATCH_STATUS = "size-mismatch"
+CONTENT_STATUSES = frozenset({"recovered", SIZE_MISMATCH_STATUS})
 
 
 # --------------------------------------------------------------------------
@@ -90,7 +93,7 @@ def _write_json(path: Path, payload: object) -> None:
 
 
 def _json_text(value: str) -> str:
-    """Make a surrogateescape string JSON/UTF-8 safe (lone surrogates -> U+FFFD)."""
+    """Make a surrogateescape string JSON/UTF-8 safe (lone surrogates -> ``?``)."""
     return value.encode("utf-8", errors="replace").decode("utf-8")
 
 

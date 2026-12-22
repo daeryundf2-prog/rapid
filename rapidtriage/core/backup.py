@@ -4,15 +4,22 @@ import contextlib
 import datetime as dt
 import hashlib
 import json
+import logging
+import os
 import shutil
 import sqlite3
+import uuid
 from collections.abc import Mapping
 from pathlib import Path
 
-from .case_db import SCHEMA_VERSION
+from .case_db import SCHEMA_VERSION, CaseDatabase
+from .case_db.audit_trail import record_audit_heads
 from .forensic_accuracy import build_accuracy_gate
-from .submission import compute_hashes
+from .hash_cache import compute_hashes_fresh
 from .trusted_diff import canonical_mismatches, trusted_diff_result
+from .validation_state import move_unrecorded_slots
+
+LOGGER = logging.getLogger(__name__)
 
 
 class BackupError(ValueError):
@@ -33,6 +40,7 @@ BACKUP_RESTORE_REPORT_GRADE_BLOCKERS = [
     "release-host-backup-restore-smoke-required",
     "independent-backup-restore-review-required",
 ]
+DATABASE_BUSY_TIMEOUT_SECONDS = 30.0
 FUNCTIONAL_OPS_BATCH_ID = "commercial-uplift-061-065"
 
 
@@ -50,21 +58,20 @@ def build_case_backup(
     if destination_dir.exists() and any(destination_dir.iterdir()) and not overwrite:
         raise BackupError(f"backup output directory is not empty: {destination_dir}")
     destination_dir.mkdir(parents=True, exist_ok=True)
-    copied = []
-    for path in [source, source.with_name(source.name + "-wal"), source.with_name(source.name + "-shm")]:
-        if not path.is_file():
-            continue
-        destination = destination_dir / path.name
-        shutil.copy2(path, destination)
-        copied.append(
-            {
-                "label": "case_database" if path == source else path.name.rsplit("-", 1)[-1],
-                "source_path": str(path),
-                "backup_path": str(destination),
-                "hashes": compute_hashes(destination),
-                "size_bytes": destination.stat().st_size,
-            }
-        )
+    destination = destination_dir / source.name
+    if destination == source:
+        raise BackupError(f"backup output directory holds the case database itself: {destination_dir}")
+    audit_heads = _record_backup_audit_heads(source)
+    _snapshot_database(source, destination)
+    copied = [
+        {
+            "label": "case_database",
+            "source_path": str(source),
+            "backup_path": str(destination),
+            "hashes": compute_hashes_fresh(destination),
+            "size_bytes": destination.stat().st_size,
+        }
+    ]
     if trusted_diff is None:
         trusted_diff = missing_backup_restore_trusted_diff()
     blockers = []
@@ -98,6 +105,8 @@ def build_case_backup(
         ),
         "copied_count": len(copied),
         "files": copied,
+        # WHY: a digest kept outside the evidence database it covers still shows a change after someone rewrote that database.
+        "audit_heads": audit_heads,
         "restore_guidance": "Run rapidtriage case-restore BACKUP_MANIFEST --output restored-case.db, then verify hashes.",
     }
     _attach_report_grade_evidence(
@@ -110,8 +119,52 @@ def build_case_backup(
         restored=False,
         hash_verified=False,
     )
-    (destination_dir / BACKUP_MANIFEST_NAME).write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    (destination_dir / BACKUP_MANIFEST_NAME).write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", errors="backslashreplace")
     return manifest
+
+
+def _record_backup_audit_heads(source: Path) -> list[dict[str, object]]:
+    """The audit chain heads of ``source``, stored in it as well, so the backup holds them too."""
+    try:
+        with CaseDatabase(source).connect(preserve_journal_mode=True) as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            return record_audit_heads(connection, reason="case-backup")
+    except sqlite3.Error as exc:
+        LOGGER.warning("audit chain heads were not recorded for the backup of %s: %s", source, exc)
+        return []
+
+
+def _snapshot_database(source: Path, destination: Path) -> None:
+    """One committed state of ``source`` as a single database file.
+
+    SQLite's online backup reads through a transaction, so commits still in the ``-wal`` file are
+    in the copy and a writer or a checkpoint during the backup cannot mix two states.
+    """
+    temporary = destination.with_name(f".{destination.name}.{uuid.uuid4().hex}.tmp")
+    try:
+        with (
+            contextlib.closing(sqlite3.connect(source, timeout=DATABASE_BUSY_TIMEOUT_SECONDS)) as original,
+            contextlib.closing(sqlite3.connect(temporary)) as copy,
+        ):
+            original.backup(copy)
+        _remove_sqlite_sidecars(destination)
+        os.replace(temporary, destination)
+    except sqlite3.DatabaseError as exc:
+        raise BackupError(f"case database cannot be read: {source}: {exc}") from exc
+    finally:
+        temporary.unlink(missing_ok=True)
+        _remove_sqlite_sidecars(temporary)
+
+
+def _remove_sqlite_sidecars(database: Path) -> None:
+    # WHY: SQLite replays a -wal or -journal beside a database file whatever database it was written for (https://www.sqlite.org/howtocorrupt.html, 1.4).
+    for suffix in ("-wal", "-shm", "-journal"):
+        database.with_name(database.name + suffix).unlink(missing_ok=True)
+
+
+def _recorded_sha256(entry: Mapping[str, object]) -> str:
+    hashes = entry.get("hashes")
+    return str(hashes.get("sha256") or "") if isinstance(hashes, Mapping) else ""
 
 
 def restore_case_backup(
@@ -119,8 +172,10 @@ def restore_case_backup(
     manifest_path: Path,
     output_path: Path,
     overwrite: bool = False,
+    force: bool = False,
     trusted_diff: Mapping[str, object] | None = None,
 ) -> dict[str, object]:
+    """Restore a backup whose bytes match its manifest; ``force`` restores one that does not (``hash_verified`` false)."""
     manifest_file = manifest_path.expanduser().resolve()
     try:
         manifest = json.loads(manifest_file.read_text(encoding="utf-8"))
@@ -139,8 +194,36 @@ def restore_case_backup(
     if destination.exists() and not overwrite:
         raise BackupError(f"restore output already exists: {destination}")
     destination.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(source, destination)
-    hashes = compute_hashes(destination)
+    # WHY: a backup made before the single-file format keeps the case's last commits in its own -wal file.
+    wal_file = next((item for item in files if isinstance(item, dict) and item.get("label") == "wal"), None)
+    backup_wal = Path(str(wal_file.get("backup_path") or "")).expanduser().resolve() if wal_file is not None else None
+    if backup_wal is not None and not backup_wal.is_file():
+        raise BackupError(f"backup WAL file not found, its last commits would be lost: {backup_wal}")
+    expected = {label: _recorded_sha256(entry) for label, entry in (("", database_file), ("-wal", wal_file)) if entry is not None}
+    originals = {"": source, "-wal": backup_wal}
+    staged = {suffix: destination.with_name(f".{destination.name}.{uuid.uuid4().hex}.tmp") for suffix in expected}
+    try:
+        restored_hashes = {}
+        for suffix, temporary in staged.items():
+            shutil.copy2(originals[suffix], temporary)
+            restored_hashes[suffix] = compute_hashes_fresh(temporary)
+        mismatched = [suffix for suffix in expected if restored_hashes[suffix].get("sha256") != expected[suffix]]
+        if mismatched and not force:
+            details = "; ".join(
+                f"{originals[suffix]}: manifest {expected[suffix] or 'has no SHA-256'}, file {restored_hashes[suffix]['sha256']}"
+                for suffix in mismatched
+            )
+            raise BackupError(
+                f"백업 파일의 SHA-256이 매니페스트와 달라 복원하지 않았습니다({details}). 그래도 복원하려면 --force를 쓰십시오."
+            )
+        _remove_sqlite_sidecars(destination)
+        for suffix, temporary in staged.items():
+            os.replace(temporary, destination.with_name(destination.name + suffix))
+    finally:
+        for temporary in staged.values():
+            temporary.unlink(missing_ok=True)
+    hash_verified = not mismatched
+    hashes = restored_hashes[""]
     source_hashes = dict(database_file.get("hashes", {}))
     if trusted_diff is None:
         trusted_diff = missing_backup_restore_trusted_diff()
@@ -148,7 +231,6 @@ def restore_case_backup(
     if trusted_diff.get("status") != "pass":
         blockers.append(BACKUP_RESTORE_TRUSTED_DIFF_BLOCKER_111)
     schema = inspect_case_database_schema(destination)
-    hash_verified = hashes.get("sha256") == source_hashes.get("sha256")
     payload = {
         "command": "case-restore",
         "generated_at": dt.datetime.now(dt.timezone.utc).isoformat(),
@@ -297,9 +379,7 @@ def build_migration_readiness(path: Path) -> dict[str, object]:
             build_accuracy_gate(
                 111,
                 satisfied_checks=[
-                    "backup manifest generated",
-                    "database hashes captured",
-                    "schema inventory captured",
+                    *(["schema inventory captured"] if schema.get("table_count") is not None else []),
                     "migration rehearsal requirement recorded",
                 ],
                 evidence_refs=[f"current_schema_version:{current}", f"expected_schema_version:{expected}"],
@@ -505,7 +585,7 @@ def build_backup_restore_report_grade_validation_plan(
             "slot_id": "backup-restore-file-hash-inventory",
             "status": "ready",
             "evidence_ref": f"{command}.backup_restore_continuity_manifest.file_hashes",
-            "evidence_hash": stable_backup_sha256(file_hashes),
+            "evidence_hash": stable_backup_sha256(file_hashes) if file_hashes else "",
         },
         {
             "slot_id": "backup-restore-schema-migration-readiness",
@@ -583,6 +663,7 @@ def build_backup_restore_report_grade_validation_plan(
                 "required_evidence": required_evidence,
             }
         )
+    move_unrecorded_slots(ready_slots, blocking_slots)
     blockers = sorted({str(slot["blocker"]) for slot in blocking_slots if slot.get("blocker")})
     plan: dict[str, object] = {
         "profile_version": BACKUP_RESTORE_REPORT_GRADE_VALIDATION_PLAN_VERSION,
@@ -617,7 +698,7 @@ def build_backup_restore_report_grade_validation_plan(
 
 
 def stable_backup_sha256(payload: object) -> str:
-    return hashlib.sha256(json.dumps(payload, ensure_ascii=False, sort_keys=True, default=str).encode("utf-8")).hexdigest()
+    return hashlib.sha256(json.dumps(payload, ensure_ascii=False, sort_keys=True, default=str).encode("utf-8", "backslashreplace")).hexdigest()
 
 
 def build_backup_restore_continuity_manifest(

@@ -11,6 +11,7 @@
 
 import type { ExportContext } from "../../api/reviewTools";
 import type { GridRow } from "../../contracts/collection";
+import { INVALID_UNICODE_MARK, isInvalidUnicode, plainText } from "../../contracts/evidenceText";
 import { isRecord, str } from "../grid/columns/common";
 import type { ColumnSpec } from "../grid/types";
 import { evidenceInfo } from "../viewer/evidenceInfo";
@@ -36,6 +37,7 @@ const FORMULA_START = /^[\t\r]|^[\s\p{Cc}\p{Cf}]*[=+\-@]/u;
 /** One CSV field: formula-guarded, quoted when it holds a comma, quote or line break. */
 export function csvCell(value: unknown): string {
   let text = value === null || value === undefined ? "" : typeof value === "string" ? value : str(value);
+  text = plainText(text);
   if (FORMULA_START.test(text) && !PURE_NEGATIVE_NUMBER.test(text)) text = `'${text}`;
   return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
 }
@@ -126,6 +128,8 @@ export function buildSelectionCsv(
       ]),
       ...trailingValues(row, context),
     ];
+    // WHY: "doc%ud800.txt" can be a real name, so a row whose evidence name was escaped says so after its last column.
+    if (row.sourcePath && isInvalidUnicode(row.sourcePath)) cells.push(INVALID_UNICODE_MARK);
     lines.push(cells.map(csvCell).join(","));
   }
   return `${CSV_BOM}${lines.join("\r\n")}\r\n`;

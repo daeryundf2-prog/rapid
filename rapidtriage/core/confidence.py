@@ -7,6 +7,7 @@ from collections.abc import Iterable, Mapping
 from pathlib import Path
 
 from .docs import write_result
+from .evidence_text import PLAIN_ERRORS
 from .run_summary_file import RunSummaryFileError, localize_run_outputs
 
 VOLATILE_KEYS = {
@@ -105,7 +106,7 @@ def build_parser_explainability(
     if markdown_output is not None:
         resolved = markdown_output.expanduser().resolve()
         resolved.parent.mkdir(parents=True, exist_ok=True)
-        resolved.write_text(render_explainability_markdown(payload), encoding="utf-8")
+        resolved.write_text(render_explainability_markdown(payload), encoding="utf-8", errors=PLAIN_ERRORS)
         payload["markdown_output"] = str(resolved)
     return payload
 
@@ -158,7 +159,7 @@ def build_reproducibility_kit(
     json_path = output_dir / "rapidtriage-reproducibility-kit.json"
     markdown_path = output_dir / "rapidtriage-reproducibility-kit.md"
     write_result(payload, json_path)
-    markdown_path.write_text(render_reproducibility_markdown(payload), encoding="utf-8")
+    markdown_path.write_text(render_reproducibility_markdown(payload), encoding="utf-8", errors=PLAIN_ERRORS)
     payload["outputs"] = {"json": str(json_path), "markdown": str(markdown_path)}
     return payload
 
@@ -327,7 +328,7 @@ def build_output_hashes(summary: Mapping[str, object]) -> dict[str, dict[str, ob
         if payload is None:
             continue
         canonical = canonicalize(payload)
-        encoded = json.dumps(canonical, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        encoded = json.dumps(canonical, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode("utf-8", "backslashreplace")
         hashes[str(name)] = {
             "sha256": hashlib.sha256(encoded).hexdigest(),
             "record_count": count_records(payload),

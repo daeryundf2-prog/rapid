@@ -34,6 +34,11 @@ def phone_key(value: str) -> str:
     return digits[-10:] if len(digits) >= 7 else ""
 
 
+def export_of(row: RowView) -> str:
+    """The acquisition a row belongs to: two exports are two devices (or two times) and never share a list or a timeline."""
+    return f"{row.kind}|{row.text('mobile_acquisition_root', 'cloud_export_root')}"
+
+
 def counterpart(row: RowView) -> str:
     return row.text("phone_number", "recipient", "sender", "counterpart", "address")
 
@@ -66,31 +71,31 @@ class DeletedCallsSms(Rule):
 
 @register("mobile.call_to_unsaved_number")
 class CallToUnsavedNumber(Rule):
-    """A number called/texted ≥ ``min_calls`` times that is not in the contacts."""
+    """A number called/texted ≥ ``min_calls`` times that is not in the contacts of the same export."""
 
     selector = select(types={"mobile-call", "mobile-message", "mobile-contact"})
 
     def __init__(self, params=None) -> None:
         super().__init__(params)
-        self.contacts: set[str] = set()
-        self.calls: dict[str, list[RowRef]] = defaultdict(list)
+        self.contacts: dict[str, set[str]] = defaultdict(set)
+        self.calls: dict[tuple[str, str], list[RowRef]] = defaultdict(list)
 
     def apply(self, row: RowView, ctx: FlagContext) -> RuleResult | None:
         key = phone_key(counterpart(row))
         if not key:
             return None
         if row.type == "mobile-contact":
-            self.contacts.add(key)
+            self.contacts[export_of(row)].add(key)
         else:
-            self.calls[key].append(row.ref)
+            self.calls[export_of(row), key].append(row.ref)
         return None
 
     def finalize(self, ctx: FlagContext) -> Iterator[tuple[RowRef, RuleResult]]:
-        if not self.contacts:
-            return  # no contact list collected: cannot tell saved from unsaved
         minimum = int(self.param("min_calls", 5))
-        for number, refs in self.calls.items():
-            if number not in self.contacts and len(refs) >= minimum:
+        for (export, number), refs in self.calls.items():
+            contacts = self.contacts.get(export)
+            # WHY: evidence without a contact list cannot tell a saved number from an unsaved one.
+            if contacts and number not in contacts and len(refs) >= minimum:
                 for ref in refs:
                     yield ref, RuleResult(evidence(number_suffix=number[-4:], occurrences=len(refs)))
 
@@ -103,19 +108,20 @@ class CallBurst(Rule):
 
     def __init__(self, params=None) -> None:
         super().__init__(params)
-        self.items: list[tuple[dt.datetime, RowRef]] = []
+        self.items: dict[str, list[tuple[dt.datetime, RowRef]]] = defaultdict(list)
 
     def apply(self, row: RowView, ctx: FlagContext) -> RuleResult | None:
         moment = row.time("timestamp")
         if moment is not None and (not ctx.has_incident_window or ctx.in_incident(moment)):
-            self.items.append((moment, row.ref))
+            self.items[export_of(row)].append((moment, row.ref))
         return None
 
     def finalize(self, ctx: FlagContext) -> Iterator[tuple[RowRef, RuleResult]]:
         window = dt.timedelta(minutes=float(self.param("window_minutes", 30)))
-        for group in window_groups(self.items, window, int(self.param("min_count", 20))):
-            for _moment, ref in group:
-                yield ref, RuleResult(evidence(burst_count=len(group), burst_start=group[0][0], burst_end=group[-1][0]))
+        for items in self.items.values():
+            for group in window_groups(items, window, int(self.param("min_count", 20))):
+                for _moment, ref in group:
+                    yield ref, RuleResult(evidence(burst_count=len(group), burst_start=group[0][0], burst_end=group[-1][0]))
 
 
 @register("mobile.app_installed_recent")
@@ -141,29 +147,30 @@ class AppInstalledRecent(Rule):
 
 @register("mobile.location_outlier")
 class LocationOutlier(Rule):
-    """Location more than ``radius_km`` from the median position of ≥ ``min_points`` points."""
+    """Location more than ``radius_km`` from the median position of ≥ ``min_points`` points of one export."""
 
     selector = select(types={"mobile-location", "cloud-location"})
 
     def __init__(self, params=None) -> None:
         super().__init__(params)
-        self.points: list[tuple[float, float, RowRef]] = []
+        self.points: dict[str, list[tuple[float, float, RowRef]]] = defaultdict(list)
 
     def apply(self, row: RowView, ctx: FlagContext) -> RuleResult | None:
         lat, lon = row.number("latitude"), row.number("longitude")
         if lat is not None and lon is not None and not (lat == 0 and lon == 0) and math.isfinite(lat) and math.isfinite(lon):
-            self.points.append((lat, lon, row.ref))
+            self.points[export_of(row)].append((lat, lon, row.ref))
         return None
 
     def finalize(self, ctx: FlagContext) -> Iterator[tuple[RowRef, RuleResult]]:
-        if len(self.points) < int(self.param("min_points", 20)):
-            return
-        center = (statistics.median(point[0] for point in self.points), statistics.median(point[1] for point in self.points))
         radius = float(self.param("radius_km", 50))
-        for lat, lon, ref in self.points:
-            distance = distance_km(center, (lat, lon))
-            if distance > radius:
-                yield ref, RuleResult(evidence(latitude=lat, longitude=lon, distance_from_median_km=round(distance, 1)))
+        for points in self.points.values():
+            if len(points) < int(self.param("min_points", 20)):
+                continue
+            center = (statistics.median(point[0] for point in points), statistics.median(point[1] for point in points))
+            for lat, lon, ref in points:
+                distance = distance_km(center, (lat, lon))
+                if distance > radius:
+                    yield ref, RuleResult(evidence(latitude=lat, longitude=lon, distance_from_median_km=round(distance, 1)))
 
 
 @register("mobile.time_epoch_mismatch")
@@ -202,17 +209,18 @@ class FactoryResetGap(Rule):
 
     def __init__(self, params=None) -> None:
         super().__init__(params)
-        self.times: list[tuple[dt.datetime, RowRef]] = []
+        self.times: dict[str, list[tuple[dt.datetime, RowRef]]] = defaultdict(list)
 
     def apply(self, row: RowView, ctx: FlagContext) -> RuleResult | None:
         moment = row.time("timestamp")
         if moment is not None:
-            self.times.append((moment, row.ref))
+            self.times[export_of(row)].append((moment, row.ref))
         return None
 
     def finalize(self, ctx: FlagContext) -> Iterator[tuple[RowRef, RuleResult]]:
         gap = dt.timedelta(days=float(self.param("gap_days", 180)))
-        self.times.sort(key=lambda item: item[0])
-        for (previous, _), (moment, ref) in zip(self.times, self.times[1:]):
-            if moment - previous > gap:
-                yield ref, RuleResult(evidence(previous_record_at=previous, record_at=moment, gap_days=(moment - previous).days))
+        for times in self.times.values():
+            times.sort(key=lambda item: item[0])
+            for (previous, _), (moment, ref) in zip(times, times[1:]):
+                if moment - previous > gap:
+                    yield ref, RuleResult(evidence(previous_record_at=previous, record_at=moment, gap_days=(moment - previous).days))

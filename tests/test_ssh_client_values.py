@@ -12,6 +12,7 @@ from rapidtriage.artifacts.windows.system_extras.ssh import (
     openssh_fingerprint,
     parse_known_hosts,
     parse_public_key_line,
+    parse_ssh_config,
     parse_winscp_ini,
 )
 from tests.test_export_row_readers import TemporaryRoot
@@ -39,6 +40,15 @@ class SshTests(TemporaryRoot):
         self.assertEqual((session["session_name"], session["user_name"], session["public_key_file"]), ("서버", "김", "C:\\김.ppk"))
         self.assertNotIn("key_sha256", host_key)
         self.assertEqual(len(host_key["key_text_sha256"]), 64)
+
+    def test_client_settings_before_the_first_host_line(self) -> None:
+        """ssh_config(5): settings apply to all hosts until the first Host or Match line."""
+        path = self.write("config", "ProxyJump gate.example\nUser ops\nHost build\n  HostName 10.0.0.5\n")
+        rows = [record.details for record in parse_ssh_config(path, "p", user="kim")]
+        self.assertEqual(
+            [(row["source_offset"], row["session_name"], row["host_name"], row["user_name"], row["proxy_jump"]) for row in rows],
+            [(1, "*", "", "ops", "gate.example"), (3, "build", "10.0.0.5", "", "")],
+        )
 
 
 if __name__ == "__main__":

@@ -9,6 +9,7 @@ re-exports these names) and the ``ntfs-meta`` analysis, which writes one
 
 from __future__ import annotations
 
+import re
 from pathlib import Path, PurePath
 
 VBR_OEM_NTFS = b"NTFS    "
@@ -18,6 +19,18 @@ VOLUME_RECORD_NUMBER = 3
 # WHY: Record format: the update sequence array holds one word per 512 bytes on every volume, 4Kn disks too (libfsntfs
 # "fix-up values", TSK NTFS_UPDATE_SEQ_STRIDE), so the sector size of the disk is not the stride.
 FIXUP_STRIDE = 512
+
+
+_LONE_SURROGATE = re.compile("[\ud800-\udfff]")
+
+
+def ntfs_name(raw: bytes) -> str:
+    """A UTF-16LE NTFS name with each unpaired surrogate as ``%ud800``.
+
+    WHY: NTFS stores names as unchecked UTF-16 units; one refused name cost the evidence of its whole folder.
+    """
+    text = raw[: len(raw) & ~1].decode("utf-16-le", "surrogatepass")
+    return _LONE_SURROGATE.sub(lambda unit: f"%u{ord(unit[0]):x}", text)
 
 
 def volume_folder(source: PurePath) -> PurePath:
@@ -141,7 +154,7 @@ def parse_volume_record(record: bytes) -> dict[str, object]:
 def read_volume_information(boot_path: Path | None, mft_path: Path | None) -> dict[str, object]:
     """VBR fields of ``boot_path`` plus the ``$Volume`` record (#3) of ``mft_path`` (either may be ``None``).
 
-    The MFT record size comes from the VBR when it states 1024/2048/4096, else 1024."""
+    The MFT record size comes from the VBR when it states 1024/2048/4096, else from the first MFT record."""
     fields: dict[str, object] = {}
     if boot_path is not None:
         try:
@@ -151,9 +164,13 @@ def read_volume_information(boot_path: Path | None, mft_path: Path | None) -> di
             fields["vbr_parse_status"] = f"unreadable: {type(exc).__name__}"
     if mft_path is not None:
         record_size = fields.get("mft_record_size")
-        size = record_size if isinstance(record_size, int) and record_size in MFT_RECORD_SIZES else 1024
         try:
             with mft_path.open("rb") as handle:
+                if record_size not in MFT_RECORD_SIZES:
+                    # WHY: record format: the FILE header holds the allocated record size at 0x1C (4096 on 4Kn disks).
+                    stated = int.from_bytes(handle.read(0x20)[0x1C:], "little")
+                    record_size = stated if stated in MFT_RECORD_SIZES else 1024
+                size = int(record_size)
                 handle.seek(VOLUME_RECORD_NUMBER * size)
                 fields.update(parse_volume_record(handle.read(size)))
         except OSError as exc:
