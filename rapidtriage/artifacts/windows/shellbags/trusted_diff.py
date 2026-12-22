@@ -25,32 +25,33 @@ def index_shellbag_rows(rows: Sequence[Mapping[str, object]]) -> dict[str, dict[
     indexed: dict[str, dict[str, str]] = {}
     for row in rows:
         payload = shellbag_diff_row_payload(row)
+        fields = normalized_fields(payload)
         evidence = payload.get("shellbag_evidence") if isinstance(payload.get("shellbag_evidence"), Mapping) else {}
-        key_evidence = evidence.get("key_evidence") if isinstance(evidence.get("key_evidence"), Mapping) else {}
-        relationship = evidence.get("relationship_evidence") if isinstance(evidence.get("relationship_evidence"), Mapping) else {}
-        activity = evidence.get("activity_evidence") if isinstance(evidence.get("activity_evidence"), Mapping) else {}
+        key_evidence = normalized_fields(evidence.get("key_evidence") if isinstance(evidence.get("key_evidence"), Mapping) else {})
+        relationship = normalized_fields(evidence.get("relationship_evidence") if isinstance(evidence.get("relationship_evidence"), Mapping) else {})
+        activity = normalized_fields(evidence.get("activity_evidence") if isinstance(evidence.get("activity_evidence"), Mapping) else {})
 
         source_key_path = normalized_diff_value(
             first_present(
-                first_alias(payload, "source_key_path", "key_path", "registry_path", "keypath"),
+                first_alias(fields, "source_key_path", "key_path", "registry_path", "keypath"),
                 first_alias(key_evidence, "source_key_path", "key_path", "registry_path", "keypath"),
             )
         )
         folder_path = normalized_diff_list(
             first_present(
-                first_alias(payload, "folder_path", "shellbag_path", "path", "target_path", "shellbag_path_candidates", "path_candidates"),
+                first_alias(fields, "folder_path", "shellbag_path", "path", "target_path", "shellbag_path_candidates", "path_candidates"),
                 first_alias(activity, "folder_path", "shellbag_path", "path", "target_path", "path_candidates"),
             )
         )
         bag_id = normalized_diff_list(
             first_present(
-                first_alias(payload, "bag_id", "bag", "bag_id_candidates", "bagid"),
+                first_alias(fields, "bag_id", "bag", "bag_id_candidates", "bagid"),
                 first_alias(relationship, "bag_id", "bag", "bag_id_candidates", "bagid"),
             )
         )
         node_id = normalized_diff_list(
             first_present(
-                first_alias(payload, "node_id", "node", "node_id_candidates", "nodeid"),
+                first_alias(fields, "node_id", "node", "node_id_candidates", "nodeid"),
                 first_alias(relationship, "node_id", "node", "node_id_candidates", "nodeid"),
             )
         )
@@ -64,38 +65,38 @@ def index_shellbag_rows(rows: Sequence[Mapping[str, object]]) -> dict[str, dict[
             "node_id": node_id,
             "timestamp": normalized_diff_value(
                 first_present(
-                    first_alias(payload, "timestamp", "key_last_written_at", "last_write_time", "lastwritetime"),
+                    first_alias(fields, "timestamp", "key_last_written_at", "last_write_time", "lastwritetime"),
                     first_alias(activity, "primary_timestamp", "timestamp", "key_last_written_at", "last_write_time"),
                 )
             ),
-            "hive": normalized_diff_value(first_alias(payload, "hive_name", "hive", "source_hive")),
+            "hive": normalized_diff_value(first_alias(fields, "hive_name", "hive", "source_hive")),
             "section": normalized_diff_value(
                 first_present(
-                    first_alias(payload, "shellbag_section", "section"),
+                    first_alias(fields, "shellbag_section", "section"),
                     first_alias(key_evidence, "shellbag_section", "section"),
                 )
             ),
             "cell_offset": normalized_int_text(
                 first_present(
-                    first_alias(payload, "cell_offset", "key_cell_offset", "source_offset"),
+                    first_alias(fields, "cell_offset", "key_cell_offset", "source_offset"),
                     first_alias(key_evidence, "cell_offset", "key_cell_offset", "source_offset"),
                 )
             ),
             "hbin_offset": normalized_int_text(
                 first_present(
-                    first_alias(payload, "hbin_offset", "hbin"),
+                    first_alias(fields, "hbin_offset", "hbin"),
                     first_alias(key_evidence, "hbin_offset", "hbin"),
                 )
             ),
             "allocation_status": normalized_diff_value(
                 first_present(
-                    first_alias(payload, "allocation_status", "allocated", "cell_state"),
+                    first_alias(fields, "allocation_status", "allocated", "cell_state"),
                     first_alias(key_evidence, "allocation_status", "allocated", "cell_state"),
                 )
             ),
             "transaction_status": normalized_diff_value(
                 first_present(
-                    first_alias(payload, "transaction_log_status", "transaction_status"),
+                    first_alias(fields, "transaction_log_status", "transaction_status"),
                     first_alias(key_evidence, "transaction_log_status", "transaction_status"),
                 )
             ),
@@ -164,10 +165,15 @@ def build_shellbag_diff_payload(
     }
 
 
-def first_alias(row: Mapping[str, object], *aliases: str) -> object:
-    normalized = {normalize_key(key): value for key, value in row.items()}
+def normalized_fields(row: Mapping[str, object]) -> dict[str, object]:
+    """``row`` keyed by :func:`normalize_key`, ready for :func:`first_alias`."""
+    return {normalize_key(key): value for key, value in row.items()}
+
+
+def first_alias(fields: Mapping[str, object], *aliases: str) -> object:
+    """First non-empty value of ``aliases`` in :func:`normalized_fields` output, else ``""``."""
     for alias in aliases:
-        value = normalized.get(normalize_key(alias))
+        value = fields.get(normalize_key(alias))
         if value not in (None, ""):
             return value
     return ""
