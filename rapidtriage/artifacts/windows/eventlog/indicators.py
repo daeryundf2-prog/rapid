@@ -6,13 +6,9 @@ import re
 from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 
+from ..._shared import mapping_field
 from .constants import NATIVE_EVTX_BINXML_STATUS
-from .values import (
-    channel_hint_from_path,
-    first_matching_string,
-    list_field,
-    mapping_field,
-)
+from .values import channel_hint_from_path, first_matching_string, list_field
 
 
 def native_evtx_indicators(strings: Sequence[str], path: Path) -> dict[str, object]:

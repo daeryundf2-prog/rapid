@@ -3,19 +3,9 @@
 from __future__ import annotations
 
 import datetime as dt
-import json
-from collections.abc import Mapping, Sequence
 
-from ..._shared import decode_utf16le_string, sha256_text
+from ..._shared import decode_utf16le_string
 from .constants import MAX_HIVE_STRINGS
-
-
-def mapping_or_empty(value: object) -> Mapping[str, object]:
-    return value if isinstance(value, Mapping) else {}
-
-
-def stable_registry_json_sha256(value: Mapping[str, object] | Sequence[object] | str) -> str:
-    return sha256_text(json.dumps(value, ensure_ascii=False, sort_keys=True, default=str, separators=(",", ":")))
 
 
 def clean_reg_value(value: object) -> str:

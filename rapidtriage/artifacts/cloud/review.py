@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
 
+from .._shared import mapping_field, optional_text
 from ..review import build_forensic_review
 from .constants import (
     CLOUD_QC_PREP_CONTRACTS,
@@ -12,7 +13,6 @@ from .constants import (
     CLOUD_TRUSTED_DIFF_BLOCKERS,
     CloudGap,
 )
-from .values import mapping_field, optional_text
 
 
 def cloud_gap_ids(service: str, artifact_type: str) -> CloudGap:

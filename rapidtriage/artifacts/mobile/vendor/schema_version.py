@@ -4,13 +4,15 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 
+from ....core.report_grade import validation_slot
+from ..._shared import optional_text
 from ..constants import (
     MOBILE_CORRELATION_TRUSTED_DIFF_BLOCKERS,
     MOBILE_SCHEMA_REPORT_GRADE_BLOCKERS,
     MOBILE_SCHEMA_REPORT_GRADE_VALIDATION_PLAN_VERSION,
 )
-from ..helpers import optional_text, sha256_text, source_record_id, stable_mobile_sha256
-from ..validation_plans import seal_manifest, validation_slot, validation_slot_blockers
+from ..helpers import sha256_text, source_record_id, stable_mobile_sha256
+from ..validation_plans import seal_manifest, validation_slot_blockers
 
 
 def build_schema_version_registry(rows: list[Mapping[str, object]], *, limit: int = 200) -> list[dict[str, object]]:

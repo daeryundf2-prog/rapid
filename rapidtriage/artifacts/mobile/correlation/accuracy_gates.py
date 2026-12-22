@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 
 from ....core.forensic_accuracy import build_accuracy_gate
-from ..helpers import mapping_or_empty
+from ....core.report_grade import as_mapping
 
 
 def mobile_correlation_core_accuracy_gates(
@@ -30,7 +30,7 @@ def mobile_correlation_core_accuracy_gates(
     ]
     if source_hashes.get("sha256"):
         evidence_refs.append(f"source_sha256:{source_hashes['sha256']}")
-    trusted_diff = mapping_or_empty(details.get("mobile_correlation_trusted_diff"))
+    trusted_diff = as_mapping(details.get("mobile_correlation_trusted_diff"))
     if trusted_diff:
         evidence_refs.append(f"trusted_diff_status:{trusted_diff.get('status', '')}")
         evidence_refs.append(f"trusted_tool:{trusted_diff.get('trusted_tool', '')}")
@@ -51,7 +51,7 @@ def mobile_correlation_core_accuracy_gates(
 
 
 def _plan_checks(details: Mapping[str, object], track: str) -> tuple[list[str], list[str]]:
-    plan = mapping_or_empty(details.get(f"mobile_{track}_report_grade_validation_plan"))
+    plan = as_mapping(details.get(f"mobile_{track}_report_grade_validation_plan"))
     if not plan:
         return [], []
     checks = [f"{track} report-grade validation plan"]
@@ -63,7 +63,7 @@ def _plan_checks(details: Mapping[str, object], track: str) -> tuple[list[str], 
 
 
 def _timeline_checks(details: Mapping[str, object]) -> tuple[list[str], list[str]]:
-    validation = mapping_or_empty(details.get("validation_checks"))
+    validation = as_mapping(details.get("validation_checks"))
     satisfied: list[str] = []
     refs: list[str] = []
     if validation.get("media_message_links_built") or details.get("message_media_links") is not None:
@@ -74,12 +74,12 @@ def _timeline_checks(details: Mapping[str, object]) -> tuple[list[str], list[str
         satisfied.append("service attribution")
     if details.get("timeline_correlation_ready") is not None:
         satisfied.append("timeline correlation readiness")
-    timeline_profile = mapping_or_empty(details.get("mobile_timeline_correlation_profile"))
+    timeline_profile = as_mapping(details.get("mobile_timeline_correlation_profile"))
     if timeline_profile:
         satisfied.append("timeline correlation profile")
         refs.append(f"timeline_event_count:{timeline_profile.get('event_count', 0)}")
         refs.append(f"unresolved_media_link_count:{timeline_profile.get('unresolved_media_link_count', 0)}")
-    citation_manifest = mapping_or_empty(details.get("mobile_correlation_citation_manifest"))
+    citation_manifest = as_mapping(details.get("mobile_correlation_citation_manifest"))
     if citation_manifest:
         satisfied.append("correlation citation manifest")
         refs.append(f"mobile_correlation_citation_manifest_sha256:{citation_manifest.get('manifest_sha256', '')}")
@@ -96,7 +96,7 @@ def _timeline_checks(details: Mapping[str, object]) -> tuple[list[str], list[str
 
 
 def _actor_checks(details: Mapping[str, object]) -> tuple[list[str], list[str]]:
-    validation = mapping_or_empty(details.get("validation_checks"))
+    validation = as_mapping(details.get("validation_checks"))
     satisfied: list[str] = []
     refs: list[str] = []
     if validation.get("unified_contact_call_sms_view_built") or details.get("unified_contact_call_sms_view") is not None:
@@ -105,12 +105,12 @@ def _actor_checks(details: Mapping[str, object]) -> tuple[list[str], list[str]]:
         satisfied.append("source row links preserved")
     if details.get("participants") is not None:
         satisfied.append("participant attribution")
-    actor_review_profile = mapping_or_empty(details.get("mobile_actor_review_profile"))
+    actor_review_profile = as_mapping(details.get("mobile_actor_review_profile"))
     if actor_review_profile:
         satisfied.append("actor review profile")
         refs.append(f"actor_review_queue_count:{actor_review_profile.get('review_queue_count', 0)}")
         refs.append(f"multi_identifier_actor_count:{actor_review_profile.get('multi_identifier_actor_count', 0)}")
-    actor_citation_manifest = mapping_or_empty(details.get("mobile_actor_citation_manifest"))
+    actor_citation_manifest = as_mapping(details.get("mobile_actor_citation_manifest"))
     if actor_citation_manifest:
         satisfied.append("actor citation manifest")
         refs.append(f"mobile_actor_citation_manifest_sha256:{actor_citation_manifest.get('manifest_sha256', '')}")
@@ -129,17 +129,17 @@ def _actor_checks(details: Mapping[str, object]) -> tuple[list[str], list[str]]:
 
 
 def _schema_checks(details: Mapping[str, object]) -> tuple[list[str], list[str]]:
-    validation = mapping_or_empty(details.get("validation_checks"))
+    validation = as_mapping(details.get("validation_checks"))
     satisfied: list[str] = []
     refs: list[str] = []
     if validation.get("schema_version_registry_built") or details.get("schema_version_registry") is not None:
         satisfied.append("app/service schema version registry")
-    schema_compatibility_profile = mapping_or_empty(details.get("mobile_schema_compatibility_profile"))
+    schema_compatibility_profile = as_mapping(details.get("mobile_schema_compatibility_profile"))
     if schema_compatibility_profile:
         satisfied.append("schema compatibility profile")
         refs.append(f"schema_compatibility_entry_count:{schema_compatibility_profile.get('entry_count', 0)}")
         refs.append(f"schema_unvalidated_entry_count:{schema_compatibility_profile.get('unvalidated_entry_count', 0)}")
-    schema_version_manifest = mapping_or_empty(details.get("mobile_schema_version_manifest"))
+    schema_version_manifest = as_mapping(details.get("mobile_schema_version_manifest"))
     if schema_version_manifest:
         satisfied.append("schema version manifest")
         refs.append(f"mobile_schema_version_manifest_sha256:{schema_version_manifest.get('manifest_sha256', '')}")

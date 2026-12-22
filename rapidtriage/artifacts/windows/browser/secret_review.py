@@ -6,6 +6,8 @@ import hashlib
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
+from ....core.report_grade import validation_slot
+from ..._shared import mapping_field, stable_json_sha256
 from .constants import (
     BROWSER_SECRET_REPORT_GRADE_VALIDATION_PLAN_VERSION,
     BROWSER_SECRET_TRUSTED_DIFF_BLOCKER,
@@ -16,7 +18,7 @@ from .constants import (
     QC_PREP_BROWSER_SECRET_GOAL,
     QC_PREP_BROWSER_SECRET_ITEM,
 )
-from .values import count_field, mapping_field, stable_browser_sha256
+from .values import count_field
 
 
 def browser_secret_evidence(
@@ -222,7 +224,7 @@ def browser_secret_authority_manifest(
         ],
         "ready_for_court_report": False,
     }
-    manifest["manifest_sha256"] = stable_browser_sha256(manifest)
+    manifest["manifest_sha256"] = stable_json_sha256(manifest)
     return manifest
 
 
@@ -236,15 +238,6 @@ def browser_secret_validation_slots(
 ) -> list[dict[str, object]]:
     """Every report-grade requirement as a slot; an open slot names its blocker."""
 
-    def slot(slot_id: str, *, ready: bool, evidence: str, blocker_id: str, operator_action: str) -> dict[str, object]:
-        return {
-            "slot_id": slot_id,
-            "status": "complete" if ready else "external-required",
-            "evidence": evidence,
-            **({} if ready else {"blocker_id": blocker_id}),
-            "operator_action": operator_action,
-        }
-
     entries = authority_manifest.get("entries")
     if not isinstance(entries, list):
         entries = []
@@ -255,49 +248,49 @@ def browser_secret_validation_slots(
     raw_secret_values_serialized = bool(authority_manifest.get("raw_secret_values_serialized"))
     raw_secret_values_extracted = bool(checks.get("raw_secret_values_extracted"))
     return [
-        slot(
+        validation_slot(
             "browser-secret-sensitive-store-inventory",
             ready=bool(sensitive_store_count),
             evidence=f"sensitive_store_count={sensitive_store_count}",
             blocker_id="browser-secret-sensitive-store-inventory-required",
             operator_action="Collect browser profile storage inventory before requesting any reveal authority.",
         ),
-        slot(
+        validation_slot(
             "browser-secret-redaction-boundary",
             ready=not raw_secret_values_extracted,
             evidence=f"raw_secret_values_extracted={raw_secret_values_extracted}",
             blocker_id="browser-secret-redaction-boundary-failed",
             operator_action="Remove raw secret values from generated artifacts and preserve only hashes/metadata.",
         ),
-        slot(
+        validation_slot(
             "browser-secret-no-raw-secret-serialization",
             ready=not raw_secret_values_serialized,
             evidence=f"raw_secret_values_serialized={raw_secret_values_serialized}",
             blocker_id="browser-secret-raw-secret-serialization-present",
             operator_action="Regenerate the report bundle with raw secret serialization disabled.",
         ),
-        slot(
+        validation_slot(
             "browser-secret-strict-legal-warning",
             ready=bool(checks.get("strict_legal_warning_present")),
             evidence=f"strict_legal_warning_present={bool(checks.get('strict_legal_warning_present'))}",
             blocker_id="browser-secret-strict-legal-warning-required",
             operator_action="Show the strict legal warning before opening sensitive browser stores.",
         ),
-        slot(
+        validation_slot(
             "browser-secret-authority-manifest",
             ready=bool(authority_manifest.get("manifest_sha256")),
             evidence=f"manifest_sha256={authority_manifest.get('manifest_sha256', '')}",
             blocker_id="browser-secret-authority-manifest-required",
             operator_action="Generate a per-store authority manifest with stable hash evidence.",
         ),
-        slot(
+        validation_slot(
             "browser-secret-per-store-source-viewer-locators",
             ready=per_store_locators_present and len(entries) == sensitive_store_count,
             evidence=f"locator_count={len(entries)} sensitive_store_count={sensitive_store_count}",
             blocker_id="browser-secret-source-viewer-locator-required",
             operator_action="Attach source viewer locators for each sensitive store before review.",
         ),
-        slot(
+        validation_slot(
             "browser-secret-controlled-reveal-default-deny",
             ready=authority_profile.get("controlled_reveal_policy") == "disabled-by-default"
             and not bool(authority_profile.get("raw_secret_reveal_allowed")),
@@ -308,49 +301,49 @@ def browser_secret_validation_slots(
             blocker_id="browser-secret-controlled-reveal-default-deny-required",
             operator_action="Keep browser secret reveal disabled unless a scoped authority packet is attached.",
         ),
-        slot(
+        validation_slot(
             "browser-secret-lawful-authority-record",
             ready=False,
             evidence="lawful_authority_record_present=false",
             blocker_id="browser-secret-lawful-authority-record-required",
             operator_action="Attach a signed case-scope/legal authority record for any controlled reveal.",
         ),
-        slot(
+        validation_slot(
             "browser-secret-controlled-reveal-audit-log",
             ready=False,
             evidence="controlled_reveal_audit_log_present=false",
             blocker_id="browser-secret-controlled-reveal-audit-required",
             operator_action="Record per-store analyst, reason, timestamp, and output hash before revealing any secret.",
         ),
-        slot(
+        validation_slot(
             "browser-secret-dpapi-keychain-known-answer",
             ready=False,
             evidence="dpapi_keychain_known_answer_validated=false",
             blocker_id="browser-secret-dpapi-keychain-known-answer-required",
             operator_action="Validate DPAPI/keychain handling against lawful known-answer fixtures for the target OS.",
         ),
-        slot(
+        validation_slot(
             "browser-secret-browser-version-corpus",
             ready=False,
             evidence="browser_version_known_answer_validated=false",
             blocker_id="browser-secret-browser-version-corpus-required",
             operator_action="Attach browser-version-specific cookie/password/session known-answer corpus results.",
         ),
-        slot(
+        validation_slot(
             "browser-secret-rbac-controlled-reveal-workflow",
             ready=False,
             evidence="role_scoped_reveal_enforcement=false",
             blocker_id="browser-secret-rbac-enforcement-required",
             operator_action="Enforce role-scoped reveal approval before enabling any raw secret workflow.",
         ),
-        slot(
+        validation_slot(
             "browser-secret-trusted-authority-diff",
             ready=trusted_diff.get("status") == "pass",
             evidence=f"trusted_diff_status={trusted_diff.get('status', 'missing')}",
             blocker_id=BROWSER_SECRET_TRUSTED_DIFF_BLOCKER,
             operator_action="Attach a passing native-store, DPAPI/keychain, legal-authority, or audit-log trusted diff.",
         ),
-        slot(
+        validation_slot(
             "browser-secret-independent-review",
             ready=False,
             evidence="independent_review_signoff_present=false",
@@ -423,7 +416,7 @@ def browser_secret_report_grade_validation_plan(
             ),
         },
     }
-    plan["validation_plan_sha256"] = stable_browser_sha256(plan)
+    plan["validation_plan_sha256"] = stable_json_sha256(plan)
     return plan
 
 

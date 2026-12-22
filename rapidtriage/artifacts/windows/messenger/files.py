@@ -153,14 +153,6 @@ def _app_versions(user_home: Path, spec: AppSpec) -> list[str]:
     return sorted(set(versions), key=lambda value: tuple(int(part) for part in value.split(".")), reverse=True)
 
 
-def _read_head(path: Path, size: int) -> bytes:
-    try:
-        with path.open("rb") as handle:
-            return handle.read(size)
-    except OSError:
-        return b""
-
-
 _SIGNATURES = (
     (b"\x89PNG\r\n\x1a\n", "png"),
     (b"\xff\xd8\xff", "jpeg"),

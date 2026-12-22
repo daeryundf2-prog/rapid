@@ -7,7 +7,7 @@ from collections.abc import Mapping
 from pathlib import Path, PureWindowsPath
 
 from ....core.models import ArtifactRecord
-from ..._shared import hashed_source_or_refusal
+from ..._shared import hashed_source_or_refusal, mapping_field
 from ..common import build_forensic_review, isoformat_from_timestamp
 from ..filesystem import CONTENT_KIND_LABELS_KO, sniff_content_kind
 from .constants import (
@@ -26,12 +26,7 @@ from .review import (
     with_prefetch_depth_manifest,
 )
 from .scca import prefetch_volume_device_path
-from .values import (
-    executable_hint,
-    mapping_field,
-    prefetch_hash_hint,
-    resolved_path_text,
-)
+from .values import executable_hint, prefetch_hash_hint, resolved_path_text
 
 
 def build_prefetch_invalid_content_record(

@@ -9,6 +9,7 @@ import tempfile
 from ....core import collection_index
 from ....core.ntfs_native import load_native_ntfs_parser
 from ....core.provider_progress import PROVIDER_SCAN_REPORT_EVERY
+from ..._shared import iter_csv_rows
 from ..._walk import sorted_evidence_files
 from .ads import (
     ADS_ROOT_ENV,
@@ -23,7 +24,6 @@ from .imports import (
     SUPPORTED_SUFFIXES,
     artifact_family,
     build_filesystem_record,
-    iter_csv_rows,
     iter_json_rows,
 )
 from .indx import (

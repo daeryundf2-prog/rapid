@@ -4,7 +4,9 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping, Sequence
 
-from .helpers import mapping_or_empty, optional_text, stable_mobile_sha256
+from ...core.report_grade import as_mapping
+from .._shared import optional_text
+from .helpers import stable_mobile_sha256
 
 
 def seal_manifest(manifest: dict[str, object], key: str = "manifest_sha256") -> dict[str, object]:
@@ -15,7 +17,7 @@ def seal_manifest(manifest: dict[str, object], key: str = "manifest_sha256") -> 
 
 def manifest_refs(details: Mapping[str, object], refs: Iterable[tuple[str, str]]) -> list[str]:
     """``<name>_sha256:<hash>`` for each ``(name, details key)`` whose manifest is attached and hashed."""
-    digests = ((name, optional_text(mapping_or_empty(details.get(key)).get("manifest_sha256"))) for name, key in refs)
+    digests = ((name, optional_text(as_mapping(details.get(key)).get("manifest_sha256"))) for name, key in refs)
     return [f"{name}_sha256:{digest}" for name, digest in digests if digest]
 
 
@@ -41,26 +43,6 @@ def report_slot_ids(evidence_slots: list[dict[str, object]]) -> tuple[list[objec
         elif slot.get("required_before_report"):
             blocking.append(slot["id"])
     return ready, blocking
-
-
-def validation_slot(
-    slot_id: str,
-    *,
-    ready: bool,
-    evidence: str,
-    blocker_id: str | None = None,
-    operator_action: str = "",
-) -> dict[str, object]:
-    row: dict[str, object] = {
-        "slot_id": slot_id,
-        "status": "complete" if ready else "external-required",
-        "evidence": evidence,
-    }
-    if blocker_id and not ready:
-        row["blocker_id"] = blocker_id
-    if operator_action:
-        row["operator_action"] = operator_action
-    return row
 
 
 def validation_slot_blockers(validation_slots: Sequence[Mapping[str, object]]) -> list[str]:

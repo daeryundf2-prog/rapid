@@ -17,18 +17,11 @@ if sys.version_info >= (3, 11):
 else:
     import tomli as tomllib
 
+from ..core.report_grade import as_list
 from ..core.sqlite_snapshot import open_sqlite_snapshot, sqlite_snapshot_reference
+from ._shared import dict_or_empty
 from .ai_agent_editor import DB_BYTES, VALUE_BYTES, database_bytes
-from .ai_agent_records import (
-    TEXT_LIMIT,
-    executable,
-    items,
-    listed,
-    mapping,
-    ms,
-    reference,
-    stamped,
-)
+from .ai_agent_records import TEXT_LIMIT, executable, listed, ms, reference, stamped
 
 DOCUMENT_BYTES = 8 << 20
 # Bytes read from a text column: TEXT_LIMIT + 1 characters of 4 bytes, the most UTF-8 or UTF-16 spends on one.
@@ -148,23 +141,23 @@ def hub_config(src, doc):
     if not isinstance(doc, dict) or not CONFIG_SECTIONS & set(doc):
         yield src.note("unrecognized-hub-config")
         return
-    relays = {name: mapping(doc.get(name)) for name in RELAYS}
-    chains = mapping(mapping(doc.get("fallback")).get("chains"))
+    relays = {name: dict_or_empty(doc.get(name)) for name in RELAYS}
+    chains = dict_or_empty(dict_or_empty(doc.get("fallback")).get("chains"))
     row = src.row(
-        "settings", model=mapping(doc.get("lead")).get("model", ""), lanes_model=mapping(doc.get("lanes")).get("model"),
-        fallback_chains="; ".join(f"{k}={', '.join(v for v in items(c) if isinstance(v, str))}" for k, c in chains.items()),
-        log_level=mapping(doc.get("hub")).get("log_level"), omp_path=mapping(doc.get("omp")).get("path"),
+        "settings", model=dict_or_empty(doc.get("lead")).get("model", ""), lanes_model=dict_or_empty(doc.get("lanes")).get("model"),
+        fallback_chains="; ".join(f"{k}={', '.join(v for v in as_list(c) if isinstance(v, str))}" for k, c in chains.items()),
+        log_level=dict_or_empty(doc.get("hub")).get("log_level"), omp_path=dict_or_empty(doc.get("omp")).get("path"),
     )
-    listed(row, "env_names", mapping(doc.get("sessions")).get("credentials"))
-    voice = mapping(doc.get("voice"))
+    listed(row, "env_names", dict_or_empty(doc.get("sessions")).get("credentials"))
+    voice = dict_or_empty(doc.get("voice"))
     yield listed(row, "token_files", [relay.get("token_file") for relay in relays.values()] + [voice.get("key_file")])
-    for name, job in mapping(doc.get("jobs")).items():
+    for name, job in dict_or_empty(doc.get("jobs")).items():
         if not isinstance(job, dict):
             yield src.note("invalid-job-config", job_name=name)
             continue
         row = src.row("hub-job", job_name=name, job_kind=job.get("kind"), every=job.get("every"),
                       command_line=executable(job.get("argv")), cwd_configured=job.get("cwd"))
-        yield listed(row, "destinations", [d for d in items(job.get("destinations")) if reference(d)])
+        yield listed(row, "destinations", [d for d in as_list(job.get("destinations")) if reference(d)])
 
 
 def overlay(src, doc):
@@ -172,18 +165,18 @@ def overlay(src, doc):
     if not isinstance(doc, dict):
         yield src.note("invalid-config-shape")
         return
-    retry = mapping(doc.get("retry"))
-    chains = mapping(retry.get("fallbackChains"))
-    goal = mapping(doc.get("goal")).get("enabled")
+    retry = dict_or_empty(doc.get("retry"))
+    chains = dict_or_empty(retry.get("fallbackChains"))
+    goal = dict_or_empty(doc.get("goal")).get("enabled")
     yield src.row(
         "settings", fallback_on=retry.get("fallbackOn"), goal_enabled=str(goal).lower() if isinstance(goal, bool) else "",
-        fallback_chains="; ".join(f"{k}={', '.join(v for v in items(c) if isinstance(v, str))}" for k, c in chains.items()),
-        eval_approval=mapping(mapping(doc.get("tools")).get("approval")).get("eval"))
+        fallback_chains="; ".join(f"{k}={', '.join(v for v in as_list(c) if isinstance(v, str))}" for k, c in chains.items()),
+        eval_approval=dict_or_empty(dict_or_empty(doc.get("tools")).get("approval")).get("eval"))
 
 
 def install_record(src, doc):
     """``<data>/cataly/records/<version>.json``: one installed version with its file hashes."""
-    doc = mapping(doc)
+    doc = dict_or_empty(doc)
     if not isinstance(doc.get("version"), str):
         yield src.note("unrecognized-install-record")
         return
@@ -201,14 +194,14 @@ def service(src, doc):
     exported as ``environment_file``. Environment values are not exported; the environment file holding provider
     keys is named, not read."""
     if isinstance(doc, dict):
-        argv = items(doc.get("ProgramArguments"))
+        argv = as_list(doc.get("ProgramArguments"))
         shell = argv[0].rsplit("/", 1)[-1] if argv and isinstance(argv[0], str) else ""
         wrapped = len(argv) >= 5 and shell in ("sh", "bash", "zsh", "dash") and argv[1] == "-c"
         yield listed(src.row("service", service_label=doc.get("Label"),
                              command_line=argv[4] if wrapped else executable(argv),
                              environment_file=argv[3] if wrapped else "",
                              run_at_load=str(doc.get("RunAtLoad", "")).lower()),
-                     "env_names", list(mapping(doc.get("EnvironmentVariables"))))
+                     "env_names", list(dict_or_empty(doc.get("EnvironmentVariables"))))
         return
     if not isinstance(doc, str) or "[Service]" not in doc:
         yield src.note("unrecognized-service-definition")
@@ -334,8 +327,8 @@ def lane(src, row):
     record, note = json_value(src, row["record"], "record")
     if note:
         yield note
-    record = mapping(record)
-    spend = items(record.get("spend"))
+    record = dict_or_empty(record)
+    spend = as_list(record.get("spend"))
     src = replace(src, session=record.get("session_id") or "", cwd=record.get("cwd") or "")
     out = src.row("lane", timestamp=row["opened_ms"], unit="ms", text=record.get("title"), model=record.get("model"),
                   lane_key=row["key"], state=row["state"], outcome=row["outcome"], thread=reference(row["thread"]),
@@ -379,7 +372,7 @@ def stream_job(src, row):
     spec, note = json_value(src, row["spec"], "spec")
     if note:
         yield note
-    spec = mapping(spec)
+    spec = dict_or_empty(spec)
     yield src.row("stream-job", timestamp=row["created_ms"], unit="ms", job_name=row["name"],
                   command_line=executable(spec.get("argv")), filter=spec.get("filter"),
                   restarts=number(spec.get("restarts")))

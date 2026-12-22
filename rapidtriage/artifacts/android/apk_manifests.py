@@ -2,20 +2,22 @@
 
 from __future__ import annotations
 
+from ...core.report_grade import as_list
+from .._shared import dict_or_empty
 from .constants import (
     ANDROID_APK_REPORT_GRADE_BLOCKERS,
     ANDROID_APK_REPORT_GRADE_VALIDATION_PLAN_VERSION,
     APK_STRING_SCAN_LIMIT,
     PARSER_VERSION,
 )
-from .values import dict_or_empty, evidence_slot_summary, list_or_empty, seal_manifest
+from .values import evidence_slot_summary, seal_manifest
 
 
 def build_android_apk_deep_analysis_manifest(details: dict[str, object]) -> dict[str, object]:
     apk_profile = dict_or_empty(details.get("apk_analysis_profile"))
     signing_inventory = dict_or_empty(details.get("apk_signing_inventory"))
     hashes = dict_or_empty(details.get("hashes"))
-    string_pivots = list_or_empty(details.get("string_pivots"))
+    string_pivots = as_list(details.get("string_pivots"))
     pivot_counts: dict[str, int] = {}
     for pivot in string_pivots:
         if isinstance(pivot, dict):
@@ -45,17 +47,17 @@ def build_android_apk_deep_analysis_manifest(details: dict[str, object]) -> dict
             "version_name": str(details.get("version_name") or ""),
             "version_code": str(details.get("version_code") or ""),
             "binary_manifest_decode_status": str(apk_profile.get("binary_manifest_decode_status") or "not-decoded"),
-            "permission_count": len(list_or_empty(details.get("permissions"))),
-            "dangerous_permission_count": len(list_or_empty(details.get("dangerous_permissions"))),
-            "dangerous_permissions": list(list_or_empty(details.get("dangerous_permissions")))[:50],
+            "permission_count": len(as_list(details.get("permissions"))),
+            "dangerous_permission_count": len(as_list(details.get("dangerous_permissions"))),
+            "dangerous_permissions": list(as_list(details.get("dangerous_permissions")))[:50],
             "component_counts": dict_or_empty(details.get("component_counts")),
         },
         "code_inventory": {
             "dex_count": int(details.get("dex_count") or 0),
-            "dex_entries": list(list_or_empty(details.get("dex_entries")))[:50],
+            "dex_entries": list(as_list(details.get("dex_entries")))[:50],
             "native_library_count": int(details.get("native_library_count") or 0),
-            "native_architectures": list(list_or_empty(details.get("native_architectures"))),
-            "native_libraries": list(list_or_empty(details.get("native_libraries")))[:50],
+            "native_architectures": list(as_list(details.get("native_architectures"))),
+            "native_libraries": list(as_list(details.get("native_libraries")))[:50],
             "dex_control_flow_status": str(apk_profile.get("dex_control_flow_status") or "not-performed"),
         },
         "signing_inventory": {
@@ -84,7 +86,7 @@ def build_android_apk_deep_analysis_manifest(details: dict[str, object]) -> dict
         },
         "risk_and_reportability": {
             "risk_score": int(details.get("risk_score") or 0),
-            "risk_flags": list(list_or_empty(details.get("risk_flags"))),
+            "risk_flags": list(as_list(details.get("risk_flags"))),
             "malware_verdict": "not-assessed",
             "trust_verdict": "not-assessed",
             "allowed_use": "android-apk-risk-inventory-triage-pivot",
@@ -146,11 +148,11 @@ def build_android_apk_report_grade_validation_plan(details: dict[str, object]) -
     source_sha256 = str(hashes.get("sha256") or "")
     package = str(details.get("package") or "")
     manifest_format = str(details.get("manifest_format") or "")
-    permissions = list_or_empty(details.get("permissions"))
+    permissions = as_list(details.get("permissions"))
     component_counts = dict_or_empty(details.get("component_counts"))
     dex_count = int(details.get("dex_count") or 0)
     native_library_count = int(details.get("native_library_count") or 0)
-    string_pivots = list_or_empty(details.get("string_pivots"))
+    string_pivots = as_list(details.get("string_pivots"))
     evidence_slots = [
         {
             "id": "source-apk-integrity",

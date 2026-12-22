@@ -11,16 +11,7 @@ from collections.abc import Iterable, Mapping
 from pathlib import Path
 
 from ..._shared import parse_hex_bytes
-from ..registry import filetime_to_iso_ticks
-
-
-def stable_execution_json_sha256(value: object) -> str:
-    return hashlib.sha256(
-        json.dumps(value, ensure_ascii=False, sort_keys=True, default=str, separators=(",", ":")).encode(
-            "utf-8",
-            errors="replace",
-        )
-    ).hexdigest()
+from ..registry.values import filetime_to_iso_ticks
 
 
 def execution_file_name(path: str) -> str:
@@ -135,11 +126,6 @@ def executable_path_from_candidate(value: str) -> str:
     return ""
 
 
-def first_url(value: str) -> str:
-    match = re.search(r"(?i)https?://[^\s\x00\"'<>]{4,300}", value)
-    return match.group(0).rstrip(".,);]") if match else ""
-
-
 def counter_items_from_sequence(values: Iterable[str]) -> list[dict[str, object]]:
     counts: dict[str, int] = {}
     for value in values:
@@ -147,18 +133,6 @@ def counter_items_from_sequence(values: Iterable[str]) -> list[dict[str, object]
             continue
         counts[value] = counts.get(value, 0) + 1
     return counter_items_from_mapping(counts)
-
-
-def normalize_key(value: object) -> str:
-    return "".join(ch for ch in str(value).lower() if ch.isalnum())
-
-
-def first_value(row: Mapping[str, object], *keys: str) -> object:
-    for key in keys:
-        value = row.get(normalize_key(key))
-        if value not in (None, ""):
-            return value
-    return ""
 
 
 def number_value(value: object) -> int | float | str:
@@ -217,12 +191,8 @@ def parse_timestamp_value(value: str) -> str:
         raw = parse_hex_bytes(text[7:])
         if len(raw) >= 8:
             filetime = int.from_bytes(raw[:8], "little", signed=False)
-            return filetime_to_iso(filetime)
+            return filetime_to_iso_ticks(filetime)
     return ""
-
-
-def filetime_to_iso(value: int) -> str:
-    return filetime_to_iso_ticks(value)
 
 
 def path_modified_at(path: Path) -> str:

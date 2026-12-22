@@ -4,11 +4,11 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 
-from ..._shared import sha256_text
+from ....core.report_grade import as_mapping
+from ..._shared import sha256_text, stable_json_sha256_lossy
 from .constants import PARSER_VERSION
 from .report_grade import matrix_ids
 from .transaction_logs import registry_transaction_replay_profile
-from .values import mapping_or_empty, stable_registry_json_sha256
 
 
 def registry_record_source_viewer_locator(
@@ -100,7 +100,7 @@ def registry_report_citation_manifest(
             "format": "registry-hive",
         },
         "row_identity": dict(row_identity),
-        "row_identity_hash": stable_registry_json_sha256(dict(row_identity)),
+        "row_identity_hash": stable_json_sha256_lossy(dict(row_identity)),
         "citation_refs": citation_refs,
         "citation_ref_count": len(citation_refs),
         "validation_summary": {
@@ -109,7 +109,7 @@ def registry_report_citation_manifest(
             "report_grade_status": report_grade_assessment.get("status", ""),
             "transaction_log_status": transaction_log_evidence.get("status", "not-evaluated"),
             "transaction_log_replay_applied": bool(transaction_log_evidence.get("transaction_log_replay_applied")),
-            "transaction_replay_validation_status": mapping_or_empty(
+            "transaction_replay_validation_status": as_mapping(
                 transaction_log_evidence.get("replay_validation_profile")
             ).get("validation_status", ""),
             "transaction_replay_validation_hash": transaction_log_evidence.get(
@@ -124,7 +124,7 @@ def registry_report_citation_manifest(
             "blockers": list(report_grade_assessment.get("blockers") or []),
         },
     }
-    manifest["manifest_sha256"] = stable_registry_json_sha256(manifest)
+    manifest["manifest_sha256"] = stable_json_sha256_lossy(manifest)
     return manifest
 
 
@@ -197,7 +197,7 @@ def _citation_refs(
             }
         )
     if int(transaction_log_evidence.get("present_count") or 0):
-        replay_validation_profile = mapping_or_empty(transaction_log_evidence.get("replay_validation_profile"))
+        replay_validation_profile = as_mapping(transaction_log_evidence.get("replay_validation_profile"))
         citation_refs.append(
             {
                 "kind": "registry-transaction-log-context",

@@ -5,8 +5,10 @@ from __future__ import annotations
 from collections.abc import Mapping
 
 from ....core.forensic_accuracy import build_accuracy_gate
+from ....core.report_grade import as_list, as_mapping
+from ..._shared import optional_text
 from ..constants import CHAT_APP_TRUSTED_DIFF_CHECKS
-from ..helpers import chat_app_gap_ids, list_or_empty, mapping_or_empty, optional_text
+from ..helpers import chat_app_gap_ids
 from ..validation_plans import manifest_refs
 from .service_profiles import MESSENGER_MANIFEST_REFS
 
@@ -39,7 +41,7 @@ def chat_app_core_accuracy_gates(
     if source_hashes.get("sha256"):
         evidence_refs.append(f"source_sha256:{source_hashes['sha256']}")
     evidence_refs.extend(manifest_refs(details, _MANIFEST_REFS))
-    trusted_diff = mapping_or_empty(details.get("chat_app_trusted_diff"))
+    trusted_diff = as_mapping(details.get("chat_app_trusted_diff"))
     gates: list[dict[str, object]] = []
     for gap_id in gap_ids:
         number = int(gap_id.strip("#"))
@@ -62,11 +64,11 @@ def _framework_checks(details: Mapping[str, object]) -> list[str]:
     manifest = details.get("messenger_export_framework_manifest")
     if isinstance(manifest, Mapping):
         satisfied.append("messenger export framework manifest")
-        if mapping_or_empty(manifest.get("row_citation")).get("row_hash"):
+        if as_mapping(manifest.get("row_citation")).get("row_hash"):
             satisfied.append("messenger source row citation")
         if manifest.get("table_citation_count"):
             satisfied.append("messenger table citation inventory")
-    if mapping_or_empty(details.get("messenger_schema_compatibility_matrix")).get("matrix_rows"):
+    if as_mapping(details.get("messenger_schema_compatibility_matrix")).get("matrix_rows"):
         satisfied.append("messenger schema compatibility matrix")
     return satisfied
 
@@ -82,7 +84,7 @@ def _review_checks(
 ) -> list[str]:
     """Checks met by the row's content, its review profiles and the ``tracked`` validation checks."""
     satisfied: list[str] = []
-    if details.get("message_text_sha256") or list_or_empty(details.get("table_summaries")):
+    if details.get("message_text_sha256") or as_list(details.get("table_summaries")):
         satisfied.append(content)
     if details.get(f"{prefix}_message_review_profile"):
         satisfied.append(f"{label} message review profile")
@@ -113,7 +115,7 @@ def _manifest_checks(details: Mapping[str, object], prefix: str, label: str) -> 
 
 
 def _decryption_not_attempted(details: Mapping[str, object]) -> bool:
-    return not mapping_or_empty(details.get("validation_checks")).get("decryption_attempted", True)
+    return not as_mapping(details.get("validation_checks")).get("decryption_attempted", True)
 
 
 def _kakaotalk_checks(details: Mapping[str, object], source_tool: str, source_hashes: Mapping[str, str]) -> list[str]:
@@ -183,7 +185,7 @@ def _telegram_checks(details: Mapping[str, object], source_tool: str, source_has
         satisfied.append("Telegram export/cache strategy profile")
     satisfied.extend(_manifest_checks(details, "telegram", "Telegram"))
     if source_hashes.get("sha256") and (
-        details.get("message_id") or details.get("database_name") or list_or_empty(details.get("table_summaries"))
+        details.get("message_id") or details.get("database_name") or as_list(details.get("table_summaries"))
     ):
         satisfied.append("account/cache provenance")
     if details.get("commercial_grade_blockers"):

@@ -2,29 +2,12 @@
 
 from __future__ import annotations
 
-import hashlib
-import json
-
-
-def dict_or_empty(value: object) -> dict[str, object]:
-    return value if isinstance(value, dict) else {}
-
-
-def list_or_empty(value: object) -> list[object]:
-    return value if isinstance(value, list) else []
-
-
-def stable_android_json_sha256(value: dict[str, object] | list[object] | str) -> str:
-    if isinstance(value, str):
-        payload = value
-    else:
-        payload = json.dumps(value, ensure_ascii=False, sort_keys=True, default=str)
-    return hashlib.sha256(payload.encode("utf-8", errors="ignore")).hexdigest()
+from .._shared import stable_text_or_json_sha256
 
 
 def seal_manifest(manifest: dict[str, object]) -> dict[str, object]:
     """Add the hash of the finished manifest to it."""
-    manifest["manifest_sha256"] = stable_android_json_sha256(manifest)
+    manifest["manifest_sha256"] = stable_text_or_json_sha256(manifest)
     return manifest
 
 

@@ -7,6 +7,7 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 from ....core.models import ArtifactRecord
+from ....core.report_grade import as_mapping
 from ..._shared import counter_items
 from .constants import (
     PARSER_VERSION,
@@ -14,7 +15,6 @@ from .constants import (
     REGISTRY_NATIVE_CAPABILITIES,
     REGISTRY_REPORT_GRADE_BLOCKERS,
 )
-from .values import mapping_or_empty
 
 SUMMARY_LIST_LIMIT = 100
 EXPORT_KEY_TYPES = ("registry-key", "registry-run-key", "registry-usb")
@@ -55,7 +55,7 @@ def build_registry_summary(
                 if isinstance(item, Mapping):
                     hive_string_hits.append({"source_path": details.get("source_path", record.path), **item})
         elif record.artifact_type in {"registry-key-recovery-candidate", "registry-value-recovery-candidate"}:
-            report_grade = mapping_or_empty(details.get("registry_report_grade_assessment"))
+            report_grade = as_mapping(details.get("registry_report_grade_assessment"))
             if report_grade:
                 report_grade_status_counts[str(report_grade.get("status") or "unknown")] += 1
         build_row = SUMMARY_ROW_BUILDERS.get(record.artifact_type)
@@ -172,13 +172,12 @@ def build_registry_summary(
     )
 
 
-
 def _highest_risk(rows: Sequence[Mapping[str, object]]) -> list[Mapping[str, object]]:
     return sorted(rows, key=lambda item: int(item.get("risk_score") or 0), reverse=True)[:SUMMARY_LIST_LIMIT]
 
 
 def _hive_row(details: Mapping[str, object]) -> dict[str, object]:
-    native_header = mapping_or_empty(details.get("native_header"))
+    native_header = as_mapping(details.get("native_header"))
     return {
         "hive_name": details.get("hive_name", ""),
         "hive_hint": str(details.get("hive_hint") or ""),
@@ -186,7 +185,7 @@ def _hive_row(details: Mapping[str, object]) -> dict[str, object]:
         "regf_valid": native_header.get("regf_valid", False),
         "dirty": native_header.get("dirty", False),
         "last_written_at": native_header.get("last_written_at", ""),
-        "sha256": mapping_or_empty(details.get("source_hashes")).get("sha256", ""),
+        "sha256": as_mapping(details.get("source_hashes")).get("sha256", ""),
         "coverage_status": details.get("coverage_status", ""),
         "hive_completeness_status": details.get("hive_completeness_status", ""),
         "key_tree_status": details.get("key_tree_status", ""),
@@ -217,7 +216,7 @@ def _key_recovery_row(details: Mapping[str, object]) -> dict[str, object]:
         "cell_offset": details.get("cell_offset", 0),
         "risk_flags": list(details.get("risk_flags") or []),
         "validation_required": details.get("validation_required", True),
-        "report_grade_status": mapping_or_empty(details.get("registry_report_grade_assessment")).get("status", ""),
+        "report_grade_status": as_mapping(details.get("registry_report_grade_assessment")).get("status", ""),
     }
 
 
@@ -232,7 +231,7 @@ def _value_recovery_row(details: Mapping[str, object]) -> dict[str, object]:
         "cell_offset": details.get("cell_offset", 0),
         "risk_flags": list(details.get("risk_flags") or []),
         "validation_required": details.get("validation_required", True),
-        "report_grade_status": mapping_or_empty(details.get("registry_report_grade_assessment")).get("status", ""),
+        "report_grade_status": as_mapping(details.get("registry_report_grade_assessment")).get("status", ""),
     }
 
 

@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import datetime as dt
 import hashlib
-import json
 import sqlite3
 from collections.abc import Mapping, Sequence
 from pathlib import Path
@@ -52,12 +51,6 @@ def evidence_user_name(path: Path, root: Path) -> str:
         if index + 1 < len(parts):
             return parts[index + 1]
     return ""
-
-
-def mapping_field(row: Mapping[str, object], key: str) -> Mapping[str, object]:
-    """``row[key]`` when it is a mapping, else an empty one."""
-    value = row.get(key)
-    return value if isinstance(value, Mapping) else {}
 
 
 def browser_unique_preserve_order(values: Sequence[str]) -> list[str]:
@@ -115,15 +108,6 @@ def safe_browser_file_hashes(path: Path) -> dict[str, str]:
 
 def _resolved_browser_path(path: str) -> str:
     return str(Path(path).resolve())
-
-
-def stable_browser_sha256(payload: Mapping[str, object] | Sequence[object]) -> str:
-    encoded = json.dumps(payload, ensure_ascii=False, sort_keys=True, default=str, separators=(",", ":"))
-    return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
-
-
-def normalize_key(value: object) -> str:
-    return "".join(ch for ch in str(value).lower() if ch.isalnum())
 
 
 def relative_profile_path(profile_dir: Path, source: Path) -> str:

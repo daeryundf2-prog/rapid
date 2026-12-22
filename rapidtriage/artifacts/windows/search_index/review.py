@@ -2,17 +2,15 @@
 
 from __future__ import annotations
 
-import hashlib
-import json
 from collections.abc import Mapping, Sequence
 
 from ....core.forensic_accuracy import build_accuracy_gate
+from ..._shared import bounded_review_value, mapping_field
 from .constants import (
     QC_PREP_WINDOWS_EDB_ITEM,
     WINDOWS_SEARCH_ANALYST_REVIEW_CATALOG,
     WINDOWS_SEARCH_EDB_BLOCKERS,
 )
-from .values import mapping_field
 
 
 def finalize_windows_search_details(artifact_type: str, details: Mapping[str, object]) -> dict[str, object]:
@@ -69,7 +67,7 @@ def windows_search_analyst_review_profile(
         key = str(pivot)
         value = values.get(key)
         if value not in ("", None, [], {}):
-            source_values[key] = bounded_search_review_value(value)
+            source_values[key] = bounded_review_value(value)
     failed_checks = sorted(str(key) for key, value in validation_checks.items() if not bool(value))
     blockers = sorted(
         set(str(item) for item in report_grade.get("blockers", []) if str(item))
@@ -97,20 +95,6 @@ def windows_search_analyst_review_profile(
             "semantics, and trusted parser diffs are attached."
         ),
     }
-
-
-def bounded_search_review_value(value: object) -> object:
-    if isinstance(value, str):
-        return value[:1000]
-    if isinstance(value, (int, float, bool)) or value is None:
-        return value
-    try:
-        text = json.dumps(value, ensure_ascii=False, sort_keys=True)
-    except (TypeError, ValueError):
-        return str(value)[:1000]
-    if len(text) <= 2000:
-        return value
-    return {"truncated_json_preview": text[:2000], "sha256": hashlib.sha256(text.encode("utf-8")).hexdigest()}
 
 
 def search_index_validation_matrix(checks: Mapping[str, object]) -> list[dict[str, object]]:

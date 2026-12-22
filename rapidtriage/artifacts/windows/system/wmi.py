@@ -9,7 +9,7 @@ from pathlib import Path
 from ....core.audit import compute_sha256
 from ....core.models import ArtifactRecord
 from ....core.wmi import WMI_COMMAND
-from ..._shared import read_prefix
+from ..._shared import read_prefix, regex_candidates
 from ..._walk import sorted_evidence_files
 from ..common import isoformat_from_timestamp
 from ..execution import (
@@ -26,7 +26,7 @@ from .manifest import with_system_deep_parser_manifest
 from .review import (
     system_review_fields,
 )
-from .strings import URL_RE, WINDOWS_PATH_RE, regex_candidates, unique_strings
+from .strings import URL_RE, WINDOWS_PATH_RE, unique_strings
 from .values import source_details, unique_preserve_order
 
 WMI_REPOSITORY_ROOT = ("Windows", "System32", "wbem", "Repository")

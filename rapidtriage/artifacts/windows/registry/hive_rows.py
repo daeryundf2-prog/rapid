@@ -6,6 +6,7 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 from ....core.models import ArtifactRecord
+from ....core.report_grade import as_mapping
 from .constants import (
     HIVE_BIN_BASE_OFFSET,
     MAX_HIVE_STRING_SCAN_BYTES,
@@ -21,7 +22,6 @@ from .indicators import (
 )
 from .mounts import hive_hint_from_path, registry_hive_path_hint
 from .transaction_logs import registry_transaction_replay_profile
-from .values import mapping_or_empty
 
 
 def registry_hive_completeness(
@@ -128,7 +128,7 @@ def build_registry_hive_record(
             "native_header": dict(metadata),
             "registry_transaction_log_evidence": dict(metadata.get("transaction_log_evidence") or {}),
             "registry_transaction_replay_profile": registry_transaction_replay_profile(
-                mapping_or_empty(metadata.get("transaction_log_evidence")),
+                as_mapping(metadata.get("transaction_log_evidence")),
                 dirty=bool(metadata.get("dirty")),
             ),
             "risk_flags": ["dirty-hive-sequence"] if metadata.get("dirty") else [],

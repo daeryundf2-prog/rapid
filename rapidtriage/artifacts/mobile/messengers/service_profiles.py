@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 
+from ..._shared import optional_text
 from ..constants import (
     CHAT_APP_GAP_IDS,
     CHAT_APP_NATIVE_CAPABILITIES,
@@ -12,11 +13,7 @@ from ..constants import (
     QC_PREP_CHAT_APP_ITEMS,
 )
 from ..detect import service_family
-from ..helpers import (
-    chat_app_blockers,
-    chat_app_gap_ids,
-    optional_text,
-)
+from ..helpers import chat_app_blockers, chat_app_gap_ids
 from .kakaotalk import kakaotalk_compatibility_assessment
 
 MESSENGER_KEY_PREFIXES = ("kakaotalk", "whatsapp", "telegram", "signal", "extended_messenger")

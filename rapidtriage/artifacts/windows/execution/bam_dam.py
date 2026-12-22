@@ -8,6 +8,7 @@ from pathlib import Path
 from ....core.models import ArtifactRecord
 from ..._shared import file_hashes
 from ..common import build_forensic_review
+from ..registry.values import filetime_to_iso_ticks
 from .bam_dam_evidence import (
     bam_dam_decode_profile,
     bam_dam_entry_evidence,
@@ -42,7 +43,7 @@ from .validation import (
     execution_risk_flags,
     execution_validation_matrix,
 )
-from .values import execution_device_path, filetime_to_iso
+from .values import execution_device_path
 
 
 def collect_native_bam_dam_system_hives(root: Path) -> Iterable[ArtifactRecord]:
@@ -388,7 +389,7 @@ def decode_bam_dam_schema_native(hive: object) -> tuple[list[dict[str, object]],
                     "sid_key_cell_offset": 4096 + int(sid_key.offset or 0),  # type: ignore[attr-defined]
                     "value_cell_offset": 4096 + int(value.offset or 0),
                     "executable_path": name,
-                    "timestamp": filetime_to_iso(int.from_bytes(data[:8], "little")) if len(data) >= 8 else "",
+                    "timestamp": filetime_to_iso_ticks(int.from_bytes(data[:8], "little")) if len(data) >= 8 else "",
                     "sequence_number": str(meta.get("sequencenumber", "")),
                     "version": str(meta.get("version", "")),
                     "key_last_written_at": sid_key.last_written_at,  # type: ignore[attr-defined]

@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from ...core.models import ArtifactRecord
+from .._shared import normalize_key
 from .classification import (
     infer_iaas_provider,
     is_iaas_audit_row,
@@ -21,7 +22,7 @@ from .constants import (
     ICLOUD_EXPORT_SEGMENT_RE,
     TAKEOUT_SPLIT_ARCHIVE_RE,
 )
-from .values import load_json, load_json_bytes, normalize_key
+from .values import load_json, load_json_bytes
 
 
 @dataclass(frozen=True)

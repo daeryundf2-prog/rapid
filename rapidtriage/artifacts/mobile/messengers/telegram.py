@@ -5,18 +5,13 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
+from ....core.report_grade import as_list, as_mapping
+from ..._shared import optional_text
 from ..constants import (
     TELEGRAM_REPORT_GRADE_BLOCKERS,
     TELEGRAM_REPORT_GRADE_VALIDATION_PLAN_VERSION,
 )
-from ..helpers import (
-    classify_telegram_media,
-    first_value,
-    list_or_empty,
-    mapping_or_empty,
-    optional_text,
-    source_record_id,
-)
+from ..helpers import classify_telegram_media, first_value, source_record_id
 from ..validation_plans import evidence_slot_summary, seal_manifest
 from .parser_manifest import service_parser_manifest, table_inventory_by_column
 
@@ -128,9 +123,9 @@ def build_telegram_parser_manifest(
     details: Mapping[str, object],
 ) -> dict[str, object]:
     """Telegram-specific review manifest for export, cache, and DB inventory."""
-    message_profile = mapping_or_empty(details.get("telegram_message_review_profile"))
-    database_profile = mapping_or_empty(details.get("telegram_database_review_profile"))
-    validation = mapping_or_empty(details.get("validation_checks"))
+    message_profile = as_mapping(details.get("telegram_message_review_profile"))
+    database_profile = as_mapping(details.get("telegram_database_review_profile"))
+    validation = as_mapping(details.get("validation_checks"))
     table_inventory = table_inventory_by_column(
         details,
         "account_or_peer_column_candidates",
@@ -233,13 +228,13 @@ def build_telegram_report_grade_validation_plan(
     source_path: Path,
     details: Mapping[str, object],
 ) -> dict[str, object]:
-    parser_manifest = mapping_or_empty(details.get("telegram_parser_manifest"))
-    messenger_manifest = mapping_or_empty(details.get("messenger_export_framework_manifest"))
-    message_profile = mapping_or_empty(details.get("telegram_message_review_profile"))
-    database_profile = mapping_or_empty(details.get("telegram_database_review_profile"))
-    row_citation = mapping_or_empty(parser_manifest.get("row_citation"))
-    source_locator = mapping_or_empty(row_citation.get("source_viewer_locator"))
-    table_summaries = list_or_empty(details.get("table_summaries"))
+    parser_manifest = as_mapping(details.get("telegram_parser_manifest"))
+    messenger_manifest = as_mapping(details.get("messenger_export_framework_manifest"))
+    message_profile = as_mapping(details.get("telegram_message_review_profile"))
+    database_profile = as_mapping(details.get("telegram_database_review_profile"))
+    row_citation = as_mapping(parser_manifest.get("row_citation"))
+    source_locator = as_mapping(row_citation.get("source_viewer_locator"))
+    table_summaries = as_list(details.get("table_summaries"))
     source_sha256 = optional_text(source_hashes.get("sha256"))
     message_hash_present = bool(optional_text(details.get("message_text_sha256")))
     account_dialog_or_media_present = bool(

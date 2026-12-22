@@ -6,6 +6,7 @@ import sqlite3
 from collections.abc import Iterator, Mapping, Sequence
 from pathlib import Path
 
+from .._shared import quote_sqlite_identifier
 from .clients import ClientInstance
 from .constants import (
     MAX_CHAIN_CACHE,
@@ -30,10 +31,6 @@ def find_column(columns: Sequence[str], *candidates: str) -> str | None:
     return None
 
 
-def quote_identifier(name: str) -> str:
-    return '"' + name.replace('"', '""') + '"'
-
-
 def sqlite_tables(connection: sqlite3.Connection) -> dict[str, list[str]]:
     tables: dict[str, list[str]] = {}
     names = [
@@ -42,7 +39,7 @@ def sqlite_tables(connection: sqlite3.Connection) -> dict[str, list[str]]:
     ]
     for table in names[:200]:
         try:
-            columns = [str(row[1]) for row in connection.execute(f"PRAGMA table_info({quote_identifier(table)})").fetchall()]
+            columns = [str(row[1]) for row in connection.execute(f"PRAGMA table_info({quote_sqlite_identifier(table)})").fetchall()]
         except sqlite3.Error:
             columns = []
         tables[table] = columns
@@ -65,7 +62,7 @@ def table_inventory(connection: sqlite3.Connection, tables: Mapping[str, Sequenc
     listed: list[dict[str, object]] = []
     for name, columns in list(tables.items())[:MAX_SQLITE_TABLES_LISTED]:
         try:
-            count = connection.execute(f"SELECT COUNT(*) FROM {quote_identifier(name)}").fetchone()[0]
+            count = connection.execute(f"SELECT COUNT(*) FROM {quote_sqlite_identifier(name)}").fetchone()[0]
         except sqlite3.Error:
             count = None
         listed.append({"table": name, "row_count": count, "columns": list(columns)[:40]})
@@ -89,7 +86,7 @@ def select_cells(
 ) -> Iterator[tuple[object, dict[str, object]]]:
     """``(rowid, cells)`` of each row; ``cells`` holds every key of ``columns``, ``None`` where the table lacks the column."""
     selected = list(dict.fromkeys(name for name in columns.values() if name))
-    sql = f"SELECT rowid AS __rowid, {', '.join(quote_identifier(name) for name in selected)} FROM {quote_identifier(table)}{where} LIMIT ?"
+    sql = f"SELECT rowid AS __rowid, {', '.join(quote_sqlite_identifier(name) for name in selected)} FROM {quote_sqlite_identifier(table)}{where} LIMIT ?"
     for row in connection.execute(sql, (limit,)):
         values = dict(zip(selected, row[1:]))
         yield row[0], {key: values.get(name) for key, name in columns.items()}
@@ -110,7 +107,7 @@ def parent_links(
     parent = find_column(tables[relation], *parent_names)
     if child and parent:
         for item, owner in connection.execute(
-            f"SELECT {quote_identifier(child)}, {quote_identifier(parent)} FROM {quote_identifier(relation)} LIMIT ?",
+            f"SELECT {quote_sqlite_identifier(child)}, {quote_sqlite_identifier(parent)} FROM {quote_sqlite_identifier(relation)} LIMIT ?",
             (MAX_TREE_NODES,),
         ):
             parents.setdefault(item, owner)
@@ -123,7 +120,7 @@ def item_names(
     return {
         item: str(name or "")
         for item, name in connection.execute(
-            f"SELECT {quote_identifier(id_column)}, {quote_identifier(name_column)} FROM {quote_identifier(table)}{where} LIMIT ?",
+            f"SELECT {quote_sqlite_identifier(id_column)}, {quote_sqlite_identifier(name_column)} FROM {quote_sqlite_identifier(table)}{where} LIMIT ?",
             (MAX_TREE_NODES,),
         )
     }

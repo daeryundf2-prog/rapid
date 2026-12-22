@@ -5,6 +5,13 @@ from __future__ import annotations
 import re
 from collections.abc import Mapping, Sequence
 
+from ..._shared import mapping_field, normalized_diff_value
+from ..row_values import (
+    diff_row_payload,
+    first_alias,
+    normalized_bool_text,
+    normalized_int_text,
+)
 from .ai_transcript import build_ai_transcript_summary
 from .constants import (
     AI_TRANSCRIPT_TRUSTED_TOOLS,
@@ -12,7 +19,6 @@ from .constants import (
     BROWSER_SECRET_TRUSTED_TOOLS,
     BROWSER_TRUSTED_TOOLS,
 )
-from .values import mapping_field, normalize_key
 
 
 def build_browser_secret_trusted_diff(
@@ -120,14 +126,14 @@ def index_browser_storage_rows(rows: Sequence[Mapping[str, object]]) -> dict[str
                 "storage_name": storage_name,
                 "relative_path": normalized_diff_value(first_alias(payload, "relative_path", "path", "source_path")),
                 "artifact_hint": normalized_diff_value(first_alias(payload, "artifact_hint", "hint", "artifact")),
-                "file_count": normalized_browser_int_text(first_alias(payload, "file_count", "files", "count")),
-                "total_bytes": normalized_browser_int_text(first_alias(payload, "total_bytes", "size", "bytes")),
-                "is_file": normalized_browser_bool_text(first_alias(payload, "is_file", "file")),
-                "sensitive": normalized_browser_bool_text(
+                "file_count": normalized_int_text(first_alias(payload, "file_count", "files", "count")),
+                "total_bytes": normalized_int_text(first_alias(payload, "total_bytes", "size", "bytes")),
+                "is_file": normalized_bool_text(first_alias(payload, "is_file", "file")),
+                "sensitive": normalized_bool_text(
                     first_alias(payload, "sensitive", "contains_secrets", "scope_sensitive")
                 ),
                 "sample_hashes": normalized_browser_list(first_alias(payload, "sample_hashes", "sample_files", "hashes")),
-                "inventory_truncated": normalized_browser_bool_text(
+                "inventory_truncated": normalized_bool_text(
                     first_alias(payload, "inventory_truncated", "truncated")
                 ),
             }
@@ -145,7 +151,7 @@ def nested_diff_payloads(
 
     A nested row takes each ``inherited`` key it lacks from its parent, else the given default.
     """
-    payload = browser_diff_row_payload(row)
+    payload = diff_row_payload(row)
     nested = payload.get(field)
     expanded: list[Mapping[str, object]] = []
     for item in nested if is_row_sequence(nested) else ():
@@ -156,43 +162,6 @@ def nested_diff_payloads(
             child.setdefault(key, payload.get(key, default))
         expanded.append(child)
     return expanded or [payload]
-
-
-def browser_diff_row_payload(row: Mapping[str, object]) -> Mapping[str, object]:
-    details = row.get("details")
-    if not isinstance(details, Mapping):
-        return row
-    payload = dict(details)
-    for key, value in row.items():
-        if key == "details":
-            continue
-        payload.setdefault(key, value)
-    return payload
-
-
-def normalized_browser_int_text(value: object) -> str:
-    if value in (None, ""):
-        return ""
-    text = str(value).strip()
-    if not text:
-        return ""
-    try:
-        return str(int(text, 0))
-    except ValueError:
-        return normalized_diff_value(text)
-
-
-def normalized_browser_bool_text(value: object) -> str:
-    if value in (None, ""):
-        return ""
-    if isinstance(value, bool):
-        return "true" if value else "false"
-    text = normalized_diff_value(value)
-    if text in {"1", "yes", "y", "true", "enabled"}:
-        return "true"
-    if text in {"0", "no", "n", "false", "disabled"}:
-        return "false"
-    return text
 
 
 def normalized_browser_list(value: object) -> str:
@@ -277,10 +246,10 @@ def index_ai_transcript_rows(rows: Sequence[Mapping[str, object]]) -> dict[str, 
                 ),
                 "question_source_path": normalized_diff_value(first_alias(payload, "question_source_path", "prompt_source_path")),
                 "answer_source_path": normalized_diff_value(first_alias(payload, "answer_source_path", "response_source_path")),
-                "question_source_offset": normalized_browser_int_text(
+                "question_source_offset": normalized_int_text(
                     first_alias(payload, "question_source_offset", "prompt_offset")
                 ),
-                "answer_source_offset": normalized_browser_int_text(
+                "answer_source_offset": normalized_int_text(
                     first_alias(payload, "answer_source_offset", "response_offset")
                 ),
                 "pairing_confidence": normalized_diff_value(first_alias(payload, "pairing_confidence", "confidence_label")),
@@ -292,7 +261,7 @@ def index_ai_transcript_rows(rows: Sequence[Mapping[str, object]]) -> dict[str, 
 
 
 def ai_transcript_diff_payloads(row: Mapping[str, object]) -> list[Mapping[str, object]]:
-    payload = browser_diff_row_payload(row)
+    payload = diff_row_payload(row)
     for pairs in (payload.get("transcript_pairs"), mapping_field(payload, "transcript").get("pairs")):
         if is_row_sequence(pairs) and (expanded := expand_ai_transcript_pair_rows(payload, pairs)):
             return expanded
@@ -357,16 +326,16 @@ def group_browser_timeline_rows(rows: Sequence[Mapping[str, object]]) -> dict[st
                     "title": normalized_diff_value(first_alias(payload, "title", "page_title")),
                     "domain": normalized_diff_value(first_alias(payload, "domain", "host", "hostname")),
                     "transition": normalized_diff_value(first_alias(payload, "transition", "transition_type")),
-                    "visit_count": normalized_browser_int_text(first_alias(payload, "visit_count", "visitcount")),
-                    "typed_count": normalized_browser_int_text(first_alias(payload, "typed_count", "typedcount")),
+                    "visit_count": normalized_int_text(first_alias(payload, "visit_count", "visitcount")),
+                    "typed_count": normalized_int_text(first_alias(payload, "typed_count", "typedcount")),
                     "target_path": normalized_diff_value(first_alias(payload, "target_path", "download_path", "filename")),
-                    "total_bytes": normalized_browser_int_text(first_alias(payload, "total_bytes", "bytes", "size")),
-                    "state": normalized_browser_int_text(first_alias(payload, "state", "download_state")),
+                    "total_bytes": normalized_int_text(first_alias(payload, "total_bytes", "bytes", "size")),
+                    "state": normalized_int_text(first_alias(payload, "state", "download_state")),
                     "ended_at": normalized_diff_value(first_alias(payload, "ended_at", "end_time", "completed_at")),
                     "ai_service": normalized_diff_value(first_alias(payload, "ai_service", "service")),
                     "source_table": normalized_diff_value(first_alias(payload, "source_table", "table")),
-                    "source_index": normalized_browser_int_text(first_alias(payload, "source_index", "row_index", "index")),
-                    "source_row_id": normalized_browser_int_text(first_alias(payload, "source_row_id", "row_id", "rowid")),
+                    "source_index": normalized_int_text(first_alias(payload, "source_index", "row_index", "index")),
+                    "source_row_id": normalized_int_text(first_alias(payload, "source_row_id", "row_id", "rowid")),
                     "source_sha256": normalized_diff_value(first_alias(payload, "source_sha256", "sha256")),
                     "source_path": normalized_diff_value(first_alias(payload, "source_path", "source_file")),
                 }
@@ -493,16 +462,3 @@ def build_browser_diff_payload(
             "blockers": [] if status == "pass" else [blocker],
         },
     }
-
-
-def first_alias(row: Mapping[str, object], *aliases: str) -> object:
-    normalized = {normalize_key(key): value for key, value in row.items()}
-    for alias in aliases:
-        value = normalized.get(normalize_key(alias))
-        if value not in (None, ""):
-            return value
-    return ""
-
-
-def normalized_diff_value(value: object) -> str:
-    return " ".join(str(value or "").strip().lower().replace("\\", "/").split())

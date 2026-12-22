@@ -11,6 +11,7 @@ from ..._shared import (
     read_u64,
     sha256_text,
 )
+from ..._shared import stable_json_sha256_lossy as stable_registry_json_sha256
 from ..registry_depth import RegistryValueMap
 from .analyst_review import registry_analyst_review_profile
 from .cells import (
@@ -60,7 +61,6 @@ from .values import (
     decode_registry_value_data,
     filetime_to_iso_ticks,
     registry_value_text,
-    stable_registry_json_sha256,
 )
 
 __all__ = [

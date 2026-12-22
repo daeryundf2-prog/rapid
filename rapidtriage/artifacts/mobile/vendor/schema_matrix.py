@@ -7,6 +7,8 @@ import json
 from collections.abc import Mapping, MutableMapping, Sequence
 from pathlib import Path
 
+from ....core.report_grade import as_list, as_mapping
+from ..._shared import optional_text
 from ..constants import CHAT_APP_PROFILES, VENDOR_SCHEMA_REGISTRY
 from ..detect import service_family
 from ..helpers import (
@@ -15,9 +17,6 @@ from ..helpers import (
     _mobile_matrix_status,
     chat_app_blockers,
     chat_app_gap_ids,
-    list_or_empty,
-    mapping_or_empty,
-    optional_text,
 )
 from ..messengers import chat_app_profile
 from ..validation_plans import seal_manifest
@@ -185,12 +184,12 @@ def build_mobile_schema_compatibility_matrix(
 def _vendor_export_rows(
     source_tool: str, source_format: str, details: Mapping[str, object]
 ) -> list[dict[str, object]]:
-    source_profile = mapping_or_empty(details.get("mobile_export_source_profile"))
-    vendor_manifest = mapping_or_empty(details.get("vendor_export_manifest_profile"))
-    mapper_manifest = mapping_or_empty(details.get("mobile_vendor_schema_mapper_manifest"))
-    validation_plan = mapping_or_empty(details.get("mobile_vendor_export_validation_plan"))
+    source_profile = as_mapping(details.get("mobile_export_source_profile"))
+    vendor_manifest = as_mapping(details.get("vendor_export_manifest_profile"))
+    mapper_manifest = as_mapping(details.get("mobile_vendor_schema_mapper_manifest"))
+    validation_plan = as_mapping(details.get("mobile_vendor_export_validation_plan"))
     matrix_rows: list[dict[str, object]] = []
-    observed_artifacts = list_or_empty(source_profile.get("detected_artifact_types"))
+    observed_artifacts = as_list(source_profile.get("detected_artifact_types"))
     registry_profile = source_profile.get("vendor_schema_registry_profile")
     schema_versions: list[str] = []
     if isinstance(registry_profile, Mapping):
@@ -233,7 +232,7 @@ def _vendor_export_rows(
                 ],
             }
         )
-    for mapper in list_or_empty(mapper_manifest.get("artifact_mappers")):
+    for mapper in as_list(mapper_manifest.get("artifact_mappers")):
         if not isinstance(mapper, Mapping):
             continue
         observed_mapper = bool(mapper.get("observed"))
@@ -260,9 +259,9 @@ def _vendor_export_rows(
 
 
 def _ios_backup_rows(artifact_type: str, details: Mapping[str, object]) -> list[dict[str, object]]:
-    validation_checks = mapping_or_empty(details.get("validation_checks"))
-    root_profile = mapping_or_empty(details.get("ios_backup_root_profile"))
-    scope_profile = mapping_or_empty(details.get("ios_backup_scope_profile"))
+    validation_checks = as_mapping(details.get("validation_checks"))
+    root_profile = as_mapping(details.get("ios_backup_root_profile"))
+    scope_profile = as_mapping(details.get("ios_backup_scope_profile"))
     is_keychain = artifact_type == "ios-keychain-inventory"
     return [
         {

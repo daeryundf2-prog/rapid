@@ -6,8 +6,10 @@ from contextlib import closing
 from dataclasses import replace
 from pathlib import Path
 
+from ..core.report_grade import as_list
 from ..core.sqlite_snapshot import open_sqlite_snapshot, sqlite_snapshot_reference
-from .ai_agent_records import clean, content, items, mapping, tool
+from ._shared import dict_or_empty
+from .ai_agent_records import clean, content, tool
 
 DB_BYTES = 256 << 20
 VALUE_BYTES = 2 << 20
@@ -25,11 +27,11 @@ def editor_message(src, message):
         yield src.note("unrecognized-editor-message")
         return
     stamp = message.get("createdAt", message.get("timestamp"))
-    model = mapping(message.get("modelInfo")).get("modelName", message.get("model", ""))
+    model = dict_or_empty(message.get("modelInfo")).get("modelName", message.get("model", ""))
     text = content(message.get("text", message.get("content")))
     if text:
         yield src.row("message", role=role, timestamp=stamp, unit="ms", model=model, text=text)
-    call = mapping(message.get("toolFormerData"))
+    call = dict_or_empty(message.get("toolFormerData"))
     if call:
         yield from tool(src, call.get("name"), call.get("params", call.get("rawArgs")),
                         timestamp=stamp, unit="ms", model=model, call_id=call.get("toolCallId"))
@@ -39,27 +41,27 @@ def editor_message(src, message):
 
 
 def editor_value(src, key, value):
-    doc = mapping(value)
+    doc = dict_or_empty(value)
     parts = key.split(":")
     src.session = doc.get("composerId", parts[1] if len(parts) > 1 else doc.get("sessionId", ""))
     if key.startswith("bubbleId:"):
         yield from editor_message(src, doc)
         return
     if key == "aiService.prompts":
-        for index, item in enumerate(items(value)):
-            text = mapping(item).get("text", item)
+        for index, item in enumerate(as_list(value)):
+            text = dict_or_empty(item).get("text", item)
             if isinstance(text, str):
                 yield replace(src, location={**src.location, "message_index": index}).row("message", role="user", text=text)
         return
     if isinstance(doc.get("requests"), list):
         for index, entry in enumerate(doc["requests"]):
-            entry = mapping(entry)
+            entry = dict_or_empty(entry)
             part = replace(src, location={**src.location, "request_index": index})
             message = entry.get("message")
-            prompt = mapping(message).get("text", message)
+            prompt = dict_or_empty(message).get("text", message)
             if isinstance(prompt, str):
                 yield part.row("message", role="user", timestamp=entry.get("timestamp"), unit="ms", text=prompt)
-            response = [mapping(v).get("value", v) for v in items(entry.get("response"))]
+            response = [dict_or_empty(v).get("value", v) for v in as_list(entry.get("response"))]
             text = content(response)
             if text:
                 yield part.row("message", role="assistant", text=text)
@@ -67,13 +69,13 @@ def editor_value(src, key, value):
     messages = doc.get("conversation", doc.get("messages"))
     if isinstance(messages, list):
         for index, item in enumerate(messages):
-            yield from editor_message(replace(src, location={**src.location, "message_index": index}), mapping(item))
+            yield from editor_message(replace(src, location={**src.location, "message_index": index}), dict_or_empty(item))
     elif isinstance(doc.get("tabs"), list):
         for index, tab in enumerate(doc["tabs"]):
-            tab = mapping(tab)
+            tab = dict_or_empty(tab)
             tab_src = replace(src, session=tab.get("tabId", ""), location={**src.location, "tab_index": index})
-            for seq, bubble in enumerate(items(tab.get("bubbles"))):
-                yield from editor_message(replace(tab_src, location={**tab_src.location, "message_index": seq}), mapping(bubble))
+            for seq, bubble in enumerate(as_list(tab.get("bubbles"))):
+                yield from editor_message(replace(tab_src, location={**tab_src.location, "message_index": seq}), dict_or_empty(bubble))
     else:
         yield src.note("editor-index-or-unsupported-layout")
 

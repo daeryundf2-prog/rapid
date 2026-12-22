@@ -10,7 +10,7 @@ from collections.abc import Mapping
 
 from ....core.artifact_profiles import cap_list_field
 from ....core.models import ArtifactRecord
-from ..._shared import counter_items
+from ..._shared import counter_items, mapping_field
 from ..antiforensics import redact_recovery_passwords, redact_recovery_passwords_in
 from .constants import (
     EVENTLOG_PAYLOAD_EVENT_DATA_KEYS,
@@ -29,7 +29,7 @@ from .constants import (
     EVTX_FILE_HEADER_SIZE,
     EVTX_NATIVE_PARSER,
 )
-from .values import int_text, mapping_field
+from .values import int_text
 
 _TRIAGE_CONTROL_CHARS_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 

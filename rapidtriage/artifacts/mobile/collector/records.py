@@ -8,6 +8,8 @@ from functools import partial
 from pathlib import Path
 
 from ....core.models import ArtifactRecord
+from ....core.report_grade import as_mapping
+from ..._shared import optional_text
 from ..constants import PARSER_VERSION
 from ..correlation import mobile_correlation_core_accuracy_gates
 from ..detect import build_mobile_analyst_review_profile
@@ -20,10 +22,8 @@ from ..gates import (
 )
 from ..helpers import (
     chat_app_gap_ids,
-    mapping_or_empty,
     mobile_commercial_gap_ids,
     mobile_validation_matrix,
-    optional_text,
     source_record_id,
 )
 from ..ios import build_ios_backup_parser_manifest
@@ -146,7 +146,7 @@ def build_record(
         detail_payload.setdefault(
             f"{scope}_schema_compatibility_matrix_hash", schema_compatibility_matrix["manifest_sha256"]
         )
-    validation_checks = mapping_or_empty(detail_payload.get("validation_checks"))
+    validation_checks = as_mapping(detail_payload.get("validation_checks"))
     report_grade = mobile_report_grade_assessment(
         artifact_type=artifact_type,
         source_tool=source_tool,

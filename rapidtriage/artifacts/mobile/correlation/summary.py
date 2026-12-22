@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 
-from ..helpers import optional_text
+from ..._shared import optional_text
 from ..vendor import (
     build_mobile_schema_compatibility_profile,
     build_mobile_schema_report_grade_validation_plan,

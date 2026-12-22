@@ -40,7 +40,6 @@ from .strings import (
     _string_extraction_native,
     extract_ascii_strings,
     extract_utf16_strings,
-    regex_candidates,
     unique_strings,
 )
 from .tasks import TASKS_ROOT, collect_task_scheduler
@@ -100,7 +99,6 @@ __all__ = [
     "parse_setupapi_usb_entries",
     "preview_text",
     "read_prefix",
-    "regex_candidates",
     "remote_control_product_for_path",
     "remote_control_risk_flags",
     "remote_control_session_profile",

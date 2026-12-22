@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from pathlib import Path
 
+from .._shared import mapping_field
 from ..review import build_forensic_review
 from .constants import (
     EMAIL_FORMAT_PROFILES,
@@ -13,7 +14,7 @@ from .constants import (
     EMAIL_REQUIRED_TOOLS_BY_FORMAT,
     EMAIL_TRUSTED_DIFF_BLOCKER,
 )
-from .values import email_blockers, email_format_profile, mapping_field
+from .values import email_blockers, email_format_profile
 
 
 def email_risk_flags(subject: str, body: str, attachments: list[dict[str, object]]) -> list[str]:

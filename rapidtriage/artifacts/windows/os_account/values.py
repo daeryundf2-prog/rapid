@@ -3,11 +3,8 @@
 from __future__ import annotations
 
 import datetime as dt
-import hashlib
-import json
 import math
 import re
-from collections.abc import Mapping, Sequence
 
 from ..._shared import parse_hex_bytes
 from ..registry import filetime_to_iso_ticks
@@ -63,15 +60,6 @@ def split_sid_list(value: str) -> list[str]:
 
 def split_name_list(value: str) -> list[str]:
     return sorted({item.strip() for item in re.split(r"[,;|]", value) if item.strip()})
-
-
-def stable_os_account_json_sha256(value: Mapping[str, object] | Sequence[object]) -> str:
-    return hashlib.sha256(
-        json.dumps(value, ensure_ascii=False, sort_keys=True, default=str, separators=(",", ":")).encode(
-            "utf-8",
-            errors="replace",
-        )
-    ).hexdigest()
 
 
 def user_account_control_flags(value: int) -> list[str]:

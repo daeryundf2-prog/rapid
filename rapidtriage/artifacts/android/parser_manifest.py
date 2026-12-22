@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from ...core.report_grade import as_list
+from .._shared import dict_or_empty
 from .constants import (
     ANDROID_QC_PREP_CONTRACT,
     ANDROID_QC_PREP_GOAL,
@@ -12,7 +14,7 @@ from .constants import (
     MAX_ANDROID_SQLITE_TABLES,
     MAX_APP_DATA_FILES,
 )
-from .values import dict_or_empty, list_or_empty, seal_manifest
+from .values import seal_manifest
 
 
 def build_android_parser_manifest(details: dict[str, object]) -> dict[str, object]:
@@ -44,8 +46,8 @@ def build_android_parser_manifest(details: dict[str, object]) -> dict[str, objec
         },
         "apk_inventory": {
             "manifest_format": str(details.get("manifest_format") or ""),
-            "permission_count": len(list_or_empty(details.get("permissions"))),
-            "dangerous_permission_count": len(list_or_empty(details.get("dangerous_permissions"))),
+            "permission_count": len(as_list(details.get("permissions"))),
+            "dangerous_permission_count": len(as_list(details.get("dangerous_permissions"))),
             "component_counts": dict_or_empty(details.get("component_counts")),
             "dex_count": int(details.get("dex_count") or 0),
             "native_library_count": int(details.get("native_library_count") or 0),

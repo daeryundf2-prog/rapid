@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from ...core.report_grade import as_list
+from .._shared import dict_or_empty
 from .constants import (
     ANDROID_APP_DATA_REPORT_GRADE_BLOCKERS,
     ANDROID_APP_DATA_REPORT_GRADE_VALIDATION_PLAN_VERSION,
@@ -10,7 +12,7 @@ from .constants import (
     MAX_APP_DATA_FILES,
     PARSER_VERSION,
 )
-from .values import dict_or_empty, evidence_slot_summary, list_or_empty, seal_manifest
+from .values import evidence_slot_summary, seal_manifest
 
 
 def build_android_app_data_deep_parser_manifest(details: dict[str, object]) -> dict[str, object]:
@@ -20,15 +22,15 @@ def build_android_app_data_deep_parser_manifest(details: dict[str, object]) -> d
     source_layout = dict_or_empty(app_data_profile.get("source_layout_profile"))
     hashes = dict_or_empty(details.get("hashes"))
     table_summaries: list[dict[str, object]] = []
-    for table in list_or_empty(sqlite_inventory.get("tables")):
+    for table in as_list(sqlite_inventory.get("tables")):
         if not isinstance(table, dict):
             continue
         table_summaries.append(
             {
                 "table": str(table.get("table") or ""),
                 "row_count": int(table.get("row_count") or 0),
-                "column_count": len(list_or_empty(table.get("columns"))),
-                "columns_sample": list(list_or_empty(table.get("columns")))[:40],
+                "column_count": len(as_list(table.get("columns"))),
+                "columns_sample": list(as_list(table.get("columns")))[:40],
                 "artifact_family": str(table.get("artifact_family") or "other"),
                 "values_redacted": True,
                 "row_values_read": False,

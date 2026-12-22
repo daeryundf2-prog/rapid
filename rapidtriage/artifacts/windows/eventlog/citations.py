@@ -4,9 +4,9 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 
-from ..._shared import sha256_text
+from ..._shared import mapping_field, sha256_text, stable_json_sha256_lossy
 from .constants import PARSER_VERSION
-from .values import list_field, mapping_field, stable_eventlog_json_sha256
+from .values import list_field
 
 
 def native_evtx_report_citation_manifest(details: Mapping[str, object]) -> dict[str, object]:
@@ -87,7 +87,7 @@ def native_evtx_report_citation_manifest(details: Mapping[str, object]) -> dict[
             "timestamp": details.get("timestamp", ""),
             "record_offset": details.get("evtx_record_offset", 0),
             "record_sha256": details.get("evtx_record_sha256", ""),
-            "record_provenance_hash": stable_eventlog_json_sha256(provenance) if provenance else "",
+            "record_provenance_hash": stable_json_sha256_lossy(provenance) if provenance else "",
         },
         "citation_refs": citation_refs,
         "citation_ref_count": len(citation_refs),
@@ -106,7 +106,7 @@ def native_evtx_report_citation_manifest(details: Mapping[str, object]) -> dict[
             "blockers": list(report_grade.get("blockers") or []),
         },
     }
-    manifest["manifest_sha256"] = stable_eventlog_json_sha256(manifest)
+    manifest["manifest_sha256"] = stable_json_sha256_lossy(manifest)
     return manifest
 
 
@@ -209,7 +209,7 @@ def native_evtx_recovery_report_citation_manifest(details: Mapping[str, object])
             ),
         },
     }
-    manifest["manifest_sha256"] = stable_eventlog_json_sha256(manifest)
+    manifest["manifest_sha256"] = stable_json_sha256_lossy(manifest)
     return manifest
 
 

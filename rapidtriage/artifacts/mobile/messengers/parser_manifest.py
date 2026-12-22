@@ -5,18 +5,15 @@ from __future__ import annotations
 from collections.abc import Mapping
 from pathlib import Path
 
+from ....core.report_grade import as_list
+from ..._shared import optional_text
 from ..constants import (
     MAX_SQLITE_TABLES,
     QC_PREP_CHAT_APP_CONTRACTS,
     QC_PREP_CHAT_APP_GOALS,
 )
 from ..detect import service_family
-from ..helpers import (
-    list_or_empty,
-    optional_text,
-    source_record_id,
-    stable_mobile_sha256,
-)
+from ..helpers import source_record_id, stable_mobile_sha256
 from ..validation_plans import seal_manifest
 
 
@@ -97,7 +94,7 @@ def service_parser_manifest(
                 "metadata_collapsed_by_default": True,
                 "max_sqlite_tables": MAX_SQLITE_TABLES,
                 "table_inventory_count": table_inventory_count,
-                "table_inventory_capped": len(list_or_empty(details.get("table_summaries"))) >= MAX_SQLITE_TABLES,
+                "table_inventory_capped": len(as_list(details.get("table_summaries"))) >= MAX_SQLITE_TABLES,
                 "viewer_default": viewer_default,
             },
             "commercial_blockers": commercial_blockers,
@@ -122,5 +119,5 @@ def table_inventory_by_column(
             ][:10],
             "media_column_candidates": list(table.get("media_column_candidates") or [])[:10],
         }
-        for table in list_or_empty(details.get("table_summaries"))[:MAX_SQLITE_TABLES]
+        for table in as_list(details.get("table_summaries"))[:MAX_SQLITE_TABLES]
     ]

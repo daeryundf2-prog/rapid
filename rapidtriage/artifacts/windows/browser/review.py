@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 
 from ....core.forensic_accuracy import build_accuracy_gate
+from ..._shared import mapping_field
 from .constants import (
     BROWSER_NATIVE_CAPABILITIES,
     BROWSER_REPORT_GRADE_BLOCKERS,
@@ -21,7 +22,6 @@ from .constants import (
     QC_PREP_BROWSER_SESSION_ITEM,
 )
 from .timeline import browser_timeline_integrity_profile
-from .values import mapping_field
 
 
 def browser_analyst_review_profile(

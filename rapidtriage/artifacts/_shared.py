@@ -1,19 +1,23 @@
-"""Small byte-level helpers several collectors used to copy verbatim.
+"""Small byte, row and hash helpers several collectors used to copy verbatim.
 
 Each function keeps the exact behavior of the copies it replaced
-(``tests/test_shared_helper_golden.py`` pins it); collectors still re-export
-the names they import from here.
+(``tests/test_shared_helper_golden.py`` pins the older ones).
 """
 
 from __future__ import annotations
 
+import csv
+import datetime as dt
 import errno
 import hashlib
 import io
+import json
+import re
 import shutil
+import sqlite3
 import tempfile
 from collections import Counter
-from collections.abc import Iterator
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from pathlib import Path
 from typing import BinaryIO
@@ -26,6 +30,7 @@ SNAPSHOT_MEMORY_LIMIT = 16 * 1024 * 1024
 # WHY: with no temporary directory outside the evidence root, larger evidence bytes stay in memory up to this cap.
 SNAPSHOT_NO_SCRATCH_MEMORY_LIMIT = 64 * 1024 * 1024
 _SNAPSHOT_CHUNK = 1024 * 1024
+FILETIME_EPOCH = dt.datetime(1601, 1, 1, tzinfo=dt.timezone.utc)
 
 
 def file_hashes(path: Path) -> dict[str, str]:
@@ -309,3 +314,135 @@ def parse_hex_bytes(value: str) -> bytes:
         except ValueError:
             return b""
     return bytes(items)
+
+
+def mapping_field(row: Mapping[str, object], key: str) -> Mapping[str, object]:
+    """``row[key]`` when it is a mapping, else an empty one."""
+    value = row.get(key)
+    return value if isinstance(value, Mapping) else {}
+
+
+def dict_or_empty(value: object) -> dict:
+    return value if isinstance(value, dict) else {}
+
+
+def optional_text(value: object) -> str:
+    if value in (None, ""):
+        return ""
+    return str(value)
+
+
+def normalize_key(value: object) -> str:
+    """Lower-case letters and digits of a field name; any script's letters are kept."""
+    return "".join(ch for ch in str(value).lower() if ch.isalnum())
+
+
+def normalized_diff_value(value: object) -> str:
+    return " ".join(str(value or "").strip().lower().replace("\\", "/").split())
+
+
+def trusted_field_reader(row: Mapping[str, object]) -> Callable[..., str]:
+    """Reader of a trusted-diff row: the first non-empty field among some aliases, normalized for comparison."""
+    normalized = {normalize_key(key): value for key, value in row.items()}
+
+    def field(*aliases: str) -> str:
+        for alias in aliases:
+            value = normalized.get(normalize_key(alias))
+            if value not in (None, ""):
+                return normalized_diff_value(value)
+        return ""
+
+    return field
+
+
+def stable_json_sha256(value: object) -> str:
+    """SHA-256 of compact, key-sorted JSON; text with a lone surrogate raises ``UnicodeEncodeError``."""
+    encoded = json.dumps(value, ensure_ascii=False, sort_keys=True, default=str, separators=(",", ":"))
+    return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+
+
+def stable_json_sha256_lossy(value: object) -> str:
+    """:func:`stable_json_sha256` that hashes ``?`` in place of a lone surrogate."""
+    return sha256_text(json.dumps(value, ensure_ascii=False, sort_keys=True, default=str, separators=(",", ":")))
+
+
+def stable_text_or_json_sha256(value: Mapping[str, object] | list[object] | str) -> str:
+    """SHA-256 of text as it is, or of key-sorted JSON with default spacing; lone surrogates are dropped."""
+    payload = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False, sort_keys=True, default=str)
+    return hashlib.sha256(payload.encode("utf-8", errors="ignore")).hexdigest()
+
+
+def bounded_review_value(value: object) -> object:
+    """``value`` small enough for a review row: long text is cut, large structures become a preview with their hash."""
+    if isinstance(value, str):
+        return value[:1000]
+    if isinstance(value, (int, float, bool)) or value is None:
+        return value
+    try:
+        text = json.dumps(value, ensure_ascii=False, sort_keys=True)
+    except (TypeError, ValueError):
+        return str(value)[:1000]
+    if len(text) <= 2000:
+        return value
+    return {
+        "truncated_json_preview": text[:2000],
+        "sha256": hashlib.sha256(text.encode("utf-8")).hexdigest(),
+    }
+
+
+def filetime_to_iso(value: int) -> str:
+    """FILETIME (100 ns since 1601) -> ISO-8601 UTC using integer arithmetic.
+
+    No float/fromtimestamp: pre-1970 values and sub-second precision survive
+    (100 ns remainders are truncated to microseconds, the datetime limit).
+    """
+    if value <= 0:
+        return ""
+    try:
+        return (FILETIME_EPOCH + dt.timedelta(microseconds=value // 10)).isoformat()
+    except OverflowError:
+        return ""
+
+
+def flag_names(value: int, names: Mapping[int, str]) -> list[str]:
+    return [name for flag, name in names.items() if value & flag]
+
+
+def first_url(value: str) -> str:
+    match = re.search(r"(?i)https?://[^\s\x00\"'<>]{4,300}", value)
+    return match.group(0).rstrip(".,);]") if match else ""
+
+
+def regex_candidates(strings: Sequence[str], pattern: re.Pattern[str]) -> list[str]:
+    """Distinct matches of ``pattern`` in first-seen order, without trailing punctuation."""
+    candidates: list[str] = []
+    for value in strings:
+        for match in pattern.finditer(value):
+            candidate = match.group(0).rstrip(".,);]")
+            if candidate not in candidates:
+                candidates.append(candidate)
+    return candidates
+
+
+def local_name(tag: str) -> str:
+    """XML tag without its ``{namespace}`` prefix."""
+    return tag.rsplit("}", 1)[-1]
+
+
+def iter_csv_rows(path: Path) -> Iterable[Mapping[str, object]]:
+    try:
+        with path.open("r", encoding="utf-8-sig", newline="") as handle:
+            yield from csv.DictReader(handle)
+    except (OSError, UnicodeError, csv.Error):
+        return
+
+
+def quote_sqlite_identifier(value: str) -> str:
+    return '"' + value.replace('"', '""') + '"'
+
+
+def sqlite_table_names(connection: sqlite3.Connection) -> list[str]:
+    rows = connection.execute(
+        "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name"
+    ).fetchall()
+    return [str(row[0]) for row in rows]

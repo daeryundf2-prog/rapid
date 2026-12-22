@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 
 from ...core.forensic_accuracy import build_accuracy_gate
+from .._shared import mapping_field
 from .constants import (
     CONTAINER_SCAN_LIMIT,
     EMAIL_NATIVE_CAPABILITIES,
@@ -18,7 +19,7 @@ from .constants import (
     MAX_MBOX_MESSAGES,
 )
 from .review import email_issue_matrix, email_validation_matrix
-from .values import email_blockers, email_format_profile, mapping_field
+from .values import email_blockers, email_format_profile
 
 
 def email_commercial_uplift_evidence(

@@ -9,6 +9,7 @@ from pathlib import Path
 from ....core.models import ArtifactRecord
 from ..._shared import file_hashes
 from ..common import build_forensic_review
+from ..registry.values import filetime_to_iso_ticks
 from .constants import (
     NTUSER_HIVE_NAME,
     PARSER_VERSION,
@@ -24,7 +25,7 @@ from .validation import (
     execution_risk_flags,
     execution_validation_matrix,
 )
-from .values import filetime_to_iso, looks_like_executable_path
+from .values import looks_like_executable_path
 
 
 def userassist_reg_export_rows(guid: str, values: Mapping[str, str]) -> list[dict[str, object]]:
@@ -245,14 +246,14 @@ def userassist_value_layout(data: bytes) -> dict[str, object]:
             "run_counter": int.from_bytes(data[4:8], "little"),
             "focus_count": int.from_bytes(data[8:12], "little"),
             "total_focus_time_ms": int.from_bytes(data[12:16], "little"),
-            "timestamp": filetime_to_iso(int.from_bytes(data[60:68], "little")),
+            "timestamp": filetime_to_iso_ticks(int.from_bytes(data[60:68], "little")),
         }
     elif len(data) == 16:
         fields = {
             "layout": "winxp",
             "session_id": int.from_bytes(data[0:4], "little"),
             "run_counter": int.from_bytes(data[4:8], "little"),
-            "timestamp": filetime_to_iso(int.from_bytes(data[8:16], "little")),
+            "timestamp": filetime_to_iso_ticks(int.from_bytes(data[8:16], "little")),
         }
     else:
         fields = {"layout": "unrecognized"}

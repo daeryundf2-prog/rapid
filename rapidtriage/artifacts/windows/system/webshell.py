@@ -13,15 +13,11 @@ from pathlib import Path
 from ....core.audit import compute_sha256
 from ....core.models import ArtifactRecord
 from ....core.safe_xml import UnsafeXmlError, safe_xml_parse
+from ..._shared import mapping_field, stable_json_sha256_lossy
 from ..._walk import iter_evidence_paths, sorted_evidence_files
 from ..common import isoformat_from_timestamp
 from .constants import PARSER_VERSION, PROVIDER_NAME
-from .values import (
-    mapping_field,
-    preview_text,
-    source_details,
-    stable_windows_system_json_sha256,
-)
+from .values import preview_text, source_details
 from .web_logs import (
     WEB_SOURCE_SUFFIXES,
     build_web_server_log_record,
@@ -182,7 +178,7 @@ def webshell_report_citation_package(
             ],
         },
     }
-    package["manifest_sha256"] = stable_windows_system_json_sha256(package)
+    package["manifest_sha256"] = stable_json_sha256_lossy(package)
     return package
 
 

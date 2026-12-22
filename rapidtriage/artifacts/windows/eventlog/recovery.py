@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections import Counter
 from collections.abc import Mapping
 
-from ..._shared import counter_items, read_u32
+from ..._shared import counter_items, mapping_field, read_u32
 from .constants import (
     EVTX_FIELD_DECODED_STATUSES,
     EVTX_RECORD_HEADER_SIZE,
@@ -14,7 +14,7 @@ from .constants import (
     NATIVE_EVTX_REPORT_GRADE_BLOCKERS,
 )
 from .evtx_regions import NativeEvtxRecordCandidate
-from .values import list_field, mapping_field
+from .values import list_field
 
 
 def native_evtx_record_integrity(record_blob: bytes, offset: int) -> dict[str, object]:

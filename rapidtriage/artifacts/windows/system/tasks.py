@@ -9,6 +9,7 @@ from pathlib import Path
 from ....core.audit import compute_sha256
 from ....core.models import ArtifactRecord
 from ....core.safe_xml import UnsafeXmlError, safe_xml_parse
+from ..._shared import local_name
 from ..._walk import sorted_evidence_files
 from ..common import isoformat_from_timestamp
 from .constants import PROVIDER_NAME
@@ -21,7 +22,6 @@ from .values import (
     find_children,
     first_element,
     first_text,
-    local_name,
     parse_bool_text,
     preview_text,
     source_details,

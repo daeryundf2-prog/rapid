@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 
+from .._shared import mapping_field, optional_text, stable_text_or_json_sha256
 from .constants import (
     CLOUD_QC_PREP_CONTRACTS,
     CLOUD_QC_PREP_GOALS,
@@ -12,13 +13,7 @@ from .constants import (
     PARSER_VERSION,
 )
 from .validation_slots import external_slot, row_slot
-from .values import (
-    mapping_field,
-    optional_text,
-    present_pivots,
-    stable_cloud_json_sha256,
-    text_fields,
-)
+from .values import present_pivots, text_fields
 
 
 def build_icloud_export_parser_manifest(
@@ -84,7 +79,7 @@ def build_icloud_export_parser_manifest(
         "source_sha256": source_hashes.get("sha256", ""),
         "row_citation": {
             **row_payload,
-            "row_hash": stable_cloud_json_sha256(row_payload),
+            "row_hash": stable_text_or_json_sha256(row_payload),
             "source_viewer_locator": {
                 "viewer": "icloud-export-product-row",
                 "source_path": source_path,
@@ -159,7 +154,7 @@ def build_icloud_export_parser_manifest(
         ],
         "reporting_status": "icloud-export-review-ready-not-commercial-grade",
     }
-    manifest["manifest_sha256"] = stable_cloud_json_sha256(manifest)
+    manifest["manifest_sha256"] = stable_text_or_json_sha256(manifest)
     return manifest
 
 
@@ -422,7 +417,7 @@ def build_icloud_export_report_grade_validation_plan(
             "attach independent review before commercial-grade or testimony-grade claims",
         ],
     }
-    plan["manifest_sha256"] = stable_cloud_json_sha256(plan)
+    plan["manifest_sha256"] = stable_text_or_json_sha256(plan)
     return plan
 
 

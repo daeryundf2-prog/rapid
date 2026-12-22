@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 
+from ..._shared import trusted_field_reader
 from ..constants import CHAT_APP_TRUSTED_DIFF_CHECKS, CHAT_APP_TRUSTED_TOOLS
-from ..detect import trusted_field_reader
 
 
 def build_chat_app_trusted_diff(

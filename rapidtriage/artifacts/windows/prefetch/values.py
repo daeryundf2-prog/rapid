@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import functools
 from collections.abc import Mapping, Sequence
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from pathlib import Path
 
-from .constants import EXECUTABLE_SUFFIXES, FILETIME_EPOCH, PREFETCH_HEADER_NAME_CHARS
+from ..._shared import normalized_diff_value
+from ..row_values import first_alias
+from .constants import EXECUTABLE_SUFFIXES, PREFETCH_HEADER_NAME_CHARS
 
 
 def executable_hint(name: str) -> str:
@@ -48,66 +50,10 @@ def prefetch_hash_hint(name: str) -> str:
     return stem.rsplit("-", 1)[1]
 
 
-def filetime_to_iso(value: int) -> str:
-    """FILETIME (100 ns since 1601) -> ISO-8601 UTC using integer arithmetic.
-
-    No float/fromtimestamp: pre-1970 values and sub-second precision survive
-    (100 ns remainders are truncated to microseconds, the datetime limit).
-    """
-    if value <= 0:
-        return ""
-    try:
-        return (FILETIME_EPOCH + timedelta(microseconds=value // 10)).isoformat()
-    except OverflowError:
-        return ""
-
-
 @functools.lru_cache(maxsize=4096)
 def resolved_path_text(path: Path) -> str:
     """``str(path.resolve())`` memoized: every reference row of a PF shares its file."""
     return str(path.resolve())
-
-
-def mapping_field(row: Mapping[str, object], key: str) -> Mapping[str, object]:
-    """``row[key]`` when it holds a mapping, else an empty dict."""
-    value = row.get(key)
-    return value if isinstance(value, Mapping) else {}
-
-
-def first_alias(row: Mapping[str, object], *aliases: str) -> object:
-    normalized = {normalize_key(key): value for key, value in row.items()}
-    for alias in aliases:
-        value = normalized.get(normalize_key(alias))
-        if value not in (None, ""):
-            return value
-    return ""
-
-
-def normalize_key(value: object) -> str:
-    return "".join(ch for ch in str(value).lower() if ch.isalnum())
-
-
-def normalized_diff_value(value: object) -> str:
-    return " ".join(str(value or "").strip().lower().replace("\\", "/").split())
-
-
-def first_present(*values: object) -> object:
-    for value in values:
-        if value not in (None, ""):
-            return value
-    return ""
-
-
-def normalized_int_text(value: object) -> str:
-    if value in (None, ""):
-        return ""
-    text = str(value).strip()
-    if not text:
-        return ""
-    try:
-        return str(int(text, 0))
-    except ValueError:
-        return normalized_diff_value(text)
 
 
 def normalized_diff_list(value: object) -> str:
@@ -167,21 +113,3 @@ def parse_iso_datetime(value: str) -> datetime | None:
     if parsed.tzinfo is None:
         return parsed.replace(tzinfo=timezone.utc)
     return parsed
-
-
-def read_u16(blob: bytes, offset: int) -> int:
-    if offset < 0 or offset + 2 > len(blob):
-        return 0
-    return int.from_bytes(blob[offset : offset + 2], "little")
-
-
-def read_u32(blob: bytes, offset: int) -> int:
-    if offset < 0 or offset + 4 > len(blob):
-        return 0
-    return int.from_bytes(blob[offset : offset + 4], "little")
-
-
-def read_u64(blob: bytes, offset: int) -> int:
-    if offset < 0 or offset + 8 > len(blob):
-        return 0
-    return int.from_bytes(blob[offset : offset + 8], "little")

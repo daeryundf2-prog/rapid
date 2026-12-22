@@ -13,6 +13,7 @@ from ....core.recovery import (
     CANDIDATE_KIND_EXISTING,
     build_recovery_record,
 )
+from ..._shared import mapping_field
 from ..common import build_forensic_review
 from .constants import (
     NATIVE_SCAN_LIMIT,
@@ -34,7 +35,7 @@ from .source_files import file_hashes, read_prefix
 from .usn_paths import usn_bounded_mft_path_correlation
 from .usn_records import parse_usn_record_scan, usn_cursor_pagination_profile
 from .usn_replay import usn_replay_inventory_profile, usn_replay_transition_profile
-from .values import count_many, count_values, extract_utf16_strings, mapping_field
+from .values import count_many, count_values, extract_utf16_strings
 
 
 def build_usn_journal_inventory_record(

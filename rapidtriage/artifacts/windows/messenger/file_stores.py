@@ -7,11 +7,11 @@ import re
 from pathlib import Path
 
 from ....core import collection_index
-from ..._shared import changed_source_record
+from ..._shared import changed_source_record, read_prefix, sha256_text
 from ..common import isoformat_from_timestamp
 from .app_run import PARSER, AppRun
-from .classify import Candidate, _sha256_text, clean_message_text
-from .files import SQLITE_HEADER, _read_head, _signature, _walk_files
+from .classify import Candidate, clean_message_text
+from .files import SQLITE_HEADER, _signature, _walk_files
 from .zoom import _zoom_folder_start, parse_zoom_chat_log
 
 
@@ -48,7 +48,7 @@ def read_encrypted_store(run: AppRun, path: Path) -> None:
         return
     sha256, header = run.charged_sha256(path)
     if not sha256:
-        header = _read_head(path, 16)
+        header = read_prefix(path, 16)
     try:
         size = path.stat().st_size
     except OSError:
@@ -84,7 +84,7 @@ def read_file_store(run: AppRun, directory: Path, *, saved_by_user: bool = False
         except OSError:
             continue
         cache_entry = "user_data" in {part.lower() for part in path.parts}
-        head = _read_head(path, 16) if cache_entry else b""
+        head = read_prefix(path, 16) if cache_entry else b""
         if cache_entry and _signature(head) == "unknown":
             # Telegram cache entries are encrypted: counted on the store, not listed as attachments.
             continue
@@ -96,7 +96,7 @@ def read_file_store(run: AppRun, directory: Path, *, saved_by_user: bool = False
         if sha256:
             head = hashed_head
         elif not cache_entry:
-            head = _read_head(path, 16)
+            head = read_prefix(path, 16)
         signature = _signature(head)
         candidate = Candidate(
             "chat-attachment",
@@ -165,7 +165,7 @@ def read_zoom_chat_logs(run: AppRun, directory: Path) -> None:
                     "direction": "outgoing" if sender.lower() in ("me", "나") else "unknown",
                     "message_text": body,
                     "message_text_preview": body[:240],
-                    "message_text_sha256": _sha256_text(body) if body else "",
+                    "message_text_sha256": sha256_text(body) if body else "",
                     "message_text_truncated": truncated,
                     "message_format": "text",
                     "message_id": f"line-{message['line']}",

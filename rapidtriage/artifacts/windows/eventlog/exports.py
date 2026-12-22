@@ -16,7 +16,7 @@ from ....core.safe_xml import (
     reject_unsafe_xml_constructs,
     safe_xml_parse,
 )
-from ..._shared import file_hashes
+from ..._shared import file_hashes, local_name
 from ..legacy_evt import EvtFormatError, iter_evt_records
 from .constants import (
     EVENT_EXPORT_IDENTITY_PROBE_ROWS,
@@ -46,7 +46,6 @@ from .xml_values import (
     event_data_items,
     event_data_values,
     prefixed_xml_values,
-    strip_namespace,
     text_from_child,
     user_data_leaf_values,
 )
@@ -148,7 +147,7 @@ def exported_event_xml_shape(path: Path) -> tuple[str, str]:
                 reject_unsafe_xml_constructs(block)
                 parser.feed(block)
                 for _, element in parser.read_events():
-                    tag = strip_namespace(element.tag)
+                    tag = local_name(element.tag)
                     shape = "event-log" if tag in EVENT_EXPORT_XML_ROOT_TAGS else "not-event-log"
                     return shape, f"root element <{tag}>"
     except ET.ParseError as exc:
@@ -184,7 +183,7 @@ def collect_xml_events(
         record_export_read_error(stats, exc)
         return
     root = tree.getroot()
-    events = [root] if strip_namespace(root.tag) == "Event" else root.findall(".//{*}Event")
+    events = [root] if local_name(root.tag) == "Event" else root.findall(".//{*}Event")
     source_hashes = file_hashes(path)
     for index, event in enumerate(events):
         system = child_by_name(event, "System")

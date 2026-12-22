@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from collections.abc import Iterable, Mapping
 
-from .values import normalize_key, optional_text
+from .._shared import normalize_key, optional_text
 
 
 def cloud_iaas_risk_flags(provider: str, operation: str, row: Mapping[str, object]) -> list[str]:

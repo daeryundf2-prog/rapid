@@ -2,15 +2,15 @@
 
 from __future__ import annotations
 
-import csv
 import json
 from collections.abc import Iterable, Mapping
 from pathlib import Path
 
 from ....core.models import ArtifactRecord
-from ..._shared import file_hashes
+from ..._shared import file_hashes, iter_csv_rows, normalize_key
 from ..._walk import sorted_evidence_files
 from ..common import build_forensic_review
+from ..row_values import first_value
 from .constants import (
     EXECUTION_NATIVE_CAPABILITIES,
     PARSER_VERSION,
@@ -25,13 +25,7 @@ from .srum_evidence import (
     srum_usage_evidence,
 )
 from .validation import execution_report_grade_assessment, execution_validation_matrix
-from .values import (
-    first_value,
-    looks_like_executable_path,
-    normalize_key,
-    number_value,
-    numeric_total,
-)
+from .values import looks_like_executable_path, number_value, numeric_total
 
 SRUM_APP_COLUMNS = ("app", "appid", "application", "applicationname", "executable", "executablepath")
 SRUM_BYTES_SENT_COLUMNS = ("bytessent", "sendbytes", "sentbytes", "networkbytessent")
@@ -308,14 +302,6 @@ def build_srum_record(
         supported=True,
         details=details,
     )
-
-
-def iter_csv_rows(path: Path) -> Iterable[Mapping[str, object]]:
-    try:
-        with path.open("r", encoding="utf-8-sig", newline="") as handle:
-            yield from csv.DictReader(handle)
-    except (OSError, UnicodeError, csv.Error):
-        return
 
 
 def iter_json_rows(path: Path) -> Iterable[Mapping[str, object]]:

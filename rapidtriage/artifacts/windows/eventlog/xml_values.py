@@ -6,16 +6,14 @@ import xml.etree.ElementTree as ET
 from collections import Counter
 from collections.abc import Mapping, Sequence
 
-
-def strip_namespace(tag: str) -> str:
-    return tag.rsplit("}", 1)[-1]
+from ..._shared import local_name
 
 
 def child_by_name(node: ET.Element | None, name: str) -> ET.Element | None:
     if node is None:
         return None
     for child in list(node):
-        if strip_namespace(child.tag) == name:
+        if local_name(child.tag) == name:
             return child
     return None
 
@@ -35,7 +33,7 @@ def event_data_values(node: ET.Element | None) -> dict[str, str]:
     if node is None:
         return values
     for index, child in enumerate(list(node)):
-        if strip_namespace(child.tag) != "Data":
+        if local_name(child.tag) != "Data":
             continue
         key = str(child.attrib.get("Name") or f"Data{index}")
         values[key] = (child.text or "").strip()
@@ -49,7 +47,7 @@ def event_data_items(node: ET.Element | None) -> list[dict[str, str]]:
     return [
         {"name": str(child.attrib.get("Name") or ""), "value": (child.text or "").strip()}
         for child in list(node)
-        if strip_namespace(child.tag) == "Data"
+        if local_name(child.tag) == "Data"
     ]
 
 
@@ -62,7 +60,7 @@ def duplicate_event_data_names(items: Sequence[Mapping[str, str]]) -> list[str]:
 def user_data_leaf_values(node: ET.Element) -> list[tuple[str, str]]:
     """(local name, text) of the text-bearing leaf elements under ``node``."""
     return [
-        (strip_namespace(child.tag), (child.text or "").strip())
+        (local_name(child.tag), (child.text or "").strip())
         for child in node.iter()
         if child is not node and len(child) == 0 and (child.text or "").strip()
     ]
@@ -76,6 +74,6 @@ def prefixed_xml_values(node: ET.Element, prefix: str) -> dict[str, str]:
         text = (child.text or "").strip()
         if not text:
             continue
-        key = f"{prefix}.{strip_namespace(child.tag)}.{index}"
+        key = f"{prefix}.{local_name(child.tag)}.{index}"
         values[key] = text
     return values

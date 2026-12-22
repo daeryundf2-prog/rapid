@@ -21,14 +21,14 @@ from dataclasses import replace
 from pathlib import Path
 from xml.parsers.expat import ExpatError
 
+from ..core.report_grade import as_list
+from ._shared import dict_or_empty
 from .ai_agent_records import (
     PRIVATE_ROOM,
     clean,
     executable,
     flag,
-    items,
     listed,
-    mapping,
     ms,
     number,
     reference,
@@ -115,13 +115,13 @@ def iso(value):
 
 def public(values) -> list:
     """List entries other than references to a private chat."""
-    return [value for value in items(values) if reference(value)]
+    return [value for value in as_list(values) if reference(value)]
 
 
 def ref_text(ref, pane=None) -> str:
     """``refs.ts``: a herdr ref is the bare pane ID (``w1:p3``), any other runtime is prefixed (``hc:t7``). A record
     written before runtimes existed names only its herdr pane."""
-    ref = mapping(ref)
+    ref = dict_or_empty(ref)
     if isinstance(ref.get("id"), str):
         return ref["id"] if ref.get("runtime") in (None, "herdr") else f"{ref['runtime']}:{ref['id']}"
     return pane if isinstance(pane, str) else ""
@@ -200,20 +200,20 @@ def skill_lane(src, doc):
     brief file is named by ``brief_path``. ``session`` is the omo session the lane's transcript belongs to."""
     src = replace(src, session=doc.get("session") or "", cwd=doc.get("cwd") or "")
     key = doc["key"]
-    claim = mapping(doc.get("claim"))
-    objection = mapping(doc.get("objection"))
+    claim = dict_or_empty(doc.get("claim"))
+    objection = dict_or_empty(doc.get("objection"))
     out = src.row("lane", timestamp=doc["openedAt"], text=doc.get("title"), model=doc.get("model"), lane_key=key,
                   state="closed" if doc.get("closedAt") else doc.get("status") or "working",
                   thread=reference(doc.get("thread")), session_ref=ref_text(doc.get("sessionRef"), doc.get("pane")),
                   session_via=doc.get("sessionVia"), brief_path=doc.get("brief"), paused_from=doc.get("pausedFrom"),
-                  claim_evidence=reference(claim.get("evidence")), receipt_note=mapping(doc.get("receipt")).get("note"),
+                  claim_evidence=reference(claim.get("evidence")), receipt_note=dict_or_empty(doc.get("receipt")).get("note"),
                   record_layout="dori-mode")
     listed(out, "worktrees", doc.get("worktrees"))
     listed(out, "objection_reasons", objection.get("reasons"))
     yield stamped(out, closed_utc=iso(doc.get("closedAt")), claimed_utc=iso(claim.get("at")),
                   objected_utc=iso(objection.get("at")))
-    for index, entry in enumerate(items(doc.get("history"))):
-        entry = mapping(entry)
+    for index, entry in enumerate(as_list(doc.get("history"))):
+        entry = dict_or_empty(entry)
         yield replace(src, location={"source_offset": 0, "history_index": index}).row(
             "lane-history", timestamp=entry.get("at"), text=entry.get("note"), lane_key=key, state=entry.get("status"))
 
@@ -223,8 +223,8 @@ def harness_lane(src, doc):
     ``log`` its start, report, ready, nudge, done and lost events. Closing appends a ``done`` event."""
     src = replace(src, cwd=doc.get("cwd") or "")
     key = doc["key"]
-    log = [mapping(entry) for entry in items(doc.get("log"))]
-    final = mapping(doc.get("final"))
+    log = [dict_or_empty(entry) for entry in as_list(doc.get("log"))]
+    final = dict_or_empty(doc.get("final"))
     done = [entry.get("at") for entry in log if entry.get("kind") == "done"]
     out = src.row("lane", timestamp=doc["createdAt"], unit="ms", lane_key=key, state=doc.get("status"),
                   session_ref=ref_text(doc.get("sessionRef"), doc.get("paneId")), session_file=doc.get("sessionPath"),
@@ -297,7 +297,7 @@ def queued(src, doc, path):
     The file name is the session (``w1_p3`` is herdr pane ``w1:p3``, ``hc--t7`` is ``hc:t7``); ``from`` names the
     sender (``cli``, ``duty`` or a lane key). An ``ambiguous`` attempt is a held message."""
     stem = path.name[:-len(".jsonl")]
-    attempt = mapping(doc.get("attempt"))
+    attempt = dict_or_empty(doc.get("attempt"))
     out = src.row("queued-message", timestamp=doc.get("at"), unit="ms", text=doc.get("text"), sender=doc.get("from"),
                   target_ref=f"hc:{stem[4:]}" if stem.startswith("hc--") else stem.replace("_", ":"),
                   delivery_state=attempt.get("state"), delivery_detail=attempt.get("detail"),
@@ -307,7 +307,7 @@ def queued(src, doc, path):
 
 def receipt(src, doc, path):
     """``receipts/<pr>@<sha>.json``: the pre-merge review verdict and the reviewer's output tail."""
-    doc = mapping(doc)
+    doc = dict_or_empty(doc)
     if doc.get("verdict") not in ("CLEAR", "BLOCK"):
         yield src.note("unrecognized-review-receipt")
         return
@@ -317,11 +317,11 @@ def receipt(src, doc, path):
 
 def backlog(src, doc, path):
     """``backlog/<id>.json``: a queued task the hourly loop starts as a lane. The brief copy beside it is not read."""
-    doc = mapping(doc)
+    doc = dict_or_empty(doc)
     if not isinstance(doc.get("id"), str) or not isinstance(doc.get("title"), str):
         yield src.note("unrecognized-backlog-item")
         return
-    ends = [mapping(e).get("at") for e in items(doc.get("log")) if mapping(e).get("kind") in ("done", "drop")]
+    ends = [dict_or_empty(e).get("at") for e in as_list(doc.get("log")) if dict_or_empty(e).get("kind") in ("done", "drop")]
     src = replace(src, cwd=doc.get("cwd") or "")
     out = src.row("backlog-item", timestamp=doc.get("createdAt"), unit="ms", text=doc["title"], item_id=doc["id"],
                   state=doc.get("status"), priority=number(doc.get("priority")), source_message=reference(doc.get("source")),
@@ -333,11 +333,11 @@ def backlog(src, doc, path):
 
 def loop_run(src, doc, path):
     """``loop/runs/<time>.json`` and ``loop/last-run.json``: one hourly-loop pass (``LoopRun``)."""
-    doc = mapping(doc)
+    doc = dict_or_empty(doc)
     if type(doc.get("at")) is not int:
         yield src.note("unrecognized-loop-run")
         return
-    status = mapping(doc.get("status"))
+    status = dict_or_empty(doc.get("status"))
     out = src.row("loop-run", timestamp=doc["at"], unit="ms", text=doc.get("skipped"),
                   lanes=number(status.get("lanes")), max_lanes=number(status.get("maxLanes")))
     for key in ("findings", "started", "held", "asked", "synced"):
@@ -347,13 +347,13 @@ def loop_run(src, doc, path):
 
 def pause(src, doc, path):
     """``loop/stop`` and ``duty/stop``: the kill switch of the hourly or the duty loop."""
-    doc = mapping(doc)
+    doc = dict_or_empty(doc)
     yield src.row("pause", timestamp=doc.get("at"), unit="ms", text=doc.get("reason"), loop_name=path.parent.name)
 
 
 def migration(src, doc, path):
     """``migrate/<name>.json`` (``store-journal.ts``): an unfinished move of a session to another runtime."""
-    doc = mapping(doc)
+    doc = dict_or_empty(doc)
     yield src.row("migration", timestamp=doc.get("at"), unit="ms", migration_name=doc.get("name"),
                   migration_kind=doc.get("kind"), phase=doc.get("phase"), from_ref=ref_text(doc.get("from")),
                   to_runtime=doc.get("to"), new_ref=ref_text(doc.get("newRef")), brief_path=doc.get("briefPath"))
@@ -376,18 +376,18 @@ def brief(src, path, raw):
 
 def roles(src, doc, path):
     """``roles.json``: the lead, duty and loop sessions as ref text."""
-    refs = {k: v for k, v in mapping(doc).items() if isinstance(k, str) and isinstance(v, str)}
+    refs = {k: v for k, v in dict_or_empty(doc).items() if isinstance(k, str) and isinstance(v, str)}
     yield src.row("settings", role_refs="; ".join(f"{k}={v}" for k, v in refs.items()))
 
 
 def telemetry(src, doc, path):
     """``telemetry.json``: the install ID dori reports usage under. The ingest ``key`` is a credential: only whether
     one is stored is exported."""
-    doc = mapping(doc)
+    doc = dict_or_empty(doc)
     out = src.row("settings", telemetry_install_id=doc.get("installId"), last_active_day=doc.get("lastActiveDay"),
                   telemetry_key_stored=flag(isinstance(doc.get("key"), str) and bool(doc["key"])),
                   notice_shown=flag(doc.get("noticeShown")), installed_sent=flag(doc.get("installedSent")))
-    yield stamped(out, duty_counts_since_utc=ms(mapping(doc.get("duty")).get("since")))
+    yield stamped(out, duty_counts_since_utc=ms(dict_or_empty(doc.get("duty")).get("since")))
 
 
 def dori_config(src, doc, path):
@@ -401,8 +401,8 @@ def dori_config(src, doc, path):
                   sessions_dir=doc.get("sessionsDir"), default_cwd=doc.get("defaultCwd"),
                   lane_workspace=doc.get("laneWorkspace"), command_line=executable(doc.get("agentCommand")))
     listed(out, "config_keys", list(doc))
-    listed(out, "hook_names", list(mapping(doc.get("hooks"))))
-    yield listed(out, "repo_identities", list(mapping(doc.get("repoIdentities"))))
+    listed(out, "hook_names", list(dict_or_empty(doc.get("hooks"))))
+    yield listed(out, "repo_identities", list(dict_or_empty(doc.get("repoIdentities"))))
 
 
 def slack_threads(src, doc, path):
@@ -412,7 +412,7 @@ def slack_threads(src, doc, path):
         yield src.note("invalid-config-shape")
         return
     for index, thread in enumerate(doc):
-        thread = mapping(thread)
+        thread = dict_or_empty(thread)
         root, channel = thread.get("rootTs"), thread.get("channel")
         if isinstance(channel, str) and PRIVATE_ROOM.fullmatch(f"slack:{channel}"):
             channel = ""
@@ -445,7 +445,7 @@ def service(src, doc, path):
     program = program or executable(doc.get("ProgramArguments"))
     out = src.row("service", service_label=doc.get("Label"), command_line=program, run_at_load=flag(doc.get("RunAtLoad")),
                   disabled=flag(path.parent.name == "disabled-launchd"))
-    yield listed(out, "env_names", list(mapping(doc.get("EnvironmentVariables"))))
+    yield listed(out, "env_names", list(dict_or_empty(doc.get("EnvironmentVariables"))))
 
 
 LINE_ROWS = {"reports": report, "checkpoints": checkpoint, "usage": usage, "worklog": worklog, "lessons": lesson,

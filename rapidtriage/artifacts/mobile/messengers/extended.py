@@ -5,6 +5,8 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
+from ....core.report_grade import as_list, as_mapping
+from ..._shared import optional_text
 from ..constants import (
     EXTENDED_MESSENGER_REPORT_GRADE_BLOCKERS,
     EXTENDED_MESSENGER_REPORT_GRADE_VALIDATION_PLAN_VERSION,
@@ -14,9 +16,6 @@ from ..helpers import (
     classify_extended_messenger_attachment,
     extended_messenger_source_track,
     first_value,
-    list_or_empty,
-    mapping_or_empty,
-    optional_text,
 )
 from ..validation_plans import evidence_slot_summary, seal_manifest
 from .parser_manifest import service_parser_manifest, table_inventory_by_column
@@ -161,9 +160,9 @@ def build_extended_messenger_parser_manifest(
     details: Mapping[str, object],
 ) -> dict[str, object]:
     """Extended messenger review manifest for service-specific export/schema triage."""
-    message_profile = mapping_or_empty(details.get("extended_messenger_message_review_profile"))
-    database_profile = mapping_or_empty(details.get("extended_messenger_database_review_profile"))
-    validation = mapping_or_empty(details.get("validation_checks"))
+    message_profile = as_mapping(details.get("extended_messenger_message_review_profile"))
+    database_profile = as_mapping(details.get("extended_messenger_database_review_profile"))
+    validation = as_mapping(details.get("validation_checks"))
     table_inventory = table_inventory_by_column(
         details,
         "actor_or_thread_column_candidates",
@@ -261,13 +260,13 @@ def build_extended_messenger_report_grade_validation_plan(
     source_path: Path,
     details: Mapping[str, object],
 ) -> dict[str, object]:
-    parser_manifest = mapping_or_empty(details.get("extended_messenger_parser_manifest"))
-    messenger_manifest = mapping_or_empty(details.get("messenger_export_framework_manifest"))
-    message_profile = mapping_or_empty(details.get("extended_messenger_message_review_profile"))
-    database_profile = mapping_or_empty(details.get("extended_messenger_database_review_profile"))
-    row_citation = mapping_or_empty(parser_manifest.get("row_citation"))
-    source_locator = mapping_or_empty(row_citation.get("source_viewer_locator"))
-    table_summaries = list_or_empty(details.get("table_summaries"))
+    parser_manifest = as_mapping(details.get("extended_messenger_parser_manifest"))
+    messenger_manifest = as_mapping(details.get("messenger_export_framework_manifest"))
+    message_profile = as_mapping(details.get("extended_messenger_message_review_profile"))
+    database_profile = as_mapping(details.get("extended_messenger_database_review_profile"))
+    row_citation = as_mapping(parser_manifest.get("row_citation"))
+    source_locator = as_mapping(row_citation.get("source_viewer_locator"))
+    table_summaries = as_list(details.get("table_summaries"))
     source_sha256 = optional_text(source_hashes.get("sha256"))
     message_hash_present = bool(optional_text(details.get("message_text_sha256")))
     media_or_reaction_present = bool(

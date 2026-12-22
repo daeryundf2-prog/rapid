@@ -8,6 +8,7 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 from ....core.models import ArtifactRecord
+from ..._shared import mapping_field
 from .constants import EVTX_NATIVE_PARSER, PARSER_VERSION
 from .provider_identity import (
     PROVIDER_DEFENDER,
@@ -23,7 +24,7 @@ from .provider_identity import (
     recorded_provider_identity,
     resolved_event_provider,
 )
-from .values import decoded_event_fields, event_order_ticks, event_record, mapping_field
+from .values import decoded_event_fields, event_order_ticks, event_record
 
 BUILTIN_RULEPACK_VERSION = "eventlog-builtin-rules-v2"
 

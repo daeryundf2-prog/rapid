@@ -7,6 +7,7 @@ from functools import lru_cache
 from pathlib import Path
 
 from ....core.sqlite_snapshot import sqlite_snapshot_reference
+from ..._shared import stable_json_sha256
 from .constants import (
     BROWSER_NATIVE_CAPABILITIES,
     BROWSER_REPORT_GRADE_BLOCKERS,
@@ -15,7 +16,7 @@ from .constants import (
     PARSER_VERSION,
 )
 from .urls import detect_ai_service, extract_query_hint, normalize_host, safe_parse_url
-from .values import _resolved_browser_path, count_field, stable_browser_sha256
+from .values import _resolved_browser_path, count_field
 
 
 def build_browser_history_download_citation_manifest(
@@ -66,7 +67,7 @@ def build_browser_history_download_citation_manifest(
         for index, row in enumerate(download_rows[:MAX_BROWSER_TIMELINE_ROWS])
     ]
     timeline_row_hashes = [
-        stable_browser_sha256(
+        stable_json_sha256(
             {
                 "timeline_type": row.get("timeline_type"),
                 "timestamp": row.get("timestamp"),
@@ -123,7 +124,7 @@ def build_browser_history_download_citation_manifest(
         },
         "validation_status": "implemented-validation-required",
     }
-    manifest["manifest_sha256"] = stable_browser_sha256(manifest)
+    manifest["manifest_sha256"] = stable_json_sha256(manifest)
     return manifest
 
 
@@ -215,7 +216,7 @@ def build_browser_timeline_depth_manifest(
             "correlate downloads with filesystem hashes, Zone.Identifier, MFT/USN, and cloud/app exports before final chronology claims",
         ],
     }
-    manifest["manifest_sha256"] = stable_browser_sha256(manifest)
+    manifest["manifest_sha256"] = stable_json_sha256(manifest)
     return manifest
 
 
@@ -265,7 +266,7 @@ def browser_row_citation(
     }
     return {
         **citation_payload,
-        "row_hash": stable_browser_sha256(citation_payload),
+        "row_hash": stable_json_sha256(citation_payload),
         "source_viewer_locator": locator,
         "review_citation": (
             f"{browser}/{profile}/{row_type}"

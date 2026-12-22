@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 
+from .._shared import mapping_field, optional_text
 from .constants import (
     CLOUD_PROVIDER_EXPORTS,
     CLOUD_REPORT_GRADE_BLOCKERS,
@@ -22,7 +23,6 @@ from .review import (
     cloud_reportability_decision,
     cloud_validation_matrix,
 )
-from .values import mapping_field, optional_text
 
 
 def cloud_export_import_functional_profile(

@@ -10,7 +10,7 @@ from pathlib import Path
 
 from ....core.audit import compute_sha256
 from ....core.models import ArtifactRecord
-from ..._shared import read_prefix
+from ..._shared import read_prefix, regex_candidates
 from ..._walk import sorted_evidence_files
 from ..common import isoformat_from_timestamp, open_sqlite_snapshot
 from .constants import PROVIDER_NAME
@@ -24,7 +24,6 @@ from .strings import (
     WINDOWS_PATH_RE,
     extract_ascii_strings,
     extract_utf16_strings,
-    regex_candidates,
     unique_strings,
 )
 from .values import source_details, unique_preserve_order

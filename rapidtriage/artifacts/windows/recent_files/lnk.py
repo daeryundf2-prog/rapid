@@ -6,7 +6,7 @@ import re
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
-from ..._shared import file_hashes
+from ..._shared import file_hashes, filetime_to_iso, flag_names
 from ..common import build_forensic_review
 from .constants import (
     JUMPLIST_CAPABILITIES,
@@ -37,7 +37,6 @@ from .values import (
     extract_windows_paths,
     filetime_100ns_fields,
     first_non_empty,
-    flag_names,
     format_guid_le,
     read_c_string,
     read_u16,
@@ -45,7 +44,6 @@ from .values import (
     read_u64,
     uuid_v1_node,
     uuid_v1_time,
-    windows_filetime_to_iso,
 )
 
 
@@ -139,9 +137,9 @@ def parse_lnk_metadata_from_bytes(data: bytes) -> dict[str, object]:
     created_filetime = read_u64(data, 0x1C)
     accessed_filetime = read_u64(data, 0x24)
     modified_filetime = read_u64(data, 0x2C)
-    created_at = windows_filetime_to_iso(created_filetime)
-    accessed_at = windows_filetime_to_iso(accessed_filetime)
-    modified_at = windows_filetime_to_iso(modified_filetime)
+    created_at = filetime_to_iso(created_filetime)
+    accessed_at = filetime_to_iso(accessed_filetime)
+    modified_at = filetime_to_iso(modified_filetime)
     validation_checks = {
         "has_valid_header": True,
         "has_target_path": bool(target_path),

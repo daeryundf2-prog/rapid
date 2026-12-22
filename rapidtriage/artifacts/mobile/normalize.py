@@ -4,6 +4,7 @@ import datetime as dt
 from collections.abc import Mapping
 from pathlib import Path
 
+from .._shared import normalize_key, optional_text
 from .constants import (
     MEDIA_REFERENCE_KEYS,
     MESSAGE_ID_KEYS,
@@ -32,9 +33,7 @@ from .helpers import (
     mobile_location_review_profile,
     mobile_location_risk_flags,
     mobile_screen_time_review_profile,
-    normalize_key,
     normalize_timestamp,
-    optional_text,
     row_validation_checks,
     sha256_text,
     split_participants,

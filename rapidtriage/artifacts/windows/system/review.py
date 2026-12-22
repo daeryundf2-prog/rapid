@@ -6,6 +6,7 @@ from collections.abc import Mapping
 from pathlib import Path
 
 from ....core.forensic_accuracy import build_accuracy_gate
+from ..._shared import mapping_field
 from ..common import build_forensic_review
 from .constants import (
     SYSTEM_NATIVE_CAPABILITIES,
@@ -13,7 +14,6 @@ from .constants import (
     WER_REPORT_GRADE_BLOCKERS,
     WMI_SCAN_LIMIT,
 )
-from .values import mapping_field
 
 
 def system_review_fields(

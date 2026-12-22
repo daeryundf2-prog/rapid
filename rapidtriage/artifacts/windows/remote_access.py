@@ -7,7 +7,7 @@ from pathlib import Path
 from ...core import collection_index
 from ...core.audit import compute_sha256
 from ...core.models import ArtifactRecord
-from .._shared import hashed_source_or_refusal
+from .._shared import hashed_source_or_refusal, regex_candidates
 from .._walk import iter_evidence_paths, sorted_evidence_files
 from .common import isoformat_from_timestamp, iter_windows_user_homes
 from .prefetch import prefetch_header_hints
@@ -19,7 +19,6 @@ from .system import (
     extract_ascii_strings,
     extract_utf16_strings,
     read_prefix,
-    regex_candidates,
     remote_control_product_for_path,
     remote_control_risk_flags,
     remote_control_session_profile,

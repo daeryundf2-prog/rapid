@@ -8,7 +8,7 @@ from collections.abc import Iterable
 from pathlib import Path
 
 from ....core.models import ArtifactRecord
-from ..._shared import read_prefix
+from ..._shared import local_name, read_prefix
 from .values import (
     MAX_CONFIG_BYTES,
     _is_guid,
@@ -119,10 +119,6 @@ def vmware_inventory_records(path: Path, provider: str, root: Path) -> Iterable[
         yield make_record(provider, "vm-config", path, details)
 
 
-def _local(tag: str) -> str:
-    return tag.rsplit("}", 1)[-1]
-
-
 def _xml_root(path: Path) -> ET.Element:
     from ....core.safe_xml import safe_xml_fromstring
 
@@ -132,7 +128,7 @@ def _xml_root(path: Path) -> ET.Element:
 def virtualbox_registry_records(path: Path, provider: str, root: Path) -> Iterable[ArtifactRecord]:
     document = _xml_root(path)
     for element in document.iter():
-        if _local(element.tag) != "MachineEntry":
+        if local_name(element.tag) != "MachineEntry":
             continue
         details = vm_details(path, root, product="virtualbox", product_label="VirtualBox", source_kind="virtualbox-registry", source_label="VirtualBox 등록 VM(VirtualBox.xml)")
         source = element.get("src", "")
@@ -149,14 +145,14 @@ def virtualbox_registry_records(path: Path, provider: str, root: Path) -> Iterab
 
 def vbox_records(path: Path, provider: str, root: Path) -> Iterable[ArtifactRecord]:
     document = _xml_root(path)
-    machine = next((element for element in document.iter() if _local(element.tag) == "Machine"), None)
+    machine = next((element for element in document.iter() if local_name(element.tag) == "Machine"), None)
     if machine is None:
         return
-    disks = sorted({element.get("location", "") for element in document.iter() if _local(element.tag) == "HardDisk" and element.get("location")})[:20]
+    disks = sorted({element.get("location", "") for element in document.iter() if local_name(element.tag) == "HardDisk" and element.get("location")})[:20]
     macs = sorted(
-        {_format_mac(element.get("MACAddress", "")) for element in document.iter() if _local(element.tag) == "Adapter" and element.get("MACAddress")}
+        {_format_mac(element.get("MACAddress", "")) for element in document.iter() if local_name(element.tag) == "Adapter" and element.get("MACAddress")}
     )[:20]
-    shared = sorted({element.get("hostPath", "") for element in document.iter() if _local(element.tag) == "SharedFolder" and element.get("hostPath")})[:20]
+    shared = sorted({element.get("hostPath", "") for element in document.iter() if local_name(element.tag) == "SharedFolder" and element.get("hostPath")})[:20]
     last_change = machine.get("lastStateChange", "")
     details = vm_details(path, root, product="virtualbox", product_label="VirtualBox", source_kind="vbox", source_label="VirtualBox 구성(.vbox)")
     details.update(
@@ -169,7 +165,7 @@ def vbox_records(path: Path, provider: str, root: Path) -> Iterable[ArtifactReco
             "mac_addresses": macs,
             "mac_address": macs[0] if macs else "",
             "shared_folders": shared,
-            "snapshot_count": sum(1 for element in document.iter() if _local(element.tag) == "Snapshot"),
+            "snapshot_count": sum(1 for element in document.iter() if local_name(element.tag) == "Snapshot"),
             "last_state_change_at": last_change,
             "timestamp": last_change,
             "timestamp_kind": "last-updated" if last_change else "",

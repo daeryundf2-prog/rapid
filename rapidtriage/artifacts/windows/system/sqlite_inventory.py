@@ -10,9 +10,8 @@ from collections.abc import Mapping
 from pathlib import Path
 
 from ....core.sqlite_snapshot import sqlite_snapshot_reference
-from ..._shared import read_prefix
+from ..._shared import mapping_field, read_prefix
 from ..common import open_sqlite_snapshot
-from .values import mapping_field
 
 
 def sqlite_schema_inventory(path: Path, *, max_tables: int = 40, max_columns: int = 80) -> dict[str, object]:

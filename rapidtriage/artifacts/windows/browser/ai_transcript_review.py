@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 
 from ....core.forensic_accuracy import build_accuracy_gate
+from ..._shared import mapping_field
 from .ai_transcript import count_direction
 from .constants import (
     AI_SERVICE_DOMAINS,
@@ -17,7 +18,7 @@ from .constants import (
     QC_PREP_AI_TRANSCRIPT_GOAL,
     QC_PREP_AI_TRANSCRIPT_ITEM,
 )
-from .values import count_field, mapping_field
+from .values import count_field
 
 
 def transcript_direction_count(

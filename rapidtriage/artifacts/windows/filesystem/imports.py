@@ -13,6 +13,7 @@ from typing import BinaryIO
 
 from ....core import collection_index
 from ....core.models import ArtifactRecord
+from ..row_values import first_value, normalized_fields
 from .constants import NTFS_FILESYSTEM_CAPABILITIES, PARSER_VERSION, PROVIDER_NAME
 from .review import (
     mft_full_parser_profile,
@@ -30,7 +31,7 @@ from .source_files import (
     _ImportSnapshot,
     file_hashes,
 )
-from .values import first_value, normalized_fields, truthy
+from .values import truthy
 
 SUPPORTED_SUFFIXES = {".csv", ".json", ".jsonl", ".ndjson"}
 MFT_HINTS = ("mft", "mftexcmd", "$mft")
@@ -44,14 +45,6 @@ def artifact_family(path: Path) -> str:
     if any(hint in lowered for hint in USN_HINTS):
         return "usn"
     return ""
-
-
-def iter_csv_rows(path: Path) -> Iterable[Mapping[str, object]]:
-    try:
-        with path.open("r", encoding="utf-8-sig", newline="") as handle:
-            yield from csv.DictReader(handle)
-    except (OSError, UnicodeError, csv.Error):
-        return
 
 
 def iter_json_rows(path: Path) -> Iterable[Mapping[str, object]]:

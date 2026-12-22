@@ -6,6 +6,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 
 from ....core.models import ArtifactRecord
+from ....core.report_grade import as_mapping
 from ..._shared import sha256_text
 from ..registry_depth import SECRET_PLACEHOLDER
 from .analyst_review import registry_analyst_review_profile
@@ -38,7 +39,6 @@ from .report_grade import (
     registry_value_recovery_validation_matrix,
 )
 from .transaction_logs import registry_transaction_replay_profile
-from .values import mapping_or_empty
 
 
 def build_registry_deleted_cell_record(
@@ -77,7 +77,7 @@ def build_registry_deleted_cell_record(
                 candidate,
                 source_path=source_path,
                 source_hashes=source_hashes,
-                transaction_log_evidence=mapping_or_empty(metadata.get("transaction_log_evidence")),
+                transaction_log_evidence=as_mapping(metadata.get("transaction_log_evidence")),
                 key_path="",
                 value_name=name if candidate.get("cell_kind") == "value" else "",
             ),
@@ -320,7 +320,7 @@ def _recovery_record(
     candidate_kind = f"deleted-or-free-{cell_word}-cell"
     cell_offset = candidate.get("cell_offset", 0)
     allocation_status = candidate.get("allocation_status", "")
-    transaction_log_evidence = mapping_or_empty(metadata.get("transaction_log_evidence"))
+    transaction_log_evidence = as_mapping(metadata.get("transaction_log_evidence"))
     risk_flags = registry_cell_risk_flags(candidate)
     report_grade_assessment = registry_report_grade_assessment(validation_matrix, extra_blockers=[extra_blocker])
     recovery_profile = registry_recovery_validation_profile(

@@ -5,6 +5,15 @@ from __future__ import annotations
 import re
 from collections.abc import Mapping, Sequence
 
+from ..._shared import normalized_diff_value
+from ..row_values import (
+    diff_row_payload,
+    first_alias,
+    first_present,
+    normalized_bool_text,
+    normalized_int_text,
+)
+
 SYSTEM_TRUSTED_TOOLS = {
     "velociraptor",
     "chainsaw",
@@ -34,7 +43,7 @@ def build_system_trusted_diff(
 def index_system_rows(rows: Sequence[Mapping[str, object]]) -> dict[str, dict[str, str]]:
     indexed: dict[str, dict[str, str]] = {}
     for row in rows:
-        payload = system_diff_row_payload(row)
+        payload = diff_row_payload(row)
         family = system_diff_family(payload)
         key = system_diff_key(payload, family)
         if not key:
@@ -48,18 +57,6 @@ def index_system_rows(rows: Sequence[Mapping[str, object]]) -> dict[str, dict[st
         row_payload.update(system_family_diff_fields(payload, family))
         indexed[key] = row_payload
     return indexed
-
-
-def system_diff_row_payload(row: Mapping[str, object]) -> Mapping[str, object]:
-    details = row.get("details")
-    if not isinstance(details, Mapping):
-        return row
-    payload = dict(details)
-    for key, value in row.items():
-        if key == "details":
-            continue
-        payload.setdefault(key, value)
-    return payload
 
 
 def system_diff_family(row: Mapping[str, object]) -> str:
@@ -240,30 +237,6 @@ def build_system_diff_payload(
     }
 
 
-def first_alias(row: Mapping[str, object], *aliases: str) -> object:
-    normalized = {normalize_key(key): value for key, value in row.items()}
-    for alias in aliases:
-        value = normalized.get(normalize_key(alias))
-        if value not in (None, ""):
-            return value
-    return ""
-
-
-def normalize_key(value: object) -> str:
-    return "".join(ch for ch in str(value).lower() if ch.isalnum())
-
-
-def normalized_diff_value(value: object) -> str:
-    return " ".join(str(value or "").strip().lower().replace("\\", "/").split())
-
-
-def first_present(*values: object) -> object:
-    for value in values:
-        if value not in (None, ""):
-            return value
-    return ""
-
-
 def first_list_value(value: object) -> object:
     if value in (None, ""):
         return ""
@@ -276,31 +249,6 @@ def first_list_value(value: object) -> object:
                 return normalize_system_list_item(item)
         return ""
     return value
-
-
-def normalized_int_text(value: object) -> str:
-    if value in (None, ""):
-        return ""
-    text = str(value).strip()
-    if not text:
-        return ""
-    try:
-        return str(int(text, 0))
-    except ValueError:
-        return normalized_diff_value(text)
-
-
-def normalized_bool_text(value: object) -> str:
-    if value in (None, ""):
-        return ""
-    if isinstance(value, bool):
-        return "true" if value else "false"
-    text = normalized_diff_value(value)
-    if text in {"1", "yes", "y", "true", "enabled"}:
-        return "true"
-    if text in {"0", "no", "n", "false", "disabled"}:
-        return "false"
-    return text
 
 
 def normalized_diff_list(value: object) -> str:

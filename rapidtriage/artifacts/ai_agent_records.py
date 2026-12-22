@@ -10,6 +10,8 @@ from dataclasses import dataclass, field
 
 from ..core.filetime import unix_to_iso
 from ..core.models import ArtifactRecord
+from ..core.report_grade import as_list
+from ._shared import dict_or_empty
 from .url_redaction import REDACTED_VALUE, redact_url
 
 TEXT_LIMIT = 8192
@@ -62,14 +64,6 @@ def clean(value: object) -> str:
     return redact(value)[:TEXT_LIMIT]
 
 
-def mapping(value: object) -> dict:
-    return value if isinstance(value, dict) else {}
-
-
-def items(value: object) -> list:
-    return value if isinstance(value, list) else []
-
-
 def reference(value):
     """A messenger thread or message reference, empty when its room is a private chat (``PRIVATE_ROOM``)."""
     return "" if isinstance(value, str) and PRIVATE_ROOM.fullmatch(value) else value
@@ -80,8 +74,8 @@ def content(value: object) -> str:
         return value
     return "\n".join(
         part if isinstance(part, str) else part["text"]
-        for part in items(value)
-        if isinstance(part, str) or isinstance(mapping(part).get("text"), str)
+        for part in as_list(value)
+        if isinstance(part, str) or isinstance(dict_or_empty(part).get("text"), str)
     )
 
 
@@ -183,7 +177,7 @@ def text_of(value) -> str:
 
 def listed(row, key, values):
     """A list field: string entries only, each redacted, at most ``LIST_LIMIT``."""
-    values = items(values)
+    values = as_list(values)
     row.details[key] = [clean(v) for v in values[:LIST_LIMIT] if isinstance(v, str)]
     if len(values) > LIST_LIMIT:
         row.details["flags"].append("list-length-limit")
@@ -201,7 +195,7 @@ def stamped(row, **times):
 def executable(argv) -> str:
     """The program only, as ``agent-mcp`` does: arguments can hold unlabelled credentials (bot tokens in URLs,
     positional keys, owner IDs, ``-p<password>``, ``-u user:password``) that redaction cannot recognise."""
-    values = items(argv)
+    values = as_list(argv)
     return values[0] if values and isinstance(values[0], str) else ""
 
 
@@ -211,11 +205,11 @@ def tool(src, name, arguments, *, call_id="", timestamp=None, unit="", model="",
             arguments = json.loads(arguments)
         except (ValueError, RecursionError):
             yield src.note("invalid-tool-arguments", call_id=call_id)
-    args = mapping(arguments)
+    args = dict_or_empty(arguments)
     paths = []
     for key in ("path", "file_path", "filePath", "relativeWorkspacePath", "absolute_path", "paths", "file_paths"):
         value = args.get(key)
-        paths.extend([value] if isinstance(value, str) else items(value))
+        paths.extend([value] if isinstance(value, str) else as_list(value))
     if isinstance(patch, str):
         paths.extend(re.findall(r"^\*\*\* (?:Add File|Update File|Delete File|Move to): ([^\r\n]+)", patch, re.MULTILINE))
     command = args.get("command", args.get("cmd", ""))

@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from pathlib import Path
 
-from .._shared import sha256_text
+from .._shared import sha256_text, stable_json_sha256
 from .constants import (
     CONTAINER_SCAN_LIMIT,
     EMAIL_ATTACHMENT_PREVIEW_BYTES,
@@ -13,7 +13,6 @@ from .constants import (
     MAX_CONTAINER_CANDIDATES,
     MAX_MBOX_MESSAGES,
 )
-from .values import stable_email_sha256
 
 
 def attach_email_attachment_locators(
@@ -99,7 +98,7 @@ def email_attachment_source_viewer_locator(
             "deleted-mailbox-attachment-recovery-not-implemented",
         ],
     }
-    payload["locator_sha256"] = stable_email_sha256(payload)
+    payload["locator_sha256"] = stable_json_sha256(payload)
     return payload
 
 
@@ -139,7 +138,7 @@ def email_attachment_locator_profile(
             "deleted-mailbox-attachment-recovery-not-implemented",
         ],
     }
-    payload["profile_sha256"] = stable_email_sha256(payload)
+    payload["profile_sha256"] = stable_json_sha256(payload)
     return payload
 
 
@@ -169,7 +168,7 @@ def build_email_expansion_citation_manifest(
         message_citations.append(
             {
                 **message_payload,
-                "row_hash": stable_email_sha256(message_payload),
+                "row_hash": stable_json_sha256(message_payload),
                 "source_viewer_locator": {
                     "viewer": "email-message",
                     "source_path": str(source_path.resolve()),
@@ -233,7 +232,7 @@ def build_email_expansion_citation_manifest(
         },
         "validation_status": "implemented-validation-required",
     }
-    manifest["manifest_sha256"] = stable_email_sha256(manifest)
+    manifest["manifest_sha256"] = stable_json_sha256(manifest)
     return manifest
 
 
@@ -277,7 +276,7 @@ def email_attachment_citation(
     }
     return {
         **payload,
-        "row_hash": stable_email_sha256(payload),
+        "row_hash": stable_json_sha256(payload),
         "source_viewer_locator": locator,
         "validation_status": "attachment-metadata-citation-candidate",
     }
@@ -307,7 +306,7 @@ def email_container_candidate_citations(
             citations.append(
                 {
                     **payload,
-                    "row_hash": stable_email_sha256(payload),
+                    "row_hash": stable_json_sha256(payload),
                     "source_viewer_locator": {
                         "viewer": "bounded-container-string",
                         "source_path": str(source_path.resolve()),

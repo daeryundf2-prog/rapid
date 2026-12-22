@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
-
 PREFETCH_ROOT = ("Windows", "Prefetch")
 PROVIDER_NAME = "windows-prefetch"
 PARSER_VERSION = "prefetch-inventory-v10"
@@ -144,6 +142,3 @@ PREFETCH_HEADER_NAME_CHARS = 29  # 60-byte UTF-16 field: 29 characters + NUL
 # times and run count): v17 68 bytes, v23 156 bytes, v26 224 bytes, v30/31 212..224 bytes.
 PREFETCH_HEADER_SIZE = 0x54
 PREFETCH_FILE_INFORMATION_END = {17: 0x98, 23: 0xF0, 26: 0x130, 30: 0x130, 31: 0x130}
-
-
-FILETIME_EPOCH = datetime(1601, 1, 1, tzinfo=timezone.utc)

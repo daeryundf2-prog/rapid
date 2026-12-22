@@ -7,7 +7,7 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 from ....core.models import ArtifactRecord
-from ..._shared import counter_items
+from ..._shared import counter_items, mapping_field
 from .constants import (
     EVENTLOG_TRIAGE_PAYLOAD_MAX_CHARS,
     EVENTLOG_TRIAGE_TEXT_MAX_CHARS,
@@ -24,7 +24,6 @@ from .values import (
     filetime_to_iso_100ns,
     int_text,
     is_active_event_record,
-    mapping_field,
 )
 
 

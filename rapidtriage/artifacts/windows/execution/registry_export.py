@@ -8,10 +8,11 @@ from collections.abc import Iterable, Mapping
 from pathlib import Path
 
 from ....core.models import ArtifactRecord
-from ..._shared import file_hashes, parse_hex_bytes
+from ..._shared import file_hashes, normalize_key, parse_hex_bytes
 from ..._walk import iter_evidence_paths
 from ..common import build_forensic_review
 from ..os_account import decode_reg_export
+from ..row_values import first_value
 from .amcache_evidence import (
     amcache_entry_evidence,
     amcache_report_citation_manifest,
@@ -61,9 +62,7 @@ from .values import (
     display_name_for_execution_key,
     execution_device_path,
     first_hash_value,
-    first_value,
     looks_like_executable_path,
-    normalize_key,
     parse_timestamp_value,
 )
 

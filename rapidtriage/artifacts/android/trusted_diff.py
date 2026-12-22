@@ -2,8 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
-
+from .._shared import trusted_field_reader
 from .constants import ANDROID_TRUSTED_DIFF_BLOCKERS, ANDROID_TRUSTED_TOOLS
 
 
@@ -89,25 +88,3 @@ def index_android_trusted_rows(rows: list[dict[str, object]]) -> dict[str, dict[
             "source_sha256": source_sha256,
         }
     return indexed
-
-
-def trusted_field_reader(row: dict[str, object]) -> Callable[..., str]:
-    """Reader of a trusted-diff row: the first non-empty field among some aliases, normalized for comparison."""
-    normalized = {normalize_android_key(key): value for key, value in row.items()}
-
-    def field(*aliases: str) -> str:
-        for alias in aliases:
-            value = normalized.get(normalize_android_key(alias))
-            if value not in (None, ""):
-                return normalized_android_diff_value(value)
-        return ""
-
-    return field
-
-
-def normalize_android_key(value: object) -> str:
-    return "".join(ch for ch in str(value).lower() if ch.isalnum())
-
-
-def normalized_android_diff_value(value: object) -> str:
-    return " ".join(str(value or "").strip().lower().replace("\\", "/").split())

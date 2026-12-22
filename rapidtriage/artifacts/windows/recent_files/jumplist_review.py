@@ -6,16 +6,13 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 from ....core.forensic_accuracy import build_accuracy_gate
+from ..._shared import mapping_field, stable_json_sha256
 from .cfb import CFB_SIGNATURE
 from .constants import (
     JUMPLIST_CAPABILITIES,
     JUMPLIST_COMMERCIAL_BLOCKERS,
     PARSER_VERSION,
     QC_PREP_JUMPLIST_ITEM,
-)
-from .values import (
-    mapping_field,
-    recent_stable_sha256,
 )
 
 
@@ -130,7 +127,7 @@ def jumplist_destlist_depth_manifest(details: Mapping[str, object]) -> dict[str,
         },
         "source": source,
         "container_identity": container_identity,
-        "container_identity_hash": recent_stable_sha256(container_identity),
+        "container_identity_hash": stable_json_sha256(container_identity),
         "destlist_decoding": {
             "parse_status": str(details.get("destlist_parse_status") or ""),
             "stream_count": int(details.get("destlist_stream_count") or 0),
@@ -220,7 +217,7 @@ def jumplist_destlist_depth_manifest(details: Mapping[str, object]) -> dict[str,
             "diff embedded LNK and DestList entries against JLECmd/LECmd output",
         ],
     }
-    manifest_payload["manifest_sha256"] = recent_stable_sha256(manifest_payload)
+    manifest_payload["manifest_sha256"] = stable_json_sha256(manifest_payload)
     return manifest_payload
 
 

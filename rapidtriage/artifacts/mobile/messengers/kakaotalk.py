@@ -5,6 +5,8 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
+from ....core.report_grade import as_list, as_mapping
+from ..._shared import optional_text
 from ..constants import (
     KAKAOTALK_BIGBANG_RELEASE_BUILD,
     KAKAOTALK_BIGBANG_RELEASE_DATE,
@@ -16,9 +18,6 @@ from ..constants import (
 from ..helpers import (
     classify_kakaotalk_export_attachment,
     first_value,
-    list_or_empty,
-    mapping_or_empty,
-    optional_text,
     source_record_id,
     version_at_least,
 )
@@ -124,10 +123,10 @@ def build_kakaotalk_parser_manifest(
         if isinstance(details.get("kakaotalk_compatibility_assessment"), Mapping)
         else kakaotalk_compatibility_assessment(optional_text(details.get("app_version")))
     )
-    database_profile = mapping_or_empty(details.get("kakaotalk_database_review_profile"))
-    message_profile = mapping_or_empty(details.get("kakaotalk_message_review_profile"))
-    validation = mapping_or_empty(details.get("validation_checks"))
-    table_summaries = list_or_empty(details.get("table_summaries"))
+    database_profile = as_mapping(details.get("kakaotalk_database_review_profile"))
+    message_profile = as_mapping(details.get("kakaotalk_message_review_profile"))
+    validation = as_mapping(details.get("validation_checks"))
+    table_summaries = as_list(details.get("table_summaries"))
     selected_track = optional_text(
         compatibility.get("strategy_profile", {}).get("selected_track")
         if isinstance(compatibility.get("strategy_profile"), Mapping)
@@ -250,22 +249,22 @@ def build_kakaotalk_report_grade_validation_plan(
     source_path: Path,
     details: Mapping[str, object],
 ) -> dict[str, object]:
-    parser_manifest = mapping_or_empty(details.get("kakaotalk_parser_manifest"))
-    messenger_manifest = mapping_or_empty(details.get("messenger_export_framework_manifest"))
-    database_profile = mapping_or_empty(details.get("kakaotalk_database_review_profile"))
+    parser_manifest = as_mapping(details.get("kakaotalk_parser_manifest"))
+    messenger_manifest = as_mapping(details.get("messenger_export_framework_manifest"))
+    database_profile = as_mapping(details.get("kakaotalk_database_review_profile"))
     compatibility = (
         details.get("kakaotalk_compatibility_assessment")
         if isinstance(details.get("kakaotalk_compatibility_assessment"), Mapping)
         else kakaotalk_compatibility_assessment(optional_text(details.get("app_version")))
     )
-    row_citation = mapping_or_empty(parser_manifest.get("row_citation"))
-    source_locator = mapping_or_empty(row_citation.get("source_viewer_locator"))
+    row_citation = as_mapping(parser_manifest.get("row_citation"))
+    source_locator = as_mapping(row_citation.get("source_viewer_locator"))
     issue_ids = {
         str(item.get("id"))
         for item in details.get("chat_app_issue_matrix", [])
         if isinstance(item, Mapping)
     }
-    table_summaries = list_or_empty(details.get("table_summaries"))
+    table_summaries = as_list(details.get("table_summaries"))
     source_sha256 = optional_text(source_hashes.get("sha256"))
     message_hash_present = bool(optional_text(details.get("message_text_sha256")))
     message_pivots_present = any(

@@ -16,11 +16,11 @@ from ....core.recovery import (
     CANDIDATE_KIND_EXISTING,
     build_recovery_record,
 )
+from ..._shared import flag_names
 from ..._walk import sorted_evidence_files
 from ..common import build_forensic_review
 from .constants import NTFS_FILE_ATTRIBUTE_NAMES, PARSER_VERSION, PROVIDER_NAME
 from .source_files import file_hashes, read_prefix
-from .values import flag_names
 
 INDX_SCAN_LIMIT = 64 * 1024 * 1024
 INDX_ENTRY_LOCATOR_MIN_BYTES = 0x52  # entry header + $FILE_NAME header: enough to see the entry

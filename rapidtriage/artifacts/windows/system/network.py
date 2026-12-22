@@ -9,7 +9,7 @@ from pathlib import Path
 from ....core.audit import compute_sha256
 from ....core.models import ArtifactRecord
 from ....core.safe_xml import UnsafeXmlError, safe_xml_parse
-from ..._shared import hashed_source_or_refusal
+from ..._shared import hashed_source_or_refusal, local_name, mapping_field
 from ..._walk import sorted_evidence_files
 from ..common import isoformat_from_timestamp
 from .constants import (
@@ -23,8 +23,6 @@ from .review import (
 from .values import (
     decode_text_auto,
     first_text,
-    local_name,
-    mapping_field,
     preview_text,
     read_lines,
     source_details,

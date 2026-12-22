@@ -5,8 +5,9 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 
 from ....core.filetime import FILETIME_TICKS_PER_SECOND, filetime_to_iso_7
+from ..._shared import mapping_field
 from .mft_attributes import MFT_TIMESTAMP_STOMPING_FIELDS
-from .values import _FILETIME_TICKS_MAX, mapping_field
+from .values import _FILETIME_TICKS_MAX
 
 
 def mft_timestamp_validation(attributes: Mapping[str, object]) -> dict[str, object]:

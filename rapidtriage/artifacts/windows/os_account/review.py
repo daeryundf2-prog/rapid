@@ -5,13 +5,13 @@ from __future__ import annotations
 from collections.abc import Mapping
 
 from ....core.forensic_accuracy import build_accuracy_gate
+from ..._shared import stable_json_sha256_lossy
 from .constants import (
     OS_ACCOUNT_DIFF_REQUIRED_FIELDS,
     OS_ACCOUNT_NATIVE_CAPABILITIES,
     OS_ACCOUNT_REPORT_GRADE_BLOCKERS,
     QC_PREP_SAM_SECURITY_SYSTEM_ITEM,
 )
-from .values import stable_os_account_json_sha256
 
 
 def account_privilege_deep_parse_profile(
@@ -305,7 +305,7 @@ def sam_security_system_validation_profile(
             "replay or independently validate SAM/SECURITY/SYSTEM transaction logs",
         ],
     }
-    profile["profile_sha256"] = stable_os_account_json_sha256(profile)
+    profile["profile_sha256"] = stable_json_sha256_lossy(profile)
     return profile
 
 

@@ -5,6 +5,8 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
+from ....core.report_grade import as_list
+from ..._shared import optional_text
 from ..constants import (
     CHAT_APP_GAP_IDS,
     CHAT_APP_PROFILES,
@@ -13,13 +15,7 @@ from ..constants import (
     MAX_SQLITE_TABLES,
 )
 from ..detect import service_family
-from ..helpers import (
-    chat_app_gap_ids,
-    list_or_empty,
-    optional_text,
-    source_record_id,
-    stable_mobile_sha256,
-)
+from ..helpers import chat_app_gap_ids, source_record_id, stable_mobile_sha256
 from ..validation_plans import seal_manifest
 
 
@@ -44,7 +40,7 @@ def build_messenger_export_framework_manifest(
         source_path=source_path,
         details=details,
     )
-    raw_table_summaries = list_or_empty(details.get("table_summaries"))
+    raw_table_summaries = as_list(details.get("table_summaries"))
     table_citations = [
         messenger_table_citation(
             service=service,

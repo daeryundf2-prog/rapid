@@ -6,7 +6,7 @@ import sqlite3
 from pathlib import Path
 
 from ...core.sqlite_snapshot import open_sqlite_snapshot
-from .._shared import read_prefix
+from .._shared import read_prefix, sqlite_table_names
 from .constants import MAX_ANDROID_SQLITE_COLUMNS, MAX_ANDROID_SQLITE_TABLES
 
 
@@ -110,7 +110,7 @@ def build_android_sqlite_schema_inventory(path: Path) -> dict[str, object]:
         # created next to the evidence file.
         with open_sqlite_snapshot(path, provenance=provenance) as connection:
             opened = True
-            for table_name in android_sqlite_table_names(connection)[:MAX_ANDROID_SQLITE_TABLES]:
+            for table_name in sqlite_table_names(connection)[:MAX_ANDROID_SQLITE_TABLES]:
                 columns = android_sqlite_columns(connection, table_name)[:MAX_ANDROID_SQLITE_COLUMNS]
                 tables.append(
                     {
@@ -181,13 +181,6 @@ def android_table_artifact_family(table_name: str, columns: list[str]) -> str:
     if any(token in haystack for token in ("account", "token", "password", "secret", "credential")):
         return "credential-or-account"
     return "other"
-
-
-def android_sqlite_table_names(connection: sqlite3.Connection) -> list[str]:
-    rows = connection.execute(
-        "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name"
-    ).fetchall()
-    return [str(row[0]) for row in rows]
 
 
 def android_sqlite_columns(connection: sqlite3.Connection, table_name: str) -> list[str]:

@@ -8,7 +8,7 @@ import sqlite3
 from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 
-from .._shared import sha256_text
+from .._shared import normalize_key, optional_text, sha256_text
 from .constants import (
     CHAT_APP_GAP_IDS,
 )
@@ -89,14 +89,6 @@ def normalize_keys(row: Mapping[str, object]) -> dict[str, object]:
         canonical = normalize_key(key)
         normalized[canonical] = value
     return normalized
-
-
-def normalize_key(key: object) -> str:
-    return "".join(character for character in str(key).lower() if character.isalnum())
-
-
-def normalized_mobile_diff_value(value: object) -> str:
-    return " ".join(str(value or "").strip().lower().replace("\\", "/").split())
 
 
 def classify_kakaotalk_export_attachment(media_reference: str, attachment_name: str, message_type: str) -> str:
@@ -668,17 +660,3 @@ def unique_non_empty(values: Iterable[str]) -> list[str]:
         if value and value not in result:
             result.append(value)
     return result
-
-
-def mapping_or_empty(value: object) -> Mapping[str, object]:
-    return value if isinstance(value, Mapping) else {}
-
-
-def list_or_empty(value: object) -> list[object]:
-    return value if isinstance(value, list) else []
-
-
-def optional_text(value: object) -> str:
-    if value in (None, ""):
-        return ""
-    return str(value)

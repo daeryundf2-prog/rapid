@@ -42,6 +42,7 @@ from pathlib import Path
 from ...core.link_safe_walk import entry_is_directory_link
 from ...core.models import ArtifactRecord
 from ...core.sqlite_snapshot import open_sqlite_snapshot
+from .._shared import quote_sqlite_identifier
 from .._walk import iter_evidence_paths
 from .system_extras import (
     AV_NEGATIVE,
@@ -677,10 +678,6 @@ def _threat_name(rest: str) -> str:
     return threat
 
 
-def _quote(name: str) -> str:
-    return '"' + name.replace('"', '""') + '"'
-
-
 def _pick(columns: list[str], words: tuple[str, ...], prefer: str = "") -> str:
     lowered = [(column, column.lower()) for column in columns]
     if prefer:
@@ -740,7 +737,7 @@ def sqlite_detection_records(
         for table in tables:
             if table.lower().startswith("sqlite_"):
                 continue
-            columns = [str(row[1]) for row in connection.execute(f"PRAGMA table_info({_quote(table)})")]
+            columns = [str(row[1]) for row in connection.execute(f"PRAGMA table_info({quote_sqlite_identifier(table)})")]
             names = [table.lower(), *(column.lower() for column in columns)]
             if not any(word in name for name in names for word in SQL_DETECT_WORDS):
                 continue
@@ -752,7 +749,7 @@ def sqlite_detection_records(
             threat_column = _pick(columns, ("threat", "malware", "virus", "detect"), prefer="name")
             action_column = _pick(columns, SQL_ACTION_WORDS)
             secret_columns = {column for column in columns if is_secret_column(column)}
-            cursor = connection.execute(f"SELECT rowid, * FROM {_quote(table)} LIMIT ?", (limit - len(records),))
+            cursor = connection.execute(f"SELECT rowid, * FROM {quote_sqlite_identifier(table)} LIMIT ?", (limit - len(records),))
             for row in cursor:
                 cells = dict(zip(columns, row[1:]))
                 stamp, timezone = sql_time_value(cells.get(time_column)) if time_column else ("", "")
@@ -811,4 +808,3 @@ def _error_record(provider: str, path: Path, exc: BaseException, *, product: tup
         }
     )
     return make_record(provider, DETECTION_TYPE, path, details)
-

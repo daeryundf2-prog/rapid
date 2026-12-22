@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 
+from .._shared import mapping_field, optional_text, stable_text_or_json_sha256
 from .constants import (
     CLOUD_QC_PREP_CONTRACTS,
     CLOUD_QC_PREP_GOALS,
@@ -12,13 +13,7 @@ from .constants import (
     PARSER_VERSION,
 )
 from .validation_slots import external_slot, row_slot
-from .values import (
-    mapping_field,
-    optional_text,
-    present_pivots,
-    stable_cloud_json_sha256,
-    text_fields,
-)
+from .values import present_pivots, text_fields
 
 
 def build_google_takeout_parser_manifest(
@@ -87,7 +82,7 @@ def build_google_takeout_parser_manifest(
         "source_sha256": source_hashes.get("sha256", ""),
         "row_citation": {
             **row_payload,
-            "row_hash": stable_cloud_json_sha256(row_payload),
+            "row_hash": stable_text_or_json_sha256(row_payload),
             "source_viewer_locator": {
                 "viewer": "google-takeout-product-row",
                 "source_path": source_path,
@@ -156,7 +151,7 @@ def build_google_takeout_parser_manifest(
         ],
         "reporting_status": "google-takeout-review-ready-not-commercial-grade",
     }
-    manifest["manifest_sha256"] = stable_cloud_json_sha256(manifest)
+    manifest["manifest_sha256"] = stable_text_or_json_sha256(manifest)
     return manifest
 
 
@@ -224,7 +219,7 @@ def _google_takeout_row_slots(
                 "thread_root_id": optional_text(details.get("thread_root_id")),
                 "thread_parent_id": optional_text(details.get("thread_parent_id")),
                 "normalized_thread_subject": optional_text(details.get("normalized_thread_subject")),
-                "thread_profile_hash": stable_cloud_json_sha256(thread_profile) if thread_profile else "",
+                "thread_profile_hash": stable_text_or_json_sha256(thread_profile) if thread_profile else "",
             },
             required_before_report=[
                 "diff Gmail Message-ID, References, and In-Reply-To against native/provider export"
@@ -403,7 +398,7 @@ def build_google_takeout_report_grade_validation_plan(
             "attach independent review before commercial-grade or testimony-grade claims",
         ],
     }
-    plan["manifest_sha256"] = stable_cloud_json_sha256(plan)
+    plan["manifest_sha256"] = stable_text_or_json_sha256(plan)
     return plan
 
 

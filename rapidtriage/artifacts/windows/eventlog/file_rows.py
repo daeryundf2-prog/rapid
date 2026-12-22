@@ -7,7 +7,7 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 from ....core.models import ArtifactRecord
-from ..._shared import file_hashes, read_prefix
+from ..._shared import file_hashes, read_prefix, regex_candidates
 from .binxml_decoder import EVTX_DECODED_BINXML_STATUS, EVTX_NATIVE_DECODER_VERSION
 from .constants import (
     ETL_IP_RE,
@@ -33,7 +33,6 @@ from .values import (
     event_record,
     extract_ascii_strings,
     extract_utf16le_strings,
-    regex_text_candidates,
     unique_texts,
 )
 
@@ -168,9 +167,9 @@ def build_etl_trace_inventory_record(path: Path) -> ArtifactRecord:
     blob = read_prefix(path, ETL_SCAN_LIMIT)
     strings = unique_texts([*extract_ascii_strings(blob), *extract_utf16le_strings(blob)])
     provider_hints = [hint for hint in ETL_PROVIDER_HINTS if any(hint.lower() in value.lower() for value in strings)]
-    url_candidates = regex_text_candidates(strings, ETL_URL_RE)[:50]
-    path_candidates = regex_text_candidates(strings, ETL_WINDOWS_PATH_RE)[:50]
-    ip_candidates = regex_text_candidates(strings, ETL_IP_RE)[:50]
+    url_candidates = regex_candidates(strings, ETL_URL_RE)[:50]
+    path_candidates = regex_candidates(strings, ETL_WINDOWS_PATH_RE)[:50]
+    ip_candidates = regex_candidates(strings, ETL_IP_RE)[:50]
     trace_families = etl_trace_families(provider_hints, strings)
     validation_checks = {
         "source_file_readable": bool(blob),

@@ -10,10 +10,10 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 from ....core.safe_xml import UnsafeXmlError, safe_xml_fromstring
+from ..._shared import local_name
 from ..._walk import sorted_evidence_files
 from .provider_identity import PROVIDER_MESSAGE_FAMILIES, resolved_event_provider
 from .values import normalize_event_id, normalize_key
-from .xml_values import strip_namespace
 
 MESSAGE_CATALOG_AUTO_SUFFIXES = {".man"}
 MESSAGE_CATALOG_AUTO_NAME_HINTS = (
@@ -166,11 +166,11 @@ def event_message_manifest_entries(path: Path, text: str) -> list[tuple[str, str
     string_table: dict[str, str] = {}
     string_culture: dict[str, str] = {}
     for resource in root.iter():
-        if strip_namespace(resource.tag).lower() != "resources":
+        if local_name(resource.tag).lower() != "resources":
             continue
         culture = str(resource.attrib.get("culture") or resource.attrib.get("Culture") or "")
         for child in resource.iter():
-            if strip_namespace(child.tag).lower() != "string":
+            if local_name(child.tag).lower() != "string":
                 continue
             string_id = str(child.attrib.get("id") or child.attrib.get("Id") or "")
             value = str(child.attrib.get("value") or child.attrib.get("Value") or "")
@@ -181,7 +181,7 @@ def event_message_manifest_entries(path: Path, text: str) -> list[tuple[str, str
 
     entries: list[tuple[str, str, dict[str, object]]] = []
     for provider in root.iter():
-        if strip_namespace(provider.tag).lower() != "provider":
+        if local_name(provider.tag).lower() != "provider":
             continue
         provider_name = str(
             provider.attrib.get("name")
@@ -199,7 +199,7 @@ def event_message_manifest_entries(path: Path, text: str) -> list[tuple[str, str
         }
         manifest_value_maps = event_manifest_value_maps(provider, string_table)
         for event in provider.iter():
-            if strip_namespace(event.tag).lower() != "event":
+            if local_name(event.tag).lower() != "event":
                 continue
             event_id = str(
                 event.attrib.get("value")
@@ -256,14 +256,14 @@ def manifest_message_string_id(message_ref: str) -> str:
 def event_manifest_template_field_specs(provider: ET.Element) -> dict[str, list[dict[str, str]]]:
     templates: dict[str, list[dict[str, str]]] = {}
     for template in provider.iter():
-        if strip_namespace(template.tag).lower() != "template":
+        if local_name(template.tag).lower() != "template":
             continue
         template_id = str(template.attrib.get("tid") or template.attrib.get("Tid") or template.attrib.get("id") or "")
         if not template_id:
             continue
         fields: list[dict[str, str]] = []
         for child in template:
-            if strip_namespace(child.tag).lower() not in {"data", "userdata"}:
+            if local_name(child.tag).lower() not in {"data", "userdata"}:
                 continue
             name = str(child.attrib.get("name") or child.attrib.get("Name") or "")
             if name:
@@ -289,7 +289,7 @@ def event_manifest_value_maps(
 ) -> dict[str, dict[str, object]]:
     value_maps: dict[str, dict[str, object]] = {}
     for value_map in provider.iter():
-        map_kind = strip_namespace(value_map.tag).lower()
+        map_kind = local_name(value_map.tag).lower()
         if map_kind not in {"valuemap", "bitmap"}:
             continue
         map_name = str(value_map.attrib.get("name") or value_map.attrib.get("Name") or "")
@@ -297,7 +297,7 @@ def event_manifest_value_maps(
             continue
         entries: dict[str, dict[str, str]] = {}
         for item in value_map:
-            if strip_namespace(item.tag).lower() != "map":
+            if local_name(item.tag).lower() != "map":
                 continue
             raw_value = str(item.attrib.get("value") or item.attrib.get("Value") or "")
             if not raw_value:

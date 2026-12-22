@@ -5,12 +5,13 @@ from __future__ import annotations
 from collections import Counter
 from collections.abc import Mapping, Sequence
 
+from ..._shared import stable_json_sha256_lossy
 from .constants import (
     OS_ACCOUNT_DIFF_COMPARE_FIELDS,
     OS_ACCOUNT_DIFF_REQUIRED_FIELDS,
     PARSER_VERSION,
 )
-from .values import rid_decimal, stable_os_account_json_sha256
+from .values import rid_decimal
 
 
 def sam_security_context_manifest(
@@ -23,7 +24,7 @@ def sam_security_context_manifest(
     validation_checks: Mapping[str, object],
     report_grade: Mapping[str, object],
 ) -> dict[str, object]:
-    row_hashes = [stable_os_account_json_sha256(dict(row)) for row in security_context_rows]
+    row_hashes = [stable_json_sha256_lossy(dict(row)) for row in security_context_rows]
     context_counts = Counter(str(row.get("context_type") or "") for row in security_context_rows if row.get("context_type"))
     high_risk_privileges = sorted(
         {
@@ -53,7 +54,7 @@ def sam_security_context_manifest(
         "context_summary": {
             "row_count": len(security_context_rows),
             "row_hashes": row_hashes,
-            "row_hash_manifest_sha256": stable_os_account_json_sha256(row_hashes),
+            "row_hash_manifest_sha256": stable_json_sha256_lossy(row_hashes),
             "context_type_counts": dict(sorted(context_counts.items())),
             "privileged_group_count": int(security_context.get("privileged_group_count") or 0),
             "inherited_privilege_count": int(security_context.get("inherited_privilege_count") or 0),
@@ -102,7 +103,7 @@ def sam_security_context_manifest(
             "safe_for_case_db_indexing": True,
         },
     }
-    manifest["manifest_sha256"] = stable_os_account_json_sha256(manifest)
+    manifest["manifest_sha256"] = stable_json_sha256_lossy(manifest)
     return manifest
 
 
@@ -130,7 +131,7 @@ def sam_security_system_row_manifest(
         for key, value in sorted(evidence.items())
         if value not in ("", None, [], {})
     }
-    row_identity_hash = stable_os_account_json_sha256(
+    row_identity_hash = stable_json_sha256_lossy(
         {
             "row_type": normalized_row_type,
             "identity": normalized_identity,
@@ -178,7 +179,7 @@ def sam_security_system_row_manifest(
             "safe_for_case_db_indexing": True,
         },
     }
-    manifest["manifest_sha256"] = stable_os_account_json_sha256(manifest)
+    manifest["manifest_sha256"] = stable_json_sha256_lossy(manifest)
     return manifest
 
 
