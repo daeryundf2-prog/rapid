@@ -538,7 +538,7 @@ class HostileInputRegressionTests(unittest.TestCase):
                     raise RecursionError("synthetic")
                 return original(record, **kwargs)
 
-            with mock.patch.object(messenger_module, "classify_object", flaky):
+            with mock.patch.object(messenger_module.provider, "classify_object", flaky):
                 rows = collect(root)
             errors = by_app(rows, "slack", "chat-parse-error")
             self.assertEqual([(Path(str(row["path"])).name, details(row)["error_type"]) for row in errors], [("000003.log", "RecursionError")])
