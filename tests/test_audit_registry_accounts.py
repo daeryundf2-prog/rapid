@@ -93,5 +93,23 @@ class TimeZoneTransitionTests(unittest.TestCase):
         self.assertEqual([rule[name] for name in ("month", "day", "hour", "minute", "day_of_week")], [4, 1, 23, 59, 4])
 
 
+class UsbInstallDateTests(CollectorTestCase):
+    def test_first_install_is_property_101(self) -> None:
+        """devpkey.h: {83da6326-97a6-4088-9453-a1923f573b29} 100 = InstallDate (last installed), 101 = FirstInstallDate,
+        102 = LastArrivalDate, 103 = LastRemovalDate; the registry names the subkeys in hexadecimal."""
+        root = Key("ROOT")
+        root.path("Select").value("Current", REG_DWORD, dword(1))
+        instance = root.path("ControlSet001\\Enum\\USBSTOR\\Disk&Ven_A&Prod_B&Rev_1\\SN1&0")
+        for index, code in enumerate((100, 101, 102, 103)):
+            instance.path(f"Properties\\{{83da6326-97a6-4088-9453-a1923f573b29}}\\{code:04X}").value(
+                "", 0xFFFF0010, struct.pack("<Q", UNIX_EPOCH_FILETIME + index * 864_000_000_000)
+            )
+        (row,) = self.hive_rows("Windows/System32/config/SYSTEM", HiveWriter().build(root))["windows-usb-device"]
+        self.assertEqual(
+            [row[name] for name in ("install_at", "first_install_at", "last_arrival_at", "last_removal_at")],
+            [f"1970-01-0{day}T00:00:00+00:00" for day in (1, 2, 3, 4)],
+        )
+
+
 if __name__ == "__main__":
     unittest.main()
