@@ -51,7 +51,7 @@ original_path: string
 reason: string
 }[]
 /**
- * Run stage reuse binding a --resume run must match: evidence identity digest, input fingerprint, stage options digest; an artifacts or extract output of another build (package_source_sha256, python_version) is reused and named in the run summary
+ * Run stage reuse binding a --resume run must match: evidence identity digest, input fingerprint, stage options digest
  */
 stage_reuse?: {
 [k: string]: string | undefined

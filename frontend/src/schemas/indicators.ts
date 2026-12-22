@@ -183,7 +183,7 @@ severity?: (string | null)
 rule_provenance?: unknown[]
 }[]
 /**
- * Run stage reuse binding a --resume run must match: evidence identity digest, input fingerprint, stage options digest, producing build (package_source_sha256, python_version)
+ * Run stage reuse binding a --resume run must match: evidence identity digest, input fingerprint, stage options digest
  */
 stage_reuse?: {
 [k: string]: string | undefined
