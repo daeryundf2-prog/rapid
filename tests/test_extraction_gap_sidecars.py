@@ -39,6 +39,7 @@ from rapidtriage.core.extraction_failures.sidecars import (
     load_extraction_inode_index,
 )
 from rapidtriage.core.extraction_failures.stage_files import (
+    EXTRACTION_FAILURES_NAME,
     EXTRACTION_INODE_MAP_NAME,
     GAP_RECOVERY_SUMMARY_NAME,
     ZERO_BYTE_LISTING_NAME,
@@ -65,6 +66,7 @@ class ListingClassTests(unittest.TestCase):
             ("d/d 45-144-1", "Users/dir", "directory"),
             ("d/d 45-160-4", "Users/dir:other", "directory"),
             ("d/r 45", "Users/reused", "directory"),
+            ("r/r 45-128-1", "Users/x.doc", "content"),
         ):
             with self.subTest(meta=meta, name=name):
                 (entry,) = parse_fls_listing_bytes(fls_row(meta, name, 9))
@@ -189,6 +191,23 @@ class GapRecoverySidecarTests(TempCase):
             self.assertEqual(row.modified_at, "2024-10-07T22:23:30+00:00")
         self.assertEqual([row["stream_name"] for row in iter_recovered_ads_rows(self.root)], ["Zone.Identifier", "payload"])
         self.assertEqual(load_extraction_inode_index(self.root), {"users/evidence.txt": 64})
+
+    def test_a_name_without_metadata_is_reported_and_is_no_zero_byte_file(self) -> None:
+        """tsk_fs_name_print_long: without metadata it prints ``-`` as inode type, zero times and size 0."""
+        no_time = "0000-00-00 00:00:00 (UTC)"
+        listing = fls_row("r/- 45", "U/x.doc", 0, ts=no_time) + fls_row("r/r 46-128-1", "U/y.doc", 0, ts=no_time)
+
+        def runner(command, dest: Path) -> subprocess.CompletedProcess:
+            Path(dest).write_bytes(listing)
+            return subprocess.CompletedProcess(command, 0, b"", "")
+
+        summary = run_extraction_gap_recovery(stage=self.stage, extract_dir=self.root, image="x", offset_sector=0, stream_runner=runner)
+        zero = json.loads((self.stage / ZERO_BYTE_LISTING_NAME).read_text(encoding="utf-8"))
+        self.assertEqual([row["inode"] for row in zero["files"]], [46])
+        failures = json.loads((self.stage / EXTRACTION_FAILURES_NAME).read_text(encoding="utf-8"))["failures"]
+        self.assertEqual([(row["inode"], row["relative_path"], row["reason"]) for row in failures], [(45, "U/x.doc", "metadata-unavailable")])
+        self.assertEqual(summary["listing_class_counts"], {"size-unknown": 1, "zero-byte": 1})
+        self.assertIn("1 listed file names have no readable metadata", summary["warnings"][0])
 
     def test_damaged_sidecar_files_keep_the_readable_rows(self) -> None:
         self.run_recovery()

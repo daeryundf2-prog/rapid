@@ -514,6 +514,21 @@ def _resolve_failure_inodes(failures: Sequence[dict[str, object]], entries: Sequ
             row["candidate_inodes"] = [entry.inode for entry in hits[:16]]
 
 
+def _metadata_failures(entries: Sequence[FlsEntry]) -> list[dict[str, object]]:
+    """Allocated file names whose metadata the listing could not read: neither content nor size is known."""
+    return [
+        {
+            "path": None,
+            "relative_path": _json_text(entry.name_hint),
+            "reason": "metadata-unavailable",
+            "inode": entry.inode,
+            "name_lossy": entry.name_lossy,
+        }
+        for entry in entries
+        if entry.meta_type == "-" and classify_listing_entry(entry) == "size-unknown"
+    ]
+
+
 def _write_failures(stage: Path, failures: Sequence[Mapping[str, object]]) -> None:
     _write_json(
         stage / EXTRACTION_FAILURES_NAME,
@@ -577,6 +592,13 @@ def run_extraction_gap_recovery(
     extracted_inodes = {entry.inode for entry, _method in matches.values()}
 
     _resolve_failure_inodes(failures, entries)
+    without_metadata = _metadata_failures(entries)
+    if without_metadata:
+        failures.extend(without_metadata)
+        warnings.append(
+            f"{len(without_metadata)} listed file names have no readable metadata; size and content are unknown "
+            f"({EXTRACTION_FAILURES_NAME}, reason metadata-unavailable)"
+        )
     _write_failures(stage, failures)
 
     targets = select_long_path_targets(entries, extract_dir=extract_dir, failures=failures, extracted_inodes=extracted_inodes)

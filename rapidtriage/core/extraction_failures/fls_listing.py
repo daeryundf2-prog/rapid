@@ -192,6 +192,9 @@ def parse_fls_line(line: bytes, legacy_encoding: str | None = None) -> FlsEntry 
             size = int(tail[4])
         except ValueError:
             size = None
+        # WHY: for a name without metadata fls prints "-" as inode type and 0 in every column, which is no size (print_long).
+        if size == 0 and match.group("meta_type") == b"-":
+            size = None
     attr_type = match.group("attr_type")
     attr_id = match.group("attr_id")
     return FlsEntry(
