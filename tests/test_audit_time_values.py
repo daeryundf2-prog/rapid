@@ -13,6 +13,9 @@ from rapidtriage.artifacts.macos import MacOsSystemArtifactsProvider
 from rapidtriage.artifacts.windows.browser.chromium_profile import (
     collect_chromium_profile_rows,
 )
+from rapidtriage.artifacts.windows.browser.firefox import (
+    collect_firefox_profile_rows,
+)
 from rapidtriage.core.timeline.detail_events import iter_artifact_detail_events
 
 # 2023-11-14T22:13:20Z: Unix 1700000000 s, 978307200 s before it is the Mac epoch 2001, 11644473600 s the 1601 epoch.
@@ -101,6 +104,28 @@ class FieldMapTests(TempCase):
                 ("artifact-macos-quarantine-event-quarantine-added", "2023-11-14T22:13:29+00:00", "quarantine-added"),
             ],
         )
+
+
+class FirefoxDownloadTests(TempCase):
+    def test_download_start_is_the_download_visit(self) -> None:
+        """Firefox ``DownloadHistory.sys.mjs`` adds a TRANSITION_DOWNLOAD (7) visit dated ``download.startTime``. The same
+        URL opened a day later (type 1) moves ``moz_places.last_visit_date``, not the download."""
+        day = 86_400
+        sqlite_file(
+            self.root / "places.sqlite",
+            f"""CREATE TABLE moz_places (id INTEGER PRIMARY KEY, url TEXT, title TEXT, visit_count INTEGER, last_visit_date INTEGER);
+            CREATE TABLE moz_historyvisits (id INTEGER PRIMARY KEY, from_visit INTEGER, place_id INTEGER, visit_date INTEGER, visit_type INTEGER);
+            CREATE TABLE moz_anno_attributes (id INTEGER PRIMARY KEY, name TEXT);
+            CREATE TABLE moz_annos (id INTEGER PRIMARY KEY, place_id INTEGER, anno_attribute_id INTEGER, content TEXT, dateAdded INTEGER, lastModified INTEGER);
+            INSERT INTO moz_places VALUES (1, 'https://dl.example/a.zip', 'a.zip', 2, {UNIX_S + day}000000), (2, 'https://dl.example/b.zip', 'b.zip', 1, {UNIX_S + day}000000);
+            INSERT INTO moz_historyvisits VALUES (1, 0, 1, {UNIX_S}000000, 7), (2, 0, 1, {UNIX_S + day}000000, 1), (3, 0, 2, {UNIX_S + day}000000, 1);
+            INSERT INTO moz_anno_attributes VALUES (1, 'downloads/destinationFileURI'), (2, 'downloads/metaData');
+            INSERT INTO moz_annos VALUES (1, 1, 1, 'file:///C:/a.zip', {UNIX_S + 2}000000, 0), (2, 1, 2, '{{"state":1,"endTime":{UNIX_S + 5}000}}', {UNIX_S + 5}000000, 0),
+                (3, 2, 1, 'file:///C:/b.zip', {UNIX_S + 2}000000, 0);""",
+        )
+        rows = collect_firefox_profile_rows(provider="p", user="kim", profile="x.default", places_path=self.root / "places.sqlite")
+        times = [(row.details["started_at"], row.details["ended_at"]) for row in rows if row.artifact_type == "browser-download"]
+        self.assertEqual(times, [("2023-11-14T22:13:20+00:00", "2023-11-14T22:13:25+00:00"), ("2023-11-14T22:13:22+00:00", None)])
 
 
 if __name__ == "__main__":

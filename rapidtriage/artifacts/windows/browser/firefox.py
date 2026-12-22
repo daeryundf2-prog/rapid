@@ -29,6 +29,7 @@ from .values import (
     unix_millis_to_iso,
 )
 
+FIREFOX_VISIT_TYPE_DOWNLOAD = 7
 FIREFOX_VISIT_TYPES = {
     1: "LINK",
     2: "TYPED",
@@ -299,9 +300,14 @@ def firefox_download_rows(
             continue
         bucket = destinations if destination_id is not None and browser_int(row["anno_attribute_id"]) == destination_id else metadata
         bucket.setdefault(place_id, row)
-    visited: dict[int, object] = {}
-    if sqlite_table_exists(connection, "moz_places") and "last_visit_date" in sqlite_table_columns(connection, "moz_places"):
-        visited = {int(row["id"]): row["last_visit_date"] for row in connection.execute("SELECT id, last_visit_date FROM moz_places")}
+    started: dict[int, object] = {}
+    if {"place_id", "visit_date", "visit_type"} <= sqlite_table_columns(connection, "moz_historyvisits"):
+        started = dict(
+            connection.execute(
+                "SELECT place_id, MAX(visit_date) FROM moz_historyvisits WHERE visit_type = ? AND place_id IS NOT NULL GROUP BY place_id",
+                (FIREFOX_VISIT_TYPE_DOWNLOAD,),
+            ).fetchall()
+        )
     records: list[ArtifactRecord] = []
     for place_id in sorted(set(destinations) | set(metadata)):
         destination = destinations.get(place_id)
@@ -325,9 +331,9 @@ def firefox_download_rows(
         state = browser_int(payload.get("state"))
         file_size = browser_int(payload.get("fileSize")) or 0
         annotated_at = unix_micros_to_iso(anchor["dateAdded"])
-        # The TRANSITION_DOWNLOAD visit on the source URL is the download start
-        # (same field plaso reads); the annotation date is the fallback.
-        started_at = unix_micros_to_iso(visited.get(place_id)) or annotated_at
+        # The TRANSITION_DOWNLOAD visit on the source URL is the download start; the annotation date is the fallback.
+        # WHY: a place's last_visit_date also moves with every later ordinary visit, so it is no download timestamp.
+        started_at = unix_micros_to_iso(started.get(place_id)) or annotated_at
         records.append(
             firefox_download_record(
                 context,
