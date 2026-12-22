@@ -75,6 +75,15 @@ class MediaLinkTests(unittest.TestCase):
         self.assertEqual(self.link(media_reference="gone.jpg"), [("", "", ["unresolved-message-reference"], "unresolved-candidate")])
         self.assertEqual(self.link(text="IMG_0001.jpg"), [])
 
+    def test_a_name_inside_another_name_is_another_file(self) -> None:
+        """``1.jpg`` is not ``11.jpg``: a path or a name is matched at its ``/`` or ``\\`` borders."""
+        media = [{"media_path": "/DCIM/11.jpg"}, {"media_path": "C:\\export\\DCIM\\IMG_1.jpg.thumb"}]
+        for reference in ("1.jpg", "/DCIM/1.jpg", "IMG_1.jpg", "CIM/11.jpg.bak", "/"):
+            with self.subTest(reference=reference):
+                self.assertEqual([r["validation_status"] for r in build_message_media_links([{"media_reference": reference}], media)], ["unresolved-candidate"])
+        rows = build_message_media_links([{"media_reference": "dcim\\11.jpg"}], media)
+        self.assertEqual([(r["media_path"], r["matched_by"]) for r in rows], [("/DCIM/11.jpg", ["path-reference"])])
+
     def test_limit_counts_resolved_and_unresolved_links(self) -> None:
         messages = [{"message_id": str(n), "media_reference": ref} for n, ref in enumerate(("holiday.png", "gone.jpg", "voice.m4a"))]
         self.assertEqual([r["message_id"] for r in build_message_media_links(messages, self.MEDIA, limit=2)], ["0", "1"])
