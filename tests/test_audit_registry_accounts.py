@@ -684,6 +684,26 @@ class TaskRepetitionTests(CollectorTestCase):
         self.assertEqual([item["repetition_interval"] for item in record.details["trigger_details"]], ["PT1M", ""])
 
 
+class ExportControlSetTests(unittest.TestCase):
+    def test_select_names_the_control_set_of_an_export(self) -> None:
+        """``Select\\Current`` is the number of the control set in use; a hive export has no CurrentControlSet link."""
+        from rapidtriage.artifacts.windows.registry_depth import (
+            DepthStats,
+            iter_depth_rows,
+        )
+        from rapidtriage.artifacts.windows.registry_depth.reg_export import (
+            export_sources,
+        )
+
+        system = "HKEY_LOCAL_MACHINE\\SYSTEM"
+        lines = [f"[{system}\\Select]", '"Current"=dword:00000002']
+        for number, dll in ((1, "old.dll"), (2, "current.dll")):
+            lines += [f"[{system}\\ControlSet00{number}\\Control\\Session Manager\\KnownDLLs]", f'"x"="{dll}"']
+        (source,) = export_sources(lines)
+        (row,) = iter_depth_rows(source, DepthStats())
+        self.assertEqual((row.fields["dll_name"], row.fields["control_set"]), ("current.dll", "ControlSet002"))
+
+
 class FirewallLogTests(CollectorTestCase):
     def test_every_entry_is_counted(self) -> None:
         """pfirewall.log grows to its configured size (4,096 KB by default), far beyond 500 lines."""
