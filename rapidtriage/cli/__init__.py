@@ -30,7 +30,6 @@ from .helpers import (
     load_source_read_review_package,
     parse_named_cli_values,
     resolved_path,
-    warn_skipped_rules,
     write_kakaotalk_message_residue_csv,
 )
 from .parser import build_parser
@@ -67,7 +66,6 @@ def main(argv=None) -> int:
             rule_set = load_rule_set(resolved_path(args.rules))
         except (FileNotFoundError, OSError, json.JSONDecodeError, RuleConfigError) as exc:
             parser.error(f"invalid rules file: {exc}")
-        warn_skipped_rules(rule_set)
 
     handler = HANDLERS.get(args.command)
     if handler is not None:

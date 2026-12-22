@@ -1,8 +1,6 @@
 from __future__ import annotations
 
-import contextlib
 import hashlib
-import io
 import json
 import os
 import tempfile
@@ -231,12 +229,9 @@ rule BrowserDownloadIOC {
                 'rule Header { strings: $h = { 4D 5A } condition: $h at 0 }\n',
                 encoding="utf-8",
             )
-            stderr = io.StringIO()
-            with contextlib.redirect_stderr(stderr):
-                self.assertEqual(main(["run", str(root), "--mode", "hacking", "--rules", str(yara_rules), "--output-dir", str(output_dir)]), 0)
+            self.assertEqual(main(["run", str(root), "--mode", "hacking", "--rules", str(yara_rules), "--output-dir", str(output_dir)]), 0)
             expected = [{"rule": "Header", "reason": "$h is a hex string; YARA-lite reads only text strings"}]
             message = "규칙 1개는 지원하지 않는 구문이 있어 적용하지 않음 — Header: $h is a hex string; YARA-lite reads only text strings"
-            self.assertIn(f"경고: {message}", stderr.getvalue())
             summary = json.loads((output_dir / "rapidtriage-run-summary.json").read_text(encoding="utf-8"))
             validate(summary, load_schema("run-summary.schema.json"))
             self.assertPayloadHasRule(summary, "Usable")
