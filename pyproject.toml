@@ -50,11 +50,17 @@ dashcam = [
 full = [
   "rapidtriage[dashcam,columnar,kakaotalk,native-e01,web]",
 ]
-# In-process E01/Ex01 decoding: pyewf reads the segment set and
-# dissect.ntfs walks NTFS — no ewfmount/FUSE/Sleuth Kit required.
+# In-process E01/Ex01 decoding: pyewf (LGPL) reads the segment set and the Rust engine
+# rapid_extract_native walks NTFS — no ewfmount/FUSE/Sleuth Kit required.
+# dissect.util (Apache-2.0) decodes XPRESS-compressed ESE values (Windows.edb).
 native-e01 = [
-  "dissect.ntfs>=3.10",
+  "dissect.util>=3.0",
   "libewf-python>=20240506",
+]
+# Optional second NTFS engine for comparison and for images the Rust engine cannot read.
+# dissect.ntfs is AGPL-3.0-or-later: never add it to `full` or to anything we distribute.
+native-e01-reference = [
+  "dissect.ntfs>=3.10",
 ]
 # Console image decoding: source-thumbnail JPEGs and source-preview pixels
 # (size, pHash). Without it the console shows 썸네일 꺼짐(Pillow 없음).
@@ -72,14 +78,17 @@ test = [
   "httpx>=0.27",
   "hypothesis>=6.100,<7",
   "jsonschema>=4.0",
+  # scripts/third-party-notices.py parses SPDX expressions (packaging.licenses).
+  "packaging>=24.2",
   "pip-audit>=2.7",
   "pycryptodome>=3.20",
   # `python -m pytest` runner; the suites are unittest-style and also run under unittest discover.
   "pytest>=8",
   "ruff==0.16.*",
   "vulture>=2.11",
-  # dashcam_tools tests exercise cv2/numpy/tesseract paths; thumbnail tests need Pillow.
-  "rapidtriage[dashcam,web]",
+  # dashcam_tools tests exercise cv2/numpy/tesseract paths; thumbnail tests need Pillow;
+  # the E01 parity tests compare the Rust engine with dissect.ntfs.
+  "rapidtriage[dashcam,native-e01-reference,web]",
 ]
 columnar = [
   "pyarrow>=15",

@@ -26,6 +26,7 @@ from collections.abc import Callable, Iterable, Mapping
 from pathlib import Path
 
 from .. import telemetry
+from ..failures import explain_failure
 from ..json_safe import json_default
 from .plan import (
     HEARTBEAT_INTERVAL_SECONDS,
@@ -279,6 +280,7 @@ class RunProgress:
                 "stage": self._payload.get("stage"),
                 "error_type": type(exc).__name__,
                 "message": str(exc),
+                "failure": explain_failure(exc),
             }
             code = getattr(exc, "code", None)
             if isinstance(code, str) and code:
