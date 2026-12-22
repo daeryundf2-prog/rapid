@@ -10,7 +10,7 @@ existing browser row types:
 container              artifact type               fields
 =====================  ==========================  ========================================
 History, MSHist*       ``browser-history``          url, user (``Visited: user@url``), visit_count,
-                                                   last visited / created / modified / expires
+                                                   last visited (UTC or local), expires
 Content                ``browser-cache-entry``      url, response headers, cached file (INetCache)
                                                    size + SHA-256 when the file is present
 Cookies                ``browser-cookie``           host, path, created / last accessed / expires
@@ -19,7 +19,9 @@ iedownload             ``browser-download``         source URL and target path (
 =====================  ==========================  ========================================
 
 Other containers (``DOMStore``, ``feedplat``, ``iecompat`` …) are only counted in the
-decode summary. Times are FILETIME (100 ns since 1601-01-01 UTC). The reader does not
+decode summary. Times are FILETIME (100 ns since 1601-01-01 UTC), except ``ModifiedTime`` of an
+``MSHist*`` row: the last visit on the wall clock of the computer. ``AccessedTime`` is that visit in
+UTC in a daily container, and only the creation of the period in a weekly one. The reader does not
 replay the transaction log: a dirty database (``WebCacheV01.jfm`` next to it, dirty
 state in the header) may miss its newest rows; the summary carries that limitation.
 """
@@ -368,6 +370,38 @@ def _safe_rows(database: EseDatabase, table: EseTable, entry: dict[str, object])
         entry["error"] = f"{type(exc).__name__}"
 
 
+def is_daily_history(container: str) -> bool:
+    """``MSHist01<from><to>`` with one day between the two dates (``YYYYMMDD``)."""
+    period = re.fullmatch(r"mshist\d\d(\d{8})(\d{8})", container.lower())
+    if period is None:
+        return False
+    try:
+        start, end = (dt.date(int(day[:4]), int(day[4:6]), int(day[6:])) for day in period.groups())
+    except ValueError:
+        return False
+    return end - start == dt.timedelta(days=1)
+
+
+def _history_times(container: str, fields: dict[str, object]) -> tuple[str | None, str]:
+    """Set the visit times of a history row in ``fields``; returns its time and what that time is."""
+    accessed, modified = fields["accessed_at"], fields["modified_at"]
+    if container.lower() == "history":
+        fields["last_visited_at"] = accessed
+        return accessed or modified, "last-visited" if accessed else "modified"
+    # WHY: format: libmsiecf documents the second time of a daily and weekly history as the last visit in local time.
+    local = str(modified).removesuffix("+00:00") if modified else None
+    fields.update(modified_at=None, last_visited_local_at=local)
+    if is_daily_history(container):
+        fields["last_visited_at"] = accessed
+        if accessed or not local:
+            return accessed, "last-visited"
+    else:
+        fields.update(accessed_at=None, history_created_at=accessed, last_visited_at=local)
+    if local:
+        fields["timestamp_timezone"] = "local-unknown"
+    return local, "last-visited"
+
+
 def map_container_row(
     path: Path,
     mapped: str,
@@ -410,7 +444,8 @@ def map_container_row(
                 "hidden": False,
             }
         )
-        return mapped, accessed or modified, "last-visited" if accessed else "modified", common
+        timestamp, timestamp_kind = _history_times(container, common)
+        return mapped, timestamp, timestamp_kind, common
     if mapped == "browser-cookie":
         host, _, cookie_path = url.partition("/")
         common.update(

@@ -9,11 +9,14 @@ from __future__ import annotations
 import struct
 import tempfile
 import unittest
+import weakref
 from pathlib import Path
+from unittest.mock import patch
 
 from rapidtriage.artifacts.windows.os_account.native_sam import decode_sam_group_c
 from rapidtriage.artifacts.windows.registry import (
     NativeRegistryHive,
+    WindowsRegistryProvider,
     collect_reg_export,
     collect_registry_hive,
     iter_registry_free_cell_candidates,
@@ -1002,6 +1005,76 @@ class MergedFreeCellTests(CollectorTestCase):
             record.details["name"] for record in collect_registry_hive(hive) if record.artifact_type == "registry-deleted-cell-candidate"
         ]
         self.assertEqual(rows, ["First", "Gone", "Second"])
+
+    def test_cells_inside_a_cell_that_was_joined_twice_are_listed(self) -> None:
+        """A cell joined with its right neighbour covers it with its size; its own left neighbour then absorbs both. yarp
+        RegistryRecover.py goes on right after the name of a record: it finds 203,765 records in the COMPONENTS hive of
+        the CFReDS 2015 "Data Leakage Case" PC image, 61,349 of them before this rule."""
+
+        def vk(name: bytes) -> bytes:
+            return b"vk" + struct.pack("<HIIIHH", len(name), 0x80000004, 7, REG_DWORD, 1, 0) + name
+
+        left, middle, right = (self.cell(vk(name), free=True) for name in (b"Left", b"Middle", b"Right"))
+        joined = struct.pack("<i", len(middle) + len(right)) + middle[4:] + right
+        blob = self.with_free_bin(HiveWriter().build(Key("ROOT")), left + joined)
+        for engine in engines():
+            with self.subTest(engine):
+                opened = open_engine(blob, engine)
+                try:
+                    found, _stats = iter_registry_free_cell_candidates(opened)
+                finally:
+                    opened.close()
+                self.assertEqual([item["name"] for item in found], ["Left", "Middle", "Right"])
+
+    def test_a_components_hive_lists_a_part_of_its_deleted_cells_and_says_so(self) -> None:
+        """CFReDS "Data Leakage Case" (2015) PC image: COMPONENTS has 203,668 deleted cells (yarp: 203,765), all other hives
+        about 3,500. Only COMPONENTS is limited; cells with their own free cell come before those of a joined one."""
+
+        def vk(name: bytes) -> bytes:
+            return self.cell(b"vk" + struct.pack("<HIIIHH", len(name), 0x80000004, 7, REG_DWORD, 1, 0) + name, free=True)
+
+        blob = self.with_free_bin(HiveWriter().build(Key("ROOT")), vk(b"First") + vk(b"Joined"))
+        blob = self.with_free_bin(blob, vk(b"Second") + vk(b"Last"))
+        for name in ("COMPONENTS", "SOFTWARE"):
+            write_hive(self.root, name, blob)
+        with patch("rapidtriage.artifacts.windows.registry.provider.MAX_COMPONENTS_RECOVERY_CELLS", 2):
+            records = list(WindowsRegistryProvider().collect(self.root))
+        for artifact_type in ("registry-deleted-cell-candidate", "registry-value-recovery-candidate"):
+            rows = [(Path(row.path).name, row.details["name"]) for row in records if row.artifact_type == artifact_type]
+            self.assertEqual(
+                rows,
+                [("COMPONENTS", "First"), ("COMPONENTS", "Second")]
+                + [("SOFTWARE", name) for name in ("First", "Joined", "Second", "Last")],
+            )
+        hives = {Path(row.path).name: row.details for row in records if row.artifact_type == "registry-hive"}
+        walk = hives["COMPONENTS"]["native_walk"]
+        self.assertEqual((walk["free_cell_candidate_count"], walk["free_cell_shown_count"]), (4, 2))
+        self.assertIn("4개를 찾았고 그중 2개만", hives["COMPONENTS"]["deleted_cell_row_disclosure"])
+        self.assertNotIn("deleted_cell_rows_truncated", hives["SOFTWARE"])
+        summary = records[-1].details
+        self.assertEqual((summary["deleted_cell_found_count"], summary["deleted_cell_candidate_count"]), (8, 6))
+        self.assertEqual([(row["found"], row["shown"]) for row in summary["deleted_cell_row_limits"]], [(4, 2)])
+
+    def test_the_summary_does_not_keep_every_deleted_cell_row(self) -> None:
+        """CFReDS "Data Leakage Case" (2015) PC image: COMPONENTS alone gives more than 100,000 deleted cell rows of 8 KB;
+        the collector kept each one for the summary and ended with MemoryError at 1.5 GB."""
+        free = [
+            self.cell(b"vk" + struct.pack("<HIIIHH", 4, 0x80000004, 7, REG_DWORD, 1, 0) + b"Old%d" % index, free=True)
+            for index in range(3)
+        ]
+        write_hive(self.root, "SOFTWARE", self.with_free_bin(HiveWriter().build(Key("ROOT")), b"".join(free)))
+        alive: list[weakref.ref] = []
+        summary = {}
+        for record in WindowsRegistryProvider().collect(self.root):
+            if record.artifact_type in {"registry-deleted-cell-candidate", "registry-value-recovery-candidate"}:
+                alive.append(weakref.ref(record))
+            elif record.artifact_type == "registry-summary":
+                summary = record.details
+                self.assertEqual([ref() for ref in alive], [None] * 6)
+        self.assertEqual([row["name"] for row in summary["deleted_cell_candidates"]], ["Old0", "Old1", "Old2"])
+        self.assertEqual([row["value_type"] for row in summary["value_recovery_candidates"]], ["REG_DWORD"] * 3)
+        self.assertEqual(summary["summary_list_totals"]["value_recovery_candidates"], 3)
+        self.assertEqual([item["count"] for item in summary["native_report_grade_status_counts"]], [3])
 
 
 class CollectorLimitTests(CollectorTestCase):

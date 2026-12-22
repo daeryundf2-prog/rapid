@@ -1,5 +1,5 @@
 {
- "version": "eb3f2d6ff81374be",
+ "version": "28357c85aecb30ae",
  "families": [
   {
    "id": "sam-account",
@@ -20903,20 +20903,21 @@
    "id": "ntfs.si_before_fn",
    "family": "mft",
    "grade": "A",
-   "label_ko": "$SI 생성 < $FN 생성(타임스톰핑)",
-   "rationale_ko": "$STANDARD_INFORMATION 생성 시각이 $FILE_NAME 생성 시각보다 임계값 이상 앞섬: 사용자 모드 타임스톰핑.",
-   "false_positive_ko": "이동·복사, 설치기(시각 보존 복사).",
+   "label_ko": "만든 뒤 과거로 되돌린 $SI 시각(타임스톰핑)",
+   "rationale_ko": "USN에 생성(FILE_CREATE)이 기록된 파일의 속성만 따로 바뀌었고(BASIC_INFO_CHANGE), 지금의 $SI 생성·수정 시각이 그 생성과 $FN 생성보다 앞섬: 만든 뒤에 시각을 다시 씀. MFT 수정 시각까지 앞서거나 1980년 이전(원본일 수 없는 값)이면 A, 아니면 B, 1분 안팎에 5개 이상이면 한 등급 낮춤(1980년 이전 값은 제외). $SI 생성이 $FN 생성보다 앞서는 것만으로는 표시하지 않음(설치·압축 해제의 정상 모습).",
+   "false_positive_ko": "파일을 받은 뒤 원본 시각을 넣는 동기화·설치·복원 프로그램(주로 B·C). USN에 생성 기록이 남아 있지 않으면 판단하지 않음.",
    "sources": [
-    "https://www.inversecos.com/2022/04/defence-evasion-technique-timestomping.html",
-    "https://opus.bibliothek.uni-augsburg.de/opus4/117569",
-    "https://andreafortuna.org/2017/10/18/windows-forensics-usn-journal/",
-    "https://www.sans.org/blog/ntfs-i30-index-attributes-evidence-of-deleted-and-overwritten-files/",
-    "https://andreafortuna.org/2019/09/26/windows-forensics-analysis-of-recycle-bin-artifacts/"
+    "https://doi.org/10.1016/j.fsidi.2020.300920",
+    "https://doi.org/10.1145/3465481.3470016",
+    "https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-setfiletime",
+    "https://learn.microsoft.com/en-us/windows/win32/api/winioctl/ns-winioctl-usn_record_v2"
    ],
-   "version": 1,
-   "status": "verified",
+   "version": 2,
+   "status": "provisional",
    "params": {
-    "min_delta_seconds": 60
+    "min_delta_seconds": 60,
+    "batch_seconds": 60,
+    "batch_files": 5
    }
   },
   {
