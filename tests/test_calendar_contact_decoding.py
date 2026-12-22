@@ -3,18 +3,22 @@ database, recurrence exceptions and damaged files. All values are synthetic or R
 
 from __future__ import annotations
 
+import datetime as dt
 import hashlib
 import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
+from zoneinfo import ZoneInfo
 
 from rapidtriage.artifacts.email_pst import (
     collect_ics_file,
+    fallback_utc_offset,
     parse_ics_events,
     parse_ics_time,
 )
 from rapidtriage.artifacts.email_pst.calendar import parse_vcards
+from rapidtriage.artifacts.email_pst.constants import FIXED_TZ_OFFSETS
 
 
 def event(*lines: str) -> str:
@@ -155,6 +159,33 @@ class CalendarTimeTests(unittest.TestCase):
         ):
             with self.subTest(zone=zone):
                 self.assertEqual(without_tzdata("20240701T090000", zone)[0], expected)
+
+    def test_leap_second_is_the_last_second_of_its_minute(self) -> None:
+        """RFC 5545 3.3.12: without leap second support, second 60 is equivalent to second 59."""
+        self.assertEqual(parse_ics_time("20161231T235960Z", {})[0], "2016-12-31T23:59:59Z")
+        self.assertEqual(parse_ics_time("19970630T235960", {})[0], "1997-06-30T23:59:59")
+        self.assertEqual(parse_ics_time("20170101T085960", {"TZID": "Asia/Seoul"})[0], "2016-12-31T23:59:59Z")
+        self.assertEqual(parse_ics_time("20161231T235961Z", {})[0], "")
+
+    def test_fixed_offsets_are_not_used_for_years_they_do_not_hold(self) -> None:
+        """IANA tz database: Seoul had summer time (UTC+10) in 1987 and 1988, Shanghai in 1986-1991."""
+        for zone, value in (("Korea Standard Time", "19880701T120000"), ("China Standard Time", "19910701T120000")):
+            with self.subTest(zone=zone):
+                moment, _all_day, label, status = without_tzdata(value, zone)
+                self.assertEqual((moment[10:], status), ("T12:00:00", "unconverted"))
+                self.assertIn(zone, label)
+        self.assertEqual(without_tzdata("19890701T120000", "Korea Standard Time")[0], "1989-07-01T03:00:00Z")
+        self.assertEqual(parse_ics_time("19880701T120000", {"TZID": "Korea Standard Time"})[0], "1988-07-01T02:00:00Z")
+
+    def test_offset_table_agrees_with_the_time_zone_database(self) -> None:
+        for zone in FIXED_TZ_OFFSETS:
+            info = ZoneInfo(zone)
+            for year in range(1905, 2026):
+                for month in (1, 4, 7, 10):
+                    wall = dt.datetime(year, month, 15)
+                    found = fallback_utc_offset(zone, wall)
+                    if found is not None:
+                        self.assertEqual(found, wall.replace(tzinfo=info).utcoffset(), f"{zone} {wall}")
 
     def test_years_outside_a_rule_stay_unconverted(self) -> None:
         """Before 2007 the US rule differed (first Sunday of April): no offset may be guessed."""

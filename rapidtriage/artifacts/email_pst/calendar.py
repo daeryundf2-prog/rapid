@@ -9,6 +9,7 @@ from collections.abc import Mapping
 from .constants import (
     DST_TZ_RULES,
     EXPORT_ITEM_LIMIT,
+    FIXED_TZ_FIRST_YEAR,
     FIXED_TZ_OFFSETS,
     ICS_EVENT_LIMIT,
     WINDOWS_TZ_NAMES,
@@ -76,6 +77,8 @@ def fallback_utc_offset(zone: str, wall: dt.datetime) -> dt.timedelta | None:
     Ambiguous / skipped hours resolve like ``zoneinfo`` with ``fold=0``.
     """
     if zone in FIXED_TZ_OFFSETS:
+        if wall.year < FIXED_TZ_FIRST_YEAR.get(zone, 0):
+            return None
         return dt.timedelta(minutes=FIXED_TZ_OFFSETS[zone])
     rule = DST_TZ_RULES.get(zone)
     if rule is None:
@@ -100,6 +103,7 @@ def parse_ics_time(value: str, params: Mapping[str, str]) -> tuple[str, bool, st
 
     UTC ``Z`` -> ISO Z; TZID -> UTC via zoneinfo, else via the built-in offset table; a TZID that
     cannot be converted keeps the local wall time (no ``Z``) with status ``unconverted``.
+    A leap second (``235960``) reads as second 59 (RFC 5545 3.3.12).
     """
     text = value.strip()
     if params.get("VALUE", "").upper() == "DATE" or re.fullmatch(r"\d{8}", text):
@@ -111,7 +115,7 @@ def parse_ics_time(value: str, params: Mapping[str, str]) -> tuple[str, bool, st
     if not match:
         return "", False, "", ""
     try:
-        moment = dt.datetime.strptime(match.group(1) + match.group(2), "%Y%m%d%H%M%S")
+        moment = dt.datetime.strptime(match.group(1) + re.sub(r"60$", "59", match.group(2)), "%Y%m%d%H%M%S")
     except ValueError:
         return "", False, "", ""
     if match.group(3):
