@@ -28,6 +28,8 @@ from .e01 import (
     parse_mmls_partitions,
     select_mmls_filesystem,
 )
+from .e01.workflow_records import sector_offset_arguments
+from .e01_native.media import is_ewf_file
 
 NTFS_METADATA_REQUIRED_TOOLS = ("mmls", "fls", "icat")
 
@@ -186,20 +188,9 @@ def partition_has_ntfs_oem_id(image: Path, byte_offset: int) -> bool:
         return False
 
 
-def image_is_ewf(image: Path) -> bool:
-    """Detect Expert Witness Format (E01 and Ex01) by its 8-byte file signature."""
-    try:
-        with image.open("rb") as handle:
-            return handle.read(8) in {b"EVF\x09\x0d\x0a\xff\x00", b"EVF2\x0d\x0a\x81\x00"}
-    except OSError:
-        return False
-
-
 def _tsk_location(source: Path, sector: int, sector_size: int) -> list[str]:
     """Image arguments of a Sleuth Kit file system tool for the partition at ``sector``."""
-    # WHY: Tool format: "-o" counts device sectors, which are 512 bytes for a raw image unless "-b" says otherwise; mmls
-    # finds the real sector size of a 4Kn GPT disk by itself, so its numbers need it.
-    return [*(["-b", str(sector_size)] if sector_size != 512 else []), "-o", str(sector), str(source)]
+    return [*sector_offset_arguments(sector, sector_size), str(source)]
 
 
 def probe_partition_filesystem(
@@ -236,7 +227,7 @@ def _select_ntfs_partition(
 ) -> tuple[int, str]:
     """``(start sector, selection method)`` of the partition to read."""
     if requested_sector is not None:
-        if not any(int(row.get("start_sector") or -1) == requested_sector for row in partitions):
+        if not any(row.get("start_sector") == requested_sector for row in partitions):
             raise NTFSMetadataError(
                 f"requested partition start sector {requested_sector} was not found in mmls output"
             )
@@ -247,7 +238,7 @@ def _select_ntfs_partition(
         raise NTFSMetadataError(str(exc)) from exc
     # WHY: Partition table format: type 0x07 and "Basic data" also stand for exFAT and other volumes, so a description does not
     # make a volume NTFS. Raw images can check the boot-sector OEM ID directly; EWF containers must go through fsstat.
-    ewf = image_is_ewf(source)
+    ewf = is_ewf_file(source)
     for row in sorted(partitions, key=lambda r: (r["start_sector"] != sector, -int(r.get("sector_count") or 0))):
         start = int(row["start_sector"])
         if not ewf:
@@ -262,7 +253,7 @@ def _select_ntfs_partition(
 
 def _is_ntfs_volume(runner: CommandRunner, source: Path) -> bool:
     """Whether the image itself is an NTFS volume."""
-    return "ntfs" in probe_partition_filesystem(runner, source, 0) if image_is_ewf(source) else partition_has_ntfs_oem_id(source, 0)
+    return "ntfs" in probe_partition_filesystem(runner, source, 0) if is_ewf_file(source) else partition_has_ntfs_oem_id(source, 0)
 
 
 def _icat_failure(result: subprocess.CompletedProcess[bytes]) -> str:
@@ -373,7 +364,7 @@ def extract_ntfs_metadata(
     else:
         raise NTFSMetadataError("mmls produced no partition rows")
     partition_row = next(
-        (row for row in partitions if int(row.get("start_sector") or -1) == sector),
+        (row for row in partitions if row.get("start_sector") == sector),
         {"start_sector": sector},
     )
 
@@ -394,7 +385,7 @@ def extract_ntfs_metadata(
             ],
             "filesystem_verified": (
                 "ntfs" in probe_partition_filesystem(runner, source, sector, sector_size)
-                if image_is_ewf(source)
+                if is_ewf_file(source)
                 else partition_has_ntfs_oem_id(source, sector * sector_size)
             ),
         },

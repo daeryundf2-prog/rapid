@@ -51,7 +51,7 @@ from rapidtriage.core.search_index.build import build_search_index
 from tests import carving_r3_fixtures, ntfs_r3_fixtures
 
 TOKEN = "analyses-test-token"
-JPEG = b"\xff\xd8\xff\xe0" + b"\x00\x10JFIF\x00" + b"\x11" * 64 + b"\xff\xd9"
+JPEG = b"\xff\xd8\xff\xe0\x00\x10JFIF\x00" + b"\x11" * 9 + b"\xff\xda\x00\x08\x01\x01\x00\x00\x3f\x00" + b"\x11" * 45 + b"\xff\xd9"
 
 
 def filetime(value: str) -> int:

@@ -4,6 +4,12 @@ Each format has a *validator* (header probe -> rejection reason or ``None``)
 and, where the format states its own length, a *walker* (the bounded carve
 window -> ``(length, status, boundary method)`` or a rejection reason):
 
+* jpeg -- marker segments by their length fields up to SOS, then a scan up to the
+  EOI marker, so the EOI of a thumbnail inside an APPn segment is not the end;
+* gif -- blocks of the data stream (colour tables, extensions, images as
+  sub-blocks) up to the trailer byte;
+* pdf -- the last ``%%EOF`` whose ``startxref`` names a cross-reference section of
+  the candidate, so a linearized or incrementally updated file is kept whole;
 * wav -- RIFF/WAVE + a plausible ``fmt `` chunk; RIFF size field;
 * mp3 -- ID3v2 header (syncsafe size) or an MPEG-1/2/2.5 Layer III frame
   header; the walker follows consecutive frames (same version / layer /
@@ -76,6 +82,104 @@ def _length_boundary(declared: int, window: bytes, method: str) -> Boundary:
     if declared <= len(window):
         return declared, STATUS_LENGTH_FIELD, method
     return len(window), STATUS_LENGTH_FIELD_TRUNCATED, method
+
+
+# WHY: ITU-T T.81 B.1.1: in entropy-coded bytes 0xFF is followed by 0x00, a restart marker or a fill 0xFF.
+_JPEG_MARKER = re.compile(rb"\xff[^\x00\xff\xd0-\xd7]", re.DOTALL)
+JPEG_EOI = b"\xff\xd9"
+
+
+def walk_jpeg(window: bytes) -> Boundary:
+    """End of the EOI marker of the outer image (ITU-T T.81 B.1.1.4: APPn segments are skipped by length)."""
+    position = 2
+    while True:
+        while window[position : position + 2] == b"\xff\xff":
+            position += 1
+        if position + 2 > len(window) or window[position] != 0xFF:
+            break
+        marker = window[position + 1]
+        if marker == 0xD9:
+            return position + 2, STATUS_FOOTER_VALIDATED, "marker-walk"
+        if marker == 0x01 or 0xD0 <= marker <= 0xD7:
+            position += 2
+            continue
+        length = int.from_bytes(window[position + 2 : position + 4], "big")
+        if length < 2 or position + 2 + length > len(window):
+            break
+        position += 2 + length
+        if marker == 0xDA:
+            following = _JPEG_MARKER.search(window, position)
+            if following is None:
+                return len(window), STATUS_BOUNDED_NO_FOOTER, "marker-walk"
+            position = following.start()
+    # WHY: the segment chain is damaged, so the next EOI bytes are only a guess.
+    end = window.find(JPEG_EOI, position)
+    return (end + 2 if end >= 0 else len(window)), STATUS_BOUNDED_NO_FOOTER, "signature-footer"
+
+
+def _gif_sub_blocks(window: bytes, position: int) -> int | None:
+    """Offset after the block terminator, ``None`` past the window."""
+    while position < len(window):
+        size = window[position]
+        position += 1 + size
+        if size == 0:
+            return position
+    return None
+
+
+def walk_gif(window: bytes) -> Boundary | str:
+    """End of the trailer (GIF89a specification, 27): the byte 0x3B also occurs inside colour tables and images."""
+    if len(window) < 13:
+        return "truncated-gif-header"
+    position = 13 + (3 << ((window[10] & 0x07) + 1) if window[10] & 0x80 else 0)
+    images = 0
+    verified = 0
+    while position < len(window):
+        kind = window[position]
+        if kind == 0x3B:
+            if not images:
+                return "gif-no-image"
+            return position + 1, STATUS_FOOTER_VALIDATED, "block-walk"
+        if kind == 0x21:
+            following = _gif_sub_blocks(window, position + 2)
+        elif kind == 0x2C:
+            if position + 10 > len(window):
+                break
+            packed = window[position + 9]
+            local_table = 3 << ((packed & 0x07) + 1) if packed & 0x80 else 0
+            following = _gif_sub_blocks(window, position + 11 + local_table)
+            images += 1
+        elif images:
+            return verified, STATUS_BOUNDED_NO_FOOTER, "block-walk"
+        else:
+            return f"gif-invalid-block:0x{kind:02x}"
+        if following is None:
+            break
+        position = verified = following
+    return len(window), STATUS_BOUNDED_NO_FOOTER, "block-walk"
+
+
+_PDF_EOF = b"%%EOF"
+_PDF_TAIL = re.compile(rb"startxref[\x00\t\n\x0c\r ]+(\d{1,20})[\x00\t\n\x0c\r ]+%%EOF")
+_PDF_XREF = re.compile(rb"[\x00\t\n\x0c\r ]*(?:xref|\d+[\x00\t\n\x0c\r ]+\d+[\x00\t\n\x0c\r ]+obj)")
+
+
+def walk_pdf(window: bytes) -> Boundary:
+    """End of the last file section (ISO 32000-1 7.5.5, 7.5.6, annex F).
+
+    Every incremental update appends its own cross-reference section and ``%%EOF``; the first
+    ``%%EOF`` of a linearized file ends its first page and has ``startxref 0``. The section of a
+    later ``%%EOF`` must lie after the previous one, so a following PDF is not taken in.
+    """
+    end = 0
+    for tail in _PDF_TAIL.finditer(window):
+        section = int(tail.group(1))
+        if end <= section < tail.start() and section and _PDF_XREF.match(window, section):
+            end = tail.end()
+    if end:
+        return end, STATUS_FOOTER_VALIDATED, "startxref"
+    first = window.find(_PDF_EOF)
+    return (first + len(_PDF_EOF) if first >= 0 else len(window)), STATUS_BOUNDED_NO_FOOTER, "signature-footer"
 
 
 # --- wav ------------------------------------------------------------------------------

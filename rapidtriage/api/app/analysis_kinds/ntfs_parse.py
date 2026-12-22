@@ -478,13 +478,13 @@ def ntfs_cluster_size(
     """Volume cluster size from the NTFS boot sector: the partition start of a raw image, the
     ``boot_files`` (an extracted ``$Boot`` already checked), or -- with ``sibling_boot`` -- a
     ``$Boot`` next to the $MFT/$LogFile; ``None`` when none is readable (EWF images)."""
+    from ....core.e01_native.media import is_ewf_file
     from ....core.ntfs_logfile import boot_sector_cluster_size
-    from ....core.ntfs_metadata import image_is_ewf
 
     candidates: list[tuple[Path, int]] = []
     if image is not None and isinstance(partition, Mapping) and partition.get("start_sector") is not None:
         try:
-            if not image_is_ewf(image):
+            if not is_ewf_file(image):
                 offset = partition.get("byte_offset")
                 # byte_offset (when known) keeps 4Kn partitions right; start_sector counts 512-byte sectors.
                 byte_offset = int(offset) if offset is not None else int(partition["start_sector"]) * 512  # type: ignore[call-overload]
