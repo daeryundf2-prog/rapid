@@ -208,6 +208,16 @@ class OcrSidecarSearchTests(RunOutputCase):
         self.assertEqual(matches[0]["metadata"]["ocr_sidecar_path"], str(self.root / "scan2.txt"))
         self.assertEqual(errors, [])
 
+    def test_a_korean_ansi_or_utf16_sidecar_is_read(self) -> None:
+        output = self.write("files.json", {"candidates": [{"path": str(self.root / "scan1.png")}]})
+        for encoding in ("cp949", "utf-16", "utf-8-sig"):
+            with self.subTest(encoding=encoding):
+                (self.root / "scan1.txt").write_text("급여대장 확인", encoding=encoding)
+                matches, errors = search_ocr({"files": output}, ["급여대장"], limit=0, live_ocr=False)
+                self.assertEqual([m["pointer"] for m in matches], ["/candidates/0"])
+                self.assertEqual(matches[0]["preview"], "급여대장 확인")
+                self.assertEqual(errors, [])
+
 
 class KeywordPackFileTests(RunOutputCase):
     def resolve(self, payload: object, *typed: str) -> list[str]:

@@ -6,6 +6,7 @@ import json
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from pathlib import Path
 
+from ..doc_text.decoding import decode_text_bytes
 from ..docs import build_preview, extract_text
 from ..files import CATEGORY_RULES
 from ..image_io import imread_unicode_safe
@@ -421,7 +422,7 @@ def _match_ocr_sidecars(
             return None
         for sidecar in find_ocr_sidecars(path):
             try:
-                text = sidecar.read_text(encoding="utf-8", errors="replace")
+                text = decode_text_bytes(sidecar.read_bytes())
             except OSError as exc:
                 errors.append({"path": str(sidecar), "error": str(exc)})
                 continue
