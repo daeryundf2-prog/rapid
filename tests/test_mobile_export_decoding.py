@@ -419,6 +419,24 @@ class AdbBackupTests(_Temp):
                 self.assertEqual([(m.details["package"], m.details["sha256"]) for m in members],
                                  [("com.example.a", "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")])
 
+    def test_backup_without_its_end_marker_is_partial(self) -> None:
+        """AOSP PerformAdbBackupTask.finalizeBackup writes two zero blocks ("Standard 'tar' EOF sequence") last. A
+        stream that ends at a member border, inside a header or in damaged bytes lost everything behind it."""
+        payload = tar_bytes([("apps/com.example.a/f/1", b"hello"), ("apps/com.example.b/f/2", b"hello")])
+        for name, data, status, count in (
+            ("whole", payload, "completed", 2),
+            ("one zero block", payload[: 2048 + 512], "completed", 2),
+            ("member border", payload[:1024], "partial", 1),
+            ("inside a header", payload[: 1024 + 100], "partial", 1),
+            ("damaged header", payload[:1024] + b"\xff" * 512 + payload[1536:], "partial", 1),
+        ):
+            for compressed in (False, True):
+                with self.subTest(name, compressed=compressed):
+                    summary, *members = adb_backup.collect_adb_backup(self.write("a.ab", ab(data, compressed=compressed)))
+                    self.assertEqual((summary.details["status"], summary.details["coverage_status"], len(members)),
+                                     (status, "parsed" if status == "completed" else status, count))
+                    self.assertEqual(bool(summary.details["status_reason"]), status == "partial")
+
 
 if __name__ == "__main__":
     unittest.main()
