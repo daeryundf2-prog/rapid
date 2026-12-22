@@ -22,6 +22,7 @@ from .manifest_diff import (
     compare_indexed_manifests,
     missing_validation_trusted_diff,
     normalize_manifest_value,
+    trusted_diff_passed,
     validation_trusted_diff_result,
 )
 
@@ -57,7 +58,7 @@ def build_validation_artifact_manifest(
         "known-answer/fixture sections included",
         "package generation limitation warning",
     ]
-    if trusted_diff and trusted_diff.get("status") == "pass":
+    if trusted_diff_passed(trusted_diff):
         satisfied.append("trusted validation package manifest diff pass")
     satisfied.extend(
         [

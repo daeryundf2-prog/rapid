@@ -15,6 +15,10 @@ def missing_validation_trusted_diff(gap_id: str, blocker: str, *, trusted_tool: 
     }
 
 
+def trusted_diff_passed(trusted_diff: Mapping[str, object] | None) -> bool:
+    return bool(trusted_diff) and trusted_diff.get("status") == "pass"
+
+
 def validation_trusted_diff_result(
     *,
     status: str,

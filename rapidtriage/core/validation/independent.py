@@ -21,6 +21,7 @@ from .constants import (
 from .manifest_diff import (
     missing_validation_trusted_diff,
     normalize_manifest_value,
+    trusted_diff_passed,
     validation_trusted_diff_result,
 )
 
@@ -30,82 +31,29 @@ def build_independent_validation_report(
     *,
     trusted_diff: Mapping[str, object] | None = None,
 ) -> dict[str, object]:
-    missing_manifest = independent_validation_report_manifest(
-        status="not-attached",
-        report_path="",
-        report_hash="",
-        size_bytes=0,
-        section_presence={section: False for section in INDEPENDENT_VALIDATION_MINIMUM_SECTIONS},
-    )
     if report_path is None:
-        package_manifest = independent_validation_package_manifest(
-            report_manifest=missing_manifest,
-            trusted_diff=trusted_diff,
+        missing_manifest = independent_validation_report_manifest(
+            status="not-attached",
+            report_path="",
+            report_hash="",
+            size_bytes=0,
+            section_presence={section: False for section in INDEPENDENT_VALIDATION_MINIMUM_SECTIONS},
         )
-        report_grade_validation_plan = build_independent_validation_report_grade_validation_plan(
-            report_manifest=missing_manifest,
-            package_manifest=package_manifest,
+        return independent_validation_report_record(
+            missing_manifest,
             trusted_diff=trusted_diff,
-        )
-        satisfied = [
-            "independent report status recorded",
-            "required signoffs listed",
-            "minimum report sections listed",
-            "independent validation manifest emitted",
-            "independent validation package manifest emitted",
-            "independent validation report-grade validation plan emitted",
-            "independent validation report-grade ready slots emitted",
-            "not-attached blocker recorded",
-        ]
-        if trusted_diff and trusted_diff.get("status") == "pass":
-            satisfied.append("trusted independent validation signoff diff pass")
-        return {
-            "status": "not-attached",
-            "commercial_gap_ids": [INDEPENDENT_VALIDATION_GAP_ID],
-            "functional_priority_profile": independent_validation_functional_profile(
-                status="not-attached",
-                report_attached=False,
-                report_hash="",
-                report_manifest=missing_manifest,
-                package_manifest=package_manifest,
-                report_grade_validation_plan=report_grade_validation_plan,
-                trusted_diff=trusted_diff,
-            ),
-            "report_path": "",
-            "sha256": "",
-            "required_signoffs": INDEPENDENT_VALIDATION_REQUIRED_SIGNOFFS,
-            "minimum_sections": INDEPENDENT_VALIDATION_MINIMUM_SECTIONS,
-            "minimum_section_presence": missing_manifest["minimum_section_presence"],
-            "signoff_slots": missing_manifest["signoff_slots"],
-            "independent_validation_manifest": missing_manifest,
-            "independent_validation_package_manifest": package_manifest,
-            "independent_validation_package_manifest_hash": package_manifest["manifest_hash"],
-            "independent_validation_report_grade_validation_plan": report_grade_validation_plan,
-            "independent_validation_report_grade_validation_plan_hash": report_grade_validation_plan["validation_plan_hash"],
-            "report_grade_ready_slot_count": report_grade_validation_plan["ready_slot_count"],
-            "report_grade_blocking_slot_count": report_grade_validation_plan["blocking_slot_count"],
-            "ready_for_court_report": False,
-            "trusted_independent_validation_diff": dict(trusted_diff) if trusted_diff else missing_validation_trusted_diff(
-                INDEPENDENT_VALIDATION_GAP_ID,
-                INDEPENDENT_VALIDATION_TRUSTED_DIFF_BLOCKER_84,
-                trusted_tool="independent-validation-signoff",
-            ),
-            "blockers": list(report_grade_validation_plan["blockers"]),
-            "core_accuracy_gates": [
-                build_accuracy_gate(
-                    84,
-                    satisfied_checks=satisfied,
-                    evidence_refs=[
-                        "status:not-attached",
-                        f"report_manifest_hash:{missing_manifest['report_manifest_hash']}",
-                        f"package_manifest_hash:{package_manifest['manifest_hash']}",
-                        f"independent_validation_report_grade_validation_plan_hash:{report_grade_validation_plan['validation_plan_hash']}",
-                        f"report_grade_ready_slot_count:{report_grade_validation_plan['ready_slot_count']}",
-                        f"report_grade_blocking_slot_count:{report_grade_validation_plan['blocking_slot_count']}",
-                    ],
-                )
+            satisfied=[
+                "independent report status recorded",
+                "required signoffs listed",
+                "minimum report sections listed",
+                "independent validation manifest emitted",
+                "independent validation package manifest emitted",
+                "independent validation report-grade validation plan emitted",
+                "independent validation report-grade ready slots emitted",
+                "not-attached blocker recorded",
             ],
-        }
+            evidence_refs=["status:not-attached"],
+        )
     resolved = report_path.expanduser().resolve()
     if not resolved.is_file():
         raise ValidationError(f"independent validation report not found: {resolved}")
@@ -118,6 +66,36 @@ def build_independent_validation_report(
         size_bytes=resolved.stat().st_size,
         section_presence=section_presence,
     )
+    return independent_validation_report_record(
+        report_manifest,
+        trusted_diff=trusted_diff,
+        satisfied=[
+            "independent report status recorded",
+            "report hash captured when attached",
+            "required signoffs listed",
+            "minimum report sections listed",
+            "minimum report section presence checked",
+            "independent validation manifest emitted",
+            "independent validation package manifest emitted",
+            "independent validation report-grade validation plan emitted",
+            "independent validation report-grade ready slots emitted",
+            "report manifest hash emitted",
+            "not-attached blocker recorded",
+        ],
+        evidence_refs=[f"report_path:{resolved}", f"sha256:{report_hash}"],
+    )
+
+
+def independent_validation_report_record(
+    report_manifest: Mapping[str, object],
+    *,
+    trusted_diff: Mapping[str, object] | None,
+    satisfied: list[str],
+    evidence_refs: list[str],
+) -> dict[str, object]:
+    """Assemble the review record around the manifest of an attached or missing report."""
+    status = report_manifest["status"]
+    attached = status == "attached"
     package_manifest = independent_validation_package_manifest(
         report_manifest=report_manifest,
         trusted_diff=trusted_diff,
@@ -127,36 +105,23 @@ def build_independent_validation_report(
         package_manifest=package_manifest,
         trusted_diff=trusted_diff,
     )
-    satisfied = [
-        "independent report status recorded",
-        "report hash captured when attached",
-        "required signoffs listed",
-        "minimum report sections listed",
-        "minimum report section presence checked",
-        "independent validation manifest emitted",
-        "independent validation package manifest emitted",
-        "independent validation report-grade validation plan emitted",
-        "independent validation report-grade ready slots emitted",
-        "report manifest hash emitted",
-        "not-attached blocker recorded",
-    ]
-    if trusted_diff and trusted_diff.get("status") == "pass":
+    if trusted_diff_passed(trusted_diff):
         satisfied.append("trusted independent validation signoff diff pass")
     return {
-        "status": "attached",
+        "status": status,
         "commercial_gap_ids": [INDEPENDENT_VALIDATION_GAP_ID],
         "functional_priority_profile": independent_validation_functional_profile(
-            status="attached",
-            report_attached=True,
-            report_hash=report_hash,
+            status=status,
+            report_attached=attached,
+            report_hash=report_manifest["sha256"],
             report_manifest=report_manifest,
             package_manifest=package_manifest,
             report_grade_validation_plan=report_grade_validation_plan,
             trusted_diff=trusted_diff,
         ),
-        "report_path": str(resolved),
-        "sha256": report_hash,
-        "size_bytes": resolved.stat().st_size,
+        "report_path": report_manifest["report_path"],
+        "sha256": report_manifest["sha256"],
+        **({"size_bytes": report_manifest["size_bytes"]} if attached else {}),
         "required_signoffs": INDEPENDENT_VALIDATION_REQUIRED_SIGNOFFS,
         "minimum_sections": INDEPENDENT_VALIDATION_MINIMUM_SECTIONS,
         "minimum_section_presence": report_manifest["minimum_section_presence"],
@@ -168,7 +133,7 @@ def build_independent_validation_report(
         "independent_validation_report_grade_validation_plan_hash": report_grade_validation_plan["validation_plan_hash"],
         "report_grade_ready_slot_count": report_grade_validation_plan["ready_slot_count"],
         "report_grade_blocking_slot_count": report_grade_validation_plan["blocking_slot_count"],
-        "ready_for_court_report": bool(report_grade_validation_plan.get("ready_for_court_report")),
+        "ready_for_court_report": attached and bool(report_grade_validation_plan.get("ready_for_court_report")),
         "trusted_independent_validation_diff": dict(trusted_diff) if trusted_diff else missing_validation_trusted_diff(
             INDEPENDENT_VALIDATION_GAP_ID,
             INDEPENDENT_VALIDATION_TRUSTED_DIFF_BLOCKER_84,
@@ -180,8 +145,7 @@ def build_independent_validation_report(
                 84,
                 satisfied_checks=satisfied,
                 evidence_refs=[
-                    f"report_path:{resolved}",
-                    f"sha256:{report_hash}",
+                    *evidence_refs,
                     f"report_manifest_hash:{report_manifest['report_manifest_hash']}",
                     f"package_manifest_hash:{package_manifest['manifest_hash']}",
                     f"independent_validation_report_grade_validation_plan_hash:{report_grade_validation_plan['validation_plan_hash']}",
@@ -468,7 +432,7 @@ def independent_validation_functional_profile(
         report_manifest.get("minimum_sections_required_count") or 0
     ):
         failed_checks.append("independent-validation-minimum-sections-incomplete")
-    if not trusted_diff or trusted_diff.get("status") != "pass":
+    if not trusted_diff_passed(trusted_diff):
         failed_checks.append(INDEPENDENT_VALIDATION_TRUSTED_DIFF_BLOCKER_84)
     return {
         "item_number": 39,

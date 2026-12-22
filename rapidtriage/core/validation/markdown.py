@@ -6,60 +6,6 @@ from collections.abc import Mapping
 
 
 def render_validation_markdown(payload: Mapping[str, object]) -> str:
-    checks = payload.get("checks") if isinstance(payload.get("checks"), list) else []
-    commands = payload.get("recommended_commands") if isinstance(payload.get("recommended_commands"), list) else []
-    documents = payload.get("required_documents") if isinstance(payload.get("required_documents"), list) else []
-    limits = payload.get("known_limits") if isinstance(payload.get("known_limits"), list) else []
-    release_requirements = (
-        payload.get("release_artifact_requirements")
-        if isinstance(payload.get("release_artifact_requirements"), list)
-        else []
-    )
-    independent_plan = (
-        payload.get("independent_validation_plan")
-        if isinstance(payload.get("independent_validation_plan"), list)
-        else []
-    )
-    sla_template = payload.get("support_sla_template") if isinstance(payload.get("support_sla_template"), Mapping) else {}
-    commercial_gaps = (
-        payload.get("commercial_gap_assessment")
-        if isinstance(payload.get("commercial_gap_assessment"), list)
-        else []
-    )
-    commercial_gate = (
-        payload.get("commercial_readiness_gate")
-        if isinstance(payload.get("commercial_readiness_gate"), Mapping)
-        else {}
-    )
-    known_answer = payload.get("known_answer_validation") if isinstance(payload.get("known_answer_validation"), Mapping) else {}
-    accuracy_profiles = (
-        payload.get("core_forensics_accuracy_profiles")
-        if isinstance(payload.get("core_forensics_accuracy_profiles"), Mapping)
-        else {}
-    )
-    accuracy_template = (
-        payload.get("core_forensics_known_answer_template")
-        if isinstance(payload.get("core_forensics_known_answer_template"), Mapping)
-        else {}
-    )
-    fixture_corpus = payload.get("parser_fixture_corpus") if isinstance(payload.get("parser_fixture_corpus"), Mapping) else {}
-    fpfn_notes = (
-        payload.get("parser_false_positive_false_negative_notes")
-        if isinstance(payload.get("parser_false_positive_false_negative_notes"), list)
-        else []
-    )
-    independent_report = (
-        payload.get("independent_validation_report")
-        if isinstance(payload.get("independent_validation_report"), Mapping)
-        else {}
-    )
-    legal_matrix = (
-        payload.get("validation_legal_defensibility_matrix")
-        if isinstance(payload.get("validation_legal_defensibility_matrix"), Mapping)
-        else {}
-    )
-    external_tools = payload.get("external_tool_versions") if isinstance(payload.get("external_tool_versions"), list) else []
-
     lines = [
         "# RapidTriage Release Validation Package",
         "",
@@ -71,14 +17,55 @@ def render_validation_markdown(payload: Mapping[str, object]) -> str:
         "",
         "## Required Checks",
         "",
+        *_check_lines(_list(payload, "checks")),
+        *_known_answer_lines(_mapping(payload, "known_answer_validation")),
+        *_accuracy_profile_lines(_mapping(payload, "core_forensics_accuracy_profiles"), _mapping(payload, "core_forensics_known_answer_template")),
+        *_fixture_corpus_lines(_mapping(payload, "parser_fixture_corpus")),
+        *_fp_fn_note_lines(_list(payload, "parser_false_positive_false_negative_notes")),
+        *_independent_report_lines(_mapping(payload, "independent_validation_report")),
+        *_legal_matrix_lines(_mapping(payload, "validation_legal_defensibility_matrix")),
+        *_external_tool_lines(_list(payload, "external_tool_versions")),
+        *_command_lines(_list(payload, "recommended_commands")),
+        *_document_lines(_list(payload, "required_documents")),
+        *_release_requirement_lines(_list(payload, "release_artifact_requirements")),
+        *_independent_plan_lines(_list(payload, "independent_validation_plan")),
+        *_support_sla_lines(_mapping(payload, "support_sla_template")),
+        *_known_limit_lines(_list(payload, "known_limits")),
+        *_commercial_gate_lines(_mapping(payload, "commercial_readiness_gate")),
+        *_commercial_gap_lines(_list(payload, "commercial_gap_assessment")),
+        "",
+        "## Release Decision",
+        "",
+        "The internal 100-point target means the repository can generate a repeatable validation package.",
+        "The commercial readiness score is intentionally lower and reflects gaps versus full forensic suites such as AXIOM/WISDOM.",
+        "It does not replace independent legal validation, signed installer infrastructure, or a maintained support program.",
+        "",
     ]
+    return "\n".join(lines)
+
+
+def _list(payload: Mapping[str, object], key: str) -> list[object]:
+    value = payload.get(key)
+    return value if isinstance(value, list) else []
+
+
+def _mapping(payload: Mapping[str, object], key: str) -> Mapping[str, object]:
+    value = payload.get(key)
+    return value if isinstance(value, Mapping) else {}
+
+
+def _check_lines(checks: list[object]) -> list[str]:
+    lines = []
     for item in checks:
         if not isinstance(item, Mapping):
             continue
         required = "required" if item.get("required_for_release") else "operator-owned"
         lines.append(f"- `{item.get('id', '')}` ({item.get('category', '')}, {required}): {item.get('evidence', '')}")
+    return lines
 
-    lines.extend(["", "## Known-Answer Validation", ""])
+
+def _known_answer_lines(known_answer: Mapping[str, object]) -> list[str]:
+    lines = ["", "## Known-Answer Validation", ""]
     if known_answer:
         lines.append(f"- Status: `{known_answer.get('status', '')}`")
         lines.append(f"- Dataset count: `{known_answer.get('dataset_count', 0)}`")
@@ -88,8 +75,11 @@ def render_validation_markdown(payload: Mapping[str, object]) -> str:
             for item in datasets[:20]:
                 if isinstance(item, Mapping):
                     lines.append(f"- `{item.get('id', '')}` ({item.get('source', '')}): status `{item.get('status', '')}`")
+    return lines
 
-    lines.extend(["", "## #1-#120 Core Forensics Accuracy Profiles", ""])
+
+def _accuracy_profile_lines(accuracy_profiles: Mapping[str, object], accuracy_template: Mapping[str, object]) -> list[str]:
+    lines = ["", "## #1-#120 Core Forensics Accuracy Profiles", ""]
     if accuracy_profiles:
         lines.append(f"- Version: `{accuracy_profiles.get('version', '')}`")
         lines.append(f"- Profile count: `{accuracy_profiles.get('profile_count', 0)}`")
@@ -109,8 +99,11 @@ def render_validation_markdown(payload: Mapping[str, object]) -> str:
             f"- Known-answer template datasets: `{accuracy_template.get('item_count', 0)}`; "
             f"status `{accuracy_template.get('status', '')}`"
         )
+    return lines
 
-    lines.extend(["", "## Parser Fixture Corpus", ""])
+
+def _fixture_corpus_lines(fixture_corpus: Mapping[str, object]) -> list[str]:
+    lines = ["", "## Parser Fixture Corpus", ""]
     if fixture_corpus:
         lines.append(f"- Fixture root: `{fixture_corpus.get('fixture_root', '')}`")
         lines.append(
@@ -125,21 +118,30 @@ def render_validation_markdown(payload: Mapping[str, object]) -> str:
                         f"- `{item.get('id', '')}`: fixtures `{item.get('fixture_count', 0)}`, "
                         f"tests `{item.get('test_file_count', 0)}`, backed `{item.get('fixture_backed', False)}`"
                     )
+    return lines
 
-    lines.extend(["", "## Parser FP/FN Notes", ""])
+
+def _fp_fn_note_lines(fpfn_notes: list[object]) -> list[str]:
+    lines = ["", "## Parser FP/FN Notes", ""]
     for item in fpfn_notes:
         if not isinstance(item, Mapping):
             continue
         lines.append(f"- `{item.get('parser', '')}`: {item.get('validation_required', '')}")
+    return lines
 
-    lines.extend(["", "## Independent Validation Report", ""])
+
+def _independent_report_lines(independent_report: Mapping[str, object]) -> list[str]:
+    lines = ["", "## Independent Validation Report", ""]
     if independent_report:
         lines.append(f"- Status: `{independent_report.get('status', '')}`")
         if independent_report.get("report_path"):
             lines.append(f"- Report: `{independent_report.get('report_path', '')}`")
             lines.append(f"- SHA256: `{independent_report.get('sha256', '')}`")
+    return lines
 
-    lines.extend(["", "## Legal Defensibility Matrix", ""])
+
+def _legal_matrix_lines(legal_matrix: Mapping[str, object]) -> list[str]:
+    lines = ["", "## Legal Defensibility Matrix", ""]
     if legal_matrix:
         lines.append(f"- Items: `{legal_matrix.get('item_numbers', [])}`")
         lines.append(
@@ -158,36 +160,54 @@ def render_validation_markdown(payload: Mapping[str, object]) -> str:
                     f"status `{row.get('status', '')}`, validated `{row.get('validated', False)}`, "
                     f"scope `{row.get('evidence_scope', '')}`"
                 )
+    return lines
 
-    lines.extend(["", "## External Tool Versions", ""])
+
+def _external_tool_lines(external_tools: list[object]) -> list[str]:
+    lines = ["", "## External Tool Versions", ""]
     for item in external_tools:
         if isinstance(item, Mapping):
             available = "available" if item.get("available") else "missing"
             lines.append(f"- `{item.get('name', '')}`: {available}; `{item.get('version_output', item.get('capture_error', ''))}`")
+    return lines
 
-    lines.extend(["", "## Recommended Commands", ""])
+
+def _command_lines(commands: list[object]) -> list[str]:
+    lines = ["", "## Recommended Commands", ""]
     for item in commands:
         if isinstance(item, Mapping):
             lines.append(f"- `{item.get('name', '')}`: `{item.get('command', '')}`")
+    return lines
 
-    lines.extend(["", "## Required Documents", ""])
+
+def _document_lines(documents: list[object]) -> list[str]:
+    lines = ["", "## Required Documents", ""]
     for item in documents:
         if isinstance(item, Mapping):
             lines.append(f"- `{item.get('path', '')}`: {item.get('purpose', '')}")
+    return lines
 
-    lines.extend(["", "## Release Artifact Requirements", ""])
+
+def _release_requirement_lines(release_requirements: list[object]) -> list[str]:
+    lines = ["", "## Release Artifact Requirements", ""]
     for item in release_requirements:
         if not isinstance(item, Mapping):
             continue
         evidence = ", ".join(str(value) for value in item.get("required_evidence", []) if value)
         lines.append(f"- `{item.get('id', '')}` ({item.get('platform', '')}): {item.get('release_gate', '')}; evidence: {evidence}")
+    return lines
 
-    lines.extend(["", "## Independent Validation Plan", ""])
+
+def _independent_plan_lines(independent_plan: list[object]) -> list[str]:
+    lines = ["", "## Independent Validation Plan", ""]
     for item in independent_plan:
         if isinstance(item, Mapping):
             lines.append(f"- `{item.get('id', '')}` ({item.get('owner', '')}): {item.get('minimum_scope', '')} Evidence: {item.get('evidence', '')}")
+    return lines
 
-    lines.extend(["", "## Support SLA Template", ""])
+
+def _support_sla_lines(sla_template: Mapping[str, object]) -> list[str]:
+    lines = ["", "## Support SLA Template", ""]
     severity_levels = sla_template.get("severity_levels", [])
     if not isinstance(severity_levels, list):
         severity_levels = []
@@ -196,12 +216,18 @@ def render_validation_markdown(payload: Mapping[str, object]) -> str:
             lines.append(f"- `{item.get('level', '')}`: {item.get('example', '')}; target response: {item.get('target_response', '')}")
     if sla_template:
         lines.append(f"- Emergency patch policy: {sla_template.get('emergency_patch_policy', '')}")
+    return lines
 
-    lines.extend(["", "## Known Limits To Disclose", ""])
+
+def _known_limit_lines(limits: list[object]) -> list[str]:
+    lines = ["", "## Known Limits To Disclose", ""]
     for item in limits:
         lines.append(f"- {item}")
+    return lines
 
-    lines.extend(["", "## Commercial Readiness Gate", ""])
+
+def _commercial_gate_lines(commercial_gate: Mapping[str, object]) -> list[str]:
+    lines = ["", "## Commercial Readiness Gate", ""]
     if commercial_gate:
         lines.append(f"- Status: `{commercial_gate.get('status', '')}`")
         lines.append(f"- Commercial claim allowed: `{commercial_gate.get('commercial_claim_allowed', False)}`")
@@ -219,8 +245,11 @@ def render_validation_markdown(payload: Mapping[str, object]) -> str:
                         f"- `#{item.get('number', '')}` {item.get('title', '')}: "
                         f"{item.get('status', '')}; {item.get('release_gate', '')}"
                     )
+    return lines
 
-    lines.extend(["", "## Commercial Gap Assessment", ""])
+
+def _commercial_gap_lines(commercial_gaps: list[object]) -> list[str]:
+    lines = ["", "## Commercial Gap Assessment", ""]
     for item in commercial_gaps:
         if not isinstance(item, Mapping):
             continue
@@ -235,16 +264,4 @@ def render_validation_markdown(payload: Mapping[str, object]) -> str:
                 "",
             ]
         )
-
-    lines.extend(
-        [
-            "",
-            "## Release Decision",
-            "",
-            "The internal 100-point target means the repository can generate a repeatable validation package.",
-            "The commercial readiness score is intentionally lower and reflects gaps versus full forensic suites such as AXIOM/WISDOM.",
-            "It does not replace independent legal validation, signed installer infrastructure, or a maintained support program.",
-            "",
-        ]
-    )
-    return "\n".join(lines)
+    return lines

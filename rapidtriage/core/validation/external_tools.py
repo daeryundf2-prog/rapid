@@ -19,7 +19,11 @@ from .constants import (
     EXTERNAL_TOOL_VERSION_TRUSTED_TOOLS,
     hashlib_json,
 )
-from .manifest_diff import compare_indexed_manifests, validation_trusted_diff_result
+from .manifest_diff import (
+    compare_indexed_manifests,
+    trusted_diff_passed,
+    validation_trusted_diff_result,
+)
 
 
 def build_external_tool_versions() -> list[dict[str, object]]:
@@ -37,29 +41,7 @@ def build_external_tool_versions() -> list[dict[str, object]]:
         executable = command[0] if command and command[0] else name
         path = shutil.which(executable)
         if path is None:
-            row = attach_external_tool_version_row_manifest(
-                {
-                    "name": name,
-                    "commercial_gap_ids": [EXTERNAL_TOOL_VERSION_GAP_ID],
-                    "available": False,
-                    "path": "",
-                    "command": " ".join(command),
-                    "command_argv": list(command),
-                    "return_code": None,
-                    "version_output": "",
-                    "version_output_sha256": "",
-                    "capture_error": "not-found",
-                }
-            )
-            row["core_accuracy_gates"] = external_tool_version_core_accuracy_gates(
-                available=False,
-                path="",
-                command=str(row.get("command") or ""),
-                version_output="",
-                capture_error="not-found",
-                row_manifest=row.get("tool_version_row_manifest") if isinstance(row.get("tool_version_row_manifest"), Mapping) else None,
-            )
-            rows.append(row)
+            rows.append(external_tool_version_row(name, command, path="", capture_error="not-found"))
             continue
         actual_command = [path, *command[1:]]
         try:
@@ -71,56 +53,57 @@ def build_external_tool_versions() -> list[dict[str, object]]:
                 text=True,
                 timeout=5,
             )
-            version_output = (completed.stdout or "").strip().splitlines()[:3]
-            output_text = "\n".join(version_output)
-            row = attach_external_tool_version_row_manifest(
-                {
-                    "name": name,
-                    "commercial_gap_ids": [EXTERNAL_TOOL_VERSION_GAP_ID],
-                    "available": True,
-                    "path": path,
-                    "command": " ".join(actual_command),
-                    "command_argv": list(actual_command),
-                    "return_code": completed.returncode,
-                    "version_output": output_text,
-                    "version_output_sha256": hashlib.sha256(output_text.encode("utf-8")).hexdigest() if output_text else "",
-                    "capture_error": "",
-                }
-            )
-            row["core_accuracy_gates"] = external_tool_version_core_accuracy_gates(
-                available=True,
-                path=path,
-                command=str(row.get("command") or ""),
-                version_output=output_text,
-                capture_error="",
-                row_manifest=row.get("tool_version_row_manifest") if isinstance(row.get("tool_version_row_manifest"), Mapping) else None,
-            )
-            rows.append(row)
         except (OSError, subprocess.SubprocessError) as exc:
-            row = attach_external_tool_version_row_manifest(
-                {
-                    "name": name,
-                    "commercial_gap_ids": [EXTERNAL_TOOL_VERSION_GAP_ID],
-                    "available": True,
-                    "path": path,
-                    "command": " ".join(actual_command),
-                    "command_argv": list(actual_command),
-                    "return_code": None,
-                    "version_output": "",
-                    "version_output_sha256": "",
-                    "capture_error": str(exc),
-                }
-            )
-            row["core_accuracy_gates"] = external_tool_version_core_accuracy_gates(
-                available=True,
+            rows.append(external_tool_version_row(name, actual_command, path=path, capture_error=str(exc)))
+            continue
+        version_output = (completed.stdout or "").strip().splitlines()[:3]
+        rows.append(
+            external_tool_version_row(
+                name,
+                actual_command,
                 path=path,
-                command=str(row.get("command") or ""),
-                version_output="",
-                capture_error=str(exc),
-                row_manifest=row.get("tool_version_row_manifest") if isinstance(row.get("tool_version_row_manifest"), Mapping) else None,
+                return_code=completed.returncode,
+                version_output="\n".join(version_output),
             )
-            rows.append(row)
+        )
     return rows
+
+
+def external_tool_version_row(
+    name: str,
+    command_argv: Sequence[str],
+    *,
+    path: str,
+    return_code: int | None = None,
+    version_output: str = "",
+    capture_error: str = "",
+) -> dict[str, object]:
+    """Record one version capture; an empty ``path`` means the tool was not found."""
+    available = bool(path)
+    command = " ".join(command_argv)
+    row = attach_external_tool_version_row_manifest(
+        {
+            "name": name,
+            "commercial_gap_ids": [EXTERNAL_TOOL_VERSION_GAP_ID],
+            "available": available,
+            "path": path,
+            "command": command,
+            "command_argv": list(command_argv),
+            "return_code": return_code,
+            "version_output": version_output,
+            "version_output_sha256": hashlib.sha256(version_output.encode("utf-8")).hexdigest() if version_output else "",
+            "capture_error": capture_error,
+        }
+    )
+    row["core_accuracy_gates"] = external_tool_version_core_accuracy_gates(
+        available=available,
+        path=path,
+        command=command,
+        version_output=version_output,
+        capture_error=capture_error,
+        row_manifest=row["tool_version_row_manifest"],
+    )
+    return row
 
 
 def attach_external_tool_version_row_manifest(row: Mapping[str, object]) -> dict[str, object]:
@@ -413,13 +396,13 @@ def build_external_tool_version_assessment(*, trusted_diff: Mapping[str, object]
         "external tool version report-grade validation plan",
         "external tool version report-grade ready slots",
     ]
-    if trusted_diff and trusted_diff.get("status") == "pass":
+    if trusted_diff_passed(trusted_diff):
         satisfied.append("trusted external tool transcript diff pass")
     blockers = [
         "per-run-external-parser-version-capture-is-not-complete-for-every-import",
         "operator-must-preserve-original-tool-logs-for-acquisition-and-parser-validation",
     ]
-    if not trusted_diff or trusted_diff.get("status") != "pass":
+    if not trusted_diff_passed(trusted_diff):
         blockers.append(EXTERNAL_TOOL_VERSION_TRUSTED_DIFF_BLOCKER_95)
     blockers = sorted({*blockers, *report_grade_validation_plan["blockers"]})
     return {

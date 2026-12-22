@@ -21,6 +21,7 @@ from .constants import (
 from .manifest_diff import (
     compare_indexed_manifests,
     missing_validation_trusted_diff,
+    trusted_diff_passed,
     validation_trusted_diff_result,
 )
 
@@ -47,64 +48,7 @@ def build_known_answer_validation(
         for index, item in enumerate(raw_datasets):
             if not isinstance(item, Mapping):
                 continue
-            expected = item.get("expected")
-            if not isinstance(expected, Mapping):
-                expected = {}
-            expected_assertions = extract_expected_assertions(expected)
-            raw_backlog_items = item.get("backlog_items") or item.get("commercial_items") or item.get("item_numbers")
-            if isinstance(raw_backlog_items, (str, int)):
-                raw_backlog_items = [raw_backlog_items]
-            if not isinstance(raw_backlog_items, list):
-                raw_backlog_items = []
-            evidence_paths = item.get("evidence_paths")
-            if not isinstance(evidence_paths, list):
-                evidence_paths = []
-            normalized_paths = [str(Path(str(path)).expanduser()) for path in evidence_paths if str(path).strip()]
-            evidence_files = known_answer_evidence_files(normalized_paths)
-            evidence_paths_present = all(bool(row.get("exists")) for row in evidence_files) if evidence_files else False
-            evidence_hashes = [str(row.get("sha256") or "") for row in evidence_files if row.get("sha256")]
-            dataset_core = {
-                "id": str(item.get("id") or f"dataset-{index + 1}"),
-                "status": str(item.get("status") or "not-run"),
-                "backlog_items": [str(value).lstrip("#") for value in raw_backlog_items],
-                "expected_assertions": expected_assertions,
-                "evidence_hashes": evidence_hashes,
-                "evidence_paths_present": evidence_paths_present,
-            }
-            dataset_hash = hashlib_json(dataset_core)
-            evidence_matrix_row = {
-                "dataset_id": dataset_core["id"],
-                "status": dataset_core["status"],
-                "backlog_items": dataset_core["backlog_items"],
-                "expected_assertion_count": len(expected_assertions),
-                "evidence_path_count": len(normalized_paths),
-                "evidence_hash_count": len(evidence_hashes),
-                "evidence_paths_present": evidence_paths_present,
-                "dataset_hash": dataset_hash,
-            }
-            evidence_matrix_row_hash = hashlib_json(evidence_matrix_row)
-            datasets.append(
-                {
-                    "id": dataset_core["id"],
-                    "name": str(item.get("name") or item.get("id") or f"Dataset {index + 1}"),
-                    "source": str(item.get("source") or ""),
-                    "corpus_family": str(item.get("corpus_family") or item.get("family") or ""),
-                    "status": dataset_core["status"],
-                    "backlog_items": dataset_core["backlog_items"],
-                    "expected": dict(expected),
-                    "expected_assertions": expected_assertions,
-                    "expected_assertion_count": len(expected_assertions),
-                    "evidence_paths": normalized_paths,
-                    "evidence_files": evidence_files,
-                    "evidence_paths_present": evidence_paths_present,
-                    "evidence_hashes": evidence_hashes,
-                    "evidence_hash_count": len(evidence_hashes),
-                    "dataset_hash": dataset_hash,
-                    "evidence_matrix_row": evidence_matrix_row,
-                    "evidence_matrix_row_hash": evidence_matrix_row_hash,
-                    "notes": str(item.get("notes") or ""),
-                }
-            )
+            datasets.append(known_answer_dataset_row(item, index))
     status_counts: dict[str, int] = {}
     for item in datasets:
         status = str(item.get("status") or "not-run")
@@ -131,7 +75,7 @@ def build_known_answer_validation(
     if datasets:
         satisfied.append("known-answer manifest digest emitted")
         satisfied.append("dataset evidence matrix hash emitted")
-    if trusted_diff and trusted_diff.get("status") == "pass":
+    if trusted_diff_passed(trusted_diff):
         satisfied.append("trusted known-answer manifest diff pass")
     pipeline_manifest = build_known_answer_pipeline_manifest(
         manifest_path=manifest_path,
@@ -159,7 +103,7 @@ def build_known_answer_validation(
         "known-answer-manifest-not-attached" if manifest_path is None else "review-open-known-answer-results",
         "public-corpus-coverage-must-match-claimed-parser-scope",
     ]
-    if not trusted_diff or trusted_diff.get("status") != "pass":
+    if not trusted_diff_passed(trusted_diff):
         blockers.append(KNOWN_ANSWER_TRUSTED_DIFF_BLOCKER_81)
     for blocker in report_grade_validation_plan["blockers"]:
         if blocker not in blockers:
@@ -221,6 +165,65 @@ def build_known_answer_validation(
             )
         ],
         "blockers": blockers,
+    }
+
+
+def known_answer_dataset_row(item: Mapping[str, object], index: int) -> dict[str, object]:
+    expected = item.get("expected")
+    if not isinstance(expected, Mapping):
+        expected = {}
+    expected_assertions = extract_expected_assertions(expected)
+    raw_backlog_items = item.get("backlog_items") or item.get("commercial_items") or item.get("item_numbers")
+    if isinstance(raw_backlog_items, (str, int)):
+        raw_backlog_items = [raw_backlog_items]
+    if not isinstance(raw_backlog_items, list):
+        raw_backlog_items = []
+    evidence_paths = item.get("evidence_paths")
+    if not isinstance(evidence_paths, list):
+        evidence_paths = []
+    normalized_paths = [str(Path(str(path)).expanduser()) for path in evidence_paths if str(path).strip()]
+    evidence_files = known_answer_evidence_files(normalized_paths)
+    evidence_paths_present = all(bool(row.get("exists")) for row in evidence_files) if evidence_files else False
+    evidence_hashes = [str(row.get("sha256") or "") for row in evidence_files if row.get("sha256")]
+    dataset_core = {
+        "id": str(item.get("id") or f"dataset-{index + 1}"),
+        "status": str(item.get("status") or "not-run"),
+        "backlog_items": [str(value).lstrip("#") for value in raw_backlog_items],
+        "expected_assertions": expected_assertions,
+        "evidence_hashes": evidence_hashes,
+        "evidence_paths_present": evidence_paths_present,
+    }
+    dataset_hash = hashlib_json(dataset_core)
+    evidence_matrix_row = {
+        "dataset_id": dataset_core["id"],
+        "status": dataset_core["status"],
+        "backlog_items": dataset_core["backlog_items"],
+        "expected_assertion_count": len(expected_assertions),
+        "evidence_path_count": len(normalized_paths),
+        "evidence_hash_count": len(evidence_hashes),
+        "evidence_paths_present": evidence_paths_present,
+        "dataset_hash": dataset_hash,
+    }
+    evidence_matrix_row_hash = hashlib_json(evidence_matrix_row)
+    return {
+        "id": dataset_core["id"],
+        "name": str(item.get("name") or item.get("id") or f"Dataset {index + 1}"),
+        "source": str(item.get("source") or ""),
+        "corpus_family": str(item.get("corpus_family") or item.get("family") or ""),
+        "status": dataset_core["status"],
+        "backlog_items": dataset_core["backlog_items"],
+        "expected": dict(expected),
+        "expected_assertions": expected_assertions,
+        "expected_assertion_count": len(expected_assertions),
+        "evidence_paths": normalized_paths,
+        "evidence_files": evidence_files,
+        "evidence_paths_present": evidence_paths_present,
+        "evidence_hashes": evidence_hashes,
+        "evidence_hash_count": len(evidence_hashes),
+        "dataset_hash": dataset_hash,
+        "evidence_matrix_row": evidence_matrix_row,
+        "evidence_matrix_row_hash": evidence_matrix_row_hash,
+        "notes": str(item.get("notes") or ""),
     }
 
 
@@ -297,7 +300,7 @@ def build_known_answer_pipeline_manifest(
         "evidence_hash_count": evidence_hash_count,
         "missing_evidence_dataset_ids": missing_evidence_dataset_ids,
         "trusted_diff_status": str((trusted_diff or {}).get("status") or "missing"),
-        "trusted_diff_blocker": "" if trusted_diff and trusted_diff.get("status") == "pass" else KNOWN_ANSWER_TRUSTED_DIFF_BLOCKER_81,
+        "trusted_diff_blocker": "" if trusted_diff_passed(trusted_diff) else KNOWN_ANSWER_TRUSTED_DIFF_BLOCKER_81,
         "public_corpus_scope_complete": False,
         "independent_expected_answer_review_attached": False,
         "commercial_claim_allowed": False,
@@ -382,7 +385,7 @@ def build_known_answer_report_grade_validation_plan(
             "slot_id": "trusted-known-answer-manifest-diff",
             "status": "blocked",
             "blocker": KNOWN_ANSWER_TRUSTED_DIFF_BLOCKER_81
-            if not trusted_diff or trusted_diff.get("status") != "pass"
+            if not trusted_diff_passed(trusted_diff)
             else "trusted-diff-present-but-commercial-retest-required",
             "required_evidence": "trusted known-answer manifest diff covering dataset status, assertions, evidence hashes, and dataset hashes",
         },
@@ -545,7 +548,7 @@ def known_answer_manifest_functional_profile(
         failed_checks.append("known-answer-expected-assertions-missing")
     if datasets and any(int(item.get("evidence_hash_count") or 0) == 0 for item in datasets):
         failed_checks.append("known-answer-evidence-hashes-missing")
-    if not trusted_diff or trusted_diff.get("status") != "pass":
+    if not trusted_diff_passed(trusted_diff):
         failed_checks.append(KNOWN_ANSWER_TRUSTED_DIFF_BLOCKER_81)
     return {
         "item_number": 36,

@@ -6,6 +6,59 @@ from collections.abc import Mapping, Sequence
 
 from .constants import VALIDATION_LEGAL_DEFENSIBILITY_ITEM_NUMBERS, hashlib_json
 
+# WHY: item number, component, evidence input, blockers and the final-QC contract item (0 when no contract covers the control).
+LEGAL_DEFENSIBILITY_CONTROLS = (
+    (
+        86,
+        "chain-of-custody workflow",
+        "chain_of_custody",
+        ["signed-custody-handoff-required", "trusted-custody-event-manifest-diff-missing"],
+        86,
+    ),
+    (
+        87,
+        "evidence acquisition hash workflow",
+        "chain_of_custody",
+        ["whole-device-acquisition-hash-required", "trusted-acquisition-hash-manifest-diff-missing"],
+        0,
+    ),
+    (
+        88,
+        "immutable analyst audit log",
+        "audit_bundle",
+        ["signed-audit-export-bundle-required", "trusted-audit-hash-chain-diff-missing"],
+        87,
+    ),
+    (
+        89,
+        "report reproducibility",
+        "exhibit_bundle",
+        ["repeat-run-report-replay-evidence-required", "trusted-report-replay-manifest-diff-missing"],
+        0,
+    ),
+    (
+        90,
+        "report source provenance completeness",
+        "exhibit_bundle",
+        ["source-viewer-roundtrip-evidence-required", "trusted-provenance-manifest-diff-missing"],
+        0,
+    ),
+    (
+        97,
+        "timezone normalization validation",
+        "",
+        ["timezone-known-answer-dst-corpus-required", "trusted-timezone-normalization-matrix-diff-missing"],
+        0,
+    ),
+    (
+        98,
+        "clock skew analysis",
+        "",
+        ["clock-baseline-corpus-required", "trusted-clock-skew-baseline-diff-missing"],
+        0,
+    ),
+)
+
 
 def build_validation_legal_defensibility_matrix(
     *,
@@ -21,7 +74,58 @@ def build_validation_legal_defensibility_matrix(
     accuracy_profiles = accuracy_profiles_by_item(core_forensics_accuracy_profiles or {})
     final_qc = final_qc_execution_report or {}
     final_qc_contracts = final_qc_contracts_by_item(final_qc)
-    source_rows = [
+    source_rows = validation_evidence_rows(
+        known_answer_validation=known_answer_validation,
+        parser_fixture_corpus=parser_fixture_corpus,
+        parser_fp_fn_profile=parser_fp_fn_profile,
+        independent_validation_report=independent_validation_report,
+        validation_package_assessment=validation_package_assessment,
+        coverage_by_item=coverage_by_item,
+    )
+    source_rows.extend(
+        build_legal_defensibility_control_row(
+            item_number=number,
+            component=component,
+            contract=final_qc_contracts.get(contract_item_number, {}) if contract_item_number else {},
+            accuracy_profile=accuracy_profiles.get(number, {}),
+            known_answer_coverage=coverage_by_item.get(number, {}),
+            final_qc_execution_report=final_qc,
+            evidence_input_key=evidence_input_key,
+            fallback_blockers=fallback_blockers,
+        )
+        for number, component, evidence_input_key, fallback_blockers, contract_item_number in LEGAL_DEFENSIBILITY_CONTROLS
+    )
+    rows = [{**row, "row_hash": hashlib_json(row)} for row in source_rows]
+    matrix_core = {
+        "profile_version": "validation-legal-defensibility-matrix-v1",
+        "item_numbers": VALIDATION_LEGAL_DEFENSIBILITY_ITEM_NUMBERS,
+        "row_count": len(rows),
+        "implemented_count": sum(1 for row in rows if row["implemented"]),
+        "usable_count": sum(1 for row in rows if row["usable"]),
+        "validated_count": sum(1 for row in rows if row["validated"]),
+        "external_evidence_required_count": sum(1 for row in rows if row["external_evidence_required"]),
+        "commercial_grade_count": sum(1 for row in rows if row["commercial_grade_ready"]),
+        "rows": rows,
+        "commercial_claim_allowed": all(bool(row["commercial_grade_ready"]) for row in rows),
+        "operator_warning": (
+            "Rows marked validated are internally test/fixture backed only. Commercial-grade legal claims still require "
+            "trusted diffs, independent review, signed custody/audit/exhibit records, and jurisdiction-specific signoff."
+        ),
+    }
+    return {**matrix_core, "matrix_hash": hashlib_json(matrix_core)}
+
+
+def validation_evidence_rows(
+    *,
+    known_answer_validation: Mapping[str, object],
+    parser_fixture_corpus: Mapping[str, object],
+    parser_fp_fn_profile: Mapping[str, object],
+    independent_validation_report: Mapping[str, object],
+    validation_package_assessment: Mapping[str, object],
+    coverage_by_item: Mapping[int, Mapping[str, object]],
+) -> list[dict[str, object]]:
+    """Rows of the validation sections themselves, items 81 to 85."""
+    return [
         {
             "item_number": 81,
             "gap_id": "#81",
@@ -113,87 +217,6 @@ def build_validation_legal_defensibility_matrix(
             "commercial_grade_ready": bool(validation_package_assessment.get("ready_for_court_report")),
         },
     ]
-    source_rows.extend(
-        build_legal_defensibility_control_row(
-            item_number=number,
-            component=component,
-            contract=final_qc_contracts.get(contract_item_number, {}) if contract_item_number else {},
-            accuracy_profile=accuracy_profiles.get(number, {}),
-            known_answer_coverage=coverage_by_item.get(number, {}),
-            final_qc_execution_report=final_qc,
-            evidence_input_key=evidence_input_key,
-            fallback_blockers=fallback_blockers,
-        )
-        for number, component, evidence_input_key, fallback_blockers, contract_item_number in (
-            (
-                86,
-                "chain-of-custody workflow",
-                "chain_of_custody",
-                ["signed-custody-handoff-required", "trusted-custody-event-manifest-diff-missing"],
-                86,
-            ),
-            (
-                87,
-                "evidence acquisition hash workflow",
-                "chain_of_custody",
-                ["whole-device-acquisition-hash-required", "trusted-acquisition-hash-manifest-diff-missing"],
-                0,
-            ),
-            (
-                88,
-                "immutable analyst audit log",
-                "audit_bundle",
-                ["signed-audit-export-bundle-required", "trusted-audit-hash-chain-diff-missing"],
-                87,
-            ),
-            (
-                89,
-                "report reproducibility",
-                "exhibit_bundle",
-                ["repeat-run-report-replay-evidence-required", "trusted-report-replay-manifest-diff-missing"],
-                0,
-            ),
-            (
-                90,
-                "report source provenance completeness",
-                "exhibit_bundle",
-                ["source-viewer-roundtrip-evidence-required", "trusted-provenance-manifest-diff-missing"],
-                0,
-            ),
-            (
-                97,
-                "timezone normalization validation",
-                "",
-                ["timezone-known-answer-dst-corpus-required", "trusted-timezone-normalization-matrix-diff-missing"],
-                0,
-            ),
-            (
-                98,
-                "clock skew analysis",
-                "",
-                ["clock-baseline-corpus-required", "trusted-clock-skew-baseline-diff-missing"],
-                0,
-            ),
-        )
-    )
-    rows = [{**row, "row_hash": hashlib_json(row)} for row in source_rows]
-    matrix_core = {
-        "profile_version": "validation-legal-defensibility-matrix-v1",
-        "item_numbers": VALIDATION_LEGAL_DEFENSIBILITY_ITEM_NUMBERS,
-        "row_count": len(rows),
-        "implemented_count": sum(1 for row in rows if row["implemented"]),
-        "usable_count": sum(1 for row in rows if row["usable"]),
-        "validated_count": sum(1 for row in rows if row["validated"]),
-        "external_evidence_required_count": sum(1 for row in rows if row["external_evidence_required"]),
-        "commercial_grade_count": sum(1 for row in rows if row["commercial_grade_ready"]),
-        "rows": rows,
-        "commercial_claim_allowed": all(bool(row["commercial_grade_ready"]) for row in rows),
-        "operator_warning": (
-            "Rows marked validated are internally test/fixture backed only. Commercial-grade legal claims still require "
-            "trusted diffs, independent review, signed custody/audit/exhibit records, and jurisdiction-specific signoff."
-        ),
-    }
-    return {**matrix_core, "matrix_hash": hashlib_json(matrix_core)}
 
 
 def known_answer_coverage_by_item(known_answer_validation: Mapping[str, object]) -> dict[int, dict[str, object]]:

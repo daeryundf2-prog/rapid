@@ -18,6 +18,7 @@ from .constants import (
 from .manifest_diff import (
     compare_indexed_manifests,
     missing_validation_trusted_diff,
+    trusted_diff_passed,
     validation_trusted_diff_result,
 )
 
@@ -94,51 +95,7 @@ def build_parser_fixture_corpus(
     trusted_diff: Mapping[str, object] | None = None,
 ) -> dict[str, object]:
     fixture_root = fixture_root.expanduser().resolve()
-    rows: list[dict[str, object]] = []
-    for area in PARSER_FIXTURE_AREAS:
-        fixture_paths: list[str] = []
-        for pattern in area["fixture_globs"]:
-            fixture_paths.extend(str(path.relative_to(fixture_root)) for path in sorted(fixture_root.glob(str(pattern))) if path.exists())
-        test_files = [str(path) for path in area["test_files"] if (fixture_root / str(path)).exists()]
-        fixture_file_manifest = fixture_corpus_file_manifest(fixture_root, fixture_paths)
-        test_file_manifest = fixture_corpus_file_manifest(fixture_root, test_files)
-        area_core = {
-            "id": area["id"],
-            "fixture_hashes": [str(row.get("sha256") or "") for row in fixture_file_manifest if row.get("sha256")],
-            "test_hashes": [str(row.get("sha256") or "") for row in test_file_manifest if row.get("sha256")],
-            "expected_edge_cases": list(area["expected_edge_cases"]),
-        }
-        release_gate_row = {
-            "area_id": area["id"],
-            "parser": area["parser"],
-            "fixture_count": len(fixture_paths),
-            "test_file_count": len(test_files),
-            "fixture_hash_count": len(area_core["fixture_hashes"]),
-            "test_file_hash_count": len(area_core["test_hashes"]),
-            "expected_edge_case_count": len(area["expected_edge_cases"]),
-            "fixture_backed": bool(fixture_paths or test_files),
-        }
-        rows.append(
-            {
-                "id": area["id"],
-                "parser": area["parser"],
-                "fixture_count": len(fixture_paths),
-                "fixture_paths": fixture_paths[:25],
-                "fixture_file_manifest": fixture_file_manifest[:25],
-                "fixture_hash_count": len(area_core["fixture_hashes"]),
-                "test_files": test_files,
-                "test_file_count": len(test_files),
-                "test_file_manifest": test_file_manifest,
-                "test_file_hash_count": len(area_core["test_hashes"]),
-                "expected_edge_cases": list(area["expected_edge_cases"]),
-                "fixture_backed": bool(fixture_paths or test_files),
-                "area_manifest_hash": hashlib_json(area_core),
-                "release_gate_row": release_gate_row,
-                "release_gate_row_hash": hashlib_json(release_gate_row),
-                "commercial_gap_ids": [PARSER_FIXTURE_CORPUS_GAP_ID],
-                "release_gate": "add at least one fixture/test before changing parser output semantics",
-            }
-        )
+    rows = [parser_fixture_area_row(fixture_root, area) for area in PARSER_FIXTURE_AREAS]
     covered = sum(1 for row in rows if row["fixture_backed"])
     fixture_digest = fixture_corpus_digest(rows)
     release_gate_matrix = fixture_release_gate_matrix(rows)
@@ -152,7 +109,7 @@ def build_parser_fixture_corpus(
         "release gate for parser changes recorded",
         "fixture release gate matrix hash emitted",
     ]
-    if trusted_diff and trusted_diff.get("status") == "pass":
+    if trusted_diff_passed(trusted_diff):
         satisfied.append("trusted fixture corpus manifest diff pass")
     report_grade_validation_plan = build_fixture_corpus_report_grade_validation_plan(
         fixture_root=fixture_root,
@@ -200,6 +157,50 @@ def build_parser_fixture_corpus(
             )
         ],
         "areas": rows,
+    }
+
+
+def parser_fixture_area_row(fixture_root: Path, area: Mapping[str, object]) -> dict[str, object]:
+    fixture_paths: list[str] = []
+    for pattern in area["fixture_globs"]:
+        fixture_paths.extend(str(path.relative_to(fixture_root)) for path in sorted(fixture_root.glob(str(pattern))) if path.exists())
+    test_files = [str(path) for path in area["test_files"] if (fixture_root / str(path)).exists()]
+    fixture_file_manifest = fixture_corpus_file_manifest(fixture_root, fixture_paths)
+    test_file_manifest = fixture_corpus_file_manifest(fixture_root, test_files)
+    area_core = {
+        "id": area["id"],
+        "fixture_hashes": [str(row.get("sha256") or "") for row in fixture_file_manifest if row.get("sha256")],
+        "test_hashes": [str(row.get("sha256") or "") for row in test_file_manifest if row.get("sha256")],
+        "expected_edge_cases": list(area["expected_edge_cases"]),
+    }
+    release_gate_row = {
+        "area_id": area["id"],
+        "parser": area["parser"],
+        "fixture_count": len(fixture_paths),
+        "test_file_count": len(test_files),
+        "fixture_hash_count": len(area_core["fixture_hashes"]),
+        "test_file_hash_count": len(area_core["test_hashes"]),
+        "expected_edge_case_count": len(area["expected_edge_cases"]),
+        "fixture_backed": bool(fixture_paths or test_files),
+    }
+    return {
+        "id": area["id"],
+        "parser": area["parser"],
+        "fixture_count": len(fixture_paths),
+        "fixture_paths": fixture_paths[:25],
+        "fixture_file_manifest": fixture_file_manifest[:25],
+        "fixture_hash_count": len(area_core["fixture_hashes"]),
+        "test_files": test_files,
+        "test_file_count": len(test_files),
+        "test_file_manifest": test_file_manifest,
+        "test_file_hash_count": len(area_core["test_hashes"]),
+        "expected_edge_cases": list(area["expected_edge_cases"]),
+        "fixture_backed": bool(fixture_paths or test_files),
+        "area_manifest_hash": hashlib_json(area_core),
+        "release_gate_row": release_gate_row,
+        "release_gate_row_hash": hashlib_json(release_gate_row),
+        "commercial_gap_ids": [PARSER_FIXTURE_CORPUS_GAP_ID],
+        "release_gate": "add at least one fixture/test before changing parser output semantics",
     }
 
 
@@ -298,7 +299,7 @@ def build_fixture_corpus_report_grade_validation_plan(
             "slot_id": "trusted-fixture-corpus-manifest-diff",
             "status": "blocked",
             "blocker": FIXTURE_CORPUS_TRUSTED_DIFF_BLOCKER_82
-            if not trusted_diff or trusted_diff.get("status") != "pass"
+            if not trusted_diff_passed(trusted_diff)
             else "trusted-fixture-diff-present-but-commercial-retest-required",
             "required_evidence": "trusted fixture corpus manifest diff covering area hashes, release-gate rows, and fixture/test file hashes",
         },

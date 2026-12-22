@@ -37,7 +37,7 @@ from .independent import (
 )
 from .known_answer import build_known_answer_validation
 from .legal_defensibility import build_validation_legal_defensibility_matrix
-from .manifest_diff import missing_validation_trusted_diff
+from .manifest_diff import missing_validation_trusted_diff, trusted_diff_passed
 from .markdown import render_validation_markdown
 from .operations import (
     build_commercial_gap_assessment,
@@ -93,6 +93,23 @@ def build_validation_package(
     final_qc_execution_report = build_final_qc_execution_report()
     independent_validation_report = build_independent_validation_report(independent_report)
     validation_package_assessment = build_validation_package_assessment(output_dir)
+
+    def legal_defensibility_matrix(package_assessment: Mapping[str, object]) -> dict[str, object]:
+        return build_validation_legal_defensibility_matrix(
+            known_answer_validation=known_answer_validation,
+            parser_fixture_corpus=parser_fixture_corpus,
+            parser_fp_fn_profile=parser_fp_fn_profile,
+            independent_validation_report=independent_validation_report,
+            validation_package_assessment=package_assessment,
+            final_qc_execution_report=final_qc_execution_report,
+            core_forensics_accuracy_profiles=core_forensics_accuracy_profiles,
+        )
+
+    def write_outputs() -> None:
+        write_result(payload, json_path)
+        markdown_path.write_text(render_validation_markdown(payload), encoding="utf-8")
+        write_result(build_validation_artifact_manifest(output_dir, (json_path, markdown_path)), artifacts_path)
+
     payload: dict[str, object] = {
         "command": "validation",
         "generated_at": now_iso(),
@@ -119,15 +136,7 @@ def build_validation_package(
         "validation_diff_runner_matrix": validation_diff_runner_matrix,
         "final_qc_execution_report": final_qc_execution_report,
         "independent_validation_report": independent_validation_report,
-        "validation_legal_defensibility_matrix": build_validation_legal_defensibility_matrix(
-            known_answer_validation=known_answer_validation,
-            parser_fixture_corpus=parser_fixture_corpus,
-            parser_fp_fn_profile=parser_fp_fn_profile,
-            independent_validation_report=independent_validation_report,
-            validation_package_assessment=validation_package_assessment,
-            final_qc_execution_report=final_qc_execution_report,
-            core_forensics_accuracy_profiles=core_forensics_accuracy_profiles,
-        ),
+        "validation_legal_defensibility_matrix": legal_defensibility_matrix(validation_package_assessment),
         "external_tool_versions": build_external_tool_versions(),
         "external_tool_version_assessment": build_external_tool_version_assessment(),
         "enterprise_policy": build_enterprise_policy(),
@@ -150,10 +159,7 @@ def build_validation_package(
             ],
         },
     }
-    write_result(payload, json_path)
-    markdown_path.write_text(render_validation_markdown(payload), encoding="utf-8")
-    artifact_manifest = build_validation_artifact_manifest(output_dir, (json_path, markdown_path))
-    write_result(artifact_manifest, artifacts_path)
+    write_outputs()
     final_output_presence = {
         name: (output_dir / name).is_file() for name in VALIDATION_PACKAGE_REQUIRED_OUTPUTS
     }
@@ -162,19 +168,8 @@ def build_validation_package(
         required_output_presence=final_output_presence,
     )
     payload["validation_package_assessment"] = validation_package_assessment
-    payload["validation_legal_defensibility_matrix"] = build_validation_legal_defensibility_matrix(
-        known_answer_validation=known_answer_validation,
-        parser_fixture_corpus=parser_fixture_corpus,
-        parser_fp_fn_profile=parser_fp_fn_profile,
-        independent_validation_report=independent_validation_report,
-        validation_package_assessment=validation_package_assessment,
-        final_qc_execution_report=final_qc_execution_report,
-        core_forensics_accuracy_profiles=core_forensics_accuracy_profiles,
-    )
-    write_result(payload, json_path)
-    markdown_path.write_text(render_validation_markdown(payload), encoding="utf-8")
-    artifact_manifest = build_validation_artifact_manifest(output_dir, (json_path, markdown_path))
-    write_result(artifact_manifest, artifacts_path)
+    payload["validation_legal_defensibility_matrix"] = legal_defensibility_matrix(validation_package_assessment)
+    write_outputs()
     return payload
 
 
@@ -203,7 +198,7 @@ def build_validation_package_assessment(
         package_manifest=package_manifest,
         trusted_diff=trusted_diff,
     )
-    if trusted_diff and trusted_diff.get("status") == "pass":
+    if trusted_diff_passed(trusted_diff):
         satisfied.append("trusted validation package manifest diff pass")
     satisfied.extend(
         [
@@ -216,7 +211,7 @@ def build_validation_package_assessment(
         "independent-lab-validation-remains-operator-owned",
         "court-admissibility-depends-on-jurisdiction-lab-policy-and-expert-testimony",
     ]
-    if not trusted_diff or trusted_diff.get("status") != "pass":
+    if not trusted_diff_passed(trusted_diff):
         blockers.append(VALIDATION_PACKAGE_TRUSTED_DIFF_BLOCKER_85)
     blockers = list(dict.fromkeys([*blockers, *report_grade_validation_plan["blockers"]]))
     return {

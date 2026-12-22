@@ -17,6 +17,7 @@ from .constants import (
 from .manifest_diff import (
     compare_indexed_manifests,
     missing_validation_trusted_diff,
+    trusted_diff_passed,
     validation_trusted_diff_result,
 )
 
@@ -139,7 +140,7 @@ def build_parser_false_positive_false_negative_notes(
             "FP/FN report-grade validation plan emitted",
             "FP/FN report-grade ready slots emitted",
         ]
-        if trusted_diff and trusted_diff.get("status") == "pass":
+        if trusted_diff_passed(trusted_diff):
             satisfied.append("trusted FP/FN risk register diff pass")
         row["core_accuracy_gates"] = [
             build_accuracy_gate(
@@ -228,7 +229,7 @@ def build_parser_fp_fn_report_grade_validation_plan(
             "slot_id": "trusted-fp-fn-risk-register-diff",
             "status": "blocked",
             "blocker": FP_FN_TRUSTED_DIFF_BLOCKER_83
-            if not trusted_diff or trusted_diff.get("status") != "pass"
+            if not trusted_diff_passed(trusted_diff)
             else "trusted-fp-fn-diff-present-but-commercial-retest-required",
             "required_evidence": "trusted FP/FN risk register diff covering parser, risks, quantification fields, and row hashes",
         },
@@ -461,7 +462,7 @@ def parser_fp_fn_functional_profile(
         failed_checks.append("fp-fn-risk-note-hash-missing")
     if len(minimum_quantification_fields) < 6:
         failed_checks.append("fp-fn-minimum-quantification-fields-incomplete")
-    if not trusted_diff or trusted_diff.get("status") != "pass":
+    if not trusted_diff_passed(trusted_diff):
         failed_checks.append(FP_FN_TRUSTED_DIFF_BLOCKER_83)
     return {
         "item_number": 38,
