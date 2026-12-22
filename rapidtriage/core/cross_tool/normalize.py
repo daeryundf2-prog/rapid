@@ -226,13 +226,20 @@ def normalize_hash_value(value: object) -> str:
 
 
 def value_for_key(row: Mapping[str, object], wanted: str) -> object | None:
+    """The filled column ``wanted``, else the least nested filled ``*.wanted`` column, else the first blank one."""
     wanted_lower = wanted.lower()
     dotted_suffix = f".{wanted_lower}"
+    found: object | None = None
+    found_rank: tuple[bool, int] | None = None
     for key, value in row.items():
         key_lower = key.lower()
         if key_lower == wanted_lower or key_lower.endswith(dotted_suffix):
-            return value
-    return None
+            rank = (value is None or not str(value).strip(), key_lower.count("."))
+            if rank == (False, 0):
+                return value
+            if found_rank is None or rank < found_rank:
+                found, found_rank = value, rank
+    return found
 
 
 def normalize_key(value: object) -> str:

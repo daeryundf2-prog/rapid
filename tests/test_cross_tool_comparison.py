@@ -28,6 +28,7 @@ from rapidtriage.core.cross_tool.normalize import (
     normalize_registry_numeric_string,
     normalize_registry_path,
     normalize_sid,
+    value_for_key,
 )
 from rapidtriage.core.cross_tool.trusted_manifest import file_integrity
 
@@ -389,6 +390,18 @@ class NormalizationTests(unittest.TestCase):
         self.check(normalize_mobile_actor, (("010-1234-5678", "01012345678", "tel:010-1234-5678"), ("Kim  Chul", "kim chul"),
                                             ("821012345678@s.whatsapp.net", "821012345678")),
                    (("kim", "lee"), ("kim19901231@a.example", "lee19901231@b.example"), ("kim19901231", "19901231"), ("+82 10-1234-5678", "+82 10-1234-5679")))
+
+    def test_the_least_nested_filled_column_is_the_value(self) -> None:
+        for row, value in (
+            ({"related.record_id": 5, "record_id": 7}, 7),
+            ({"related.record_id": 5, "Record_ID": 7}, 7),
+            ({"details.source_record.record_id": 5, "details.record_id": 7}, 7),
+            ({"related.record_id": 5, "record_id": ""}, 5),
+            ({"record_id": ""}, ""),
+            ({"other_record_id": 5}, None),
+        ):
+            with self.subTest(row=row):
+                self.assertEqual(value_for_key(row, "record_id"), value)
 
     def test_paths_that_are_not_registry_keys(self) -> None:
         for value in ("C:\\Windows\\System32", "/home/kim", "Software", ""):
