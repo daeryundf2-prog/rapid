@@ -527,32 +527,9 @@ def build_live_run_tree(store: RunJobStore, run_id: str, job: Any) -> dict[str, 
     }
 
 
-def build_run_tree(store: RunJobStore, run_id: str) -> dict[str, Any]:
-    """Assemble the evidence tree for one run (live view while the run has no summary)."""
-    job = get_job(store, run_id)
-    if job.summary is None:
-        return build_live_run_tree(store, run_id, job)
-
-    try:
-        case_path = default_case_path(store, run_id)
-    except HTTPException:
-        case_path = None
-    summary = enrich_summary_counts(job.summary, case_path=case_path)
-    inner = summary.get("summary") if isinstance(summary.get("summary"), dict) else summary
-    counts = inner.get("counts") if isinstance(inner.get("counts"), dict) else {}
-    outputs = summary.get("outputs") if isinstance(summary.get("outputs"), dict) else {}
-
-    nodes: list[dict[str, Any]] = []
-    output_dir = run_output_dir_or_none(job)
-    flags_section, flags_summary = tree_flags_section(output_dir)
-
-    # --- 파일: category children from the files output summary --------------
+def _files_children(files_summary: dict[str, Any]) -> list[dict[str, Any]]:
+    """Category nodes of the files output: the selected categories, then the inventory-only ones."""
     files_children: list[dict[str, Any]] = []
-    files_count = int(counts.get("files") or 0)
-    try:
-        files_summary = read_output_summary(get_output_path(store, run_id, "files"))
-    except HTTPException:
-        files_summary = {}
     category_counts = files_summary.get("category_counts")
     if isinstance(category_counts, dict):
         for category, count in category_counts.items():
@@ -590,6 +567,79 @@ def build_run_tree(store: RunJobStore, run_id: str) -> dict[str, Any]:
                     inventory_only=True,
                 )
             )
+    return files_children
+
+
+def _output_count_nodes(store: RunJobStore, run_id: str, counts: dict[str, Any]) -> list[dict[str, Any]]:
+    """The 문서 / 타임라인 / 지표 nodes of the outputs that have rows."""
+    nodes: list[dict[str, Any]] = []
+    docs_count = int(counts.get("docs") or 0)
+    document_candidates = int(counts.get("document_candidates") or 0)
+    if docs_count or document_candidates:
+        # count = keyword matches (what GET /docs pages today);
+        # candidate_count = every document candidate (all are listed once the
+        # docs route pages ``candidates`` with a matched filter).
+        nodes.append(
+            _node(
+                "docs",
+                "문서",
+                docs_count,
+                collection="docs",
+                candidate_count=document_candidates,
+                match_count=docs_count,
+            )
+        )
+    timeline_count = int(counts.get("timeline_events") or 0)
+    if timeline_count:
+        nodes.append(_node("timeline", "타임라인", timeline_count, collection="timeline"))
+    indicator_count = int(counts.get("indicators") or 0)
+    if indicator_count:
+        try:
+            indicator_summary = read_output_summary(get_output_path(store, run_id, "indicators"))
+        except HTTPException:
+            indicator_summary = {}
+        # "지표 후보" when no detection rule was applied (parser-quality r1).
+        indicator_label = str(indicator_summary.get("display_label") or "지표 후보")
+        nodes.append(
+            _node(
+                "indicators",
+                indicator_label,
+                indicator_count,
+                collection="indicators",
+                rule_count=int(indicator_summary.get("rule_count") or 0),
+                truncated=bool(indicator_summary.get("truncated")),
+                total_before_cap=indicator_summary.get("total_before_cap"),
+            )
+        )
+    return nodes
+
+
+def build_run_tree(store: RunJobStore, run_id: str) -> dict[str, Any]:
+    """Assemble the evidence tree for one run (live view while the run has no summary)."""
+    job = get_job(store, run_id)
+    if job.summary is None:
+        return build_live_run_tree(store, run_id, job)
+
+    try:
+        case_path = default_case_path(store, run_id)
+    except HTTPException:
+        case_path = None
+    summary = enrich_summary_counts(job.summary, case_path=case_path)
+    inner = summary.get("summary") if isinstance(summary.get("summary"), dict) else summary
+    counts = inner.get("counts") if isinstance(inner.get("counts"), dict) else {}
+    outputs = summary.get("outputs") if isinstance(summary.get("outputs"), dict) else {}
+
+    nodes: list[dict[str, Any]] = []
+    output_dir = run_output_dir_or_none(job)
+    flags_section, flags_summary = tree_flags_section(output_dir)
+
+    # --- 파일: category children from the files output summary --------------
+    files_count = int(counts.get("files") or 0)
+    try:
+        files_summary = read_output_summary(get_output_path(store, run_id, "files"))
+    except HTTPException:
+        files_summary = {}
+    files_children = _files_children(files_summary)
     # WHY: inventory_count is part of the files output schema; a run that recorded an empty inventory
     # keeps the node, so the console can say "no files outside the candidates" instead of "no inventory".
     if files_count or files_children or isinstance(files_summary.get("inventory_count"), int):
@@ -638,44 +688,7 @@ def build_run_tree(store: RunJobStore, run_id: str) -> dict[str, Any]:
     nodes.append(tree_installed_programs_node(store, run_id))
 
     # --- 문서 / 타임라인 / 지표 / 리뷰 선별 / 검증 이슈 -----------------------
-    docs_count = int(counts.get("docs") or 0)
-    document_candidates = int(counts.get("document_candidates") or 0)
-    if docs_count or document_candidates:
-        # count = keyword matches (what GET /docs pages today);
-        # candidate_count = every document candidate (all are listed once the
-        # docs route pages ``candidates`` with a matched filter).
-        nodes.append(
-            _node(
-                "docs",
-                "문서",
-                docs_count,
-                collection="docs",
-                candidate_count=document_candidates,
-                match_count=docs_count,
-            )
-        )
-    timeline_count = int(counts.get("timeline_events") or 0)
-    if timeline_count:
-        nodes.append(_node("timeline", "타임라인", timeline_count, collection="timeline"))
-    indicator_count = int(counts.get("indicators") or 0)
-    if indicator_count:
-        try:
-            indicator_summary = read_output_summary(get_output_path(store, run_id, "indicators"))
-        except HTTPException:
-            indicator_summary = {}
-        # "지표 후보" when no detection rule was applied (parser-quality r1).
-        indicator_label = str(indicator_summary.get("display_label") or "지표 후보")
-        nodes.append(
-            _node(
-                "indicators",
-                indicator_label,
-                indicator_count,
-                collection="indicators",
-                rule_count=int(indicator_summary.get("rule_count") or 0),
-                truncated=bool(indicator_summary.get("truncated")),
-                total_before_cap=indicator_summary.get("total_before_cap"),
-            )
-        )
+    nodes.extend(_output_count_nodes(store, run_id, counts))
 
     # 검색 결과 (plan search §3.3): index status + saved searches with their last counts.
     from .search_index_service import tree_search_node
@@ -708,6 +721,72 @@ def _sum_grades(items: list[dict[str, int]]) -> dict[str, int]:
     return {grade: sum(int(item.get(grade) or 0) for item in items) for grade in ("A", "B", "C")}
 
 
+def _place_types(
+    kind_summaries: dict[str, dict[str, Any]],
+) -> tuple[dict[str, dict[str, dict[str, int]]], dict[str, list[str]]]:
+    """``({domain: {kind: {artifact_type: count}}}, {domain: kinds in order})``; a kind without rows sits in its default domain."""
+    placement: dict[str, dict[str, dict[str, int]]] = {}
+    kind_order: dict[str, list[str]] = {}
+    for kind, kind_summary in sorted(kind_summaries.items()):
+        type_counts = _type_counts(kind_summary)
+        default = artifact_type_domain(kind, "")
+        if not type_counts:
+            placement.setdefault(default, {}).setdefault(kind, {})
+            kind_order.setdefault(default, []).append(kind)
+            continue
+        for artifact_type, count in type_counts.items():
+            domain = artifact_type_domain(kind, artifact_type)
+            bucket = placement.setdefault(domain, {})
+            if kind not in bucket:
+                kind_order.setdefault(domain, []).append(kind)
+            bucket.setdefault(kind, {})[artifact_type] = count
+    return placement, kind_order
+
+
+def _kind_node_extra(
+    kind: str, kind_summary: dict[str, Any], facets: Mapping[str, Any] | None, *, primary: bool
+) -> dict[str, Any]:
+    """Collection state, facets and event-log channels a kind node carries besides its counts."""
+    extra: dict[str, Any] = {}
+    notes = kind_summary.get("collection_notes")
+    if isinstance(notes, list) and notes:
+        extra["collection_notes"] = [str(item) for item in notes]
+    # Forwarded as-is (also "completed") so the console can say
+    # "제공자 건너뜀(사유)" from skip_reasons / skipped_row_count.
+    if kind_summary.get("collection_status"):
+        extra["collection_status"] = str(kind_summary.get("collection_status"))
+    skip_reasons = kind_summary.get("skip_reasons")
+    if isinstance(skip_reasons, dict) and skip_reasons:
+        extra["skip_reasons"] = {str(reason): int(count) for reason, count in skip_reasons.items() if isinstance(count, int)}
+    if isinstance(kind_summary.get("skipped_row_count"), int):
+        extra["skipped_row_count"] = int(kind_summary["skipped_row_count"])
+    extra.update(facets or {})
+    # eventlog: recovered records whose id is below the first live
+    # record (``evtx_record_id_position = "stale-below-first"``). The
+    # tree has no details-level sub-nodes, so only the count is sent;
+    # 0 is forwarded so the console can tell "none" from "old output".
+    stale = kind_summary.get("stale_below_first_record_count")
+    if primary and isinstance(stale, int) and not isinstance(stale, bool):
+        extra["stale_below_first_record_count"] = stale
+    # eventlog channel groups (plan r3-os-depth §3.2 O2): counts from the
+    # kind summary's raw ``channel_counts`` (absent on older outputs, so
+    # the console shows "—"); ``channels`` = exact ``channel=`` values.
+    channel_counts = kind_summary.get(CHANNEL_COUNTS_KEY)
+    if primary and kind == EVENTLOG_KIND and isinstance(channel_counts, dict):
+        extra["channel_counts"] = {
+            str(name): int(value)
+            for name, value in channel_counts.items()
+            if isinstance(value, int) and not isinstance(value, bool)
+        }
+        overflow = kind_summary.get(CHANNEL_OVERFLOW_KEY)
+        extra["channel_groups"] = channel_group_nodes(
+            channel_counts, kind_summary.get(SCM_COUNT_KEY), overflow if isinstance(overflow, dict) else None
+        )
+        if kind_summary.get(CHANNEL_TRUNCATED_KEY):
+            extra["channel_counts_truncated"] = True
+    return extra
+
+
 def build_artifact_domain_groups(
     kind_summaries: dict[str, dict[str, Any]],
     *,
@@ -724,21 +803,7 @@ def build_artifact_domain_groups(
     the rows of the types placed in that node (the primary node also counts
     cross-row flags whose row type is unknown), the group the sum of its kinds.
     """
-    placement: dict[str, dict[str, dict[str, int]]] = {}
-    kind_order: dict[str, list[str]] = {}
-    for kind, kind_summary in sorted(kind_summaries.items()):
-        type_counts = _type_counts(kind_summary)
-        default = artifact_type_domain(kind, "")
-        if not type_counts:
-            placement.setdefault(default, {}).setdefault(kind, {})
-            kind_order.setdefault(default, []).append(kind)
-            continue
-        for artifact_type, count in type_counts.items():
-            domain = artifact_type_domain(kind, artifact_type)
-            bucket = placement.setdefault(domain, {})
-            if kind not in bucket:
-                kind_order.setdefault(domain, []).append(kind)
-            bucket.setdefault(kind, {})[artifact_type] = count
+    placement, kind_order = _place_types(kind_summaries)
     groups: list[dict[str, Any]] = []
     for domain in [*DOMAIN_LABELS, "other"]:
         bucket = placement.get(domain)
@@ -766,43 +831,7 @@ def build_artifact_domain_groups(
                 )
                 for artifact_type, count in sorted(types.items())
             ]
-            extra: dict[str, Any] = {}
-            notes = kind_summary.get("collection_notes")
-            if isinstance(notes, list) and notes:
-                extra["collection_notes"] = [str(item) for item in notes]
-            # Forwarded as-is (also "completed") so the console can say
-            # "제공자 건너뜀(사유)" from skip_reasons / skipped_row_count.
-            if kind_summary.get("collection_status"):
-                extra["collection_status"] = str(kind_summary.get("collection_status"))
-            skip_reasons = kind_summary.get("skip_reasons")
-            if isinstance(skip_reasons, dict) and skip_reasons:
-                extra["skip_reasons"] = {str(reason): int(count) for reason, count in skip_reasons.items() if isinstance(count, int)}
-            if isinstance(kind_summary.get("skipped_row_count"), int):
-                extra["skipped_row_count"] = int(kind_summary["skipped_row_count"])
-            extra.update((kind_facets or {}).get(kind) or {})
-            # eventlog: recovered records whose id is below the first live
-            # record (``evtx_record_id_position = "stale-below-first"``). The
-            # tree has no details-level sub-nodes, so only the count is sent;
-            # 0 is forwarded so the console can tell "none" from "old output".
-            stale = kind_summary.get("stale_below_first_record_count")
-            if primary and isinstance(stale, int) and not isinstance(stale, bool):
-                extra["stale_below_first_record_count"] = stale
-            # eventlog channel groups (plan r3-os-depth §3.2 O2): counts from the
-            # kind summary's raw ``channel_counts`` (absent on older outputs, so
-            # the console shows "—"); ``channels`` = exact ``channel=`` values.
-            channel_counts = kind_summary.get(CHANNEL_COUNTS_KEY)
-            if primary and kind == EVENTLOG_KIND and isinstance(channel_counts, dict):
-                extra["channel_counts"] = {
-                    str(name): int(value)
-                    for name, value in channel_counts.items()
-                    if isinstance(value, int) and not isinstance(value, bool)
-                }
-                overflow = kind_summary.get(CHANNEL_OVERFLOW_KEY)
-                extra["channel_groups"] = channel_group_nodes(
-                    channel_counts, kind_summary.get(SCM_COUNT_KEY), overflow if isinstance(overflow, dict) else None
-                )
-                if kind_summary.get(CHANNEL_TRUNCATED_KEY):
-                    extra["channel_counts_truncated"] = True
+            extra = _kind_node_extra(kind, kind_summary, (kind_facets or {}).get(kind), primary=primary)
             if flags_summary is not None:
                 if not types:
                     flag_counts = kind_flag_counts(flags_summary, kind) if primary else kind_flag_counts(flags_summary, kind, [])

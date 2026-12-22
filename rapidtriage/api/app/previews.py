@@ -63,28 +63,8 @@ def _plist_scalars(root: object, *, keys_first: bool, once: bool) -> Iterator[st
                 continue
 
 
-def build_plist_preview(source_path: Path) -> dict[str, object]:
-    """Bounded key paths and typed values, never a rendered executable document."""
-    if is_secret_store_path(source_path):
-        return {"preview_type": "text", "text": WITHHELD_TEXT, "redacted": True}
-    try:
-        with source_path.open("rb") as handle:
-            raw = handle.read(STRUCTURED_PREVIEW_MAX_BYTES + 1)
-        if len(raw) > STRUCTURED_PREVIEW_MAX_BYTES:
-            return {
-                "preview_type": "binary",
-                "message": f"Property list preview exceeds {STRUCTURED_PREVIEW_MAX_BYTES} bytes.",
-            }
-        if not raw.startswith(b"bplist"):
-            original = decode_text_bytes(raw)
-            if redact_document_text(source_path, original) != original:
-                return {"preview_type": "text", "text": WITHHELD_TEXT, "redacted": True}
-        root = plistlib.loads(raw)
-    except (OSError, ValueError, LookupError, AttributeError, TypeError, OverflowError, RecursionError, ExpatError) as exc:
-        # WHY: plistlib quotes decoded evidence (a dangling key, an unparsable integer or real) in its error text,
-        # after comments and character references were resolved, so only the exception type is disclosed.
-        return {"preview_type": "binary", "message": f"Property list parse failed ({type(exc).__name__})."}
-
+def _walk_plist_scalars(root: object) -> tuple[list[str], str | None]:
+    """``(scalars in display order, why the walk stopped)``: bounded in values and text, cycles skipped."""
     # WHY: Path labels can split a secret spanning multiple scalars in the property list evidence.
     pending: list[tuple[int | None, Iterator[object]]] = [(None, iter((root,)))]
     active: set[int] = set()
@@ -125,18 +105,11 @@ def build_plist_preview(source_path: Path) -> dict[str, object]:
                 stopped = f"Property list preview text expands beyond {STRUCTURED_PREVIEW_MAX_BYTES} bytes."
                 break
             scalars.append(scalar)
-    # WHY: a secret split across a key and its value, or across two values of one dictionary, is adjacent in
-    # only one of the two reading orders of the property list evidence, so both are checked.
-    if stopped is not None:
-        # WHY: shared containers repeat scalars far beyond the file's bytes, so after a guard trips each scalar object is checked once, in walk order, and the hex fallback is withheld if any holds a secret.
-        checks = [" ".join(_plist_scalars(root, keys_first=keys_first, once=True)) for keys_first in (True, False)]
-    else:
-        checks = [" ".join(scalars), " ".join(_plist_scalars(root, keys_first=False, once=False))]
-    if any(redact_document_text(source_path, check) != check for check in checks):
-        return {"preview_type": "text", "text": WITHHELD_TEXT, "redacted": True}
-    if stopped is not None:
-        return {"preview_type": "binary", "message": stopped}
+    return scalars, stopped
 
+
+def _plist_lines(source_path: Path, root: object) -> tuple[list[str], bool, bool]:
+    """``(lines, truncated, redacted)``: one ``path: value`` line per node, strings masked."""
     redacted = False
     truncated = False
     lines: list[str] = []
@@ -179,8 +152,47 @@ def build_plist_preview(source_path: Path) -> dict[str, object]:
         else:
             lines.append(f"{path}: {text(value, 256) if isinstance(value, str) else repr(value)}")
 
+    visit(root, "$", 0)
+    return lines, truncated, redacted
+
+
+def build_plist_preview(source_path: Path) -> dict[str, object]:
+    """Bounded key paths and typed values, never a rendered executable document."""
+    if is_secret_store_path(source_path):
+        return {"preview_type": "text", "text": WITHHELD_TEXT, "redacted": True}
     try:
-        visit(root, "$", 0)
+        with source_path.open("rb") as handle:
+            raw = handle.read(STRUCTURED_PREVIEW_MAX_BYTES + 1)
+        if len(raw) > STRUCTURED_PREVIEW_MAX_BYTES:
+            return {
+                "preview_type": "binary",
+                "message": f"Property list preview exceeds {STRUCTURED_PREVIEW_MAX_BYTES} bytes.",
+            }
+        if not raw.startswith(b"bplist"):
+            original = decode_text_bytes(raw)
+            if redact_document_text(source_path, original) != original:
+                return {"preview_type": "text", "text": WITHHELD_TEXT, "redacted": True}
+        root = plistlib.loads(raw)
+    except (OSError, ValueError, LookupError, AttributeError, TypeError, OverflowError, RecursionError, ExpatError) as exc:
+        # WHY: plistlib quotes decoded evidence (a dangling key, an unparsable integer or real) in its error text,
+        # after comments and character references were resolved, so only the exception type is disclosed.
+        return {"preview_type": "binary", "message": f"Property list parse failed ({type(exc).__name__})."}
+
+    scalars, stopped = _walk_plist_scalars(root)
+    # WHY: a secret split across a key and its value, or across two values of one dictionary, is adjacent in
+    # only one of the two reading orders of the property list evidence, so both are checked.
+    if stopped is not None:
+        # WHY: shared containers repeat scalars far beyond the file's bytes, so after a guard trips each scalar object is checked once, in walk order, and the hex fallback is withheld if any holds a secret.
+        checks = [" ".join(_plist_scalars(root, keys_first=keys_first, once=True)) for keys_first in (True, False)]
+    else:
+        checks = [" ".join(scalars), " ".join(_plist_scalars(root, keys_first=False, once=False))]
+    if any(redact_document_text(source_path, check) != check for check in checks):
+        return {"preview_type": "text", "text": WITHHELD_TEXT, "redacted": True}
+    if stopped is not None:
+        return {"preview_type": "binary", "message": stopped}
+
+    try:
+        lines, truncated, redacted = _plist_lines(source_path, root)
     except ValueError as exc:
         return {"preview_type": "binary", "message": f"Property list value cannot be formatted: {exc}"}
     body = "\n".join(lines)

@@ -832,6 +832,56 @@ def sort_descriptor(
     return descriptor
 
 
+def _unsorted_artifact_page(
+    payload: dict[str, object],
+    *,
+    payload_path: Path,
+    building: bool,
+    offset: int,
+    limit: int,
+    cursor: str | None,
+    path_contains: str | None,
+    artifact_types: frozenset[str] | None,
+    channels: ChannelFilter | None,
+    record_limit: int | None,
+    allowed: Collection[int] | None,
+) -> dict[str, object]:
+    """The page while the sort index builds (no rows, real total), else the JSONL-order fallback."""
+    if building:
+        if cursor:
+            offset = decode_pagination_cursor(cursor)
+        page = dict(payload)
+        page["artifacts"] = []
+        page["pagination"] = {
+            "collection": "artifacts",
+            "offset": offset,
+            "limit": limit,
+            "returned": 0,
+            "total": payload_record_count(payload),
+            "next_offset": None,
+            "previous_offset": max(0, offset - limit) if offset > 0 else None,
+            "has_more": False,
+        }
+        return page
+    if (path_contains or artifact_types or channels or allowed is not None) and limit > 0:
+        return filter_artifact_page(
+            payload,
+            payload_path=payload_path,
+            path_contains=path_contains,
+            offset=offset,
+            limit=limit,
+            artifact_types=artifact_types,
+            channels=channels,
+            record_limit=record_limit,
+            rows_source=(
+                None
+                if allowed is None
+                else iter_records_at(payload, payload_path, sorted(allowed), record_limit=record_limit)
+            ),
+        )
+    return paginate_artifact_output(payload, payload_path=payload_path, offset=offset, limit=limit, cursor=cursor)
+
+
 def paginate_sorted_artifact_output(
     payload: dict[str, object],
     *,
@@ -885,41 +935,19 @@ def paginate_sorted_artifact_output(
         state = SortState("unsupported", 0.0, reason=str(exc))
 
     if state.status != "ready" or state.index is None or records_path is None:
-        if state.status == "building":
-            if cursor:
-                offset = decode_pagination_cursor(cursor)
-            page = dict(payload)
-            page["artifacts"] = []
-            page["pagination"] = {
-                "collection": "artifacts",
-                "offset": offset,
-                "limit": limit,
-                "returned": 0,
-                "total": payload_record_count(payload),
-                "next_offset": None,
-                "previous_offset": max(0, offset - limit) if offset > 0 else None,
-                "has_more": False,
-            }
-        elif filtered and limit > 0:
-            page = filter_artifact_page(
-                payload,
-                payload_path=payload_path,
-                path_contains=path_contains,
-                offset=offset,
-                limit=limit,
-                artifact_types=artifact_types,
-                channels=channels,
-                record_limit=record_limit,
-                rows_source=(
-                    None
-                    if allowed is None
-                    else iter_records_at(payload, payload_path, sorted(allowed), record_limit=record_limit)
-                ),
-            )
-        else:
-            page = paginate_artifact_output(
-                payload, payload_path=payload_path, offset=offset, limit=limit, cursor=cursor
-            )
+        page = _unsorted_artifact_page(
+            payload,
+            payload_path=payload_path,
+            building=state.status == "building",
+            offset=offset,
+            limit=limit,
+            cursor=cursor,
+            path_contains=path_contains,
+            artifact_types=artifact_types,
+            channels=channels,
+            record_limit=record_limit,
+            allowed=allowed,
+        )
         page["sort"] = sort_descriptor(key, order, state, locate, filtered=filtered)
         return page
 

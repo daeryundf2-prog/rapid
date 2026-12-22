@@ -117,6 +117,58 @@ def histogram_page_rows(events: list[object], conditions: RowConditions | None) 
     return facts
 
 
+def _bucket_layout(parsed_events: Sequence[tuple[dt.datetime, str]]) -> tuple[int, int, int]:
+    """``(first bucket start, bucket width, bucket count)`` in epoch seconds, covering every event."""
+    start = min(ts for ts, _ in parsed_events)
+    end = max(ts for ts, _ in parsed_events)
+    span = max((end - start).total_seconds(), 1)
+    bucket_seconds = choose_bucket_seconds(span)
+
+    start_s = (start - EPOCH) // SECOND
+    end_s = (end - EPOCH) // SECOND
+    epoch_start = max(FIRST_SECOND, start_s - start_s % bucket_seconds)
+    needed = (end_s - epoch_start) // bucket_seconds + 1
+    if needed > MAX_BUCKETS:
+        # Widen the bucket so every event index fits within the grid.
+        bucket_seconds = (end_s - epoch_start) // MAX_BUCKETS + 1
+        epoch_start = max(FIRST_SECOND, start_s - start_s % bucket_seconds)
+        needed = (end_s - epoch_start) // bucket_seconds + 1
+    available = (PAST_LAST_SECOND - epoch_start + bucket_seconds - 1) // bucket_seconds
+    bucket_count = min(max(needed, MIN_BUCKETS), HARD_MAX_BUCKETS, available)
+    return epoch_start, bucket_seconds, bucket_count
+
+
+def _bucket_rows(
+    counts: Sequence[int],
+    grid: Mapping[tuple[int, str], int],
+    source_names: Sequence[str],
+    epoch_start: int,
+    bucket_seconds: int,
+) -> list[dict[str, object]]:
+    buckets = []
+    for index, count in enumerate(counts):
+        bucket_start = epoch_start + index * bucket_seconds
+        bucket_end = bucket_start + bucket_seconds
+        by_source = {
+            source: grid[(index, source)]
+            for source in source_names
+            if grid.get((index, source))
+        }
+        other = count - sum(by_source.values())
+        if other > 0:
+            by_source["__other__"] = other
+        buckets.append(
+            {
+                "index": index,
+                "start": _boundary_iso(bucket_start),
+                "end": _boundary_iso(bucket_end),
+                "count": count,
+                "by_source": by_source,
+            }
+        )
+    return buckets
+
+
 def build_timeline_histogram(
     payload: Mapping[str, object],
     *,
@@ -216,23 +268,7 @@ def build_timeline_histogram(
             "buckets": [],
         }
 
-    start = min(ts for ts, _ in parsed_events)
-    end = max(ts for ts, _ in parsed_events)
-    span = max((end - start).total_seconds(), 1)
-    bucket_seconds = choose_bucket_seconds(span)
-
-    start_s = (start - EPOCH) // SECOND
-    end_s = (end - EPOCH) // SECOND
-    epoch_start = max(FIRST_SECOND, start_s - start_s % bucket_seconds)
-    needed = (end_s - epoch_start) // bucket_seconds + 1
-    if needed > MAX_BUCKETS:
-        # Widen the bucket so every event index fits within the grid.
-        bucket_seconds = (end_s - epoch_start) // MAX_BUCKETS + 1
-        epoch_start = max(FIRST_SECOND, start_s - start_s % bucket_seconds)
-        needed = (end_s - epoch_start) // bucket_seconds + 1
-    available = (PAST_LAST_SECOND - epoch_start + bucket_seconds - 1) // bucket_seconds
-    bucket_count = min(max(needed, MIN_BUCKETS), HARD_MAX_BUCKETS, available)
-
+    epoch_start, bucket_seconds, bucket_count = _bucket_layout(parsed_events)
     source_totals: dict[str, int] = {}
     grid: dict[tuple[int, str], int] = {}
     counts = [0] * bucket_count
@@ -246,29 +282,6 @@ def build_timeline_histogram(
 
     top_sources = sorted(source_totals.items(), key=lambda item: (-item[1], item[0]))[:max_source_rows]
     source_names = [name for name, _ in top_sources]
-
-    buckets = []
-    for index in range(bucket_count):
-        bucket_start = epoch_start + index * bucket_seconds
-        bucket_end = bucket_start + bucket_seconds
-        by_source = {
-            source: grid[(index, source)]
-            for source in source_names
-            if grid.get((index, source))
-        }
-        other = counts[index] - sum(by_source.values())
-        if other > 0:
-            by_source["__other__"] = other
-        buckets.append(
-            {
-                "index": index,
-                "start": _boundary_iso(bucket_start),
-                "end": _boundary_iso(bucket_end),
-                "count": counts[index],
-                "by_source": by_source,
-            }
-        )
-
     return {
         **totals,
         "profile_version": HISTOGRAM_VERSION,
@@ -285,5 +298,5 @@ def build_timeline_histogram(
         "range_end": _boundary_iso(epoch_start + bucket_count * bucket_seconds),
         "max_bucket_count": max(counts) if counts else 0,
         "sources": [{"name": name, "count": count} for name, count in top_sources],
-        "buckets": buckets,
+        "buckets": _bucket_rows(counts, grid, source_names, epoch_start, bucket_seconds),
     }
