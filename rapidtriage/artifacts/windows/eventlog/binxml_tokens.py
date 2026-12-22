@@ -108,10 +108,18 @@ def _scan_binxml_tokens(
             }
             offset += 4
         elif token_kind == 0x01:
-            name, after_name = read_binxml_name(payload, offset + 7)
+            has_dependency_id = _start_element_has_dependency_id(payload, offset)
+            length_offset = offset + (3 if has_dependency_id else 1)
+            name, after_name = read_binxml_name(payload, length_offset + 4)
             if not name:
                 scan.warnings.append(f"truncated-start-element:{offset}")
                 break
+            if more:
+                # WHY: format of MS-EVEN6 2.2.12: AttributeList starts with its DWORD byte length.
+                after_name += 4
+                if after_name > len(payload):
+                    scan.warnings.append(f"truncated-attribute-list:{offset}")
+                    break
             element_path = f"{path}/{name}" if scan.stack else name
             scan.stack.append((name, element_path))
             scan.elements.append(
@@ -119,8 +127,8 @@ def _scan_binxml_tokens(
                     "name": name,
                     "path": element_path,
                     "offset": offset,
-                    "dependency_id": read_u16(payload, offset + 1),
-                    "byte_length": read_u32(payload, offset + 3),
+                    "dependency_id": read_u16(payload, offset + 1) if has_dependency_id else None,
+                    "byte_length": read_u32(payload, length_offset),
                     "has_attribute_list": more,
                 }
             )
@@ -196,6 +204,19 @@ def _scan_binxml_tokens(
             scan.warnings.append(f"unsupported-{'template-' if template_body else ''}token:0x{token:02x}@{offset}")
             offset += 1
     return scan
+
+
+def _start_element_has_dependency_id(payload: bytes, offset: int) -> bool:
+    """False for the MS-EVEN6 4.7 layout (outside a template): length, then a name matching its stored hash."""
+    if offset + 7 > len(payload) or offset + 5 + read_u32(payload, offset + 1) > len(payload):
+        return True
+    name, after_name = read_binxml_name(payload, offset + 5)
+    if not name:
+        return True
+    name_hash = 0
+    for (unit,) in struct.iter_unpack("<H", payload[offset + 9 : after_name - 2]):
+        name_hash = (name_hash * 65599 + unit) & 0xFFFF
+    return name_hash != read_u16(payload, offset + 5)
 
 
 def _attach_nested_binxml(value_field: dict[str, object], source: Mapping[str, object]) -> None:
