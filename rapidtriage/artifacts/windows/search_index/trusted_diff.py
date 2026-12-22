@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping, Sequence
 
+from ....core.trusted_diff import compare_trusted_rows
 from ..._shared import mapping_field, normalized_diff_value
 from ..row_values import first_alias, normalized_diff_list, normalized_int_text
 from .citation import windows_edb_trusted_diff_contract
@@ -140,48 +141,17 @@ def build_simple_trusted_row_diff(
     blocker: str,
     key_label: str,
 ) -> dict[str, object]:
-    tool_key = trusted_tool.strip().lower().replace(" ", "")
-    recognized = tool_key in {item.replace(" ", "") for item in recognized_tools}
-    common = sorted(set(rapid_index) & set(trusted_index))
-    missing = sorted(set(rapid_index) - set(trusted_index))
-    extra = sorted(set(trusted_index) - set(rapid_index))
-    mismatches: list[dict[str, object]] = []
-    for key in common:
-        rapid = rapid_index[key]
-        trusted = trusted_index[key]
-        for field, rapid_value in rapid.items():
-            trusted_value = trusted.get(field, "")
-            if rapid_value and trusted_value and rapid_value != trusted_value:
-                mismatches.append(
-                    {
-                        key_label: key,
-                        "field": field,
-                        "rapid_value": rapid_value,
-                        "trusted_value": trusted_value,
-                    }
-                )
-                break
-    status = "pass" if recognized and common and not missing and not extra and not mismatches else "diffs-present"
-    return {
-        "mode": mode,
-        "status": status,
-        "trusted_tool": trusted_tool,
-        "trusted_tool_recognized": recognized,
-        "rapid_indexed_count": len(rapid_index),
-        "trusted_indexed_count": len(trusted_index),
-        "matched_count": len(common) - len(mismatches),
-        "mismatch_count": len(mismatches),
-        "missing_in_trusted_count": len(missing),
-        "extra_in_trusted_count": len(extra),
-        "mismatches": mismatches[:25],
-        "missing_in_trusted_sample": missing[:25],
-        "extra_in_trusted_sample": extra[:25],
-        "commercial_grade_evidence": status == "pass",
-        "reportability_decision": {
-            "decision": "trusted-diff-passed" if status == "pass" else "do-not-use-native-output-as-final",
-            "blockers": [] if status == "pass" else [blocker],
-        },
-    }
+    return compare_trusted_rows(
+        rapid_index,
+        trusted_index,
+        trusted_tool=trusted_tool,
+        recognized_tools=recognized_tools,
+        mode=mode,
+        key_label=key_label,
+        failed_decision="do-not-use-native-output-as-final",
+        blockers=[blocker],
+        identity={"artifact_type", "path", "url", "table", "table_family_candidates", "page_offset", "page_sha256", "page_index", "source_format"},
+    )
 
 
 def normalized_deleted_state(value: object) -> str:

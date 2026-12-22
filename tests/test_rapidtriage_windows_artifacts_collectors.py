@@ -2816,8 +2816,8 @@ class RapidTriageWindowsArtifactsCollectorTests(unittest.TestCase):
         self.assertIn("trusted system artifact diff pass", system_gate["satisfied_checks"])
 
         storage_diff = build_browser_storage_trusted_diff(
-            [{"browser": "chrome", "profile": "Default", "storage_type": "cache", "storage_name": "Cache_Data"}],
-            [{"Browser": "chrome", "Profile": "Default", "Type": "cache", "Name": "Cache_Data"}],
+            [{"browser": "chrome", "profile": "Default", "storage_type": "cache", "storage_name": "Cache_Data", "file_count": 4}],
+            [{"Browser": "chrome", "Profile": "Default", "Type": "cache", "Name": "Cache_Data", "Files": 4}],
             trusted_tool="Hindsight",
         )
         timeline_diff = build_browser_timeline_trusted_diff(
