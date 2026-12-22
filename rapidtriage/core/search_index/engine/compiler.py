@@ -508,33 +508,34 @@ class Compiler:
             parts.append(sql)
         return " OR ".join(parts), []
 
-    def _path_pattern(self, raw: str) -> str:
+    def _path_patterns(self, raw: str) -> list[str]:
+        """The folded path without its drive letter (evidence paths start at the volume root), then as typed when it had one."""
         text = path_key(nfc(raw))
         if len(text) >= 2 and text[1] == ":" and text[0].isalpha():
-            text = text[2:]
-        return text
+            return [text[2:], text]
+        return [text]
 
     def field_path(self, term: Term, value: Value, negated: bool) -> tuple[str, list[object]]:
         clauses: list[str] = []
         params: list[object] = []
         for item in _items(value):
-            pattern = self._path_pattern(_scalar(item, "path"))
-            if "*" not in pattern and "?" not in pattern:
-                pattern = f"*{pattern}*"
-            clauses.append("d.path_fold GLOB ? OR d.path2_fold GLOB ?")
-            params.extend([glob_escape(pattern)] * 2)
+            for pattern in self._path_patterns(_scalar(item, "path")):
+                if "*" not in pattern and "?" not in pattern:
+                    pattern = f"*{pattern}*"
+                clauses.append("d.path_fold GLOB ? OR d.path2_fold GLOB ?")
+                params.extend([glob_escape(pattern)] * 2)
         return " OR ".join(clauses), params
 
     def field_under(self, term: Term, value: Value, negated: bool) -> tuple[str, list[object]]:
         clauses: list[str] = []
         params: list[object] = []
         for item in _items(value):
-            prefix = self._path_pattern(_scalar(item, "under")).replace("*", "").replace("?", "")
-            if not prefix.startswith("/"):
-                prefix = "/" + prefix
-            prefix = prefix.rstrip("/") + "/"
-            clauses.append("d.path_fold GLOB ? OR d.path2_fold GLOB ?")
-            params.extend([glob_escape(prefix) + "*"] * 2)
+            root, *typed = self._path_patterns(_scalar(item, "under").replace("*", "").replace("?", ""))
+            if not root.startswith("/"):
+                root = "/" + root
+            for prefix in (root, *typed):
+                clauses.append("d.path_fold GLOB ? OR d.path2_fold GLOB ?")
+                params.extend([glob_escape(prefix.rstrip("/") + "/") + "*"] * 2)
         return " OR ".join(clauses), params
 
     def field_ext(self, term: Term, value: Value, negated: bool) -> tuple[str, list[object]]:

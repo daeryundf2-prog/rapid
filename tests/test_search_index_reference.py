@@ -50,5 +50,23 @@ class IndexedTextTests(IndexedRowsCase):
         self.assertEqual(self.found("33.1234567"), [])
 
 
+class PathQueryTests(IndexedRowsCase):
+    def test_a_path_typed_as_shown_matches_with_and_without_its_drive(self) -> None:
+        self.build([
+            {"path": "C:\\Users\\kim\\Desktop\\계약서.txt"},
+            {"path": "/ev/Users/kim/Desktop/메모.txt"},
+            {"path": "D:\\Users\\kim\\Desktop\\다른.txt"},
+        ])
+        for query, expected in (
+            ("path:C:\\Users\\kim\\*.txt", [0, 1]),
+            ("under:C:\\Users\\kim", [0, 1]),
+            ("path:C:/Users/kim/desktop/계약서.txt", [0]),
+            ("under:D:/Users", [1, 2]),
+        ):
+            with self.subTest(query=query):
+                self.assertEqual(self.found(query), expected)
+                self.assertEqual(self.found(query, aggregates=False), expected)
+
+
 if __name__ == "__main__":
     unittest.main()
