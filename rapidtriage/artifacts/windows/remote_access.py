@@ -190,7 +190,8 @@ def collect_third_party_remote_control_artifacts(root: Path) -> Iterable[Artifac
                 risk_flags.append("remote-control-executed")
             session_profile = empty_profile
         elif suffix == ".lnk":
-            details.update(_shortcut_fields(path, profile_template))
+            lnk = parse_lnk_metadata_from_bytes(read_prefix(path, REMOTE_CONTROL_SCAN_LIMIT))
+            details.update(_shortcut_fields(lnk, profile_template))
             risk_flags.append("remote-control-installed-shortcut")
             if profile_template:
                 risk_flags.append("default-profile-template")
@@ -268,9 +269,8 @@ def _prefetch_fields(header: Mapping[str, object]) -> dict[str, object]:
     }
 
 
-def _shortcut_fields(path: Path, profile_template: bool) -> dict[str, object]:
+def _shortcut_fields(lnk: Mapping[str, object], profile_template: bool) -> dict[str, object]:
     """Target and target times of a remote-control shortcut."""
-    lnk = parse_lnk_metadata_from_bytes(read_prefix(path, REMOTE_CONTROL_SCAN_LIMIT))
     times = {key: lnk.get(key, "") for key in ("target_created_at", "target_accessed_at", "target_modified_at")}
     stamp_key = next((key for key in ("target_accessed_at", "target_modified_at", "target_created_at") if times[key]), "")
     return {
