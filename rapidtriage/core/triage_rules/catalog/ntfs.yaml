@@ -893,7 +893,7 @@ rules:
   rationale_ko: '짧은 시간에 USN RENAME/DELETE가 임계값 이상: 랜섬웨어·와이핑 패턴.'
   false_positive_ko: 백업·AV·대량 정리.
   sources: *id001
-  version: 1
+  version: 2
   status: verified
   params:
     window_seconds: 60

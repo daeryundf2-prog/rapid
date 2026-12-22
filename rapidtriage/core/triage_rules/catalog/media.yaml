@@ -554,7 +554,7 @@ rules:
   rationale_ko: 'HEIC와 같은 이름의 MOV가 같은 폴더에 없음: 일부 삭제·전송.'
   false_positive_ko: 메신저 전송 시 분리.
   sources: *id001
-  version: 1
+  version: 2
   status: provisional
   params: {}
 - id: media.metadata_conflict
