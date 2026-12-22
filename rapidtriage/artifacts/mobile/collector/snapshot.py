@@ -77,6 +77,9 @@ class _ExportSnapshot:
             with io.TextIOWrapper(io.BufferedReader(reader), encoding="utf-8-sig", errors="replace", newline=newline) as text:
                 self.read_errors: list[str] = []
                 self.rows = load_rows(path, stream=text, errors=self.read_errors)
+                # WHY: rows of an export that breaks half-way must still cite the digest of the whole evidence file.
+                for _chunk in iter(lambda: text.buffer.read(1024 * 1024), b""):
+                    pass
             self.hashes = {hasher.name: hasher.hexdigest() for hasher in reader.hashers}
         self.checked_version = self.version
         self.matches = True

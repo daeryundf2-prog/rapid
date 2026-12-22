@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import csv
 import datetime as dt
+import hashlib
 import io
 import json
 import plistlib
@@ -189,7 +190,57 @@ class ExportLoadingTests(_Temp):
         payload = {"export": {"messages": [{"id": 1, "from": {"name": "가"}, "text": "hi", "tags": ["x", "y"]}, "noise", {"id": 2, "text": "yo"}]}}
         rows = loaders.load_rows(self.write("chat.json", json.dumps(payload)))
         self.assertEqual(rows, [{"id": 1, "from.name": "가", "text": "hi", "tags": '["x", "y"]'}, {"id": 2, "text": "yo"}])
-        self.assertEqual(loaders.load_rows(self.write("cut.json", json.dumps(payload)[:-4])), [])
+        self.assertEqual(loaders.load_rows(self.write("cut.json", json.dumps(payload)[:-4])), rows[:1])
+
+    def test_a_json_export_cut_anywhere_gives_whole_records_and_the_reason(self) -> None:
+        """At every length the rows are the first rows of the whole export, never a record with missing fields."""
+        message = lambda n: {"id": n, "from": "Kim", "text": 'a "}],{[" \\ 가', "date": "2023-11-14T22:13:20", "text_entities": [{"type": "plain", "text": "x"}], "reply": {"id": 1}}
+        chats = {"chats": {"list": [{"name": "A", "type": "personal_chat", "id": 7, "messages": [message(1), message(2)]}, {"name": "B", "type": "bot_chat", "id": 8, "messages": [message(1)]}]}}
+        single = {"name": "A", "type": "personal_chat", "id": 7, "messages": [message(1), message(2)]}
+        flat = {"sender": "Kim", "text": "hi", "date": 1, "attachments": [{"filename": "a.jpg"}]}
+        for name, payload in (("full", chats), ("single", single), ("list", [message(1), message(2)]), ("row", flat)):
+            text = json.dumps(payload, ensure_ascii=False)
+            whole = [row for row in loaders.load_rows(self.write("a.json", text)) if "messages" not in row]
+            previous = 0
+            for length in range(1, len(text)):
+                errors: list[str] = []
+                rows = loaders.load_rows(Path("a.json"), stream=io.StringIO(text[:length]), errors=errors)
+                kept = [row for row in rows if "messages" not in row]
+                self.assertEqual((kept, len(errors)), (whole[: len(kept)] if name != "row" else whole[1 : 1 + len(kept)], 1), (name, length))
+                self.assertGreaterEqual(len(kept), previous)
+                previous = len(kept)
+            self.assertEqual(previous, len(whole) - (name == "row"), name)
+
+    def test_a_json_export_damaged_inside_a_string(self) -> None:
+        errors: list[str] = []
+        rows = loaders.load_rows(self.write("a.json", '[{"text": "one"}, {"text": "}, {\\q"}, {"text": "three"}]'), errors=errors)
+        self.assertEqual((rows, len(errors)), ([{"text": "one"}], 1))
+
+    def test_a_cut_export_is_always_reported(self) -> None:
+        def collect(name: str, data: str) -> tuple[int, dict]:
+            path = self.write(name, data)
+            records = list(collect_mobile_export(path))
+            (report,) = [r for r in records if r.artifact_type in ("mobile-export-source", "collection-error")]
+            digest = hashlib.sha256(path.read_bytes()).hexdigest()
+            self.assertTrue(all(r.details["source_hashes"]["sha256"] == digest for r in records), name)
+            return sum(r.artifact_type == "mobile-message" for r in records), report.details
+
+        row = '{"sender": "Kim", "text": "hi", "date": 1700000000}'
+        limit = csv.field_size_limit(1_000)
+        self.addCleanup(csv.field_size_limit, limit)
+        for name, data, count in (
+            ("a.json", f"[{row}, {row[:-9]}", 1),
+            ("a.jsonl", f"{row}\n{row[:-9]}\n{row}", 2),
+            ("a.csv", "sender,text\nKim,hi\nLee," + "x" * 2_000 + "\n" + "Kim,later\n" * 200_000, 1),
+        ):
+            with self.subTest(name):
+                messages, report = collect(name, data)
+                self.assertEqual((messages, report["coverage_status"], len(report["source_read_errors"])), (count, "partial", 1))
+        for name, data in (("b.json", f"[{row[:-9]}"), ("b.jsonl", row[:-9]), ("zero.json", "\0" * 600), ("b.csv", "sender,text\nLee," + "x" * 2_000)):
+            with self.subTest(name):
+                messages, report = collect(name, data)
+                self.assertEqual((messages, report["collection_status"], len(report["source_read_errors"])), (0, "unreadable-partial", 1))
+        self.assertEqual(list(collect_mobile_export(self.write("empty.json", ""))), [])
 
     def test_csv_quoting_bom_and_blank_rows(self) -> None:
         """RFC 4180: quoted fields may hold commas, quotes and line breaks. Excel writes a UTF-8 BOM first."""

@@ -24,7 +24,7 @@ from ..vendor import (
     build_mobile_vendor_schema_mapper_manifest,
     build_vendor_export_manifest_profile,
 )
-from .records import build_record
+from .records import PROVIDER_NAME, build_record
 from .snapshot import _ExportSnapshot
 
 
@@ -80,6 +80,22 @@ def collect_mobile_export(path: Path, *, hint: Path | None = None, source_tool: 
             source_tool=source_tool,
             details=details,
             schema_matrix_cache=schema_matrix_cache,
+        )
+    if snapshot.read_errors and not emitted:
+        name = str(path.absolute())
+        yield ArtifactRecord(
+            provider=PROVIDER_NAME,
+            artifact_type="collection-error",
+            path=name,
+            supported=True,
+            details={
+                "source_path": name,
+                "source_hashes": source_hashes,
+                "parser_error": True,
+                "reason": "unreadable export: " + "; ".join(snapshot.read_errors),
+                "source_read_errors": snapshot.read_errors,
+                "collection_status": "unreadable-partial",
+            },
         )
     if emitted:
         path = snapshot.citation()
