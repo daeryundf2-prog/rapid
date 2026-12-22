@@ -1,0 +1,91 @@
+"""Native E01/Ex01 decoding path (pyewf + dissect.ntfs, no external tools).
+
+Used as a fallback when ewfmount/Sleuth Kit are unavailable. Reads EWF
+segment sets directly through pyewf, parses MBR/GPT partition tables
+natively, and walks NTFS via dissect.ntfs to recover files.
+
+This is an engineering-grade path: emitted provenance marks results
+``python-native-ewf`` so downstream records keep the distinction between
+trusted-tool extraction (ewfmount/tsk_recover) and native decode.
+"""
+
+from __future__ import annotations
+
+from .extraction import NATIVE_MOUNT_STRATEGY, extract_e01_native
+from .limits import (
+    MAX_NATIVE_EXTRACT_FILES,
+    NATIVE_EXTRACT_FILES_CEILING,
+    NATIVE_MAX_EXTRACT_FILES_ENV,
+    NATIVE_MIN_FREE_GB_ENV,
+    ExtractSpaceGuard,
+    native_extract_file_limit,
+    native_extract_file_limit_override,
+)
+from .media import (
+    NTFS,
+    EwfSectorReader,
+    NativeImageError,
+    RawMediaHandle,
+    native_e01_available,
+    native_e01_status,
+    open_ewf_segments,
+    open_image_media,
+    pyewf,
+)
+from .ntfs_walk import (
+    ExtractProgress,
+    _dump_ntfs_record,
+    _dump_ntfs_system_record,
+    _recover_priority_paths,
+    _sweep_deleted_mft_records,
+    _walk_ntfs_dir,
+)
+from .output_names import DELETED_SWEEP_DIR, _is_windows_device_name, _OutputNames
+from .partition_gaps import (
+    compute_partition_gaps,
+    format_partition_gap_lines,
+    partition_gap_facts,
+)
+from .partitions import (
+    GPT_HEADER_SIGNATURE,
+    dump_boot_sector,
+    locate_ntfs_partition,
+    native_partition_table,
+)
+
+__all__ = [
+    "DELETED_SWEEP_DIR",
+    "GPT_HEADER_SIGNATURE",
+    "MAX_NATIVE_EXTRACT_FILES",
+    "NATIVE_EXTRACT_FILES_CEILING",
+    "NATIVE_MAX_EXTRACT_FILES_ENV",
+    "NATIVE_MIN_FREE_GB_ENV",
+    "NATIVE_MOUNT_STRATEGY",
+    "NTFS",
+    "EwfSectorReader",
+    "ExtractProgress",
+    "ExtractSpaceGuard",
+    "NativeImageError",
+    "RawMediaHandle",
+    "_OutputNames",
+    "_dump_ntfs_record",
+    "_dump_ntfs_system_record",
+    "_is_windows_device_name",
+    "_recover_priority_paths",
+    "_sweep_deleted_mft_records",
+    "_walk_ntfs_dir",
+    "compute_partition_gaps",
+    "dump_boot_sector",
+    "extract_e01_native",
+    "format_partition_gap_lines",
+    "locate_ntfs_partition",
+    "native_e01_available",
+    "native_e01_status",
+    "native_extract_file_limit",
+    "native_extract_file_limit_override",
+    "native_partition_table",
+    "open_ewf_segments",
+    "open_image_media",
+    "partition_gap_facts",
+    "pyewf",
+]

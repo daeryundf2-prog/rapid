@@ -359,7 +359,7 @@ class OnDemandExtractionTests(unittest.TestCase):
         cls.full_root = base / "full" / "fs"
         cls.lazy_root = base / "lazy" / "fs"
         rust = {e01_extract_engine.E01_EXTRACT_ENGINE_ENV: "rust"}
-        with mock.patch.object(e01_native, "open_ewf_segments", lambda segs: e01_native.RawMediaHandle(segs[0])):
+        with mock.patch.object(e01_native.extraction, "open_ewf_segments", lambda segs: e01_native.RawMediaHandle(segs[0])):
             with mock.patch.dict(os.environ, {**rust, E01_MATERIALIZE_ENV: "full"}):
                 cls.full = e01_native.extract_e01_native(image, [image], cls.full_root, include_deleted=True)
             with mock.patch.dict(os.environ, {**rust, E01_MATERIALIZE_ENV: "lazy"}):

@@ -49,7 +49,10 @@ class RapidTriageDoctorTests(unittest.TestCase):
             app_data_dir = Path(tmp_dir) / "app-data"
             make_static_assets(static_dir)
 
-            with patch("rapidtriage.core.e01_native.pyewf", None), patch("rapidtriage.core.e01_native.NTFS", None):
+            with (
+                patch.multiple("rapidtriage.core.e01_native", pyewf=None, NTFS=None),
+                patch.multiple("rapidtriage.core.e01_native.media", pyewf=None, NTFS=None),
+            ):
                 payload = run_doctor(
                     static_dir=static_dir,
                     app_data_dir=app_data_dir,
@@ -72,9 +75,12 @@ class RapidTriageDoctorTests(unittest.TestCase):
     def _doctor_e01_check(self, *, pyewf: object, ntfs: object, ntfs_version: str | None = "3.16") -> dict:
         from rapidtriage.core import e01_native
 
-        with tempfile.TemporaryDirectory() as tmp_dir, patch.object(e01_native, "pyewf", pyewf), patch.object(
-            e01_native, "NTFS", ntfs
-        ), patch.object(e01_native, "_distribution_version", return_value=ntfs_version):
+        with (
+            tempfile.TemporaryDirectory() as tmp_dir,
+            patch.multiple(e01_native, pyewf=pyewf, NTFS=ntfs),
+            patch.multiple(e01_native.media, pyewf=pyewf, NTFS=ntfs),
+            patch.object(e01_native.media, "_distribution_version", return_value=ntfs_version),
+        ):
             static_dir = Path(tmp_dir) / "static"
             make_static_assets(static_dir)
             payload = run_doctor(

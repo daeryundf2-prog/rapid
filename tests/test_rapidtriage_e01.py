@@ -647,7 +647,7 @@ Units are in 512-byte sectors
 
         # The allocated walk already used the whole cap (files == limit).
         stats = {"files": 2, "bytes": 0, "errors": 0, "truncated": 5, "deleted_files": 0, "deleted_read_errors": 0}
-        with tempfile.TemporaryDirectory() as tmp_dir, patch.object(e01_native, "_mft_record_count", return_value=3):
+        with tempfile.TemporaryDirectory() as tmp_dir, patch.object(e01_native.ntfs_walk, "_mft_record_count", return_value=3):
             e01_native._sweep_deleted_mft_records(Fs(), _output_root(Path(tmp_dir), stats).names.deleted_dir, stats, limit=2)
             recovered = sorted(p.name for p in (Path(tmp_dir) / "_deleted_mft").iterdir())
         self.assertEqual(stats["deleted_files"], 2)
@@ -1160,7 +1160,7 @@ Units are in 512-byte sectors
 
         free = {"bytes": 1_000}
         usage = lambda _path: type("Usage", (), {"free": free["bytes"]})()
-        with tempfile.TemporaryDirectory() as tmp_dir, patch.object(e01_native.shutil, "disk_usage", usage):
+        with tempfile.TemporaryDirectory() as tmp_dir, patch.object(e01_native.limits.shutil, "disk_usage", usage):
             guard = e01_native.ExtractSpaceGuard(Path(tmp_dir), reserve=600)
             self.assertTrue(guard.allows(300))  # 1,000 - 300 leaves 700
             free["bytes"] = 700  # what the drive really has after that write
@@ -1214,7 +1214,7 @@ Units are in 512-byte sectors
 
         stats = {"files": 0, "bytes": 0, "errors": 0, "truncated": 0, "deleted_files": 0,
                  "deleted_read_errors": 0, "disk_space_skips": 0}
-        with tempfile.TemporaryDirectory() as tmp_dir, patch.object(e01_native, "_mft_record_count", return_value=2):
+        with tempfile.TemporaryDirectory() as tmp_dir, patch.object(e01_native.ntfs_walk, "_mft_record_count", return_value=2):
             e01_native._sweep_deleted_mft_records(Fs(), _output_root(Path(tmp_dir), stats).names.deleted_dir, stats, limit=10, guard=FullDisk())
         self.assertEqual((stats["deleted_files"], stats["deleted_read_errors"], stats["disk_space_skips"]), (0, 0, 2))
 
@@ -1355,8 +1355,8 @@ Units are in 512-byte sectors
             ]
 
             with (
-                patch("rapidtriage.core.evidence.missing_e01_tools", return_value=[]),
-                patch("rapidtriage.core.evidence.collect_tool_preflight", return_value=tool_rows),
+                patch("rapidtriage.core.evidence.ewf.missing_e01_tools", return_value=[]),
+                patch("rapidtriage.core.evidence.ewf.collect_tool_preflight", return_value=tool_rows),
             ):
                 exit_code = main(["evidence", str(e01_path), "--output", str(output)])
 

@@ -85,7 +85,7 @@ class SelectiveExtractTests(unittest.TestCase):
         if selective:
             env[e01_extract_engine.E01_SELECTIVE_ENV] = "1"
         with patch.dict(os.environ, env), patch.object(
-            e01_native, "open_ewf_segments", lambda segs: e01_native.RawMediaHandle(segs[0])
+            e01_native.extraction, "open_ewf_segments", lambda segs: e01_native.RawMediaHandle(segs[0])
         ):
             result = e01_native.extract_e01_native(cls.image, [cls.image], extract_dir, include_deleted=False)
         if selective and result["extract_engine"]["active"] == "rust":

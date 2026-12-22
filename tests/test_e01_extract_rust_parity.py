@@ -95,7 +95,7 @@ class EngineParityBase(unittest.TestCase):
         progress: list[dict[str, int]] = []
         with patch.dict(os.environ, env):
             if segments is None:
-                with patch.object(e01_native, "open_ewf_segments", lambda segs: e01_native.RawMediaHandle(segs[0])):
+                with patch.object(e01_native.extraction, "open_ewf_segments", lambda segs: e01_native.RawMediaHandle(segs[0])):
                     result = e01_native.extract_e01_native(
                         self.image, [self.image], out / "tree", include_deleted=include_deleted,
                         on_progress=lambda stats: progress.append(dict(stats)),
@@ -333,7 +333,7 @@ class RustEngineParityTests(EngineParityBase):
         out = Path(tempfile.mkdtemp(dir=self.temp.name))
         with (
             patch.dict(os.environ, {e01_extract_engine.E01_EXTRACT_ENGINE_ENV: "rust"}),
-            patch.object(e01_native, "open_ewf_segments", lambda segs: e01_native.RawMediaHandle(segs[0])),
+            patch.object(e01_native.extraction, "open_ewf_segments", lambda segs: e01_native.RawMediaHandle(segs[0])),
         ):
             result = e01_native.extract_e01_native(self.image, [self.image], out / "tree", on_progress=observer)
         self.assertEqual(result["extract_engine"]["active"], "rust")

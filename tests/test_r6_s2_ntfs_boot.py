@@ -143,7 +143,7 @@ class NativeBootSectorTests(unittest.TestCase):
             dump_boot_sector(image.path, self.base / "x", partition_start_sector=1)
         ewf = self.base / "a.E01"
         ewf.write_bytes(b"EVF\x09\x0d\x0a\xff\x00" + bytes(64))
-        with patch.object(e01_native, "pyewf", None), self.assertRaisesRegex(NativeImageError, "pyewf"):
+        with patch.object(e01_native.media, "pyewf", None), self.assertRaisesRegex(NativeImageError, "pyewf"):
             dump_boot_sector(ewf, self.base / "y")
 
     def test_cluster_size_from_extracted_boot_for_ewf(self) -> None:
