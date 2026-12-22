@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import unittest
 
+from tests.test_audit_rule_conclusions import collect_events, event_xml, logon
+
 from rapidtriage.core.analysis.clusters import build_result_clusters
 from rapidtriage.core.analysis.correlated_timeline import build_correlated_timeline
 from rapidtriage.core.analysis.entities import build_entity_view
@@ -37,6 +39,24 @@ class SearchAnalysisTests(unittest.TestCase):
         """RFC 3986 6.2.2.1: scheme and host are case-insensitive, every other part is not."""
         view = build_entity_view([{"preview": "HTTPS://YouTu.be/dQw4w9WgXcQ?t=1M"}], max_entities=20)
         self.assertEqual([item["value"] for item in view["entities"] if item["type"] == "url"], ["https://youtu.be/dQw4w9WgXcQ?t=1M"])
+
+class EventLogSummaryTests(unittest.TestCase):
+    def summary(self, *files: list[str]) -> dict[str, object]:
+        rows = collect_events(*files)
+        return next(row["details"] for row in rows if row["artifact_type"] == "eventlog-summary")
+
+    def test_record_numbers_of_two_computers_are_two_sequences(self) -> None:
+        """MS-EVEN6: EventRecordID counts within one log of one computer, so two computers leave no gap between them."""
+        first = [logon(number, number, computer="WS01") for number in (100, 101)]
+        second = [logon(number, number, computer="WS02") for number in (5000, 5001)]
+        self.assertEqual(self.summary(first, second)["record_sequence_gaps"], [])
+        gaps = self.summary(first, [*second, logon(5005, 5005, computer="WS02")])["record_sequence_gaps"]
+        self.assertEqual([(gap["computer"], gap["after_record_id"], gap["missing_count"]) for gap in gaps], [("WS02", 5001, 3)])
+
+    def test_number_of_gaps_is_stated_when_the_list_is_cut(self) -> None:
+        """A list of 50 gaps out of 59 must say so (EventRecordID, MS-EVEN6)."""
+        summary = self.summary([logon(number * 2, number) for number in range(60)])
+        self.assertEqual((len(summary["record_sequence_gaps"]), summary["record_sequence_gap_count"]), (50, 59))
 
 
 if __name__ == "__main__":
