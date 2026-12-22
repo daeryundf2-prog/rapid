@@ -73,7 +73,8 @@ class IndexWriter:
         if len(body) > doc.text_cap:
             body = body[: doc.text_cap]
             doc.cuts["text-truncated:body"] += 1
-        text = nfc("\n".join(part for part in (doc.title, display_path if doc.text_path else "", body) if part))
+        # WHY: SQLite text functions, LIKE and the trigram tokenizer end at U+0000; record values can hold one.
+        text = nfc("\n".join(part for part in (doc.title, display_path if doc.text_path else "", body) if part)).replace("\0", " ")
         if len(text) > doc.text_cap + 1024:
             text = text[: doc.text_cap + 1024]
             doc.cuts["text-truncated:title"] += 1
