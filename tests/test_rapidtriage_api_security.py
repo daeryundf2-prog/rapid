@@ -4,12 +4,14 @@ import asyncio
 import base64
 import contextlib
 import hashlib
+import http.server
 import io
 import os
 import re
 import subprocess
 import sys
 import tempfile
+import time
 import types
 import unittest
 from pathlib import Path
@@ -387,21 +389,32 @@ class RapidTriageWebServerSecurityTests(unittest.TestCase):
     def test_a_loopback_start_in_tests_never_reaches_a_real_browser(self) -> None:
         # A real Chrome tab (127.0.0.1:8877/#token=fixed-token) once stole focus from GUI tests on
         # the shared Mac: even with RAPIDTRIAGE_NO_BROWSER cleared, tests.no_browser only records.
-        class ImmediateTimer:
-            def __init__(self, _delay: float, function) -> None:
-                self.function = function
+        class Answer(http.server.BaseHTTPRequestHandler):
+            def do_GET(self) -> None:
+                self.send_error(401)
 
-            def start(self) -> None:
-                self.function()
+            def log_message(self, *_args: object) -> None:
+                pass
 
-        fake_uvicorn = types.SimpleNamespace(run=lambda *args, **kwargs: None)
+        opened_before_listening: list[str] = []
+
+        def serve(*_args: object, host: str, port: int, **_kwargs: object) -> None:
+            time.sleep(1.5)
+            opened_before_listening.extend(no_browser.OPENED[before:])
+            with http.server.HTTPServer((host, port), Answer) as server:
+                server.timeout = 1
+                for _ in range(10):
+                    if len(no_browser.OPENED) > before:
+                        break
+                    server.handle_request()
+
+        fake_uvicorn = types.SimpleNamespace(run=serve)
         before = len(no_browser.OPENED)
-        with patch.dict(sys.modules, {"uvicorn": fake_uvicorn}), patch.dict(os.environ, {}, clear=False), patch(
-            "threading.Timer", ImmediateTimer
-        ):
+        with patch.dict(sys.modules, {"uvicorn": fake_uvicorn}), patch.dict(os.environ, {}, clear=False):
             os.environ.pop("RAPIDTRIAGE_NO_BROWSER", None)
             os.environ.pop("RAPIDTRIAGE_DISABLE_AUTH", None)
             self.assertEqual(run_web_server("127.0.0.1", 8877, auth_token="fixed-token"), 0)
+        self.assertEqual(opened_before_listening, [])
         self.assertEqual(no_browser.OPENED[before:], ["http://127.0.0.1:8877/#token=fixed-token"])
 
 

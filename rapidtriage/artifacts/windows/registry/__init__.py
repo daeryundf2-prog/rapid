@@ -37,6 +37,7 @@ from .mounts import (
     RegistryCollectionContext,
     candidate_registry_hive_paths,
     hive_hint_from_path,
+    is_earlier_windows_path,
     registry_hive_mount,
     registry_profile_folder,
 )
@@ -87,6 +88,7 @@ __all__ = [
     "file_hashes",
     "filetime_to_iso_ticks",
     "hive_hint_from_path",
+    "is_earlier_windows_path",
     "is_secret_value_cell",
     "iter_registry_cell_candidates",
     "iter_registry_free_cell_candidates",

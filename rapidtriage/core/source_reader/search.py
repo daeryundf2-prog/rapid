@@ -10,6 +10,7 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 from ..sqlite_snapshot import open_sqlite_snapshot
+from ..textnorm import lowered_offset_map
 from .constants import (
     DEFAULT_MAX_HEX_BYTES,
     DEFAULT_SOURCE_SEARCH_BYTES,
@@ -18,7 +19,14 @@ from .constants import (
     SourceReadError,
 )
 from .read import run_source_read
-from .sqlite_tables import quote_sqlite_identifier, sqlite_table_has_rowid
+from .sqlite_tables import (
+    decode_sqlite_text,
+    is_sqlite_text_type,
+    quote_sqlite_identifier,
+    sqlite_holds_text,
+    sqlite_table_has_rowid,
+    sqlite_text_only_sql,
+)
 from .values import (
     int_or_default,
     is_probably_binary,
@@ -110,7 +118,9 @@ def run_source_search(
         "archive_entry": source_payload.get("archive_entry", {}),
         "keywords": normalized,
         "searchable": searchable,
-        "truncated": bool(preview.get("truncated")) or len(matches) >= normalized_limit,
+        "truncated": bool(preview.get("truncated"))
+        or len(matches) >= normalized_limit
+        or bool(sqlite_summary.get("sqlite_scan_truncated")),
         "summary": {
             "match_count": len(matches),
             "limit": normalized_limit,
@@ -230,13 +240,15 @@ def search_preview_text(
     normalized_limit = normalize_limit(limit, default=100, maximum=10_000)
     normalized_context = normalize_limit(context, default=120, maximum=2_000)
     lower_text = text.lower()
+    original_offset = lowered_offset_map(text, lower_text)
     matches: list[dict[str, object]] = []
     for keyword in keywords:
         start = 0
         while len(matches) < normalized_limit:
-            offset = lower_text.find(keyword, start)
-            if offset < 0:
+            index = lower_text.find(keyword, start)
+            if index < 0:
                 break
+            offset = original_offset(index)
             line = text.count("\n", 0, offset) + 1
             line_start = text.rfind("\n", 0, offset) + 1
             snippet_start = max(0, offset - normalized_context)
@@ -253,7 +265,7 @@ def search_preview_text(
                     "source_path": relative_path,
                 }
             )
-            start = offset + max(1, len(keyword))
+            start = index + max(1, len(keyword))
         if len(matches) >= normalized_limit:
             break
     matches.sort(key=lambda item: int(item["offset"]))
@@ -276,6 +288,7 @@ def search_sqlite_source(
     scanned_tables = 0
     scanned_rows = 0
     searchable_columns = 0
+    scan_truncated = False
     provenance: dict[str, object] = {}
     with contextlib.ExitStack() as stack:
         try:
@@ -288,6 +301,7 @@ def search_sqlite_source(
                 "sqlite_scanned_rows": 0,
                 "sqlite_searchable_columns": 0,
             }
+        connection.text_factory = decode_sqlite_text
         try:
             table_rows = connection.execute(
                 "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name"
@@ -302,26 +316,34 @@ def search_sqlite_source(
             }
         for table_row in table_rows:
             if len(matches) >= normalized_limit or scanned_rows >= max_rows:
+                scan_truncated = True
                 break
             table = str(table_row["name"])
-            columns = sqlite_searchable_columns(connection, table)
+            row_budget = max_rows - scanned_rows
+            columns = sqlite_searchable_columns(connection, table, max_rows=row_budget)
             if not columns:
+                scan_truncated = scan_truncated or _sqlite_has_more_rows(connection, table, row_budget)
                 continue
             scanned_tables += 1
             searchable_columns += len(columns)
-            quoted_columns = ", ".join(quote_sqlite_identifier(column) for column in columns)
+            select_columns = ", ".join(
+                quote_sqlite_identifier(column) if is_text else sqlite_text_only_sql(column) for column, is_text in columns.items()
+            )
             has_rowid = sqlite_table_has_rowid(connection, table)
             rowid_select = "rowid AS __rapid_rowid, " if has_rowid else ""
             try:
                 rows = connection.execute(
-                    f"SELECT {rowid_select}{quoted_columns} "
+                    f"SELECT {rowid_select}{select_columns} "
                     f"FROM {quote_sqlite_identifier(table)} LIMIT ?",
-                    (max_rows - scanned_rows,),
+                    (row_budget + 1,),
                 )
             except sqlite3.Error:
                 continue
             try:
                 for row in rows:
+                    if scanned_rows >= max_rows:
+                        scan_truncated = True
+                        break
                     scanned_rows += 1
                     rowid = row["__rapid_rowid"] if has_rowid and "__rapid_rowid" in row.keys() else ""
                     for column in columns:
@@ -353,7 +375,8 @@ def search_sqlite_source(
                                 break
                         if len(matches) >= normalized_limit:
                             break
-                    if len(matches) >= normalized_limit or scanned_rows >= max_rows:
+                    if len(matches) >= normalized_limit:
+                        scan_truncated = True
                         break
             finally:
                 # A mid-iteration cursor keeps the snapshot file locked on
@@ -366,19 +389,29 @@ def search_sqlite_source(
         "sqlite_scanned_rows": scanned_rows,
         "sqlite_searchable_columns": searchable_columns,
         "sqlite_row_scan_limit": max_rows,
+        "sqlite_scan_truncated": scan_truncated,
         "sqlite_snapshot": provenance,
     }
 
 
-def sqlite_searchable_columns(connection: sqlite3.Connection, table: str) -> list[str]:
+def _sqlite_has_more_rows(connection: sqlite3.Connection, table: str, rows: int) -> bool:
+    try:
+        return connection.execute(f"SELECT 1 FROM {quote_sqlite_identifier(table)} LIMIT 1 OFFSET ?", (rows,)).fetchone() is not None
+    except sqlite3.Error:
+        return True
+
+
+def sqlite_searchable_columns(connection: sqlite3.Connection, table: str, *, max_rows: int) -> dict[str, bool]:
+    """Column -> whether its declared type is a text type; empty when the table has no text to search.
+
+    A table without a text type is searched only when one of its first ``max_rows`` rows holds text,
+    so tables of numbers do not use up the row limit.
+    """
     try:
         rows = connection.execute(f"PRAGMA table_info({quote_sqlite_identifier(table)})").fetchall()
+        columns = {str(row[1]): is_sqlite_text_type(str(row[2] or "")) for row in rows}
+        if columns and not any(columns.values()) and not sqlite_holds_text(connection, table, list(columns), max_rows=max_rows):
+            return {}
     except sqlite3.Error:
-        return []
-    columns: list[str] = []
-    for row in rows:
-        name = str(row[1])
-        declared_type = str(row[2] or "").upper()
-        if not declared_type or any(token in declared_type for token in ("CHAR", "CLOB", "TEXT", "VARCHAR")):
-            columns.append(name)
+        return {}
     return columns

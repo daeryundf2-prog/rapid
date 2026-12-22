@@ -40,7 +40,7 @@ On Windows, a native Sleuth Kit build with EWF support can read E01/Ex01 directl
 
 ### Native fallback path (`python-native-ewf`)
 
-When neither `ewfmount` nor an EWF-capable Sleuth Kit is available, `extract_e01_to_directory` falls back to a native Python path (`rapidtriage/core/e01_native/`) built on `pyewf` + `dissect.ntfs`:
+When neither `ewfmount` nor an EWF-capable Sleuth Kit is available, `extract_e01_to_directory` decodes the image in-process (`rapidtriage/core/e01_native/`). `pyewf` (the `native-e01` extra) opens the EWF set and the Rust engine `rapid_extract_native` recovers the files:
 
 - reads segmented EWF sets directly via `pyewf` (segment discovery from the `.E01`-`.Exx` naming pattern)
 - parses MBR/GPT partition tables natively and selects the largest supported filesystem (manual `--e01-partition-start-sector` override is honored)
@@ -48,6 +48,19 @@ When neither `ewfmount` nor an EWF-capable Sleuth Kit is available, `extract_e01
 - gives each recovered file (and the `MFT.bin` dump) its record's `$STANDARD_INFORMATION` last access / modification time, else the first `$FILE_NAME` pair, so parsers reading a copy's file time see evidence time; a record without a time from 1970 on keeps the extraction time and is counted in `time_restore_skips` (with a warning)
 - enforces a safety cap of 200,000 recovered files; when the cap is hit the run records `truncated` in `command_history`/`native_extraction_stats` and adds an explicit warning
 - gives every recovered record its own output file or folder: when another record of the image already took the name (equal after `_safe_component`'s 180-character cut or character replacement, a Win32 device-name prefix, the `_deleted_mft` sweep folder, or the output drive's case/Unicode/8.3 folding), the later record in walk order is written as `<stem>~mft<record>[-n]<extension>`; `native_output_name_collisions` in the recovered manifest lists each one with its source path and MFT segment/sequence (first 1,000), and `native_extraction_stats` counts `name_collision_renames` / `name_collisions_unresolved`. Both extraction engines name files identically.
+
+Two engines can walk NTFS. Both write the same tree, statistics, `MFT.bin` and volume facts:
+
+| Engine | How to get it | Role |
+|---|---|---|
+| `rapid_extract_native` (Rust) | in Rapid wheels with native engines, or `python scripts/build-native-accel.py --crate rapid-extract` | the default; needs no `dissect` package |
+| `dissect.ntfs` | `pip install "rapidtriage[native-e01-reference]"` | optional reference, and fallback when the Rust engine is missing or fails on an image. AGPL-3.0-or-later: not part of `full`, do not ship it with Rapid |
+
+`RAPIDTRIAGE_E01_EXTRACT_ENGINE=python` selects `dissect.ntfs`. The recovered-root manifest (`engine`), the checkpoint (`tool_inputs.recovery_tool`), the run warnings, `rapidtriage doctor` and `rapidtriage evidence` name the engine that is used. Without `dissect.ntfs`:
+
+- if the Rust engine is missing too, extraction stops with the cause and what to install
+- if the Rust engine fails on an image (for example metadata that asks for an impossibly large read), the in-process path fails with the reason, writes no partial tree, and `auto` goes on to the external tools
+- if the output drive would reach its free-space reserve, only the priority Windows sources (registry hives, event logs, Prefetch, ...) are extracted; the rest is counted in `disk_space_skips` and a warning says so
 
 Real-image check (NEXSTIN 1 TB GPT image, 44 E01 segments): selected partition 2 at sector 239616, recovered 200,001 files with 1 deleted-MFT recovery and 5 read errors before hitting the file cap. This is an engineering-grade path — not a trusted-tool substitute — and the checkpoint warns accordingly.
 

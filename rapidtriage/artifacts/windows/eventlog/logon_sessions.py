@@ -92,6 +92,7 @@ def build_logon_session_records(root: Path, records: Sequence[ArtifactRecord]) -
     (state, source file, offset) and never change status, end time or duration.
     """
     groups: dict[str, tuple[str, list[_LogonSessionEntry], list[_LogonSessionEntry]]] = {}
+    counted: set[tuple[str, str, str, int]] = set()
     for record in records:
         if record.artifact_type != "eventlog-event" or not isinstance(record.details, Mapping):
             continue
@@ -100,6 +101,8 @@ def build_logon_session_records(root: Path, records: Sequence[ArtifactRecord]) -
             continue
         key, key_basis = logon_session_key_and_basis(details)
         if not key:
+            continue
+        if is_active_event_record(details) and _is_second_copy(details, counted):
             continue
         _, events, candidates = groups.setdefault(key, (key_basis, [], []))
         source_hashes = details.get("source_hashes")
@@ -129,6 +132,18 @@ def build_logon_session_records(root: Path, records: Sequence[ArtifactRecord]) -
                 )
             )
     return session_records
+
+
+def _is_second_copy(details: Mapping[str, object], counted: set[tuple[str, str, str, int]]) -> bool:
+    """The record is already in a session: a saved copy of a log repeats its logon, which would open a session of its own."""
+    record_id, ticks = str(details.get("record_id") or ""), event_order_ticks(details)
+    if not record_id or ticks is None:
+        return False
+    identity = (str(details.get("computer") or "").casefold(), str(details.get("channel") or "").casefold(), record_id, ticks)
+    if identity in counted:
+        return True
+    counted.add(identity)
+    return False
 
 
 def logon_session_entry_order(entry: _LogonSessionEntry) -> tuple[bool, int, int]:

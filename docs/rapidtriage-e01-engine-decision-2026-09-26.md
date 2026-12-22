@@ -2,6 +2,10 @@
 
 > 현재 제품 이름은 Rapid입니다.
 
+> 2026-12-22 update: the Rust engine `rapid_extract_native` is now the default NTFS engine next to
+> `pyewf`. `dissect.ntfs` is AGPL-3.0-or-later, so it moved to the optional `native-e01-reference`
+> extra and is not distributed with Rapid. See "Update 2026-12-22" below.
+
 Status: accepted (engineering-grade). Real-evidence sign-off remains a
 separate gate per the RapidForensic Validation Contract.
 
@@ -46,8 +50,21 @@ keep the distinction between trusted-tool and native decode.
 ## Install
 
 ```bash
-pip install "rapidtriage[native-e01]"   # dissect.ntfs + libewf-python(pyewf)
+pip install "rapidtriage[native-e01]"             # libewf-python (pyewf); NTFS comes from the bundled Rust engine
+pip install "rapidtriage[native-e01-reference]"   # optional dissect.ntfs (AGPL-3.0-or-later)
 ```
+
+## Update 2026-12-22
+
+- `auto` and `native` need `pyewf` and one NTFS engine. The Rust engine is used when it loads;
+  `dissect.ntfs` is used when it is installed and the Rust engine is missing, fails on the image, or
+  `RAPIDTRIAGE_E01_EXTRACT_ENGINE=python` is set.
+- Volume name, serial number, `$MFT` record count and `MFT.bin` come from Rapid's own code
+  (`rapidtriage/core/e01_native/ntfs_volume_facts.py`) with either engine.
+- `tests/test_e01_without_dissect.py` extracts an E01 in a process that cannot import `dissect` and
+  compares the result with the `dissect.ntfs` run.
+- `scripts/third-party-notices.py` fails when a package with a licence outside the allow list, such as
+  `dissect.ntfs`, is installed in the distribution.
 
 ## Validation wiring (R1-4)
 

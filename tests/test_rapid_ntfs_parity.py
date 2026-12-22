@@ -117,7 +117,8 @@ class RapidNtfsParityTests(unittest.TestCase):
         self.assertTrue(by_offset[70 * 1024]["record_number_trusted"])
         self.assertTrue(by_offset[66 * 1024]["validation_checks"]["has_nonresident_data_attribute"])
         self.assertTrue(by_offset[65 * 1024]["data_attributes"][0]["resident"])
-        self.assertTrue(any(offset % 1024 for offset in by_offset))
+        # WHY: Record format (libfsntfs, "MFT entry"): an entry starts at a multiple of the entry size; the "FILE" text of record 75 does not.
+        self.assertFalse([offset for offset in by_offset if offset % 1024])
         self.assertIn("timestamps_out_of_range", by_offset[72 * 1024]["standard_information"])
         self.assertEqual(by_offset[79 * 1024]["path_candidates"], ["C:\\Windows\\System32\\cmd.exe), \\\\server\\share\\x.txt"])
 
@@ -240,7 +241,7 @@ class RapidNtfsParityTests(unittest.TestCase):
 
     def test_adversarial_usn_records(self) -> None:
         records = 0
-        for seed in range(1500):
+        for seed in range(2500):
             blob, window = synth.adversarial_usn(seed)
             with self.subTest(seed=seed, window=window):
                 records += len(self.assert_usn_parity(blob, **window)["records"])
@@ -490,7 +491,7 @@ class NtfsEngineSwitchTests(unittest.TestCase):
         with self.rust_with(module):
             run_ntfs_meta(self.mft_blob, self.journal, "rust")
         reads = set(_ReadTracker.reads)
-        self.assertGreaterEqual(reads, {"records", "file_name_entries", "standard_information", "data_attributes", "file_reference_number_decoded"})
+        self.assertGreaterEqual(reads, {"records", "file_name_entries", "standard_information", "attributes", "file_reference_number_decoded"})
         self.assertEqual(reads & UNREADABLE_KEYS, set())
 
     def test_only_audited_consumers_use_the_engine_bridge(self) -> None:

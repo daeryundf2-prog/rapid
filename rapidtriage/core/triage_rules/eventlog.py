@@ -5,9 +5,10 @@ from __future__ import annotations
 import datetime as dt
 import re
 from collections import Counter, defaultdict
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 
 from .base import (
+    ENCODED_COMMAND,
     ENCODED_POWERSHELL,
     EVENTLOG,
     FlagContext,
@@ -32,6 +33,7 @@ from .base import (
 
 SYSMON_CHANNEL = "microsoft-windows-sysmon/operational"
 POWERSHELL_OPERATIONAL = "microsoft-windows-powershell/operational"
+LOCAL_SERVICE_SID = "S-1-5-19"
 INTERACTIVE_LOGON_TYPES = frozenset({"2", "10", "11"})
 
 
@@ -80,13 +82,43 @@ class RdpExternalLogon(Rule):
         return RuleResult(evidence(event_id="4624", logon_type="10", source_ip=ip, target_user_name=target_user(row)))
 
 
-def _failed_logons(rows: list[tuple[dt.datetime, RowRef, str, str]], window: dt.timedelta, minimum: int):
-    """Bursts of 4625 per source IP (or per target user when the IP is empty): ``[(key, group)]``."""
-    buckets: dict[str, list[tuple[dt.datetime, RowRef]]] = defaultdict(list)
-    for moment, ref, ip, user in rows:
-        key = f"ip:{ip}" if ip else f"user:{user.lower()}"
-        if key in {"ip:", "user:"}:
-            continue
+class CountedEvents:
+    """Event records a rule has already counted, so a second copy of the same log file adds nothing.
+
+    An EventRecordID restarts when a log is cleared, so the identity holds the record's time too.
+    """
+
+    def __init__(self) -> None:
+        self.seen: set[tuple[str, str, str, dt.datetime]] = set()
+
+    def is_repeat(self, row: RowView, moment: dt.datetime) -> bool:
+        record_id = row.text("record_id", "event_record_id")
+        if not record_id:
+            return False
+        identity = (row.text("computer").lower(), row.channel(), record_id, moment)
+        if identity in self.seen:
+            return True
+        self.seen.add(identity)
+        return False
+
+
+LogonBucket = tuple[str, str]
+
+
+def logon_buckets(row: RowView) -> list[LogonBucket]:
+    """``(bucket, computer)`` of a logon: its source IP on any computer, and its account on its own computer."""
+    ip, user = logon_ip(row), target_user(row).lower()
+    buckets = [(f"ip:{ip}", "")] if ip else []
+    if user:
+        # WHY: a logon artifact without a source address happened at that computer: the same name elsewhere is another account.
+        buckets.append((f"user:{user}", row.text("computer").lower()))
+    return buckets
+
+
+def _failed_logons(rows: list[tuple[dt.datetime, RowRef, LogonBucket]], window: dt.timedelta, minimum: int):
+    """Bursts of 4625 per source IP (or per account of one computer when the IP is empty): ``[(bucket, group)]``."""
+    buckets: dict[LogonBucket, list[tuple[dt.datetime, RowRef]]] = defaultdict(list)
+    for moment, ref, key in rows:
         buckets[key].append((moment, ref))
     for key, items in buckets.items():
         for group in window_groups(items, window, minimum):
@@ -95,28 +127,30 @@ def _failed_logons(rows: list[tuple[dt.datetime, RowRef, str, str]], window: dt.
 
 @register("eventlog.failed_logon_burst")
 class FailedLogonBurst(Rule):
-    """≥ ``min_count`` 4625 from one source IP (or for one account) within ``window_minutes``."""
+    """≥ ``min_count`` 4625 from one source IP (or for one account of one computer) within ``window_minutes``."""
 
     selector = EVENTLOG
 
     def __init__(self, params=None) -> None:
         super().__init__(params)
-        self.rows: list[tuple[dt.datetime, RowRef, str, str]] = []
+        self.rows: list[tuple[dt.datetime, RowRef, LogonBucket]] = []
+        self.counted = CountedEvents()
 
     def apply(self, row: RowView, ctx: FlagContext) -> RuleResult | None:
         if row.event_id() == "4625" and not row.is_duplicate():
             moment = row.time("timestamp", "time_created", "event_created_at")
-            if moment is not None:
-                self.rows.append((moment, row.ref, logon_ip(row), target_user(row)))
+            buckets = logon_buckets(row)
+            if moment is not None and buckets and not self.counted.is_repeat(row, moment):
+                self.rows.append((moment, row.ref, buckets[0]))
         return None
 
     def finalize(self, ctx: FlagContext) -> Iterator[tuple[RowRef, RuleResult]]:
         window = dt.timedelta(minutes=float(self.param("window_minutes", 5)))
-        for key, group in _failed_logons(self.rows, window, int(self.param("min_count", 10))):
+        for (key, computer), group in _failed_logons(self.rows, window, int(self.param("min_count", 10))):
             first, last = group[0][0], group[-1][0]
             for _moment, ref in group:
                 yield ref, RuleResult(
-                    evidence(bucket=key, burst_count=len(group), burst_start=first, burst_end=last),
+                    evidence(bucket=key, computer=computer, burst_count=len(group), burst_start=first, burst_end=last),
                     note=f"{len(group)}건 실패가 {int((last - first).total_seconds())}초 안에 발생",
                 )
 
@@ -129,38 +163,38 @@ class BurstThenSuccess(Rule):
 
     def __init__(self, params=None) -> None:
         super().__init__(params)
-        self.failed: list[tuple[dt.datetime, RowRef, str, str]] = []
-        self.success: list[tuple[dt.datetime, RowRef, str, str, str]] = []
+        self.failed: list[tuple[dt.datetime, RowRef, LogonBucket]] = []
+        self.success: list[tuple[dt.datetime, RowRef, list[LogonBucket], str]] = []
+        self.counted = CountedEvents()
 
     def apply(self, row: RowView, ctx: FlagContext) -> RuleResult | None:
         event_id = row.event_id()
         if event_id not in {"4624", "4625"} or row.is_duplicate():
             return None
         moment = row.time("timestamp", "time_created", "event_created_at")
-        if moment is None:
+        buckets = logon_buckets(row)
+        if moment is None or not buckets or (event_id == "4625" and self.counted.is_repeat(row, moment)):
             return None
         if event_id == "4625":
-            self.failed.append((moment, row.ref, logon_ip(row), target_user(row)))
+            self.failed.append((moment, row.ref, buckets[0]))
         else:
-            self.success.append((moment, row.ref, logon_ip(row), target_user(row), logon_type(row)))
+            self.success.append((moment, row.ref, buckets, logon_type(row)))
         return None
 
     def finalize(self, ctx: FlagContext) -> Iterator[tuple[RowRef, RuleResult]]:
         window = dt.timedelta(minutes=float(self.param("window_minutes", 5)))
         after = dt.timedelta(minutes=float(self.param("success_within_minutes", 60)))
-        bursts: dict[str, list[tuple[dt.datetime, dt.datetime, int]]] = defaultdict(list)
+        bursts: dict[LogonBucket, list[tuple[dt.datetime, dt.datetime, int]]] = defaultdict(list)
         for key, group in _failed_logons(self.failed, window, int(self.param("min_count", 10))):
             bursts[key].append((group[0][0], group[-1][0], len(group)))
         if not bursts:
             return
-        for moment, ref, ip, user, kind in self.success:
-            keys = [f"ip:{ip}"] if ip else []
-            keys.append(f"user:{user.lower()}")
+        for moment, ref, keys, kind in self.success:
             for key in keys:
                 for start, end, count in bursts.get(key, ()):
                     if start <= moment <= end + after:
                         yield ref, RuleResult(
-                            evidence(bucket=key, logon_type=kind, burst_count=count, burst_start=start, burst_end=end),
+                            evidence(bucket=key[0], computer=key[1], logon_type=kind, burst_count=count, burst_start=start, burst_end=end),
                             note="실패 폭주 뒤(또는 도중) 같은 출처의 로그온 성공",
                         )
                         break
@@ -209,9 +243,8 @@ class RecordIdGap(Rule):
         self.records: dict[str, list[tuple[int, RowRef]]] = defaultdict(list)
 
     def apply(self, row: RowView, ctx: FlagContext) -> RuleResult | None:
-        state = row.text("evtx_record_state")
-        if state and state != "live":
-            return None
+        if row.text("evtx_record_state") != "live":
+            return None  # WHY: recovered record, or an export format whose query leaves numbers out by itself.
         record_id = row.number("record_id", "event_record_id")
         if record_id is None:
             return None
@@ -417,6 +450,7 @@ class OffHoursLogon(Rule):
     def __init__(self, params=None) -> None:
         super().__init__(params)
         self.logons: dict[str, list[tuple[int, RowRef, dt.datetime]]] = defaultdict(list)
+        self.counted = CountedEvents()
 
     def apply(self, row: RowView, ctx: FlagContext) -> RuleResult | None:
         if row.event_id() != "4624" or logon_type(row) not in INTERACTIVE_LOGON_TYPES or row.is_duplicate():
@@ -425,7 +459,7 @@ class OffHoursLogon(Rule):
         if is_service_account(user):
             return None
         moment = row.time("timestamp", "time_created")
-        if moment is None:
+        if moment is None or self.counted.is_repeat(row, moment):
             return None
         self.logons[user.lower()].append((hour_of(moment, float(self.param("tz_offset_hours", 9))), row.ref, moment))
         return None
@@ -489,7 +523,7 @@ class AuditGap(Rule):
 
     def apply(self, row: RowView, ctx: FlagContext) -> RuleResult | None:
         channel = "security" if is_security(row) else row.channel()
-        if channel not in {"security", POWERSHELL_OPERATIONAL}:
+        if channel not in {"security", POWERSHELL_OPERATIONAL} or row.is_duplicate():
             return None
         self.first.setdefault(channel, row.ref)
         self.counts[channel] += 1
@@ -528,9 +562,12 @@ class DefenderExclusionAdded(Rule):
             key_path = row.text("key_path", "key")
             if _DEFENDER_EXCLUSION_KEY_MARKER not in key_path.lower():
                 return None
-            return RuleResult(
-                evidence(key_path=key_path, value_name=row.text("value_name", "name"), value=row.text("value_data", "data"))
-            )
+            values = row.get("values")
+            excluded = sorted(name for name in values if name != "(default)") if isinstance(values, Mapping) else []
+            value_name = row.text("value_name", "name")
+            if not excluded and not value_name:
+                return None  # WHY: Windows creates the Exclusions keys itself: an empty key is no evidence of an exclusion.
+            return RuleResult(evidence(key_path=key_path, value_name=value_name, value=row.text("value_data", "data"), excluded=excluded))
         if row.event_id() != "5007" or not is_defender(row):
             return None
         new_value = row.ev_text("NewValue") or row.ev_text("SettingName")
@@ -543,8 +580,8 @@ class DefenderExclusionAdded(Rule):
 
 @register("eventlog.system_time_changed")
 class SystemTimeChanged(Rule):
-    """4616 system time changed; excluded only when ProcessName names the Windows Time Service,
-    otherwise every 4616 is flagged and the note says the time-service origin could not be told."""
+    """4616 system time changed, except by the Windows Time service: svchost.exe running as LOCAL SERVICE.
+    A 4616 without a process name is flagged with a note that its origin could not be told."""
 
     selector = EVENTLOG
 
@@ -552,7 +589,7 @@ class SystemTimeChanged(Rule):
         if row.event_id() != "4616":
             return None
         process = row.ev_text("ProcessName") or row.text("process_name")
-        if process and "w32time" in process.lower():
+        if base_name(process) == "svchost.exe" and row.ev_text("SubjectUserSid").upper() == LOCAL_SERVICE_SID:
             return None
         note = None if process else "시간 변경 프로세스 필드 없음: 시간 동기화 서비스(w32time) 변경인지 확인 불가, 전체 집계"
         return RuleResult(
@@ -598,6 +635,7 @@ class BitsNonMicrosoftTransfer(Rule):
         )
 
 
+_HOST_APPLICATION = re.compile(r"^\s*HostApplication=(.*)$", re.MULTILINE)
 _IEX_URL = re.compile(r"(?:\biex\b|invoke-expression|downloadstring|invoke-webrequest).{0,200}https?://", re.IGNORECASE | re.DOTALL)
 _NONINTERACTIVE_HIDDEN = re.compile(
     r"-noninteractive\b.{0,200}-w(?:indowstyle)?\s+hidden|-w(?:indowstyle)?\s+hidden\b.{0,200}-noninteractive\b",
@@ -617,14 +655,17 @@ class SuspiciousPowerShell(Rule):
         event_id = row.event_id()
         if event_id not in {"4103", "4104", "400", "800"}:
             return None
-        text = (
-            row.text("script_block_text", "command_line", "payload")
-            or row.ev_text("ScriptBlockText", "CommandLine", "Payload", "HostApplication")
-        )
+        if event_id in {"400", "800"}:
+            # WHY: the classic log format has no field names: the command line is a "HostApplication=" line inside a value.
+            if "powershell" not in row.provider() and row.channel() != "windows powershell":
+                return None
+            text = "\n".join(value for value in row.event_fields().values() if isinstance(value, str))
+        else:
+            text = row.text("script_block_text", "command_line", "payload") or row.ev_text("ScriptBlockText", "CommandLine", "Payload")
         if not text:
             return None
         reasons = []
-        if ENCODED_POWERSHELL.search(text) and re.search(r"-e(?:nc(?:odedcommand)?)?\s+[A-Za-z0-9+/=]{16,}", text, re.IGNORECASE):
+        if ENCODED_COMMAND.search(text):
             reasons.append("-EncodedCommand/-enc")
         if _NONINTERACTIVE_HIDDEN.search(text):
             reasons.append("NonInteractive + 숨김 창(-w hidden)")
@@ -635,7 +676,8 @@ class SuspiciousPowerShell(Rule):
         if event_id == "4104" and reasons == ["-EncodedCommand/-enc"]:
             # WHY: eventlog.encoded_powershell already flags this evidence from the same 4104 row; skip to avoid double-counting.
             return None
-        return RuleResult(evidence(event_id=event_id, reasons=reasons, command=text))
+        host = _HOST_APPLICATION.search(text)
+        return RuleResult(evidence(event_id=event_id, reasons=reasons, host_application=host and host.group(1).strip(), command=text))
 
 
 @register("eventlog.account_deleted")

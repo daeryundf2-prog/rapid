@@ -64,22 +64,22 @@ class TimelineStats:
         return {
             "out_of_range_excluded_count": sum(self.out_of_range.values()),
             "out_of_range_reason_counts": dict(self.out_of_range),
-            "out_of_range_by_event_type": dict(self.out_of_range_by_type.most_common(50)),
+            "out_of_range_by_event_type": dict(self.out_of_range_by_type.most_common()),
             "out_of_range_samples": self.out_of_range_samples,
             "unparseable_timestamp_count": sum(self.unparseable.values()),
-            "unparseable_by_field": dict(self.unparseable.most_common(50)),
+            "unparseable_by_field": dict(self.unparseable.most_common()),
             "duplicate_events_removed": sum(self.duplicates.values()),
-            "duplicate_events_by_type": dict(self.duplicates.most_common(50)),
+            "duplicate_events_by_type": dict(self.duplicates.most_common()),
             "eventlog_detections_merged": self.merged_detections,
-            "unmapped_artifact_type_counts": dict(self.unmapped_types.most_common(100)),
-            "excluded_artifact_type_counts": dict(self.excluded_types.most_common(100)),
+            "unmapped_artifact_type_counts": dict(self.unmapped_types.most_common()),
+            "excluded_artifact_type_counts": dict(self.excluded_types.most_common()),
             "acquisition_copy_time_candidates_not_emitted": self.copy_time_candidates,
             "legacy_file_time_events": self.legacy_file_time_events,
             "label_variants_merged": sum(self.label_merges.values()),
-            "label_variants_merged_by_type": dict(self.label_merges.most_common(50)),
+            "label_variants_merged_by_type": dict(self.label_merges.most_common()),
             "cross_record_merges": self.cross_record_merges,
             "key_level_events_collapsed": sum(self.key_level_collapsed.values()),
-            "key_level_events_collapsed_by_type": dict(self.key_level_collapsed.most_common(20)),
+            "key_level_events_collapsed_by_type": dict(self.key_level_collapsed.most_common()),
             "aggregate_rows_not_emitted": dict(self.aggregate_types_skipped),
             "build_stamp_fields_not_emitted": dict(self.build_stamp_fields),
             "build_stamp_note": BUILD_STAMP_NOTE,
@@ -107,6 +107,8 @@ class TimelineStats:
         evidence payloads (command lines, script blocks, reference lists,
         ``payload_truncated_rows``): only the latter become step warnings.
         """
+        if artifact_type == "eventlog-summary":
+            return  # WHY: this artifact restates the tallies of the eventlog-file rows.
         flagged = False
         previewed = False
         unscanned = details.get("unscanned_candidate_count")
@@ -157,11 +159,11 @@ class TimelineStats:
             kind: {
                 **({"scan_coverage": dict(self.scan_coverage[kind])} if kind in self.scan_coverage else {}),
                 "rows_with_truncation": self.row_truncation_rows.get(kind, 0),
-                "flag_counts": dict(self.row_truncation_flags.get(kind, Counter()).most_common(20)),
-                "count_fields": dict(self.row_truncation_counts.get(kind, Counter()).most_common(20)),
+                "flag_counts": dict(self.row_truncation_flags.get(kind, Counter()).most_common()),
+                "count_fields": dict(self.row_truncation_counts.get(kind, Counter()).most_common()),
                 "preview_only_rows": self.row_preview_rows.get(kind, 0),
-                "preview_flag_counts": dict(self.row_preview_flags.get(kind, Counter()).most_common(20)),
-                "preview_count_fields": dict(self.row_preview_counts.get(kind, Counter()).most_common(20)),
+                "preview_flag_counts": dict(self.row_preview_flags.get(kind, Counter()).most_common()),
+                "preview_count_fields": dict(self.row_preview_counts.get(kind, Counter()).most_common()),
             }
             for kind in kinds
         }

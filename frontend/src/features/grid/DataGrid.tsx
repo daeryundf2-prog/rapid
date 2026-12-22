@@ -650,6 +650,8 @@ export function DataGrid(props: DataGridProps = {}) {
   });
 
   const resultCount = exactResultCount ?? (compactMode ? displayCount : (cq.result.count ?? displayCount));
+  // WHY: past the server's scan cap this is the number of evidence rows loaded; "250건" would read as the whole result.
+  const countIsLoadedRows = !compactMode && cq.result.count === null && cq.truncated;
 
   const lastToast = toast.toasts.at(-1);
   useEffect(() => {
@@ -821,7 +823,11 @@ export function DataGrid(props: DataGridProps = {}) {
         onReviewStatus={(status) => route.navigate({ id: "review", ...(status ? { status } : {}) }, q)}
         kindOptions={kindOptions}
         display={reporting ? undefined : { preset, onPreset: choosePreset, density, onDensity: setDensity }}
-        resultCount={runId ? { count: cq.isLoading ? null : resultCount, loading: cq.isLoading } : undefined}
+        resultCount={
+          runId
+            ? { count: cq.isLoading ? null : resultCount, loading: cq.isLoading, atLeast: countIsLoadedRows }
+            : undefined
+        }
         trailing={reporting ? undefined : columnMenu}
         channelGroupLabels={channelGroupLabels}
         extra={

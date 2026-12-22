@@ -140,7 +140,7 @@ TIMELINE_FIELD_MAP: dict[str, tuple[TimelineField, ...]] = {
     # WHY: candidate SQLite timestamp text keeps an offset-free value as written with "timezone": "unknown" (system.py).
     "srum-row-candidate": (F("normalized_time", "event", timezone=""),),
     "srum-network-usage": (F("timestamp", "srum-record"),),
-    "srum-app-usage": (F("timestamp", "srum-record"),),
+    "srum-app-resource-usage": (F("timestamp", "srum-record"),),
     "bam-entry": (F("timestamp", "run"),),
     # --- filesystem ------------------------------------------------------
     "mft-record": (
@@ -355,16 +355,18 @@ TIMELINE_FIELD_MAP: dict[str, tuple[TimelineField, ...]] = {
     "browser-ai-usage": (F("ai_usage[].last_visited_at", "ai-usage-visited"),),
     "browser-download": _BROWSER_FIELDS,
     "browser-cookie": (F("created_at", "cookie-created"), F("last_accessed_at", "cookie-accessed")),
-    "browser-login": (F("created_at", "login-created"), F("last_used_at", "login-used")),
+    "browser-login": (F("date_created", "login-created"), F("date_last_used", "last-used")),
     "browser-bookmark": (F("created_at", "bookmark-added"),),
     "browser-extension": (F("install_time", "installed"),),
-    "macos-quarantine-event": (F("started_at", "download-started"), F("ended_at", "download-ended")),
+    # WHY: macOS browsers have no per-visit rows, so the profile summary row is the only evidence of these visits.
+    "macos-browser-history-downloads": _BROWSER_FIELDS,
+    "macos-quarantine-event": (F("timestamp", "quarantine-added"),),
     # --- apps / media ----------------------------------------------------
     "cloud-export-archive": (
         F("cloud_archive_manifest.entry_manifest[].modified_at", "archive-entry-modified", timezone="local-unknown"),
     ),
     "mobile-message": (F("message_timestamp", "message"), F("sent_at", "message"), F("edited_at", "edited")),
-    "cloud-message": (F("message_timestamp", "message"), F("sent_at", "message")),
+    "cloud-message": (F("timestamp", "message", timezone=""),),
     # Cloud sync clients (R2 M4): events/files use the row-level contract
     # (``timestamp`` + ``timestamp_kind`` cloud-upload/cloud-modified/...);
     # account and inventory rows carry no evidence time.
@@ -394,7 +396,7 @@ TIMELINE_FIELD_MAP: dict[str, tuple[TimelineField, ...]] = {
     "media-image": (F("exif_gps_profile.gps_datetime_utc_candidate", "gps-fix"),),
     "media-image-unreadable": (F("exif_gps_profile.gps_datetime_utc_candidate", "gps-fix"),),
     "media-video": (),
-    "sticky-note": (F("created_at", "note-created"), F("updated_at", "note-updated")),
+    "sticky-note": (F("created_at", "note-created"), F("updated_at", "last-updated")),
     # --- R5 L3: P2P, GA cookies, Phone Link photos -----------------------------------------
     # The row ``timestamp`` carries one of these times (transfer-completed > transfer-added,
     # last-shared > file-date, ga-current-visit > ga-campaign-set > ga-first-visit, photo-taken >

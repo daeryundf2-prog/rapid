@@ -7,7 +7,7 @@ import re
 from collections.abc import Mapping
 
 from ...core.mail_decoding import MAIL_POLICY, part_text
-from .._shared import mapping_field, optional_text, sha256_text
+from .._shared import mapping_field, normalize_timestamp, optional_text, sha256_text
 from ..email.message_parts import (
     attachment_parts,
     message_body_parts,
@@ -17,7 +17,7 @@ from ..email.values import strip_html
 from .classification import service_from_path
 from .constants import CLOUD_ARCHIVE_MBOX_MESSAGE_LIMIT
 from .row_checks import cloud_blockers, cloud_text_risk_flags, cloud_validation_checks
-from .values import first_value, normalize_timestamp
+from .values import first_value
 
 
 def extract_mbox_message_rows(data: bytes) -> list[Mapping[str, object]]:

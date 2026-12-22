@@ -59,7 +59,7 @@ class MatchLengthTests(unittest.TestCase):
         self.assertEqual(decompress(flags(0, 1, 0) + b"a" + token(1, 7) + b"\x0f\x28" + b"b", 67), b"a" * 66 + b"b")
 
     def test_32_bit_length_follows_a_zero_16_bit_length(self) -> None:
-        # WHY: Stored value is length - 3.
+        # WHY: The format stores length - 3.
         length = 70_000
         stream = flags(0, 1, 0) + b"a" + token(1, 7) + b"\x0f\xff\x00\x00" + struct.pack("<I", length - 3) + b"b"
         self.assertEqual(decompress(stream, length + 2), b"a" * (length + 1) + b"b")
@@ -79,7 +79,7 @@ class DamagedStreamTests(unittest.TestCase):
                 decompress(stream[:cut], 300)
 
     def test_match_before_the_start_of_the_output_is_refused(self) -> None:
-        # WHY: The literals after the match would fill the output if the bad match were let through.
+        # WHY: The literal bytes after the match would fill the output if the bad match were let through.
         with self.assertRaises(XpressLz77Error):
             decompress(flags(0, 1, 0, 0) + b"a" + token(2, 0) + b"zz", 4)
 

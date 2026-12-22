@@ -22,6 +22,8 @@ from fastapi import HTTPException
 from ...core.case_db import CaseDatabase
 from ...core.case_db.base import now_iso
 from ...core.case_db.intake import (
+    CASES_DB_ENV,
+    CASES_DB_NAME,
     EVIDENCE_HASH_LENGTHS,
     CaseIntake,
     ensure_intake_schema,
@@ -45,8 +47,6 @@ from .analyses import (
 )
 
 LOGGER = logging.getLogger(__name__)
-CASES_DB_ENV = "RAPIDTRIAGE_CASES_DB"
-CASES_DB_NAME = "rapidtriage-cases.db"
 SNAPSHOT_FILE_NAME = "processing-snapshot.json"
 #: Linked (already finished) runs get their snapshot file here, never in the run's output folder.
 LINKED_SNAPSHOT_DIR = "rapidtriage-processing-snapshots"

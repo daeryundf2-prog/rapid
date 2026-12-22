@@ -5,10 +5,12 @@ from __future__ import annotations
 import hashlib
 import struct
 import zlib
+from pathlib import Path
 
 SIGNATURE = b"EVF\x09\r\n\xff\x00"
 SECTORS_PER_CHUNK = 64
 CHUNK = SECTORS_PER_CHUNK * 512
+CHUNKS_PER_TABLE = 16_375
 
 
 def _checked(data: bytes) -> bytes:
@@ -22,7 +24,7 @@ def _section(kind: bytes, offset: int, body: bytes, *, last: bool = False) -> by
 
 
 def ewf_segments(media: bytes, *, chunks_per_segment: int = 1 << 20, damaged_chunk: int | None = None) -> list[bytes]:
-    """The segment files of ``media`` (whole sectors), alternating deflated and stored chunks.
+    """The segment files of ``media`` (whole sectors): every other chunk deflated, the rest where that is shorter.
 
     ``damaged_chunk`` changes one stored byte, so the Adler-32 (or the zlib stream) of that chunk does not hold.
     """
@@ -39,21 +41,23 @@ def ewf_segments(media: bytes, *, chunks_per_segment: int = 1 << 20, damaged_chu
         if number == 1:
             data += _section(b"header", len(data), header)
             data += _section(b"volume", len(data), _checked(volume))
-        base = len(data)
-        stored = b""
-        entries = []
-        for index in group:
-            offset = 76 + len(stored)
-            compressed = index % 2 == 0
-            chunk = bytearray(zlib.compress(pieces[index]) if compressed else _checked(pieces[index]))
-            if index == damaged_chunk:
-                chunk[len(chunk) // 2] ^= 0x01
-            entries.append(offset | (0x80000000 if compressed else 0))
-            stored += bytes(chunk)
-        data += _section(b"sectors", base, stored)
-        table = _checked(struct.pack("<I4sQ4s", len(entries), b"", base, b"")) + _checked(struct.pack(f"<{len(entries)}I", *entries))
-        for kind in (b"table", b"table2"):
-            data += _section(kind, len(data), table)
+        for start in range(group.start, group.stop, CHUNKS_PER_TABLE):
+            base = len(data)
+            stored = bytearray()
+            entries = []
+            for index in range(start, min(start + CHUNKS_PER_TABLE, group.stop)):
+                chunk = bytearray(zlib.compress(pieces[index], 1))
+                compressed = index % 2 == 0 or len(chunk) < len(pieces[index])
+                if not compressed:
+                    chunk = bytearray(_checked(pieces[index]))
+                if index == damaged_chunk:
+                    chunk[len(chunk) // 2] ^= 0x01
+                entries.append((76 + len(stored)) | (0x80000000 if compressed else 0))
+                stored += chunk
+            data += _section(b"sectors", base, bytes(stored))
+            table = _checked(struct.pack("<I4sQ4s", len(entries), b"", base, b"")) + _checked(struct.pack(f"<{len(entries)}I", *entries))
+            for kind in (b"table", b"table2"):
+                data += _section(kind, len(data), table)
         if number < len(groups):
             data += _section(b"next", len(data), b"", last=True)
         else:
@@ -63,3 +67,9 @@ def ewf_segments(media: bytes, *, chunks_per_segment: int = 1 << 20, damaged_chu
             data += _section(b"done", len(data), b"", last=True)
         segments.append(data)
     return segments
+
+
+def write_e01(path: Path, media: bytes) -> None:
+    if not media or len(media) % 512:
+        raise ValueError("media must be whole sectors")
+    path.write_bytes(ewf_segments(media)[0])

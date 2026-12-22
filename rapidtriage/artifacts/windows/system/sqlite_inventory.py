@@ -7,12 +7,26 @@ import hashlib
 import re
 import sqlite3
 from collections.abc import Mapping
+from fractions import Fraction
 from pathlib import Path
 
 from ....core.sqlite_snapshot import sqlite_snapshot_reference
 from ..._markup import strip_certain_tags
 from ..._shared import mapping_field, read_prefix
 from ..common import open_sqlite_snapshot
+
+UNIX_EPOCH = dt.datetime(1970, 1, 1, tzinfo=dt.timezone.utc)
+UNIX_2101_MICROSECONDS = 4_133_980_800_000_000
+# WHY: format: (parse status, value it must exceed, seconds from its epoch to 1970, units per second), largest numbers first.
+SQLITE_NUMERIC_TIMES = (
+    ("windows-filetime-100ns", 11_644_473_600_000_000, 11_644_473_600, 10_000_000),
+    ("webkit-microseconds", 11_644_473_600_000, 11_644_473_600, 1_000_000),
+    ("unix-microseconds", 100_000_000_000_000, 0, 1_000_000),
+    ("unix-milliseconds", 100_000_000_000, 0, 1_000),
+    ("unix-seconds", 0, 0, 1),
+)
+# WHY: evidence row limit of one database; the inventory says when it (or the per-table sample limit) cuts.
+TIMELINE_ROW_LIMIT = 100
 
 
 def sqlite_schema_inventory(path: Path, *, max_tables: int = 40, max_columns: int = 80) -> dict[str, object]:
@@ -35,14 +49,15 @@ def sqlite_schema_inventory(path: Path, *, max_tables: int = 40, max_columns: in
                 for row in connection.execute(
                     "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name"
                 ).fetchall()
-            ][:max_tables]
+            ]
             tables = []
             total_rows = 0
-            for table_name in table_names:
+            for table_name in table_names[:max_tables]:
                 columns = sqlite_table_columns(connection, table_name)[:max_columns]
                 row_count = sqlite_row_count(connection, table_name)
                 if isinstance(row_count, int):
                     total_rows += row_count
+                samples = sqlite_normalized_timeline_samples(connection, table_name, columns)
                 tables.append(
                     {
                         "name": table_name,
@@ -50,11 +65,9 @@ def sqlite_schema_inventory(path: Path, *, max_tables: int = 40, max_columns: in
                         "row_count": row_count,
                         "semantic_profile": sqlite_table_semantic_profile(table_name, columns),
                         "redacted_row_samples": sqlite_redacted_row_samples(connection, table_name, columns),
-                        "normalized_timeline_samples": sqlite_normalized_timeline_samples(
-                            connection,
-                            table_name,
-                            columns,
-                        ),
+                        "normalized_timeline_samples": samples,
+                        # WHY: evidence completeness: only the first rows of a table become timeline rows.
+                        "timeline_samples_truncated": bool(samples) and isinstance(row_count, int) and row_count > len(samples),
                     }
                 )
             inventory.update(
@@ -62,6 +75,7 @@ def sqlite_schema_inventory(path: Path, *, max_tables: int = 40, max_columns: in
                     "opened_readonly": True,
                     "open_status": "opened",
                     "table_count": len(table_names),
+                    "tables_truncated": len(table_names) > len(tables),
                     "total_row_count": total_rows,
                     "tables": tables,
                     "semantic_summary": sqlite_semantic_summary(tables),
@@ -160,6 +174,7 @@ def sqlite_semantic_summary(tables: list[dict[str, object]]) -> dict[str, object
     text_column_count = 0
     time_column_count = 0
     timeline_candidate_count = 0
+    timeline_source_rows = 0
     for table in tables:
         profile = mapping_field(table, "semantic_profile")
         family = str(profile.get("family") or "unknown")
@@ -169,12 +184,15 @@ def sqlite_semantic_summary(tables: list[dict[str, object]]) -> dict[str, object
         time_column_count += len(profile.get("time_columns", [])) if isinstance(profile.get("time_columns"), list) else 0
         samples = table.get("normalized_timeline_samples")
         timeline_candidate_count += len(samples) if isinstance(samples, list) else 0
+        timeline_source_rows += int(table.get("row_count") or 0) if samples else 0
     return {
         "families": families,
         "app_column_count": app_column_count,
         "text_column_count": text_column_count,
         "time_column_count": time_column_count,
         "timeline_candidate_count": timeline_candidate_count,
+        "timeline_source_row_count": timeline_source_rows,
+        "timeline_rows_truncated": timeline_source_rows > min(timeline_candidate_count, TIMELINE_ROW_LIMIT),
         "semantic_decode_status": "schema-guided-redacted-samples",
     }
 
@@ -359,25 +377,12 @@ def normalize_sqlite_time_value(value: object) -> dict[str, object]:
 def parse_numeric_timestamp(text: str) -> dict[str, object] | None:
     if not re.fullmatch(r"-?\d+(?:\.\d+)?", text):
         return None
-    try:
-        value = float(text)
-    except ValueError:
-        return None
-    candidates: list[tuple[str, float]] = []
-    if value > 11_644_473_600_000_000:
-        candidates.append(("windows-filetime-100ns", (value - 116_444_736_000_000_000) / 10_000_000))
-    if value > 11_644_473_600_000:
-        candidates.append(("webkit-microseconds", (value / 1_000_000) - 11_644_473_600))
-    if value > 1_000_000_000_000:
-        candidates.append(("unix-milliseconds", value / 1_000))
-    if 0 < value < 4_102_444_800:
-        candidates.append(("unix-seconds", value))
-    for parse_status, seconds in candidates:
-        try:
-            moment = dt.datetime.fromtimestamp(seconds, dt.timezone.utc)
-        except (OverflowError, OSError, ValueError):
-            continue
-        if 1970 <= moment.year <= 2100:
+    # WHY: a FILETIME has 18 digits and float keeps 15, so float arithmetic moves the timestamp by microseconds.
+    value = Fraction(text)
+    for parse_status, lowest, epoch_seconds, units_per_second in SQLITE_NUMERIC_TIMES:
+        micros = (value / units_per_second - epoch_seconds) * 1_000_000 // 1
+        if value > lowest and 0 <= micros < UNIX_2101_MICROSECONDS:
+            moment = UNIX_EPOCH + dt.timedelta(microseconds=micros)
             return {"iso8601": moment.isoformat(), "parse_status": parse_status}
     return {"iso8601": None, "parse_status": "numeric-out-of-range"}
 

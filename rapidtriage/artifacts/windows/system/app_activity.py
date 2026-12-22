@@ -13,7 +13,7 @@ from ..._walk import iter_evidence_paths
 from ..common import isoformat_from_timestamp
 from .constants import PARSER_VERSION, PROVIDER_NAME
 from .profile_attribution import windows_user_profile_attribution
-from .sqlite_inventory import sqlite_schema_inventory
+from .sqlite_inventory import TIMELINE_ROW_LIMIT, sqlite_schema_inventory
 from .values import safe_child_names, source_details, unique_preserve_order
 
 
@@ -130,7 +130,7 @@ def build_activity_style_row_records(parent: ArtifactRecord) -> Iterable[Artifac
         if not isinstance(samples, list):
             continue
         for sample in samples:
-            if emitted >= 100:
+            if emitted >= TIMELINE_ROW_LIMIT:
                 return
             if not isinstance(sample, Mapping):
                 continue

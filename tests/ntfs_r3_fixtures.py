@@ -222,12 +222,12 @@ def logfile(*, bad_fixup_page: bool = True, empty_page: bool = True) -> bytes:
     return b"".join(parts)
 
 
-def page_with(blob: bytes, next_record_offset: int, *, flags: int = 0) -> bytes:
-    """An RCRD page holding ``blob`` from the data offset (``next_record_offset`` as given)."""
+def page_with(blob: bytes, next_record_offset: int, *, flags: int = 0, last_lsn: int = 0) -> bytes:
+    """An RCRD page holding ``blob`` from the data offset (``next_record_offset`` and header LSN as given)."""
     page = bytearray(PAGE)
     page[0:4] = b"RCRD"
     page[DATA_OFFSET : DATA_OFFSET + len(blob)] = blob
-    struct.pack_into("<QIHHH", page, 8, 0, flags, 1, 1, next_record_offset)
+    struct.pack_into("<QIHHH", page, 8, last_lsn, flags, 1, 1, next_record_offset)
     return bytes(_fixup(page, 0x28))
 
 
@@ -238,11 +238,9 @@ def spanning_logfile(*, next_record_at_spanning_start: bool = True, broken_conti
     image = image.ljust(1024, b"\x00")
     page2 = 2 * PAGE
     small = log_record(lsn=lsn_for(page2 + DATA_OFFSET), redo_op=0x1B, undo_op=0)
-    filler = [
-        log_record(lsn=lsn_for(page2 + DATA_OFFSET + len(small) * (index + 1)), redo_op=0x02, undo_op=0, redo=image, target_vcn=index)
-        for index in range(3)
-    ]
-    first = small + b"".join(filler)
+    first = small
+    for index in range(3):
+        first += log_record(lsn=lsn_for(page2 + DATA_OFFSET + len(first)), redo_op=0x02, undo_op=0, redo=image, target_vcn=index)
     big = log_record(lsn=lsn_for(page2 + DATA_OFFSET + len(first)), redo_op=0x02, undo_op=0x00, redo=image, target_vcn=99)
     room = PAGE - DATA_OFFSET - len(first)
     tail = big[room:]
@@ -253,7 +251,9 @@ def spanning_logfile(*, next_record_at_spanning_start: bool = True, broken_conti
         redo=file_name_value("after.txt", parent=5, created="2024-06-01T00:00:00Z"),
     )
     next_record = DATA_OFFSET + len(first) if next_record_at_spanning_start else PAGE
-    third = bytearray(page_with(tail + after, DATA_OFFSET + len(tail) + len(after), flags=1))
+    third = bytearray(
+        page_with(tail + after, DATA_OFFSET + len(tail) + len(after), flags=1, last_lsn=struct.unpack_from("<Q", after)[0])
+    )
     if broken_continuation:
         third[1022:1024] = b"\x99\x99"
     return (

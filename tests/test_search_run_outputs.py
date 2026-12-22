@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import tempfile
 import unittest
+from importlib.util import find_spec
 from pathlib import Path
 from typing import ClassVar
 
@@ -154,6 +155,7 @@ class EscapedValueSearchTests(RunOutputCase):
         for keyword in self.FOUND:
             self.assertIn(keyword, text)
 
+    @unittest.skipUnless(find_spec("pyarrow") and find_spec("duckdb"), "needs the columnar extra")
     def test_columnar_query_finds_the_path(self) -> None:
         store = self.root / "rows.parquet"
         record = {

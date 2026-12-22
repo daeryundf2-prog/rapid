@@ -7,6 +7,7 @@ from collections.abc import Iterable, Mapping
 from pathlib import Path
 
 from .docs import write_result
+from .run_summary_file import RunSummaryFileError, localize_run_outputs
 
 VOLATILE_KEYS = {
     "generated_at",
@@ -174,6 +175,10 @@ def load_run_summary(run_output: Path) -> tuple[Path, Mapping[str, object]]:
         raise ConfidenceDashboardError(f"invalid run summary JSON: {path}") from exc
     if not isinstance(payload, Mapping) or payload.get("command") != "run":
         raise ConfidenceDashboardError(f"not a RapidTriage run summary: {path}")
+    try:
+        localize_run_outputs(payload, path.parent)
+    except RunSummaryFileError as exc:
+        raise ConfidenceDashboardError(str(exc)) from exc
     return path, payload
 
 

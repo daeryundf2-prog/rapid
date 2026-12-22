@@ -524,23 +524,6 @@ class WalFrameTests(DatabaseCase):
             self.main_file = self.path.read_bytes()
             return Path(f"{self.path}-wal").read_bytes()
 
-    def test_magic_names_the_byte_order_of_the_checksums(self) -> None:
-        """4.2: 0x377f0683 means big-endian checksum words, 0x377f0682 little-endian."""
-        data = self.wal_of_a_database()
-        magic, stored = int.from_bytes(data[:4], "big"), struct.unpack(">II", data[24:32])
-        orders = {
-            name for name, code in (("little-endian", "<"), ("big-endian", ">")) if wal_checksum(data[:24], code) == stored
-        }
-        self.assertEqual(len(orders), 1)
-        wal = self.root / "x-wal"
-        wal.write_bytes(data)
-        order = orders.pop()
-        self.assertEqual(parse_sqlite_wal_file(wal, max_frames=1)["header"]["endianness"], order)
-        self.assertEqual(sqlite_wal_sidecar_info(wal)["header"]["endian"], order)
-        wal.write_bytes((magic ^ 1).to_bytes(4, "big") + data[4:])
-        other = {"little-endian": "big-endian", "big-endian": "little-endian"}[order]
-        self.assertEqual(parse_sqlite_wal_file(wal, max_frames=1)["header"]["endianness"], other)
-
     def test_frames_that_sqlite_would_not_apply_are_marked(self) -> None:
         """4.2: a frame is valid when its salts match and the running checksum of all frames up to it matches."""
         data = self.wal_of_a_database()

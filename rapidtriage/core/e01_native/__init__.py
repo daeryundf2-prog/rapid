@@ -1,8 +1,10 @@
-"""Native E01/Ex01 decoding path (pyewf + dissect.ntfs, no external tools).
+"""Native E01/Ex01 decoding path (pyewf + the Rust rapid-extract engine, no external tools).
 
 Used as a fallback when ewfmount/Sleuth Kit are unavailable. Reads EWF
 segment sets directly through pyewf, parses MBR/GPT partition tables
-natively, and walks NTFS via dissect.ntfs to recover files.
+natively, and recovers NTFS files with the ``rapid_extract_native``
+extension. dissect.ntfs (AGPL-3.0, the separate ``native-e01-reference``
+extra) is an optional reference and fallback engine; nothing here needs it.
 
 This is an engineering-grade path: emitted provenance marks results
 ``python-native-ewf`` so downstream records keep the distinction between
@@ -28,14 +30,17 @@ from .media import (
     RawMediaHandle,
     native_e01_available,
     native_e01_status,
+    ntfs_engine_choice,
+    ntfs_engine_label,
     open_ewf_segments,
     open_image_media,
     pyewf,
+    reference_engine_problem,
 )
+from .ntfs_volume_facts import NtfsVolumeFacts
 from .ntfs_walk import (
     ExtractProgress,
     _dump_ntfs_record,
-    _dump_ntfs_system_record,
     _recover_priority_paths,
     _sweep_deleted_mft_records,
     _walk_ntfs_dir,
@@ -66,10 +71,10 @@ __all__ = [
     "ExtractProgress",
     "ExtractSpaceGuard",
     "NativeImageError",
+    "NtfsVolumeFacts",
     "RawMediaHandle",
     "_OutputNames",
     "_dump_ntfs_record",
-    "_dump_ntfs_system_record",
     "_is_windows_device_name",
     "_recover_priority_paths",
     "_sweep_deleted_mft_records",
@@ -84,8 +89,11 @@ __all__ = [
     "native_extract_file_limit",
     "native_extract_file_limit_override",
     "native_partition_table",
+    "ntfs_engine_choice",
+    "ntfs_engine_label",
     "open_ewf_segments",
     "open_image_media",
     "partition_gap_facts",
     "pyewf",
+    "reference_engine_problem",
 ]

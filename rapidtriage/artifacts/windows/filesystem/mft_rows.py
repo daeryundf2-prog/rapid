@@ -17,6 +17,7 @@ from ....core.recovery import (
 from ..._shared import mapping_field
 from ..common import build_forensic_review
 from .constants import (
+    MFT_RECORD_SCAN_LIMIT,
     MFT_REPORT_GRADE_BLOCKERS,
     NATIVE_SCAN_LIMIT,
     NTFS_FILESYSTEM_CAPABILITIES,
@@ -24,8 +25,18 @@ from .constants import (
     PROVIDER_NAME,
 )
 from .manifests import attach_record_review
-from .mft_paths import mft_path_reconstruction_profile
-from .mft_records import parse_mft_record_headers
+from .mft_attributes import mft_data_size
+from .mft_paths import (
+    mft_own_path_string,
+    mft_path_reconstruction_profile,
+    mft_preferred_file_name_entry,
+)
+from .mft_records import (
+    mft_volume_record_size,
+    parse_mft_record_headers,
+    repaired_mft_blob,
+    unreadable_mft_slots,
+)
 from .mft_timestamps import mft_timestamp_stomping_analysis
 from .review import (
     mft_full_parser_profile,
@@ -41,6 +52,7 @@ from .values import (
     extract_path_candidates,
     extract_utf16_strings,
     mapping_items,
+    split_mft_reference,
 )
 
 
@@ -53,7 +65,7 @@ def build_mft_inventory_record(
     stat_result = path.stat()
     blob = read_prefix(path, NATIVE_SCAN_LIMIT)
     mft_records = parse_mft_record_headers(blob)
-    strings = extract_utf16_strings(blob)
+    strings = extract_utf16_strings(repaired_mft_blob(blob, mft_records))
     path_candidates = extract_path_candidates(strings)
     source_path = str(path.resolve())
     record_statuses = [record.get("validation_status") for record in mft_records]
@@ -61,8 +73,15 @@ def build_mft_inventory_record(
     timestamp_statuses = [mapping_field(record, "timestamp_validation").get("status") for record in mft_records]
     record_validation_counts = count_values(record_statuses)
     attribute_type_counts = count_many(record.get("attribute_types") for record in mft_records)
+    scan_truncated = stat_result.st_size > len(blob)
+    record_limit_reached = (
+        len(mft_records) >= MFT_RECORD_SCAN_LIMIT
+        and blob.find(b"FILE", int(mft_records[-1]["record_offset"]) + int(mft_records[-1]["record_size_used_for_slot"])) >= 0
+    )
     validation_checks = {
         "has_native_records": bool(mft_records),
+        "record_limit_not_reached": not record_limit_reached,
+        "whole_file_scanned": not scan_truncated,
         "has_valid_record_headers": "valid" in record_statuses,
         "has_sequence_validation": any(sequence_statuses),
         "has_timestamp_validation": any(timestamp_statuses),
@@ -93,7 +112,11 @@ def build_mft_inventory_record(
             "size": stat_result.st_size,
             "modified_at": dt.datetime.fromtimestamp(stat_result.st_mtime, dt.timezone.utc).isoformat(),
             "scan_bytes": len(blob),
+            "scan_truncated": scan_truncated,
             "native_record_count": len(mft_records),
+            "unreadable_record_count": unreadable_mft_slots(blob, mft_volume_record_size(blob) or 1024),
+            "record_limit": MFT_RECORD_SCAN_LIMIT,
+            "record_limit_reached": record_limit_reached,
             "recovery_candidate_inventory": {
                 "schema": "candidate-kind-v1",
                 "scope": "bounded-header-scan",
@@ -166,7 +189,7 @@ def mft_recovery_record(record: Mapping[str, object], file_path: str) -> dict[st
     """Classify a native MFT FILE record in the unified taxonomy.
 
     `in_use` maps to deleted-entry; a live record with no resolvable
-    path maps to orphan-record; otherwise existing. Confidence stays
+    path maps to orphan-record unless it extends another record; otherwise existing. Confidence stays
     medium/low because data-run decoding is not performed.
     """
     in_use = bool(record.get("in_use"))
@@ -182,6 +205,20 @@ def mft_recovery_record(record: Mapping[str, object], file_path: str) -> dict[st
                 "The in-use flag marks this record as deleted metadata; "
                 "content recovery requires data-run decoding, which is not "
                 "report-grade validated."
+            ),
+        )
+    if record.get("base_file_reference"):
+        base = split_mft_reference(int(record["base_file_reference"]))
+        return build_recovery_record(
+            CANDIDATE_KIND_EXISTING,
+            subtype="mft-extension-record",
+            confidence="high",
+            deletion_state="allocated",
+            source_record_id=record.get("record_number_candidate"),
+            source_offset=record.get("record_offset"),
+            limitation=(
+                f"Extension record of $MFT record {base['record_number']} (sequence {base['sequence_number']}): "
+                "it holds more attributes of that file and is not a file of its own."
             ),
         )
     if not file_path:
@@ -220,19 +257,19 @@ def build_native_mft_record(
     # per record on every volume; the collector resolves it once and passes it down.
     source_path_text = resolved_source_path or str(path.resolve())
     path_candidates = list(record.get("path_candidates") or [])
-    file_path = str(path_candidates[0]) if path_candidates else ""
     standard_information = mapping_field(record, "standard_information")
     file_name_entries = list(record.get("file_name_entries") or [])
-    primary_file_name = file_name_entries[0] if file_name_entries and isinstance(file_name_entries[0], Mapping) else {}
+    primary_file_name = mft_preferred_file_name_entry(record)
     timestamps = mapping_field(standard_information, "timestamps")
     timestamp = str(timestamps.get("modified_at") or timestamps.get("created_at") or "")
     timestamp_source = "$STANDARD_INFORMATION" if timestamp else "not_available_native_mft_attributes"
-    parent_reference = primary_file_name.get("parent_reference_raw") if isinstance(primary_file_name, Mapping) else ""
-    file_path = file_path or str(primary_file_name.get("file_name") or "")
+    attribute_source = standard_information or primary_file_name
+    parent_reference = primary_file_name.get("parent_reference_raw")
     record_number_int = int(record.get("record_number_candidate") or 0)
     bounded_parent_path = dict((bounded_path_cache or {}).get(record_number_int) or {})
-    if not file_path and bounded_parent_path.get("path"):
-        file_path = str(bounded_parent_path.get("path"))
+    file_path = mft_own_path_string(record) or str(primary_file_name.get("file_name") or "")
+    if bounded_parent_path.get("complete_within_bounded_scan") or not file_path:
+        file_path = str(bounded_parent_path.get("path") or file_path)
     timestamp_stomping = mft_timestamp_stomping_analysis(standard_information, file_name_entries)
     risk_flags = list(timestamp_stomping.get("risk_flags") or [])
     details = {
@@ -257,6 +294,7 @@ def build_native_mft_record(
         if isinstance(primary_file_name.get("parent_reference"), Mapping)
         else {},
         "file_path": file_path,
+        "path_status": str(bounded_parent_path.get("status") or "not-reconstructed"),
         "path_candidates": path_candidates[:10],
         "timestamp": timestamp,
         "timestamp_source": timestamp_source,
@@ -268,6 +306,9 @@ def build_native_mft_record(
         "flags": record.get("flags", 0),
         "in_use": bool(record.get("in_use")),
         "directory": bool(record.get("directory")),
+        "file_size": mft_data_size(record),
+        "file_attributes": attribute_source.get("file_attributes", 0),
+        "file_attribute_names": list(attribute_source.get("file_attribute_names") or []),
         "used_size": record.get("used_size", 0),
         "allocated_size": record.get("allocated_size", 0),
         "base_file_reference": record.get("base_file_reference", 0),
@@ -360,7 +401,7 @@ def mft_record_evidence(record: Mapping[str, object], file_path: str) -> dict[st
     attribute_list_entries = list(record.get("attribute_list_entries") or [])
     data_attributes = list(record.get("data_attributes") or [])
     resident_hashes = [
-        dict(item.get("resident_data_hashes") or {})
+        {"stream_name": str(item.get("stream_name") or ""), **dict(item.get("resident_data_hashes") or {})}
         for item in data_attributes
         if isinstance(item, Mapping) and item.get("resident_data_hashes")
     ]
@@ -396,9 +437,7 @@ def mft_record_evidence(record: Mapping[str, object], file_path: str) -> dict[st
         "path_evidence": {
             "primary_path": file_path,
             "file_name_entry_count": len(file_name_entries),
-            "parent_reference_decoded": dict(file_name_entries[0].get("parent_reference") or {})
-            if file_name_entries and isinstance(file_name_entries[0], Mapping)
-            else {},
+            "parent_reference_decoded": dict(mapping_field(mft_preferred_file_name_entry(record), "parent_reference")),
         },
         "state_evidence": {
             "in_use": bool(record.get("in_use")),

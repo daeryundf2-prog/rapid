@@ -33,7 +33,10 @@ def load_run_summary(run_summary: Mapping[str, object] | Path) -> Mapping[str, o
         path = path / run_summary_file.RUN_SUMMARY_NAME
     try:
         data = run_summary_file.read_run_summary_bytes(path, max_bytes=RUN_SUMMARY_MAX_BYTES)
-        return json.loads(data.decode("utf-8"))
+        summary = json.loads(data.decode("utf-8"))
+        if isinstance(summary, dict):
+            run_summary_file.localize_run_outputs(summary, path.parent)
+        return summary
     except FileNotFoundError as exc:
         raise SearchError(f"run summary not found: {path}") from exc
     except run_summary_file.RunSummaryFileError as exc:

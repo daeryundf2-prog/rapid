@@ -181,7 +181,7 @@ class BlockfileDamageTests(_Temp):
         entry = entries[long_url]
         self.assertEqual((entry["key_length"], entry["http_status"], entry["response_time"]), (len(long_url), 206, "2023-11-14T22:13:21+00:00"))
         self.assertEqual((entry["created_at"], entry["last_used_at"], entry["last_modified_at"]), (INSTANT, "2023-11-14T22:13:21+00:00", INSTANT))
-        # The scan used when the index is lost finds the same long key.
+        # WHY: the byte scan used when the index is lost must find the same long key.
         (self.root / "index").write_bytes(b"")
         self.assertEqual(set(self.entries()[0]), {long_url, "https://tail.example.test/"})
 
@@ -189,7 +189,7 @@ class BlockfileDamageTests(_Temp):
         """An address whose file was not collected, and a sparse child entry (flags bit 1), have no body bytes."""
 
         def missing(entry: bytearray) -> None:
-            struct.pack_into("<I", entry, 8, cfx.ADDR_INITIALIZED | (1 << 28) | 900)  # rankings past data_0
+            struct.pack_into("<I", entry, 8, cfx.ADDR_INITIALIZED | (1 << 28) | 900)  # WHY: rankings offset past data_0
             struct.pack_into("<2I", entry, 56, cfx.ADDR_INITIALIZED | 0x77, cfx.ADDR_INITIALIZED | 0x78)
 
         self.build(edit=missing)

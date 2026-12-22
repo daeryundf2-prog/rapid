@@ -7,6 +7,7 @@ import json
 from collections.abc import Mapping, Sequence
 
 from ....core.forensic_accuracy import build_accuracy_gate
+from ....core.source_reader.sqlite_tables import is_sqlite_text_type
 from ..constants import (
     FUNCTIONAL_SCALE_BATCH_ID,
     LARGE_SQLITE_FTS_REPORT_GRADE_BLOCKERS,
@@ -28,7 +29,7 @@ def sqlite_fts_optimization_metadata(
     text_column_count = 0
     for table in previews:
         for column in table.get("column_details", []) if isinstance(table.get("column_details"), list) else []:
-            if isinstance(column, Mapping) and str(column.get("type") or "").upper() in {"", "TEXT", "VARCHAR", "CHAR", "CLOB"}:
+            if isinstance(column, Mapping) and is_sqlite_text_type(str(column.get("type") or "")):
                 text_column_count += 1
     query_plan_profile = sqlite_preview_query_plan_profile(previews)
     optimization_manifest = sqlite_fts_optimization_manifest(

@@ -2,28 +2,38 @@
 
 from __future__ import annotations
 
+import ctypes
 import datetime as dt
 import hashlib
-import json
 import os
-import subprocess
+import time
 from collections.abc import Iterable, Mapping
+from functools import cache
+from itertools import chain
 from pathlib import Path
 
 from ....core.content_signatures import WINDOWS_PE_KIND
-from ....core.extraction_failures import ADS_SOURCE_ID, iter_recovered_ads_rows
+from ....core.extraction_failures import (
+    ADS_SOURCE_ID,
+    extended_length_path,
+    iter_recovered_ads_rows,
+)
 from ....core.models import ArtifactRecord
 from ..._shared import mapping_field
-from ..._walk import sorted_evidence_files
+from ..._walk import iter_evidence_paths, sorted_evidence_files
 from .constants import PARSER_VERSION, PROVIDER_NAME
 from .signatures import detect_file_signature
 from .source_files import file_hashes, read_prefix
 
-ADS_SCAN_FILE_LIMIT = 10000
-ADS_PREFIX_SCAN_LIMIT = 4096
+# WHY: Stream format: HostUrl and ReferrerUrl hold whole URLs and a signed download link alone can pass 4 KiB, so a
+# Zone.Identifier is decoded up to the read limit and any other stream up to the content limit.
+ADS_PREFIX_SCAN_LIMIT = 64 * 1024
+ADS_CONTENT_SCAN_LIMIT = 4096
 ADS_TEXT_PREVIEW_LIMIT = 2048
-# WHY: the live ADS root reaches PowerShell as data, so evidence paths holding quote characters never become script text.
-ADS_ROOT_ENV = "RAPIDTRIAGE_ADS_ROOT"
+ADS_SCAN_SECONDS = 300
+ERROR_HANDLE_EOF = 38
+# WHY: Volume format: ERROR_INVALID_FUNCTION, ERROR_NOT_SUPPORTED and ERROR_INVALID_PARAMETER come from volumes without streams (FAT).
+NO_STREAM_SUPPORT_ERRORS = frozenset({1, 50, 87})
 ADS_SUSPICIOUS_STREAM_SUFFIXES = {
     ".bat",
     ".cmd",
@@ -55,16 +65,12 @@ ADS_SUSPICIOUS_STREAM_TERMS = (
 
 def collect_ads_stream_artifacts(root: Path) -> Iterable[ArtifactRecord]:
     yield from collect_native_ads_stream_artifacts(root)
-    scanned = 0
     for path in sorted_evidence_files(root):
-        scanned += 1
-        if scanned > ADS_SCAN_FILE_LIMIT:
-            break
         parsed = parse_ads_export_name(path.name)
         if not parsed:
             continue
         stat_result = path.stat()
-        blob = read_prefix(path, ADS_PREFIX_SCAN_LIMIT)
+        blob = decoded_part(read_prefix(path, ADS_PREFIX_SCAN_LIMIT), parsed["stream_name"])
         host_path = path.with_name(parsed["host_name"])
         source_path = str(path.resolve())
         yield _ads_stream_record(
@@ -86,6 +92,24 @@ def collect_ads_stream_artifacts(root: Path) -> Iterable[ArtifactRecord]:
                 "and extraction logs before reporting concealment or download provenance."
             ),
         )
+
+
+def decoded_part(content: bytes, stream_name: str) -> bytes:
+    """The part of a stream that is decoded: a whole ``Zone.Identifier``, the prefix of any other stream."""
+    return content if stream_name.lower() == "zone.identifier" else content[:ADS_CONTENT_SCAN_LIMIT]
+
+
+def read_live_stream(path: Path) -> tuple[bytes, dict[str, str]]:
+    """``(first 64 KiB, hashes of the whole stream)`` from one read of a live stream, empty when it cannot be read."""
+    try:
+        with open(extended_length_path(path), "rb") as handle:
+            head = handle.read(ADS_PREFIX_SCAN_LIMIT)
+            digest = hashlib.sha256(head)
+            for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+                digest.update(chunk)
+    except OSError:
+        return b"", {}
+    return head, {"sha256": digest.hexdigest()}
 
 
 def _ads_stream_record(
@@ -139,7 +163,7 @@ def _ads_stream_record(
                 "viewer": "source-hex-range",
                 "path": locator_path,
                 "byte_offset": 0,
-                "byte_length": min(len(blob), ADS_PREFIX_SCAN_LIMIT),
+                "byte_length": len(blob),
                 "stream_name": stream_name,
             },
             "ads_review_profile": ads_review_profile(
@@ -198,7 +222,7 @@ def collect_recovered_ads_artifacts(root: Path) -> Iterable[ArtifactRecord]:
         stream_name = str(row.get("stream_name") or "")
         content_path = Path(str(row.get("recovered_path")))
         try:
-            blob = read_prefix(content_path, ADS_PREFIX_SCAN_LIMIT)
+            blob = decoded_part(read_prefix(content_path, ADS_PREFIX_SCAN_LIMIT), stream_name)
         except OSError:
             continue
         host_relative = str(row.get("host_relative_path") or "")
@@ -226,7 +250,7 @@ def collect_recovered_ads_artifacts(root: Path) -> Iterable[ArtifactRecord]:
                 "viewer": "source-hex-range",
                 "path": str(content_path),
                 "byte_offset": 0,
-                "byte_length": min(len(blob), ADS_PREFIX_SCAN_LIMIT),
+                "byte_length": len(blob),
                 "stream_name": stream_name,
             },
             "validation_required": True,
@@ -275,90 +299,134 @@ def collect_recovered_ads_artifacts(root: Path) -> Iterable[ArtifactRecord]:
         )
 
 
-def _live_ads_rows(root: Path) -> list[dict[str, object]]:
-    """``FileName``/``Stream``/``Length`` of every named stream below ``root`` (live NTFS, PowerShell)."""
+class _FindStreamData(ctypes.Structure):
+    """``WIN32_FIND_STREAM_DATA``."""
+
+    _fields_ = (("size", ctypes.c_longlong), ("name", ctypes.c_wchar * (260 + 36)))
+
+
+@cache
+def _stream_api() -> ctypes.WinDLL:
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.FindFirstStreamW.argtypes = (ctypes.c_wchar_p, ctypes.c_int, ctypes.c_void_p, ctypes.c_uint32)
+    kernel32.FindFirstStreamW.restype = ctypes.c_void_p
+    kernel32.FindNextStreamW.argtypes = (ctypes.c_void_p, ctypes.c_void_p)
+    kernel32.FindClose.argtypes = (ctypes.c_void_p,)
+    return kernel32
+
+
+def named_streams(path: Path) -> list[tuple[str, int]]:
+    """``(name, length)`` of every alternate ``$DATA`` stream of a file or folder on a live NTFS volume."""
+    kernel32 = _stream_api()
+    data = _FindStreamData()
+    handle = kernel32.FindFirstStreamW(extended_length_path(path), 0, ctypes.byref(data), 0)
+    found: list[tuple[str, int]] = []
+    if handle != ctypes.c_void_p(-1).value:
+        try:
+            while True:
+                # WHY: Name format of the API: ":stream:$DATA", and "::$DATA" for the content of a file.
+                name = data.name[1:].rsplit(":", 1)[0]
+                if name:
+                    found.append((name, data.size))
+                if not kernel32.FindNextStreamW(handle, ctypes.byref(data)):
+                    break
+        finally:
+            error = ctypes.get_last_error()
+            kernel32.FindClose(handle)
+    else:
+        error = ctypes.get_last_error()
+    if error != ERROR_HANDLE_EOF:
+        raise ctypes.WinError(error)
+    return found
+
+
+def _streams_supported(root: Path) -> bool:
+    """Whether ``root`` is on a live volume that has alternate streams."""
     if os.name != "nt":
-        return []
+        return False
     try:
-        completed = subprocess.run(
-            [
-                "powershell",
-                "-NoProfile",
-                "-NonInteractive",
-                "-Command",
-                (
-                    "$ErrorActionPreference='SilentlyContinue'; "
-                    f"$root=$env:{ADS_ROOT_ENV}; "
-                    "Get-ChildItem -LiteralPath $root -Recurse -File -Force | "
-                    "ForEach-Object { Get-Item -LiteralPath $_.FullName -Stream * } | "
-                    "Where-Object { $_.Stream -ne ':$DATA' } | "
-                    "Select-Object FileName,Stream,Length | ConvertTo-Json -Compress"
-                ),
-            ],
-            env={**os.environ, ADS_ROOT_ENV: str(root)},
-            capture_output=True,
-            check=False,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=30,
-        )
-    except (OSError, subprocess.TimeoutExpired):
-        return []
-    try:
-        payload = json.loads(completed.stdout) if completed.stdout.strip() else []
-    except json.JSONDecodeError:
-        return []
-    if isinstance(payload, dict):
-        return [payload]
-    if isinstance(payload, list):
-        return [row for row in payload if isinstance(row, dict)]
-    return []
+        named_streams(root)
+    except OSError as exc:
+        return exc.winerror not in NO_STREAM_SUPPORT_ERRORS
+    return True
 
 
 def collect_native_ads_stream_artifacts(root: Path) -> Iterable[ArtifactRecord]:
+    if not _streams_supported(root):
+        return
     emitted: set[tuple[str, str]] = set()
-    for row in _live_ads_rows(root):
-        file_name = str(row.get("FileName") or "")
-        stream_name = str(row.get("Stream") or "")
-        if not file_name or not stream_name or stream_name == ":$DATA":
-            continue
-        host_path = Path(file_name)
-        if not host_path.is_file():
-            continue
-        stream_path = Path(f"{file_name}:{stream_name}:$DATA")
-        stream_key = (str(host_path.resolve()), stream_name)
-        if stream_key in emitted:
-            continue
-        emitted.add(stream_key)
-        blob = read_prefix(stream_path, ADS_PREFIX_SCAN_LIMIT)
-        modified_at = ""
+    unreadable: list[str] = []
+    deadline = time.monotonic() + ADS_SCAN_SECONDS
+    examined = 0
+    for host_path in chain((root,), iter_evidence_paths(root)):
+        if time.monotonic() > deadline:
+            yield _incomplete_scan_record(root, "alternate stream scan stopped at the time limit", examined, unreadable)
+            return
+        examined += 1
         try:
-            modified_at = dt.datetime.fromtimestamp(host_path.stat().st_mtime, dt.timezone.utc).isoformat()
+            streams = named_streams(host_path)
+        except FileNotFoundError:
+            continue
         except OSError:
-            pass
-        try:
-            source_size = int(row.get("Length") or len(blob))
-        except (TypeError, ValueError):
-            source_size = len(blob)
-        yield _ads_stream_record(
-            coverage_status="native-ads-dir-r-inventory",
-            source_path=str(stream_path),
-            source_format="native-ntfs-ads",
-            source_hashes={"sha256": hashlib.sha256(blob).hexdigest()} if blob else {},
-            source_size=source_size,
-            modified_at=modified_at,
-            host_path=host_path,
-            host_present=True,
-            stream_name=stream_name,
-            stream_type="$DATA",
-            blob=blob,
-            locator_path=str(host_path.resolve()),
-            validation_guidance=(
-                "ADS row is enumerated from the live NTFS view with dir /r. Correlate with MFT/USN and extraction "
-                "logs before reporting concealment or download provenance."
-            ),
-        )
+            unreadable.append(str(host_path))
+            continue
+        for stream_name, length in streams:
+            stream_key = (str(host_path.resolve()), stream_name)
+            if stream_key not in emitted:
+                emitted.add(stream_key)
+                yield _live_stream_record(host_path, stream_name, length)
+    if unreadable:
+        yield _incomplete_scan_record(root, "alternate streams of some paths could not be listed", examined, unreadable)
+
+
+def _incomplete_scan_record(root: Path, reason: str, examined: int, unreadable: list[str]) -> ArtifactRecord:
+    name = str(root.absolute())
+    return ArtifactRecord(
+        provider=PROVIDER_NAME,
+        artifact_type="collection-error",
+        path=name,
+        supported=True,
+        details={
+            "source_path": name,
+            "parser_error": True,
+            "reason": reason,
+            "collection_status": "unreadable-partial",
+            "time_limit_seconds": ADS_SCAN_SECONDS,
+            "examined_path_count": examined,
+            "unreadable_path_count": len(unreadable),
+            "unreadable_path_samples": unreadable[:25],
+        },
+    )
+
+
+def _live_stream_record(host_path: Path, stream_name: str, length: int) -> ArtifactRecord:
+    stream_path = Path(f"{host_path}:{stream_name}:$DATA")
+    content, source_hashes = read_live_stream(stream_path)
+    modified_at = ""
+    try:
+        modified_at = dt.datetime.fromtimestamp(host_path.stat().st_mtime, dt.timezone.utc).isoformat()
+    except OSError:
+        pass
+    record = _ads_stream_record(
+        coverage_status="native-ads-dir-r-inventory",
+        source_path=str(stream_path),
+        source_format="native-ntfs-ads",
+        source_hashes=source_hashes,
+        source_size=length,
+        modified_at=modified_at,
+        host_path=host_path,
+        host_present=True,
+        stream_name=stream_name,
+        stream_type="$DATA",
+        blob=decoded_part(content, stream_name),
+        locator_path=str(host_path.resolve()),
+        validation_guidance=(
+            "ADS row is enumerated from the live NTFS view (FindFirstStreamW, files and folders). Correlate with "
+            "MFT/USN and extraction logs before reporting concealment or download provenance."
+        ),
+    )
+    record.details["host_is_directory"] = host_path.is_dir()
+    return record
 
 
 def parse_ads_export_name(name: str) -> dict[str, str] | None:
@@ -391,7 +459,7 @@ def parse_ads_zone_identifier_fields(blob: bytes) -> dict[str, str]:
         key, value = line.split("=", 1)
         cleaned_key = key.strip()
         if cleaned_key:
-            fields[cleaned_key] = value.strip()[:500]
+            fields[cleaned_key] = value.strip()
     return fields
 
 

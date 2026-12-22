@@ -67,10 +67,12 @@ import json
 import time
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
+from email.utils import getaddresses
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
+from ..filetime import LOCAL_TIMEZONE_LABELS, event_timestamp_utc_ticks
 from ..json_safe import json_default
 from ..triage_rules.base import EVENT_DATA_KEYS, parse_time
 from ..triage_rules.catalog import Catalog, load_catalog
@@ -220,6 +222,12 @@ def iter_items(value: object, semantic: str) -> Iterable[object]:
             if len(parts) > 1 and all("@" in part for part in parts if part):
                 yield from (part for part in parts if part)
                 continue
+            if len(parts) > 1 and item.count("@") > 1:
+                # WHY: RFC 5322 3.4 format: a display name may hold the separator itself ("Kim, Min" <kim@a.example>).
+                mailboxes = [(name, address) for name, address in getaddresses([item.replace(";", ",")]) if "@" in address]
+                if mailboxes:
+                    yield from (f"{name} <{address}>" if name else address for name, address in mailboxes)
+                    continue
         yield item
 
 
@@ -460,13 +468,16 @@ def _round_robin(samples: Mapping[str, list[tuple[int, str, str, str, str | None
 
 
 def _row_time(details: Mapping[str, object], plan: FamilyPlan) -> dt.datetime | None:
-    for candidates in plan.time_keys:
-        hit = read_column(details, candidates)
-        if hit is not None:
-            moment = parse_time(hit[0])
-            if moment is not None:
-                return moment
-    return parse_time(details.get("timestamp"))
+    # WHY: a wall-clock timestamp of a row whose zone is unknown is no UTC instant, so it bounds no first or last sighting.
+    local = details.get("timestamp_timezone") in LOCAL_TIMEZONE_LABELS
+    hits = (read_column(details, candidates) for candidates in plan.time_keys)
+    for value in (*(hit[0] for hit in hits if hit is not None), details.get("timestamp")):
+        if local and event_timestamp_utc_ticks(value)[1] == "iso-no-offset-assumed-utc":
+            continue
+        moment = parse_time(value)
+        if moment is not None:
+            return moment
+    return None
 
 
 def _matches(details: Mapping[str, object], column: TaggedColumn) -> bool:

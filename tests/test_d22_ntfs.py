@@ -143,7 +143,7 @@ class UsnRenameTests(unittest.TestCase):
             (root / "$J").write_bytes(journal)
 
             rows = {
-                row.details["file_path"]: row.details["usn_bounded_mft_path"]
+                row.details["file_name"]: row.details["usn_bounded_mft_path"]
                 for row in WindowsFilesystemProvider().collect(root)
                 if row.artifact_type == "usn-record"
             }

@@ -37,6 +37,7 @@ SQLITE_WAL_HEADER_SIZE = 32
 SQLITE_WAL_FRAME_HEADER_SIZE = 24
 
 
+# WHY: the magic names the byte order of the checksum words, https://www.sqlite.org/fileformat2.html#walformat (4.1, 4.2).
 SQLITE_WAL_MAGIC_VALUES = {0x377F0682: "little-endian", 0x377F0683: "big-endian"}
 
 

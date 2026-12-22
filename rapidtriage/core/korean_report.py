@@ -67,6 +67,11 @@ def _validation_flags(run_summary: Mapping[str, object]) -> list[str]:
     issues = run_summary.get("validation_issues") or run_summary.get("issues")
     if isinstance(issues, int) and issues:
         flags.append(f"validation_issues={issues}")
+    elif issues is None:
+        summary = run_summary.get("summary")
+        counts = summary.get("counts") if isinstance(summary, Mapping) else None
+        if isinstance(counts, Mapping) and isinstance(counts.get("validation_issues"), int):
+            flags.append(f"validation_issues={counts['validation_issues']}")
     return flags
 
 
@@ -133,6 +138,8 @@ def build_korean_expert_report(
         lines.append(f"| {index} | {markdown_code(name)} | {markdown_code(sha)} |")
     if not manifest_items:
         lines.append("| - | 인계 해시 목록 없음 | - |")
+    if len(manifest_items) > 50:
+        lines += ["", f"> 표에는 앞의 50건만 적었다. 전체 {len(manifest_items)}건은 부록의 해시 목록에 있다."]
 
     lines += [
         "",

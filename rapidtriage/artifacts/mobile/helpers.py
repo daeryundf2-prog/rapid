@@ -12,8 +12,8 @@ from pathlib import Path
 from .._shared import (
     LINE_APP_NAME_RE,
     normalize_key,
+    normalize_timestamp,
     optional_text,
-    portable_iso_text,
     sha256_text,
 )
 from .constants import (
@@ -331,47 +331,6 @@ def first_truthy(*values: object) -> object:
         if value:
             return value
     return None
-
-
-WEBKIT_UNIX_EPOCH = 11_644_473_600_000_000
-UNIX_2100_MICROSECONDS = 4_102_444_800_000_000
-
-
-def normalize_timestamp(value: object) -> str:
-    text = optional_text(value)
-    if not text:
-        return ""
-    if len(text) in {8, 14} and text.isascii() and text.isdigit() and text.startswith(("19", "20")):
-        # WHY: read as epoch seconds or microseconds, a compact calendar timestamp always becomes a day in August 1970.
-        clock = f"T{text[8:10]}:{text[10:12]}:{text[12:]}" if len(text) == 14 else ""
-        try:
-            return dt.datetime.fromisoformat(f"{text[:4]}-{text[4:6]}-{text[6:8]}{clock}").isoformat()
-        except ValueError:
-            return text
-    if text.isdigit():
-        try:
-            timestamp = int(text)
-            if timestamp >= WEBKIT_UNIX_EPOCH:
-                # WHY: Chromium's base::Time counts microseconds since 1601; as a Unix timestamp the value is after 2338.
-                timestamp -= WEBKIT_UNIX_EPOCH
-                if timestamp >= UNIX_2100_MICROSECONDS:
-                    return text
-                elapsed = dt.timedelta(microseconds=timestamp)
-            elif timestamp > 10_000_000_000_000:
-                elapsed = dt.timedelta(microseconds=timestamp)
-            elif timestamp > 10_000_000_000:
-                elapsed = dt.timedelta(milliseconds=timestamp)
-            else:
-                elapsed = dt.timedelta(seconds=timestamp)
-            return (dt.datetime(1970, 1, 1, tzinfo=dt.timezone.utc) + elapsed).isoformat()
-        except (OverflowError, ValueError):
-            # WHY: a raw timestamp on another epoch (chat.db nanoseconds since 2001) must keep its
-            # evidence row and the rest of the export; it stays verbatim like an unparsed date string.
-            return text
-    try:
-        return dt.datetime.fromisoformat(portable_iso_text(text.replace("Z", "+00:00"))).isoformat()
-    except ValueError:
-        return text
 
 
 def csv_message_timestamp(value: object) -> dict[str, str]:

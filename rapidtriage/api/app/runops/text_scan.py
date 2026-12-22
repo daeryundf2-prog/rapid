@@ -6,6 +6,7 @@ import re
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
+from ....core.textnorm import lowered_offset_map
 from ..helpers import optional_int_for_api
 from ..search import snippet_around
 
@@ -13,19 +14,21 @@ from ..search import snippet_around
 def search_text_content(text: str, keywords: Sequence[str], *, limit: int, context: int) -> list[dict[str, object]]:
     matches: list[dict[str, object]] = []
     lowered = text.lower()
+    original_offset = lowered_offset_map(text, lowered)
     for keyword in keywords:
         start = 0
         while len(matches) < limit:
             index = lowered.find(keyword, start)
             if index < 0:
                 break
-            line_number = text.count("\n", 0, index) + 1
+            offset = original_offset(index)
+            line_number = text.count("\n", 0, offset) + 1
             matches.append(
                 {
                     "keyword": keyword,
                     "line": line_number,
-                    "offset": index,
-                    "snippet": snippet_around(text, index, len(keyword), context=context),
+                    "offset": offset,
+                    "snippet": snippet_around(text, offset, len(keyword), context=context),
                 }
             )
             start = index + max(len(keyword), 1)
@@ -47,14 +50,16 @@ def search_plain_text_file(
     with source_path.open("r", encoding="utf-8", errors="ignore") as handle:
         for line_number, line in enumerate(handle, start=1):
             lowered = line.lower()
+            original_offset = lowered_offset_map(line, lowered)
             for keyword in keywords:
                 for match in re.finditer(re.escape(keyword), lowered):
+                    offset = original_offset(match.start())
                     matches.append(
                         {
                             "keyword": keyword,
                             "line": line_number,
-                            "offset": match.start(),
-                            "snippet": snippet_around(line.rstrip("\n"), match.start(), len(keyword), context=context),
+                            "offset": offset,
+                            "snippet": snippet_around(line.rstrip("\n"), offset, len(keyword), context=context),
                         }
                     )
                     if len(matches) >= limit:

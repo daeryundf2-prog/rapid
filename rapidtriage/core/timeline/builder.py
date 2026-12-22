@@ -91,6 +91,9 @@ class TimelineBuilder:
                             **{k: v for k, v in incoming_record.items() if k in ("output", "row_index", "input_file")},
                         }
                     )
+                else:
+                    existing_details["also_in_truncated"] = True
+                existing_details["also_in_count"] = int(existing_details.get("also_in_count") or 0) + 1
                 self.stats.cross_record_merges += 1
 
     def events(self) -> list[dict[str, object]]:

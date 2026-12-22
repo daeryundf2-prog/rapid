@@ -78,24 +78,6 @@ def imported_summary_path(job: RunJob) -> Path | None:
     return Path(path) if path is not None else None
 
 
-def confine_imported_output_dir(summary: dict[str, object], import_dir: Path) -> bool:
-    """Pin an imported summary's ``output_dir`` to ``import_dir`` (resolved); ``True`` when it was replaced.
-
-    A declared folder that resolves to ``import_dir`` is kept as written. Every reader that
-    serves run outputs confines them to :func:`run_output_dir`, so after this no imported
-    output resolves outside the folder the summary was imported from.
-    """
-    declared = summary.get("output_dir")
-    if isinstance(declared, str) and declared:
-        try:
-            if Path(declared).expanduser().resolve() == import_dir:
-                return False
-        except (OSError, RuntimeError):
-            pass
-    summary["output_dir"] = str(import_dir)
-    return True
-
-
 def summary_evidence_root(summary: Mapping[str, object]) -> str:
     """Evidence a run summary describes: the image for an image run, else the scanned folder.
 

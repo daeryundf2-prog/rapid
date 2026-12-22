@@ -10,6 +10,7 @@ const HBIN_HEADER_SIZE: usize = 32;
 const HBIN_ALIGNMENT: usize = 4096;
 const KEY_COMP_NAME: u16 = 0x0020;
 const VALUE_COMP_NAME: u16 = 0x0001;
+const REG_QWORD: u32 = 11;
 
 /// Insertion-ordered counter mirroring a Python `Counter` built with `+=`.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
@@ -128,14 +129,16 @@ fn parse_vk(blob: &[u8], cell_size: usize) -> Option<FreeValueCell> {
         name_bytes(blob, 24, name_length, cell_size),
         flags & VALUE_COMP_NAME != 0,
     );
-    if !text::is_plausible_cell_name(&name) {
+    let value_type = field(blob, 16, 4) as u32;
+    let default_value = name_length == 0 && (1..=REG_QWORD).contains(&value_type);
+    if !default_value && !text::is_plausible_cell_name(&name) {
         return None;
     }
     Some(FreeValueCell {
         flags,
         name,
         name_encoding,
-        value_type: field(blob, 16, 4) as u32,
+        value_type,
         data_raw_size: field(blob, 8, 4) as u32,
         data_relative_offset: field(blob, 12, 4) as u32,
     })

@@ -245,7 +245,7 @@ def systemd_unit(exec_start: str, *, user: str = "root", unit_dir: str = "/etc/s
     return {
         "kind": "linux-system",
         "row": {
-            "artifact_type": "linux-systemd-unit",
+            "artifact_type": "linux-systemd-service",
             "path": str(unit_path),
             "details": {**details, "risk_flags": systemd_risk_flags(details, unit_path)},
         },

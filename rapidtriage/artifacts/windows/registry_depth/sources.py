@@ -171,7 +171,11 @@ class ExportKeySource(KeySource):
         return found
 
     def control_set(self) -> str:
-        for candidate in ("CurrentControlSet", "ControlSet001", "ControlSet002"):
+        """``CurrentControlSet``, else the set named by ``Select\\Current``, else the first one exported."""
+        select = self.key("Select")
+        current = select.values.get("Current") if select is not None else None
+        numbered = f"ControlSet{current:03d}" if isinstance(current, int) else ""
+        for candidate in ("CurrentControlSet", numbered, "ControlSet001", "ControlSet002"):
             if candidate.casefold() in self.children.get("", {}):
                 return candidate
         return "CurrentControlSet"

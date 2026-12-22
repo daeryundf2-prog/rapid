@@ -1,5 +1,8 @@
 # Rapid Commercialization Remaining Work
 
+The customer-facing gap list (install, licenses, result trust, support) and the open owner decisions are in
+`docs/rapidtriage-commercial-gap-audit-2026-12-22.md`. This page tracks the internal `#1-#120` gates.
+
 Last checked with:
 
 ```bash

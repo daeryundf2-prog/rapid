@@ -10,12 +10,14 @@ import struct
 import unittest
 import uuid
 
+from rapidtriage.artifacts.windows.ese_native import EseDatabase
 from rapidtriage.artifacts.windows.ese_native.pages import EseColumn
 from rapidtriage.artifacts.windows.ese_native.records import EseRecordData
 from rapidtriage.artifacts.windows.ese_native.values import (
     decompress_ese_value,
     parse_column_value,
 )
+from tests.windows_artifact_fixtures import build_minimal_ese_database_with_lv
 
 LONG_VALUE, COMPRESSED, SEPARATED, MULTI_VALUES, TWO_VALUES, NULL = 0x01, 0x02, 0x04, 0x08, 0x10, 0x20
 LONG_BINARY, LONG_TEXT = 11, 12
@@ -118,6 +120,15 @@ class TaggedColumnTests(unittest.TestCase):
         value, markers, _ = read(bytes(raw), EseColumn(256, "A", LONG_TEXT, codepage=ASCII))
         self.assertEqual((value, markers), (None, ["tagged-bounds-invalid"]))
 
+    def test_older_tagged_format_is_reported_not_replaced_by_the_default(self) -> None:
+        """Without fPageNewRecordFormat (cpage.hxx, 0x800) tagged data is u16 id, u16 size, u8 flags, value (libesedb, revision 2)."""
+        raw = b"\x00\x7f\x04\x00" + struct.pack("<HHB", 256, 7, 0) + b"stored"
+        column = EseColumn(256, "State", LONG_TEXT, codepage=ASCII)
+        column.default = b"default"
+        decoded = EseRecordData(raw, new_record_format=False, is_small_page=True)
+        self.assertEqual(decoded.value(column), (None, ["old-record-format-tagged-columns-not-decoded"]))
+        self.assertEqual(EseRecordData(raw[:4], new_record_format=False, is_small_page=True).value(column), ("default", []))
+
     def test_truncated_multi_value_array_is_a_structure_error(self) -> None:
         """An odd offset array cannot be read as instances; callers contain it per record (RECORD_DECODE_ERRORS)."""
         raw = record([(256, MULTI_VALUES, b"\x05\x00abc")])
@@ -135,18 +146,61 @@ class SevenBitCompressionTests(unittest.TestCase):
 
     def test_lengths_around_the_byte_boundaries(self) -> None:
         text = b"HKLM\\Software\\Example~{}|\x7f\x00end of the value"
-        for length in (1, 2, 6, 8, 9, 13, 14, 16, 17, 24, 25, len(text)):
+        for length in range(1, len(text) + 1):
             with self.subTest(length=length):
                 self.assertEqual(decompress_ese_value(seven_bit(text[:length], 1)), text[:length])
 
+    def test_length_comes_from_the_header_when_seven_spare_bits_remain(self) -> None:
+        """ErrDecompress7BitAscii_/Unicode_: count = ((cb - 2) * 8 + (header & 7) + 1) / 7; 7 characters fill 49 of 56 bits."""
+        self.assertEqual(decompress_ese_value(seven_bit(b"cmd.exe", 1)), b"cmd.exe")
+        self.assertEqual(decompress_ese_value(seven_bit(b"cmd.exe", 2)), "cmd.exe".encode("utf-16-le"))
+
     def test_unsupported_schemes_are_not_returned_as_data(self) -> None:
-        """Scheme 5 (XPRESS9) and 6 (XPRESS10) stay unresolved instead of showing compressed bytes."""
-        for scheme in (5, 6):
-            raw = record([(256, LONG_VALUE | COMPRESSED, bytes([scheme << 3]) + b"\x01\x02\x03")])
-            self.assertIn("compressed-value-not-decompressed", read(raw, EseColumn(256, "Blob", LONG_BINARY))[1])
+        """compression.cxx ErrDecompress: SCRUB (4), XPRESS9 (5), XPRESS10 (6), LZ4 (7) and unknown schemes have no plain value here."""
+        for scheme in (0, 4, 5, 6, 7, 31):
+            with self.subTest(scheme=scheme):
+                raw = record([(256, LONG_VALUE | COMPRESSED, bytes([scheme << 3]) + b"\x01\x02\x03")])
+                value, markers, _ = read(raw, EseColumn(256, "Blob", LONG_BINARY))
+                self.assertEqual((value, markers), (None, ["compressed-value-not-decompressed"]))
+
+    def test_compressed_first_instance_that_cannot_be_read_is_null(self) -> None:
+        raw = record([(256, MULTI_VALUES | LONG_VALUE | COMPRESSED, multi_values((b"\x28\x01\x02", False), (b"raw", False)))])
+        value, markers, _ = read(raw, EseColumn(256, "Blob", LONG_BINARY))
+        self.assertEqual((value, markers), ([None, b"raw"], ["compressed-value-not-decompressed"]))
+
+    def test_xpress_value_is_a_size_and_a_plain_lz77_stream(self) -> None:
+        """ErrDecompressXpress_: scheme byte, u16 output size, stream; the stream is the [MS-XCA] 300-byte LZ77 example."""
+        stored = b"\x18" + struct.pack("<H", 300) + bytes.fromhex("ffffff1f 616263 1700 0f ff 2601")
+        self.assertEqual(decompress_ese_value(stored), b"abc" * 100)
+        self.assertIsNone(decompress_ese_value(stored[:-1]))
 
     def test_output_cap(self) -> None:
         self.assertEqual(decompress_ese_value(seven_bit(b"abcdefghij", 1), max_output=4), b"abcd")
+
+
+class LongValueCompletenessTests(unittest.TestCase):
+    """libesedb, "Long Values": the root record holds the total size, segments are keyed by their offset in the value."""
+
+    CHUNKS = (b"A" * 1000, b"B" * 1000, b"C" * 500)
+
+    def blob_column(self, *, segments: int) -> tuple[object, list[str], dict[str, object]]:
+        """The Blob value when only the first ``segments`` of the three segments are stored."""
+        data = bytearray(build_minimal_ese_database_with_lv(lv_chunks=list(self.CHUNKS)))
+        page = 7 * 4096
+        struct.pack_into("<H", data, page + 34, 0x1000 | (2 + segments))
+        database = EseDatabase(bytes(data))
+        [(_node, row, markers)] = list(database.iter_table_rows(database.tables[0]))
+        return row.get("Blob"), markers, row.unreadable_values
+
+    def test_all_segments_give_the_value(self) -> None:
+        self.assertEqual(self.blob_column(segments=3)[:2], (b"".join(self.CHUNKS), []))
+
+    def test_missing_segments_make_the_value_unreadable(self) -> None:
+        for segments in (0, 1, 2):
+            with self.subTest(segments=segments):
+                value, markers, unreadable = self.blob_column(segments=segments)
+                self.assertEqual((value, markers), (None, ["Blob:lv-key-unresolved"]))
+                self.assertEqual(unreadable["Blob"]["long_value_reference_keys_hex"], ["01020304"])  # type: ignore[index]
 
 
 class TypedValueTests(unittest.TestCase):
@@ -163,7 +217,7 @@ class TypedValueTests(unittest.TestCase):
             (5, struct.pack("<q", -(2**40)), -(2**40)),
             (6, struct.pack("<f", -1.5), -1.5),
             (7, struct.pack("<d", 1234.0625), 1234.0625),
-            # WHY: OLE automation date: days since 1899-12-30; 45292.75 is 2024-01-01 18:00.
+            # WHY: OLE automation date format: days since 1899-12-30; 45292.75 is 2024-01-01 18:00.
             (8, struct.pack("<d", 45292.75), "2024-01-01T18:00:00"),
             (14, b"\xfe\xff\xff\xff", 4294967294),
             (15, struct.pack("<q", 2**62), 2**62),

@@ -245,7 +245,10 @@ class FilesystemRecoveryTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp_dir:
             mft = Path(tmp_dir) / "$MFT"
             mft.write_bytes(b"\x00" * 64)
-            record = {"record_number_candidate": 5, "in_use": True, "path_candidates": ["Windows/a.txt"]}
+            record = {
+                "record_number_candidate": 5, "in_use": True, "path_candidates": ["Windows/a.txt"],
+                "file_name_entries": [{"file_name": "a.txt"}],
+            }
 
             artifact = build_native_mft_record(mft, record, 0)
 

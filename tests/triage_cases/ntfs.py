@@ -31,7 +31,7 @@ def mft(entry: int, path: str, *, in_use: bool = True, directory: bool = False, 
     }
 
 
-def usn(entry: int, path: str, reasons: list[str], timestamp: str, usn_number: int = 1000) -> dict[str, object]:
+def usn(entry: int, path: str, reasons: list[str], timestamp: str, usn_number: int = 1000, **details: object) -> dict[str, object]:
     """An ``ntfs-meta`` USN row."""
     return {
         "analysis": "ntfs-meta",
@@ -47,6 +47,7 @@ def usn(entry: int, path: str, reasons: list[str], timestamp: str, usn_number: i
                 "timestamp": timestamp,
                 "entry_number": entry,
                 "path": path,
+                **details,
             },
         },
     }
@@ -129,23 +130,25 @@ CASES = {
         },
     },
     "ntfs.fn_manipulation": {
-        # Renamed on 05-01 but $FN changed in 2023: $FN times written back after the rename.
+        # WHY: Published NTFS experiment (inversecos 2022, "Timestomping $FN"): $SI set back to 2020, then the file moved.
         "positive": {
             "rows": [
                 mft(
                     2050,
                     TOOL,
-                    si_created_at="2023-01-10T08:00:00.0000000Z",
-                    fn_created_at="2023-01-10T08:00:00.0000000Z",
-                    fn_mft_modified_at="2023-01-10T08:00:00.0000000Z",
+                    si_created_at="2020-05-19T12:34:56.0000000Z",
+                    fn_created_at="2020-05-19T12:34:56.0000000Z",
+                    fn_mft_modified_at="2020-05-19T12:34:56.0000000Z",
                 ),
-                usn(2050, r"\Users\analyst\AppData\Local\Temp\update.tmp", ["RENAME_OLD_NAME"], "2024-05-01T10:00:00.0000000Z", 700),
-                usn(2050, TOOL, ["RENAME_NEW_NAME"], "2024-05-01T10:00:00.0010000Z", 701),
-                usn(2050, TOOL, ["RENAME_NEW_NAME", "CLOSE"], "2024-05-01T10:00:00.0020000Z", 702),
+                usn(2050, r"\Users\analyst\Desktop\file.txt", ["FILE_CREATE"], "2022-04-21T02:45:38.0000000Z", 699),
+                usn(2050, r"\Users\analyst\Desktop\file.txt", ["RENAME_OLD_NAME"], "2022-04-21T02:55:01.0000000Z", 700),
+                usn(2050, TOOL, ["RENAME_NEW_NAME"], "2022-04-21T02:55:01.0010000Z", 701),
+                usn(2050, TOOL, ["RENAME_NEW_NAME", "CLOSE"], "2022-04-21T02:55:01.0020000Z", 702),
             ],
-            "flagged": [3],
+            "flagged": [4],
         },
-        # Ordinary rename/move: $FN change time follows the rename.
+        # WHY: Published NTFS experiment (Galhuber/Luh, ARES 2021, 4.2.4 File Rename): a rename copies the $SI times to $FN, so
+        # the $FN times of an ordinary file lie before its rename.
         "negative": {
             "rows": [
                 mft(
@@ -153,10 +156,13 @@ CASES = {
                     DOC,
                     si_created_at="2023-01-10T08:00:00.0000000Z",
                     fn_created_at="2023-01-10T08:00:00.0000000Z",
-                    fn_mft_modified_at="2024-05-01T10:00:00.0030000Z",
+                    fn_mft_modified_at="2023-01-10T08:00:00.0000000Z",
                 ),
                 usn(2051, r"\Users\analyst\Documents\draft.docx", ["RENAME_OLD_NAME"], "2024-05-01T10:00:00.0000000Z", 710),
                 usn(2051, DOC, ["RENAME_NEW_NAME", "CLOSE"], "2024-05-01T10:00:00.0020000Z", 711),
+                mft(2052, DOC, fn_created_at="2024-05-01T09:00:00.0000000Z", fn_mft_modified_at="2024-05-01T09:30:00.0000000Z"),
+                usn(2052, r"\Users\analyst\Documents\new.docx", ["FILE_CREATE"], "2024-05-01T09:00:00.0010000Z", 712),
+                usn(2052, DOC, ["RENAME_NEW_NAME", "CLOSE"], "2024-05-01T10:00:00.0020000Z", 713),
             ],
             "flagged": [],
         },
@@ -167,14 +173,20 @@ CASES = {
                 mft(3100, TOOL, si_created_at="2020-02-02T02:02:02.0000000Z", si_modified_at="2020-02-02T02:02:02.0000000Z"),
                 usn(3100, TOOL, ["DATA_EXTEND", "CLOSE"], "2024-05-01T09:59:00.0000000Z", 800),
                 usn(3100, TOOL, ["BASIC_INFO_CHANGE", "CLOSE"], "2024-05-01T10:00:00.0000000Z", 801),
+                # WHY: Record format: the same file, deleted later: its free record has the next sequence number.
+                mft(3103, TOOL, in_use=False, sequence_number=6, si_created_at="2020-02-02T02:02:02.0000000Z", si_modified_at="2020-02-02T02:02:02.0000000Z"),
+                usn(3103, TOOL, ["BASIC_INFO_CHANGE", "CLOSE"], "2024-05-01T10:00:00.0000000Z", 802, sequence_number=5),
             ],
-            "flagged": [2],
+            "flagged": [2, 4],
         },
         # Attribute change (hidden/archive bit) on a file edited the same morning.
         "negative": {
             "rows": [
                 mft(3101, DOC, si_created_at="2024-04-20T09:00:00.1000000Z", si_modified_at="2024-05-01T09:30:00.1000000Z"),
                 usn(3101, DOC, ["BASIC_INFO_CHANGE", "CLOSE"], "2024-05-01T10:00:00.0000000Z", 810),
+                # WHY: Record format: MS FILE_RECORD_SEGMENT_HEADER.SequenceNumber: record 3102 was freed and now holds another, old file.
+                mft(3102, TOOL, sequence_number=6, si_created_at="2020-02-02T02:02:02.0000000Z", si_modified_at="2020-02-02T02:02:02.0000000Z"),
+                usn(3102, DOC, ["BASIC_INFO_CHANGE", "CLOSE"], "2024-05-01T10:00:00.0000000Z", 811, sequence_number=5),
             ],
             "flagged": [],
         },

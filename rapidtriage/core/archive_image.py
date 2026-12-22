@@ -8,6 +8,7 @@ from pathlib import Path
 
 from .e01 import collect_tool_preflight, command_record, describe_source_integrity
 from .e01.contract import CommandRunner, ToolResolver
+from .failures import missing_tools_error
 from .process_bounds import run_bounded_command
 
 ARCHIVE_IMAGE_SUFFIXES = (".iso", ".dmg", ".wim", ".swm")
@@ -107,11 +108,12 @@ def extract_archive_image_to_directory(
     tool_preflight = collect_tool_preflight(ARCHIVE_IMAGE_TOOLS, runner=runner, tool_resolver=tool_resolver)
     tool = resolve_archive_image_tool(source_path.suffix, tool_resolver=tool_resolver)
     if tool is None:
-        joined = ", ".join(missing_archive_image_tools(source_path.suffix, tool_resolver=tool_resolver))
-        raise ArchiveImageExtractionError(
-            f"{source_path.suffix.upper().lstrip('.')} direct input requires external extraction tools: {joined}. "
-            "Install 7-Zip/bsdtar or mount/export the image first."
+        missing = missing_archive_image_tools(source_path.suffix, tool_resolver=tool_resolver)
+        error = ArchiveImageExtractionError(
+            f"{source_path.suffix.upper().lstrip('.')} direct input requires external extraction tools: "
+            f"{', '.join(missing)}. Install 7-Zip/bsdtar or mount/export the image first."
         )
+        raise missing_tools_error(error, missing)
 
     stage = stage_dir.expanduser().resolve()
     extract_dir = stage / "filesystem"

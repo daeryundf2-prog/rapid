@@ -72,7 +72,9 @@ class RapidTriageDoctorTests(unittest.TestCase):
         self.assertEqual(checks["tools:email-pst"]["status"], WARN)
         self.assertIn("pffexport", checks["tools:email-pst"]["summary"])
 
-    def _doctor_e01_check(self, *, pyewf: object, ntfs: object, ntfs_version: str | None = "3.16") -> dict:
+    def _doctor_e01_check(
+        self, *, pyewf: object, ntfs: object, ntfs_version: str | None = "3.16", rust: object = None
+    ) -> dict:
         from rapidtriage.core import e01_native
 
         with (
@@ -80,6 +82,7 @@ class RapidTriageDoctorTests(unittest.TestCase):
             patch.multiple(e01_native, pyewf=pyewf, NTFS=ntfs),
             patch.multiple(e01_native.media, pyewf=pyewf, NTFS=ntfs),
             patch.object(e01_native.media, "_distribution_version", return_value=ntfs_version),
+            patch.object(e01_native.media, "load_extract_extension", return_value=(rust, "" if rust else "not-built")),
         ):
             static_dir = Path(tmp_dir) / "static"
             make_static_assets(static_dir)
@@ -96,7 +99,8 @@ class RapidTriageDoctorTests(unittest.TestCase):
         e01 = self._doctor_e01_check(pyewf=working, ntfs=object)
         self.assertEqual(e01["status"], OK)
         self.assertTrue(e01["details"]["native_decoder"])
-        self.assertEqual(e01["details"]["native_versions"], {"pyewf": "20240506", "dissect.ntfs": "3.16"})
+        self.assertEqual(e01["details"]["native_versions"], {"pyewf": "20240506", "rapid-extract": None, "dissect.ntfs": "3.16"})
+        self.assertEqual(e01["details"]["native_engine"], "python")
         self.assertEqual(e01["details"]["native_problems"], [])
         self.assertEqual(e01["details"]["missing"], ["ewfmount", "mmls", "tsk_recover"])
         self.assertIn("pyewf 20240506, dissect.ntfs 3.16", e01["summary"])
@@ -105,6 +109,15 @@ class RapidTriageDoctorTests(unittest.TestCase):
         unknown = self._doctor_e01_check(pyewf=working, ntfs=object, ntfs_version=None)
         self.assertEqual(unknown["status"], OK)
         self.assertIn("dissect.ntfs unknown", unknown["summary"])
+
+    def test_doctor_names_the_rust_engine_when_it_is_the_one_a_run_uses(self) -> None:
+        working = SimpleNamespace(get_version=lambda: "20240506", handle=object)
+        rust = SimpleNamespace(engine_version=lambda: "0.1.0")
+        for ntfs in (None, object):
+            with self.subTest(dissect_installed=ntfs is not None):
+                e01 = self._doctor_e01_check(pyewf=working, ntfs=ntfs, rust=rust)
+                self.assertEqual((e01["status"], e01["details"]["native_engine"]), (OK, "rust"))
+                self.assertIn("(pyewf 20240506, rapid-extract 0.1.0)", e01["summary"])
 
     def test_doctor_does_not_claim_native_e01_decoder_when_the_extra_is_importable_but_broken(self) -> None:
         def broken_handle() -> object:
@@ -120,11 +133,11 @@ class RapidTriageDoctorTests(unittest.TestCase):
         working = SimpleNamespace(get_version=lambda: "20240506", handle=object)
         too_old = self._doctor_e01_check(pyewf=working, ntfs=object, ntfs_version="3.9.1")
         self.assertEqual(too_old["status"], WARN)
-        self.assertEqual(too_old["details"]["native_problems"], ["dissect.ntfs 3.9.1 is older than the required 3.10"])
+        self.assertEqual(too_old["details"]["native_problems"], ["no NTFS engine: rapid_extract_native is unavailable (not-built) and dissect.ntfs 3.9.1 is older than the required 3.10"])
 
         half_installed = self._doctor_e01_check(pyewf=working, ntfs=None)
         self.assertEqual(half_installed["status"], WARN)
-        self.assertEqual(half_installed["details"]["native_problems"], ["dissect.ntfs is not importable"])
+        self.assertEqual(half_installed["details"]["native_problems"], ["no NTFS engine: rapid_extract_native is unavailable (not-built) and dissect.ntfs is not importable"])
 
         absent = self._doctor_e01_check(pyewf=None, ntfs=None)
         self.assertEqual(absent["status"], WARN)

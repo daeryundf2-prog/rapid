@@ -10,7 +10,7 @@ from ..helpers import add_web_arguments
 
 
 def register_system_commands(sub: argparse._SubParsersAction) -> None:
-    """doctor, enterprise-policy, telemetry, rearchitecture-status and worker-parse."""
+    """doctor, support-bundle, enterprise-policy, telemetry, rearchitecture-status and worker-parse."""
     doctor = sub.add_parser(
         "doctor",
         help="Check local runtime, optional tools, storage, and web UI assets",
@@ -33,6 +33,18 @@ def register_system_commands(sub: argparse._SubParsersAction) -> None:
     doctor.add_argument("--output-dir", type=Path, help="Check a planned output directory for WSL drive access")
     doctor.add_argument("--no-write-probe", action="store_true", help="Do not create a temporary write probe file")
     doctor.add_argument("--strict", action="store_true", help="Return exit code 1 when any doctor check is error")
+
+    support_bundle = sub.add_parser(
+        "support-bundle",
+        help="Write a scrubbed diagnostics ZIP to send when asking for help",
+        description=(
+            "Write versions, the log tail, recent crash reports and one run's plan and counts to a ZIP. Paths, names, "
+            "e-mail addresses, tokens and IP addresses are removed; evidence content and file names are never included. "
+            "Nothing is uploaded."
+        ),
+    )
+    support_bundle.add_argument("--output", required=True, help="ZIP file to write (must not exist)")
+    support_bundle.add_argument("--run", help="Output folder of the run to describe")
 
     enterprise_policy = sub.add_parser(
         "enterprise-policy",

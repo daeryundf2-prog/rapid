@@ -9,9 +9,16 @@ from .usn_paths import (
     usn_bounded_mft_path_correlation,
     usn_parent_name_path_candidate,
     usn_record_number_from_record,
+    usn_sequence_number_from_record,
 )
 from .usn_records import usn_scan_cursor_window_profile
 from .values import count_values
+
+
+def _file_reference(record: Mapping[str, object]) -> tuple[int | None, int | None]:
+    """Record number and sequence number of the changed file; both together name one file."""
+    keys = "file_reference_number_decoded", "file_reference_number"
+    return usn_record_number_from_record(record, *keys), usn_sequence_number_from_record(record, *keys)
 
 
 def usn_transition_class(record: Mapping[str, object]) -> str:
@@ -164,22 +171,20 @@ def usn_bounded_state_replay_preview(
     records: Sequence[Mapping[str, object]],
     mft_path_cache: Mapping[int, Mapping[str, object]] | None = None,
 ) -> dict[str, object]:
-    state: dict[int, str] = {
-        int(record_number): str(entry.get("path") or "")
-        for record_number, entry in (mft_path_cache or {}).items()
-        if isinstance(record_number, int) and isinstance(entry, Mapping) and entry.get("path")
-    }
-    pending_renames: dict[int, dict[str, object]] = {}
+    # WHY: NTFS: the $MFT holds the names after the last change, so its paths say nothing about an earlier record; only what
+    # the journal said before a record is its previous state. A reused record number is another file.
+    state: dict[tuple[int, int | None], str] = {}
+    pending_renames: dict[tuple[int, int | None], dict[str, object]] = {}
     transitions: list[dict[str, object]] = []
     sorted_records = sorted(records, key=usn_replay_sort_key)
 
     for record in sorted_records:
-        frn = usn_record_number_from_record(record, "file_reference_number_decoded", "file_reference_number")
+        frn, sequence = _file_reference(record)
         if frn is None:
             continue
+        file = frn, sequence
         flags = set(str(item) for item in record.get("reason_flags") or [])
-        parent_name_path = usn_parent_name_path_candidate(record, mft_path_cache or {})
-        event_path = str(parent_name_path.get("path_candidate") or state.get(frn) or "")
+        event_path = str(usn_parent_name_path_candidate(record, mft_path_cache or {}).get("path_candidate") or "")
         event = {
             "file_reference_number": frn,
             "file_name": str(record.get("file_name") or ""),
@@ -196,9 +201,9 @@ def usn_bounded_state_replay_preview(
             ],
         }
         if "FILE_CREATE" in flags:
-            previous_path = state.get(frn, "")
+            previous_path = state.get(file, "")
             if event_path:
-                state[frn] = event_path
+                state[file] = event_path
             transitions.append(
                 _state_transition(
                     event, "create", previous_path=previous_path, new_path=event_path, path_candidate=event_path,
@@ -206,8 +211,8 @@ def usn_bounded_state_replay_preview(
                 )
             )
         if "RENAME_OLD_NAME" in flags:
-            previous_path = event_path or state.get(frn, "")
-            pending_renames[frn] = {"old_path": previous_path, "record_cursor": event["record_cursor"]}
+            previous_path = event_path or state.get(file, "")
+            pending_renames[file] = {"old_path": previous_path, "record_cursor": event["record_cursor"]}
             transitions.append(
                 _state_transition(
                     event, "rename-old-name", previous_path=previous_path, new_path="", path_candidate=previous_path,
@@ -215,10 +220,10 @@ def usn_bounded_state_replay_preview(
                 )
             )
         if "RENAME_NEW_NAME" in flags:
-            pending = pending_renames.pop(frn, {})
-            previous_path = str(pending.get("old_path") or state.get(frn) or "")
+            pending = pending_renames.pop(file, {})
+            previous_path = str(pending.get("old_path") or state.get(file) or "")
             if event_path:
-                state[frn] = event_path
+                state[file] = event_path
             transitions.append(
                 _state_transition(
                     event, "rename-new-name", previous_path=previous_path, new_path=event_path, path_candidate=event_path,
@@ -227,7 +232,8 @@ def usn_bounded_state_replay_preview(
                 )
             )
         if "FILE_DELETE" in flags:
-            previous_path = state.pop(frn, "") or event_path
+            previous_path = event_path or state.get(file, "")
+            state.pop(file, None)
             transitions.append(
                 _state_transition(
                     event, "delete", previous_path=previous_path, new_path="", path_candidate=previous_path,
@@ -239,7 +245,7 @@ def usn_bounded_state_replay_preview(
         "profile_version": "usn-bounded-state-replay-preview-v1",
         "input_record_count": len(records),
         "sorted_record_count": len(sorted_records),
-        "initial_path_state_count": len(mft_path_cache or {}),
+        "initial_path_state_count": 0,
         "final_path_state_count": len(state),
         "transition_count": len(transitions),
         "transition_counts": count_values(str(item.get("transition") or "") for item in transitions),
@@ -347,21 +353,20 @@ def usn_delete_lifecycle_preview(
         if "FILE_DELETE" in flags:
             delete_records.append(record)
 
-    create_by_frn: dict[int, list[Mapping[str, object]]] = {}
+    created_files: dict[tuple[int, int | None], list[Mapping[str, object]]] = {}
     for record in create_records:
-        frn = usn_record_number_from_record(record, "file_reference_number_decoded", "file_reference_number")
-        if frn is None:
-            continue
-        create_by_frn.setdefault(frn, []).append(record)
+        frn, sequence = _file_reference(record)
+        if frn is not None:
+            created_files.setdefault((frn, sequence), []).append(record)
 
     candidates: list[dict[str, object]] = []
     unmatched_delete_count = 0
     for delete_record in delete_records:
-        frn = usn_record_number_from_record(delete_record, "file_reference_number_decoded", "file_reference_number")
+        frn, sequence = _file_reference(delete_record)
         delete_usn = int(delete_record.get("usn") or 0)
         matching_create: Mapping[str, object] | None = None
         if frn is not None:
-            for create_record in reversed(create_by_frn.get(frn, [])):
+            for create_record in reversed(created_files.get((frn, sequence), [])):
                 create_usn = int(create_record.get("usn") or 0)
                 if not delete_usn or not create_usn or create_usn <= delete_usn:
                     matching_create = create_record
@@ -426,7 +431,7 @@ def usn_rename_pair_preview(
     unmatched_old: list[Mapping[str, object]] = []
     used_new_indexes: set[int] = set()
     for old_record in old_records:
-        old_frn = usn_record_number_from_record(old_record, "file_reference_number_decoded", "file_reference_number")
+        old_frn, old_sequence = _file_reference(old_record)
         old_parent = usn_record_number_from_record(old_record, "parent_file_reference_number_decoded", "parent_file_reference_number")
         old_usn = int(old_record.get("usn") or 0)
         best_index = -1
@@ -434,8 +439,8 @@ def usn_rename_pair_preview(
         for index, new_record in enumerate(new_records):
             if index in used_new_indexes:
                 continue
-            new_frn = usn_record_number_from_record(new_record, "file_reference_number_decoded", "file_reference_number")
-            if old_frn is not None and new_frn is not None and old_frn != new_frn:
+            new_frn, new_sequence = _file_reference(new_record)
+            if old_frn is not None and new_frn is not None and (old_frn, old_sequence) != (new_frn, new_sequence):
                 continue
             new_usn = int(new_record.get("usn") or 0)
             if old_usn and new_usn and new_usn < old_usn:
