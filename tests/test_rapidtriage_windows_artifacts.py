@@ -4072,12 +4072,19 @@ class RapidTriageWindowsArtifactsTests(unittest.TestCase):
         self.assertIn("Blob:lv-key-unresolved", markers)
 
     def test_ese_native_decoder_flags_dirty_database_state(self) -> None:
+        """esent.h: JET_dbstateDirtyShutdown is 2, JET_dbstateCleanShutdown is 3 (libesedb, "Database state", offset 52)."""
         blob = bytearray(_minimal_ese_database_with_catalog())
+        blob[52:56] = (2).to_bytes(4, "little")
+        self.assertEqual(
+            EseDatabase(bytes(blob)).limitations,
+            [
+                "database state=2 (dirty-shutdown), not a clean shutdown: "
+                "transaction-log replay not performed, tail rows may be missing"
+            ],
+        )
+
         blob[52:56] = (3).to_bytes(4, "little")
-
-        db = EseDatabase(bytes(blob))
-
-        self.assertTrue(any("dirty-state=3" in item for item in db.limitations))
+        self.assertEqual(EseDatabase(bytes(blob)).limitations, [])
 
     def test_srum_schema_rows_emit_from_native_ese_decode(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:

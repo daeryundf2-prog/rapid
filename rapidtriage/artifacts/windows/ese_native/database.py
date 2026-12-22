@@ -10,6 +10,8 @@ from .constants import (
     CATALOG_COLUMNS,
     COLUMN_TYPES,
     ESE_CATALOG_PAGE,
+    ESE_CLEAN_SHUTDOWN,
+    ESE_DATABASE_STATES,
     ESE_MAGIC,
     ESE_MAX_BTREE_DEPTH,
     ESE_MAX_LONG_VALUE_BYTES,
@@ -101,9 +103,10 @@ class EseDatabase:
         self.format_major = read_u32(self.blob, 232)
         self.format_minor = read_u32(self.blob, 644) if len(self.blob) >= 648 else 0
         dbstate = read_u32(self.blob, 52)
-        if dbstate != 2:
+        if dbstate != ESE_CLEAN_SHUTDOWN:
             self.limitations.append(
-                f"database dirty-state={dbstate}: transaction-log replay not performed, tail rows may be missing"
+                f"database state={dbstate} ({ESE_DATABASE_STATES.get(dbstate, 'unknown')}), not a clean shutdown: "
+                "transaction-log replay not performed, tail rows may be missing"
             )
         if self.format_major < 9:
             self.errors.append(f"unsupported-format-major={self.format_major}")
