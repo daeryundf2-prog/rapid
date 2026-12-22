@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 
+from ...independent_reference import not_validated
 from ..constants import FUNCTIONAL_REPORTING_BATCH_ID
 from ..helpers import nested_mapping_str
 from .candidate_citations import build_report_citation_workflow_summary
@@ -188,7 +189,7 @@ def build_functional_reporting_profile(
         "status": status,
         "implemented": True,
         "usable": True,
-        "validated": True,
+        **not_validated(),
         "ready_for_commercial_claim": False,
         "controls": dict(controls),
         "blockers": list(blockers),

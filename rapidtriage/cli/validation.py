@@ -169,6 +169,8 @@ def handle_cross_tool_validate(args: argparse.Namespace, parser: argparse.Argume
                     f"- {item['reference_name']}: status={item['status']} "
                     f"overlap={item['overlap_ratio']} row_delta={item['row_count_delta']}"
                 )
+            for gap in payload["cross_tool_validation_assessment"]["validated_missing"]:
+                print(f"검증됨으로 표시할 수 없음: {gap}")
             if payload.get("output"):
                 print(f"Saved report: {payload['output']}")
         return 0

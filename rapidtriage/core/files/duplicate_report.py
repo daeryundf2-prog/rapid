@@ -7,6 +7,7 @@ import json
 from collections.abc import Mapping, Sequence
 
 from ..forensic_accuracy import build_accuracy_gate
+from ..independent_reference import not_validated
 from .duplicate_groups import DEDUPLICATE_CONTENT_GAP_ID
 
 FUNCTIONAL_SCALE_BATCH_ID = "commercial-uplift-031-035"
@@ -458,7 +459,7 @@ def duplicate_suppression_functional_profile(
         "status": "implemented-hash-identical-grouping-validation-required",
         "implemented": True,
         "usable": True,
-        "validated": True,
+        **not_validated(),
         "ready_for_commercial_claim": False,
         "controls": {
             "duplicate_group_count": len(groups),

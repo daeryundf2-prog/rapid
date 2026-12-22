@@ -1368,12 +1368,12 @@ SQLite 기반 아티팩트는 브라우저 History, 카카오톡, Sticky Notes, 
 | 상용급 readiness gate | `/api/commercial-readiness`, `commercial-readiness-panel` | readiness score, validated/commercial gate pass/fail, claim allowed 여부, 다음 validated/commercial gate 항목을 GUI에서 표시한다. | validation package attachment flow와 per-run evidence diff를 더 깊게 연결 |
 | Overclaim 방지 | `commercial_claim_allowed=false`, `release_claim` | GUI 패널이 상용급 claim 금지 문구를 그대로 보여주고, focused item의 남은 검증 gap을 표시한다. | 독립 검증/외부 trusted diff 증거가 들어왔을 때 자동 재산출 E2E |
 | Capability registry 노출 | `commercial-readiness-gate`, `commercial-readiness-gui-gate-v1` | feature catalog/capability chip에서 readiness gate 자체를 검색 가능한 기능으로 등록했다. | release dashboard와 CI artifact upload 연동 |
-| 내부 검증 패키지 분리 표시 | `internal-known-answer`, `validation_package`, `mapped evidence` | GUI가 `include_internal_validation=true`로 1~120 내부 known-answer package를 붙여 validated maturity를 표시하되, commercial-grade gate는 별도 0/120 상태로 유지한다. | 외부 E01/trusted-tool diff/독립 검증 package를 붙인 실제 commercial gate 검증 |
+| 내부 검증 패키지 분리 표시 | `internal-known-answer`, `validation_package`, `mapped evidence` | GUI가 `include_internal_validation=true`로 1~120 내부 known-answer package를 붙여도 Rapid가 만든 자료이므로 validated maturity는 0/120이고, commercial-grade gate도 0/120 상태로 유지한다. | 외부 E01/trusted-tool diff/독립 검증 package를 붙인 실제 commercial gate 검증 |
 
 검증 포인트:
 
 1. `tests/test_rapidtriage_api.py::test_commercial_readiness_api_returns_compact_gui_gate`가 compact API가 claim allowed=false, gate counts, focused validated items를 반환하는지 검증한다.
-2. `tests/test_rapidtriage_api.py::test_commercial_readiness_api_can_attach_internal_validation_package`가 내부 1~120 known-answer package를 붙였을 때 validated 120/120과 commercial 0/120이 분리 표시되는지 검증한다.
+2. `tests/test_rapidtriage_api.py::test_commercial_readiness_api_can_attach_internal_validation_package`가 내부 1~120 known-answer package를 붙여도 validated 0/120, commercial 0/120으로 남는지 검증한다.
 3. `tests/test_rapidtriage_api.py::test_web_console_exposes_maestro_style_artifact_workbench`가 GUI JS/CSS에 readiness panel과 internal validation API 호출이 남아 있는지 검증했다(v1 콘솔 정적 테스트, 이후 삭제됨).
 4. 이 기능은 상용급 달성을 의미하지 않는다. 오히려 현재 상용급이 아님을 사용자가 GUI에서 빠르게 확인하도록 하는 안전장치다.
 
@@ -1405,7 +1405,7 @@ SQLite 기반 아티팩트는 브라우저 History, 카카오톡, Sticky Notes, 
 | 최근 기능 기준 커밋 | `01ba21f Expose source search extraction caps in the UI` | source-search 문서/PDF cap을 UI에 노출 |
 | 직전 커밋 | `e1b0e48 Separate internal validation from commercial claims` | 내부 known-answer 검증과 commercial claim을 분리 |
 | Readiness score | `90/100` | 내부 validation package를 붙인 기준 |
-| Internal validated | `120/120` | `docs/validation/rapidtriage-core-forensics-001-120-known-answer.json` 연결 기준 |
+| Validated | `0/120` | 내부 package(`docs/validation/rapidtriage-core-forensics-001-120-known-answer.json`)는 Rapid가 만든 자료라 인정하지 않음 |
 | Commercial-grade | `0/120` | 외부 E01/trusted diff/독립 검증 증거가 아직 부족 |
 | Commercial claim allowed | `false` | AXIOM/WISDOM급 또는 법정 제출 완성 표현 금지 |
 
@@ -1414,7 +1414,7 @@ SQLite 기반 아티팩트는 브라우저 History, 카카오톡, Sticky Notes, 
 | 사용자 노출 기능 | 연결 API/UI/field | 구현 내용 | 남은 상용급 보강 |
 | --- | --- | --- | --- |
 | Internal validation package 표시 | `/api/commercial-readiness?include_internal_validation=true`, `validation_package.mode=internal-known-answer` | GUI가 내부 1~120 known-answer package를 붙인 validated 상태를 표시한다. | 외부 검증 package, 실제 E01 known-answer, trusted-tool diff |
-| Commercial-grade gate 분리 | `focused_next_gate=commercial_grade`, `commercial_grade.passed=0` | validated 120/120이어도 commercial-grade 0/120을 별도 표시해 과장 주장 위험을 줄인다. | item별 external blocker 해소 및 독립 signoff |
+| Commercial-grade gate 분리 | `focused_next_gate=commercial_grade`, `commercial_grade.passed=0` | validated 결과와 commercial-grade 0/120을 별도 표시해 과장 주장 위험을 줄인다. | item별 external blocker 해소 및 독립 signoff |
 | Source-search 추출 cap 표시 | `document_extraction_limits`, `doc cap`, `PDF stream cap` | source viewer의 current-file search profile에서 문서/PDF 추출 제한을 분석관이 직접 확인한다. | 대형 정상/악성 PDF/Office corpus, timeout/cancel E2E |
 | 대형 검색 오판 방지 | `sqlite_resume_token`, `file_resume_token`, continue button | 검색 결과가 0개라도 truncated/cursor 상태면 "없다"가 아니라 "계속 검색 필요"로 표시한다. | 100k/1M/10M row 반복 resume trace |
 

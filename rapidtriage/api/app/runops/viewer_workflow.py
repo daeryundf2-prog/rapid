@@ -422,7 +422,7 @@ def build_run_viewer_item_coverage(
             "implemented": True,
             "candidate_count": item_counts[item],
             "sample_ready_count": item_sample_ready[item],
-            "validated_in_this_run": item_sample_ready[item] > 0,
+            "validated_in_this_run": False,
             "commercial_grade_ready": False,
         }
         row["coverage_hash"] = stable_payload_sha256(row)

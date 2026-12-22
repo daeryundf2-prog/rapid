@@ -76,10 +76,10 @@ def handle_timeline(args: argparse.Namespace, parser: argparse.ArgumentParser, r
             ],
             output_files=[("timeline-json", output), ("timeline-report", report_output)],
         )
-        print(f"Saved timeline JSON: {output}")
-        print(f"Saved timeline report: {report_output}")
-        print(f"Saved audit JSON: {audit_output}")
-        print(f"Events: {payload['summary']['event_count']}")
+        print(f"타임라인(JSON): {output}")
+        print(f"타임라인 보고서: {report_output}")
+        print(f"감사 기록(JSON): {audit_output}")
+        print(f"이벤트 수: {payload['summary']['event_count']}")
         return 0
 
 

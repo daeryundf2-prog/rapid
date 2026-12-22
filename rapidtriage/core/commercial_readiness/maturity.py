@@ -6,6 +6,7 @@ import re
 from collections.abc import Iterable, Mapping
 from pathlib import Path
 
+from ..independent_reference import NO_INDEPENDENT_REFERENCE
 from .constants import (
     BACKLOG_ITEM_RE,
     CATEGORY_PRIORITY,
@@ -71,7 +72,6 @@ def build_maturity_gates(item: dict[str, object]) -> dict[str, dict[str, object]
         status_can_use_current_evidence(status) and has_current_evidence(body)
     )
     usable_passed = implemented_passed and status_indicates_usability(status, body)
-    validated_passed = commercial_ready or has_validation_evidence_without_open_validation_gap(body, remaining_gap, blockers)
     commercial_passed = commercial_ready
 
     return {
@@ -86,9 +86,9 @@ def build_maturity_gates(item: dict[str, object]) -> dict[str, dict[str, object]
             "" if usable_passed else "Expose the feature through CLI/API/UI/docs and add smoke coverage.",
         ),
         "validated": maturity_gate(
-            validated_passed,
-            "validation evidence is sufficient for the current claim" if validated_passed else "validation evidence is incomplete",
-            "" if validated_passed else validation_remaining_text(remaining_gap, blockers),
+            False,
+            "no comparison with an independent reference is attached",
+            validation_remaining_text(remaining_gap, blockers),
         ),
         "commercial_grade": maturity_gate(
             commercial_passed,
@@ -142,45 +142,12 @@ def status_indicates_usability(status: str, body: str) -> bool:
     return any(marker in lowered for marker in usable_markers)
 
 
-def has_validation_evidence_without_open_validation_gap(
-    body: str,
-    remaining_gap: str,
-    blockers: list[object],
-) -> bool:
-    lowered_body = body.lower()
-    lowered_gap = remaining_gap.lower()
-    blocker_text = " ".join(str(item).lower() for item in blockers)
-    validation_markers = (
-        "known-answer",
-        "fixture-backed",
-        "fixture",
-        "validation package",
-        "cross-tool",
-        "independent validation",
-        "smoke test",
-        "release gate",
-    )
-    open_validation_terms = (
-        "remaining",
-        "validation required",
-        "known-answer",
-        "corpus",
-        "broad",
-        "independent",
-        "external",
-        "commercial gap",
-    )
-    has_marker = any(marker in lowered_body for marker in validation_markers)
-    open_gap = any(term in lowered_gap for term in open_validation_terms) or "validation" in blocker_text
-    return has_marker and not open_gap
-
-
 def validation_remaining_text(remaining_gap: str, blockers: list[object]) -> str:
     if remaining_gap:
-        return remaining_gap
+        return f"{NO_INDEPENDENT_REFERENCE}. {remaining_gap}"
     if blockers:
-        return "Resolve validation blockers: " + ", ".join(str(item) for item in blockers)
-    return "Attach fixture, known-answer, cross-tool, or independent validation evidence."
+        return f"{NO_INDEPENDENT_REFERENCE}. Resolve validation blockers: " + ", ".join(str(item) for item in blockers)
+    return NO_INDEPENDENT_REFERENCE
 
 
 def commercial_remaining_text(item: dict[str, object]) -> str:

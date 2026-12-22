@@ -8,6 +8,7 @@ from pathlib import Path
 
 from ..artifact_store import sha256_file as file_sha256
 from ..docs import write_result
+from ..independent_reference import reference_gaps
 from .constants import stable_plan_hash
 
 
@@ -130,9 +131,27 @@ def assess_validation_dataset(dataset: Mapping[str, object]) -> dict[str, object
         blockers.append("row-level-diff-not-ready")
     if not diff_result.get("ready_for_commercial_grade"):
         blockers.append("commercial-grade-diff-evidence-incomplete")
-    ready_for_validated_gate = not missing_required and not hash_mismatches and bool(diff_result.get("ready_for_validated_gate"))
     internal_smoke_fixture = bool(is_internal_smoke_dataset(dataset) or diff_result.get("internal_smoke_fixture"))
-    ready_for_external_validated_gate = ready_for_validated_gate and not internal_smoke_fixture
+    validated_missing = reference_gaps(
+        {
+            "tool": dataset.get("trusted_reference_tool"),
+            "version": dataset.get("trusted_reference_tool_version"),
+            "path": evidence_paths.get("trusted_reference_output"),
+            "sha256": expected_hash_for_evidence("trusted_reference_output", hash_requirements),
+        },
+        rapid_sha256=str(evidence_results.get("rapid_output", {}).get("sha256") or ""),
+    )
+    if internal_smoke_fixture:
+        validated_missing.insert(0, "Rapid가 만든 시험용 자료임")
+    if validated_missing:
+        blockers.append("independent-reference-required")
+    ready_for_validated_gate = (
+        not missing_required
+        and not hash_mismatches
+        and not validated_missing
+        and bool(diff_result.get("ready_for_validated_gate"))
+    )
+    ready_for_external_validated_gate = ready_for_validated_gate
     ready_for_commercial_grade = ready_for_validated_gate and bool(diff_result.get("ready_for_commercial_grade"))
     result_core = {
         "dataset_id": str(dataset.get("dataset_id") or ""),
@@ -144,6 +163,7 @@ def assess_validation_dataset(dataset: Mapping[str, object]) -> dict[str, object
         "hash_mismatches": hash_mismatches,
         "row_level_diff_assessment": diff_result,
         "ready_for_validated_gate": ready_for_validated_gate,
+        "validated_missing": validated_missing,
         "ready_for_external_validated_gate": ready_for_external_validated_gate,
         "ready_for_commercial_grade": ready_for_commercial_grade,
         "blockers": blockers,

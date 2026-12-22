@@ -1437,7 +1437,7 @@ class RapidTriageApiTests(unittest.TestCase):
         client = api_test_client(RunJobStore())
 
         response = client.get(
-            "/api/commercial-readiness?next_gate=commercial_grade&limit=4&include_internal_validation=true"
+            "/api/commercial-readiness?next_gate=validated&limit=4&include_internal_validation=true"
         )
 
         self.assertEqual(response.status_code, 200)
@@ -1447,9 +1447,9 @@ class RapidTriageApiTests(unittest.TestCase):
         self.assertTrue(payload["validation_package"]["attached"])
         self.assertEqual(payload["validation_package"]["mode"], "internal-known-answer")
         self.assertEqual(payload["validation_evidence_summary"]["items_with_passed_validation_evidence"], 120)
-        self.assertEqual(payload["gate_counts"]["validated"]["passed"], 120)
+        self.assertEqual(payload["gate_counts"]["validated"]["passed"], 0)
         self.assertEqual(payload["gate_counts"]["commercial_grade"]["passed"], 0)
-        self.assertEqual(payload["focused_next_gate"], "commercial_grade")
+        self.assertEqual(payload["focused_next_gate"], "validated")
         self.assertTrue(payload["focused_items"])
 
     def test_commercial_readiness_api_can_attach_mac_first_evidence(self) -> None:
@@ -3339,8 +3339,8 @@ class RapidTriageApiTests(unittest.TestCase):
             item_coverage = {row["item_number"]: row for row in viewer_validation["item_coverage"]}
             for item_number in range(51, 61):
                 self.assertTrue(item_coverage[item_number]["implemented"])
-            self.assertTrue(item_coverage[54]["validated_in_this_run"])
-            self.assertTrue(item_coverage[57]["validated_in_this_run"])
+            self.assertGreater(item_coverage[54]["sample_ready_count"], 0)
+            self.assertGreater(item_coverage[57]["sample_ready_count"], 0)
             self.assertIn(
                 "source locator validation emitted",
                 viewer_validation["core_accuracy_gates"][0]["satisfied_checks"],
@@ -3653,7 +3653,7 @@ class RapidTriageApiTests(unittest.TestCase):
             paged_artifacts_response = client.get(f"/api/runs/{run_id}/artifacts", params={"offset": 0, "limit": 1})
 
             self.assertEqual(report_response.status_code, 200)
-            self.assertIn("rapidtriage run report", report_response.text)
+            self.assertIn("# Rapid 자동 분석 보고서", report_response.text)
             self.assertEqual(artifacts_response.status_code, 200)
             self.assertIn("artifacts", artifacts_response.json())
             self.assertEqual(paged_artifacts_response.status_code, 200)
@@ -3970,24 +3970,24 @@ class RapidTriageApiTests(unittest.TestCase):
             self.assertEqual(report_response.status_code, 200, report_response.text)
             report_payload = report_response.json()
             self.assertIn("디지털 포렌식 분석 보고서", report_payload["markdown"])
-            self.assertIn("Report template: `technical-appendix`", report_payload["markdown"])
-            self.assertIn("Noise policy:", report_payload["markdown"])
-            self.assertIn("Technical appendix", report_payload["markdown"])
-            self.assertIn("Max extract bytes", report_payload["markdown"])
-            self.assertIn("Source path", report_payload["markdown"])
-            self.assertIn("IOC/Indicator review pivots", report_payload["markdown"])
+            self.assertIn("보고서 양식: 기술 부록 포함", report_payload["markdown"])
+            self.assertIn("담긴 내용:", report_payload["markdown"])
+            self.assertIn("## 9. 기술 부록", report_payload["markdown"])
+            self.assertIn("추출 크기 상한", report_payload["markdown"])
+            self.assertIn("입력 경로", report_payload["markdown"])
+            self.assertIn("검토한 지표(IOC)", report_payload["markdown"])
             self.assertIn("Review this indicator pivot.", report_payload["markdown"])
-            self.assertIn("Source-search cited hits", report_payload["markdown"])
+            self.assertIn("원문 검색에서 인용한 결과", report_payload["markdown"])
             self.assertIn("credentials.txt line 3 offset 12 keyword password", report_payload["markdown"])
-            self.assertIn("Source type: `source-search`", report_payload["markdown"])
-            self.assertIn("Structured citation: SQLite row citation", report_payload["markdown"])
-            self.assertIn("Source locator: `abc123`", report_payload["markdown"])
-            self.assertIn("Snippet: admin password found", report_payload["markdown"])
-            self.assertIn("Review hint: verify source hashes before report inclusion", report_payload["markdown"])
+            self.assertIn("검색 위치: 원본 파일", report_payload["markdown"])
+            self.assertIn("상세 인용: SQLite row citation", report_payload["markdown"])
+            self.assertIn("원본 위치: `abc123`", report_payload["markdown"])
+            self.assertIn("원문 일부: admin password found", report_payload["markdown"])
+            self.assertIn("확인할 점: verify source hashes before report inclusion", report_payload["markdown"])
             self.assertIn("docs-index://document/7", report_payload["markdown"])
-            self.assertIn("Source type: `docs-index`", report_payload["markdown"])
-            self.assertIn("Matched terms: password:2, admin:1", report_payload["markdown"])
-            self.assertIn("Result hash: `deadbeef1234`", report_payload["markdown"])
+            self.assertIn("검색 위치: 문서 색인", report_payload["markdown"])
+            self.assertIn("일치한 검색어: password:2, admin:1", report_payload["markdown"])
+            self.assertIn("결과 해시: `deadbeef1234`", report_payload["markdown"])
             self.assertIn("CASE-001", report_payload["markdown"])
             self.assertIn(evidence["hashes"]["sha256"], report_payload["markdown"])
             self.assertIn("html", report_payload["exports"])
@@ -4015,7 +4015,7 @@ class RapidTriageApiTests(unittest.TestCase):
             # The download must serve the report written by the POST above —
             # regenerating with a default request would clobber the chosen
             # template (previously this endpoint rebuilt with legal-handoff).
-            self.assertIn("Report template: `technical-appendix`", report_file_response.text)
+            self.assertIn("보고서 양식: 기술 부록 포함", report_file_response.text)
             html_report_response = client.get(f"/api/runs/{run_id}/case-report/file/html")
             self.assertEqual(html_report_response.status_code, 200)
             self.assertIn("<h1>디지털 포렌식 분석 보고서</h1>", html_report_response.text)
@@ -4153,7 +4153,7 @@ class RapidTriageApiTests(unittest.TestCase):
 
             report_download = restored_client.get(f"/api/runs/{run_id}/outputs/report/file")
             self.assertEqual(report_download.status_code, 200)
-            self.assertIn("rapidtriage run report", report_download.text)
+            self.assertIn("# Rapid 자동 분석 보고서", report_download.text)
 
             delete_response = restored_client.delete(f"/api/runs/{run_id}")
             self.assertEqual(delete_response.status_code, 204)

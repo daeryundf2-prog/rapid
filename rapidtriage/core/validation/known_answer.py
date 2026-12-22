@@ -9,6 +9,7 @@ from pathlib import Path
 
 from ..audit import compute_sha256
 from ..forensic_accuracy import build_accuracy_gate
+from ..independent_reference import references_gaps
 from ..trusted_diff import missing_trusted_diff, trusted_diff_result
 from .constants import (
     FUNCTIONAL_VALIDATION_BATCH_ID,
@@ -47,7 +48,7 @@ def build_known_answer_validation(
         for index, item in enumerate(raw_datasets):
             if not isinstance(item, Mapping):
                 continue
-            datasets.append(known_answer_dataset_row(item, index))
+            datasets.append(known_answer_dataset_row(item, index, base_dir=resolved.parent))
     status_counts: dict[str, int] = {}
     for item in datasets:
         status = str(item.get("status") or "not-run")
@@ -167,7 +168,7 @@ def build_known_answer_validation(
     }
 
 
-def known_answer_dataset_row(item: Mapping[str, object], index: int) -> dict[str, object]:
+def known_answer_dataset_row(item: Mapping[str, object], index: int, *, base_dir: Path) -> dict[str, object]:
     expected = item.get("expected")
     if not isinstance(expected, Mapping):
         expected = {}
@@ -222,6 +223,11 @@ def known_answer_dataset_row(item: Mapping[str, object], index: int) -> dict[str
         "dataset_hash": dataset_hash,
         "evidence_matrix_row": evidence_matrix_row,
         "evidence_matrix_row_hash": evidence_matrix_row_hash,
+        "validated_missing": references_gaps(
+            item.get("independent_references"),
+            rapid_sha256=str(item.get("rapid_output_sha256") or ""),
+            base_dir=base_dir,
+        ),
         "notes": str(item.get("notes") or ""),
     }
 
@@ -269,12 +275,14 @@ def build_known_answer_pipeline_manifest(
                     "item_number": int(key) if key.isdigit() else key,
                     "dataset_count": 0,
                     "pass_count": 0,
+                    "independent_reference_count": 0,
                     "evidence_hash_count": 0,
                     "expected_assertion_count": 0,
                 },
             )
             row["dataset_count"] = int(row["dataset_count"]) + 1
             row["pass_count"] = int(row["pass_count"]) + (1 if str(item.get("status") or "") == "pass" else 0)
+            row["independent_reference_count"] = int(row["independent_reference_count"]) + (not item["validated_missing"])
             row["evidence_hash_count"] = int(row["evidence_hash_count"]) + int(item.get("evidence_hash_count") or 0)
             row["expected_assertion_count"] = int(row["expected_assertion_count"]) + int(
                 item.get("expected_assertion_count") or 0

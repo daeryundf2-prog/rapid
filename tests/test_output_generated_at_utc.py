@@ -38,7 +38,7 @@ class GeneratedAtUtcTests(unittest.TestCase):
         for payload in (artifacts, files, docs, timeline):
             with self.subTest(command=payload.get("command")):
                 self.assert_utc_now(payload["generated_at"])
-        report_line = next(line for line in build_timeline_report(timeline).splitlines() if line.startswith("- Generated at:"))
+        report_line = next(line for line in build_timeline_report(timeline).splitlines() if line.startswith("- 생성 시각:"))
         self.assertTrue(report_line.endswith("+00:00`"), report_line)
 
     def test_run_checkpoint_records_utc_time(self) -> None:

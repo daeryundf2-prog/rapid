@@ -6,6 +6,7 @@ import json
 from collections.abc import Iterable, Mapping
 from pathlib import Path
 
+from ..independent_reference import references_gaps
 from .constants import REPO_ROOT, CommercialReadinessError
 from .maturity import highest_maturity_stage, maturity_gate, next_required_gate
 
@@ -41,6 +42,11 @@ def load_validation_evidence(validation_package_path: Path | None = None) -> dic
                     "evidence_paths": list(dataset.get("evidence_paths") or []),
                     "evidence_paths_present": True,
                     "notes": str(dataset.get("notes") or ""),
+                    "validated_missing": references_gaps(
+                        dataset.get("independent_references"),
+                        rapid_sha256=str(dataset.get("rapid_output_sha256") or ""),
+                        base_dir=resolved.parent,
+                    ),
                 }
             )
     return evidence_by_item
@@ -144,6 +150,7 @@ def attach_validation_evidence(
     evidence_by_item: dict[int, list[dict[str, object]]],
 ) -> dict[str, object]:
     attached_count = 0
+    independent_items: list[int] = []
     for item in items:
         number = int(item.get("number") or 0)
         evidence_rows = evidence_by_item.get(number, [])
@@ -154,10 +161,16 @@ def attach_validation_evidence(
         item["validation_evidence"] = evidence_rows
         gates = item.get("maturity_gates")
         if isinstance(gates, dict) and isinstance(gates.get("validated"), dict):
+            independent = any(not row["validated_missing"] for row in evidence_rows)
+            if independent:
+                independent_items.append(number)
+            missing = list(dict.fromkeys(gap for row in evidence_rows for gap in row["validated_missing"]))
             gates["validated"] = maturity_gate(
-                True,
-                "attached known-answer validation evidence passed for this backlog item",
-                "",
+                independent,
+                "attached comparison with an independent reference passed for this backlog item"
+                if independent
+                else "attached validation evidence has no independent reference",
+                "" if independent else "검증됨으로 표시할 수 없음: " + ", ".join(missing),
             )
             item["highest_maturity_stage"] = highest_maturity_stage(gates)
             item["next_required_gate"] = next_required_gate(gates)
@@ -165,5 +178,6 @@ def attach_validation_evidence(
         "validation_package_attached": bool(evidence_by_item),
         "items_with_passed_validation_evidence": attached_count,
         "mapped_item_numbers": sorted(evidence_by_item),
-        "rule": "Only datasets with status=pass and present evidence paths can satisfy an item's validated gate; commercial_grade still requires blocker removal.",
+        "independently_validated_item_numbers": sorted(independent_items),
+        "rule": "Only datasets with status=pass, present evidence paths and an independent reference (another tool's name, version and reference file SHA-256) can satisfy an item's validated gate; commercial_grade still requires blocker removal.",
     }

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 
+from ..independent_reference import not_validated
 from .constants import VALIDATION_LEGAL_DEFENSIBILITY_ITEM_NUMBERS, hashlib_json
 
 # WHY: item number, component, evidence input, blockers and the final-QC contract item (0 when no contract covers the control).
@@ -108,7 +109,7 @@ def build_validation_legal_defensibility_matrix(
         "rows": rows,
         "commercial_claim_allowed": all(bool(row["commercial_grade_ready"]) for row in rows),
         "operator_warning": (
-            "Rows marked validated are internally test/fixture backed only. Commercial-grade legal claims still require "
+            "Rows are marked validated only with an independent reference tool, its version and file hash. Commercial-grade legal claims still require "
             "trusted diffs, independent review, signed custody/audit/exhibit records, and jurisdiction-specific signoff."
         ),
     }
@@ -136,7 +137,7 @@ def validation_evidence_rows(
             "blockers": list(known_answer_validation.get("blockers") or []),
             "implemented": True,
             "usable": True,
-            "validated": bool(known_answer_validation.get("dataset_count")),
+            **validated_fields(coverage_by_item.get(81, {})),
             "external_evidence_required": True,
             "evidence_scope": "known-answer-manifest",
             "known_answer_coverage": coverage_by_item.get(81, {}),
@@ -153,7 +154,7 @@ def validation_evidence_rows(
             "blockers": list(parser_fixture_corpus.get("blockers") or []),
             "implemented": True,
             "usable": True,
-            "validated": bool(parser_fixture_corpus.get("fixture_backed_count")),
+            **validated_fields(coverage_by_item.get(82, {})),
             "external_evidence_required": True,
             "evidence_scope": "fixture-corpus",
             "known_answer_coverage": coverage_by_item.get(82, {}),
@@ -170,7 +171,7 @@ def validation_evidence_rows(
             "blockers": list(parser_fp_fn_profile.get("required_before_report") or []),
             "implemented": True,
             "usable": True,
-            "validated": bool(parser_fp_fn_profile.get("parser_count")),
+            **validated_fields(coverage_by_item.get(83, {})),
             "external_evidence_required": True,
             "evidence_scope": "fp-fn-risk-register",
             "known_answer_coverage": coverage_by_item.get(83, {}),
@@ -190,7 +191,7 @@ def validation_evidence_rows(
             "blockers": list(independent_validation_report.get("blockers") or []),
             "implemented": True,
             "usable": True,
-            "validated": bool(independent_validation_report.get("sha256")),
+            **validated_fields(coverage_by_item.get(84, {})),
             "external_evidence_required": True,
             "evidence_scope": "independent-validation-report",
             "known_answer_coverage": coverage_by_item.get(84, {}),
@@ -210,7 +211,7 @@ def validation_evidence_rows(
             "blockers": list(validation_package_assessment.get("blockers") or []),
             "implemented": True,
             "usable": True,
-            "validated": True,
+            **validated_fields(coverage_by_item.get(85, {})),
             "external_evidence_required": True,
             "evidence_scope": "validation-package-artifacts",
             "known_answer_coverage": coverage_by_item.get(85, {}),
@@ -288,7 +289,8 @@ def build_legal_defensibility_control_row(
     fallback_blockers: Sequence[str],
 ) -> dict[str, object]:
     evidence_state = final_qc_evidence_state(final_qc_execution_report, evidence_input_key)
-    coverage_validated = known_answer_coverage_validated(known_answer_coverage)
+    coverage_passed = known_answer_coverage_passed(known_answer_coverage)
+    validated = validated_fields(known_answer_coverage)
     contract_attached = bool(contract.get("attached"))
     evidence_attached = bool(evidence_state.get("exists"))
     profile_hash = hashlib_json(
@@ -303,15 +305,18 @@ def build_legal_defensibility_control_row(
         }
     )
     blockers = list(fallback_blockers)
-    if not coverage_validated:
+    if not coverage_passed:
         blockers.append(f"internal-known-answer-#{item_number}-coverage-required")
     if evidence_input_key and not evidence_attached:
         blockers.append(f"{evidence_input_key.replace('_', '-')}-attachment-required")
     if not contract:
         blockers.append("final-qc-contract-required")
-    status = "validated-internal-fixture" if coverage_validated else "external-evidence-required"
     if evidence_attached or contract_attached:
         status = "attached-evidence-present" if evidence_attached else "contract-ready"
+    elif validated["validated"]:
+        status = "validated-independent-reference"
+    else:
+        status = "internal-fixture-only" if coverage_passed else "external-evidence-required"
     return {
         "item_number": item_number,
         "gap_id": f"#{item_number}",
@@ -322,7 +327,7 @@ def build_legal_defensibility_control_row(
         "blockers": blockers,
         "implemented": bool(accuracy_profile) or bool(contract),
         "usable": bool(accuracy_profile) or bool(contract),
-        "validated": coverage_validated or evidence_attached or contract_attached,
+        **validated,
         "external_evidence_required": True,
         "evidence_scope": "case-report-control-and-known-answer-coverage",
         "known_answer_coverage": dict(known_answer_coverage),
@@ -331,7 +336,15 @@ def build_legal_defensibility_control_row(
     }
 
 
-def known_answer_coverage_validated(known_answer_coverage: Mapping[str, object]) -> bool:
+def validated_fields(known_answer_coverage: Mapping[str, object]) -> dict[str, object]:
+    """Validated only when every passing dataset of the item was compared with an independent reference."""
+    independent = int(known_answer_coverage.get("independent_reference_count") or 0)
+    if known_answer_coverage_passed(known_answer_coverage) and independent == known_answer_coverage.get("dataset_count"):
+        return {"validated": True, "validated_missing": []}
+    return not_validated()
+
+
+def known_answer_coverage_passed(known_answer_coverage: Mapping[str, object]) -> bool:
     if not known_answer_coverage:
         return False
     dataset_count = int(known_answer_coverage.get("dataset_count") or 0)

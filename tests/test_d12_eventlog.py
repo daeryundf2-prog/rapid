@@ -355,14 +355,14 @@ class RunReportDecisionCapTests(unittest.TestCase):
     skips and warnings ahead of informational notices and count what it leaves out."""
 
     def test_notices_never_push_out_skips_or_loss_warnings(self) -> None:
-        notices = [f"`artifacts-p{index}` notice: No p{index} artifact rows were collected." for index in range(40)]
-        warning = "`artifacts-eventlog` warning: eventlog-file.native_records_truncated 1"
-        skipped = "`docs-extract` status=`skipped` output=`out`."
+        notices = [f"`artifacts-p{index}` [참고] 수집된 행 없음" for index in range(40)]
+        warning = "`artifacts-eventlog` [경고] eventlog-file.native_records_truncated 1"
+        skipped = "문서 추출 (`docs-extract`) 건너뜀: `out`"
         lines = report_decision_lines([*notices[:20], warning, *notices[20:], skipped])
         self.assertIn(f"- {warning}", lines)
         self.assertIn(f"- {skipped}", lines)
         self.assertEqual(len(lines), REPORT_DECISION_LIMIT + 1)
-        self.assertEqual(lines[-1].split()[2], "12")
+        self.assertIn("나머지 12건은 표시하지 않음", lines[-1])
         self.assertEqual(report_decision_lines(["a", "b"]), ["- a", "- b"])
 
 

@@ -10,6 +10,7 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 from ..forensic_accuracy import build_accuracy_gate
+from ..independent_reference import not_validated
 from .constants import (
     BENCHMARK_GAP_ID,
     BENCHMARK_REPORT_GRADE_BLOCKERS,
@@ -419,7 +420,7 @@ def benchmark_functional_profile(
         "status": "implemented-synthetic-benchmark-validation-required",
         "implemented": True,
         "usable": True,
-        "validated": True,
+        **not_validated(),
         "ready_for_commercial_claim": False,
         "controls": {
             "file_count": file_count,

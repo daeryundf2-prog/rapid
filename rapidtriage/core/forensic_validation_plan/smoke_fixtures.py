@@ -184,7 +184,7 @@ def build_smoke_diff_output(dataset: Mapping[str, object]) -> dict[str, object]:
         "cross_tool_validation_assessment": {
             "status": "pass",
             "backlog_items": [item_number],
-            "ready_for_validated_gate": True,
+            "ready_for_validated_gate": False,
             "ready_for_commercial_grade": False,
             "commercial_grade_blockers": ["internal-smoke-fixture-not-external-validation"],
         },

@@ -185,8 +185,9 @@ build_run_case_db(Path(sys.argv[1]), json.loads(sys.argv[2]), root=sys.argv[1])
             # The report gained #40's unmapped-row/unconfirmed-timezone lines and
             # the activity-count section; D27 #11 replaced the storage line with
             # counted bases. Event rows are unchanged (JSON above).
+            # WHY: the report around the evidence rows is worded in Korean only; the rows themselves are unchanged.
             report = build_timeline_report(result).encode("utf-8")
-            self.assertEqual(hashlib.sha256(report).hexdigest(), "4d2e18b62504b141b6a29bc25e9690b7a0d2636c01482998ec5ac3b7721604d4")
+            self.assertEqual(hashlib.sha256(report).hexdigest(), "f42cee8941c1836dbc660efb3962c3529d1e6f7def6d895b82655f6a8c778249")
 
             original = root / "reference.db"
             # The original importer expanded each row twice, independently

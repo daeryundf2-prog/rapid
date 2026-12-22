@@ -50,7 +50,7 @@ FINAL_DELIVERY_PROGRESS_BATCH_ID = "commercial-uplift-116-120"
 MATURITY_GATE_DEFINITIONS = {
     "implemented": "Code, workflow, import path, or release artifact evidence exists.",
     "usable": "An analyst can reach the feature through CLI/API/UI/docs without custom patching.",
-    "validated": "Known-answer, fixture, cross-tool, or release-validation evidence is sufficient for the current claim.",
+    "validated": "A passing comparison with an independent reference (another tool's name, version and reference file SHA-256) is attached.",
     "commercial_grade": "No remaining blocker prevents AXIOM/WISDOM-class parity wording for this item.",
 }
 SEVERITY_PRIORITY = {"critical": 0, "high": 1, "medium": 2, "low": 3}

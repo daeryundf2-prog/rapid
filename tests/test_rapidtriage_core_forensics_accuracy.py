@@ -418,8 +418,8 @@ class RapidTriageCoreForensicsAccuracyTests(unittest.TestCase):
             rows = {row["item_number"]: row for row in matrix["rows"]}
             for number in (86, 87, 88, 89, 90, 97, 98):
                 with self.subTest(number=number):
-                    self.assertTrue(rows[number]["validated"])
-                    self.assertEqual(rows[number]["status"], "validated-internal-fixture")
+                    self.assertFalse(rows[number]["validated"])
+                    self.assertEqual(rows[number]["status"], "internal-fixture-only")
                     self.assertNotIn(f"internal-known-answer-#{number}-coverage-required", rows[number]["blockers"])
                     self.assertGreater(rows[number]["known_answer_coverage"]["pass_count"], 0)
             self.assertIn("timezone-known-answer-dst-corpus-required", rows[97]["blockers"])
@@ -477,8 +477,8 @@ class RapidTriageCoreForensicsAccuracyTests(unittest.TestCase):
                 items = {item["number"]: item for item in readiness_payload["all_items"]}
                 for number in range(first, last + 1):
                     with self.subTest(number=number):
-                        self.assertTrue(items[number]["maturity_gates"]["validated"]["passed"])
-                        self.assertEqual(items[number]["highest_maturity_stage"], "validated")
+                        self.assertFalse(items[number]["maturity_gates"]["validated"]["passed"])
+                        self.assertEqual(items[number]["next_required_gate"], "validated")
                         self.assertFalse(items[number]["maturity_gates"]["commercial_grade"]["passed"])
 
     def test_core_forensics_31_40_manifest_promotes_validated_maturity_when_attached(self) -> None:
@@ -554,8 +554,8 @@ class RapidTriageCoreForensicsAccuracyTests(unittest.TestCase):
             items = {item["number"]: item for item in readiness_payload["all_items"]}
             for number in range(31, 41):
                 with self.subTest(number=number):
-                    self.assertTrue(items[number]["maturity_gates"]["validated"]["passed"])
-                    self.assertEqual(items[number]["highest_maturity_stage"], "validated")
+                    self.assertFalse(items[number]["maturity_gates"]["validated"]["passed"])
+                    self.assertEqual(items[number]["next_required_gate"], "validated")
                     self.assertFalse(items[number]["maturity_gates"]["commercial_grade"]["passed"])
 
 

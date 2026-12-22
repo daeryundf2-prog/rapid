@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 
 from ..benchmark import scale_label
+from ..independent_reference import not_validated
 from ..large_case_controls import (
     build_duplicate_grouping_contract,
     build_hash_cache_persistence_contract,
@@ -42,7 +43,7 @@ def _large_scale_items(
     parser_isolation_contract = build_parser_isolation_contract()
     memory_cap_contract = build_memory_cap_contract(requested_cap_bytes=memory_cap_bytes)
 
-    benchmark_validated = (
+    benchmark_passed = (
         check_passed.get("sqlite-fts-benchmark-attached", False)
         and check_passed.get("benchmark-known-answer-counts-match", False)
         and check_passed.get("benchmark-query-p95-under-threshold", False)
@@ -70,7 +71,7 @@ def _large_scale_items(
             blockers=missing_large_scale_target_blockers(record_counts)
             + ["representative-release-hardware-benchmark-matrix-required"],
             usable=bool(benchmarks),
-            validated=benchmark_validated,
+            measured=benchmark_passed,
         ),
         large_scale_performance_item_row(
             67,
@@ -86,7 +87,7 @@ def _large_scale_items(
                 "attach-memory-p95-latency-and-failure-threshold-telemetry",
             ],
             usable=True,
-            validated=False,
+            measured=False,
         ),
         large_scale_performance_item_row(
             68,
@@ -105,7 +106,7 @@ def _large_scale_items(
                 "content-hash-complete-incremental-indexing-diff-required",
             ],
             usable=True,
-            validated=search_index_ready,
+            measured=search_index_ready,
         ),
         large_scale_performance_item_row(
             69,
@@ -121,7 +122,7 @@ def _large_scale_items(
                 "distributed-or-multi-worker-transition-log-diff-required",
             ],
             usable=True,
-            validated=False,
+            measured=False,
         ),
         large_scale_performance_item_row(
             70,
@@ -137,7 +138,7 @@ def _large_scale_items(
                 "failed-stage-only-resume-replay-log-required",
             ],
             usable=True,
-            validated=False,
+            measured=False,
         ),
         large_scale_performance_item_row(
             71,
@@ -153,7 +154,7 @@ def _large_scale_items(
             ],
             blockers=list(parser_isolation_contract["commercial_blockers"]),
             usable=True,
-            validated=False,
+            measured=False,
         ),
         large_scale_performance_item_row(
             72,
@@ -169,7 +170,7 @@ def _large_scale_items(
             ],
             blockers=list(memory_cap_contract["commercial_blockers"]),
             usable=True,
-            validated=False,
+            measured=False,
         ),
         large_scale_performance_item_row(
             73,
@@ -185,7 +186,7 @@ def _large_scale_items(
                 "renderer-sandbox-escape-regression-required",
             ],
             usable=True,
-            validated=False,
+            measured=False,
         ),
         large_scale_performance_item_row(
             74,
@@ -205,7 +206,7 @@ def _large_scale_items(
                 "million-row-real-case-latency-benchmark-required",
             ],
             usable=bool(benchmarks) or bool(case_db_profile.get("attached")),
-            validated=benchmark_validated and fts_ready,
+            measured=benchmark_passed and fts_ready,
         ),
         large_scale_performance_item_row(
             75,
@@ -221,7 +222,7 @@ def _large_scale_items(
                 "deterministic-output-order-under-parallel-parser-load-required",
             ],
             usable=True,
-            validated=False,
+            measured=False,
         ),
         large_scale_performance_item_row(
             76,
@@ -234,7 +235,7 @@ def _large_scale_items(
             validation_evidence=[hash_cache_contract["contract_hash"]],
             blockers=list(hash_cache_contract["commercial_blockers"]),
             usable=True,
-            validated=False,
+            measured=False,
         ),
         large_scale_performance_item_row(
             77,
@@ -247,7 +248,7 @@ def _large_scale_items(
             validation_evidence=[duplicate_contract["contract_hash"]],
             blockers=list(duplicate_contract["commercial_blockers"]),
             usable=True,
-            validated=False,
+            measured=False,
         ),
         large_scale_performance_item_row(
             78,
@@ -266,7 +267,7 @@ def _large_scale_items(
                 "browser-pagination-e2e-trace-required",
             ],
             usable=True,
-            validated=cursor_ready,
+            measured=cursor_ready,
         ),
         large_scale_performance_item_row(
             79,
@@ -282,7 +283,7 @@ def _large_scale_items(
                 "memory-profile-and-p95-latency-required",
             ],
             usable=True,
-            validated=False,
+            measured=False,
         ),
         large_scale_performance_item_row(
             80,
@@ -298,7 +299,7 @@ def _large_scale_items(
                 "idempotent-retry-output-validation-required",
             ],
             usable=True,
-            validated=False,
+            measured=False,
         ),
     ]
 
@@ -373,14 +374,12 @@ def large_scale_performance_item_row(
     validation_evidence: Sequence[str],
     blockers: Sequence[str],
     usable: bool,
-    validated: bool,
+    measured: bool,
 ) -> dict[str, object]:
     commercial_blockers = [str(item) for item in blockers if str(item)]
     external_evidence_required = bool(commercial_blockers)
-    if validated and not external_evidence_required:
-        status = "validated"
-    elif validated:
-        status = "internal-validated-commercial-evidence-required"
+    if measured:
+        status = "internally-measured-external-evidence-required"
     elif usable:
         status = "usable-internal-controls-external-evidence-required"
     else:
@@ -391,9 +390,10 @@ def large_scale_performance_item_row(
         "title": title,
         "status": status,
         "usable": bool(usable),
-        "validated": bool(validated),
+        "internally_measured": bool(measured),
+        **not_validated(),
         "external_evidence_required": external_evidence_required,
-        "commercial_grade_ready": bool(validated and not external_evidence_required),
+        "commercial_grade_ready": False,
         "implemented_controls": list(implemented_controls),
         "validation_evidence": [str(item) for item in validation_evidence if str(item)],
         "commercial_grade_blockers": commercial_blockers,

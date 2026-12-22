@@ -34,6 +34,7 @@ from ..core.plugins import (
     validate_plugin_manifest,
 )
 from ..core.rearchitecture import build_rearchitecture_status
+from ..core.report_text import TEXT_STATUS_LABELS, counts_text, step_label
 from ..core.review_carryover import CARRYOVER_FILE_NAME, carry_review_decisions
 from ..core.rules import RuleConfigError, load_rule_set
 from ..core.run import (
@@ -43,7 +44,10 @@ from ..core.run import (
     run_tool_build_identity,
     run_triage_mode,
 )
-from ..core.run.markdown import document_index_counts, format_status_counts
+from ..core.run.markdown import (
+    PLAN_OUTCOME_TEXT,
+    document_index_counts,
+)
 from ..core.run.plan import (
     ControlFileError,
     PlanTargetError,
@@ -86,14 +90,15 @@ def format_scan_scope_line(payload: Mapping[str, object]) -> str:
     counts = document_index_counts(
         {"candidate_count": summary.get("document_candidate_count"), "match_count": summary.get("document_match_count"), **documents}
     )
-    reasons = format_status_counts(counts["not_indexed_status_counts"])
+    not_indexed = counts["not_indexed_status_counts"]
+    reasons = counts_text(not_indexed, TEXT_STATUS_LABELS) if not_indexed else ""
     return (
-        f"Files scanned: {summary.get('scanned_file_count', 0)}  "
-        f"Doc candidates: {counts['candidate_count']}  "
-        f"Docs indexed: {counts['indexed_count']}  "
-        f"Docs not indexed: {counts['not_indexed_count']}{f' ({reasons})' if reasons else ''}  "
-        f"Docs keyword matches: {summary.get('document_match_count', 0)}  "
-        f"File candidates: {summary.get('file_candidate_count', 0)}"
+        f"스캔 파일: {summary.get('scanned_file_count', 0)}  "
+        f"문서 후보: {counts['candidate_count']}  "
+        f"텍스트 색인: {counts['indexed_count']}  "
+        f"미색인: {counts['not_indexed_count']}{f' ({reasons})' if reasons else ''}  "
+        f"키워드 일치: {summary.get('document_match_count', 0)}  "
+        f"파일 후보: {summary.get('file_candidate_count', 0)}"
     )
 
 
@@ -573,27 +578,27 @@ def _print_run_plan(
 def _report_run_result(payload: Mapping[str, object], replay_of: Mapping[str, object] | None, output_dir: Path) -> int:
     """Print the finished run, carry a replay's review decisions, and return the exit code."""
     plan = payload.get("plan") if isinstance(payload.get("plan"), Mapping) else {}
-    print(f"Saved run summary JSON: {payload['outputs']['summary']}")
-    print(f"Saved run report: {payload['outputs']['report']}")
+    print(f"실행 요약(JSON): {payload['outputs']['summary']}")
+    print(f"실행 보고서: {payload['outputs']['report']}")
     if payload.get("audit"):
-        print(f"Saved audit JSON: {payload['audit']}")
+        print(f"감사 기록(JSON): {payload['audit']}")
     print(format_scan_scope_line(payload))
     memory_complete = True
     if replay_of:
         comparison = payload.get("replay_input_comparison")
         if comparison:
-            print(f"Replay input fingerprint (bounded): {comparison['status']}")
+            print(f"재처리 입력 지문 비교(상한 안에서 비교): {comparison['status']}")
             for reason in comparison["reasons"]:
                 print(f"  {reason}")
         message, memory_complete = carry_replay_review_decisions(replay_of, output_dir, payload)
         print(message)
     if plan.get("outcome") and plan.get("outcome") != "complete":
-        print(f"Run plan outcome: {plan.get('outcome')} (see {payload['outputs'].get('plan')})")
+        print(f"처리 결과: {PLAN_OUTCOME_TEXT.get(str(plan['outcome']), plan['outcome'])} (처리 계획: {payload['outputs'].get('plan')})")
     stuck = [item for item in plan.get("stuck_providers") or [] if isinstance(item, Mapping)]
     if stuck:
         print(
-            "Providers still inside a call after the cancel grace period (left running, rows after the cancel dropped): "
-            + ", ".join(str(item.get("task")) for item in stuck)
+            "취소 뒤에도 끝나지 않은 수집기(그대로 두었고, 취소 뒤에 나온 행은 버림): "
+            + ", ".join(step_label(item.get("task")) for item in stuck)
         )
     if plan.get("outcome") == "cancelled":
         return EXIT_CANCELLED

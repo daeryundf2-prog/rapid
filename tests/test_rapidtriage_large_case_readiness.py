@@ -125,12 +125,12 @@ class RapidTriageLargeCaseReadinessTests(unittest.TestCase):
             self.assertEqual({item["item_number"] for item in matrix["items"]}, set(range(66, 81)))
             self.assertRegex(matrix["matrix_hash"], r"^[0-9a-f]{64}$")
             rows = {item["item_number"]: item for item in matrix["items"]}
-            self.assertTrue(rows[66]["validated"])
-            self.assertTrue(rows[68]["validated"])
-            self.assertTrue(rows[74]["validated"])
-            self.assertTrue(rows[78]["validated"])
+            self.assertTrue(rows[66]["internally_measured"])
+            self.assertTrue(rows[68]["internally_measured"])
+            self.assertTrue(rows[74]["internally_measured"])
+            self.assertTrue(rows[78]["internally_measured"])
             self.assertTrue(rows[80]["usable"])
-            self.assertFalse(rows[80]["validated"])
+            self.assertFalse(any(row["validated"] for row in rows.values()))
             self.assertEqual([item["label"] for item in matrix["scale_targets"]], ["100k", "1M", "10M"])
             self.assertEqual([item["covered"] for item in matrix["scale_targets"]], [True, False, False])
             self.assertIn(

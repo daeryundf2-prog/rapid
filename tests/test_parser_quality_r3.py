@@ -256,8 +256,8 @@ class WarningLevelTests(unittest.TestCase):
             {"name": "docs", "warning_level": "warning", "warning_messages": ["문서 8건: 크기 상한 초과로 본문 미추출 (too-large)"]},
         ]
         rows = build_processing_decision_rows(steps, {})
-        self.assertIn("`artifacts-email` notice: No email artifact rows were collected.", rows)
-        self.assertIn("`docs` warning: 문서 8건: 크기 상한 초과로 본문 미추출 (too-large)", rows)
+        self.assertIn("이메일(PST·ICS 포함) (`artifacts-email`) [참고] 수집된 행 없음", rows)
+        self.assertIn("문서 검색·색인 (`docs`) [경고] 문서 8건: 크기 상한 초과로 본문 미추출 (too-large)", rows)
         warnings = [{"step": "a", "level": "notice"}, {"step": "b", "level": "warning"}, {"step": "c", "level": "notice"}]
         self.assertEqual(count_warning_levels(warnings), (1, 2))
         counts = derive_counts({"processing": {"warning_count": 3, "warnings": warnings}, "steps": [{"parser_error_count": 1}]})
@@ -313,7 +313,7 @@ class ReportCopyTimeTests(unittest.TestCase):
         append_candidate_rows(lines, items)
         self.assertIn("수정 시각: 취득 사본(원본 아님)", lines[0])
         self.assertNotIn("2026-10-09", lines[0])
-        self.assertIn("modified=2025-01-02T03:04:05+00:00", lines[1])
+        self.assertIn("수정 시각 2025-01-02T03:04:05+00:00", lines[1])
 
     def test_disclosures_explain_atime_may_reflect_tool_reads(self) -> None:
         disclosures = build_run_disclosures(

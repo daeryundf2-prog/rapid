@@ -118,7 +118,7 @@ def build_run_viewer_workflow_accuracy_gates(
             "source locator validation emitted",
             "bounded large-data controls emitted",
         ]
-        if row.get("validated_in_this_run"):
+        if row.get("sample_ready_count"):
             satisfied.append("sample source route available in this run")
         gates.append(
             build_accuracy_gate(

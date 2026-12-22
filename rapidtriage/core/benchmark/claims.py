@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
+from ..independent_reference import not_validated
 from .constants import PERFORMANCE_BATCH_ID
 
 
@@ -19,7 +20,7 @@ def performance_commercial_uplift_evidence(
         "item_numbers": [item_number],
         "implemented": True,
         "usable": True,
-        "validated": True,
+        **not_validated(),
         "commercial_grade_ready": False,
         "reportability_decision": performance_reportability_decision(
             item_number=item_number,

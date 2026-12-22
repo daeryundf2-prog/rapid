@@ -46,7 +46,7 @@ def build_known_answer_manifest_template(
         "instructions": [
             "Fill source, evidence_paths, expected assertions, and status after running real known-answer or cross-tool validation.",
             "Keep status as not-run/open/fail until every required assertion is independently verified.",
-            "Only status=pass rows with present evidence paths can satisfy the commercial-readiness validated gate.",
+            "Only status=pass rows with present evidence paths and an independent reference can satisfy the commercial-readiness validated gate.",
         ],
         "datasets": datasets,
     }
@@ -104,6 +104,8 @@ def known_answer_dataset_template(item: dict[str, object]) -> dict[str, object]:
         "status": "not-run",
         "backlog_items": [number],
         "evidence_paths": [],
+        "rapid_output_sha256": "",
+        "independent_references": [{"tool": "", "version": "", "path": "", "sha256": ""}],
         "expected": {
             "backlog_items": [number],
             "required_assertions": required_assertions_for_item(item),

@@ -12,6 +12,7 @@ from pathlib import Path
 
 from .native_engines import package_source_identity
 from .report_markdown import markdown_code, markdown_table, markdown_text
+from .report_text import SOURCE_KIND_LABELS, STATUS_LABELS, message_text, step_text
 from .run.markdown import build_disclosure_section, build_plan_section
 from .run.plan import iter_tasks
 from .run_summary_file import (
@@ -24,26 +25,9 @@ RUN_AUDIT_NAME = "rapidtriage-run-audit.json"
 RUN_AUDIT_HEAD_MAX_BYTES = 64 * 1024 * 1024
 UNKNOWN = "알 수 없음(기록 없음)"
 
-IMAGE_SOURCE_TYPES = {
-    "e01": "E01 이미지",
-    "raw-image": "RAW 이미지",
-    "virtual-disk": "가상 디스크",
-    "archive-image": "보관(압축) 이미지",
-}
+IMAGE_SOURCE_TYPES = {kind: SOURCE_KIND_LABELS[kind] for kind in ("e01", "raw-image", "virtual-disk", "archive-image")}
 ENGINE_NAMES = {"rust": "Rust", "python": "Python", "mixed": "Rust·Python 혼용"}
 FINISHED_STATUSES = frozenset({"completed", "reused", "ok"})
-STATUS_LABELS = {
-    "completed": "완료(경고 있음)",
-    "reused": "이전 결과 재사용(경고 있음)",
-    "ok": "완료(경고 있음)",
-    "failed": "실패",
-    "failed_isolated": "일부 실패(파서 오류)",
-    "error": "실패",
-    "partial": "일부 완료",
-    "skipped": "건너뜀",
-    "cancelled": "취소",
-    "warning": "점검 경고",
-}
 
 
 def load_run_audit(output_dir: Path) -> dict[str, object] | None:
@@ -129,7 +113,7 @@ def source_identity_lines(run_summary: Mapping[str, object], run_audit: Mapping[
     provenance = mapping(run_audit.get("provenance")) if run_audit else {}
     kind = str(source.get("type") or "")
     lines = [
-        f"- 분석 입력 종류: {IMAGE_SOURCE_TYPES.get(kind) or recorded(kind)}",
+        f"- 분석 입력 종류: {SOURCE_KIND_LABELS.get(kind) or recorded(kind)}",
         f"- 분석 입력 경로: {recorded(source.get('source_path') or run_summary.get('root'))}",
     ]
     hashed = [
@@ -181,7 +165,8 @@ def engine_lines(run_audit: Mapping[str, object] | None) -> list[str]:
         return [f"- 처리 엔진과 대체 실행: {UNKNOWN}"]
     table = []
     for engine in engines:
-        reasons = [str(engine[key]) for key in ("fallback_reason", "executed_fallback_reason") if engine.get(key)]
+        recorded_reasons = (engine.get(key) for key in ("fallback_reason", "executed_fallback_reason"))
+        reasons = [message_text(reason) for reason in dict.fromkeys(filter(None, recorded_reasons))]
         count = engine.get("executed_fallback_count")
         if isinstance(count, int) and count:
             reasons.append(f"실행 중 대체 {count}회")
@@ -234,8 +219,8 @@ def incomplete_step_lines(run_summary: Mapping[str, object]) -> list[str]:
     reasons = _plan_reasons(run_summary)
     table = [
         [
-            markdown_code(step.get("name") or UNKNOWN),
-            STATUS_LABELS.get(str(step.get("status") or ""), recorded(step.get("status"))),
+            step_text(step["name"]) if step.get("name") else UNKNOWN,
+            _incomplete_status(step),
             markdown_code(count) if isinstance(count := step.get("parser_error_count"), int) else "-",
             markdown_code(count) if isinstance(count := step.get("artifact_count"), int) else "-",
             _step_reason(step, reasons),
@@ -258,6 +243,12 @@ def incomplete_steps(steps: Sequence[Mapping[str, object]]) -> list[Mapping[str,
     ]
 
 
+def _incomplete_status(step: Mapping[str, object]) -> str:
+    status = str(step.get("status") or "")
+    text = STATUS_LABELS.get(status) or recorded(status)
+    return f"{text}(경고 있음)" if status in FINISHED_STATUSES else text
+
+
 def _step_reason(step: Mapping[str, object], plan_reasons: Mapping[str, str]) -> str:
     messages = step.get("warning_messages")
     shown = [str(item) for item in messages if item] if isinstance(messages, list) else []
@@ -265,7 +256,7 @@ def _step_reason(step: Mapping[str, object], plan_reasons: Mapping[str, str]) ->
         name = str(step.get("name") or "")
         fallback = step.get("plan_reason") or step.get("disabled_reason") or plan_reasons.get(name.removeprefix("artifacts-"))
         shown = [str(fallback)] if fallback else []
-    return markdown_text(" / ".join(shown)) if shown else UNKNOWN
+    return markdown_text(" / ".join(message_text(item, step=step.get("name")) for item in shown)) if shown else UNKNOWN
 
 
 def _plan_reasons(run_summary: Mapping[str, object]) -> dict[str, str]:

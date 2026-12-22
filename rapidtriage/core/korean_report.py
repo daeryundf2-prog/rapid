@@ -25,9 +25,26 @@ from .report_run_record import (
     run_record_sections,
     tool_build,
 )
+from .report_text import (
+    MODE_LABELS,
+    REVIEW_LABELS,
+    STATUS_LABELS,
+    event_text,
+    label,
+    step_text,
+)
 
 TEMPLATE_ID = "korean-expert"
 MANIFEST_TABLE_LIMIT = 50
+BOOKMARK_SOURCE_LABELS = {
+    "files": "파일 목록",
+    "docs": "문서 검색",
+    "timeline": "타임라인",
+    "artifacts": "아티팩트",
+    "indicators": "지표",
+    "compare": "파일 비교",
+    "search": "검색",
+}
 
 
 def _text(value: object, default: str = "미기재") -> str:
@@ -56,9 +73,9 @@ def _bookmark_rows(case_payload: Mapping[str, object]) -> list[list[str]]:
         tags = bookmark.get("tags")
         table.append(
             [
-                markdown_text(bookmark.get("summary") or bookmark.get("bookmark_id") or "항목"),
-                markdown_code(reference.get("command") or bookmark.get("source") or "") or "-",
-                markdown_text(review.get("status") or "unreviewed"),
+                markdown_text(event_text(bookmark.get("summary")) or bookmark.get("bookmark_id") or "항목"),
+                _text(label(BOOKMARK_SOURCE_LABELS, reference.get("command") or bookmark.get("source") or ""), "-"),
+                markdown_text(label(REVIEW_LABELS, review.get("status") or "unreviewed")),
                 markdown_text(", ".join(str(tag) for tag in tags if tag) if isinstance(tags, list) else "") or "-",
                 markdown_text(bookmark.get("note") or "") or "-",
             ]
@@ -66,17 +83,15 @@ def _bookmark_rows(case_payload: Mapping[str, object]) -> list[list[str]]:
     return table
 
 
-def _validation_flags(run_summary: Mapping[str, object]) -> list[str]:
-    flags: list[str] = []
-    validation = run_summary.get("validation")
-    if isinstance(validation, Mapping):
-        for key in ("commercial_grade_ready", "validation_required"):
-            if validation.get(key) is not None:
-                flags.append(f"{key}={validation.get(key)}")
+def _validation_lines(run_summary: Mapping[str, object]) -> list[str]:
+    """What the run recorded about checking its parsers, for the examiner."""
+    lines = []
+    if mapping(run_summary.get("validation")).get("validation_required") is True:
+        lines.append("실행 기록이 파서 결과의 대조를 요구함: 보고 전에 다른 도구나 원본과 대조해야 함")
     issues = run_summary.get("validation_issues") or run_summary.get("issues")
     if isinstance(issues, int) and issues:
-        flags.append(f"validation_issues={issues}")
-    return flags
+        lines.append(f"검증 중 발견한 문제 {issues}건")
+    return lines
 
 
 def _handling_lines(run_summary: Mapping[str, object]) -> list[str]:
@@ -111,13 +126,11 @@ def _handling_lines(run_summary: Mapping[str, object]) -> list[str]:
 
 
 def _limitation_lines(
-    run_summary: Mapping[str, object], run_audit: Mapping[str, object] | None, flags: list[str]
+    run_summary: Mapping[str, object], run_audit: Mapping[str, object] | None, validation: list[str]
 ) -> list[str]:
-    lines = []
-    if "validation_required=True" in flags:
-        lines.append("- 실행 기록에 `validation_required=True`가 있음: 파서 결과를 보고 전에 다른 도구나 원본과 대조해야 함.")
+    lines = [f"- {line}." for line in validation]
     if not mapping(run_summary.get("validation")):
-        lines.append("- 이 실행 기록에는 파서별 검증 결과가 없음. 검증된 파서와 검증되지 않은 파서를 이 문서만으로 구분할 수 없음.")
+        lines.append("- 이 실행 기록에는 파서별 검증 결과가 없음. 어느 파서가 독립 도구와 대조됐는지 이 문서만으로 알 수 없음.")
     lines.append("- 다른 포렌식 도구와 교차 검증한 기록은 이 문서의 입력 자료에 없음. 교차 검증을 했다면 감정인이 결과를 첨부해야 함.")
     steps = rows(run_summary.get("steps"))
     if not steps:
@@ -197,7 +210,7 @@ def build_korean_expert_report(
     manifest_rows = [_manifest_name_and_sha256(item) for item in rows(submission_manifest.get("items"))]
     manifest_summary = mapping(submission_manifest.get("summary"))
     steps = rows(run_summary.get("steps"))
-    flags = _validation_flags(run_summary)
+    validation = _validation_lines(run_summary)
     bookmark_rows = _bookmark_rows(case_payload)
     case_summary = mapping(case_payload.get("summary"))
 
@@ -221,7 +234,7 @@ def build_korean_expert_report(
         "## 2. 감정물의 내역 및 인계·인수",
         "",
         f"- 분석 대상 루트: {markdown_code(_text(run_summary.get('root')))}",
-        f"- 분석 모드: {markdown_code(_text(run_summary.get('mode')))}",
+        f"- 분석 모드: {markdown_text(label(MODE_LABELS, _text(run_summary.get('mode'))))}",
         f"- 산출물 디렉터리: {markdown_code(_text(run_summary.get('output_dir')))}",
         f"- 인계 증거 항목 수: {manifest_summary.get('hashed_item_count', 0)}",
         f"- 제출 해시 목록 생성 시각: {markdown_text(generated_at)} (인계·인수 시각이 아님)",
@@ -258,12 +271,12 @@ def build_korean_expert_report(
     if steps:
         for step in steps:
             lines.append(
-                f"  - {markdown_code(_text(step.get('name')))}: {markdown_text(_text(step.get('status')))} "
-                f"(output={markdown_code(_text(step.get('output'), '-'))})"
+                f"  - {step_text(_text(step.get('name')))}: {markdown_text(label(STATUS_LABELS, _text(step.get('status'))))}"
+                + (f", 산출물 {markdown_code(step['output'])}" if step.get("output") else "")
             )
     else:
         lines.append("  - 절차 정보 없음")
-    lines.append("- 검증 상태: " + (", ".join(flags) if flags else "실행 기록에 없음"))
+    lines.append("- 파서 결과 대조 기록: " + ("; ".join(validation) if validation else "실행 기록에 없음"))
     lines += run_record_sections(run_summary, run_audit, number="3")
     lines += [
         "## 4. 감정 결과",
@@ -289,7 +302,7 @@ def build_korean_expert_report(
         "",
         "## 6. 제한사항",
         "",
-        *_limitation_lines(run_summary, run_audit, flags),
+        *_limitation_lines(run_summary, run_audit, validation),
         "",
         "## 7. 결론",
         "",

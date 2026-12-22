@@ -274,22 +274,21 @@ class D26ScanScopeSummaryTests(D26RunMixin, unittest.TestCase):
         self.assertEqual(summary["scanned_file_count"], 10)
         self.assertEqual(documents["not_indexed_status_counts"], {"binary-rejected": 2})
         expected = (
-            f"Files scanned: {summary['scanned_file_count']}  "
-            f"Doc candidates: {summary['document_candidate_count']}  "
-            f"Docs indexed: {documents['indexed_with_text_count']}  "
-            f"Docs not indexed: {summary['document_candidate_count'] - documents['indexed_with_text_count']}"
-            " (binary-rejected 2)  "
-            f"Docs keyword matches: {summary['document_match_count']}  "
-            f"File candidates: {summary['file_candidate_count']}"
+            f"스캔 파일: {summary['scanned_file_count']}  "
+            f"문서 후보: {summary['document_candidate_count']}  "
+            f"텍스트 색인: {documents['indexed_with_text_count']}  "
+            f"미색인: {summary['document_candidate_count'] - documents['indexed_with_text_count']}"
+            " (이진 본문 제외 2건)  "
+            f"키워드 일치: {summary['document_match_count']}  "
+            f"파일 후보: {summary['file_candidate_count']}"
         )
         self.assertIn(expected, self.stdout.splitlines())
-        self.assertIn("Files scanned: 10  Doc candidates: 4  Docs indexed: 2  Docs not indexed: 2", expected)
-        self.assertNotIn("Docs matches:", self.stdout)
+        self.assertIn("스캔 파일: 10  문서 후보: 4  텍스트 색인: 2  미색인: 2", expected)
 
     def test_report_overview_states_scanned_files_and_unindexed_documents(self) -> None:
         report = (self.output / "rapidtriage-run-report.md").read_text(encoding="utf-8")
         self.assertIn("- 스캔 파일: 10", report)
-        self.assertIn("- 문서 후보: 4 (텍스트 색인 2, 미색인 2 [binary-rejected 2], 암호화 0, 키워드 일치 0)", report)
+        self.assertIn("- 문서 후보: 4 (텍스트 색인 2, 미색인 2 [이진 본문 제외 2건], 암호화 0, 키워드 일치 0)", report)
 
     def test_summary_line_falls_back_without_per_status_split(self) -> None:
         payload = {
@@ -300,11 +299,11 @@ class D26ScanScopeSummaryTests(D26RunMixin, unittest.TestCase):
         }
         self.assertEqual(
             runops.format_scan_scope_line(payload),
-            "Files scanned: 7  Doc candidates: 3  Docs indexed: 1  Docs not indexed: 2 (encrypted 2)  "
-            "Docs keyword matches: 1  File candidates: 2",
+            "스캔 파일: 7  문서 후보: 3  텍스트 색인: 1  미색인: 2 (암호화 2건)  "
+            "키워드 일치: 1  파일 후보: 2",
         )
-        markdown = apply_report_disclosures("# r\n\n- Document matches: 1\n", {**payload, "plan": None})
-        self.assertIn("- 스캔 파일: 7\n- 문서 후보: 3 (텍스트 색인 1, 미색인 2 [encrypted 2]", markdown)
+        markdown = apply_report_disclosures("# r\n\n- 문서 키워드 일치: 1\n", {**payload, "plan": None})
+        self.assertIn("- 스캔 파일: 7\n- 문서 후보: 3 (텍스트 색인 1, 미색인 2 [암호화 2건]", markdown)
 
 
 @unittest.skipUnless(HAS_FASTAPI, "fastapi is required for RapidTriage API tests")

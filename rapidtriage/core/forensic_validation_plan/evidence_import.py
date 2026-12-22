@@ -54,6 +54,8 @@ def import_forensic_validation_evidence_manifest(
             updated["status"] = "external-evidence-populated"
             updated["evidence_paths"] = evidence_paths
             updated["hash_requirements"] = normalized_manifest_hash_requirements(record, evidence_paths)
+            for key in ("trusted_reference_tool", "trusted_reference_tool_version"):
+                updated[key] = str(record.get(key) or "")
             updated.pop("smoke_fixture_notice", None)
             updated["external_evidence_notice"] = {
                 "kind": "external-validation-evidence",

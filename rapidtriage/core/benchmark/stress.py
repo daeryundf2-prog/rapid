@@ -9,6 +9,7 @@ from pathlib import Path
 
 from ..docs import write_result
 from ..forensic_accuracy import build_accuracy_gate
+from ..independent_reference import not_validated
 from .claims import performance_commercial_uplift_evidence
 from .constants import (
     DEFAULT_STRESS_SIZE_TB,
@@ -531,7 +532,7 @@ def stress_functional_profile(
         "status": "runbook-generated-real-hardware-evidence-required",
         "implemented": True,
         "usable": True,
-        "validated": True,
+        **not_validated(),
         "ready_for_commercial_claim": False,
         "controls": {
             "scenario_sizes_tb": [scenario.get("size_tb") for scenario in scenarios],

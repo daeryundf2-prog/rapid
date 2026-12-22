@@ -17,7 +17,6 @@ from ..recovery import (
     VALIDATION_PARTIAL,
     VALIDATION_REJECTED,
     VALIDATION_UNVERIFIED,
-    VALIDATION_VALIDATED,
     build_recovery_record,
 )
 from .signatures import (
@@ -276,14 +275,14 @@ def carve_buffer(
 _RECOVERY_BY_STATUS: dict[str, tuple[str, str, str, str]] = {
     STATUS_FOOTER_VALIDATED: (
         CANDIDATE_KIND_CARVED,
-        VALIDATION_VALIDATED,
+        VALIDATION_PARTIAL,
         "signature-footer",
-        "Validated at signature level only; internal structure and "
+        "Header and footer signatures match; internal structure and "
         "content integrity are not verified.",
     ),
     STATUS_LENGTH_FIELD: (
         CANDIDATE_KIND_CARVED,
-        VALIDATION_VALIDATED,
+        VALIDATION_PARTIAL,
         "length-field",
         "Boundary derived from the format's declared length field; "
         "internal page structure is not verified.",

@@ -20,8 +20,9 @@ from ..docs import run_docs_search
 from ..files import run_files_scan
 from ..indicators import build_indicator_summary
 from ..input_root import InputRoot, derive_child_input_root
+from ..task_labels import TASK_LABELS
 from ..timeline import run_timeline
-from .plan import REASON_OPTION_OFF, TASK_LABELS, iter_tasks, utc_now
+from .plan import REASON_OPTION_OFF, iter_tasks, utc_now
 from .steps import annotate_step
 
 __all__ = [

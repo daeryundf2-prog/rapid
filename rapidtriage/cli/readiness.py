@@ -261,6 +261,9 @@ def handle_forensic_validation_pack_assess(args: argparse.Namespace, parser: arg
             print(f"Datasets: {payload['ready_dataset_count']}/{payload['dataset_count']} validation-ready")
             print(f"Commercial-ready datasets: {payload['commercial_ready_dataset_count']}/{payload['dataset_count']}")
             print(f"Ready for validated gate: {payload['ready_for_validated_gate']}")
+            for item in payload["dataset_results"]:
+                if item["validated_missing"]:
+                    print(f"검증됨으로 표시할 수 없음({item['dataset_id']}): {', '.join(item['validated_missing'])}")
             print(f"Ready for commercial grade: {payload['ready_for_commercial_grade']}")
             if payload.get("remaining_blockers"):
                 print("Remaining blockers:")

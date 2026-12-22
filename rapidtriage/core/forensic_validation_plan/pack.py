@@ -89,6 +89,8 @@ def build_validation_dataset_template(row: Mapping[str, object]) -> dict[str, ob
         "corpus_requirement": str(row.get("corpus") or ""),
         "trusted_oracle": str(row.get("oracle") or ""),
         "trusted_reference_tools": trusted_reference_tools_for_number(number),
+        "trusted_reference_tool": "",
+        "trusted_reference_tool_version": "",
         "required_checks": list(row.get("required_checks") or []),
         "evidence_paths": {
             "source_evidence": "",
@@ -110,7 +112,7 @@ def build_validation_dataset_template(row: Mapping[str, object]) -> dict[str, ob
         "pass_fail_contract": [
             "source_evidence path exists and hash matches manifest",
             "rapid_output contains item-specific normalized rows",
-            "trusted_reference_output is produced by a recognized independent tool or hand-labeled fixture",
+            "trusted_reference_output is produced by an independent tool named with its version, and its SHA-256 is recorded",
             "row_level_diff_output has zero unexpected missing rows, extra rows, or field mismatches",
             "limitations and reportability blockers remain present when evidence is incomplete",
         ],

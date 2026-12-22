@@ -812,7 +812,7 @@ class RapidTriageOpsTests(unittest.TestCase):
             self.assertEqual(uplift["item_numbers"], [66])
             self.assertTrue(uplift["implemented"])
             self.assertTrue(uplift["usable"])
-            self.assertTrue(uplift["validated"])
+            self.assertFalse(uplift["validated"])
             self.assertFalse(uplift["commercial_grade_ready"])
             self.assertIn("p50/p95 search latency", " ".join(uplift["large_data_controls"]))
             self.assertIn("report-grade validation plan", " ".join(uplift["large_data_controls"]))
@@ -2278,6 +2278,8 @@ class RapidTriageOpsTests(unittest.TestCase):
             root = Path(tmp_dir)
             evidence = root / "evtx-known-answer.diff.json"
             evidence.write_text('{"status":"pass"}', encoding="utf-8")
+            reference = root / "evtxecmd.csv"
+            reference.write_bytes(b"EventRecordID,EventID\n1001,4624\n")
             validation_package = root / "validation.json"
             validation_package.write_text(
                 json.dumps(
@@ -2292,6 +2294,14 @@ class RapidTriageOpsTests(unittest.TestCase):
                                     "backlog_items": [1],
                                     "evidence_paths": [str(evidence)],
                                     "evidence_paths_present": True,
+                                    "independent_references": [
+                                        {
+                                            "tool": "EvtxECmd",
+                                            "version": "1.5.0.0",
+                                            "path": reference.name,
+                                            "sha256": hashlib.sha256(reference.read_bytes()).hexdigest(),
+                                        }
+                                    ],
                                 }
                             ]
                         },
@@ -2383,8 +2393,10 @@ class RapidTriageOpsTests(unittest.TestCase):
             [str(validation_package_a.resolve()), str(validation_package_b.resolve())],
         )
         item_26 = next(item for item in payload["all_items"] if item["number"] == 26)
-        self.assertTrue(item_26["maturity_gates"]["validated"]["passed"])
-        self.assertEqual(item_26["next_required_gate"], "commercial_grade")
+        self.assertFalse(item_26["maturity_gates"]["validated"]["passed"])
+        self.assertIn("독립 도구 비교 결과가 없음", item_26["maturity_gates"]["validated"]["remaining"])
+        self.assertEqual(item_26["next_required_gate"], "validated")
+        self.assertEqual(summary["independently_validated_item_numbers"], [])
 
     def test_commercial_readiness_requires_present_validation_evidence_paths(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
@@ -2433,8 +2445,8 @@ class RapidTriageOpsTests(unittest.TestCase):
             item for item in payload["all_items"]
             if 1 <= int(item["number"]) <= 25
         ]
-        self.assertTrue(all(item["maturity_gates"]["validated"]["passed"] for item in validated_items))
-        self.assertTrue(all(item["next_required_gate"] == "commercial_grade" for item in validated_items))
+        self.assertFalse(any(item["maturity_gates"]["validated"]["passed"] for item in validated_items))
+        self.assertTrue(all(item["next_required_gate"] == "validated" for item in validated_items))
         self.assertFalse(payload["commercial_claim_allowed"])
         self.assertEqual(payload["claim_discipline_profile"]["item_number"], 45)
         self.assertIn(
@@ -2625,6 +2637,9 @@ class RapidTriageOpsTests(unittest.TestCase):
                 "row_level_diff_output": str(diff),
                 "reviewer_signoff": str(signoff),
             }
+            dataset["trusted_reference_tool"] = "EvtxECmd"
+            dataset["trusted_reference_tool_version"] = "1.5.0.0"
+            dataset["hash_requirements"]["trusted_reference_output_sha256"] = hashlib.sha256(reference.read_bytes()).hexdigest()
             pack_path.write_text(json.dumps(pack_payload, ensure_ascii=False, indent=2), encoding="utf-8")
 
             stdout = io.StringIO()
@@ -2774,8 +2789,8 @@ class RapidTriageOpsTests(unittest.TestCase):
             assessment = payload["assessment"]
             self.assertEqual(assessment["batch_count"], 24)
             self.assertEqual(assessment["dataset_count"], 120)
-            self.assertEqual(assessment["ready_dataset_count"], 120)
-            self.assertTrue(assessment["ready_for_validated_gate"])
+            self.assertEqual(assessment["ready_dataset_count"], 0)
+            self.assertFalse(assessment["ready_for_validated_gate"])
             self.assertEqual(assessment["external_ready_dataset_count"], 0)
             self.assertFalse(assessment["ready_for_external_validated_gate"])
             self.assertEqual(assessment["commercial_ready_dataset_count"], 0)
@@ -2809,7 +2824,7 @@ class RapidTriageOpsTests(unittest.TestCase):
 
             self.assertEqual(exit_code, 2)
             payload = json.loads(stdout.getvalue())
-            self.assertEqual(payload["ready_dataset_count"], 120)
+            self.assertEqual(payload["ready_dataset_count"], 0)
             self.assertEqual(payload["external_ready_dataset_count"], 0)
             self.assertFalse(payload["ready_for_external_validated_gate"])
 
@@ -2865,6 +2880,8 @@ class RapidTriageOpsTests(unittest.TestCase):
                         {
                             "dataset_id": dataset_id,
                             "item_number": dataset["item_number"],
+                            "trusted_reference_tool": "Plaso",
+                            "trusted_reference_tool_version": "20240308",
                             "evidence_paths": {
                                 "source_evidence": str(Path(dataset_id) / source.name),
                                 "rapid_output": str(Path(dataset_id) / rapid.name),

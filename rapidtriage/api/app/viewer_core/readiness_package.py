@@ -70,7 +70,7 @@ def commercial_readiness_validation_package_profile(path: Path | None) -> dict[s
         "size_bytes": stat.st_size,
         "sha256": digest,
         "warning": (
-            "Internal fixture validation can satisfy validated maturity only; it does not allow commercial-grade claims."
+            "Internal fixtures were made by Rapid itself, so they satisfy neither validated nor commercial-grade maturity."
             if path == DEFAULT_INTERNAL_VALIDATION_PACKAGE
             else "Custom validation package is attached; commercial-grade still depends on trusted diffs and blocker removal."
         ),

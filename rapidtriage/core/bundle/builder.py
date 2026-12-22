@@ -157,7 +157,7 @@ def build_submission_bundle(
         run_audit=run_audit,
         case_payload=case_payload,
         submission_manifest=manifest,
-        metadata={"title": title or case_payload.get("title") or "RapidTriage submission bundle"},
+        metadata={"title": title or case_payload.get("title") or "디지털 증거 검토 번들"},
         attachments=BUNDLE_MEMBERS,
         attachments_note=BUNDLE_CONTENT_NOTE,
     )
