@@ -45,6 +45,7 @@ export interface ExportEntry {
   status: string;
   item_count?: number | null;
   download_url: string;
+  sha256?: string | null;
 }
 
 export interface RunDashboard {

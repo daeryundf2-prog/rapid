@@ -4,19 +4,53 @@ import { downloadFile } from "../../api/client";
 import { getRunDashboard } from "../../api/dashboard";
 import { Icon } from "../../icons";
 import { useTimezone } from "../../state/hooks";
+import { writeClipboard } from "../../utils/clipboard";
 import { formatTimestamp } from "../../utils/time";
 import { useExportCount } from "../case/exports";
 import { CardError, CardLoading } from "../dashboard/Card";
 import { formatCount } from "../grid/gridUtils";
 
-export function ExportHistory({ runId }: { runId: string }) {
-  const { timezone } = useTimezone();
+function useExportHistory(runId: string) {
   const exportCount = useExportCount((s) => s.count);
-  const history = useQuery({
+  return useQuery({
     queryKey: ["export-history", runId, exportCount],
     queryFn: () => getRunDashboard(runId),
     retry: false,
   });
+}
+
+export function BundleHash({ runId }: { runId: string }) {
+  const bundle = useExportHistory(runId).data?.exports.find((entry) => entry.type === "reviewer-bundle");
+  if (!bundle?.sha256) return null;
+  const { name, sha256 } = bundle;
+  return (
+    <p className="report-bundle-hash" data-testid="bundle-sha256">
+      <span>{name}의 SHA-256입니다. 따로 적어 두고, 받은 사람이 받은 ZIP의 값과 같은지 확인하게 하세요.</span>
+      <code>{sha256}</code>
+      <button
+        type="button"
+        className="button ghost"
+        aria-label="리뷰어 번들 SHA-256 복사"
+        data-testid="bundle-sha256-copy"
+        onClick={() => {
+          writeClipboard(sha256).then(
+            () => announce("SHA-256을 복사했습니다"),
+            (error: unknown) =>
+              announce(`복사하지 못했습니다: ${error instanceof Error ? error.message : String(error)}`, {
+                politeness: "assertive",
+              }),
+          );
+        }}
+      >
+        복사
+      </button>
+    </p>
+  );
+}
+
+export function ExportHistory({ runId }: { runId: string }) {
+  const { timezone } = useTimezone();
+  const history = useExportHistory(runId);
   if (history.isPending) return <CardLoading />;
   if (history.isError) return <CardError error={history.error} />;
   const entries = history.data.exports;

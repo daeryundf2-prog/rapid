@@ -15,6 +15,7 @@ import { messageOf } from "./messageOf";
 import { NO_APPLIED_RUN_PLAN } from "./RunPlanGroupsField";
 import { caseRunBody, caseRunFormReason, DEFAULT_RUN_FORM, type RunForm, validateRunForm } from "./runForm";
 import { summarizeRunRequest } from "./runSummary";
+import { OUTPUT_BLOCKED_REASON, useOutputCheck } from "./useOutputCheck";
 import {
   type CaseInfoForm,
   caseBody,
@@ -117,6 +118,12 @@ export function useCaseWizard({
     : undefined;
   const toRun = runnableDrafts(sortedDrafts, freshChecks);
   const registerOnly = sortedDrafts.filter((draft) => freshChecks[draft.key]?.runnable === false);
+  const output = useOutputCheck({
+    roots: step === 2 ? toRun.map((draft) => draft.path.trim()) : [],
+    outputDir: runForm.outputDir.trim() || info.caseRoot.trim(),
+    mode: runForm.mode,
+    readOnly: runForm.readOnly,
+  });
   const submitReason = busy
     ? "처리 중입니다"
     : runIsActive && toRun.length > 0
@@ -126,7 +133,8 @@ export function useCaseWizard({
         uncheckedReason ??
         checkProblem ??
         runReason ??
-        outputDirReason(runForm.outputDir, toRun.length));
+        outputDirReason(runForm.outputDir, toRun.length) ??
+        (output.verdict?.level === "block" ? OUTPUT_BLOCKED_REASON : undefined));
   const previewBody = caseRunBody(runForm, "");
   const summary = summarizeRunRequest(previewBody as unknown as Record<string, unknown>);
 
@@ -139,8 +147,10 @@ export function useCaseWizard({
     setBusy(true);
     setError("");
     const state: Progress = { ...progress, evidence: { ...progress.evidence }, runs: { ...progress.runs } };
-    let stage = "케이스 만들기";
+    let stage = "출력 폴더 확인";
     try {
+      if (!(await output.verify())) return;
+      stage = "케이스 만들기";
       if (!state.caseId) {
         const created = await createCase(caseBody(info));
         state.caseId = created.case_id;
@@ -262,6 +272,7 @@ export function useCaseWizard({
     toRun,
     registerOnly,
     summary,
+    output: output.verdict,
   };
 }
 

@@ -140,7 +140,7 @@ describe("App shell", () => {
     await waitFor(() => expect(screen.getByTestId("status-connection").textContent).toBe("연결됨"));
   });
 
-  it("top bar: brand mark, case, search with its options inside, ⌘K, then only colour mode + help (S7)", () => {
+  it("top bar: brand mark, case, search with its options inside, ⌘K, then only settings + help (S7)", () => {
     renderApp();
     // The global search is offered once a case is open (review #14).
     expect(screen.getByTestId("topbar").querySelector(".global-search")).toBeNull();
@@ -155,7 +155,7 @@ describe("App shell", () => {
     expect(screen.getByTestId("palette-button").getAttribute("aria-keyshortcuts")).toBe("Control+K");
     const actions = topbar.querySelector(".topbar-actions") as HTMLElement;
     expect(Array.from(actions.querySelectorAll("button")).map((b) => b.dataset.testid)).toEqual([
-      "theme-menu",
+      "settings-button",
       "help-button",
     ]);
     // 리뷰보드 / 보고 are rail stages; density lives in the grid's column menu.

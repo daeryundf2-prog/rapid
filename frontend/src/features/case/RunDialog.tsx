@@ -10,6 +10,7 @@ import { ReasonButton } from "./ReasonButton";
 import { RunOptionsFields } from "./RunOptionsFields";
 import { RunPlanGroupsField } from "./RunPlanGroupsField";
 import { buildRunBody, DEFAULT_RUN_FORM, firstRunFormError, type RunForm, validateRunForm } from "./runForm";
+import { OUTPUT_BLOCKED_REASON, useOutputCheck } from "./useOutputCheck";
 
 export function RunDialog({
   runIsActive,
@@ -29,11 +30,19 @@ export function RunDialog({
 
   const errors = validateRunForm(form);
   const invalidReason = firstRunFormError(errors);
-  const submitReason = runIsActive ? "실행 중 처리 작업이 있습니다" : invalidReason;
+  const output = useOutputCheck({
+    roots: form.root.trim() ? [form.root.trim()] : [],
+    outputDir: form.outputDir.trim(),
+    mode: form.mode,
+    readOnly: form.readOnly,
+  });
+  const blockedReason = output.verdict?.level === "block" ? OUTPUT_BLOCKED_REASON : undefined;
+  const submitReason = runIsActive ? "실행 중 처리 작업이 있습니다" : (invalidReason ?? blockedReason);
 
   const start = useMutation({
-    mutationFn: () => createRun(buildRunBody(form)),
+    mutationFn: async () => ((await output.verify()) ? createRun(buildRunBody(form)) : null),
     onSuccess: (job) => {
+      if (!job) return;
       void queryClient.invalidateQueries({ queryKey: ["runs"] });
       onNotice?.("처리 작업을 시작했습니다.");
       navigate({ runId: job.run_id, collection: "intake" });
@@ -84,6 +93,7 @@ export function RunDialog({
           onChange={set}
           advanced={advanced}
           onAdvancedChange={setAdvanced}
+          output={output.verdict}
         />
 
         <RunPlanGroupsField

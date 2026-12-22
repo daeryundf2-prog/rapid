@@ -155,7 +155,7 @@ describe("ntfs-meta image picker selects files; $MFT input (Q-P1-6)", () => {
     const select = screen.getByLabelText("입력 종류") as HTMLSelectElement;
     expect([...select.options].map((o) => o.textContent)).toEqual([
       "자동 감지",
-      "디스크 이미지(Sleuth Kit으로 추출)",
+      "디스크 이미지($MFT·USN·$LogFile을 꺼내 파싱)",
       "추출한 $MFT 파일(바로 파싱)",
     ]);
   });

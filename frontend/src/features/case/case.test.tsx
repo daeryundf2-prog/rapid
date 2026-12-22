@@ -9,7 +9,7 @@ import { ImportDialog } from "./ImportDialog";
 import { ReportDialog } from "./ReportDialog";
 import { RunDialog } from "./RunDialog";
 import { buildRunBody, DEFAULT_RUN_FORM, validateRunForm } from "./runForm";
-import { mockFetch, renderWithQuery } from "./testUtils";
+import { mockFetch, type RecordedCall, renderWithQuery } from "./testUtils";
 
 /** Field names of RunCreateRequest in rapidtriage/api/app/models.py. */
 const RUN_CREATE_FIELDS = [
@@ -118,8 +118,8 @@ describe("RunDialog", () => {
     expect(submit.getAttribute("aria-disabled")).toBeNull();
     fireEvent.click(submit);
     await waitFor(() => expect(onClose).toHaveBeenCalled());
-    const post = calls.find((c) => c.method === "POST");
-    expect(post?.url).toBe("/api/runs");
+    const post = calls.find((c) => c.url === "/api/runs");
+    expect(post?.method).toBe("POST");
     expect(post?.body).toEqual({
       root: "D:/case/img.E01",
       mode: "hacking",
@@ -137,6 +137,35 @@ describe("RunDialog", () => {
       wait: false,
     });
     expect(window.location.hash).toBe("#/case/new1/intake");
+  });
+
+  it("does not start while the output folder cannot be used, and says why beside the field", async () => {
+    const reason = "출력 폴더가 증거 폴더 안에 있습니다. 다른 폴더를 지정하세요.";
+    const { calls } = mockFetch({
+      "POST /api/run-output-check": (call: RecordedCall) =>
+        (call.body as { output_dir: string | null }).output_dir === "D:/ev/out"
+          ? { output_dir: "D:/ev/out", level: "block", message: reason, writable: false }
+          : { output_dir: "D:/out", level: "ok", message: "결과를 저장할 수 있습니다.", writable: true },
+      "POST /api/runs": { run_id: "new1", status: "queued" },
+    });
+    const onClose = vi.fn();
+    renderWithQuery(<RunDialog runIsActive={false} onClose={onClose} />);
+    fireEvent.change(screen.getByLabelText(/증거 경로/), { target: { value: "D:/ev" } });
+    const field = screen.getByLabelText(/출력 폴더/);
+    fireEvent.change(field, { target: { value: "D:/ev/out" } });
+    const submit = screen.getByRole("button", { name: "실행" });
+    fireEvent.click(submit);
+    const message = await screen.findByText(reason);
+    expect(field.getAttribute("aria-describedby")).toBe(message.id);
+    expect(field.getAttribute("aria-invalid")).toBe("true");
+    expect(submit.getAttribute("aria-disabled")).toBe("true");
+    expect(calls.some((c) => c.url === "/api/runs")).toBe(false);
+    expect(onClose).not.toHaveBeenCalled();
+
+    fireEvent.change(field, { target: { value: "D:/out" } });
+    await screen.findByText("결과를 저장할 수 있습니다.");
+    fireEvent.click(submit);
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
   });
 
   it("is blocked while a run is active", () => {
@@ -235,7 +264,7 @@ describe("ReportDialog / export commands", () => {
     URL.revokeObjectURL = vi.fn();
     renderWithQuery(<ReportDialog runId="r1" runIsActive={false} onClose={() => undefined} />);
     await screen.findByText("보고서 포함 3건");
-    fireEvent.change(screen.getByLabelText("보고서 형식"), { target: { value: "docx" } });
+    fireEvent.change(screen.getByLabelText("파일 형식"), { target: { value: "docx" } });
     fireEvent.change(screen.getByLabelText(/보고서 제목/), { target: { value: "최종" } });
     fireEvent.click(screen.getByRole("button", { name: "내보내기" }));
     await waitFor(() => expect(calls.some((c) => c.url.endsWith("/case-report/file/docx"))).toBe(true));
@@ -246,6 +275,40 @@ describe("ReportDialog / export commands", () => {
       investigator: null,
       include_all: false,
       max_items: 5000,
+    });
+  });
+
+  it("offers the 감정서 template with the limits the server states and sends its own fields", async () => {
+    const template = (id: string, name: string, limit: string) => ({
+      id,
+      name,
+      scope: `${name} 내용`,
+      limits: [limit],
+    });
+    const { calls } = mockFetch({
+      "GET /api/runs/r1/review-counts": review(1),
+      "GET /api/case-report/templates": {
+        templates: [
+          template("legal-handoff", "법률 검토용", "검토용 초안"),
+          template("korean-expert", "감정서 초안", "서명 전에는 효력 없음"),
+        ],
+      },
+      "POST /api/runs/r1/case-report": { report_path: "/o/r.md", exports: {} },
+      "GET /api/runs/r1/case-report/file/html": new Response("x", { status: 200 }),
+    });
+    URL.createObjectURL = vi.fn(() => "blob:x");
+    URL.revokeObjectURL = vi.fn();
+    renderWithQuery(<ReportDialog runId="r1" runIsActive={false} onClose={() => undefined} />);
+    await screen.findByText("검토용 초안");
+    expect(screen.queryByLabelText(/감정기관/)).toBeNull();
+    fireEvent.change(screen.getByLabelText("보고서 양식"), { target: { value: "korean-expert" } });
+    expect(screen.getByTestId("report-template-limits").textContent).toContain("서명 전에는 효력 없음");
+    fireEvent.change(screen.getByLabelText(/감정기관/), { target: { value: "합성 기관" } });
+    fireEvent.click(screen.getByRole("button", { name: "내보내기" }));
+    await waitFor(() => expect(calls.some((c) => c.url.endsWith("/case-report/file/html"))).toBe(true));
+    expect(calls.find((c) => c.method === "POST")?.body).toMatchObject({
+      template: "korean-expert",
+      organization: "합성 기관",
     });
   });
 

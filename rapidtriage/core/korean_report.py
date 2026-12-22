@@ -36,6 +36,13 @@ from .report_text import (
 )
 
 TEMPLATE_ID = "korean-expert"
+TEMPLATE_NAME = "감정서 초안"
+TEMPLATE_SCOPE = "감정물 내역, 감정 방법과 도구, 감정 결과, 법적 검토 대조표, 제한사항을 감정서 순서로 담음"
+TEMPLATE_LIMITS = (
+    "감정인이 검토하고 서명하기 전에는 감정서로서 효력이 없는 초안입니다.",
+    "압수·인계 과정, 봉인, 쓰기방지 장치 사용은 처리 기록에 없으므로 감정인이 확인해 적어야 합니다.",
+    "다른 도구와 대조한 결과는 들어 있지 않습니다.",
+)
 MANIFEST_TABLE_LIMIT = 50
 BOOKMARK_SOURCE_LABELS = {
     "files": "파일 목록",

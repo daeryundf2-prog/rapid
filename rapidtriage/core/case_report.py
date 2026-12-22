@@ -11,7 +11,12 @@ from xml.sax.saxutils import escape as xml_escape
 
 from .audit import compute_sha256
 from .korean_report import TEMPLATE_ID as KOREAN_EXPERT_TEMPLATE_ID
-from .korean_report import build_korean_expert_report
+from .korean_report import (
+    TEMPLATE_LIMITS,
+    TEMPLATE_NAME,
+    TEMPLATE_SCOPE,
+    build_korean_expert_report,
+)
 from .report_markdown import (
     CONTROL_PICTURES,
     MarkdownTable,
@@ -350,6 +355,24 @@ TEMPLATES = {
     "technical-appendix": ("기술 부록 포함", "법률 검토용 내용에 처리 상한, 경고, 입력 경로를 더함"),
     "hash-only": ("해시 목록", "제출 증거의 해시와 처리 기록만 담음. 분석 내용은 싣지 않음"),
 }
+
+
+REVIEW_DRAFT_LIMIT = "검토용 초안입니다. 내용과 시각, 해시를 확인하고 고친 뒤 제출하세요."
+
+
+def report_templates() -> list[dict[str, object]]:
+    """The report templates an examiner can pick, each with what it holds and its limits."""
+    return [
+        {"id": template, "name": name, "scope": scope, "limits": [REVIEW_DRAFT_LIMIT]}
+        for template, (name, scope) in TEMPLATES.items()
+    ] + [
+        {
+            "id": KOREAN_EXPERT_TEMPLATE_ID,
+            "name": TEMPLATE_NAME,
+            "scope": TEMPLATE_SCOPE,
+            "limits": list(TEMPLATE_LIMITS),
+        }
+    ]
 
 
 def template_name(template: str) -> str:

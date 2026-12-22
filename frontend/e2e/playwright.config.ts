@@ -1,4 +1,5 @@
 import { defineConfig } from "@playwright/test";
+import { reviewerAsked } from "./helpers";
 
 const baseURL = `http://127.0.0.1:${process.env.RAPIDTRIAGE_E2E_PORT || "8791"}`;
 
@@ -15,5 +16,6 @@ export default defineConfig({
   },
   use: {
     baseURL,
+    storageState: reviewerAsked(baseURL),
   },
 });

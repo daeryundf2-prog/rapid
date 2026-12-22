@@ -2,11 +2,17 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { getRunProblems } from "../../api/cases";
 import { ApiError } from "../../api/client";
 import { useRunPlan } from "../../api/runPlan";
-import { type DirectReadStats, normalizeRunStatus, RETRYABLE_RUN_STATUSES } from "../../api/runs";
+import {
+  type DirectReadStats,
+  normalizeRunStatus,
+  RETRYABLE_RUN_STATUSES,
+  shownRunStatus,
+} from "../../api/runs";
 import { RUNS_QUERY_KEY } from "../../api/runsProgress";
 import { RUN_MODE_LABEL, runDisplayName } from "../../app/collections";
 import { CommandButton } from "../../commands/CommandButton";
 import { StatusBadge } from "../../components/Badge";
+import { RunFailureNote } from "../../components/RunFailure";
 import { progressText as runProgressText, staleText } from "../../shell/runProgressText";
 import { useRoute, useRuns, useTimezone } from "../../state/hooks";
 import { isRunActive } from "../../state/slices/runs";
@@ -114,6 +120,7 @@ export function ProcessPage() {
   const elapsed = run ? elapsedOf(run, now) : "—";
   const runStatus = normalizeRunStatus(run?.status);
   const active = isRunActive(run);
+  const errors = run?.progress?.error_count ?? run?.problem_counts?.error;
   const retryable = RETRYABLE_RUN_STATUSES.has(runStatus);
   return (
     <section className="stage-page" aria-labelledby="process-run-title" data-testid="process-page">
@@ -123,7 +130,7 @@ export function ProcessPage() {
           <dl className="stage-dl">
             <dt>상태</dt>
             <dd data-testid="process-run-status">
-              <StatusBadge status={String(run.status)} />
+              <StatusBadge status={shownRunStatus(run)} />
               {runStatus === "interrupted" ? <span className="process-run-note"> · 서버 재시작</span> : null}
               {staleText(run, now) ? (
                 <span className="process-run-note is-warn"> · {staleText(run, now)}</span>
@@ -145,10 +152,15 @@ export function ProcessPage() {
                 <dd>{progress}</dd>
               </>
             ) : null}
-            <dt>오류</dt>
-            <dd>{run.progress?.error_count ?? 0}</dd>
+            {errors === undefined ? null : (
+              <>
+                <dt>오류</dt>
+                <dd>{formatCount(errors)}</dd>
+              </>
+            )}
           </dl>
         ) : null}
+        {run ? <RunFailureNote run={run} /> : null}
         {run ? (
           <details className="stage-details" data-testid="process-run-more">
             <summary>자세히</summary>

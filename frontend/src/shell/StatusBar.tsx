@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { announce } from "../a11y";
-import { normalizeRunStatus, RETRYABLE_RUN_STATUSES } from "../api/runs";
+import { normalizeRunStatus, RETRYABLE_RUN_STATUSES, shownRunStatus } from "../api/runs";
 import type { RunWithProgress } from "../api/runsProgress";
 import { runDisplayName } from "../app/collections";
 import { CommandButton } from "../commands/CommandButton";
@@ -68,7 +68,7 @@ function RunProgress({ run }: { run: RunWithProgress }) {
   return (
     <div className="status-run" data-testid="status-run">
       <span className="status-group" title={`처리 작업 ${run.run_id}`}>
-        <StatusBadge status={String(run.status)} />
+        <StatusBadge status={shownRunStatus(run)} />
         {text ? (
           <span className="status-text status-plan" title={text}>
             <span>

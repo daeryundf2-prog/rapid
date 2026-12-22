@@ -1,6 +1,8 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { koCompare, listCases } from "../../api/cases";
-import { deleteRun, listRuns, type RunListItem } from "../../api/runs";
+import { deleteRun, listRuns, type RunListItem, shownRunStatus } from "../../api/runs";
+import { statusLabel } from "../../components/Badge";
+import { RunIssues } from "../../components/RunFailure";
 import { navigate } from "../tree/adapter";
 import { useCaseDialogs } from "./dialogs";
 import { ErrorText } from "./ErrorText";
@@ -9,16 +11,6 @@ import { ReasonButton } from "./ReasonButton";
 import { runDeleteBlockedReason } from "./runDeleteRule";
 
 export { runDeleteBlockedReason };
-
-const STATUS_LABEL: Record<string, string> = {
-  queued: "대기",
-  running: "실행 중",
-  completed: "완료",
-  failed: "실패",
-  cancelled: "취소됨",
-  canceled: "취소됨",
-  interrupted: "중단됨",
-};
 
 export function runLabel(run: RunListItem): string {
   const root = run.request?.root || run.request?.output_dir || "";
@@ -52,7 +44,7 @@ function RunRow({
           onClose();
         }}
       >
-        {label} · {STATUS_LABEL[run.status] ?? run.status}
+        {label} · {statusLabel(shownRunStatus(run))}
       </button>
       <ReasonButton
         aria-label={`${label} 삭제`}
@@ -61,6 +53,7 @@ function RunRow({
       >
         삭제
       </ReasonButton>
+      <RunIssues run={run} name={label} />
     </li>
   );
 }

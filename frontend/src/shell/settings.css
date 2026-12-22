@@ -1,0 +1,47 @@
+.settings-popover {
+  width: min(380px, calc(100vw - var(--space-6)));
+  max-height: min(80vh, 680px);
+}
+
+.settings-themes {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--space-1) var(--space-3);
+}
+
+.settings-themes > label:first-child {
+  grid-column: 1 / -1;
+}
+
+.settings-themes > label,
+.settings-switch {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 24px;
+  color: var(--text);
+  font-size: var(--fs-body);
+  cursor: pointer;
+}
+
+.settings-switch:has([aria-disabled="true"]) {
+  color: var(--text-muted);
+  cursor: not-allowed;
+}
+
+.settings-help,
+.settings-version {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: var(--fs-table-aux);
+}
+
+.settings-version {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-3);
+}
+
+.settings-version a {
+  color: var(--accent);
+}

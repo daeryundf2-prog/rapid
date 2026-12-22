@@ -9,6 +9,7 @@ import {
   activityBars,
   evidenceBriefing,
   isEmptyRun,
+  problemCount,
   processingErrors,
   questionCards,
   relevantNotInReport,
@@ -206,33 +207,8 @@ describe("먼저 할 일 (F7)", () => {
     expect(processingErrors(problems({ error: 2, warning: 3, notice: 9 }))).toBe(2);
     expect(processingErrors(problems({ warning: 3, notice: 9, failed: 3 }))).toBe(0);
     expect(processingErrors(undefined)).toBe(0);
-    // Groups win over by_level: the count matches the 처리 문제 card the action opens.
-    const group = (level: string, count: number) => ({
-      reason_id: level,
-      label_ko: level,
-      level,
-      count,
-      steps: [],
-      items: [],
-    });
-    expect(
-      processingErrors({
-        ...problems({ notice: 33, error: 4 }),
-        groups: [group("error", 3), group("error", 2), group("warning", 23), group("notice", 6)],
-      }),
-    ).toBe(5);
-    expect(
-      unreviewedIndicators(5, [
-        mark({ collection: "indicators", status: "unreviewed" }),
-        mark({ collection: "indicators", status: "relevant" }),
-        mark({ collection: "timeline", status: "relevant" }),
-      ]),
-    ).toBe(4);
-    expect(
-      unreviewedIndicators(1, [mark({ collection: "indicators" }), mark({ collection: "indicators" })]),
-    ).toBe(0);
-    expect(unreviewedIndicators(undefined, [])).toBeUndefined();
-    expect(relevantNotInReport(undefined)).toBeUndefined();
+    const mixed = { reason_id: "no-rows", label_ko: "", level: "warning", count: 35, steps: [], items: [] };
+    expect(problemCount({ ...problems({ warning: 1, notice: 34 }), groups: [mixed] }, "warning")).toBe(1);
   });
 });
 

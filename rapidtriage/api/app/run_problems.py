@@ -27,6 +27,13 @@ PROBLEM_MAX_LIMIT = 5000
 
 LEVEL_RANK = {"error": 0, "warning": 1, "notice": 2}
 
+
+def _level(value: object) -> str:
+    # WHY: the run summary format writes "failed" for a gap found in the evidence results; the list says 오류 for it.
+    level = str(value or "")
+    return "error" if level in ("failed", "fail") else level
+
+
 #: (reason_id, label_ko, pattern) — first match wins; order matters.
 WARNING_REASONS: tuple[tuple[str, str, re.Pattern[str]], ...] = (
     ("row-truncated", "행 단위 절단 (원문 일부만 보존)", re.compile(r"행 단위 절단")),
@@ -76,21 +83,70 @@ def _warnings(summary: Mapping[str, object]) -> list[Mapping[str, object]]:
     return [item for item in warnings or [] if isinstance(item, Mapping)]
 
 
-def collect_problem_items(store: RunJobStore, run_id: str, job: RunJob) -> list[dict[str, Any]]:
-    """Every problem item ``{reason_id, source, step, level, message}`` in summary order."""
+def summary_problem_items(summary: Mapping[str, object]) -> list[dict[str, Any]]:
+    """The problem items the run summary holds itself: warnings, failing silent-failure checks, failed and skipped steps."""
     items: list[dict[str, Any]] = []
-    summary = job.summary
-    if summary is None:
-        if job.status in ("failed", "cancelled", "canceled"):
-            reason = "run-failed" if job.status == "failed" else "run-cancelled"
-            items.append({"reason_id": reason, "source": "run", "step": "", "level": "error",
-                          "message": job.error or ("처리 작업이 실패했습니다" if reason == "run-failed" else "처리 작업이 취소되었습니다")})
-        return items
     for warning in _warnings(summary):
         message = str(warning.get("message") or "")
-        level = str(warning.get("level") or "warning")
+        level = _level(warning.get("level") or "warning")
         items.append({"reason_id": classify_warning(message, level), "source": "warning",
                       "step": str(warning.get("step") or ""), "level": level, "message": message})
+    silent = summary.get("silent_failure_detection")
+    if isinstance(silent, Mapping) and isinstance(silent.get("checks"), list):
+        for check in silent["checks"]:
+            if not isinstance(check, Mapping):
+                continue
+            level = _level(check.get("level"))
+            if level in ("pass", "") and not check.get("requires_review"):
+                continue
+            detail = str(check.get("detail") or "")
+            message = f"{check.get('id') or ''}: {check.get('message') or ''}" + (f" ({detail})" if detail else "")
+            items.append({"reason_id": "silent-failure", "source": "silent_failure",
+                          "step": "silent-failure-detector", "level": "error" if level == "error" else "warning",
+                          "message": message})
+    steps = summary.get("steps")
+    if isinstance(steps, list):
+        for step in steps:
+            if not isinstance(step, Mapping):
+                continue
+            status = str(step.get("status") or "")
+            if status == "skipped":
+                reason, level = "step-skipped", "notice"
+                message = str(step.get("disabled_reason") or step.get("message") or "건너뜀")
+            elif "fail" in status:
+                reason, level = "step-failed", "error"
+                message = str(step.get("error") or step.get("message") or status)
+            else:
+                continue
+            items.append({"reason_id": reason, "source": "step", "step": str(step.get("name") or ""),
+                          "level": level, "message": message})
+    return items
+
+
+def problem_level_counts(summary: Mapping[str, object]) -> dict[str, int]:
+    """``by_level`` of :func:`build_run_problems` for errors and warnings, without opening an output file."""
+    counts = {"error": 0, "warning": 0}
+    for item in summary_problem_items(summary):
+        if item["level"] in counts:
+            counts[item["level"]] += 1
+    counts["error"] += sum(
+        int(step.get("parser_error_count") or 0)
+        for step in summary.get("steps") or []
+        if isinstance(step, Mapping) and str(step.get("name")).startswith("artifacts-")
+    )
+    return counts
+
+
+def collect_problem_items(store: RunJobStore, run_id: str, job: RunJob) -> list[dict[str, Any]]:
+    """Every problem item ``{reason_id, source, step, level, message}`` of the run."""
+    summary = job.summary
+    if summary is None:
+        if job.status not in ("failed", "cancelled", "canceled"):
+            return []
+        failure = job.stated_failure
+        return [{"reason_id": "run-failed" if failure else "run-cancelled", "source": "run", "step": "", "level": "error",
+                 "message": f"{failure['cause']} {failure['action']}" if failure else "처리 작업이 취소되었습니다"}]
+    items = summary_problem_items(summary)
     # Steps already count each provider's parser errors: outputs with a recorded 0 are not opened
     # (24 artifact JSONs, some tens of MB, on a real run).
     recorded_errors = {
@@ -117,37 +173,9 @@ def collect_problem_items(store: RunJobStore, run_id: str, job: RunJob) -> list[
                 message = error if isinstance(error, str) else json.dumps(error, ensure_ascii=False)
                 reason = error.get("reason") if isinstance(error, Mapping) else None
                 reason_id = PARSER_ERROR_REASON_IDS.get(str(reason), "parser-error")
+                omitted = error.get("truncated_row_errors") if isinstance(error, Mapping) else None
                 items.append({"reason_id": reason_id, "source": "parser_error", "step": f"artifacts-{kind}",
-                              "level": "error", "message": message})
-    silent = summary.get("silent_failure_detection")
-    if isinstance(silent, Mapping) and isinstance(silent.get("checks"), list):
-        for check in silent["checks"]:
-            if not isinstance(check, Mapping):
-                continue
-            level = str(check.get("level") or "")
-            if level in ("pass", "") and not check.get("requires_review"):
-                continue
-            detail = str(check.get("detail") or "")
-            message = f"{check.get('id') or ''}: {check.get('message') or ''}" + (f" ({detail})" if detail else "")
-            items.append({"reason_id": "silent-failure", "source": "silent_failure",
-                          "step": "silent-failure-detector", "level": "error" if level == "fail" else "warning",
-                          "message": message})
-    steps = summary.get("steps")
-    if isinstance(steps, list):
-        for step in steps:
-            if not isinstance(step, Mapping):
-                continue
-            status = str(step.get("status") or "")
-            if status == "skipped":
-                reason, level = "step-skipped", "notice"
-                message = str(step.get("disabled_reason") or step.get("message") or "건너뜀")
-            elif "fail" in status:
-                reason, level = "step-failed", "error"
-                message = str(step.get("error") or step.get("message") or status)
-            else:
-                continue
-            items.append({"reason_id": reason, "source": "step", "step": str(step.get("name") or ""),
-                          "level": level, "message": message})
+                              "level": "error", "message": message, "count": 1 + int(omitted or 0)})
     return items
 
 
@@ -160,7 +188,7 @@ def group_problems(items: list[dict[str, Any]], *, limit: int) -> list[dict[str,
             {"reason_id": reason_id, "label_ko": ALL_REASON_LABELS.get(reason_id, reason_id), "level": item["level"],
              "count": 0, "steps": [], "items": []},
         )
-        group["count"] += 1
+        group["count"] += item.get("count", 1)
         if LEVEL_RANK.get(str(item["level"]), 3) < LEVEL_RANK.get(str(group["level"]), 3):
             group["level"] = item["level"]
         if item["step"] and item["step"] not in group["steps"]:
@@ -184,11 +212,11 @@ def build_run_problems(store: RunJobStore, run_id: str, *, reason_id: str | None
     groups = group_problems(items, limit=limit)
     by_level: dict[str, int] = {}
     for item in items:
-        by_level[str(item["level"])] = by_level.get(str(item["level"]), 0) + 1
+        by_level[str(item["level"])] = by_level.get(str(item["level"]), 0) + item.get("count", 1)
     return {
         "command": "run.problems",
         "run_id": run_id,
-        "total": len(items),
+        "total": sum(by_level.values()),
         "by_level": by_level,
         "limit": limit,
         "groups": groups,

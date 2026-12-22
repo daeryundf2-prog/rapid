@@ -6,7 +6,7 @@ Every runner calls an existing core function and only adapts its output to
 * ``carve`` -- ``core.carving`` (signature selection + ``_scan_source``, the
   same per-file scan ``run_bounded_carving`` uses), one source file per unit;
 * ``vsc-discover`` / ``vsc-compare`` / ``vsc-extract`` -- ``core.vsc``;
-* ``ntfs-meta`` -- ``core.ntfs_metadata.extract_ntfs_metadata`` (Sleuth Kit)
+* ``ntfs-meta`` -- ``core.ntfs_metadata.extract_ntfs_metadata`` (Sleuth Kit, or the built-in reader without it)
   and the native ``parse_mft_record_headers`` / ``parse_usn_record_scan``
   parsers plus ``resolve_mft_bounded_path`` for full paths;
 * ``ocr-batch`` -- the ``pytesseract`` + ``imread_unicode_safe`` engine the

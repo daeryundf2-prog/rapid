@@ -5,6 +5,7 @@
 
 import { useCallback } from "react";
 import { useShallow } from "zustand/react/shallow";
+import { normalizeRunStatus } from "../api/runs";
 import type { CollectionId } from "../contracts/collection";
 import type { ExplorerView, Route } from "../router";
 import type { PanelLayout } from "./slices/prefs";
@@ -50,6 +51,13 @@ export function useRuns() {
       currentRun: currentRun(s),
     })),
   );
+}
+
+export function useRunWithoutResults(runId: string | null): boolean {
+  return useAppStore((s) => {
+    const run = runId ? s.runs.find((item) => item.run_id === runId) : undefined;
+    return normalizeRunStatus(run?.status) === "failed" && !run?.outputs;
+  });
 }
 
 export function useArtifactRunRevision(runId: string | null) {

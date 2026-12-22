@@ -1,6 +1,8 @@
 import { useState } from "react";
+import { shownRunStatus } from "../../api/runs";
 import { runDisplayName } from "../../app/collections";
 import { StatusBadge, statusLabel } from "../../components/Badge";
+import { RunIssues } from "../../components/RunFailure";
 import { chipToneOf, ToneChip } from "../../components/ToneChip";
 import { serializeRoute } from "../../router";
 import { formatElapsed } from "../../shell/runProgressText";
@@ -129,7 +131,7 @@ export function ProcessPanel() {
           const elapsed = elapsedOf(run, now);
           const label = [
             parts.detail ? `${parts.name} · ${parts.detail}` : parts.name,
-            statusLabel(String(run.status)),
+            statusLabel(shownRunStatus(run)),
             `소요 ${elapsed}`,
             errors > 0 ? `오류 ${errors}` : "",
           ]
@@ -154,10 +156,14 @@ export function ProcessPanel() {
                     </>
                   ) : null}
                 </span>
-                <StatusBadge status={String(run.status)} />
+                <StatusBadge status={shownRunStatus(run)} />
                 <span className="badge muted">{elapsed}</span>
                 {errors > 0 ? <span className="badge muted">오류 {errors}</span> : null}
               </a>
+              <RunIssues
+                run={current ? { ...run, failure: null } : run}
+                name={parts.detail ? `${parts.name} · ${parts.detail}` : parts.name}
+              />
             </li>
           );
         })}

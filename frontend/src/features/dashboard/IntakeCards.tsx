@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import type { CollectionId } from "../../contracts/collection";
+import { useRunWithoutResults } from "../../state/hooks";
 import { emit, intakeCardOpened } from "../../telemetry/telemetry";
 import { useSearchState } from "../case/searchState";
 import { Card, CardEmpty, CardError, type CardLayoutState, CardLoading } from "./Card";
@@ -54,6 +55,7 @@ export function IntakeCards({
   // WHY: a run without a case has no evidence list or case memo; 사건 정보 says how linking adds them.
   const linked = Boolean(intake.caseId);
   const casePending = snapshot.isPending || (linked && intake.detail.isPending);
+  const noResults = useRunWithoutResults(runId);
   const unanalyzed = intake.problems.data?.unanalyzed;
   const disclosures = completed && summary.data ? disclosureItems(summary.data) : [];
   const toCheck = disclosures.filter((item) => item.tone === "warn").length;
@@ -93,9 +95,13 @@ export function IntakeCards({
 
       {card(
         "unanalyzed",
-        unanalyzed ? `${unanalyzed.total.toLocaleString("ko-KR")}건` : undefined,
+        unanalyzed && !noResults ? `${unanalyzed.total.toLocaleString("ko-KR")}건` : undefined,
         !runFinished ? (
           <CardEmpty title="분석 못 한 데이터">{WAIT_FOR_RUN}</CardEmpty>
+        ) : noResults ? (
+          <CardEmpty title="분석 못 한 데이터">
+            처리가 실패해 세지 못했습니다. 아무것도 분석되지 않은 것으로 보세요.
+          </CardEmpty>
         ) : intake.problems.isPending ? (
           <CardLoading />
         ) : intake.problems.isError || !intake.problems.data ? (

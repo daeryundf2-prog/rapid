@@ -27,6 +27,7 @@ from ...core.case import (
 )
 from ...core.case_report import (
     case_report_export_paths,
+    report_templates,
     write_case_report_exports,
 )
 from ...core.jobs import RunJobStore
@@ -348,6 +349,12 @@ def _register_submission_routes(router: APIRouter, store: RunJobStore) -> None:
 
 def _register_case_report_routes(router: APIRouter, store: RunJobStore) -> None:
     """The case report and the reviewer bundle."""
+
+    @router.get("/api/case-report/templates")
+    def list_case_report_templates() -> dict[str, object]:
+        """The ``template`` values of ``POST …/case-report``, with what each holds and its limits (Korean)."""
+        return {"templates": report_templates()}
+
 
     @router.post("/api/runs/{run_id}/case-report")
     def create_case_report(run_id: str, request: CaseReportCreateRequest, http_request: Request) -> dict[str, object]:

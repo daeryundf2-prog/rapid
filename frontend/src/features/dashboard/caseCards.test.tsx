@@ -84,7 +84,7 @@ const snapshotLinked = {
 const problems = {
   run_id: "r1",
   total: 23,
-  by_level: { warning: 3, notice: 20 },
+  by_level: { warning: 3, notice: 22 },
   limit: 20,
   groups: [
     {

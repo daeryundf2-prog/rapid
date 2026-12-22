@@ -25,6 +25,7 @@ from typing import Any
 from fastapi import HTTPException
 
 from ...core.audit import REPLACE_ATTEMPTS, REPLACE_RETRY_SECONDS, write_text_atomic
+from ...core.bundle import recorded_archive_sha256
 from ...core.case_report import case_report_export_paths
 from ...core.jobs import RunJob, RunJobStore, read_output_json
 from ...core.run.profiles import RUN_PROFILES
@@ -331,9 +332,11 @@ def build_export_history(store: RunJobStore, run_id: str, job: RunJob) -> list[d
             )
         bundle_zip = default_reviewer_bundle_dir_path(store, run_id).with_suffix(".zip")
         if bundle_zip.is_file():
-            entries.append(
-                _file_entry(bundle_zip, kind="reviewer-bundle", label="리뷰어 번들", download_url=f"{base}/reviewer-bundle/file")
+            entry = _file_entry(
+                bundle_zip, kind="reviewer-bundle", label="리뷰어 번들", download_url=f"{base}/reviewer-bundle/file"
             )
+            entry["sha256"] = recorded_archive_sha256(bundle_zip)
+            entries.append(entry)
         manifest = default_submission_manifest_path(store, run_id)
         if manifest.is_file():
             entries.append(

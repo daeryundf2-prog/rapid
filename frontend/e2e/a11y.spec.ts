@@ -282,26 +282,25 @@ test("colour mode: follows the OS until chosen; the top-bar menu picks a mode by
   await expect(html).toHaveAttribute("data-theme", "dark");
   const bgDark = await background();
   expect(bgDark).not.toBe(bgLight);
-  // Top-bar menu, keyboard only: focus the trigger, open with Enter, move to 고대비 다크, pick it.
-  const trigger = page.getByTestId("theme-menu");
+  const trigger = page.getByTestId("settings-button");
   await trigger.focus();
   await page.keyboard.press("Enter");
-  const menu = page.getByRole("menu", { name: /색상 모드/ });
-  await expect(menu.getByRole("menuitemradio", { name: /시스템 설정 따르기/ })).toHaveAttribute(
-    "aria-checked",
-    "true",
-  );
-  await page.keyboard.press("ArrowDown"); // 다크
-  await page.keyboard.press("ArrowDown"); // 라이트
-  await page.keyboard.press("ArrowDown"); // 고대비 다크
-  await page.keyboard.press("Enter");
-  await expect(html).toHaveAttribute("data-theme", "hc-dark");
+  const settings = page.getByRole("dialog", { name: "설정" });
+  const follow = settings.getByRole("radio", { name: /시스템 설정 따르기/ });
+  await expect(follow).toBeChecked();
+  await expect(follow).toBeFocused();
+  for (const mode of ["dark", "light", "hc-dark"]) {
+    await page.keyboard.press("ArrowDown");
+    await expect(html).toHaveAttribute("data-theme", mode);
+  }
+  await page.keyboard.press("Escape");
+  await expect(settings).toHaveCount(0);
   await expect(trigger).toBeFocused();
-  await expect(trigger).toHaveAttribute("aria-label", "색상 모드: 고대비 다크");
   // The OS no longer decides; the choice survives a reload.
   await page.emulateMedia({ colorScheme: "light" });
   await page.reload();
   await expect(html).toHaveAttribute("data-theme", "hc-dark");
+  await trigger.click();
   for (const [name, mode] of [
     [/고대비 라이트/, "hc-light"],
     [/색약 안전/, "cvd"],
@@ -309,8 +308,7 @@ test("colour mode: follows the OS until chosen; the top-bar menu picks a mode by
     [/^라이트/, "light"],
     [/시스템 설정 따르기/, "light"],
   ] as const) {
-    await trigger.click();
-    await menu.getByRole("menuitemradio", { name }).click();
+    await settings.getByRole("radio", { name }).check();
     await expect(html).toHaveAttribute("data-theme", mode);
   }
   // Print always uses the light palette (white paper), whatever the mode.

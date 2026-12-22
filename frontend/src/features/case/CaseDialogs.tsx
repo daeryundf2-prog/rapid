@@ -30,6 +30,7 @@ import { ReasonButton } from "./ReasonButton";
 import { RunOptionsFields } from "./RunOptionsFields";
 import { caseRunBody, caseRunFormReason, DEFAULT_RUN_FORM, type RunForm, validateRunForm } from "./runForm";
 import { summarizeRunRequest } from "./runSummary";
+import { OUTPUT_BLOCKED_REASON, useOutputCheck } from "./useOutputCheck";
 import {
   CASE_TYPE_SUGGESTIONS,
   type CaseInfoForm,
@@ -452,14 +453,21 @@ export function AddRunDialog({
   const chosen = evidence.find((item) => item.citation_id === evidenceId);
   const body = caseRunBody(form, evidenceId);
   const summary = summarizeRunRequest(body as unknown as Record<string, unknown>);
+  const output = useOutputCheck({
+    roots: chosen ? [chosen.path] : [],
+    outputDir: form.outputDir.trim() || (detail.data?.case_root ?? ""),
+    mode: form.mode,
+    readOnly: form.readOnly,
+  });
   const reason = runIsActive
     ? "실행 중 처리 작업이 있습니다"
     : !evidenceId
       ? "증거를 고르세요"
-      : caseRunFormReason(form);
+      : (caseRunFormReason(form) ?? (output.verdict?.level === "block" ? OUTPUT_BLOCKED_REASON : undefined));
   const start = useMutation({
-    mutationFn: () => createCaseRun(caseId, body),
+    mutationFn: async () => ((await output.verify()) ? createCaseRun(caseId, body) : null),
     onSuccess: (result) => {
+      if (!result) return;
       invalidateCase(queryClient, caseId);
       void queryClient.invalidateQueries({ queryKey: ["runs"] });
       onNotice?.(`증거 ${chosen?.evidence_number ?? ""} 처리 작업을 시작했습니다.`);
@@ -520,6 +528,7 @@ export function AddRunDialog({
         advanced={advanced}
         onAdvancedChange={setAdvanced}
         idPrefix={`${id}-run`}
+        output={output.verdict}
       />
       <table className="data-table dash-table" aria-label="처리 옵션 요약">
         <tbody>

@@ -120,7 +120,7 @@ def case_access_dependency(policy_file: Path, workspace: CaseWorkspace, store: R
         if not isinstance(actor, str) or not actor:
             raise _deny()
         method = request.method
-        if method == "GET" and route in {"/api/whoami", "/api/health"}:
+        if method == "GET" and route in {"/api/whoami", "/api/health", "/api/case-report/templates"}:
             return
         grants = _load_actor_grants(policy_file, actor)
         readable_cases = frozenset(grants)

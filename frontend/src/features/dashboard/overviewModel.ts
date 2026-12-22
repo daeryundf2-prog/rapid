@@ -53,16 +53,13 @@ export interface TodoInput {
   marksTruncated?: boolean;
 }
 
-// WHY: processing warnings and notices are not evidence questions; only error groups (as the 처리 문제 list labels them) reach the first screen.
+// WHY: processing warnings and notices are not evidence questions; only errors reach the first screen.
 export function processingErrors(problems: RunProblems | undefined): number {
   return problemCount(problems, "error");
 }
 
 export function problemCount(problems: RunProblems | undefined, level: string): number {
-  if (!problems) return 0;
-  if (problems.groups.length)
-    return problems.groups.reduce((sum, group) => (group.level === level ? sum + group.count : sum), 0);
-  return problems.by_level[level] ?? 0;
+  return problems?.by_level[level] ?? 0;
 }
 
 // WHY: briefing lines routed to 처리 repeat the processing state that 먼저 할 일 already reports once; evidence lines stay.

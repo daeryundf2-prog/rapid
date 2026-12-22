@@ -8,7 +8,7 @@ import { useTimezone } from "../../state/hooks";
 import { useAppStore } from "../../state/store";
 import { Modal } from "../case/Modal";
 import { notifyReviewApplied } from "../grid/reviewActions";
-import { currentReviewer } from "../review/author";
+import { currentReviewer, nameReviewerOnce } from "../review/author";
 import { toIsoBounds } from "../views/timelineRange";
 import {
   type ActionSelection,
@@ -79,7 +79,11 @@ export function ActionDialog({ target, onClose }: { target: ActionDialogTarget; 
     setBusy(true);
     setError(null);
     try {
-      const result = await markRows(target.runId, request);
+      await nameReviewerOnce();
+      const result = await markRows(target.runId, {
+        ...request,
+        actor: { kind: "human", name: currentReviewer() },
+      });
       notifyReviewApplied(target.runId);
       const message = `${(result.updated_count ?? count).toLocaleString("ko-KR")}건을 '${statusLabel}'(으)로 표시했습니다`;
       announce(message);

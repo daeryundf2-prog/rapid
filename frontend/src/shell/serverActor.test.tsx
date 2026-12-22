@@ -2,8 +2,9 @@
 
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { Whoami } from "../api/support";
 import { WAIT_FOR } from "../features/grid/testSupport";
-import { ServerActor, serverActorText, type Whoami } from "./ServerActor";
+import { ServerActor, serverActorText } from "./ServerActor";
 
 function renderWith(body: Whoami | null, status = 200) {
   const fetchMock = vi.fn(

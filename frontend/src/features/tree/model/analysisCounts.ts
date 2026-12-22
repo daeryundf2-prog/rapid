@@ -85,21 +85,9 @@ const EXTRACTION_TARGET_LABELS: Readonly<Record<string, string>> = {
   boot: "$Boot",
 };
 
-/** Reason of an ntfs-meta job that read only $Boot because Sleuth Kit is missing (R6 S2). */
-export const BOOT_ONLY_NATIVE_REASON =
-  "Sleuth Kit이 없어 $Boot만 읽음 — $MFT·USN·$LogFile 미추출. Sleuth Kit(mmls·fls·icat)을 PATH에 설치한 뒤 NTFS 메타 분석을 다시 실행하세요";
-
-/**
- * Why an ntfs-meta sub-view is empty because its input was never extracted: the Sleuth Kit-less
- * $Boot-only fallback (`extraction_status: "boot-only-native"`), else the job's `summary.skipped`
- * entry of the source's target ("$MFT 추출 안 됨 — <사유>").
- */
 function skippedExtraction(summary: Record<string, unknown>, sources: readonly string[]): string | undefined {
   const targets = new Set(sources.flatMap((source) => SOURCE_EXTRACTION_TARGETS[source] ?? []));
   if (!targets.size) return undefined;
-  if (summary.extraction_status === "boot-only-native" && !(targets.size === 1 && targets.has("boot"))) {
-    return BOOT_ONLY_NATIVE_REASON;
-  }
   const skipped = Array.isArray(summary.skipped) ? summary.skipped : [];
   for (const entry of skipped) {
     if (!entry || typeof entry !== "object") continue;

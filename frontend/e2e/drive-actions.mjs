@@ -169,7 +169,8 @@ export async function performStep(page, step, options) {
     }
     case "fill":
     case "filter":
-      await target.fill(step.value);
+      if (await target.evaluate((el) => el.tagName === "SELECT")) await target.selectOption(step.value);
+      else await target.fill(step.value);
       if (step.action === "filter") await target.press("Enter");
       break;
     case "selectRows": {

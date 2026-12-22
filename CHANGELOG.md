@@ -4,6 +4,17 @@
 
 ### Added
 
+- The console explains failures and gives support without a terminal. A failed, interrupted or
+  partial run shows its Korean cause and next action in the run list, the intake page and the
+  processing page, with the code and the recorded error text folded; a run with errors or warnings
+  shows their count, linked to 처리 문제. The top bar's colour menu is now 설정: colour mode, reviewer
+  name, the usage-record switch with its state, version, the Korean manual and 지원 파일 받기
+  (`GET /api/support-bundle`). The first verdict or note without a reviewer name asks for it once.
+  New runs check the output folder first and show the reason beside the field. The report dialog
+  offers every template with its limits (`GET /api/case-report/templates`), 감정서 초안 included, and
+  the reviewer bundle's SHA-256 is shown where it is made. `GET /api/runs` adds `problem_counts`;
+  `failure` is also set for partial and interrupted runs. 처리 문제 counts each item by its own level:
+  a failed result check is an error, and notices are no longer counted as warnings.
 - The viewer finds a word in a whole text file, not only in the 2 MB it shows
   (파일 전체에서 찾기), with progress, cancel and resume; a hit opens in hex at its
   byte offset. `GET /source-search` decodes text files over 2 MB as the viewer
