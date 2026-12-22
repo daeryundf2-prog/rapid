@@ -84,7 +84,8 @@ class CrashReportFileTests(unittest.TestCase):
         bundle = crash.export_crash_report_bundle(written["crash_id"], output_dir=self.root)
         with zipfile.ZipFile(bundle["bundle_path"]) as archive:
             text = b"".join(archive.read(name) for name in archive.namelist())
-            self.assertEqual(archive.read(f"{written['crash_id']}.json"), Path(written["path"]).read_bytes())
+            exported = json.loads(archive.read(f"{written['crash_id']}.json"))
+        self.assertEqual((exported["crash_id"], exported["context"]["attempts"]), (written["crash_id"], [{"db_password": "<redacted>", "n": 1}]))
         self.assertNotIn(b"s3cr3t", text)
 
 
