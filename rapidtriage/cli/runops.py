@@ -209,17 +209,8 @@ def _replay_input_file(candidates: list[Path], expected_sha256: str) -> Path | N
     return None
 
 
-def apply_replay_audit(args: argparse.Namespace, parser: argparse.ArgumentParser):
-    """Load the run settings recorded in a run audit into ``args``.
-
-    Every recorded option replaces the command-line value (only ROOT and
-    --output-dir come from the command line), and every recorded input
-    revision is located and checked before the run starts: a known-good feed
-    is read from the archived copy beside the audit, else from its original
-    path, and only when the bytes still hash to the audited SHA-256; a rules
-    file likewise. A revised feed or rules file stops the replay here.
-    Returns the rule set to use (``None`` without rules)."""
-    audit_path = resolved_path(args.replay_audit)
+def _load_run_audit(audit_path: Path, parser: argparse.ArgumentParser) -> tuple[dict, Mapping[str, object]]:
+    """The audit record of a finished run and the options it recorded."""
     try:
         audit = json.loads(audit_path.read_text(encoding="utf-8"))
         options = audit["provenance"]["options"]
@@ -227,6 +218,10 @@ def apply_replay_audit(args: argparse.Namespace, parser: argparse.ArgumentParser
         parser.error(f"--replay-audit: 실행 감사 기록을 읽을 수 없습니다 ({exc})")
     if audit.get("command") != "run" or not isinstance(options, Mapping):
         parser.error("--replay-audit: rapidtriage run 감사 기록(rapidtriage-run-audit.json)이 아닙니다")
+    return audit, options
+
+
+def _apply_recorded_options(args: argparse.Namespace, parser: argparse.ArgumentParser, options: Mapping[str, object]) -> None:
     args.mode = options.get("mode")
     args.input_kind = options.get("input_kind")
     for name in ("dry_run", "read_only", "extract", "overwrite", "hide_known_good", "columnar_store", "carve"):
@@ -245,7 +240,10 @@ def apply_replay_audit(args: argparse.Namespace, parser: argparse.ArgumentParser
     args.live_fingerprint_listing = (options.get("fingerprint_listing") or {}).get("requested") == "live"
     args.kakaotalk_memory = bool(options.get("memory_residue", True))  # WHY: Legacy receipts omit it; all modes ran it.
     args.resume = False
-    collector_options = options.get("collector_options") or {}
+
+
+def _restore_collector_options(args: argparse.Namespace, parser: argparse.ArgumentParser, collector_options: object) -> None:
+    """Set the recorded collector options on ``args``, refusing any that cannot be replayed exactly."""
     if not isinstance(collector_options, dict) or not all(isinstance(v, dict) for v in collector_options.values()):
         parser.error("--replay-audit: invalid collector_options")
     # WHY: Replay must preserve the original run's chain of custody.
@@ -279,11 +277,15 @@ def apply_replay_audit(args: argparse.Namespace, parser: argparse.ArgumentParser
             parser.error(f"--replay-audit: message_catalog_path {catalog}: cannot verify SHA-256 {expected or '(unrecorded)'}")
     args.replay_collector_options = collector_options
     args.eventlog_evtx_engine = eventlog_options.get("evtx_engine")
+
+
+def _replay_known_good_feeds(options: Mapping[str, object], audit_dir: Path, parser: argparse.ArgumentParser) -> list[str]:
+    """A readable copy of every recorded known-good feed whose bytes match the audited SHA-256."""
     # A current receipt can explicitly attest to an empty folder at run start.
     empty_snapshot = options.get("known_good_feed_snapshot_version") == 1 and options.get("known_good_hash_feed_files") == []
     if options.get("known_good_hash_feeds") and not options.get("known_good_hash_feed_files") and not empty_snapshot:
         parser.error("--replay-audit: 감사 기록에 알려진 정상 해시 목록의 판본(SHA-256)이 없어 같은 목록을 특정할 수 없습니다.")
-    archive_dir = audit_path.parent / KNOWN_GOOD_FEED_ARCHIVE_DIR_NAME
+    archive_dir = audit_dir / KNOWN_GOOD_FEED_ARCHIVE_DIR_NAME
     feeds: list[str] = []
     for record in options.get("known_good_hash_feed_files") or []:
         expected = str(record.get("sha256") or "")
@@ -298,52 +300,48 @@ def apply_replay_audit(args: argparse.Namespace, parser: argparse.ArgumentParser
                 "같은 판본을 찾을 수 없습니다. 목록이 개정되었거나 보관 사본이 없습니다."
             )
         feeds.append(str(found))
-    args.known_good_hash_feed = feeds
-    rule_set = None
-    if options.get("rules"):
-        rules_record = next(
-            (item for item in audit["provenance"].get("input_files") or [] if item.get("label") == "rules"), {}
+    return feeds
+
+
+def _replay_rule_set(options: Mapping[str, object], provenance: Mapping[str, object], parser: argparse.ArgumentParser):
+    """The recorded rules file, loaded only when its bytes match the audited SHA-256."""
+    rules_record = next(
+        (item for item in provenance.get("input_files") or [] if item.get("label") == "rules"), {}
+    )
+    rules_path = _replay_input_file([Path(str(options["rules"]))], str(rules_record.get("sha256") or ""))
+    if rules_path is None:
+        parser.error(f"--replay-audit: 감사 기록의 규칙 파일 {options['rules']}과 같은 판본을 찾을 수 없습니다.")
+    try:
+        return load_rule_set(rules_path)
+    except (OSError, ValueError, RuleConfigError) as exc:
+        parser.error(f"--replay-audit: invalid rules file: {exc}")
+
+
+def _replay_source_image(
+    recorded_image: Mapping[str, object], given: str | None, parser: argparse.ArgumentParser,
+) -> dict[str, object]:
+    """The recorded source image (or its new path ``given``) after checking its SHA-256."""
+    expected = str(recorded_image["sha256"])
+    image = resolved_path(given) if given else Path(str(recorded_image.get("path") or ""))
+    if not image.is_file():
+        parser.error(
+            f"--replay-audit: 감사 기록의 원본 이미지 {recorded_image.get('path')} (SHA-256 {expected})를 찾을 수 없습니다. "
+            "옮긴 이미지는 --source-image 경로로 지정하세요."
         )
-        rules_path = _replay_input_file([Path(str(options["rules"]))], str(rules_record.get("sha256") or ""))
-        if rules_path is None:
-            parser.error(f"--replay-audit: 감사 기록의 규칙 파일 {options['rules']}과 같은 판본을 찾을 수 없습니다.")
-        try:
-            rule_set = load_rule_set(rules_path)
-        except (OSError, ValueError, RuleConfigError) as exc:
-            parser.error(f"--replay-audit: invalid rules file: {exc}")
-    recorded_image = options.get("source_image")
-    if isinstance(recorded_image, Mapping) and recorded_image.get("sha256"):
-        expected = str(recorded_image["sha256"])
-        given = getattr(args, "source_image", None)
-        image = resolved_path(given) if given else Path(str(recorded_image.get("path") or ""))
-        if not image.is_file():
-            parser.error(
-                f"--replay-audit: 감사 기록의 원본 이미지 {recorded_image.get('path')} (SHA-256 {expected})를 찾을 수 없습니다. "
-                "옮긴 이미지는 --source-image 경로로 지정하세요."
-            )
-        actual = known_good_feed_sha256(image)
-        if actual != expected:
-            parser.error(
-                f"--replay-audit: 원본 이미지 {image}의 SHA-256 {actual or '읽을 수 없음'}이 감사 기록의 {expected}와 다릅니다. "
-                "같은 원본 이미지가 아니면 재생하지 않습니다."
-            )
-        args.source_image_record = {"path": str(image), "sha256": actual, "size": image.stat().st_size}
-    # The replay's audit names the audited run; its review decisions are carried after the run.
-    fingerprint_receipts = [
-        item for item in (audit.get("integrity") or {}).get("generated_outputs") or []
-        if isinstance(item, Mapping) and item.get("label") == "run-fingerprint"
-    ]
-    args.replay_of = {
-        "fingerprint_file_sha256": fingerprint_receipts[0].get("sha256") if len(fingerprint_receipts) == 1 else None,
-        "audit": str(audit_path),
-        "audit_sha256": known_good_feed_sha256(audit_path),
-        "output_dir": str(audit_path.parent),
-        "recorded_output_dir": str(options.get("output_dir") or ""),
-        "recorded_scan_scope_root": str(options.get("scan_scope_root") or ""),
-    }
+    actual = known_good_feed_sha256(image)
+    if actual != expected:
+        parser.error(
+            f"--replay-audit: 원본 이미지 {image}의 SHA-256 {actual or '읽을 수 없음'}이 감사 기록의 {expected}와 다릅니다. "
+            "같은 원본 이미지가 아니면 재생하지 않습니다."
+        )
+    return {"path": str(image), "sha256": actual, "size": image.stat().st_size}
+
+
+def _warn_replay_build_differences(options: Mapping[str, object], evtx_engine: str | None) -> None:
+    """Warn on stderr when the replaying build or native engines differ from the recorded ones."""
     recorded_build = options.get("tool_build") if isinstance(options.get("tool_build"), Mapping) else {}
     # The replay runs with the audited eventlog option (set above), so compare that selection.
-    current_build = run_tool_build_identity(args.eventlog_evtx_engine)
+    current_build = run_tool_build_identity(evtx_engine)
     if recorded_build and recorded_build.get("package_source_sha256") != current_build["package_source_sha256"]:
         print(
             "경고: 감사 기록과 다른 rapidtriage 빌드로 재생합니다 "
@@ -360,6 +358,41 @@ def apply_replay_audit(args: argparse.Namespace, parser: argparse.ArgumentParser
         for output, history in sorted(reused.items()):
             for difference in replay_engine_differences(history, current_build["native_engines"]):
                 print(f"경고: 재사용 산출물 {output}의 네이티브 엔진과 다르게 재생합니다 ({difference}).", file=sys.stderr)
+
+
+def apply_replay_audit(args: argparse.Namespace, parser: argparse.ArgumentParser):
+    """Load the run settings recorded in a run audit into ``args``.
+
+    Every recorded option replaces the command-line value (only ROOT and
+    --output-dir come from the command line), and every recorded input
+    revision is located and checked before the run starts: a known-good feed
+    is read from the archived copy beside the audit, else from its original
+    path, and only when the bytes still hash to the audited SHA-256; a rules
+    file likewise. A revised feed or rules file stops the replay here.
+    Returns the rule set to use (``None`` without rules)."""
+    audit_path = resolved_path(args.replay_audit)
+    audit, options = _load_run_audit(audit_path, parser)
+    _apply_recorded_options(args, parser, options)
+    _restore_collector_options(args, parser, options.get("collector_options") or {})
+    args.known_good_hash_feed = _replay_known_good_feeds(options, audit_path.parent, parser)
+    rule_set = _replay_rule_set(options, audit["provenance"], parser) if options.get("rules") else None
+    recorded_image = options.get("source_image")
+    if isinstance(recorded_image, Mapping) and recorded_image.get("sha256"):
+        args.source_image_record = _replay_source_image(recorded_image, getattr(args, "source_image", None), parser)
+    # The replay's audit names the audited run; its review decisions are carried after the run.
+    fingerprint_receipts = [
+        item for item in (audit.get("integrity") or {}).get("generated_outputs") or []
+        if isinstance(item, Mapping) and item.get("label") == "run-fingerprint"
+    ]
+    args.replay_of = {
+        "fingerprint_file_sha256": fingerprint_receipts[0].get("sha256") if len(fingerprint_receipts) == 1 else None,
+        "audit": str(audit_path),
+        "audit_sha256": known_good_feed_sha256(audit_path),
+        "output_dir": str(audit_path.parent),
+        "recorded_output_dir": str(options.get("output_dir") or ""),
+        "recorded_scan_scope_root": str(options.get("scan_scope_root") or ""),
+    }
+    _warn_replay_build_differences(options, args.eventlog_evtx_engine)
     return rule_set
 
 
@@ -390,6 +423,61 @@ def _rust_build_hashes(entry: Mapping[str, object]) -> set[str]:
     return {str(entry.get("sha256") or "")}
 
 
+def _build_difference(entry: Mapping[str, object], present: Mapping[str, object], recorded_engine: object, current_engine: object) -> str | None:
+    """How the build that produced the recorded rows differs from the current one, or ``None``."""
+    source = entry.get("execution_source")
+    if "row_builds" in entry:
+        # WHY: Media rows record their producing build digest, so compare every surviving Rust producer.
+        if recorded_engine in ("rust", "mixed") or current_engine in ("rust", "mixed"):
+            before, after = _rust_build_hashes(entry), _rust_build_hashes(present)
+            if before != after:
+                before_text = ", ".join(_short_sha256(h) for h in sorted(before)) or "없음"
+                after_text = ", ".join(_short_sha256(h) for h in sorted(after)) or "없음"
+                return f"빌드 SHA-256 기록 {before_text}, 현재 {after_text}"
+    else:
+        # WHY: In legacy fresh receipts, sha256 identifies the producer. On resume it identifies the
+        # currently installed build, so only executed_sha256 can identify the producer.
+        reused = source == "reused-files-profile"
+        recorded_sha = entry.get("executed_sha256", None if reused else entry.get("sha256"))
+        # WHY: a mixed decoder run executed Rust on part of its input, so its build hash is
+        # provenance for those rows.
+        recorded_rust = recorded_engine in ("rust", "mixed")
+        if recorded_rust and source in ("files-profile", "reused-files-profile") and not recorded_sha:
+            return "결과 생성 빌드 확인 불가 (기록 SHA-256 없음)"
+        elif recorded_sha != present.get("sha256") and (
+            recorded_rust or (current_engine in ("rust", "mixed") and not reused)
+        ):
+            return f"빌드 SHA-256 기록 {_short_sha256(recorded_sha)}, 현재 {_short_sha256(present.get('sha256'))}"
+    return None
+
+
+def _engine_difference_parts(
+    entry: Mapping[str, object], present: Mapping[str, object], current_package: Mapping[str, object] | None,
+) -> list[str]:
+    """Engine, build and package differences between one recorded engine entry and the current one."""
+    parts = []
+    recorded_engine = _engine_of_rows(entry)
+    current_engine = _engine_of_rows(present)
+    if recorded_engine is None and entry.get("row_builds") == []:
+        return parts
+    if recorded_engine != current_engine:
+        parts.append(f"사용 엔진 기록 {recorded_engine}, 현재 {current_engine}")
+    build = _build_difference(entry, present, recorded_engine, current_engine)
+    if build:
+        parts.append(build)
+    if current_package is not None and isinstance(entry.get("row_builds"), list):
+        for key, label in (("package_source_sha256", "패키지 SHA-256"), ("python_version", "Python")):
+            present_value = current_package.get(key)
+            values = {
+                build[key] for build in entry["row_builds"]
+                if isinstance(build, Mapping) and isinstance(build.get(key), str) and build[key] != present_value
+            }
+            if values and present_value:
+                display = _short_sha256 if key == "package_source_sha256" else str
+                parts.append(f"{label} 기록 {', '.join(display(v) for v in sorted(values))}, 현재 {display(present_value)}")
+    return parts
+
+
 def replay_engine_differences(
     recorded: object, current: object, *, current_package: Mapping[str, object] | None = None,
 ) -> list[str]:
@@ -408,46 +496,7 @@ def replay_engine_differences(
         if source in ("files-profile", "reused-files-profile") and entry.get("executed") is None:
             # WHY: A null executed engine in the files receipt means no text pair needed comparison.
             continue
-        present = now[str(entry.get("engine"))]
-        parts = []
-        recorded_engine = _engine_of_rows(entry)
-        current_engine = _engine_of_rows(present)
-        if recorded_engine is None and entry.get("row_builds") == []:
-            continue
-        if recorded_engine != current_engine:
-            parts.append(f"사용 엔진 기록 {recorded_engine}, 현재 {current_engine}")
-        if "row_builds" in entry:
-            # WHY: Media rows record their producing build digest, so compare every surviving Rust producer.
-            if recorded_engine in ("rust", "mixed") or current_engine in ("rust", "mixed"):
-                before, after = _rust_build_hashes(entry), _rust_build_hashes(present)
-                if before != after:
-                    before_text = ", ".join(_short_sha256(h) for h in sorted(before)) or "없음"
-                    after_text = ", ".join(_short_sha256(h) for h in sorted(after)) or "없음"
-                    parts.append(f"빌드 SHA-256 기록 {before_text}, 현재 {after_text}")
-        else:
-            # WHY: In legacy fresh receipts, sha256 identifies the producer. On resume it identifies the
-            # currently installed build, so only executed_sha256 can identify the producer.
-            reused = source == "reused-files-profile"
-            recorded_sha = entry.get("executed_sha256", None if reused else entry.get("sha256"))
-            # WHY: a mixed decoder run executed Rust on part of its input, so its build hash is
-            # provenance for those rows.
-            recorded_rust = recorded_engine in ("rust", "mixed")
-            if recorded_rust and source in ("files-profile", "reused-files-profile") and not recorded_sha:
-                parts.append("결과 생성 빌드 확인 불가 (기록 SHA-256 없음)")
-            elif recorded_sha != present.get("sha256") and (
-                recorded_rust or (current_engine in ("rust", "mixed") and not reused)
-            ):
-                parts.append(f"빌드 SHA-256 기록 {_short_sha256(recorded_sha)}, 현재 {_short_sha256(present.get('sha256'))}")
-        if current_package is not None and isinstance(entry.get("row_builds"), list):
-            for key, label in (("package_source_sha256", "패키지 SHA-256"), ("python_version", "Python")):
-                present_value = current_package.get(key)
-                values = {
-                    build[key] for build in entry["row_builds"]
-                    if isinstance(build, Mapping) and isinstance(build.get(key), str) and build[key] != present_value
-                }
-                if values and present_value:
-                    display = _short_sha256 if key == "package_source_sha256" else str
-                    parts.append(f"{label} 기록 {', '.join(display(v) for v in sorted(values))}, 현재 {display(present_value)}")
+        parts = _engine_difference_parts(entry, now[str(entry.get("engine"))], current_package)
         if parts:
             differences.append(f"{entry.get('label') or entry.get('engine')}: {'; '.join(parts)}")
     return differences
@@ -498,6 +547,59 @@ def carry_replay_review_decisions(replay_of: Mapping[str, object], output_dir: P
     return line, memory["not_carried"] == 0
 
 
+def _print_run_plan(
+    args: argparse.Namespace, parser: argparse.ArgumentParser, skip_groups: list[str], skip_tasks: list[str],
+) -> None:
+    try:
+        plan = build_run_plan(
+            mode=args.mode,
+            carve=getattr(args, "carve", False),
+            extract=getattr(args, "extract", False),
+            case_db=getattr(args, "case_db", True),
+            skip_groups=skip_groups,
+            skip_tasks=skip_tasks,
+            memory_residue=args.kakaotalk_memory,
+        )
+    except PlanTargetError as exc:
+        parser.error(str(exc))
+    if args.print_plan == "json":
+        print_json(plan)
+    else:
+        print(format_plan_table(plan))
+
+
+def _report_run_result(payload: Mapping[str, object], replay_of: Mapping[str, object] | None, output_dir: Path) -> int:
+    """Print the finished run, carry a replay's review decisions, and return the exit code."""
+    plan = payload.get("plan") if isinstance(payload.get("plan"), Mapping) else {}
+    print(f"Saved run summary JSON: {payload['outputs']['summary']}")
+    print(f"Saved run report: {payload['outputs']['report']}")
+    if payload.get("audit"):
+        print(f"Saved audit JSON: {payload['audit']}")
+    print(format_scan_scope_line(payload))
+    memory_complete = True
+    if replay_of:
+        comparison = payload.get("replay_input_comparison")
+        if comparison:
+            print(f"Replay input fingerprint (bounded): {comparison['status']}")
+            for reason in comparison["reasons"]:
+                print(f"  {reason}")
+        message, memory_complete = carry_replay_review_decisions(replay_of, output_dir, payload)
+        print(message)
+    if plan.get("outcome") and plan.get("outcome") != "complete":
+        print(f"Run plan outcome: {plan.get('outcome')} (see {payload['outputs'].get('plan')})")
+    stuck = [item for item in plan.get("stuck_providers") or [] if isinstance(item, Mapping)]
+    if stuck:
+        print(
+            "Providers still inside a call after the cancel grace period (left running, rows after the cancel dropped): "
+            + ", ".join(str(item.get("task")) for item in stuck)
+        )
+    if plan.get("outcome") == "cancelled":
+        return EXIT_CANCELLED
+    if payload.get("carving", {}).get("status") == "partial":
+        return 1
+    return 0 if memory_complete else 1
+
+
 def handle_run(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_set) -> int:
         if getattr(args, "replay_audit", None):
             rule_set = apply_replay_audit(args, parser)
@@ -512,22 +614,7 @@ def handle_run(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_s
         skip_groups = list(getattr(args, "skip_group", None) or [])
         skip_tasks = list(getattr(args, "skip_task", None) or [])
         if getattr(args, "print_plan", None):
-            try:
-                plan = build_run_plan(
-                    mode=args.mode,
-                    carve=getattr(args, "carve", False),
-                    extract=getattr(args, "extract", False),
-                    case_db=getattr(args, "case_db", True),
-                    skip_groups=skip_groups,
-                    skip_tasks=skip_tasks,
-                    memory_residue=args.kakaotalk_memory,
-                )
-            except PlanTargetError as exc:
-                parser.error(str(exc))
-            if args.print_plan == "json":
-                print_json(plan)
-            else:
-                print(format_plan_table(plan))
+            _print_run_plan(args, parser, skip_groups, skip_tasks)
             return 0
         source_image = getattr(args, "source_image_record", None)
         if source_image is None and getattr(args, "source_image", None):
@@ -588,34 +675,7 @@ def handle_run(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_s
             parser.error(str(exc))
         finally:
             _restore_handlers(previous_handlers)
-        plan = payload.get("plan") if isinstance(payload.get("plan"), Mapping) else {}
-        print(f"Saved run summary JSON: {payload['outputs']['summary']}")
-        print(f"Saved run report: {payload['outputs']['report']}")
-        if payload.get("audit"):
-            print(f"Saved audit JSON: {payload['audit']}")
-        print(format_scan_scope_line(payload))
-        memory_complete = True
-        if replay_of:
-            comparison = payload.get("replay_input_comparison")
-            if comparison:
-                print(f"Replay input fingerprint (bounded): {comparison['status']}")
-                for reason in comparison["reasons"]:
-                    print(f"  {reason}")
-            message, memory_complete = carry_replay_review_decisions(replay_of, output_dir, payload)
-            print(message)
-        if plan.get("outcome") and plan.get("outcome") != "complete":
-            print(f"Run plan outcome: {plan.get('outcome')} (see {payload['outputs'].get('plan')})")
-        stuck = [item for item in plan.get("stuck_providers") or [] if isinstance(item, Mapping)]
-        if stuck:
-            print(
-                "Providers still inside a call after the cancel grace period (left running, rows after the cancel dropped): "
-                + ", ".join(str(item.get("task")) for item in stuck)
-            )
-        if plan.get("outcome") == "cancelled":
-            return EXIT_CANCELLED
-        if payload.get("carving", {}).get("status") == "partial":
-            return 1
-        return 0 if memory_complete else 1
+        return _report_run_result(payload, replay_of, output_dir)
 
 
 def handle_run_plan(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_set) -> int:
@@ -683,6 +743,39 @@ def handle_run_control(args: argparse.Namespace, parser: argparse.ArgumentParser
 
 
 
+def _artifact_collector_options(
+    args: argparse.Namespace, parser: argparse.ArgumentParser, root: Path, output: Path,
+) -> dict[str, object]:
+    collector_options: dict[str, object] = {}
+    if args.eventlog_message_catalog:
+        collector_options["message_catalog_path"] = resolved_path(args.eventlog_message_catalog)
+    eventlog_options = eventlog_collector_options(args)
+    if eventlog_options and args.kind != "eventlog":
+        parser.error(
+            "--eventlog-structure-rows/--eventlog-record-detail/--eventlog-evtx-engine can only be used with --kind eventlog"
+        )
+    collector_options.update(eventlog_options)
+    if args.media_hash_profile is not None and args.kind != "media-image":
+        parser.error("--media-hash-profile requires --kind media-image")
+    if args.kind == "media-image":
+        # WHY: Record the default evidence digest profile in the artifact JSON; only the full profile is
+        # dropped (legacy payload format), so the JSON alone tells which digests each row carries.
+        collector_options["media_hash_profile"] = args.media_hash_profile or "evidence"
+    if args.kind == "mobile-export":
+        # R6 S2: adb backup inner databases are copied next to --output (never the evidence tree).
+        inner_dir = output.parent / MOBILE_INNER_DIR_NAME
+        if root.is_dir() and path_is_within(inner_dir, root):
+            # R6 S2 review: never write copies into the evidence being scanned. The provider
+            # also refuses such a folder (member inventory only, with a collection note).
+            print(
+                f"경고: adb 백업 해제 사본 폴더({inner_dir})가 스캔 대상 증거 폴더({root}) 안이라 "
+                "내부 DB 해제를 건너뜁니다(구성원 목록만 기록). --output을 증거 폴더 밖으로 지정하십시오.",
+                file=sys.stderr,
+            )
+        collector_options["inner_dir"] = inner_dir
+    return collector_options
+
+
 def handle_artifacts(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_set) -> int:
         root = resolved_path(args.root)
         input_root = resolve_input_root(root, kind=getattr(args, "input_kind", None))
@@ -693,33 +786,7 @@ def handle_artifacts(args: argparse.Namespace, parser: argparse.ArgumentParser, 
             if args.output
             else (Path.cwd() / f"rapidtriage-artifacts-{args.kind}.json").resolve()
         )
-        collector_options: dict[str, object] = {}
-        if args.eventlog_message_catalog:
-            collector_options["message_catalog_path"] = resolved_path(args.eventlog_message_catalog)
-        eventlog_options = eventlog_collector_options(args)
-        if eventlog_options and args.kind != "eventlog":
-            parser.error(
-                "--eventlog-structure-rows/--eventlog-record-detail/--eventlog-evtx-engine can only be used with --kind eventlog"
-            )
-        collector_options.update(eventlog_options)
-        if args.media_hash_profile is not None and args.kind != "media-image":
-            parser.error("--media-hash-profile requires --kind media-image")
-        if args.kind == "media-image":
-            # WHY: Record the default evidence digest profile in the artifact JSON; only the full profile is
-            # dropped (legacy payload format), so the JSON alone tells which digests each row carries.
-            collector_options["media_hash_profile"] = args.media_hash_profile or "evidence"
-        if args.kind == "mobile-export":
-            # R6 S2: adb backup inner databases are copied next to --output (never the evidence tree).
-            inner_dir = output.parent / MOBILE_INNER_DIR_NAME
-            if root.is_dir() and path_is_within(inner_dir, root):
-                # R6 S2 review: never write copies into the evidence being scanned. The provider
-                # also refuses such a folder (member inventory only, with a collection note).
-                print(
-                    f"경고: adb 백업 해제 사본 폴더({inner_dir})가 스캔 대상 증거 폴더({root}) 안이라 "
-                    "내부 DB 해제를 건너뜁니다(구성원 목록만 기록). --output을 증거 폴더 밖으로 지정하십시오.",
-                    file=sys.stderr,
-                )
-            collector_options["inner_dir"] = inner_dir
+        collector_options = _artifact_collector_options(args, parser, root, output)
         try:
             payload = run_artifact_collection(
                 root,
