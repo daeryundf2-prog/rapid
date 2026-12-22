@@ -161,6 +161,8 @@ def run_report_stage(
     summary_payload["search_backend"] = str(results.case_db_record["search_backend"])
     summary_payload["case_db"] = dict(results.case_db_record)
     if results.carve is not None:
+        if other_builds := results.carve["resume"].get("other_builds"):
+            summary_payload["disclosures"]["reused_from_other_builds"]["carve"] = other_builds
         summary_payload["carving"] = {
             "enabled": True,
             "status": results.carve["status"],

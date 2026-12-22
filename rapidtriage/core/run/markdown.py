@@ -256,6 +256,9 @@ def build_disclosure_section(disclosures: Mapping[str, object]) -> str:
             f"- 행 단위 절단: 원문 일부만 보존 {row_truncation.get('payload_truncated_rows', 0)}건,"
             f" 표시용 미리보기만 절단 {row_truncation.get('preview_truncated_rows', 0)}건 ({steps})"
         )
+    for name, builds in (disclosures.get("reused_from_other_builds") or {}).items():
+        shown = ", ".join(f"{str(build['package_source_sha256'])[:12]} (Python {build['python_version']})" if build["package_source_sha256"] else "기록 없음" for build in builds)
+        lines.append(f"- `{name}`: 다른 빌드가 만든 산출물 재사용 — 만든 빌드 {shown}")
     notes = disclosures.get("collection_notes") if isinstance(disclosures.get("collection_notes"), Mapping) else {}
     for kind, items in notes.items():
         lines.append(f"- `{kind}` 수집 메모: {'; '.join(str(item) for item in items)}")

@@ -82,26 +82,27 @@ impl Walker<'_> {
         Ok(framed)
     }
 
-    fn object(&mut self, members: &[(Cow<[u8]>, Value)]) -> Result<(), ()> {
+    /// `evidence_named`: the members are named by the evidence, so no name marks a tool field.
+    fn object(&mut self, members: &[(Cow<[u8]>, Value)], evidence_named: bool) -> Result<(), ()> {
         let mut context: Option<Vec<u8>> = None;
         for (key, value) in members {
             let depth = self.pointer.len();
             self.push_key(key);
             match value {
                 Value::Object(children) => {
-                    if !self.policy.subtree(key) {
-                        self.object(children)?;
+                    if evidence_named || !self.policy.subtree(key) {
+                        self.object(children, self.policy.evidence_named_map(key))?;
                     }
                 }
                 Value::Array(items) => {
-                    if !self.policy.subtree(key) {
+                    if evidence_named || !self.policy.subtree(key) {
                         self.array(items)?;
                     }
                 }
                 Value::Null => {}
                 scalar => {
                     let text = scalar_text(scalar).ok_or(())?;
-                    if !self.policy.leaf(key) && !text.is_empty() {
+                    if (evidence_named || !self.policy.leaf(key)) && !text.is_empty() {
                         self.scalar(text, members, &mut context)?;
                     }
                 }
@@ -118,7 +119,7 @@ impl Walker<'_> {
                 Value::Object(children) => {
                     self.pointer
                         .extend_from_slice(format!("/{index}").as_bytes());
-                    self.object(children)?;
+                    self.object(children, false)?;
                 }
                 Value::Array(nested) => {
                     self.pointer
@@ -257,7 +258,7 @@ pub(super) fn scan_row(
         .pointer
         .extend_from_slice(format!("/artifacts/{}", walker.index).as_bytes());
     // Bound the reply: a row whose citations would dwarf its own text goes to Python.
-    match walker.object(members) {
+    match walker.object(members, false) {
         Ok(()) if walker.out.len() <= 4 * line.len() + 65536 => Row::Native(walker.scalars),
         _ => Row::Python,
     }

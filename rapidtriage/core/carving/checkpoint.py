@@ -326,11 +326,13 @@ def _write_checkpoint(
     scanned_bytes: int,
     complete: bool = False,
     generation: str,
+    producers: Sequence[dict[str, str]],
 ) -> None:
     state = {
         "schema": CARVE_CHECKPOINT_SCHEMA,
         "generation": generation,
         "config_fingerprint": fingerprint,
+        "producers": list(producers),
         "root": str(root),
         "source_stamps": inventory.stamps,
         "directory_errors": inventory.directory_errors,
