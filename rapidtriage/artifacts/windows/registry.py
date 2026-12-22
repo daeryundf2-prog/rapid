@@ -43,6 +43,7 @@ from .registry_engine import (
 )
 
 PARSER_VERSION = "registry-native-walk-v14"
+PROVIDER_NAME = "windows-registry"
 REGISTRY_EXPORT_PATTERN = re.compile(r"^\[(?P<key>.+)]$")
 REGISTRY_VALUE_PATTERN = re.compile(r'^(?P<name>@|"[^"]+")=(?P<value>.*)$')
 TIMEZONE_EXPORT_KEY_PATTERN = re.compile(
@@ -294,7 +295,7 @@ REGISTRY_ANALYST_REVIEW_CATALOG = {
 
 class WindowsRegistryProvider:
     collector_kind = "windows-registry"
-    name = "windows-registry"
+    name = PROVIDER_NAME
     description = "Windows Registry hives (native full walk) and .reg exports"
     target_platform = "windows"
 
@@ -354,7 +355,7 @@ def collect_reg_export(
     # Same decoding as the depth rows: UTF-16 only with a BOM or the UTF-16 NUL pattern, then
     # UTF-8, then CP949 (an even-length ANSI export is no longer misread as UTF-16).
     if lines is None or source_hashes is None:
-        snapshot = read_export_snapshot(path, WindowsRegistryProvider.name)
+        snapshot = read_export_snapshot(path, PROVIDER_NAME)
         if isinstance(snapshot, ArtifactRecord):
             yield snapshot
             return
@@ -646,7 +647,7 @@ def build_registry_hive_record(
 ) -> ArtifactRecord:
     regf_valid = bool(metadata.get("regf_valid"))
     return ArtifactRecord(
-        provider=WindowsRegistryProvider.name,
+        provider=PROVIDER_NAME,
         artifact_type="registry-hive",
         path=str(path.resolve()),
         supported=regf_valid,
@@ -688,7 +689,7 @@ def build_registry_hive_strings_record(
     path_candidates = registry_path_candidates(strings)
     url_candidates = registry_url_candidates(strings)
     return ArtifactRecord(
-        provider=WindowsRegistryProvider.name,
+        provider=PROVIDER_NAME,
         artifact_type="registry-hive-strings",
         path=str(path.resolve()),
         supported=bool(metadata.get("regf_valid")),
@@ -735,7 +736,7 @@ def build_registry_deleted_cell_record(
         recovery_identity_profile=recovery_identity_profile,
     )
     return ArtifactRecord(
-        provider=WindowsRegistryProvider.name,
+        provider=PROVIDER_NAME,
         artifact_type="registry-deleted-cell-candidate",
         path=str(path.resolve()),
         supported=bool(metadata.get("regf_valid")),
@@ -958,7 +959,7 @@ def build_registry_key_recovery_records(
             },
         )
         yield ArtifactRecord(
-            provider=WindowsRegistryProvider.name,
+            provider=PROVIDER_NAME,
             artifact_type="registry-key-recovery-candidate",
             path=str(path.resolve()),
             supported=bool(metadata.get("regf_valid")),
@@ -1204,7 +1205,7 @@ def build_registry_value_recovery_records(
             },
         )
         yield ArtifactRecord(
-            provider=WindowsRegistryProvider.name,
+            provider=PROVIDER_NAME,
             artifact_type="registry-value-recovery-candidate",
             path=str(path.resolve()),
             supported=bool(metadata.get("regf_valid")),
@@ -2563,7 +2564,7 @@ def build_registry_record(
     usb_device = registry_usb_device(key, values) if artifact_type == "registry-usb" else {}
     risk_flags = registry_risk_flags(key, values)
     return ArtifactRecord(
-        provider=WindowsRegistryProvider.name,
+        provider=PROVIDER_NAME,
         artifact_type=artifact_type,
         path=str(path.resolve()),
         supported=True,
@@ -2617,7 +2618,7 @@ def build_registry_user_activity_from_reg(
     )
     risk_flags = user_activity_risk_flags(classification["category"], key, decoded_values)
     return ArtifactRecord(
-        provider=WindowsRegistryProvider.name,
+        provider=PROVIDER_NAME,
         artifact_type="registry-user-activity",
         path=str(path.resolve()),
         supported=True,
@@ -2956,7 +2957,7 @@ def build_registry_summary(
         ],
     }
     return ArtifactRecord(
-        provider=WindowsRegistryProvider.name,
+        provider=PROVIDER_NAME,
         artifact_type="registry-summary",
         path=str(root.resolve()),
         supported=True,
@@ -5478,7 +5479,7 @@ class NativeHiveRowContext:
             "raw_preview": (raw_preview or self.key_path(relative_key))[:2000],
         }
         return ArtifactRecord(
-            provider=WindowsRegistryProvider.name,
+            provider=PROVIDER_NAME,
             artifact_type=artifact_type,
             path=self.source_path,
             supported=True,
@@ -5696,7 +5697,7 @@ def export_timezone_records(
         return
     resolved = str(path.resolve())
     yield ArtifactRecord(
-        provider=WindowsRegistryProvider.name,
+        provider=PROVIDER_NAME,
         artifact_type="windows-timezone",
         path=resolved,
         supported=True,
@@ -6541,7 +6542,7 @@ def build_native_key_tree_record(
     relative = "\\".join(components)
     key_path = context.key_path(relative)
     return ArtifactRecord(
-        provider=WindowsRegistryProvider.name,
+        provider=PROVIDER_NAME,
         artifact_type="registry-key-tree-node",
         path=context.source_path,
         supported=True,
