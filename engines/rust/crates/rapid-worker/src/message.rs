@@ -1,6 +1,6 @@
 //! Message previews rendered from the decoded BinXML fields.
 
-use crate::binxml::binxml_model_status;
+use crate::binxml::{binxml_model_status, node_type};
 use crate::binxml_value::json_scalar_to_text;
 
 pub(crate) fn render_evtx_message_preview(binxml_model: &serde_json::Value) -> serde_json::Value {
@@ -11,9 +11,9 @@ pub(crate) fn render_evtx_message_preview(binxml_model: &serde_json::Value) -> s
     collect_binxml_preview_values(binxml_model, &mut values);
     let preview = values
         .iter()
+        .map(String::as_str)
         .filter(|value| !value.trim().is_empty())
         .take(8)
-        .cloned()
         .collect::<Vec<_>>()
         .join(" | ");
     if preview.is_empty() {
@@ -43,85 +43,41 @@ pub(crate) fn render_evtx_message_preview(binxml_model: &serde_json::Value) -> s
     })
 }
 
-pub(crate) fn render_builtin_event_message(
-    binxml_model: &serde_json::Value,
-) -> Option<serde_json::Value> {
+fn render_builtin_event_message(binxml_model: &serde_json::Value) -> Option<serde_json::Value> {
     let fields = binxml_model
         .get("extracted_fields")
         .and_then(|value| value.as_object())?;
     let event_id = fields.get("event_id").map(json_scalar_to_text)?;
-    let provider = fields
-        .get("provider_name")
-        .map(json_scalar_to_text)
-        .unwrap_or_default();
-    let channel = fields
-        .get("channel")
-        .map(json_scalar_to_text)
-        .unwrap_or_default();
-    let computer = fields
-        .get("computer")
-        .map(json_scalar_to_text)
-        .unwrap_or_default();
-    let event_data = fields
-        .get("event_data")
-        .and_then(|value| value.as_object())
-        .cloned()
-        .unwrap_or_default();
+    let text_of = |key: &str| fields.get(key).map(json_scalar_to_text).unwrap_or_default();
+    let event_data = fields.get("event_data").and_then(|value| value.as_object());
     let substitutions = fields
         .get("substitutions")
         .and_then(|value| value.as_array())
-        .cloned()
+        .map(Vec::as_slice)
         .unwrap_or_default();
+    let first = |keys: &[&str]| first_event_value(event_data, substitutions, keys);
     let message = match event_id.as_str() {
         "4104" => format!(
             "PowerShell script block was recorded. Script={}.",
-            first_event_value(
-                &event_data,
-                &substitutions,
-                &["ScriptBlockText", "CommandLine", "Payload"]
-            )
+            first(&["ScriptBlockText", "CommandLine", "Payload"])
         ),
         "4624" => format!(
             "An account successfully logged on. User={}; logon_type={}; source={}.",
-            first_event_value(
-                &event_data,
-                &substitutions,
-                &["TargetUserName", "SubjectUserName", "User"]
-            ),
-            first_event_value(&event_data, &substitutions, &["LogonType"]),
-            first_event_value(
-                &event_data,
-                &substitutions,
-                &["IpAddress", "SourceAddress", "SourceIp"]
-            )
+            first(&["TargetUserName", "SubjectUserName", "User"]),
+            first(&["LogonType"]),
+            first(&["IpAddress", "SourceAddress", "SourceIp"])
         ),
         "4688" => format!(
             "A process was created. Process={}; command={}; parent={}.",
-            first_event_value(
-                &event_data,
-                &substitutions,
-                &["NewProcessName", "ProcessName", "Image"]
-            ),
-            first_event_value(
-                &event_data,
-                &substitutions,
-                &["CommandLine", "ProcessCommandLine"]
-            ),
-            first_event_value(
-                &event_data,
-                &substitutions,
-                &["ParentProcessName", "CreatorProcessName"]
-            )
+            first(&["NewProcessName", "ProcessName", "Image"]),
+            first(&["CommandLine", "ProcessCommandLine"]),
+            first(&["ParentProcessName", "CreatorProcessName"])
         ),
         "7045" => format!(
             "A service was installed. Service={}; image={}; account={}.",
-            first_event_value(&event_data, &substitutions, &["ServiceName"]),
-            first_event_value(
-                &event_data,
-                &substitutions,
-                &["ServiceFileName", "ImagePath"]
-            ),
-            first_event_value(&event_data, &substitutions, &["AccountName", "User"])
+            first(&["ServiceName"]),
+            first(&["ServiceFileName", "ImagePath"]),
+            first(&["AccountName", "User"])
         ),
         "1102" => "The audit log was cleared.".to_string(),
         _ => return None,
@@ -134,9 +90,9 @@ pub(crate) fn render_builtin_event_message(
         "rendered_preview": message,
         "message": message,
         "event_id": event_id,
-        "provider_name": provider,
-        "channel": channel,
-        "computer": computer,
+        "provider_name": text_of("provider_name"),
+        "channel": text_of("channel"),
+        "computer": text_of("computer"),
         "provenance": {
             "renderer": "rapid-worker-builtin-template",
             "provider_message_resource_resolved": false,
@@ -151,13 +107,13 @@ pub(crate) fn render_builtin_event_message(
     }))
 }
 
-pub(crate) fn first_event_value(
-    event_data: &serde_json::Map<String, serde_json::Value>,
+fn first_event_value(
+    event_data: Option<&serde_json::Map<String, serde_json::Value>>,
     substitutions: &[serde_json::Value],
     keys: &[&str],
 ) -> String {
     for key in keys {
-        if let Some(value) = event_data.get(*key) {
+        if let Some(value) = event_data.and_then(|data| data.get(*key)) {
             let text = json_scalar_to_text(value);
             if !text.is_empty() {
                 return text;
@@ -174,7 +130,7 @@ pub(crate) fn first_event_value(
     String::new()
 }
 
-pub(crate) fn collect_binxml_preview_values(model: &serde_json::Value, output: &mut Vec<String>) {
+fn collect_binxml_preview_values(model: &serde_json::Value, output: &mut Vec<String>) {
     if let Some(fields) = model
         .get("extracted_fields")
         .and_then(|value| value.as_object())
@@ -208,7 +164,7 @@ pub(crate) fn collect_binxml_preview_values(model: &serde_json::Value, output: &
     }
     if let Some(nodes) = model.get("nodes").and_then(|value| value.as_array()) {
         for node in nodes {
-            if node.get("node_type").and_then(|value| value.as_str()) == Some("value_text") {
+            if node_type(node) == Some("value_text") {
                 if let Some(text) = node.get("text").and_then(|value| value.as_str()) {
                     output.push(text.to_string());
                 }

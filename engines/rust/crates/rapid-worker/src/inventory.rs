@@ -27,14 +27,7 @@ pub(crate) fn emit_file_inventory(options: ParseOptions) -> Result<(), String> {
             Err(_) => continue,
         };
         if metadata.is_dir() {
-            if let Ok(entries) = fs::read_dir(&path) {
-                let mut children: Vec<PathBuf> =
-                    entries.flatten().map(|entry| entry.path()).collect();
-                children.sort();
-                for child in children.into_iter().rev() {
-                    stack.push(child);
-                }
-            }
+            push_children(&mut stack, &path);
             continue;
         }
         if !metadata.is_file() {
@@ -62,23 +55,18 @@ pub(crate) fn emit_file_inventory(options: ParseOptions) -> Result<(), String> {
     Ok(())
 }
 
+/// Pushes a directory's entries so that they pop in path order; an unreadable directory adds none.
+fn push_children(stack: &mut Vec<PathBuf>, directory: &Path) {
+    let Ok(entries) = fs::read_dir(directory) else {
+        return;
+    };
+    let first = stack.len();
+    stack.extend(entries.flatten().map(|entry| entry.path()));
+    stack[first..].sort_by(|left, right| right.cmp(left));
+}
+
 pub(crate) fn emit_evtx_inventory(options: ParseOptions) -> Result<(), String> {
-    let root = PathBuf::from(&options.source);
-    let root_metadata = fs::symlink_metadata(&root)
-        .map_err(|err| format!("source is not accessible: {}: {err}", root.display()))?;
-    let mut candidates: Vec<PathBuf> = Vec::new();
-    if root_metadata.is_file() {
-        candidates.push(root.clone());
-    } else if root_metadata.is_dir() {
-        collect_evtx_paths(&root, &mut candidates, options.max_records)?;
-    } else {
-        return Err(format!(
-            "source must be a regular file or directory: {}",
-            root.display()
-        ));
-    }
-    candidates.sort();
-    let mut emitted = 0usize;
+    let candidates = evtx_candidate_paths(&options)?;
     for path in candidates.into_iter().take(options.max_records) {
         let metadata = fs::symlink_metadata(&path)
             .map_err(|err| format!("failed to read metadata for {}: {err}", path.display()))?;
@@ -98,10 +86,6 @@ pub(crate) fn emit_evtx_inventory(options: ParseOptions) -> Result<(), String> {
             header.next_record_identifier,
         );
         println!("{}", record.to_json_line().map_err(|err| err.to_string())?);
-        emitted += 1;
-        if emitted >= options.max_records {
-            break;
-        }
     }
     Ok(())
 }
@@ -110,27 +94,23 @@ pub(crate) fn evtx_candidate_paths(options: &ParseOptions) -> Result<Vec<PathBuf
     let root = PathBuf::from(&options.source);
     let root_metadata = fs::symlink_metadata(&root)
         .map_err(|err| format!("source is not accessible: {}: {err}", root.display()))?;
-    let mut candidates: Vec<PathBuf> = Vec::new();
     if root_metadata.is_file() {
-        candidates.push(root.clone());
-    } else if root_metadata.is_dir() {
-        collect_evtx_paths(&root, &mut candidates, options.max_records)?;
-    } else {
+        return Ok(vec![root]);
+    }
+    if !root_metadata.is_dir() {
         return Err(format!(
             "source must be a regular file or directory: {}",
             root.display()
         ));
     }
+    let mut candidates = collect_evtx_paths(root, options.max_records);
     candidates.sort();
     Ok(candidates)
 }
 
-pub(crate) fn collect_evtx_paths(
-    root: &Path,
-    output: &mut Vec<PathBuf>,
-    max_records: usize,
-) -> Result<(), String> {
-    let mut stack = vec![root.to_path_buf()];
+fn collect_evtx_paths(root: PathBuf, max_records: usize) -> Vec<PathBuf> {
+    let mut output = Vec::new();
+    let mut stack = vec![root];
     while let Some(path) = stack.pop() {
         if output.len() >= max_records {
             break;
@@ -140,14 +120,7 @@ pub(crate) fn collect_evtx_paths(
             Err(_) => continue,
         };
         if metadata.is_dir() {
-            let mut children: Vec<PathBuf> = match fs::read_dir(&path) {
-                Ok(entries) => entries.flatten().map(|entry| entry.path()).collect(),
-                Err(_) => continue,
-            };
-            children.sort();
-            for child in children.into_iter().rev() {
-                stack.push(child);
-            }
+            push_children(&mut stack, &path);
             continue;
         }
         if metadata.is_file()
@@ -160,7 +133,7 @@ pub(crate) fn collect_evtx_paths(
             output.push(path);
         }
     }
-    Ok(())
+    output
 }
 
 #[cfg(test)]

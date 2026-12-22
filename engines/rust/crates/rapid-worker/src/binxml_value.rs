@@ -1,10 +1,12 @@
 //! Typed BinXML values: decoding, text rendering and type names.
 
-use crate::bytes::read_u16_le;
+use std::ops::Range;
+
+use crate::bytes::{read_u16_le, read_u32_le, read_u64_le};
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct BinXmlDecodedValue {
-    pub(crate) value_type: String,
+    pub(crate) value_type: &'static str,
     pub(crate) text: String,
     pub(crate) json_value: serde_json::Value,
     pub(crate) raw_hex: String,
@@ -13,133 +15,82 @@ pub(crate) struct BinXmlDecodedValue {
 
 pub(crate) fn read_binxml_value(blob: &[u8], offset: usize) -> BinXmlDecodedValue {
     if offset + 2 > blob.len() {
-        return decoded_value("truncated", "", serde_json::Value::Null, &[], blob.len());
+        return truncated_value(blob.len());
     }
     let value_type = blob[offset + 1];
-    let value_type_name = binxml_value_type_name(value_type);
+    let start = offset + 2;
+    let fixed = |byte_len: usize, decode: fn(&[u8]) -> serde_json::Value| {
+        decode_slice(blob, start, byte_len, value_type, decode)
+    };
     match value_type {
         0x01 => {
             if offset + 4 > blob.len() {
-                return decoded_value("truncated", "", serde_json::Value::Null, &[], blob.len());
+                return truncated_value(blob.len());
             }
-            let raw_len = read_u16_le(blob, offset + 2) as usize;
+            let raw_len = read_u16_le(blob, start) as usize;
             let start = offset + 4;
             let preferred_end = start.saturating_add(raw_len.saturating_mul(2));
             let fallback_end = start.saturating_add(raw_len);
             let end =
                 if preferred_end <= blob.len() && looks_like_binxml_boundary(blob, preferred_end) {
                     preferred_end
-                } else if fallback_end <= blob.len() {
-                    fallback_end
                 } else {
-                    blob.len()
+                    fallback_end.min(blob.len())
                 };
-            let text = utf16le_lossy(&blob[start..end]);
-            decoded_value(
-                value_type_name,
-                &text,
-                serde_json::Value::String(text.clone()),
-                &blob[start..end],
-                end,
+            text_value(
+                value_type,
+                utf16le_lossy(&blob[start..end]),
+                blob,
+                start..end,
             )
         }
-        0x02 => decode_fixed_string(blob, offset, 1, value_type_name, |bytes| {
-            serde_json::Value::from(i8::from_le_bytes([bytes[0]]) as i64)
+        0x02 => fixed(1, |bytes| (bytes[0] as i8).into()),
+        0x03 => fixed(1, |bytes| bytes[0].into()),
+        0x04 => fixed(2, |bytes| (read_u16_le(bytes, 0) as i16).into()),
+        0x05 => fixed(2, |bytes| read_u16_le(bytes, 0).into()),
+        0x06 => fixed(4, |bytes| (read_u32_le(bytes, 0) as i32).into()),
+        0x07 | 0x08 => fixed(4, |bytes| read_u32_le(bytes, 0).into()),
+        0x09 => fixed(8, |bytes| (read_u64_le(bytes, 0) as i64).into()),
+        0x0a => fixed(8, |bytes| read_u64_le(bytes, 0).into()),
+        0x0b => fixed(4, |bytes| {
+            f64::from(f32::from_bits(read_u32_le(bytes, 0))).into()
         }),
-        0x03 => decode_fixed_string(blob, offset, 1, value_type_name, |bytes| {
-            serde_json::Value::from(bytes[0] as u64)
-        }),
-        0x04 => decode_fixed_string(blob, offset, 2, value_type_name, |bytes| {
-            serde_json::Value::from(i16::from_le_bytes([bytes[0], bytes[1]]) as i64)
-        }),
-        0x05 => decode_fixed_string(blob, offset, 2, value_type_name, |bytes| {
-            serde_json::Value::from(u16::from_le_bytes([bytes[0], bytes[1]]) as u64)
-        }),
-        0x06 => decode_fixed_string(blob, offset, 4, value_type_name, |bytes| {
-            serde_json::Value::from(
-                i32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]) as i64
-            )
-        }),
-        0x07 | 0x08 => decode_fixed_string(blob, offset, 4, value_type_name, |bytes| {
-            serde_json::Value::from(
-                u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]) as u64
-            )
-        }),
-        0x09 => decode_fixed_string(blob, offset, 8, value_type_name, |bytes| {
-            serde_json::Value::from(i64::from_le_bytes([
-                bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7],
-            ]))
-        }),
-        0x0a => decode_fixed_string(blob, offset, 8, value_type_name, |bytes| {
-            serde_json::Value::from(u64::from_le_bytes([
-                bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7],
-            ]))
-        }),
-        0x0b => decode_fixed_string(blob, offset, 4, value_type_name, |bytes| {
-            serde_json::Value::from(
-                f32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]) as f64
-            )
-        }),
-        0x0c => decode_fixed_string(blob, offset, 8, value_type_name, |bytes| {
-            serde_json::Value::from(f64::from_le_bytes([
-                bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7],
-            ]))
-        }),
-        0x0d => decode_fixed_string(blob, offset, 4, value_type_name, |bytes| {
-            serde_json::Value::from(
-                u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]) != 0,
-            )
-        }),
-        0x0e => decode_length_prefixed_bytes(blob, offset, value_type_name, |bytes| {
-            serde_json::Value::String(hex_bytes(bytes))
-        }),
-        0x0f => decode_fixed_string(blob, offset, 16, value_type_name, |bytes| {
-            serde_json::Value::String(format_guid(bytes))
-        }),
-        0x11 => decode_fixed_string(blob, offset, 8, value_type_name, |bytes| {
-            let filetime = u64::from_le_bytes([
-                bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7],
-            ]);
-            serde_json::Value::String(filetime_to_iso8601(filetime))
-        }),
-        0x12 => decode_fixed_string(blob, offset, 16, value_type_name, |bytes| {
+        0x0c => fixed(8, |bytes| f64::from_bits(read_u64_le(bytes, 0)).into()),
+        0x0d => fixed(4, |bytes| (read_u32_le(bytes, 0) != 0).into()),
+        0x0e => {
+            if offset + 4 > blob.len() {
+                return truncated_value(blob.len());
+            }
+            let byte_len = read_u16_le(blob, start) as usize;
+            decode_slice(blob, offset + 4, byte_len, value_type, |bytes| {
+                hex_bytes(bytes).into()
+            })
+        }
+        0x0f => fixed(16, |bytes| format_guid(bytes).into()),
+        0x11 => fixed(8, |bytes| filetime_to_iso8601(read_u64_le(bytes, 0)).into()),
+        0x12 => fixed(16, |bytes| {
             serde_json::json!({
                 "system_time_raw_hex": hex_bytes(bytes),
-                "year": u16::from_le_bytes([bytes[0], bytes[1]]),
-                "month": u16::from_le_bytes([bytes[2], bytes[3]]),
-                "day_of_week": u16::from_le_bytes([bytes[4], bytes[5]]),
-                "day": u16::from_le_bytes([bytes[6], bytes[7]]),
-                "hour": u16::from_le_bytes([bytes[8], bytes[9]]),
-                "minute": u16::from_le_bytes([bytes[10], bytes[11]]),
-                "second": u16::from_le_bytes([bytes[12], bytes[13]]),
-                "milliseconds": u16::from_le_bytes([bytes[14], bytes[15]])
+                "year": read_u16_le(bytes, 0),
+                "month": read_u16_le(bytes, 2),
+                "day_of_week": read_u16_le(bytes, 4),
+                "day": read_u16_le(bytes, 6),
+                "hour": read_u16_le(bytes, 8),
+                "minute": read_u16_le(bytes, 10),
+                "second": read_u16_le(bytes, 12),
+                "milliseconds": read_u16_le(bytes, 14)
             })
         }),
         0x13 => {
-            let start = offset + 2;
             let Some(length) = sid_length(blob, start) else {
-                return decoded_value("truncated", "", serde_json::Value::Null, &[], blob.len());
+                return truncated_value(blob.len());
             };
             let end = start + length;
-            let sid = format_sid(&blob[start..end]);
-            decoded_value(
-                value_type_name,
-                &sid,
-                serde_json::Value::String(sid.clone()),
-                &blob[start..end],
-                end,
-            )
+            text_value(value_type, format_sid(&blob[start..end]), blob, start..end)
         }
         _ => {
-            let start = offset + 2;
             let end = blob.len().min(start + 16);
-            decoded_value(
-                value_type_name,
-                &hex_bytes(&blob[start..end]),
-                serde_json::Value::String(hex_bytes(&blob[start..end])),
-                &blob[start..end],
-                end,
-            )
+            text_value(value_type, hex_bytes(&blob[start..end]), blob, start..end)
         }
     }
 }
@@ -168,88 +119,69 @@ pub(crate) fn binxml_value_type_name(value_type: u8) -> &'static str {
     }
 }
 
-pub(crate) fn decoded_value(
-    value_type: &str,
-    text: &str,
-    json_value: serde_json::Value,
-    raw: &[u8],
-    end_offset: usize,
-) -> BinXmlDecodedValue {
+pub(crate) fn truncated_value(end_offset: usize) -> BinXmlDecodedValue {
     BinXmlDecodedValue {
-        value_type: value_type.to_string(),
-        text: text.to_string(),
-        json_value,
-        raw_hex: hex_bytes(raw),
+        value_type: "truncated",
+        text: String::new(),
+        json_value: serde_json::Value::Null,
+        raw_hex: String::new(),
         end_offset,
     }
 }
 
-pub(crate) fn decode_fixed_string<F>(
-    blob: &[u8],
-    offset: usize,
-    byte_len: usize,
-    value_type: &str,
-    decode: F,
-) -> BinXmlDecodedValue
-where
-    F: Fn(&[u8]) -> serde_json::Value,
-{
-    let start = offset + 2;
-    let end = start.saturating_add(byte_len);
-    if end > blob.len() {
-        return decoded_value("truncated", "", serde_json::Value::Null, &[], blob.len());
+/// A value whose JSON form is its text.
+fn text_value(value_type: u8, text: String, blob: &[u8], span: Range<usize>) -> BinXmlDecodedValue {
+    BinXmlDecodedValue {
+        value_type: binxml_value_type_name(value_type),
+        json_value: serde_json::Value::String(text.clone()),
+        text,
+        end_offset: span.end,
+        raw_hex: hex_bytes(&blob[span]),
     }
-    let value = decode(&blob[start..end]);
-    let text = json_scalar_to_text(&value);
-    decoded_value(value_type, &text, value, &blob[start..end], end)
 }
 
-pub(crate) fn decode_length_prefixed_bytes<F>(
+fn decode_slice(
     blob: &[u8],
-    offset: usize,
-    value_type: &str,
-    decode: F,
-) -> BinXmlDecodedValue
-where
-    F: Fn(&[u8]) -> serde_json::Value,
-{
-    if offset + 4 > blob.len() {
-        return decoded_value("truncated", "", serde_json::Value::Null, &[], blob.len());
-    }
-    let byte_len = read_u16_le(blob, offset + 2) as usize;
-    let start = offset + 4;
+    start: usize,
+    byte_len: usize,
+    value_type: u8,
+    decode: impl Fn(&[u8]) -> serde_json::Value,
+) -> BinXmlDecodedValue {
     let end = start.saturating_add(byte_len);
-    if end > blob.len() {
-        return decoded_value("truncated", "", serde_json::Value::Null, &[], blob.len());
+    let Some(bytes) = blob.get(start..end) else {
+        return truncated_value(blob.len());
+    };
+    let json_value = decode(bytes);
+    BinXmlDecodedValue {
+        value_type: binxml_value_type_name(value_type),
+        text: json_scalar_to_text(&json_value),
+        json_value,
+        raw_hex: hex_bytes(bytes),
+        end_offset: end,
     }
-    let value = decode(&blob[start..end]);
-    let text = json_scalar_to_text(&value);
-    decoded_value(value_type, &text, value, &blob[start..end], end)
 }
 
 pub(crate) fn json_scalar_to_text(value: &serde_json::Value) -> String {
     match value {
         serde_json::Value::String(text) => text.clone(),
-        serde_json::Value::Number(number) => number.to_string(),
-        serde_json::Value::Bool(value) => value.to_string(),
         serde_json::Value::Null => String::new(),
         _ => value.to_string(),
     }
 }
 
-pub(crate) fn utf16le_lossy(bytes: &[u8]) -> String {
-    let mut units = Vec::new();
-    let mut cursor = 0usize;
-    while cursor + 1 < bytes.len() {
-        units.push(u16::from_le_bytes([bytes[cursor], bytes[cursor + 1]]));
-        cursor += 2;
-    }
+fn utf16le_lossy(bytes: &[u8]) -> String {
+    let units: Vec<u16> = bytes
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|pair| u16::from_le_bytes(*pair))
+        .collect();
     String::from_utf16_lossy(&units)
         .trim_end_matches('\0')
         .to_string()
 }
 
-pub(crate) fn looks_like_binxml_boundary(blob: &[u8], offset: usize) -> bool {
+fn looks_like_binxml_boundary(blob: &[u8], offset: usize) -> bool {
     if offset >= blob.len() {
         return true;
     }
@@ -260,28 +192,30 @@ pub(crate) fn looks_like_binxml_boundary(blob: &[u8], offset: usize) -> bool {
 }
 
 pub(crate) fn hex_bytes(bytes: &[u8]) -> String {
-    bytes
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect::<Vec<_>>()
-        .join("")
+    const DIGITS: &[u8; 16] = b"0123456789abcdef";
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for byte in bytes {
+        out.push(char::from(DIGITS[usize::from(byte >> 4)]));
+        out.push(char::from(DIGITS[usize::from(byte & 0x0f)]));
+    }
+    out
 }
 
-pub(crate) fn format_guid(bytes: &[u8]) -> String {
+fn format_guid(bytes: &[u8]) -> String {
     if bytes.len() < 16 {
         return hex_bytes(bytes);
     }
     format!(
         "{:08x}-{:04x}-{:04x}-{}-{}",
-        u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]),
-        u16::from_le_bytes([bytes[4], bytes[5]]),
-        u16::from_le_bytes([bytes[6], bytes[7]]),
+        read_u32_le(bytes, 0),
+        read_u16_le(bytes, 4),
+        read_u16_le(bytes, 6),
         hex_bytes(&bytes[8..10]),
         hex_bytes(&bytes[10..16])
     )
 }
 
-pub(crate) fn sid_length(blob: &[u8], offset: usize) -> Option<usize> {
+fn sid_length(blob: &[u8], offset: usize) -> Option<usize> {
     if offset + 8 > blob.len() {
         return None;
     }
@@ -294,7 +228,7 @@ pub(crate) fn sid_length(blob: &[u8], offset: usize) -> Option<usize> {
     }
 }
 
-pub(crate) fn format_sid(bytes: &[u8]) -> String {
+fn format_sid(bytes: &[u8]) -> String {
     if bytes.len() < 8 {
         return hex_bytes(bytes);
     }
@@ -303,27 +237,19 @@ pub(crate) fn format_sid(bytes: &[u8]) -> String {
     let identifier_authority = bytes[2..8]
         .iter()
         .fold(0u64, |acc, byte| (acc << 8) | u64::from(*byte));
-    let mut parts = vec![format!("S-{revision}-{identifier_authority}")];
-    let mut cursor = 8usize;
-    for _ in 0..sub_authority_count {
-        if cursor + 4 > bytes.len() {
-            break;
-        }
-        parts.push(
-            u32::from_le_bytes([
-                bytes[cursor],
-                bytes[cursor + 1],
-                bytes[cursor + 2],
-                bytes[cursor + 3],
-            ])
-            .to_string(),
-        );
-        cursor += 4;
+    let mut sid = format!("S-{revision}-{identifier_authority}");
+    for sub_authority in bytes[8..]
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .take(sub_authority_count)
+    {
+        sid.push_str(&format!("-{}", u32::from_le_bytes(*sub_authority)));
     }
-    parts.join("-")
+    sid
 }
 
-pub(crate) fn filetime_to_iso8601(filetime: u64) -> String {
+fn filetime_to_iso8601(filetime: u64) -> String {
     const FILETIME_UNIX_EPOCH: u64 = 116_444_736_000_000_000;
     if filetime < FILETIME_UNIX_EPOCH {
         return format!("filetime:{filetime}");

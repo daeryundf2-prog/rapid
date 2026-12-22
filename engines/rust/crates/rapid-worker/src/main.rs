@@ -41,21 +41,17 @@ fn run(args: Vec<String>) -> Result<(), String> {
         return Err(format!("unsupported command: {}", args[0]));
     }
     let options = ParseOptions::from_args(&args[1..])?;
-    if options.kind == "noop" {
-        let record = ArtifactRecordV1::noop(options.case_id, options.source_id, options.source);
-        println!("{}", record.to_json_line().map_err(|err| err.to_string())?);
-        return Ok(());
+    match options.kind.as_str() {
+        "noop" => {
+            let record = ArtifactRecordV1::noop(options.case_id, options.source_id, options.source);
+            println!("{}", record.to_json_line().map_err(|err| err.to_string())?);
+            Ok(())
+        }
+        "file-inventory" => emit_file_inventory(options),
+        "evtx-inventory" => emit_evtx_inventory(options),
+        "evtx-records" => emit_evtx_records(options),
+        kind => Err(format!("unsupported parser kind: {kind}")),
     }
-    if options.kind == "file-inventory" {
-        return emit_file_inventory(options);
-    }
-    if options.kind == "evtx-inventory" {
-        return emit_evtx_inventory(options);
-    }
-    if options.kind == "evtx-records" {
-        return emit_evtx_records(options);
-    }
-    Err(format!("unsupported parser kind: {}", options.kind))
 }
 
 fn print_help() {

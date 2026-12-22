@@ -16,39 +16,16 @@ impl ParseOptions {
         let mut case_id = "CASE".to_string();
         let mut source_id = "SOURCE".to_string();
         let mut max_records = 100_000usize;
-        let mut index = 0;
-        while index < args.len() {
-            match args[index].as_str() {
-                "--kind" => {
-                    index += 1;
-                    kind = args.get(index).cloned().ok_or("--kind requires a value")?;
-                }
-                "--source" => {
-                    index += 1;
-                    source = args
-                        .get(index)
-                        .cloned()
-                        .ok_or("--source requires a value")?;
-                }
-                "--case-id" => {
-                    index += 1;
-                    case_id = args
-                        .get(index)
-                        .cloned()
-                        .ok_or("--case-id requires a value")?;
-                }
-                "--source-id" => {
-                    index += 1;
-                    source_id = args
-                        .get(index)
-                        .cloned()
-                        .ok_or("--source-id requires a value")?;
-                }
+        let mut args = args.iter();
+        while let Some(flag) = args.next() {
+            match flag.as_str() {
+                "--kind" => kind = required(args.next(), flag)?,
+                "--source" => source = required(args.next(), flag)?,
+                "--case-id" => case_id = required(args.next(), flag)?,
+                "--source-id" => source_id = required(args.next(), flag)?,
                 "--max-records" => {
-                    index += 1;
-                    let raw = args.get(index).ok_or("--max-records requires a value")?;
-                    max_records = raw
-                        .parse::<usize>()
+                    max_records = required(args.next(), flag)?
+                        .parse()
                         .map_err(|_| "--max-records must be a positive integer")?;
                     if max_records == 0 {
                         return Err("--max-records must be greater than zero".to_string());
@@ -56,7 +33,6 @@ impl ParseOptions {
                 }
                 value => return Err(format!("unknown parse option: {value}")),
             }
-            index += 1;
         }
         if kind.is_empty() {
             return Err("--kind is required".to_string());
@@ -72,6 +48,12 @@ impl ParseOptions {
             max_records,
         })
     }
+}
+
+fn required(value: Option<&String>, flag: &str) -> Result<String, String> {
+    value
+        .cloned()
+        .ok_or_else(|| format!("{flag} requires a value"))
 }
 
 #[cfg(test)]

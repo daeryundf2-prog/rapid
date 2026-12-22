@@ -1,152 +1,121 @@
 //! BinXML token walk of one record payload into the JSON object model.
 
 use crate::binxml_value::{
-    binxml_value_type_name, decode_template_value, decoded_value, read_binxml_value,
+    binxml_value_type_name, decode_template_value, hex_bytes, read_binxml_value, truncated_value,
 };
 use crate::bytes::{read_u16_le, read_u32_le};
 
-#[derive(Debug, Clone, PartialEq)]
-struct BinXmlToken {
-    offset: usize,
-    token: u8,
-    kind: String,
+/// The walk over one payload: the nodes and warnings so far, the open elements and the attribute
+/// waiting for its value.
+#[derive(Default)]
+struct ModelWalk {
+    nodes: Vec<serde_json::Value>,
+    warnings: Vec<String>,
+    stack: Vec<String>,
+    last_attribute: Option<(String, String)>,
 }
 
-pub(crate) fn parse_binxml_object_model(payload: &[u8]) -> serde_json::Value {
-    if payload.is_empty() {
-        return serde_json::json!({
-            "status": "not-decoded",
-            "reason": "empty-record-payload",
-            "tokens": [],
-            "nodes": [],
-            "warnings": []
-        });
+impl ModelWalk {
+    fn path(&self) -> String {
+        self.stack.join("/")
     }
-    if payload[0] != 0x0f {
-        return serde_json::json!({
-            "status": "not-decoded",
-            "reason": "missing-fragment-header",
-            "first_byte": payload[0],
-            "tokens": [],
-            "nodes": [],
-            "warnings": []
-        });
+
+    fn child_path(&self, leaf: &str) -> String {
+        if self.stack.is_empty() {
+            leaf.to_string()
+        } else {
+            format!("{}/{leaf}", self.path())
+        }
     }
-    let mut tokens: Vec<BinXmlToken> = Vec::new();
-    let mut nodes: Vec<serde_json::Value> = Vec::new();
-    let mut warnings: Vec<String> = Vec::new();
-    let mut offset = 0usize;
-    let mut stack: Vec<String> = Vec::new();
-    let mut last_attribute: Option<(String, String)> = None;
-    while offset < payload.len() && tokens.len() < 1024 {
+
+    fn stop(&mut self, warning: String) -> Option<usize> {
+        self.warnings.push(warning);
+        None
+    }
+
+    fn template_instance(&mut self, payload: &[u8], offset: usize) -> Option<usize> {
+        let Some((node, after_template)) = read_binxml_template_instance(payload, offset) else {
+            return self.stop(format!("truncated-template-instance:{offset}"));
+        };
+        self.nodes.push(node);
+        Some(after_template)
+    }
+
+    /// Handles any other token at `offset`: the offset of the next one, or `None` to end the walk.
+    // WHY: nested template bodies recurse through the token loop; inlined there, this frame would
+    // overflow the stack on a record that nests templates up to the chunk size.
+    #[inline(never)]
+    fn step(&mut self, payload: &[u8], offset: usize) -> Option<usize> {
         let token = payload[offset];
-        let kind = binxml_token_kind(token).to_string();
-        tokens.push(BinXmlToken {
-            offset,
-            token,
-            kind: kind.clone(),
-        });
         match token & 0xbf {
-            0x00 => {
-                break;
-            }
+            0x00 => None,
             0x0f => {
                 if offset + 4 > payload.len() {
-                    warnings.push(format!("truncated-fragment-header:{offset}"));
-                    break;
+                    return self.stop(format!("truncated-fragment-header:{offset}"));
                 }
-                nodes.push(serde_json::json!({
+                self.nodes.push(serde_json::json!({
                     "node_type": "fragment_header",
                     "offset": offset,
                     "major_version": payload[offset + 1],
                     "minor_version": payload[offset + 2],
                     "flags": payload[offset + 3]
                 }));
-                offset += 4;
-                continue;
+                Some(offset + 4)
             }
             0x01 => {
                 let (name, after_name) = read_binxml_name(payload, offset + 7);
                 if name.is_empty() {
-                    warnings.push(format!("truncated-start-element:{offset}"));
-                    break;
+                    return self.stop(format!("truncated-start-element:{offset}"));
                 }
-                let path = if stack.is_empty() {
-                    name.clone()
-                } else {
-                    format!("{}/{}", stack.join("/"), name)
-                };
-                nodes.push(serde_json::json!({
+                self.nodes.push(serde_json::json!({
                     "node_type": "start_element",
                     "offset": offset,
                     "name": name,
-                    "path": path
+                    "path": self.child_path(&name)
                 }));
-                stack.push(name);
-                offset = after_name;
-                continue;
+                self.stack.push(name);
+                Some(after_name)
             }
             0x06 => {
                 let (name, after_name) = read_binxml_name(payload, offset + 1);
                 if name.is_empty() {
-                    warnings.push(format!("truncated-attribute:{offset}"));
-                    break;
+                    return self.stop(format!("truncated-attribute:{offset}"));
                 }
-                let path = if stack.is_empty() {
-                    format!("@{name}")
-                } else {
-                    format!("{}/@{name}", stack.join("/"))
-                };
-                nodes.push(serde_json::json!({
+                let path = self.child_path(&format!("@{name}"));
+                self.nodes.push(serde_json::json!({
                     "node_type": "attribute",
                     "offset": offset,
                     "name": name,
                     "path": path
                 }));
-                last_attribute = Some((name, path));
-                offset = after_name;
-                continue;
+                self.last_attribute = Some((name, path));
+                Some(after_name)
             }
             0x02 => {
-                nodes.push(serde_json::json!({
+                self.nodes.push(serde_json::json!({
                     "node_type": "close_start_element",
                     "offset": offset,
-                    "path": stack.join("/")
+                    "path": self.path()
                 }));
-                offset += 1;
-                continue;
+                Some(offset + 1)
             }
-            0x03 => {
-                let name = stack.pop().unwrap_or_default();
-                nodes.push(serde_json::json!({
-                    "node_type": "empty_element",
+            kind @ (0x03 | 0x04) => {
+                let name = self.stack.pop().unwrap_or_default();
+                self.nodes.push(serde_json::json!({
+                    "node_type": if kind == 0x03 { "empty_element" } else { "end_element" },
                     "offset": offset,
                     "name": name,
-                    "path": stack.join("/")
+                    "path": self.path()
                 }));
-                offset += 1;
-                continue;
-            }
-            0x04 => {
-                let name = stack.pop().unwrap_or_default();
-                nodes.push(serde_json::json!({
-                    "node_type": "end_element",
-                    "offset": offset,
-                    "name": name,
-                    "path": stack.join("/")
-                }));
-                offset += 1;
-                continue;
+                Some(offset + 1)
             }
             0x05 => {
                 let decoded = read_binxml_value(payload, offset);
-                let mut path = stack.join("/");
-                let mut attribute_name = serde_json::Value::Null;
-                if let Some((name, attribute_path)) = last_attribute.take() {
-                    path = attribute_path;
-                    attribute_name = serde_json::Value::String(name);
-                }
-                nodes.push(serde_json::json!({
+                let (attribute_name, path) = match self.last_attribute.take() {
+                    Some((name, path)) => (serde_json::Value::String(name), path),
+                    None => (serde_json::Value::Null, self.path()),
+                };
+                self.nodes.push(serde_json::json!({
                     "node_type": "value_text",
                     "offset": offset,
                     "path": path,
@@ -156,81 +125,119 @@ pub(crate) fn parse_binxml_object_model(payload: &[u8]) -> serde_json::Value {
                     "value_type": decoded.value_type,
                     "raw_hex": decoded.raw_hex
                 }));
-                offset = decoded.end_offset;
-                continue;
+                Some(decoded.end_offset)
             }
             0x0d => {
                 if offset + 4 > payload.len() {
-                    warnings.push(format!("truncated-substitution:{offset}"));
-                    break;
+                    return self.stop(format!("truncated-substitution:{offset}"));
                 }
-                let substitution_index = read_u16_le(payload, offset + 1);
                 let substitution_type = payload[offset + 3];
-                nodes.push(serde_json::json!({
+                self.nodes.push(serde_json::json!({
                     "node_type": "substitution",
                     "offset": offset,
-                    "path": stack.join("/"),
-                    "substitution_index": substitution_index,
+                    "path": self.path(),
+                    "substitution_index": read_u16_le(payload, offset + 1),
                     "value_type": binxml_value_type_name(substitution_type),
                     "value_type_raw": format!("0x{substitution_type:02x}")
                 }));
-                offset += 4;
-                continue;
-            }
-            0x0c => {
-                let (node, after_template) = read_binxml_template_instance(payload, offset);
-                if let Some(value) = node {
-                    nodes.push(value);
-                    offset = after_template;
-                    continue;
-                }
-                warnings.push(format!("truncated-template-instance:{offset}"));
-                break;
+                Some(offset + 4)
             }
             _ => {
-                warnings.push(format!("unsupported-token:0x{token:02x}@{offset}"));
-                offset += 1;
+                self.warnings
+                    .push(format!("unsupported-token:0x{token:02x}@{offset}"));
+                Some(offset + 1)
             }
         }
     }
+}
+
+pub(crate) fn parse_binxml_object_model(payload: &[u8]) -> serde_json::Value {
+    let Some(&first_byte) = payload.first() else {
+        return serde_json::json!({
+            "status": "not-decoded",
+            "reason": "empty-record-payload",
+            "tokens": [],
+            "nodes": [],
+            "warnings": []
+        });
+    };
+    if first_byte != 0x0f {
+        return serde_json::json!({
+            "status": "not-decoded",
+            "reason": "missing-fragment-header",
+            "first_byte": first_byte,
+            "tokens": [],
+            "nodes": [],
+            "warnings": []
+        });
+    }
+    let mut token_count = 0usize;
+    let mut tokens: Vec<serde_json::Value> = Vec::new();
+    let mut walk = ModelWalk::default();
+    let mut offset = 0usize;
+    while offset < payload.len() && token_count < 1024 {
+        let token = payload[offset];
+        token_count += 1;
+        if tokens.len() < 256 {
+            tokens.push(serde_json::json!({
+                "offset": offset,
+                "token": token,
+                "kind": binxml_token_kind(token)
+            }));
+        }
+        let next = if token & 0xbf == 0x0c {
+            walk.template_instance(payload, offset)
+        } else {
+            walk.step(payload, offset)
+        };
+        let Some(next) = next else {
+            break;
+        };
+        offset = next;
+    }
+    let ModelWalk {
+        mut nodes,
+        warnings,
+        ..
+    } = walk;
     let extracted_fields = extract_binxml_fields(&nodes);
-    let status = if nodes.iter().any(|node| {
-        node.get("node_type").and_then(|value| value.as_str()) == Some("template_instance")
-    }) {
+    let status = object_model_status(&nodes);
+    nodes.truncate(256);
+    serde_json::json!({
+        "status": status,
+        "token_count": token_count,
+        "extracted_fields": extracted_fields,
+        "tokens": tokens,
+        "nodes": nodes,
+        "warnings": warnings
+    })
+}
+
+pub(crate) fn node_type(node: &serde_json::Value) -> Option<&str> {
+    node.get("node_type").and_then(|value| value.as_str())
+}
+
+fn object_model_status(nodes: &[serde_json::Value]) -> &'static str {
+    let has = |wanted: &str| nodes.iter().any(|node| node_type(node) == Some(wanted));
+    if has("template_instance") {
         "template-instance-decoded"
-    } else if nodes
-        .iter()
-        .any(|node| node.get("node_type").and_then(|value| value.as_str()) == Some("value_text"))
-    {
+    } else if has("value_text") {
         "object-model-decoded"
     } else if nodes.len() > 1 {
         "tokenized-no-values"
     } else {
         "not-decoded"
-    };
-    serde_json::json!({
-        "status": status,
-        "token_count": tokens.len(),
-        "extracted_fields": extracted_fields,
-        "tokens": tokens.iter().take(256).map(|item| serde_json::json!({
-            "offset": item.offset,
-            "token": item.token,
-            "kind": item.kind
-        })).collect::<Vec<_>>(),
-        "nodes": nodes.into_iter().take(256).collect::<Vec<_>>(),
-        "warnings": warnings
-    })
+    }
 }
 
-pub(crate) fn binxml_model_status(model: &serde_json::Value) -> String {
+pub(crate) fn binxml_model_status(model: &serde_json::Value) -> &str {
     model
         .get("status")
         .and_then(|value| value.as_str())
         .unwrap_or("not-decoded")
-        .to_string()
 }
 
-pub(crate) fn binxml_token_kind(token: u8) -> &'static str {
+fn binxml_token_kind(token: u8) -> &'static str {
     match token & 0xbf {
         0x00 => "end-of-stream",
         0x01 => "start-element",
@@ -246,7 +253,7 @@ pub(crate) fn binxml_token_kind(token: u8) -> &'static str {
     }
 }
 
-pub(crate) fn read_binxml_name(blob: &[u8], offset: usize) -> (String, usize) {
+fn read_binxml_name(blob: &[u8], offset: usize) -> (String, usize) {
     if offset + 4 > blob.len() {
         return (String::new(), blob.len());
     }
@@ -261,12 +268,12 @@ pub(crate) fn read_binxml_name(blob: &[u8], offset: usize) -> (String, usize) {
     if end > blob.len() {
         return (String::new(), blob.len());
     }
-    let mut units = Vec::with_capacity(char_count);
-    let mut cursor = start;
-    while cursor + 1 < end {
-        units.push(u16::from_le_bytes([blob[cursor], blob[cursor + 1]]));
-        cursor += 2;
-    }
+    let units: Vec<u16> = blob[start..end]
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|pair| u16::from_le_bytes(*pair))
+        .collect();
     let after_nul = if end + 2 <= blob.len() && blob[end] == 0 && blob[end + 1] == 0 {
         end + 2
     } else {
@@ -275,24 +282,14 @@ pub(crate) fn read_binxml_name(blob: &[u8], offset: usize) -> (String, usize) {
     (String::from_utf16_lossy(&units), after_nul)
 }
 
-pub(crate) fn read_binxml_template_instance(
-    blob: &[u8],
-    offset: usize,
-) -> (Option<serde_json::Value>, usize) {
-    let marker_offset = offset + 1;
-    if marker_offset >= blob.len() || blob[marker_offset] != 0xb0 {
-        return (None, offset + 1);
+/// The node of the template instance at `offset` and the offset after it.
+fn read_binxml_template_instance(blob: &[u8], offset: usize) -> Option<(serde_json::Value, usize)> {
+    if blob.get(offset + 1) != Some(&0xb0) {
+        return None;
     }
-    let template_id_start = marker_offset + 1;
+    let template_id_start = offset + 2;
     let template_id_end = template_id_start + 16;
-    if template_id_end > blob.len() {
-        return (None, blob.len());
-    }
-    let template_id = blob[template_id_start..template_id_end]
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect::<Vec<_>>()
-        .join("");
+    let template_id = hex_bytes(blob.get(template_id_start..template_id_end)?);
     let mut cursor = template_id_end;
     let mut template_body = serde_json::Value::Null;
     let mut template_body_length = 0u32;
@@ -330,7 +327,7 @@ pub(crate) fn read_binxml_template_instance(
         let decoded = if value_end <= blob.len() {
             decode_template_value(&blob[value_start..value_end], value_type)
         } else {
-            decoded_value("truncated", "", serde_json::Value::Null, &[], blob.len())
+            truncated_value(blob.len())
         };
         value_specs.push(serde_json::json!({
             "index": index,
@@ -345,14 +342,10 @@ pub(crate) fn read_binxml_template_instance(
             "value": decoded.json_value,
             "raw_hex": decoded.raw_hex
         }));
-        cursor = if value_end <= blob.len() {
-            value_end
-        } else {
-            blob.len()
-        };
+        cursor = value_end.min(blob.len());
     }
-    (
-        Some(serde_json::json!({
+    Some((
+        serde_json::json!({
             "node_type": "template_instance",
             "offset": offset,
             "template_id": template_id,
@@ -362,20 +355,17 @@ pub(crate) fn read_binxml_template_instance(
             "value_specs": value_specs,
             "values": values,
             "decode_status": "template-body-and-values"
-        })),
+        }),
         cursor,
-    )
+    ))
 }
 
-pub(crate) fn extract_binxml_fields(nodes: &[serde_json::Value]) -> serde_json::Value {
+fn extract_binxml_fields(nodes: &[serde_json::Value]) -> serde_json::Value {
     let mut fields = serde_json::Map::new();
     let mut event_data = serde_json::Map::new();
     let mut substitutions = Vec::new();
     for node in nodes {
-        let node_type = node
-            .get("node_type")
-            .and_then(|value| value.as_str())
-            .unwrap_or("");
+        let node_type = node_type(node).unwrap_or("");
         if node_type == "value_text" {
             let path = node
                 .get("path")
@@ -403,9 +393,7 @@ pub(crate) fn extract_binxml_fields(nodes: &[serde_json::Value]) -> serde_json::
                 }
             }
             if let Some(values) = node.get("values").and_then(|value| value.as_array()) {
-                for value in values {
-                    substitutions.push(value.clone());
-                }
+                substitutions.extend_from_slice(values);
             }
         }
     }
@@ -415,16 +403,17 @@ pub(crate) fn extract_binxml_fields(nodes: &[serde_json::Value]) -> serde_json::
             serde_json::Value::Object(event_data),
         );
     }
+    substitutions.truncate(256);
     if !substitutions.is_empty() {
         fields.insert(
             "substitutions".to_string(),
-            serde_json::Value::Array(substitutions.into_iter().take(256).collect()),
+            serde_json::Value::Array(substitutions),
         );
     }
     serde_json::Value::Object(fields)
 }
 
-pub(crate) fn promote_binxml_field(
+fn promote_binxml_field(
     fields: &mut serde_json::Map<String, serde_json::Value>,
     event_data: &mut serde_json::Map<String, serde_json::Value>,
     path: &str,
