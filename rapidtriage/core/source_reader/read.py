@@ -9,16 +9,15 @@ from pathlib import Path
 
 from ..source_paths import is_relative_to
 from ..submission import compute_hashes
+from ..zip_members import ARCHIVED_SOURCE_SEPARATOR, SourceReadError
 from .citation import build_source_citation_package, build_source_locator
 from .constants import (
-    ARCHIVED_SOURCE_SEPARATOR,
     DEFAULT_MAX_HEX_BYTES,
     DEFAULT_MAX_TEXT_CHARS,
     DEFAULT_SQLITE_ROW_LIMIT,
     MAX_SOURCE_READ_HEX_BYTES,
     MAX_SOURCE_READ_TEXT_CHARS,
     SOURCE_READ_PROFILE_VERSION,
-    SourceReadError,
 )
 from .locate import (
     load_summary_or_raise,

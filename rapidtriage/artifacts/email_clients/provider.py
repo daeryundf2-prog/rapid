@@ -357,6 +357,7 @@ class EmailClientsProvider:
                         "subject": str(text.get("c1subject") or ""),
                         "date": date,
                         "submit_time": date,
+                        "sent_at": date,
                         "folder": folder,
                         "message_id": str(row.get("headermessageid") or ""),
                         "thread_id": str(row.get("conversationid") or ""),

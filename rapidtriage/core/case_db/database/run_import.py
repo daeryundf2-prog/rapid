@@ -12,6 +12,7 @@ from pathlib import Path
 from ...artifact_profiles import iter_artifact_output_row_views
 from ...artifact_store import read_jsonl_artifacts, validate_artifact_record
 from ...docs import OFFICE_SEARCH_TEXT_KINDS, OFFICE_SEARCH_TEXT_VERSION
+from ...docs.archive_members import split_member_path
 from ...recovery import (
     is_deleted_candidate_kind,
     is_recovered_candidate_kind,
@@ -483,15 +484,16 @@ class RunImports:
             for row in rows:
                 if not isinstance(row, Mapping):
                     continue
-                path = Path(str(row.get("path") or ""))
+                source = str(row.get("path") or "")
+                path = Path(source)
                 kind = str(row.get("kind") or "")
                 supplied = next(texts, None) if texts is not None else None
-                if supplied is not None and supplied[0] == str(path):
+                if supplied is not None and supplied[0] == source:
                     body, extraction_error = supplied[1], supplied[2]
                 else:
                     if supplied is not None:
                         texts = None  # out of step: extract the rest directly
-                    if source_allowed is not None and not source_allowed(str(path)):
+                    if source_allowed is not None and not source_allowed(source):
                         body, extraction_error = "", "document outside the run's allowed roots was not read"
                     else:
                         body, extraction_error = safe_extract_text(path, kind)
@@ -514,7 +516,7 @@ class RunImports:
                         citations.next(),
                         case_id,
                         evidence_source_id,
-                        self._file_id_for(str(path)),
+                        self._document_file_id(connection, case_id, evidence_source_id, source, row),
                         "document",
                         kind,
                         title,
@@ -551,6 +553,38 @@ class RunImports:
                     (f"office_text_revision:{evidence_source_id}", OFFICE_SEARCH_TEXT_VERSION),
                 )
         return count
+
+    def _document_file_id(
+        self, connection: sqlite3.Connection, case_id: str, evidence_source_id: int, source: str, row: Mapping[str, object]
+    ) -> int | None:
+        """The file record of a document; a ZIP member has none in the file scan, so it gets its own here."""
+        if split_member_path(source) is None:
+            return self._file_id_for(source)
+        normalized = normalize_path_for_db(source)
+        known = self._file_ids.get(normalized)
+        if known is not None:
+            return known
+        cursor = connection.execute(
+            """
+            INSERT INTO file_record (
+                citation_id, case_id, evidence_source_id, path, normalized_path, extension, size_bytes, is_deleted, is_recovered
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, 0, 0)
+            """,
+            (
+                next_citation_id_for_connection(connection, case_id, "file"),
+                case_id,
+                evidence_source_id,
+                source,
+                normalized,
+                f".{row.get('kind') or ''}",
+                optional_int(row.get("size")),
+            ),
+        )
+        file_id = int(cursor.lastrowid)
+        self._file_ids[normalized] = file_id
+        sync_fts_row_nfc(connection, "file_record_fts", file_id, {"path": source, "extension": f".{row.get('kind') or ''}"})
+        return file_id
 
     def _import_artifacts(self, case_id: str, evidence_source_id: int, outputs: Mapping[str, object]) -> int:
         count = 0

@@ -56,6 +56,11 @@
   no LLM summaries or embeddings. See `docs/ai-action-api.md` (#211).
 - Prefetch uses the staged rapid-memscan XPRESS Huffman decoder for bounded MAM streams. The Python decoder remains available through `RAPIDTRIAGE_MEMSCAN_ENGINE=python`. The run audit's `memscan` entry reports `segment_scan` and `prefetch_xpress` separately; a residue pass the Rust engine fails partway is recorded only as its Python redo, with the failure as fallback reason, as its rows say.
 - The streaming Prefetch, registry, recent-files and shellbags collectors can use rapidcore for JSONL encoding and profile folding. Select the Python writer with `RAPIDTRIAGE_ROW_ENGINE=python`. A kernel that fails at run time hands the rest of the collection to the Python writer; the artifact summary (`row_kernel_fallback_reason`) and the run audit's `row-pipeline` entry (`executed`, fallback counts) record it. A value a kernel declines (outside the exact JSON shapes it reproduces) is written by the Python reference within the Rust writer and is not counted as a fallback.
+- Mails (EML, EMLX, mbox) and documents inside ZIP files are read without unpacking them: mail
+  rows, search text, timeline events and the viewer use the path `archive.zip::member`. What a ZIP
+  keeps unread (encrypted, damaged, Outlook or nested archives) is reported.
+- The text of mail attachments is searchable, including documents in attached ZIP files. The report
+  counts the attachments and says why the others were not read.
 - The `herdr-sessions` collector reads terminal layouts, named sessions and recovery
   copies. Each pane identifies its workspace, tab, working directory, worktree and
   detected agent from `session.json`, its `session-snapshots/` and `session-backups/`
@@ -698,6 +703,8 @@
 
 - One user folder that cannot be read no longer ends a collector: the next user is collected and
   the folder is reported.
+- Mails appear in the timeline. Mail headers and bodies stored as Korean bytes without a charset
+  label are readable, and named or inline parts without `Content-Disposition` count as attachments.
 - Run search `re:` terms no longer match at the guard's internal slice boundaries
   (`rapidtriage/core/search_index/regex_guard.py`). Each 384-character window is now
   searched in place on the whole row (`pos`/`endpos`), so `^`, `\b` and lookbehinds see the

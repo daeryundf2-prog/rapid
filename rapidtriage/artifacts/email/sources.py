@@ -8,11 +8,11 @@ import plistlib
 import re
 from collections.abc import Iterable, Mapping
 from datetime import datetime
-from email import policy
 from pathlib import Path
-from typing import Any
+from typing import Any, BinaryIO
 from xml.parsers.expat import ExpatError
 
+from ...core.mail_decoding import MAIL_POLICY
 from ...core.models import ArtifactRecord
 from .._coverage import failed_source_record, truncated_source_record
 from .._mbox import MESSAGE_PARSE_ERRORS, MboxReader
@@ -81,12 +81,12 @@ def collect_email_path(path: Path) -> Iterable[ArtifactRecord]:
         yield collect_mail_container(path)
 
 
-def _message_rows(
+def message_rows(
     path: Path, source_hashes: dict[str, str], source_index: int, raw: bytes, **fields: Any
 ) -> Iterable[ArtifactRecord]:
     """The row of one message, or the row that says why it could not be parsed: the next message still follows."""
     try:
-        message = email.message_from_bytes(raw, policy=policy.default)
+        message = email.message_from_bytes(raw, policy=MAIL_POLICY)
         record = build_message_record(path, source_hashes, source_index, message, raw=raw, **fields)
     except MESSAGE_PARSE_ERRORS as exc:
         record = failed_source_record(
@@ -107,7 +107,7 @@ def collect_eml(path: Path) -> Iterable[ArtifactRecord]:
     if isinstance(source, ArtifactRecord):
         yield source
         return
-    yield from _message_rows(path, source.hashes, 0, source.read(), source_format="eml")
+    yield from message_rows(path, source.hashes, 0, source.read(), source_format="eml")
 
 
 def collect_emlx(path: Path) -> Iterable[ArtifactRecord]:
@@ -115,15 +115,21 @@ def collect_emlx(path: Path) -> Iterable[ArtifactRecord]:
     if isinstance(source, ArtifactRecord):
         yield source
         return
-    data, container = split_emlx(source.read())
-    yield from _message_rows(
+    yield from emlx_message_rows(path, source.hashes, source.read())
+
+
+def emlx_message_rows(
+    path: Path, source_hashes: dict[str, str], blob: bytes, *, extra_details: Mapping[str, object] | None = None
+) -> Iterable[ArtifactRecord]:
+    data, container = split_emlx(blob)
+    yield from message_rows(
         path,
-        source.hashes,
+        source_hashes,
         0,
         data,
         source_format="emlx",
         raw_offset=int(container["message_offset"]),
-        extra_details={"emlx_container": container},
+        extra_details={"emlx_container": container, **(extra_details or {})},
     )
 
 
@@ -132,7 +138,7 @@ def collect_maildir_message(path: Path) -> Iterable[ArtifactRecord]:
     if isinstance(source, ArtifactRecord):
         yield source
         return
-    yield from _message_rows(path, source.hashes, 0, source.read(), source_format="maildir")
+    yield from message_rows(path, source.hashes, 0, source.read(), source_format="maildir")
 
 
 def collect_mbox(path: Path) -> Iterable[ArtifactRecord]:
@@ -140,23 +146,30 @@ def collect_mbox(path: Path) -> Iterable[ArtifactRecord]:
     if isinstance(source, ArtifactRecord):
         yield source
         return
-    path = path.resolve()
     with source, source.open() as handle:
-        reader = MboxReader(handle, message_limit=MAX_MBOX_MESSAGES)
-        for index, message in enumerate(reader):
-            extra = {"message_bytes_truncated": True, "message_size": message.size} if message.truncated else None
-            yield from _message_rows(
-                path,
-                source.hashes,
-                index,
-                message.raw,
-                source_format="mbox",
-                raw_offset=message.offset,
-                extra_details=extra,
-            )
+        yield from mbox_rows(path.resolve(), source.hashes, handle)
+
+
+def mbox_rows(
+    path: Path, source_hashes: dict[str, str], handle: BinaryIO, *, extra_details: Mapping[str, object] | None = None
+) -> Iterable[ArtifactRecord]:
+    """The rows of every message of an mbox stream, then the row of the mailbox itself."""
+    extra_details = dict(extra_details or {})
+    reader = MboxReader(handle, message_limit=MAX_MBOX_MESSAGES)
+    for index, message in enumerate(reader):
+        cut = {"message_bytes_truncated": True, "message_size": message.size} if message.truncated else {}
+        yield from message_rows(
+            path,
+            source_hashes,
+            index,
+            message.raw,
+            source_format="mbox",
+            raw_offset=message.offset,
+            extra_details={**extra_details, **cut},
+        )
     yield build_mailbox_record(
         path,
-        source.hashes,
+        source_hashes,
         source_format="mbox",
         message_count=reader.read,
         validation_checks={
@@ -165,7 +178,7 @@ def collect_mbox(path: Path) -> Iterable[ArtifactRecord]:
             "container_decoder": "python-email-bounded-mbox",
             "commercial_parser_validated": False,
         },
-        extra_details={"message_total": reader.total},
+        extra_details={"message_total": reader.total, **extra_details},
     )
     if reader.total > reader.read:
         yield truncated_source_record(

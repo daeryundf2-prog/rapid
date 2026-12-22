@@ -17,6 +17,8 @@ class DocumentText:
     encrypted: bool = False
     reason: str = ""
     warnings: list[str] = field(default_factory=list)
+    attachments: list[dict[str, object]] = field(default_factory=list)
+    """Mail only: ``{name, kind, size, status, reason}`` of every attachment; ``ok`` ones are part of ``text``."""
 
     def as_metadata(self) -> dict[str, object]:
         meta: dict[str, object] = {

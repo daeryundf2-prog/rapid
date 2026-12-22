@@ -5,8 +5,8 @@ from __future__ import annotations
 import email
 import re
 from collections.abc import Mapping
-from email import policy
 
+from ...core.mail_decoding import MAIL_POLICY, part_content
 from .._shared import mapping_field, optional_text, sha256_text
 from .classification import service_from_path
 from .row_checks import cloud_blockers, cloud_text_risk_flags, cloud_validation_checks
@@ -14,7 +14,7 @@ from .values import first_value, normalize_timestamp
 
 
 def mbox_message_row(raw: bytes) -> dict[str, object]:
-    message = email.message_from_bytes(raw, policy=policy.default)
+    message = email.message_from_bytes(raw, policy=MAIL_POLICY)
     return {
         "subject": optional_text(message.get("subject", "")),
         "from": optional_text(message.get("from", "")),
@@ -38,13 +38,13 @@ def extract_email_text_body(message: email.message.Message) -> str:
             if part.get_content_type() != "text/plain":
                 continue
             try:
-                return optional_text(part.get_content())
+                return optional_text(part_content(part))
             except (LookupError, UnicodeDecodeError, AttributeError):
                 payload = part.get_payload(decode=True)
                 return decode_email_payload(payload)
         return ""
     try:
-        return optional_text(message.get_content())
+        return optional_text(part_content(message))
     except (LookupError, UnicodeDecodeError, AttributeError):
         payload = message.get_payload(decode=True)
         return decode_email_payload(payload)

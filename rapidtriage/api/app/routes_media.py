@@ -16,7 +16,11 @@ from ...core.archive_entry import ArchiveEntry, ArchiveEntryError, list_archive_
 from ...core.jobs import RunJobStore
 from ...core.sqlite_wal import SqliteWalPreviewError, build_sqlite_wal_preview
 from .analyses import AnalysisRowRef, analysis_row_ref
-from .archive_entries import archive_entry_response, resolve_allowed_source_target
+from .archive_entries import (
+    archive_entry_response,
+    entry_in_memory,
+    resolve_allowed_source_target,
+)
 from .case_workspace import run_output_write_problem
 from .constants import (
     HEX_RANGE_EXPORT_MAX_BYTES,
@@ -356,7 +360,9 @@ def _register_media_routes(router: APIRouter, store: RunJobStore) -> None:
         attachment_index: int = Query(1, ge=1),
         include_content: bool = False,
     ) -> dict[str, object]:
-        source_path = resolve_allowed_source_file(store, run_id, path, **row_ref)
+        source_path = resolve_allowed_source_target(store, run_id, path, **row_ref)
+        if isinstance(source_path, ArchiveEntry):
+            source_path = entry_in_memory(source_path)
         suffix = source_path.suffix.lower()
         if suffix not in {".eml", ".mbox"}:
             raise HTTPException(status_code=400, detail="source file is not a supported EML/MBOX email preview")

@@ -4,33 +4,29 @@ from __future__ import annotations
 
 import email
 import re
-from email import policy
+from collections.abc import Iterator
 from email.message import EmailMessage
 from pathlib import Path
 
 from .. import collection_index
 from ..doc_text import decode_text_bytes, read_document_bytes
+from ..mail_decoding import MAIL_POLICY, part_content
 
 BOUNDED_MAIL_CONTAINER_SCAN_LIMIT = 2 * 1024 * 1024
 
 
-def _extract_eml_text(path: Path) -> str:
-    message = email.message_from_bytes(read_document_bytes(path), policy=policy.default)
-    return _email_message_to_text(message)
-
-
-def _extract_mbox_text(path: Path, *, message_limit: int = 25) -> str:
+def iter_mail_messages(path: Path, kind: str) -> Iterator[EmailMessage]:
+    """The message of an ``eml`` or every message of an ``mbox`` file."""
     data = read_document_bytes(path)
-    chunks = re.split(rb"\n(?=From [^\n]+\n)", data)
-    texts: list[str] = []
-    for chunk in chunks[:message_limit]:
+    if kind == "eml":
+        yield email.message_from_bytes(data, policy=MAIL_POLICY)
+        return
+    for chunk in re.split(rb"\n(?=From [^\n]+\n)", data):
         if chunk.startswith(b"From "):
             chunk = chunk.split(b"\n", 1)[1] if b"\n" in chunk else b""
         if not chunk.strip():
             continue
-        message = email.message_from_bytes(chunk, policy=policy.default)
-        texts.append(_email_message_to_text(message))
-    return "\n\n".join(text for text in texts if text)
+        yield email.message_from_bytes(chunk, policy=MAIL_POLICY)
 
 
 def _extract_bounded_container_text(path: Path, *, scan_limit: int = BOUNDED_MAIL_CONTAINER_SCAN_LIMIT) -> str:
@@ -44,7 +40,7 @@ def _read_prefix(path: Path, limit: int) -> bytes:
         return handle.read(limit)
 
 
-def _email_message_to_text(message: EmailMessage) -> str:
+def email_message_to_text(message: EmailMessage) -> str:
     header_names = ("From", "To", "Cc", "Bcc", "Subject", "Date", "Message-ID", "In-Reply-To")
     sections: list[str] = []
     for name in header_names:
@@ -72,7 +68,7 @@ def _email_part_to_text(part: EmailMessage) -> str:
     if content_type not in {"text/plain", "text/html"}:
         return ""
     try:
-        content = part.get_content()
+        content = part_content(part)
     except (LookupError, UnicodeDecodeError):
         # WHY: decoding the bytes with the same unknown MIME charset again aborts the entire document scan.
         content = decode_text_bytes(part.get_payload(decode=True) or b"")

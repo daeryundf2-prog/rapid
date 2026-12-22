@@ -8,7 +8,8 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from ..sqlite_snapshot import open_sqlite_snapshot
-from .constants import DEFAULT_SQLITE_ROW_LIMIT, MAX_SQLITE_ROW_LIMIT, SourceReadError
+from ..zip_members import SourceReadError
+from .constants import DEFAULT_SQLITE_ROW_LIMIT, MAX_SQLITE_ROW_LIMIT
 from .values import normalize_limit, stable_json_hash
 
 

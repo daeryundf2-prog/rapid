@@ -11,10 +11,10 @@ import subprocess
 import tempfile
 import time
 from collections.abc import Callable, Mapping
-from email import policy
 from pathlib import Path
 
 from ..core.docs import write_result
+from ..core.mail_decoding import MAIL_POLICY, part_content
 from ..core.submission import compute_hashes
 from ._walk import sorted_evidence_files
 from .email import (
@@ -563,7 +563,7 @@ def parse_external_mbox_samples(path: Path, export_row: dict[str, object]) -> li
 
 
 def external_email_message_sample(path: Path, export_row: dict[str, object], index: int, data: bytes) -> dict[str, object]:
-    message = email.message_from_bytes(data, policy=policy.default)
+    message = email.message_from_bytes(data, policy=MAIL_POLICY)
     attachments = attachment_summaries(message)
     body_preview = external_email_body_preview(message)
     headers = {
@@ -595,7 +595,7 @@ def external_email_body_preview(message: email.message.EmailMessage) -> str:
     if message.is_multipart():
         for part in message_body_parts(message):
             try:
-                value = part.get_content()
+                value = part_content(part)
             except Exception:
                 continue
             if isinstance(value, str) and value.strip():
@@ -604,7 +604,7 @@ def external_email_body_preview(message: email.message.EmailMessage) -> str:
                 break
     else:
         try:
-            value = message.get_content()
+            value = part_content(message)
         except Exception:
             value = ""
         if isinstance(value, str):

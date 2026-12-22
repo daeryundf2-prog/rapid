@@ -59,8 +59,14 @@ class DocumentCandidate:
     matched: bool = False
     matched_keywords: list[str] = field(default_factory=list)
     modified_at_origin: str = ""
+    # Mail attachments: ``{name, kind, size, status, reason}``; ``ok`` ones are part of the mail's text.
+    attachments: list[dict[str, object]] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, object]:
+        attachments = {
+            "attachment_count": len(self.attachments),
+            "attachments_not_indexed": [item for item in self.attachments if item["status"] != "ok"],
+        }
         return {
             "path": self.path,
             "kind": self.kind,
@@ -74,6 +80,7 @@ class DocumentCandidate:
             "matched": self.matched,
             "matched_keywords": self.matched_keywords.copy(),
             "modified_at_origin": self.modified_at_origin,
+            **(attachments if self.attachments else {}),
         }
 
 

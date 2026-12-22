@@ -177,6 +177,7 @@ def build_message_record(
         "to": recipients,
         "cc": copied,
         "date": date,
+        "sent_at": thread_profile["date_utc"],
         "body_preview": body_preview,
         "body_sha256": body_hash,
         "body_truncated": body_truncated,

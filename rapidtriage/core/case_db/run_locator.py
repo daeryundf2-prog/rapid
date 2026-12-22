@@ -39,6 +39,7 @@ from ..analysis_state import STATE_FILE_NAME, read_analysis_state
 from ..artifact_profiles import iter_artifact_output_row_views
 from ..json_stream import JsonStreamError, iter_array_items
 from ..run.persist import CASE_DB_FILE_NAME, legacy_run_case_ids, run_case_id
+from ..zip_members import ARCHIVED_SOURCE_SEPARATOR
 from .constants import ANALYSIS_ID_RE, ANALYSIS_ROW_TARGET
 from .helpers import normalize_path_for_db
 
@@ -504,9 +505,14 @@ class RunLocatorIndex:
                 # row not found in the inventory (pre-r2 output, a DB built
                 # without the files output) keeps the candidate ordinal.
                 stored = self.connection.execute("SELECT normalized_path FROM file_record WHERE id = ?", (row_id,)).fetchone()
-                index = self._inventory_index(str(stored[0] or "")) if stored is not None else None
+                stored_path = str(stored[0] or "") if stored is not None else ""
+                index = self._inventory_index(stored_path)
                 if index is not None:
                     return {"collection": "files", "kind": "", "locator": f"/inventory/{index}"}
+                # A ZIP member is no scanned file: its row is the document listed under that path.
+                documents = [normalize_path_for_db(path) for path in self._docs_lists()[1]] if ARCHIVED_SOURCE_SEPARATOR in stored_path else []
+                if stored_path in documents:
+                    return {"collection": "docs", "kind": "", "locator": f"/candidates/{documents.index(stored_path)}"}
             return {"collection": "files", "kind": "", "locator": f"/candidates/{ordinal}"}
         if target_type == "event":
             first = self._first_id("event")

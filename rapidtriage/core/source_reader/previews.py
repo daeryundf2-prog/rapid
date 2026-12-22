@@ -9,15 +9,19 @@ from pathlib import Path
 
 from ..docs import SUPPORTED_DOC_EXTS, extract_text
 from ..source_paths import is_relative_to
+from ..zip_members import (
+    ARCHIVED_SOURCE_SEPARATOR,
+    SourceReadError,
+    find_zip_entry,
+    zip_entry_name,
+    zip_info_modified_at,
+)
 from .citation import build_source_locator
 from .constants import (
-    ARCHIVED_SOURCE_SEPARATOR,
     DEFAULT_MAX_TEXT_CHARS,
     MAX_ARCHIVED_SOURCE_ENTRY_BYTES,
     SOURCE_READ_PROFILE_VERSION,
-    SourceReadError,
 )
-from .locate import find_zip_entry, zip_info_modified_at
 from .values import is_probably_binary, is_probably_binary_bytes
 
 
@@ -88,14 +92,14 @@ def build_archived_source_preview(
     entry_metadata = {
         "container_type": "zip",
         "archive_path": str(archive_path),
-        "archive_entry_name": info.filename,
+        "archive_entry_name": zip_entry_name(info)[0],
         "archive_entry_index": entry_index,
         "archive_entry_size": info.file_size,
         "archive_entry_compressed_size": info.compress_size,
         "archive_entry_crc32": f"{info.CRC:08x}",
         "archive_entry_modified_at": zip_info_modified_at(info),
         "entry_hashes": entry_hashes,
-        "source_path": f"{archive_path}{ARCHIVED_SOURCE_SEPARATOR}{info.filename}",
+        "source_path": f"{archive_path}{ARCHIVED_SOURCE_SEPARATOR}{zip_entry_name(info)[0]}",
         "large_data_controls": {
             "max_entry_bytes": MAX_ARCHIVED_SOURCE_ENTRY_BYTES,
             "extraction_mode": "in-memory-bounded-single-entry",
