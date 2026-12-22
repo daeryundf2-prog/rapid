@@ -586,7 +586,7 @@ class SystemTimeChanged(Rule):
     selector = EVENTLOG
 
     def apply(self, row: RowView, ctx: FlagContext) -> RuleResult | None:
-        if row.event_id() != "4616":
+        if row.event_id() != "4616" or row.is_duplicate():
             return None
         process = row.ev_text("ProcessName") or row.text("process_name")
         if base_name(process) == "svchost.exe" and row.ev_text("SubjectUserSid").upper() == LOCAL_SERVICE_SID:

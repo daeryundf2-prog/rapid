@@ -93,11 +93,12 @@ def container_inventory(
             "reason": reason,
             "tool": tool,
             "tools_checked": [dict(item) for item in tools_checked],
-            "message_count": counts.get("messages", 0),
-            "attachment_count": counts.get("attachments", 0),
-            "calendar_event_count": counts.get("events", 0),
-            "contact_count": counts.get("contacts", 0),
-            "item_error_count": counts.get("errors", 0),
+            # WHY: a container that no tool opened is evidence with an unknown number of items, not 0.
+            "message_count": counts.get("messages"),
+            "attachment_count": counts.get("attachments"),
+            "calendar_event_count": counts.get("events"),
+            "contact_count": counts.get("contacts"),
+            "item_error_count": counts.get("errors"),
             "export_item_limit": EXPORT_ITEM_LIMIT,
             "export_truncated": bool(counts.get("truncated")),
             "export_limit_exceeded": str(counts.get("limit_exceeded") or ""),
@@ -195,7 +196,7 @@ def collect_outlook_container(
                 reason=reason,
                 tool=tool,
                 tools_checked=tools_checked,
-                counts=counts_out,
+                counts=counts_out if inventory_status == "normalized" else {"truncated": counts.get("truncated"), "limit_exceeded": limit},
             )
         )
         return records

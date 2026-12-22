@@ -187,8 +187,27 @@ class SuperfetchTests(unittest.TestCase):
             for path in (r"\USERS\KIM\DOWNLOADS\SDELETE64.EXE", r"\USERS\KIM\DOWNLOADS\HELPER.DLL", r"\WINDOWS\SYSTEM32\NOTEPAD.EXE")
         ]
         flags, _ = run_rows({"windows-prefetch": rows})
-        self.assertEqual([item["index"] for item in flags["execution.suspicious_path"]], [0])
+        self.assertEqual([item["index"] for item in flags["execution.presence_suspicious_path"]], [0])
+        self.assertNotIn("execution.suspicious_path", flags)
         self.assertEqual([item["index"] for item in flags["antiforensics.tool_present"]], [0])
+
+    def test_a_file_in_several_databases_is_flagged_once_and_servicing_files_never(self) -> None:
+        """NIST CFReDS "Data Leakage Case" PC: Ag*.db of a normal Windows 7 name what setup programs and servicing unpacked."""
+        paths = (
+            r"\USERS\INFORMANT\DOWNLOADS\GOOGLEDRIVESYNC.EXE",
+            r"\$RECYCLE.BIN\S-1-5-21-1-2-3-1000\$IJEMT64.EXE",
+            r"\WINDOWS\WINSXS\TEMP\80993D39B364D00137210000F80E440B\0ACED63CB364D001_MSHTA.EXE",
+            r"\WINDOWS\TEMP\SDIAG_F50CFF9B-E0E6-4F82-BA37-0EBAEFDBBEE0\TS_WERQUEUE.PS1",
+            r"\WINDOWS\ASSEMBLY\TMP\1KKIXJVK\MICROSOFT.WORKFLOW.COMPILER.EXE",
+            r"\USERS\INFORMANT\APPDATA\LOCAL\TEMP\GUMA150.TMP\GOOGLEUPDATE.EXE",
+        )
+        rows = [
+            {"artifact_type": "superfetch-path-candidate", "path": rf"C:\Windows\Prefetch\{name}", "details": {"path_candidate": path}}
+            for name in ("AgGlGlobalHistory.db", "AgGlFgAppHistory.db")
+            for path in paths
+        ]
+        found = run_rows({"windows-prefetch": rows})[0]["execution.presence_suspicious_path"]
+        self.assertEqual([item["evidence"]["path"] for item in found], list(paths[:2]))
 
 
 class NotEvaluatedTests(unittest.TestCase):
