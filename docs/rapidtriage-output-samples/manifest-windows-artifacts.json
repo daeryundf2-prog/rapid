@@ -14915,6 +14915,7 @@
               }
             ],
             "record_sequence_gaps": [],
+            "record_sequence_gap_count": 0,
             "summary_notes": [
               "Review record_sequence_gaps as triage hints only; filtered exports may naturally contain non-contiguous EventRecordID values.",
               "Binary EVTX rows include partial native record scans when recoverable; native_binxml_status_counts shows whether BinXML field decoding is complete.",
