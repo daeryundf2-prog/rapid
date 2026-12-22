@@ -95,70 +95,8 @@ EXTRACT_EPILOG = f"""Examples:
 """
 
 
-def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(
-        prog="rapidtriage",
-        description="Lightweight forensic triage CLI with OS-independent core and pluggable artifact providers",
-        formatter_class=argparse.RawDescriptionHelpFormatter,
-        epilog=textwrap.dedent(
-            """\
-            Examples:
-              rapidtriage manifest . --output rapidtriage-manifest.json
-              rapidtriage docs . -k incident -k registry --output rapidtriage-docs.json
-              rapidtriage docs . -k incident --index-output rapidtriage-docs-index.json
-              rapidtriage docs-index-search rapidtriage-docs-index.json -k incident
-              rapidtriage files . --output rapidtriage-files.json
-              rapidtriage collect-plan /Volumes/case-mount --profile intrusion --output rapidtriage-collect-plan.json
-              rapidtriage collect-export /Volumes/case-mount ./collect-export --profile intrusion --copy
-              rapidtriage compare ./before.txt ./after.txt --output compare.json
-              rapidtriage vsc-compare ./current ./vss/snapshot-1 --output vsc-delta.json
-              rapidtriage carve /cases/image-mount --output-dir ./carve-review --extract
-              rapidtriage files . --category executables --ext exe --modified-after 2025-01-01 --output recent-executables.json
-              rapidtriage extract rapidtriage-files.json ./extract-out --category documents --ext txt
-              rapidtriage extract rapidtriage-docs.json ./docs-out --kind pdf
-              rapidtriage extract rapidtriage-files.json ./extract-out --dry-run --max-file-count 100
-              rapidtriage artifacts . --kind browser --output rapidtriage-artifacts-browser.json
-              rapidtriage cloud-collect ./cloud-api-manifest.json --output-dir ./cloud-api-raw
-              rapidtriage timeline . --output rapidtriage-timeline.json --report rapidtriage-timeline-report.md
-              rapidtriage case ./incident-case.json --source rapidtriage-timeline.json --pointer /events/0 --tag suspicious
-              rapidtriage manifest /Volumes/case-mount --input-kind mounted-image
-              rapidtriage run . --mode fraud --output-dir ./rapidtriage-run --read-only
-              rapidtriage run ./case.E01 --mode fraud --output-dir ./rapidtriage-run-e01
-              rapidtriage search ./rapidtriage-run-fraud -k invoice -k password
-              rapidtriage indicators ./rapidtriage-run-fraud --output rapidtriage-indicators.json
-              rapidtriage sample --run --overwrite
-              rapidtriage case-db ./rapidtriage-case.db --create-case CASE-001 --name "Case 001"
-              rapidtriage case-search ./rapidtriage-case.db --case-id CASE-001 -k password
-              rapidtriage case-review ./rapidtriage-case.db --case-id CASE-001 --target-type indexed_document --target-id 1 --status relevant --verification-status source_opened
-              rapidtriage case-db-report ./rapidtriage-case.db --case-id CASE-001 --output report-candidates.json
-              rapidtriage evidence ./case.E01
-              rapidtriage benchmark --output-dir ./rapidtriage-benchmark --file-count 1000
-              rapidtriage validation --output-dir ./rapidtriage-validation --overwrite
-              rapidtriage commercial-readiness --output-dir ./commercial-readiness --json
-              rapidtriage cross-tool-validate --rapid-output rapidtriage-artifacts-eventlog.json --reference-output evtxecmd=EvtxECmd.csv
-              rapidtriage confidence-dashboard ./rapidtriage-run --json
-              rapidtriage case-catalog --add-run ./rapidtriage-run --case-id CASE-001 --list
-              rapidtriage timeline-export ./rapidtriage-run --source artifacts --output timeline-export.json
-              rapidtriage normalize ./rapidtriage-run --output normalized-case.json
-              rapidtriage bundle ./rapidtriage-case.json --allowed-root /cases/mount --output-dir ./submission-bundle
-              rapidtriage plugins --list
-              rapidtriage doctor --json
-              rapidtriage web --host 127.0.0.1 --port 8765
-            """
-        ),
-    )
-    parser.add_argument(
-        "--registry-engine",
-        choices=REGISTRY_ENGINES,
-        default=None,
-        help=(
-            f"Registry hive reader: auto (default: rust when rapid_registry_native loads, else python with a "
-            f"warning), python, or rust (overrides {REGISTRY_ENGINE_ENV}). "
-            "A requested but unavailable Rust build falls back to Python with a notice on each registry-hive row"
-        ),
-    )
-    sub = parser.add_subparsers(dest="command", required=True)
-
+def register_document_commands(sub: argparse._SubParsersAction) -> None:
+    """docs, docs-index-search and manifest."""
     docs = sub.add_parser(
         "docs",
         help="Search document bodies for keywords and save JSON output",
@@ -220,6 +158,9 @@ def build_parser() -> argparse.ArgumentParser:
     manifest.add_argument("--input-kind", choices=SUPPORTED_INPUT_ROOT_KINDS, help="Override input root kind")
     manifest.add_argument("--output", default="rapidtriage-manifest.json", help="JSON output path")
 
+
+def register_artifact_commands(sub: argparse._SubParsersAction) -> None:
+    """artifacts, email-external-parse and taxonomy-audit."""
     artifacts = sub.add_parser(
         "artifacts",
         help="Run a dedicated artifact collector and save JSON output",
@@ -278,6 +219,9 @@ def build_parser() -> argparse.ArgumentParser:
     taxonomy_audit.add_argument("--json", action="store_true", help="Print machine-readable JSON")
     taxonomy_audit.add_argument("--strict", action="store_true", help="Return exit code 1 when any taxonomy target is incomplete")
 
+
+def register_kakaotalk_message_commands(sub: argparse._SubParsersAction) -> None:
+    """kakaotalk-decrypt and kakaotalk-macos-report."""
     kakao_decrypt = sub.add_parser(
         "kakaotalk-decrypt",
         help="Decrypt authorized Windows KakaoTalk chatLogs_*.edb files and summarize message tables",
@@ -367,6 +311,9 @@ def build_parser() -> argparse.ArgumentParser:
     kakao_macos_report.add_argument("--sqlcipher-bin", default="sqlcipher", help="SQLCipher binary for encrypted stores")
     kakao_macos_report.add_argument("--json", action="store_true", help="Print JSON payload to stdout")
 
+
+def register_kakaotalk_windows_commands(sub: argparse._SubParsersAction) -> None:
+    """Windows KakaoTalk collection, memory-dump, SQLCipher, key-store and userDir commands."""
     kakao_collect = sub.add_parser(
         "kakaotalk-collect-windows",
         help="Collect authorized Windows PC KakaoTalk data into a ZIP and optionally analyze it",
@@ -495,6 +442,9 @@ def build_parser() -> argparse.ArgumentParser:
     kakao_userdir.add_argument("--openssl-bin", default="openssl", help="OpenSSL binary used for DeviceInfo pragma derivation checks")
     kakao_userdir.add_argument("--json", action="store_true", help="Print JSON payload to stdout")
 
+
+def register_kakaotalk_macos_collect_command(sub: argparse._SubParsersAction) -> None:
+    """kakaotalk-collect-macos."""
     kakao_macos_collect = sub.add_parser(
         "kakaotalk-collect-macos",
         help="Authorized live collection of a consenting macOS KakaoTalk process memory (core + manifest)",
@@ -526,6 +476,9 @@ def build_parser() -> argparse.ArgumentParser:
     kakao_macos_collect.add_argument("--attach-live-process", action="store_true", help="Opt in to attaching lldb to the running KakaoTalk process and saving a core; this alters live memory state. Without it only the preflight posture is recorded")
     kakao_macos_collect.add_argument("--json", action="store_true", help="Print JSON payload to stdout")
 
+
+def register_cloud_collect_command(sub: argparse._SubParsersAction) -> None:
+    """cloud-collect."""
     cloud_collect = sub.add_parser(
         "cloud-collect",
         help="Collect authorized cloud API JSON responses from a request manifest",
@@ -562,6 +515,9 @@ def build_parser() -> argparse.ArgumentParser:
     cloud_collect.add_argument("--allow-insecure-http", action="store_true", help="Allow non-local HTTP URLs")
     cloud_collect.add_argument("--dry-run", action="store_true", help="Validate and summarize requests without sending them")
 
+
+def register_file_commands(sub: argparse._SubParsersAction) -> None:
+    """files and known-good-index."""
     files = sub.add_parser(
         "files",
         help="Scan file metadata for likely forensic candidates and save JSON output",
@@ -629,6 +585,9 @@ def build_parser() -> argparse.ArgumentParser:
     known_good_index.add_argument("--output", default="known-good-index.json", help="Normalized index JSON output path")
     known_good_index.add_argument("--json", action="store_true", help="Print index JSON after saving it")
 
+
+def register_collect_profile_commands(sub: argparse._SubParsersAction) -> None:
+    """collect-plan and collect-export."""
     collect_plan = sub.add_parser(
         "collect-plan",
         help="Preview KAPE-style evidence collection targets before scanning or copying",
@@ -687,6 +646,9 @@ def build_parser() -> argparse.ArgumentParser:
     )
     collect_export.add_argument("--json", action="store_true", help="Print the full JSON export manifest after saving it")
 
+
+def register_vsc_commands(sub: argparse._SubParsersAction) -> None:
+    """vsc-compare, vsc-discover and vsc-extract."""
     vsc_compare = sub.add_parser(
         "vsc-compare",
         help="Compare current files against one or more Volume Shadow Copy snapshot folders",
@@ -744,6 +706,9 @@ def build_parser() -> argparse.ArgumentParser:
     vsc_extract.add_argument("--max-total-bytes", type=int, default=2 * 1024 * 1024 * 1024, help="Maximum copied source bytes (0 means unlimited)")
     vsc_extract.add_argument("--json", action="store_true", help="Print the full JSON extraction manifest after saving it")
 
+
+def register_recovery_commands(sub: argparse._SubParsersAction) -> None:
+    """carve and ntfs-meta."""
     carve = sub.add_parser(
         "carve",
         help="Run bounded signature carving for deleted/recovered file candidates",
@@ -789,6 +754,9 @@ def build_parser() -> argparse.ArgumentParser:
     ntfs_meta.add_argument("--parse", action="store_true", help="Run the native MFT/USN parsers over the extracted metadata")
     ntfs_meta.add_argument("--json", action="store_true", help="Print machine-readable JSON")
 
+
+def register_compare_extract_commands(sub: argparse._SubParsersAction) -> None:
+    """compare and extract."""
     compare = sub.add_parser(
         "compare",
         help="Compare two files for A/B review with hashes and optional text diff",
@@ -859,6 +827,9 @@ def build_parser() -> argparse.ArgumentParser:
     extract.add_argument("--max-file-count", type=int, default=0, help="Maximum number of files to copy (0 means unlimited)")
     extract.add_argument("--overwrite", action="store_true", help="Allow overwriting existing output files")
 
+
+def register_search_commands(sub: argparse._SubParsersAction) -> None:
+    """timeline, search and search-index."""
     timeline = sub.add_parser(
         "timeline",
         help="Merge files/docs/artifacts JSON outputs into a time-ordered timeline and Markdown report",
@@ -920,6 +891,9 @@ def build_parser() -> argparse.ArgumentParser:
     search_index.add_argument("--run-id", help="Run id recorded in the index meta (default: output directory name)")
     search_index.add_argument("--json", action="store_true", help="Print the build summary as JSON")
 
+
+def register_source_commands(sub: argparse._SubParsersAction) -> None:
+    """source-read and source-search."""
     source_read = sub.add_parser(
         "source-read",
         help="Read a source file from a completed run with bounded preview, hashes, and forensic caveats",
@@ -973,6 +947,9 @@ def build_parser() -> argparse.ArgumentParser:
     source_search.add_argument("--sqlite-row-scan-limit", type=int, default=5_000, help="Maximum SQLite rows to scan across text columns")
     source_search.add_argument("--json", action="store_true", help="Print machine-readable JSON instead of a compact summary")
 
+
+def register_ocr_indicator_commands(sub: argparse._SubParsersAction) -> None:
+    """ocr-queue and indicators."""
     ocr_queue = sub.add_parser(
         "ocr-queue",
         help="Build an OCR work queue for image candidates and sidecar imports",
@@ -1019,6 +996,9 @@ def build_parser() -> argparse.ArgumentParser:
     indicators.add_argument("--json", action="store_true", help="Print JSON to stdout")
     add_rules_argument(indicators)
 
+
+def register_system_commands(sub: argparse._SubParsersAction) -> None:
+    """doctor, enterprise-policy, telemetry, rearchitecture-status and worker-parse."""
     doctor = sub.add_parser(
         "doctor",
         help="Check local runtime, optional tools, storage, and web UI assets",
@@ -1082,6 +1062,9 @@ def build_parser() -> argparse.ArgumentParser:
     worker_parse.add_argument("--extra-arg", action="append", default=[], help="Extra raw argument for the worker; repeat as needed")
     worker_parse.add_argument("--json", action="store_true", help="Print machine-readable JSON")
 
+
+def register_case_custody_commands(sub: argparse._SubParsersAction) -> None:
+    """case-backup, case-restore and case-acquisition."""
     case_backup = sub.add_parser("case-backup", help="Back up a RapidTriage Case DB with hashes")
     case_backup.add_argument("database", help="Case DB path")
     case_backup.add_argument("--output-dir", required=True, help="Directory for backup files and manifest")
@@ -1114,6 +1097,9 @@ def build_parser() -> argparse.ArgumentParser:
     case_acquisition.add_argument("--list", action="store_true", help="List existing acquisition metadata instead of recording")
     case_acquisition.add_argument("--json", action="store_true", help="Print machine-readable JSON")
 
+
+def register_sample_command(sub: argparse._SubParsersAction) -> None:
+    """sample."""
     sample = sub.add_parser(
         "sample",
         help="Create a synthetic sample evidence folder and optionally run triage",
@@ -1135,6 +1121,9 @@ def build_parser() -> argparse.ArgumentParser:
     sample.add_argument("--read-only", action="store_true", help="Use read-only extract mode when --run is enabled")
     sample.add_argument("--json", action="store_true", help="Print machine-readable JSON")
 
+
+def register_case_db_commands(sub: argparse._SubParsersAction) -> None:
+    """case-db, case-search and case-review."""
     case_db = sub.add_parser(
         "case-db",
         help="Initialize or inspect the experimental SQLite case database",
@@ -1229,6 +1218,9 @@ def build_parser() -> argparse.ArgumentParser:
     report_flag.add_argument("--exclude-from-report", dest="include_in_report", action="store_false", help="Remove target from report candidates")
     case_review.add_argument("--json", action="store_true", help="Print machine-readable JSON")
 
+
+def register_case_db_export_commands(sub: argparse._SubParsersAction) -> None:
+    """case-db-report, case-export-uco and cross-case-correlate."""
     case_db_report = sub.add_parser(
         "case-db-report",
         help="Export Case DB reviewed report candidates",
@@ -1287,6 +1279,9 @@ def build_parser() -> argparse.ArgumentParser:
     cross_case.add_argument("--max-shared", type=int, default=5000, help="Maximum shared entities per section")
     cross_case.add_argument("--json", action="store_true", help="Print machine-readable JSON")
 
+
+def register_evidence_image_commands(sub: argparse._SubParsersAction) -> None:
+    """evidence, e01-known-answer, e01-smoke and e01-hash."""
     evidence = sub.add_parser(
         "evidence",
         help="Identify the evidence adapter that would handle a source path",
@@ -1367,6 +1362,9 @@ def build_parser() -> argparse.ArgumentParser:
     e01_hash.add_argument("--overwrite", action="store_true", help="Allow writing into a non-empty hash output directory")
     e01_hash.add_argument("--json", action="store_true", help="Print machine-readable JSON")
 
+
+def register_benchmark_commands(sub: argparse._SubParsersAction) -> None:
+    """benchmark, macos-live-smoke, columnar-*, stress-plan and browser-stress."""
     benchmark = sub.add_parser(
         "benchmark",
         help="Run a synthetic or existing-root performance benchmark",
@@ -1462,6 +1460,9 @@ def build_parser() -> argparse.ArgumentParser:
     browser_stress.add_argument("--timeout-ms", type=int, default=30_000, help="Per-action Playwright timeout in milliseconds")
     browser_stress.add_argument("--json", action="store_true", help="Print machine-readable JSON")
 
+
+def register_large_database_commands(sub: argparse._SubParsersAction) -> None:
+    """sqlite-fts-benchmark, large-case-readiness and sqlite-wal-preview."""
     sqlite_fts_benchmark = sub.add_parser(
         "sqlite-fts-benchmark",
         help="Run a deterministic synthetic SQLite FTS benchmark",
@@ -1510,6 +1511,9 @@ def build_parser() -> argparse.ArgumentParser:
     sqlite_wal_preview.add_argument("--trusted-tool-timeout-seconds", type=int, default=300, help="Timeout for optional trusted SQLite recovery tool execution")
     sqlite_wal_preview.add_argument("--json", action="store_true", help="Print machine-readable JSON")
 
+
+def register_validation_package_commands(sub: argparse._SubParsersAction) -> None:
+    """known-answer-qc, validation, validation-diff-runners and final-qc-report."""
     known_answer_qc = sub.add_parser(
         "known-answer-qc",
         help="Assess a known-answer corpus manifest and optional trusted manifest diff",
@@ -1582,6 +1586,9 @@ def build_parser() -> argparse.ArgumentParser:
     final_qc_report.add_argument("--output", help="Optional final QC JSON output path")
     final_qc_report.add_argument("--json", action="store_true", help="Print machine-readable JSON")
 
+
+def register_commercial_readiness_command(sub: argparse._SubParsersAction) -> None:
+    """commercial-readiness."""
     commercial_readiness = sub.add_parser(
         "commercial-readiness",
         help="Summarize commercial parity gaps from the 120-item backlog",
@@ -1659,6 +1666,9 @@ def build_parser() -> argparse.ArgumentParser:
     commercial_readiness.add_argument("--strict", action="store_true", help="Exit non-zero when commercial gaps remain")
     commercial_readiness.add_argument("--json", action="store_true", help="Print machine-readable JSON")
 
+
+def register_forensic_validation_commands(sub: argparse._SubParsersAction) -> None:
+    """forensic-validation-*."""
     forensic_validation_plan = sub.add_parser(
         "forensic-validation-plan",
         help="Build a focused validation execution plan for forensic items",
@@ -1761,6 +1771,9 @@ def build_parser() -> argparse.ArgumentParser:
     forensic_validation_evidence_import.add_argument("--output", help="Optional JSON import manifest output path")
     forensic_validation_evidence_import.add_argument("--json", action="store_true", help="Print machine-readable JSON")
 
+
+def register_trusted_diff_commands(sub: argparse._SubParsersAction) -> None:
+    """cross-tool-validate, image-workflow-validate, usn-state-replay-template and run-attach-validation-diff."""
     cross_tool = sub.add_parser(
         "cross-tool-validate",
         help="Compare RapidTriage output against external forensic tool exports",
@@ -1899,6 +1912,9 @@ def build_parser() -> argparse.ArgumentParser:
     )
     run_attach_validation_diff.add_argument("--json", action="store_true", help="Print machine-readable JSON")
 
+
+def register_confidence_commands(sub: argparse._SubParsersAction) -> None:
+    """confidence-dashboard, parser-explainability and reproducibility-kit."""
     confidence_dashboard = sub.add_parser(
         "confidence-dashboard",
         help="Summarize report-grade, validation-required, triage, and unsupported result counts",
@@ -1929,6 +1945,9 @@ def build_parser() -> argparse.ArgumentParser:
     reproducibility.add_argument("--output-dir", required=True, help="Directory for reproducibility JSON/Markdown outputs")
     reproducibility.add_argument("--json", action="store_true", help="Print machine-readable JSON")
 
+
+def register_case_catalog_command(sub: argparse._SubParsersAction) -> None:
+    """case-catalog."""
     case_catalog = sub.add_parser(
         "case-catalog",
         help="Manage the local case catalog for user-facing case lists",
@@ -1956,6 +1975,9 @@ def build_parser() -> argparse.ArgumentParser:
     case_catalog.add_argument("--import", dest="import_archive", help="Import a case catalog archive")
     case_catalog.add_argument("--json", action="store_true", help="Print machine-readable JSON")
 
+
+def register_case_report_commands(sub: argparse._SubParsersAction) -> None:
+    """timeline-export, normalize, bundle and report-numbers."""
     timeline_export = sub.add_parser(
         "timeline-export",
         help="Export an AXIOM-style normalized timeline from a completed run",
@@ -2017,6 +2039,9 @@ def build_parser() -> argparse.ArgumentParser:
     report_numbers.add_argument("--run-summary", help="Run summary JSON (rapidtriage-run-summary.json)")
     report_numbers.add_argument("--json", action="store_true", help="Print machine-readable JSON")
 
+
+def register_plugin_commands(sub: argparse._SubParsersAction) -> None:
+    """plugins and keyword-packs."""
     plugins = sub.add_parser(
         "plugins",
         help="List or validate RapidTriage plugin manifests",
@@ -2034,6 +2059,9 @@ def build_parser() -> argparse.ArgumentParser:
     )
     keyword_packs.add_argument("--json", action="store_true", help="Print machine-readable JSON")
 
+
+def register_case_bookmark_command(sub: argparse._SubParsersAction) -> None:
+    """case."""
     case_parser = sub.add_parser(
         "case",
         help="Save or load case-level bookmarks from rapidtriage JSON outputs",
@@ -2061,6 +2089,9 @@ def build_parser() -> argparse.ArgumentParser:
     case_parser.add_argument("--include-in-report", action="store_true", help="Mark the bookmark as a report candidate")
     case_parser.add_argument("--show", action="store_true", help="Load an existing case JSON and print it to stdout")
 
+
+def register_run_command(sub: argparse._SubParsersAction) -> None:
+    """run."""
     run = sub.add_parser(
         "run",
         help="Run an incident-mode triage workflow and write summary/report outputs",
@@ -2203,6 +2234,9 @@ def build_parser() -> argparse.ArgumentParser:
     add_media_hash_argument(run)
     add_rules_argument(run)
 
+
+def register_run_control_commands(sub: argparse._SubParsersAction) -> None:
+    """run-plan and run-control."""
     run_plan = sub.add_parser(
         "run-plan",
         help="Show the run plan (groups -> tasks, status, rows, durations) of a run output directory",
@@ -2236,6 +2270,9 @@ def build_parser() -> argparse.ArgumentParser:
         help="Task or group to cancel/skip (repeatable); `cancel` without a target cancels everything",
     )
 
+
+def register_web_command(sub: argparse._SubParsersAction) -> None:
+    """web."""
     web = sub.add_parser(
         "web",
         help="Start the local rapidtriage web UI and API server",
@@ -2251,6 +2288,105 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
     add_web_arguments(web)
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="rapidtriage",
+        description="Lightweight forensic triage CLI with OS-independent core and pluggable artifact providers",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog=textwrap.dedent(
+            """\
+            Examples:
+              rapidtriage manifest . --output rapidtriage-manifest.json
+              rapidtriage docs . -k incident -k registry --output rapidtriage-docs.json
+              rapidtriage docs . -k incident --index-output rapidtriage-docs-index.json
+              rapidtriage docs-index-search rapidtriage-docs-index.json -k incident
+              rapidtriage files . --output rapidtriage-files.json
+              rapidtriage collect-plan /Volumes/case-mount --profile intrusion --output rapidtriage-collect-plan.json
+              rapidtriage collect-export /Volumes/case-mount ./collect-export --profile intrusion --copy
+              rapidtriage compare ./before.txt ./after.txt --output compare.json
+              rapidtriage vsc-compare ./current ./vss/snapshot-1 --output vsc-delta.json
+              rapidtriage carve /cases/image-mount --output-dir ./carve-review --extract
+              rapidtriage files . --category executables --ext exe --modified-after 2025-01-01 --output recent-executables.json
+              rapidtriage extract rapidtriage-files.json ./extract-out --category documents --ext txt
+              rapidtriage extract rapidtriage-docs.json ./docs-out --kind pdf
+              rapidtriage extract rapidtriage-files.json ./extract-out --dry-run --max-file-count 100
+              rapidtriage artifacts . --kind browser --output rapidtriage-artifacts-browser.json
+              rapidtriage cloud-collect ./cloud-api-manifest.json --output-dir ./cloud-api-raw
+              rapidtriage timeline . --output rapidtriage-timeline.json --report rapidtriage-timeline-report.md
+              rapidtriage case ./incident-case.json --source rapidtriage-timeline.json --pointer /events/0 --tag suspicious
+              rapidtriage manifest /Volumes/case-mount --input-kind mounted-image
+              rapidtriage run . --mode fraud --output-dir ./rapidtriage-run --read-only
+              rapidtriage run ./case.E01 --mode fraud --output-dir ./rapidtriage-run-e01
+              rapidtriage search ./rapidtriage-run-fraud -k invoice -k password
+              rapidtriage indicators ./rapidtriage-run-fraud --output rapidtriage-indicators.json
+              rapidtriage sample --run --overwrite
+              rapidtriage case-db ./rapidtriage-case.db --create-case CASE-001 --name "Case 001"
+              rapidtriage case-search ./rapidtriage-case.db --case-id CASE-001 -k password
+              rapidtriage case-review ./rapidtriage-case.db --case-id CASE-001 --target-type indexed_document --target-id 1 --status relevant --verification-status source_opened
+              rapidtriage case-db-report ./rapidtriage-case.db --case-id CASE-001 --output report-candidates.json
+              rapidtriage evidence ./case.E01
+              rapidtriage benchmark --output-dir ./rapidtriage-benchmark --file-count 1000
+              rapidtriage validation --output-dir ./rapidtriage-validation --overwrite
+              rapidtriage commercial-readiness --output-dir ./commercial-readiness --json
+              rapidtriage cross-tool-validate --rapid-output rapidtriage-artifacts-eventlog.json --reference-output evtxecmd=EvtxECmd.csv
+              rapidtriage confidence-dashboard ./rapidtriage-run --json
+              rapidtriage case-catalog --add-run ./rapidtriage-run --case-id CASE-001 --list
+              rapidtriage timeline-export ./rapidtriage-run --source artifacts --output timeline-export.json
+              rapidtriage normalize ./rapidtriage-run --output normalized-case.json
+              rapidtriage bundle ./rapidtriage-case.json --allowed-root /cases/mount --output-dir ./submission-bundle
+              rapidtriage plugins --list
+              rapidtriage doctor --json
+              rapidtriage web --host 127.0.0.1 --port 8765
+            """
+        ),
+    )
+    parser.add_argument(
+        "--registry-engine",
+        choices=REGISTRY_ENGINES,
+        default=None,
+        help=(
+            f"Registry hive reader: auto (default: rust when rapid_registry_native loads, else python with a "
+            f"warning), python, or rust (overrides {REGISTRY_ENGINE_ENV}). "
+            "A requested but unavailable Rust build falls back to Python with a notice on each registry-hive row"
+        ),
+    )
+    sub = parser.add_subparsers(dest="command", required=True)
+    register_document_commands(sub)
+    register_artifact_commands(sub)
+    register_kakaotalk_message_commands(sub)
+    register_kakaotalk_windows_commands(sub)
+    register_kakaotalk_macos_collect_command(sub)
+    register_cloud_collect_command(sub)
+    register_file_commands(sub)
+    register_collect_profile_commands(sub)
+    register_vsc_commands(sub)
+    register_recovery_commands(sub)
+    register_compare_extract_commands(sub)
+    register_search_commands(sub)
+    register_source_commands(sub)
+    register_ocr_indicator_commands(sub)
+    register_system_commands(sub)
+    register_case_custody_commands(sub)
+    register_sample_command(sub)
+    register_case_db_commands(sub)
+    register_case_db_export_commands(sub)
+    register_evidence_image_commands(sub)
+    register_benchmark_commands(sub)
+    register_large_database_commands(sub)
+    register_validation_package_commands(sub)
+    register_commercial_readiness_command(sub)
+    register_forensic_validation_commands(sub)
+    register_trusted_diff_commands(sub)
+    register_confidence_commands(sub)
+    register_case_catalog_command(sub)
+    register_case_report_commands(sub)
+    register_plugin_commands(sub)
+    register_case_bookmark_command(sub)
+    register_run_command(sub)
+    register_run_control_commands(sub)
+    register_web_command(sub)
     return parser
 
 __all__ = [
