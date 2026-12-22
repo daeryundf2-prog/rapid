@@ -1,5 +1,5 @@
 {
- "version": "151392b422947546",
+ "version": "8b9f40ed5126296c",
  "families": [
   {
    "id": "sam-account",
@@ -357,6 +357,10 @@
     {
      "key": "principals",
      "label": "주체"
+    },
+    {
+     "key": "enabled",
+     "label": "사용"
     },
     {
      "key": "hidden",

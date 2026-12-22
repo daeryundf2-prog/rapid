@@ -220,6 +220,8 @@ families:
     label: 동작
   - key: principals
     label: 주체
+  - key: enabled
+    label: 사용
   - key: hidden
     label: 숨김
   - key: normalized_action

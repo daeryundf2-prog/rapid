@@ -660,6 +660,23 @@ class TaskTests(CollectorTestCase):
         profile = record.details["task_temporal_profile"]
         self.assertEqual((profile["enabled_trigger_count"], profile["disabled_trigger_count"]), (1, 1))
 
+    def test_a_task_switched_off_as_a_whole_is_named(self) -> None:
+        """[MS-TSCH] 2.5.6 settingsType: Enabled has the default "true", Hidden "false"; a trigger has its own Enabled."""
+        for settings, expected in (("", (True, False)), ("<Settings><Enabled>false</Enabled><Hidden>true</Hidden></Settings>", (False, True))):
+            with self.subTest(settings):
+                (record,) = self.tasks(Task=TASK_XML.replace("<Actions", settings + "<Actions").encode("utf-16"))
+                self.assertEqual((record.details["enabled"], record.details["hidden"]), expected)
+
+    def test_com_handler_action_names_its_class(self) -> None:
+        """[MS-TSCH] 2.5.8.2 comHandlerActionType: the task runs the COM class ClassId, there is no command."""
+        class_id = "{58FB76B9-AC85-4E55-AC04-427593B1D060}"
+        content = TASK_XML.replace(
+            "<Exec><Command>C:\\x.exe</Command></Exec>", f"<ComHandler><ClassId>{class_id}</ClassId></ComHandler>"
+        )
+        (record,) = self.tasks(Task=content.encode("utf-16"))
+        (action,) = record.details["actions"]
+        self.assertEqual((action["action_type"], action["class_id"], record.details["command"]), ("ComHandler", class_id, ""))
+
     def test_damaged_task_is_reported_beside_its_neighbour(self) -> None:
         good = TASK_XML.encode("utf-16")
         records = self.tasks(Damaged=good[: len(good) // 2], Good=good)
