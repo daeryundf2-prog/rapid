@@ -227,6 +227,18 @@ class TimelineDedupeTests(unittest.TestCase):
         self.assertEqual(steps[0]["warning_level"], "notice")
         self.assertFalse(steps[0].get("truncated"))
 
+    def test_a_bounded_mft_scan_names_the_analysis_that_reads_all_of_it(self) -> None:
+        rows = [{"artifact_type": "mft-file", "path": "C:/e/$MFT", "details": {"scan_truncated": True}}]
+        stats = TimelineStats()
+        extract_artifact_events(artifacts_payload("windows-filesystem", rows), Path("f.json"), stats=stats)
+        steps = [{"name": "artifacts-windows-filesystem", "warning_level": "none", "warning_messages": []}]
+        apply_row_truncation_warnings(
+            steps, timeline_payload={"summary": {"input_row_truncation": stats.row_truncation_disclosure()}}, docs_payload={}
+        )
+        self.assertEqual(steps[0]["warning_level"], "warning")
+        self.assertEqual(len(steps[0]["warning_messages"]), 1)
+        self.assertIn("$MFT: 앞부분의 기록만 읽음", steps[0]["warning_messages"][0])
+
     def test_run_disclosures_copy_caps_and_aggregate_row_truncation(self) -> None:
         cap_policy = {"mode": "uncapped", "max_indicators": None, "kept": 3, "total_before_cap": 3, "note": "상한 없음"}
         size_caps = {"max_input_bytes": 1, "too_large_count": 2, "binary_rejected_count": 0, "truncated": True, "note": "크기 상한 초과 2건"}

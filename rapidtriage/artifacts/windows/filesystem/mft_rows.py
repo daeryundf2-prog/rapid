@@ -17,6 +17,7 @@ from ....core.recovery import (
 from ..._shared import mapping_field
 from ..common import build_forensic_review
 from .constants import (
+    MFT_RECORD_SCAN_LIMIT,
     MFT_REPORT_GRADE_BLOCKERS,
     NATIVE_SCAN_LIMIT,
     NTFS_FILESYSTEM_CAPABILITIES,
@@ -93,6 +94,7 @@ def build_mft_inventory_record(
             "size": stat_result.st_size,
             "modified_at": dt.datetime.fromtimestamp(stat_result.st_mtime, dt.timezone.utc).isoformat(),
             "scan_bytes": len(blob),
+            "scan_truncated": stat_result.st_size > len(blob) or len(mft_records) >= MFT_RECORD_SCAN_LIMIT,
             "native_record_count": len(mft_records),
             "recovery_candidate_inventory": {
                 "schema": "candidate-kind-v1",

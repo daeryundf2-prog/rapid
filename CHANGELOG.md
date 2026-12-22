@@ -89,6 +89,7 @@
   counts the attachments and says why the others were not read.
 - `ntfs-meta` works without Sleuth Kit: a built-in reader extracts `$MFT`, `$UsnJrnl:$J` and
   `$LogFile` from raw and E01 images. Before, only the boot sector was read.
+  A run that read only the start of a large `$MFT` or USN journal now warns and names this analysis.
 - The `herdr-sessions` collector reads terminal layouts, named sessions and recovery
   copies. Each pane identifies its workspace, tab, working directory, worktree and
   detected agent from `session.json`, its `session-snapshots/` and `session-backups/`
