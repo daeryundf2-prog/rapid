@@ -9,7 +9,7 @@ import json
 import lzma
 import re
 import shlex
-from collections.abc import Generator, Iterable
+from collections.abc import Generator, Iterable, Mapping
 from pathlib import Path
 
 from ..core.models import ArtifactRecord
@@ -20,7 +20,10 @@ from ._shared import (
     unpacked_prefix,
 )
 from ._walk import sorted_evidence_files
+from .linux_accounts import shadow_accounts
 from .linux_login import collect_login_accounting
+from .linux_packages import apt_transactions, rpm_events
+from .linux_units import timer_details, unit_index
 from .windows.system_extras.ssh import b64_blob, parse_public_key_line
 
 PARSER_VERSION = "linux-system-v2"
@@ -36,11 +39,7 @@ ROTATION = re.compile(r"(?:\.(?P<number>\d{1,4})|-(?P<date>\d{8}))?(?P<compressi
 DECOMPRESSORS = {".gz": gzip.open, ".bz2": bz2.open, ".xz": lzma.open}
 DOCKER_CONTAINER_ROOT = ("var", "lib", "docker", "containers")
 SHELL_HISTORY_NAMES = (".bash_history", ".zsh_history", ".sh_history", ".ash_history")
-SYSTEMD_DIRS = (
-    ("etc", "systemd", "system"),
-    ("usr", "lib", "systemd", "system"),
-    ("lib", "systemd", "system"),
-)
+SYSTEMD_ROOTS = (("etc", "systemd"), ("usr", "lib", "systemd"), ("lib", "systemd"))
 CRON_PATHS = (
     ("etc", "crontab"),
     ("etc", "cron.d"),
@@ -102,6 +101,7 @@ class LinuxSystemArtifactsProvider:
             collect_auth_logs,
             collect_auditd_logs,
             collect_package_artifacts,
+            collect_package_transactions,
             collect_container_artifacts,
             collect_cron,
             collect_systemd_units,
@@ -118,7 +118,7 @@ def looks_like_linux_evidence(root: Path) -> bool:
             root / "var" / "log",
             root / "home",
             root / "root",
-            *(root.joinpath(*parts) for parts in (*SYSTEMD_DIRS, *CRON_PATHS, DPKG_STATUS, DOCKER_CONTAINER_ROOT)),
+            *(root.joinpath(*parts) for parts in (*SYSTEMD_ROOTS, *CRON_PATHS, DPKG_STATUS, DOCKER_CONTAINER_ROOT)),
         )
     )
 
@@ -163,13 +163,18 @@ def collect_linux_users(root: Path) -> Iterable[ArtifactRecord]:
             yield linux_user_record(user_root.name, str(user_root), "", "", source_path=user_root)
         return
     source_hashes, lines = yield from hashed_text_lines(passwd_path)
+    shadow: dict[str, dict[str, object]] = {}
+    shadow_path = root / "etc" / "shadow"
+    if shadow_path.is_file():
+        shadow_hashes, shadow_lines = yield from hashed_text_lines(shadow_path)
+        shadow = shadow_accounts(shadow_lines, source={"shadow_source_path": str(shadow_path.resolve()), "shadow_source_hashes": shadow_hashes})
     for index, line in enumerate(lines):
         if not line or line.startswith("#"):
             continue
         parts = line.split(":")
         if len(parts) < 7:
             continue
-        user, _, uid, gid, gecos, home, shell = parts[:7]
+        user, password, uid, gid, gecos, home, shell = parts[:7]
         # WHY: a system account that can log on or holds uid 0 is evidence of tampering, not noise.
         if user.lower() in SKIP_USERS and uid != "0" and not is_login_shell(shell):
             continue
@@ -183,6 +188,7 @@ def collect_linux_users(root: Path) -> Iterable[ArtifactRecord]:
             source_index=index,
             gid=gid,
             gecos=gecos,
+            password=shadow.get(user, {}) if password == "x" else next(iter(shadow_accounts([f"{user}:{password}:::::::"]).values())),
         )
 
 
@@ -197,6 +203,7 @@ def linux_user_record(
     source_index: int | None = None,
     gid: str = "",
     gecos: str = "",
+    password: Mapping[str, object] | None = None,
 ) -> ArtifactRecord:
     details: dict[str, object] = {
         "parser": "linux-user-inventory",
@@ -211,7 +218,10 @@ def linux_user_record(
         "home": home,
         "shell": shell,
         "risk_flags": linux_user_risk_flags(uid=uid, shell=shell),
+        **(password or {}),
     }
+    if details.get("password_status") == "empty":
+        details["risk_flags"].append("login-without-password")
     if source_hashes:
         details["source_hashes"] = source_hashes
     if source_index is not None:
@@ -255,25 +265,33 @@ def collect_shell_history(user_root: Path) -> Iterable[ArtifactRecord]:
         path = user_root / name
         if not path.is_file():
             continue
-        source_hashes, lines = yield from hashed_text_lines(path, metafied=name == ".zsh_history")
-        for index, command, timestamp, entry_index in history_commands(lines, joined=name == ".zsh_history"):
-            flags = command_risk_flags(command)
-            yield source_record(
-                "linux-shell-history",
-                path,
-                source_hashes,
-                {
-                    **line_locator(index),
-                    "user": user_root.name,
-                    "shell_history": name,
-                    "command": command,
-                    "timestamp": timestamp,
-                    "timestamp_line": entry_index + 1 if entry_index is not None else None,
-                    "risk_flags": flags,
-                    "risk_score": command_risk_score(flags),
-                },
-                artifact_type="linux-shell-history",
-            )
+        source_hashes, rows = yield from shell_history_rows(path, name, user_root.name)
+        for row in rows:
+            yield source_record("linux-shell-history", path, source_hashes, row, artifact_type="linux-shell-history")
+
+
+def shell_history_rows(
+    path: Path, name: str, user: str, *, zsh: bool | None = None, provider: str = "linux-system-artifacts"
+) -> Generator[ArtifactRecord, None, tuple[dict[str, str], list[dict[str, object]]]]:
+    """Fields of each command in a history file; ``zsh`` when the name alone does not tell its format."""
+    zsh = name == ".zsh_history" if zsh is None else zsh
+    source_hashes, lines = yield from hashed_text_lines(path, metafied=zsh, provider=provider)
+    rows = []
+    for index, command, timestamp, entry_index in history_commands(lines, joined=zsh):
+        flags = command_risk_flags(command)
+        rows.append(
+            {
+                **line_locator(index),
+                "user": user,
+                "shell_history": name,
+                "command": command,
+                "timestamp": timestamp,
+                "timestamp_line": entry_index + 1 if entry_index is not None else None,
+                "risk_flags": flags,
+                "risk_score": command_risk_score(flags),
+            }
+        )
+    return source_hashes, rows
 
 
 def history_commands(lines: list[str], *, joined: bool) -> Iterable[tuple[int, str, str, int | None]]:
@@ -545,6 +563,20 @@ def collect_package_artifacts(root: Path) -> Iterable[ArtifactRecord]:
                 },
                 artifact_type="linux-package-event",
             )
+
+
+def collect_package_transactions(root: Path) -> Iterable[ArtifactRecord]:
+    for directory, names, parser, read in (
+        (root.joinpath(*LOG_DIRECTORY, "apt"), ("history.log",), "linux-apt-history", apt_transactions),
+        (root.joinpath(*LOG_DIRECTORY), ("dnf.rpm.log", "yum.log"), "linux-rpm-log", rpm_events),
+    ):
+        for path in rotated_logs(directory, names):
+            source_hashes, lines = yield from hashed_text_lines(path)
+            years_left = years_before_last_line(lines)
+            for index, row in read(lines):
+                if not row["timestamp"]:
+                    row["years_before_last_line"] = years_left[index]
+                yield source_record(parser, path, source_hashes, {**line_locator(index), **row}, artifact_type="linux-package-event")
 
 
 def parse_dpkg_status(lines: list[str]) -> list[dict[str, object]]:
@@ -819,32 +851,44 @@ def parse_cron_line(line: str, *, has_user_field: bool) -> dict[str, object]:
 
 
 def collect_systemd_units(root: Path) -> Iterable[ArtifactRecord]:
-    seen: set[Path] = set()
-    for relative_parts in SYSTEMD_DIRS:
-        directory = root.joinpath(*relative_parts)
-        # WHY: evidence identity: /lib is a link to /usr/lib on merged-/usr systems; one unit file is one row.
-        if not directory.is_dir() or directory.resolve() in seen:
-            continue
-        seen.add(directory.resolve())
-        for unit_path in sorted(directory.glob("*.service"), key=lambda item: str(item).lower()):
-            source_hashes, lines = yield from hashed_text_lines(unit_path)
+    homes = [(home, home.name) for home in iter_linux_user_homes(root)]
+    for scope, user, units in unit_index(root, homes):
+        services: dict[str, dict[str, object]] = {}
+        for unit in sorted(units, key=lambda unit: (not unit.name.endswith(".service"), unit.name.lower(), str(unit.path).lower())):
+            lines: list[str] = []
+            hashes: dict[str, str] = {}
+            for path in (unit.file, *unit.drop_ins):
+                if path is not None:
+                    # WHY: format rule (systemd.unit(5)): drop-in files are read after the unit file, so their settings win.
+                    path_hashes, path_lines = yield from hashed_text_lines(path)
+                    hashes = hashes or path_hashes
+                    lines += [*path_lines, ""]
+            shared = {
+                "unit_name": unit.name,
+                "unit_scope": scope,
+                "unit_owner": user,
+                "drop_in_files": [str(path.resolve()) for path in unit.drop_ins],
+                "unit_file_found": unit.file is not None,
+                "overridden_by": str(unit.overridden_by.resolve()) if unit.overridden_by else "",
+            }
+            if unit.name.endswith(".timer"):
+                details = timer_details(unit.name, unit_lines(lines))
+                if details:
+                    service = services.get(str(details["activates"]), {})
+                    fields = {**shared, **details, "exec_start": service.get("exec_start", []), "user": service.get("user", "")}
+                    yield source_record("linux-systemd-timer", unit.path, hashes, fields, artifact_type="linux-systemd-timer")
+                continue
             details = parse_systemd_unit(lines)
             if not details:
                 continue
+            if not unit.overridden_by:
+                services[unit.name] = details
+            flags = systemd_risk_flags(details, unit.path, drop_ins=unit.drop_ins)
+            if scope == "user":
+                flags = [flag for flag in flags if flag != "runs-as-root"]
             command = " ".join(details.get("exec_start", []))
-            flags = systemd_risk_flags(details, unit_path)
-            yield source_record(
-                "linux-systemd-service",
-                unit_path,
-                source_hashes,
-                {
-                    "unit_name": unit_path.name,
-                    **details,
-                    "risk_flags": flags,
-                    "risk_score": command_risk_score([*flags, *command_risk_flags(command)]),
-                },
-                artifact_type="linux-systemd-service",
-            )
+            fields = {**shared, **details, "risk_flags": flags, "risk_score": command_risk_score([*flags, *command_risk_flags(command)])}
+            yield source_record("linux-systemd-service", unit.path, hashes, fields, artifact_type="linux-systemd-service")
 
 
 def unit_lines(lines: list[str]) -> Iterable[str]:
@@ -863,8 +907,11 @@ def unit_lines(lines: list[str]) -> Iterable[str]:
         yield pending.strip()
 
 
+EXEC_KEYS = {"ExecStart": "exec_start", "ExecStartPre": "exec_start_pre", "ExecStartPost": "exec_start_post"}
+
+
 def parse_systemd_unit(lines: list[str]) -> dict[str, object]:
-    details: dict[str, object] = {"exec_start": [], "exec_start_pre": [], "user": "", "description": "", "wanted_by": []}
+    details: dict[str, object] = {"exec_start": [], "exec_start_pre": [], "exec_start_post": [], "user": "", "description": "", "wanted_by": []}
     current_section = ""
     for stripped in unit_lines(lines):
         if stripped.startswith("[") and stripped.endswith("]"):
@@ -877,15 +924,14 @@ def parse_systemd_unit(lines: list[str]) -> dict[str, object]:
         value = value.strip()
         if current_section == "Unit" and key == "Description":
             details["description"] = value
-        elif current_section == "Service" and key == "ExecStart":
-            details["exec_start"] = [*details["exec_start"], value] if value else []
-        elif current_section == "Service" and key == "ExecStartPre":
-            details["exec_start_pre"] = [*details["exec_start_pre"], value] if value else []
+        elif current_section == "Service" and key in EXEC_KEYS:
+            name = EXEC_KEYS[key]
+            details[name] = [*details[name], value] if value else []
         elif current_section == "Service" and key == "User":
             details["user"] = value
         elif current_section == "Install" and key == "WantedBy":
             details["wanted_by"] = [*details["wanted_by"], value] if value else []
-    return details if details.get("exec_start") or details.get("exec_start_pre") else {}
+    return details if any(details[name] for name in EXEC_KEYS.values()) else {}
 
 
 #: 누구나 쓸 수 있어 내용이 언제든 바뀌는 자리. 여기 있는 것을 돌리면, 자동 실행
@@ -893,12 +939,12 @@ def parse_systemd_unit(lines: list[str]) -> dict[str, object]:
 USER_WRITABLE_EXEC_DIRS = ("/tmp/", "/dev/shm/", "/var/tmp/", "/home/")
 
 
-def systemd_risk_flags(details: dict[str, object], unit_path: Path) -> list[str]:
+def systemd_risk_flags(details: dict[str, object], unit_path: Path, *, drop_ins: Iterable[Path] = ()) -> list[str]:
     flags: list[str] = []
-    command = " ".join([*list(details.get("exec_start", [])), *list(details.get("exec_start_pre", []))])
+    command = " ".join(line for name in EXEC_KEYS.values() for line in details.get(name) or [])
     if str(details.get("user") or "") in {"", "root"}:
         flags.append("runs-as-root")
-    if unit_path.parts[-4:-1] == ("etc", "systemd", "system"):
+    if any(("etc", "systemd") in zip(path.parts, path.parts[1:]) for path in (unit_path, *drop_ins)):
         flags.append("local-systemd-unit")
     flags.extend(command_risk_flags(command))
     return sorted(set(flags))
@@ -943,13 +989,12 @@ def rotated_logs(directory: Path, names: tuple[str, ...]) -> list[Path]:
 
 
 def hashed_text_lines(
-    path: Path, *, max_lines: int | None = MAX_LOG_LINES, metafied: bool = False
+    path: Path, *, max_lines: int | None = MAX_LOG_LINES, metafied: bool = False, provider: str = "linux-system-artifacts"
 ) -> Generator[ArtifactRecord, None, tuple[dict[str, str], list[str]]]:
     """Lines of the first ``MAX_TEXT_BYTES`` and the sha256 of the whole file, from one read.
 
     Yields a refusal row instead when the file cannot be read or an indexed collection sees it change, and a
     ``collection-error`` row when the text is cut or cannot be unpacked. ``metafied``: undo zsh's ``metafy``."""
-    provider = LinuxSystemArtifactsProvider.name
     source = hashed_source_or_refusal(provider, path, algorithms=("sha256",), retain=MAX_TEXT_BYTES)
     if isinstance(source, ArtifactRecord):
         yield source

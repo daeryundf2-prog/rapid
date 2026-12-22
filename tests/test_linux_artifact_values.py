@@ -241,6 +241,8 @@ class TimelineTests(LinuxTests):
         self.write("home/kim/.bash_history", "#1700000000\nid\n")
         self.write("var/log/dpkg.log", "2024-04-27 12:00:00 install demo:amd64 <none> 1.0\n")
         self.write("var/lib/docker/containers/a/config.v2.json", '{"ID": "a", "Created": "2024-04-27T12:00:00Z"}')
+        self.write("etc/passwd", "kim:x:1000:1000::/home/kim:/bin/sh\n")
+        self.write("etc/shadow", "kim:*:19800:0:99999:7:::\n")
         payload = {
             "kind": "linux-system",
             "artifacts": [
@@ -256,8 +258,111 @@ class TimelineTests(LinuxTests):
                 ("2023-11-14T22:13:20", "UTC", "run"),
                 ("2024-04-27T12:00:00", "local-unknown", "event"),
                 ("2024-04-27T12:00:00", "UTC", "created"),
+                ("2024-03-18T00:00:00", "UTC", "password-last-set"),
             },
         )
+
+
+class UnitTests(LinuxTests):
+    def test_drop_ins_and_overridden_units(self) -> None:
+        """systemd.unit(5): /etc before /usr/lib; drop-ins of every directory, by file name, the higher directory wins."""
+        self.write("usr/lib/systemd/system/ssh.service", "[Service]\nExecStart=/usr/sbin/sshd -D\nUser=root\n")
+        self.write("usr/lib/systemd/system/ssh.service.d/50-a.conf", "[Service]\nExecStartPost=/bin/vendor\n")
+        self.write("etc/systemd/system/ssh.service.d/50-a.conf", "[Service]\nExecStartPost=/tmp/x\n")
+        self.write("etc/systemd/system/ssh.service.d/10-b.conf", "[Service]\nExecStart=\nExecStart=/opt/sshd\n")
+        self.write("etc/systemd/system/ssh.service.d/readme", "[Service]\nExecStart=/no\n")
+        self.write("usr/lib/systemd/system/x.service", "[Service]\nExecStart=/old\n")
+        self.write("etc/systemd/system/x.service", "[Service]\nExecStart=/new\n")
+        self.write("etc/systemd/system/gone.service.d/a.conf", "[Service]\nExecStartPre=/bin/a\n")
+        self.write("home/kim/.config/systemd/user/u.service", "[Service]\nExecStart=/home/kim/u\n")
+        rows = {(row["unit_name"], row["exec_start"][0] if row["exec_start"] else ""): row for row in self.records("linux-systemd-service")}
+        self.assertEqual(set(rows), {("ssh.service", "/opt/sshd"), ("x.service", "/new"), ("x.service", "/old"), ("gone.service", ""), ("u.service", "/home/kim/u")})
+        ssh = rows["ssh.service", "/opt/sshd"]
+        self.assertEqual((ssh["exec_start_post"], [Path(path).name for path in ssh["drop_in_files"]]), (["/tmp/x"], ["10-b.conf", "50-a.conf"]))
+        self.assertEqual(ssh["risk_flags"], ["local-systemd-unit", "runs-as-root", "user-writable-exec-path"])
+        self.assertTrue(Path(rows["x.service", "/old"]["overridden_by"]).as_posix().endswith("/etc/systemd/system/x.service"))
+        self.assertEqual((rows["x.service", "/new"]["overridden_by"], rows["gone.service", ""]["unit_file_found"]), ("", False))
+        user = rows["u.service", "/home/kim/u"]
+        self.assertEqual((user["unit_scope"], user["unit_owner"], user["risk_flags"]), ("user", "kim", ["user-writable-exec-path"]))
+
+    def test_timers(self) -> None:
+        """systemd.timer(5): the service of the same name unless Unit= names another; an empty value resets the list."""
+        self.write("etc/systemd/system/a.timer", "[Unit]\nDescription=A\n[Timer]\nOnCalendar=daily\nOnCalendar=\nOnBootSec=5min\nOnCalendar=*-*-* 03:00\nPersistent=true\n")
+        self.write("etc/systemd/system/a.service", "[Service]\nExecStart=/tmp/a.sh\nUser=kim\n")
+        self.write("etc/systemd/system/b.timer", "[Timer]\nOnUnitActiveSec=1h\nUnit=other.service\n")
+        first, second = self.records("linux-systemd-timer")
+        self.assertEqual((first["schedule"], first["persistent"]), (["OnBootSec=5min", "OnCalendar=*-*-* 03:00"], True))
+        self.assertEqual((first["activates"], first["exec_start"], first["user"]), ("a.service", ["/tmp/a.sh"], "kim"))
+        self.assertEqual((second["activates"], second["exec_start"]), ("other.service", []))
+
+
+class PackageTransactionTests(LinuxTests):
+    def test_apt_history(self) -> None:
+        """apt-pkg dpkgpm.cc: ``name:arch (version[, new version][, automatic])``, local time."""
+        self.write(
+            "var/log/apt/history.log",
+            "\nStart-Date: 2019-07-12  04:08:31\nCommandline: apt-get install nmap\nRequested-By: jxs (1005)\n"
+            "Install: nmap:amd64 (7.40-1), liblua:amd64 (5.3-1, automatic)\nUpgrade: vim-common:amd64 (2:8.0-4+deb9u1, 2:8.0-4+deb9u3)\n"
+            "Remove: nano:amd64 (2.7)\nError: Sub-process returned an error code (1)\nEnd-Date: 2019-07-12  04:09:00\n",
+        )
+        rows = self.records("linux-package-event")
+        self.assertEqual(
+            [(row["source_offset"], row["action"], row["package"], row["version"], row["previous_version"], row["installed_automatically"]) for row in rows],
+            [
+                (5, "install", "nmap", "7.40-1", "", False),
+                (5, "install", "liblua", "5.3-1", "", True),
+                (6, "upgrade", "vim-common", "2:8.0-4+deb9u3", "2:8.0-4+deb9u1", False),
+                (7, "remove", "nano", "2.7", "", False),
+            ],
+        )
+        self.assertEqual({(row["timestamp"], row["transaction_end"], row["timestamp_timezone"]) for row in rows}, {("2019-07-12T04:08:31", "2019-07-12T04:09:00", "local-unknown")})
+        self.assertEqual((rows[0]["command_line"], rows[0]["requested_by"], rows[0]["transaction_error"]), ("apt-get install nmap", "jxs (1005)", "Sub-process returned an error code (1)"))
+
+    def test_rpm_logs(self) -> None:
+        self.write(
+            "var/log/dnf.rpm.log",
+            "2024-05-01T09:00:00+0900 INFO --- logging initialized ---\n2024-05-01T09:00:01+0900 SUBDEBUG Installed: nc-1:7.92-1.fc40.x86_64\n"
+            "2024-05-01T00:00:02Z SUBDEBUG Upgraded: python3-libs-3.12.1-1.fc40.noarch\n2024-05-01T09:00:03+0900 SUBDEBUG Erase: tmux-3.4-1.aarch64\n",
+        )
+        self.write("var/log/yum.log", "Dec 31 23:59:00 Installed: 1:nmap-ncat-6.40-19.el7.x86_64\nJan 01 00:01:00 Erased: wget\n")
+        rows = self.records("linux-package-event")
+        self.assertEqual(
+            [(row["timestamp"], row["action"], row["package"], row["version"], row["architecture"]) for row in rows],
+            [
+                ("2024-05-01T00:00:01+00:00", "install", "nc", "1:7.92-1.fc40", "x86_64"),
+                ("2024-05-01T00:00:02+00:00", "replaced", "python3-libs", "3.12.1-1.fc40", "noarch"),
+                ("2024-05-01T00:00:03+00:00", "remove", "tmux", "3.4-1", "aarch64"),
+                ("", "install", "nmap-ncat", "1:6.40-19.el7", "x86_64"),
+                ("", "remove", "wget", "", ""),
+            ],
+        )
+        self.assertEqual([(row["timestamp_hint"], row["years_before_last_line"]) for row in rows[3:]], [("Dec 31 23:59:00", 1), ("Jan 01 00:01:00", 0)])
+
+
+class ShadowTests(LinuxTests):
+    def test_password_state_without_the_hash(self) -> None:
+        """shadow(5): days since 1970-01-01; "!" or "*" before the password means that no password can match."""
+        secret = "SECRETSALT$SECRETHASH"
+        fields = {
+            "kim": (f"$6${secret}", "19800:0:99999:7:30:20000:"), "lee": (f"!$y$j9T${secret}", "0:0:90:7:::"), "sys": ("*", "19000::::::"),
+            "old": ("ab.cdEFGHIJkl", "::::::"), "open": ("", "19800::::::"), "nt": (f"$3$${secret}", "::::::"), "np": ("LK", "::::::"),
+        }  # fmt: skip
+        self.write("etc/passwd", "".join(f"{name}:x:{1000 + index}:1000::/home/{name}:/bin/sh\n" for index, name in enumerate(fields)) + "legacy::5:5::/:/bin/sh\n")
+        self.write("etc/shadow", "".join(f"{name}:{password}:{rest}\n" for name, (password, rest) in fields.items()))
+        records = list(LinuxSystemArtifactsProvider().collect(self.root))
+        rows = {record.details["user"]: record.details for record in records if record.artifact_type == "linux-user-profile"}
+        self.assertEqual(
+            {name: (row["password_status"], row["password_hash_method"]) for name, row in rows.items()},
+            {
+                "kim": ("set", "sha512crypt"), "lee": ("locked", "yescrypt"), "sys": ("no-password", ""), "old": ("set", "descrypt"),
+                "open": ("empty", ""), "nt": ("set", "nt"), "np": ("no-password", ""), "legacy": ("empty", ""),
+            },
+        )
+        kim, lee = rows["kim"], rows["lee"]
+        self.assertEqual((kim["password_last_changed_on"], kim["account_expires_on"], kim["password_max_days"], kim["password_inactive_days"]), ("2024-03-18", "2024-10-04", 99999, 30))
+        self.assertEqual((lee["password_last_changed_on"], lee["password_change_required"], lee["shadow_source_line"]), ("", True, 2))
+        self.assertIn("login-without-password", rows["open"]["risk_flags"])
+        self.assertNotIn("SECRET", str([record.details for record in records]))
 
 
 class AccountAndPackageTests(LinuxTests):
