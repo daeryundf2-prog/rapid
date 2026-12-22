@@ -65,7 +65,7 @@ class KnownMetTagTests(_Temp):
             0x03: struct.pack("<I", 7),
             0x04: struct.pack("<f", 1.5),
             0x05: b"\x01",
-            0x06: struct.pack("<H", 17) + b"\x33" * 3,  # 17 bits: eMule stores len / 8 + 1 bytes
+            0x06: struct.pack("<H", 17) + b"\x33" * 3,  # WHY: 17 bits: eMule stores len / 8 + 1 bytes
             0x07: struct.pack("<I", 300) + b"\x44" * 300,
             0x08: struct.pack("<H", 0x0203),
             0x09: b"\x09",
@@ -87,7 +87,7 @@ class KnownMetTagTests(_Temp):
         rows = self.known(
             known_file(
                 [
-                    tag(0x15, 0x01, b"a.iso"),  # TAGTYPE_STR5
+                    tag(0x15, 0x01, b"a.iso"),
                     tag(0x03, 0x02, struct.pack("<I", 5)),
                     tag(0x03, 0x3A, struct.pack("<I", 1)),
                     old_tag(0x02, b"\x03", text("Iso")),
@@ -236,7 +236,7 @@ class ClientFileTests(_Temp):
     def test_preferences_only_from_the_emule_section(self) -> None:
         ini = b"[Statistics]\r\nNick=wrong\r\n[eMule]\r\nNick=\xc7\xd5\xbc\xba\r\nTempDir=E:\\Temp=1\r\nnick=second\r\n"
         self.write("Users/lee/portable/config/preferences.ini", ini)
-        self.assertEqual(self.collect(), [])  # another program's config folder
+        self.assertEqual(self.collect(), [])
         self.write("Users/lee/portable/config/known.met", b"\x0e" + bytes(4))
         (row,) = self.collect()
         self.assertEqual((row.details["nick"], row.details["temp_dir"], row.details["user"]), ("합성", "E:\\Temp=1", "lee"))

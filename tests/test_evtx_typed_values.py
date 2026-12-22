@@ -331,7 +331,7 @@ class SystemTimeTests(unittest.TestCase):
     """SYSTEMTIME (minwinbase.h): year, month, day of week, day, hour, minute, second, milliseconds; UTC."""
 
     def test_day_of_week_is_not_the_day(self) -> None:
-        # WHY: 2024-02-29 is a Thursday (4).
+        # WHY: SYSTEMTIME format: the third field is the day of the week; 2024-02-29 is a Thursday (4).
         raw = struct.pack("<8H", 2024, 2, 4, 29, 23, 5, 58, 7)
         self.assertEqual(systime_to_iso(raw), "2024-02-29T23:05:58.007000+00:00")
         self.assertEqual(systime_to_iso(raw + b"\xff\xff"), "2024-02-29T23:05:58.007000+00:00")

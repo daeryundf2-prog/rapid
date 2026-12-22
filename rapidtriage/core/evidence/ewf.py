@@ -182,6 +182,8 @@ def _sleuthkit_reads_ewf(source: Path) -> bool:
 
 def _readiness_message(*, direct_ewf_read: bool, native_decode: bool, ready: bool) -> tuple[str, list[str]]:
     """The adapter message and warnings of the extraction path a run will take."""
+    from ..e01_native import native_e01_status, ntfs_engine_choice, ntfs_engine_label
+
     if direct_ewf_read:
         message = (
             "E01/Ex01 will be read directly by the installed Sleuth Kit (EWF-capable build); "
@@ -192,13 +194,14 @@ def _readiness_message(*, direct_ewf_read: bool, native_decode: bool, ready: boo
             "Verify TSK provenance before report use."
         ]
     elif native_decode:
+        engine = ntfs_engine_label(ntfs_engine_choice()[0])
         message = (
-            "E01/Ex01 will be decoded natively (pyewf + dissect.ntfs); "
+            f"E01/Ex01 will be decoded natively ({engine}); "
             "external ewfmount/Sleuth Kit tools are absent. Engineering-grade path."
         )
         warnings = [
-            "ewfmount/Sleuth Kit are absent; the run will decode EWF segments with pyewf and "
-            "recover files with dissect.ntfs. This is an engineering-grade native path — "
+            f"ewfmount/Sleuth Kit are absent; the run will decode EWF segments and recover files with {engine}. "
+            "This is an engineering-grade native path — "
             "validate recovered content against case requirements before report use."
         ]
     elif ready:
@@ -207,4 +210,10 @@ def _readiness_message(*, direct_ewf_read: bool, native_decode: bool, ready: boo
     else:
         message = "E01/Ex01 detected, but required external tools are missing. Install an EWF-capable Sleuth Kit build, use WSL2, or scan a mounted/extracted folder."
         warnings = [_EXTRACTION_DISABLED_WARNING]
+        problems = "; ".join(native_e01_status()["problems"])
+        if problems:
+            warnings.append(
+                f"In-process E01/Ex01 decoding is not available: {problems}. Install the native-e01 extra (pyewf) and "
+                "a Rapid build that carries the Rust engine (rapid_extract_native)."
+            )
     return message, warnings
