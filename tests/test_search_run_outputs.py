@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import ClassVar
 
 from rapidtriage.core.case_db import open_case_database
+from rapidtriage.core.case_db.helpers import worker_record_index_text
 from rapidtriage.core.columnar_store import (
     query_columnar_artifact_records,
     write_parquet_artifacts,
@@ -144,9 +145,14 @@ class EscapedValueSearchTests(RunOutputCase):
     def test_case_search_names_the_path_keyword(self) -> None:
         database = open_case_database(self.root / "case.db")
         database.import_run_output({"root": str(self.root), "outputs": {"artifacts_sample": self.outputs()["artifacts_sample"]}}, case_id="synthetic", hash_files=False)
-        for keyword in ("C:\\Users\\kim", "Users\\KIM"):
+        for keyword in ("C:\\Users\\kim", "Users\\KIM", "new\\table"):
             matches = database.search_case(case_id="synthetic", keywords=[keyword])["matches"]
             self.assertEqual([match["matched_keywords"] for match in matches], [[keyword]], keyword)
+
+    def test_worker_record_index_text_holds_the_values_as_they_read(self) -> None:
+        text = worker_record_index_text({**self.ROW, "provider": "rapid-worker"})
+        for keyword in self.FOUND:
+            self.assertIn(keyword, text)
 
     def test_columnar_query_finds_the_path(self) -> None:
         store = self.root / "rows.parquet"
