@@ -2458,7 +2458,7 @@ class AnalysisApiTests(unittest.TestCase):
                 context.cancel_event.set()  # cancel requested while the single big file is mid-scan
 
         with (
-            patch.object(carving, "SCAN_CHUNK_BYTES", chunk),
+            patch.object(carving.scan, "SCAN_CHUNK_BYTES", chunk),
             patch.object(analyses.AnalysisContext, "check_cancel", check_cancel),
             patch.object(analyses.AnalysisContext, "write_row", write_row),
         ):
@@ -2470,7 +2470,7 @@ class AnalysisApiTests(unittest.TestCase):
         # A file without hits is still checked once per chunk (no 256 MB read without a check).
         (self.evidence / "zeros.zz").write_bytes(bytes(chunk * 16))
         checks.clear()
-        with patch.object(carving, "SCAN_CHUNK_BYTES", chunk), patch.object(analyses.AnalysisContext, "check_cancel", check_cancel):
+        with patch.object(carving.scan, "SCAN_CHUNK_BYTES", chunk), patch.object(analyses.AnalysisContext, "check_cancel", check_cancel):
             done = self.wait(str(self.submit("carve", {"ext": ".zz"})["analysis_id"]))
         self.assertEqual(done["status"], "completed", done)
         self.assertGreaterEqual(len(checks), 16)

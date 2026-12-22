@@ -31,7 +31,7 @@ class ResumeInputContract(unittest.TestCase):
                 raise StopBeforeSecondSource
             return scan(path, **options)
 
-        with patch.object(carving, "_scan_source", stop_at_second), self.assertRaises(StopBeforeSecondSource):
+        with patch.object(carving.run, "_scan_source", stop_at_second), self.assertRaises(StopBeforeSecondSource):
             self.scan(self.original)
         checkpoint = json.loads((self.output / carving.CARVE_CHECKPOINT_NAME).read_text(encoding="utf-8"))
         self.assertEqual([entry["sha256"] for entry in checkpoint["entries"]], self.digests(self.original)[:1])

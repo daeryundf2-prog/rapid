@@ -1878,7 +1878,7 @@ class RapidTriageApiTests(unittest.TestCase):
             (root / "zzz" / "Volume Shadow Copies").mkdir(parents=True)
             client = api_test_client(RunJobStore())
 
-            with patch.object(evidence_module, "SNAPSHOT_SCAN_ENTRY_BUDGET", 5):
+            with patch.object(evidence_module.recovery_unlock, "SNAPSHOT_SCAN_ENTRY_BUDGET", 5):
                 response = client.post("/api/evidence/identify", json={"path": str(root)})
 
             self.assertEqual(response.status_code, 200, response.text)

@@ -211,7 +211,7 @@ class RapidTriageEvidenceAdapterTests(unittest.TestCase):
             image_path = Path(tmp_dir) / "case.E01"
             image_path.write_bytes(b"EVF")
 
-            with patch("rapidtriage.core.evidence.missing_e01_tools", return_value=["ewfmount"]), patch(
+            with patch("rapidtriage.core.evidence.ewf.missing_e01_tools", return_value=["ewfmount"]), patch(
                 "rapidtriage.core.e01_native.native_e01_available", return_value=False
             ):
                 result = identify_evidence(image_path).to_dict()
@@ -242,9 +242,9 @@ class RapidTriageEvidenceAdapterTests(unittest.TestCase):
             with self.subTest(label), tempfile.TemporaryDirectory() as tmp_dir:
                 image_path = Path(tmp_dir) / "case.E01"
                 image_path.write_bytes(b"EVF")
-                with patch("rapidtriage.core.evidence.missing_e01_tools", return_value=all_missing), patch.object(
-                    e01_native, "pyewf", fake_pyewf
-                ), patch.object(e01_native, "NTFS", object), patch.object(e01_native, "_distribution_version", return_value="3.16"):
+                with patch("rapidtriage.core.evidence.ewf.missing_e01_tools", return_value=all_missing), patch.object(
+                    e01_native.media, "pyewf", fake_pyewf
+                ), patch.object(e01_native.media, "NTFS", object), patch.object(e01_native.media, "_distribution_version", return_value="3.16"):
                     result = identify_evidence(image_path).to_dict()
                 review = result["image_analyst_review_profile"]
                 self.assertEqual(result["can_extract"], can_extract)
@@ -257,7 +257,7 @@ class RapidTriageEvidenceAdapterTests(unittest.TestCase):
             image_path = Path(tmp_dir) / "disk.001"
             image_path.write_bytes(b"sample")
 
-            with patch("rapidtriage.core.evidence.missing_raw_image_tools", return_value=[]):
+            with patch("rapidtriage.core.evidence.raw_and_iso.missing_raw_image_tools", return_value=[]):
                 result = identify_evidence(image_path).to_dict()
 
             self.assertEqual(result["adapter"], "raw-image")
@@ -318,7 +318,7 @@ class RapidTriageEvidenceAdapterTests(unittest.TestCase):
                 handle.write(b"-FVE-FS-")
                 handle.truncate(DIRECT_IMAGE_HASH_LIMIT_BYTES + 4096)
 
-            with patch("rapidtriage.core.evidence.missing_raw_image_tools", return_value=[]):
+            with patch("rapidtriage.core.evidence.raw_and_iso.missing_raw_image_tools", return_value=[]):
                 result = identify_evidence(image_path).to_dict()
 
             stress = result["image_stress_workflow_profile"]
@@ -337,7 +337,7 @@ class RapidTriageEvidenceAdapterTests(unittest.TestCase):
             image_path = Path(tmp_dir) / "install.iso"
             image_path.write_bytes(b"sample")
 
-            with patch("rapidtriage.core.evidence.missing_archive_image_tools", return_value=[]):
+            with patch("rapidtriage.core.evidence.raw_and_iso.missing_archive_image_tools", return_value=[]):
                 result = identify_evidence(image_path).to_dict()
 
             self.assertEqual(result["adapter"], "iso")
@@ -352,7 +352,7 @@ class RapidTriageEvidenceAdapterTests(unittest.TestCase):
             image_path = Path(tmp_dir) / "vm.vmdk"
             image_path.write_bytes(b"sample")
 
-            with patch("rapidtriage.core.evidence.missing_virtual_disk_tools", return_value=[]):
+            with patch("rapidtriage.core.evidence.virtual_disks.missing_virtual_disk_tools", return_value=[]):
                 result = identify_evidence(image_path).to_dict()
 
             self.assertEqual(result["adapter"], "virtual-disk")
@@ -740,7 +740,7 @@ class RapidTriageEvidenceAdapterTests(unittest.TestCase):
                 (root / f"dir-{index:02d}").mkdir()
             (root / "zzz" / "exports" / "Volume Shadow Copies" / "vsc2").mkdir(parents=True)
 
-            with patch.object(evidence_module, "SNAPSHOT_SCAN_ENTRY_BUDGET", 10):
+            with patch.object(evidence_module.recovery_unlock, "SNAPSHOT_SCAN_ENTRY_BUDGET", 10):
                 cut = identify_evidence(root).to_dict()
                 stdout = io.StringIO()
                 with contextlib.redirect_stdout(stdout):

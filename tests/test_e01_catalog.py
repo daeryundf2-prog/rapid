@@ -77,7 +77,7 @@ class CatalogParityTests(unittest.TestCase):
         env = {e01_extract_engine.E01_EXTRACT_ENGINE_ENV: "rust"}
         with patch.dict(os.environ, env):
             with patch.object(
-                e01_native, "open_ewf_segments", lambda segs: e01_native.RawMediaHandle(segs[0])
+                e01_native.extraction, "open_ewf_segments", lambda segs: e01_native.RawMediaHandle(segs[0])
             ):
                 result = e01_native.extract_e01_native(
                     self.image, [self.image], out, include_deleted=False,
@@ -159,7 +159,7 @@ class CatalogParityTests(unittest.TestCase):
         env = {e01_extract_engine.E01_EXTRACT_ENGINE_ENV: "rust"}
         with patch.dict(os.environ, env):
             with patch.object(
-                e01_native, "open_ewf_segments", lambda segs: e01_native.RawMediaHandle(segs[0])
+                e01_native.extraction, "open_ewf_segments", lambda segs: e01_native.RawMediaHandle(segs[0])
             ):
                 result = e01_native.extract_e01_native(
                     self.image, [self.image], out, include_deleted=True,
@@ -246,7 +246,7 @@ class PeHeadCatalogTests(unittest.TestCase):
         cls.extract_dir.mkdir(parents=True)
         env = {e01_extract_engine.E01_EXTRACT_ENGINE_ENV: "rust"}
         with patch.dict(os.environ, env), patch.object(
-            e01_native, "open_ewf_segments", lambda segs: e01_native.RawMediaHandle(segs[0])
+            e01_native.extraction, "open_ewf_segments", lambda segs: e01_native.RawMediaHandle(segs[0])
         ):
             result = e01_native.extract_e01_native(image, [image], cls.extract_dir, include_deleted=False)
         if result["extract_engine"]["active"] != "rust":
@@ -352,7 +352,7 @@ class CatalogImageTests(unittest.TestCase):
         env = {e01_extract_engine.E01_EXTRACT_ENGINE_ENV: "rust"}
         with patch.dict(os.environ, env):
             with patch.object(
-                e01_native, "open_ewf_segments", lambda segs: e01_native.RawMediaHandle(segs[0])
+                e01_native.extraction, "open_ewf_segments", lambda segs: e01_native.RawMediaHandle(segs[0])
             ):
                 result = e01_native.extract_e01_native(
                     self.image, [self.image], out, include_deleted=False,
