@@ -127,7 +127,8 @@ def wallet_dat_record(path: Path, provider: str, root: Path, *, product: tuple[s
     details.update(
         {
             "wallet_format": db_format,
-            "encrypted": (b"mkey" in scan) if scan else None,
+            # WHY: evidence claim: a key record behind the scanned part would be missed, so its absence is then unknown.
+            "encrypted": True if b"mkey" in scan else False if scan and (file_size(path) or 0) <= len(scan) else None,
             "file_count": 1,
             "total_size": file_size(path),
             "source_file_mtime": file_mtime(path),
@@ -146,7 +147,10 @@ def electrum_wallet_record(path: Path, provider: str, root: Path, product: tuple
     stripped = head.lstrip()
     if stripped.startswith(b"{"):
         try:
-            document = json.loads(stripped.decode("utf-8", errors="replace"))
+            # WHY: file format (Electrum json_db.py load_data): JSON patches may follow the wallet object.
+            text = stripped.decode("utf-8", errors="replace")
+            document, end = json.JSONDecoder().raw_decode(text)
+            patched = bool(text[end:].strip())
         except (ValueError, RecursionError):
             document = None
             info = {"wallet_format": "electrum-json", "encrypted": None, "parse_status": "invalid-json"}
@@ -155,10 +159,12 @@ def electrum_wallet_record(path: Path, provider: str, root: Path, product: tuple
             info = {
                 "wallet_format": "electrum-json",
                 "encrypted": bool(document.get("use_encryption")),
+                "pending_json_patches": patched,
                 "electrum_wallet_type": str(document.get("wallet_type") or "")[:40],
                 "electrum_seed_version": document.get("seed_version") if isinstance(document.get("seed_version"), int) else None,
             }
-    elif stripped.startswith(b"QklFMQ"):
+    elif stripped.startswith((b"QklFMQ", b"QklFMg")):
+        # WHY: file format (Electrum storage.py): base64 of BIE1 (password) or BIE2 (hardware device).
         info = {"wallet_format": "electrum-encrypted", "encrypted": True}
     details.update(
         {

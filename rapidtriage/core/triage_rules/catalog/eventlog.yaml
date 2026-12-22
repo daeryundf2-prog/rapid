@@ -256,21 +256,24 @@ families:
   - key: rule_title
     label: 탐지 규칙
     aliases:
-    - rule_name
+    - rule.title
     - matchedRules
   - key: rule_id
     label: 규칙 ID
+    aliases:
+    - rule.id
     format: mono
   - key: severity
     label: 탐지 심각도
     aliases:
     - rule_level
+    - rule.level
     format: detectionSeverity
   - key: mitre_tags
     label: 공격 기법 (MITRE ATT&CK)
     aliases:
-    - mitre_attack
-  - key: rule_description
+    - rule.mitre_tags
+  - key: rule.description
     label: 규칙 설명
   - key: matched_fields
     label: 일치한 필드
@@ -599,7 +602,7 @@ rules:
   rationale_ko: '같은 출발지 IP(없으면 같은 대상 계정)의 4625가 짧은 시간 안에 임계값 이상: 무차별 대입 시도.'
   false_positive_ko: 암호가 만료된 서비스 계정, 취약점 스캐너.
   sources: *id001
-  version: 1
+  version: 2
   status: verified
   params:
     window_minutes: 5
@@ -611,7 +614,7 @@ rules:
   rationale_ko: '4625 폭주와 같은 출처(IP 또는 계정)에서 폭주 중이거나 직후에 4624 성공: 무차별 대입 성공 가능성.'
   false_positive_ko: 사용자 오타 반복 뒤 정상 로그온.
   sources: *id001
-  version: 1
+  version: 2
   status: verified
   params:
     window_minutes: 5
@@ -634,7 +637,7 @@ rules:
   rationale_ko: '같은 .evtx 파일의 할당(live) 레코드 EventRecordID가 크게 건너뜀: 레코드 삭제·청크 손실 가능성.'
   false_positive_ko: 파서가 일부 레코드를 해석하지 못한 경우, 손상 청크.
   sources: *id001
-  version: 1
+  version: 2
   status: provisional
   params:
     min_gap: 10
@@ -657,7 +660,7 @@ rules:
   rationale_ko: '4688/Sysmon 1 명령줄 또는 4104 스크립트 블록에 -enc/-EncodedCommand/IEX/FromBase64String/[char] 난독화: 은닉 실행.'
   false_positive_ko: 관리 스크립트, 배포 도구.
   sources: *id001
-  version: 1
+  version: 2
   status: verified
   params:
     min_char_casts: 10
@@ -706,7 +709,7 @@ rules:
   rationale_ko: 대화형/원격 4624가 그 계정의 시간대 분포에서 드문 시각(비율 < 임계값)에 발생.
   false_positive_ko: 교대 근무, 시간대 오판(기본 UTC+9 가정).
   sources: *id001
-  version: 1
+  version: 2
   status: provisional
   params:
     tz_offset_hours: 9
@@ -740,7 +743,7 @@ rules:
   rationale_ko: 'Security 로그는 충분한데 4688이 하나도 없거나 PowerShell Operational 로그에 4104가 없음: 해당 감사가 꺼져 있었을 가능성. 없다고 해서 실행되지 않았다는 뜻이 아님.'
   false_positive_ko: 정책상 비활성(기본값).
   sources: *id001
-  version: 1
+  version: 2
   status: verified
   params:
     min_channel_events: 100
@@ -752,19 +755,19 @@ rules:
   false_positive_ko: 정책상 배포 도구가 빌드/리포지토리 폴더를 제외하는 정상 운영 설정.
   sources:
   - https://learn.microsoft.com/en-us/defender-endpoint/troubleshoot-microsoft-defender-antivirus
-  version: 1
+  version: 2
   status: provisional
   params: {}
 - id: eventlog.system_time_changed
   family: eventlog-event
   grade: B
   label_ko: 시스템 시간 변경(4616)
-  rationale_ko: '4616 시스템 시간 변경: 타임스탬프 위조, 로그 순서 교란에 쓰임. ProcessName이 w32time이면 시간 동기화로 보고 제외, 그 외에는 모두 집계하고 확인 불가를 밝힌다.'
+  rationale_ko: '4616 시스템 시간 변경: 타임스탬프 위조, 로그 순서 교란에 쓰임. LOCAL SERVICE(S-1-5-19) 권한의 svchost.exe이면 Windows 시간 서비스로 보고 제외, 그 외에는 모두 집계하고 확인 불가를 밝힌다.'
   false_positive_ko: 정상적인 시간 동기화(w32time)로 ProcessName이 남지 않는 환경.
   sources:
   - https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/auditing/event-4616
   - https://attack.mitre.org/techniques/T1070/006/
-  version: 1
+  version: 2
   status: provisional
   params: {}
 - id: eventlog.bits_non_microsoft_transfer
@@ -787,7 +790,7 @@ rules:
   sources:
   - https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/about/about_logging_windows
   - https://attack.mitre.org/techniques/T1059/001/
-  version: 1
+  version: 2
   status: provisional
   params: {}
 - id: eventlog.account_deleted

@@ -36,7 +36,7 @@ def test_warning_counts_of_the_manifest_cover_every_event(tmp_path: Path) -> Non
     assert analysis["summary"]["warning_count"] == manifest["warning_count"] == matrix["warning_count"] == 137
     assert matrix["warning_type_counts"] == {"timestamp-before-1980": 130, "timestamp-in-future": 7}
     assert len(analysis["warnings"]) == len(manifest["warning_row_hashes"]) == 100
-    assert analysis["warnings_truncated"] is manifest["warning_rows_truncated"] is True
+    assert analysis["summary"]["exported_warning_count"] == 100
 
 
 def test_hundred_nanosecond_digit_survives_normalization(tmp_path: Path) -> None:

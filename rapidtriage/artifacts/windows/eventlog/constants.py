@@ -95,6 +95,8 @@ EVENTLOG_PAYLOAD_EVENT_DATA_KEYS = frozenset(
         "parentcommandline",
         "imagepath",
         "servicefilename",
+        "taskcontent",  # WHY: evidence of the command a 4698/4702 task runs is at the end of its XML.
+        "taskcontentnew",
     }
 )
 EVENTLOG_PAYLOAD_PIVOT_KEYS = frozenset({"command_line", "parent_command_line", "script_block_text", "service_file_name"})

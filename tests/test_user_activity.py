@@ -6,7 +6,7 @@ import unittest
 
 from rapidtriage.core.user_activity import (
     ACTION_CATEGORY_ORDER,
-    DOCUMENT_OPEN,
+    FOLDER_OPEN,
     LOGON,
     WEB_VISIT,
     aggregate_user_activity,
@@ -39,10 +39,17 @@ class ClassifyUserTests(unittest.TestCase):
 
     def test_direct_from_profile_path_heuristic(self):
         # WHY: A per-user profile path is itself artifact evidence naming the owning account.
-        user, direct, basis = classify_user({"source_path": r"C:\Users\carol\Desktop\report.docx"})
+        roots = (r"D:\case\volume", r"C:\Users\examiner\case")
+        user, direct, basis = classify_user({"source_path": r"C:\Users\examiner\case\Users\carol\Desktop\report.docx"}, roots)
         self.assertEqual(user, "carol")
         self.assertTrue(direct)
         self.assertEqual(basis, "per-user profile path")
+
+    def test_the_folder_of_an_evidence_copy_names_no_user(self):
+        # WHY: evidence attribution: the examiner's own profile above the evidence root is not an evidence user.
+        details = {"source_path": r"C:\Users\examiner\case\Windows\Prefetch\CMD.EXE-1.pf"}
+        for roots in ((r"C:\Users\examiner\case",), (r"D:\other",), ()):
+            self.assertEqual(classify_user(details, roots), ("", False, ""))
 
     def test_sid_only_with_no_resolvable_name(self):
         # WHY: A raw SID with no profile/account hint is still a direct artifact attribution;
@@ -85,10 +92,10 @@ class ClassifyRowTests(unittest.TestCase):
         self.assertIsNone(classify_row("amcache-hive", "windows-execution", {"details": {}}))
 
     def test_known_type_maps_to_its_action_category(self):
-        row = {"details": {"folder_path": r"C:\Users\alice\Documents", "last_write_time": "2024-01-01T00:00:00Z"}}
+        row = {"details": {"shell_path": r"C:\Users\alice\Documents", "key_last_written_at": "2024-01-01T00:00:00Z"}}
         activity = classify_row("shellbag-entry", "windows-shellbags", row)
         self.assertIsNotNone(activity)
-        self.assertEqual(activity.action, DOCUMENT_OPEN)
+        self.assertEqual(activity.action, FOLDER_OPEN)
         self.assertEqual(activity.target, r"C:\Users\alice\Documents")
 
 
@@ -102,21 +109,21 @@ class AggregateUserActivityTests(unittest.TestCase):
             classify_row(
                 "eventlog-logon-session",
                 "eventlog",
-                {"details": {"target_user_name": "alice", "logon_time": "2024-01-01T09:00:00Z", "logon_type": "2"}},
+                {"details": {"target_user_name": "alice", "started_at": "2024-01-01T09:00:00Z", "computer": "PC1"}},
             ),
             classify_row(
                 "shellbag-entry",
                 "windows-shellbags",
-                {"details": {"folder_path": r"C:\Users\alice\Documents", "last_write_time": "2024-01-01T09:05:00Z"}},
+                {"details": {"shell_path": r"C:\Users\alice\Documents", "key_last_written_at": "2024-01-01T09:05:00Z"}},
             ),
             classify_row(
-                "browser-history",
+                "browser-visit",
                 "browser",
                 {
                     "details": {
                         "inferred_user_hint": "bob",
                         "url": "https://example.com",
-                        "visit_time": "2024-01-01T10:00:00Z",
+                        "timestamp": "2024-01-01T10:00:00Z",
                         "browser": "Chrome",
                     }
                 },
@@ -125,7 +132,7 @@ class AggregateUserActivityTests(unittest.TestCase):
             classify_row(
                 "eventlog-logon-session",
                 "eventlog",
-                {"details": {"target_user_name": "S-1-5-21-9-9-9-9999", "logon_time": "2024-01-01T11:00:00Z"}},
+                {"details": {"target_user_name": "S-1-5-21-9-9-9-9999", "started_at": "2024-01-01T11:00:00Z"}},
             ),
         ]
         self.assertTrue(all(row is not None for row in self.rows))
@@ -134,7 +141,7 @@ class AggregateUserActivityTests(unittest.TestCase):
         result = aggregate_user_activity(self.rows, self.sid_name_map)
         ids = [item["id"] for item in result["categories"]]
         self.assertEqual(ids, list(ACTION_CATEGORY_ORDER))
-        zero_categories = [item for item in result["categories"] if item["id"] not in (LOGON, DOCUMENT_OPEN, WEB_VISIT)]
+        zero_categories = [item for item in result["categories"] if item["id"] not in (LOGON, FOLDER_OPEN, WEB_VISIT)]
         self.assertTrue(all(item["count"] == 0 for item in zero_categories))
 
     def test_chip_counts_split_direct_and_inferred(self):
@@ -146,6 +153,8 @@ class AggregateUserActivityTests(unittest.TestCase):
         self.assertEqual(by_id[WEB_VISIT]["count"], 1)
         self.assertEqual(by_id[WEB_VISIT]["direct_count"], 0)
         self.assertEqual(by_id[WEB_VISIT]["inferred_count"], 1)
+        self.assertEqual([by_id[name]["unknown_count"] for name in (LOGON, WEB_VISIT, FOLDER_OPEN)], [0, 0, 1])
+        self.assertEqual((by_id[FOLDER_OPEN]["direct_count"], by_id[FOLDER_OPEN]["inferred_count"]), (0, 0))
 
     def test_sid_substituted_with_account_name_in_grid_rows(self):
         result = aggregate_user_activity(self.rows, self.sid_name_map, action=LOGON)

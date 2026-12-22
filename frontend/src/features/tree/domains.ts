@@ -37,7 +37,13 @@ export type { DomainNodeDef } from "./domains/targets";
 /** WHY: fixed artifact-evidence category order (core/user_activity.py ACTION_CATEGORY_ORDER); 0-count kept. */
 export const USER_ACTIVITY_CATEGORY_NODES: readonly DomainNodeDef[] = [
   { id: "ua-document-open", label: "문서 열람", target: userActivity("document-open") },
+  { id: "ua-folder-open", label: "폴더 열람", target: userActivity("folder-open") },
   { id: "ua-program-execution", label: "프로그램 실행", target: userActivity("program-execution") },
+  {
+    id: "ua-program-presence",
+    label: "프로그램 존재 흔적(실행 증거 아님)",
+    target: userActivity("program-presence"),
+  },
   { id: "ua-web-visit", label: "웹 방문", target: userActivity("web-visit") },
   { id: "ua-download", label: "다운로드", target: userActivity("download") },
   { id: "ua-usb-connect", label: "USB 연결", target: userActivity("usb-connect") },

@@ -937,7 +937,10 @@ def build_minimal_registry_hive(timestamp: datetime, embedded_name: str, strings
     header[40:44] = (4096).to_bytes(4, "little")
     header[44:48] = (1).to_bytes(4, "little")
     header[48:112] = embedded_name.encode("utf-16le")[:64].ljust(64, b"\x00")
-    header[508:512] = (0x12345678).to_bytes(4, "little")
+    checksum = 0
+    for offset in range(0, 508, 4):
+        checksum ^= int.from_bytes(header[offset : offset + 4], "little")
+    header[508:512] = checksum.to_bytes(4, "little")
     has_run_string = any("Run" in value for value in strings)
     root_name = "Software" if has_run_string else embedded_name
     child_name = "Run" if has_run_string else f"{embedded_name[:16]}Key"
@@ -1525,7 +1528,7 @@ def _write_user_profile_fixtures(profile_path: Path, reg_path: Path) -> None:
 "PasswordLastSet"="2024-03-15T12:34:56Z"
 "UserAccountControl"=dword:00000200
 "AdminCount"=dword:00000001
-"F"=hex:{sam_f_reg_hex(last_logon=datetime(2024, 4, 1, 1, 2, 3, tzinfo=timezone.utc), password_last_set=datetime(2024, 3, 15, 12, 34, 56, tzinfo=timezone.utc), rid=1001, uac=0x0200)}
+"F"=hex:{sam_f_reg_hex(last_logon=datetime(2024, 4, 1, 1, 2, 3, tzinfo=timezone.utc), password_last_set=datetime(2024, 3, 15, 12, 34, 56, tzinfo=timezone.utc), rid=1001, uac=0x0010)}
 "V"=hex:{sam_v_reg_hex("alice", "Alice Example")}
 """,
         encoding="utf-16",

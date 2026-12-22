@@ -13,6 +13,7 @@ from ..indicator_kernel import FieldPolicy, IndicatorBatch, Span
 from ..json_stream import LazyArray, LazyObject, Scalar, open_json
 from .field_policy import (
     EVIDENCE_HASH_KEYS,
+    EVIDENCE_PAYLOAD_MEMBERS,
     INDICATOR_EXCLUDED_ARTIFACT_TYPES,
     PROVENANCE_LEAF_KEYS,
     PROVENANCE_LEAF_SUFFIXES,
@@ -20,8 +21,10 @@ from .field_policy import (
     PROVENANCE_SUBTREE_PREFIX,
     PROVENANCE_SUBTREE_SUFFIXES,
     is_evidence_hash_field,
+    is_payload_head,
     is_provenance_leaf,
     is_provenance_subtree,
+    is_source_path_map,
     pointer_field_key,
 )
 from .row_walk import (
@@ -197,10 +200,9 @@ def collect_indicators_from_text(
                 rejections["hash:empty-or-placeholder"] += 1
             continue
         labeled = (
-            not name_like_field
-            and "/" not in field_key
+            "/" not in field_key
             and "\\" not in field_key
-            and bool(HASH_LABEL_RE.search(text[max(0, start - 8) : start]))
+            and bool(HASH_LABEL_RE.search(text[max(0, start - 16) : start]))
         )
         standalone = stripped == lowered and not name_like_field
         if standalone and not hash_field:
@@ -332,20 +334,21 @@ def _iter_stream_events(
     scalars: dict[str, object] = {}
     scalar_order: list[str] = []
     hits: list[tuple[str, Mapping[str, object]]] = []
+    head = is_payload_head(pointer)
     for key, child in node.members():
+        if head and key not in EVIDENCE_PAYLOAD_MEMBERS and not (key == "ioc_hits" and isinstance(child, LazyArray)):
+            continue
         if isinstance(child, Scalar):
             scalars[key] = child.value
             if not is_provenance_leaf(str(key)):
                 scalar_order.append(key)
-        elif key != "ioc_hits" and is_provenance_subtree(str(key)):
+        elif key != "ioc_hits" and is_provenance_subtree(str(key)) and not is_source_path_map(pointer):
             continue  # lazy child is skipped by the members() cursor
         elif key == "ioc_hits" and isinstance(child, LazyArray):
             for index, hit in enumerate(child.items()):
                 hit_pointer = f"{pointer}/ioc_hits/{index}"
                 if isinstance(hit, Mapping):
                     hits.append((hit_pointer, hit))
-                for scalar_pointer, scalar_text, scalar_context in iter_scalar_contexts(hit, hit_pointer):
-                    yield "scalar", scalar_pointer, scalar_text, scalar_context
         else:
             # Lazy containers must be consumed while the parent members()
             # cursor is positioned on them — deferring past the loop leaves

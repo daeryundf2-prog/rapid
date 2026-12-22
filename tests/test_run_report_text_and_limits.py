@@ -17,7 +17,7 @@ def _report(count: int, text: str = "x") -> str:
         "summary": dict.fromkeys(
             ("document_candidate_count", "document_match_count", "scanned_file_count", "file_candidate_count", "docs_extracted_count",
              "files_extracted_count", "preferred_location_candidate_count"), 0,
-        ),
+        ) | {"document_match_count": count, "timeline_event_count": count},
         "highlights": {"recent_file_candidates": [{"path": text, "categories": [], "size": 1}]},
         "ioc_hits": [{"type": "url", "value": text, "rule_id": "R"}] * count,
     }
@@ -51,8 +51,8 @@ def test_every_shortened_list_says_how_many_rows_it_leaves_out() -> None:
         "## IOC hits": 15, "## Indicator pivots": 10, "## 관련 문서 / Related documents": 15, "## Artifact summary": 15,
         "## Timeline": 5, "### Docs extract": 15,
     }.items():
-        assert f"… {left_out} more" in _section(markdown, heading), heading
+        assert f"… 외 {left_out}건(전체 25건은" in _section(markdown, heading), heading
 
 
 def test_complete_lists_claim_no_omission() -> None:
-    assert " more" not in _report(2)
+    assert "… 외" not in _report(2)

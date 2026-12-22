@@ -34,9 +34,6 @@ from .trusted_diffs import (
 )
 from .validation_plans import blocked_slot, external_slot, ready_slot
 
-# WHY: the evidence report lists this many clock-skew warning rows; every count covers all of them.
-CLOCK_SKEW_WARNING_ROW_LIMIT = 100
-
 
 def attach_timezone_sample_row_hash(sample: Mapping[str, object]) -> dict[str, object]:
     row = dict(sample)
@@ -462,6 +459,9 @@ def build_timezone_validation(
     }
 
 
+CLOCK_SKEW_WARNING_EXPORT_LIMIT = 100
+
+
 def attach_clock_skew_warning_row_hash(warning: Mapping[str, object]) -> dict[str, object]:
     row = dict(warning)
     row["clock_skew_warning_row_hash"] = stable_payload_sha256(
@@ -478,7 +478,6 @@ def build_clock_skew_baseline_manifest(
     *,
     parsed_timestamp_count: int,
     warnings: Sequence[Mapping[str, object]],
-    warning_row_limit: int,
     earliest: str,
     latest: str,
     trusted_diff: Mapping[str, object],
@@ -494,10 +493,7 @@ def build_clock_skew_baseline_manifest(
         "item_number": 98,
         "parsed_timestamp_count": parsed_timestamp_count,
         "warning_count": len(warnings),
-        "warning_row_hashes": [
-            str(item.get("clock_skew_warning_row_hash") or "") for item in warnings[:warning_row_limit]
-        ],
-        "warning_rows_truncated": len(warnings) > warning_row_limit,
+        "warning_row_hashes": [str(item.get("clock_skew_warning_row_hash") or "") for item in warnings[:CLOCK_SKEW_WARNING_EXPORT_LIMIT]],
         "earliest_timestamp": earliest,
         "latest_timestamp": latest,
         "clock_skew_range_matrix": range_matrix,
@@ -719,11 +715,10 @@ def build_clock_skew_analysis(
         blockers.append(CLOCK_SKEW_TRUSTED_DIFF_BLOCKER_98)
     earliest = min(instants, default=(0, ""))[1]
     latest = max(instants, default=(0, ""))[1]
-    warnings_for_report = warnings[:CLOCK_SKEW_WARNING_ROW_LIMIT]
+    warnings_for_report = warnings[:CLOCK_SKEW_WARNING_EXPORT_LIMIT]
     clock_manifest = build_clock_skew_baseline_manifest(
         parsed_timestamp_count=parsed_count,
         warnings=warnings,
-        warning_row_limit=CLOCK_SKEW_WARNING_ROW_LIMIT,
         earliest=earliest,
         latest=latest,
         trusted_diff=trusted_diff,
@@ -752,6 +747,7 @@ def build_clock_skew_analysis(
             "event_count": len(rows),
             "parsed_timestamp_count": parsed_count,
             "warning_count": len(warnings),
+            "exported_warning_count": len(warnings_for_report),
             "earliest_timestamp": earliest,
             "latest_timestamp": latest,
             "clock_skew_baseline_manifest_hash": clock_manifest["manifest_hash"],
@@ -762,7 +758,6 @@ def build_clock_skew_analysis(
             "commercial_gap_ids": [CLOCK_SKEW_ANALYSIS_GAP_ID],
         },
         "warnings": warnings_for_report,
-        "warnings_truncated": len(warnings) > len(warnings_for_report),
         "clock_skew_baseline_manifest": clock_manifest,
         "clock_skew_baseline_manifest_hash": clock_manifest["manifest_hash"],
         "clock_skew_range_matrix_hash": clock_manifest["clock_skew_range_matrix_hash"],

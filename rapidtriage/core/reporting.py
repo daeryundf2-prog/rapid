@@ -5,6 +5,7 @@ from pathlib import Path
 from typing import Any
 
 from .filetime import LOCAL_TIMEZONE_LABELS
+from .report_grade import as_list
 from .report_markdown import markdown_code, markdown_line
 from .timeline import activity_count_lines
 
@@ -122,22 +123,17 @@ def build_run_report_context(
             if isinstance(hit, dict)
         ],
         "indicator_summary": build_indicator_summary_rows(indicators_payload),
+        "indicator_count": len(indicators_payload["indicators"]) if isinstance(indicators_payload.get("indicators"), list) else 0,
         "related_documents": summarize_document_hits(docs_payload.get("results", []), limit=10),
         "recent_file_candidates": list(highlights.get("recent_file_candidates", [])),
         "large_file_candidates": list(highlights.get("large_file_candidates", [])),
         "preferred_location_candidates": list(highlights.get("preferred_location_candidates", [])),
         "artifact_summary": build_artifact_summary_rows(ordered_artifact_payloads),
         "timeline": build_timeline_rows(timeline_payload),
-        # WHY: the report lists only the first evidence rows of a section; these totals let it say how many it leaves out.
-        "row_totals": {
-            "indicators": _row_count(indicators_payload.get("indicators")),
-            "related_documents": max(_row_count(docs_payload.get("results")), int(summary["document_match_count"])),
-            "artifacts": sum(
-                max(_row_count(payload.get("artifacts")), int(payload.get("summary", {}).get("artifact_count", 0)))
-                for payload in ordered_artifact_payloads.values()
-            ),
-            "timeline": max(_row_count(timeline_payload.get("events")), int(summary.get("timeline_event_count", 0))),
-        },
+        "artifact_total": sum(
+            max(len(as_list(payload.get("artifacts"))), int(payload.get("summary", {}).get("artifact_count", 0)))
+            for payload in ordered_artifact_payloads.values()
+        ),
         "activity_counts": build_activity_count_lines(timeline_payload),
         "extracts": [
             build_extract_context("### Docs extract", docs_extract_payload),
@@ -146,15 +142,6 @@ def build_run_report_context(
         "compare_results": build_compare_rows(summary_payload.get("compare_results")),
         "outputs": [{"name": name, "path": path} for name, path in outputs.items()],
     }
-
-
-def _row_count(rows: object) -> int:
-    return len(rows) if isinstance(rows, list) else 0
-
-
-def append_left_out(lines: list[str], total: int, shown: int, *, indent: str = "") -> None:
-    if total > shown:
-        lines.append(f"{indent}- … {total - shown} more not shown; every row is in the JSON output of this section.")
 
 
 def build_processing_context(steps: object, processing: Mapping[str, object]) -> dict[str, object]:
@@ -311,7 +298,6 @@ def render_run_markdown_report(report_context: Mapping[str, object]) -> str:
     processing = report_context["processing"]
     silent_failure = report_context.get("silent_failure_detection", {})
     summary = report_context["summary"]
-    totals = report_context["row_totals"]
 
     lines = [
         "# rapidtriage run report",
@@ -371,7 +357,7 @@ def render_run_markdown_report(report_context: Mapping[str, object]) -> str:
 
     lines.extend(["", "## 관련 문서 / Related documents", ""])
     append_related_document_rows(lines, report_context["related_documents"])
-    append_left_out(lines, totals["related_documents"], len(report_context["related_documents"]))
+    append_omitted_line(lines, shown=len(report_context["related_documents"]), total=overview["document_match_count"], source="문서 출력 파일")
 
     lines.extend(["", "## Recent file candidates", ""])
     append_candidate_rows(lines, report_context["recent_file_candidates"])
@@ -384,11 +370,11 @@ def render_run_markdown_report(report_context: Mapping[str, object]) -> str:
 
     lines.extend(["", "## Artifact summary", ""])
     append_artifact_rows(lines, report_context["artifact_summary"])
-    append_left_out(lines, totals["artifacts"], len(report_context["artifact_summary"]))
+    append_omitted_line(lines, shown=len(report_context["artifact_summary"]), total=report_context["artifact_total"], source="종류별 아티팩트 출력 파일")
 
     lines.extend(["", "## Timeline", ""])
     append_timeline_section_rows(lines, report_context["timeline"])
-    append_left_out(lines, totals["timeline"], len(report_context["timeline"]))
+    append_omitted_line(lines, shown=len(report_context["timeline"]), total=overview["timeline_event_count"], source="타임라인 출력 파일")
 
     lines.extend(["", "## Extract results", ""])
     for extract in report_context["extracts"]:
@@ -400,6 +386,8 @@ def render_run_markdown_report(report_context: Mapping[str, object]) -> str:
             lines.append(
                 f"- `{item.get('timestamp')}` `{item.get('status')}` {markdown_code(item.get('path'))} — {markdown_line(item.get('summary'))}"
             )
+        compare_count = len(report_context["compare_results"])
+        append_omitted_line(lines, shown=min(compare_count, 10), total=compare_count, source="비교 출력 파일")
     else:
         lines.append("- none provided (attach compare JSON findings here when available).")
 
@@ -409,6 +397,13 @@ def render_run_markdown_report(report_context: Mapping[str, object]) -> str:
     return "\n".join(lines) + "\n"
 
 
+def append_omitted_line(lines: list[str], *, shown: int, total: object, source: str, indent: str = "") -> None:
+    """Say how many rows a bounded list leaves out and which output holds them all."""
+    left = int(total or 0) - shown  # type: ignore[call-overload]
+    if shown and left > 0:
+        lines.append(f"{indent}- … 외 {left}건(전체 {total}건은 {source})")
+
+
 def append_processing_sections(lines: list[str], processing: Mapping[str, object], silent_failure: object) -> None:
     lines.extend(["", "### Processing warnings", ""])
     if processing["warnings"]:
@@ -416,6 +411,7 @@ def append_processing_sections(lines: list[str], processing: Mapping[str, object
             if not isinstance(item, dict):
                 continue
             lines.append(f"- `{item.get('step')}` [{item.get('level')}]: {markdown_line(item.get('message'))}")
+        append_omitted_line(lines, shown=min(len(processing["warnings"]), 20), total=len(processing["warnings"]), source="실행 요약의 `processing.warnings`")
     else:
         lines.append("- none")
 
@@ -437,6 +433,7 @@ def append_processing_sections(lines: list[str], processing: Mapping[str, object
                     lines.append(
                         f"- `{item.get('id', '')}` [{item.get('level', '')}]: {item.get('message', '')} ({item.get('detail', '')})"
                     )
+            append_omitted_line(lines, shown=min(len(risk_checks), 10), total=len(risk_checks), source="실행 요약의 `silent_failure_detection.checks`")
         else:
             lines.append("- No high-risk silent-failure checks were detected.")
 
@@ -502,7 +499,8 @@ def append_hit_sections(lines: list[str], report_context: Mapping[str, object]) 
             f" (rule=`{hit.get('rule_id')}`, count={hit.get('count', 1)})"
         ),
     )
-    append_left_out(lines, len(report_context["ioc_hits"]), 10)
+    ioc_hit_count = len(report_context["ioc_hits"])
+    append_omitted_line(lines, shown=min(ioc_hit_count, 10), total=ioc_hit_count, source="실행 요약의 `ioc_hits`")
     lines.extend(["", "## Indicator pivots", ""])
     append_rows_or_none(
         lines,
@@ -514,7 +512,9 @@ def append_hit_sections(lines: list[str], report_context: Mapping[str, object]) 
             f" rules={', '.join(str(rule) for rule in item.get('matched_rules', [])) or 'none'}"
         ),
     )
-    append_left_out(lines, report_context["row_totals"]["indicators"], len(report_context["indicator_summary"]))
+    append_omitted_line(
+        lines, shown=len(report_context["indicator_summary"]), total=report_context.get("indicator_count"), source="지표 출력 파일"
+    )
 
 
 def append_workflow_checklist_section(lines: list[str], workflow: object) -> None:
@@ -878,7 +878,7 @@ def append_extract_section(lines: list[str], section: Mapping[str, object]) -> N
             lines.append(
                 f"  - {markdown_code(item.get('original_path'))} -> {markdown_code(item.get('extracted_path'))} sha256=`{item.get('sha256')}`"
             )
-        append_left_out(lines, len(entries), 10, indent="  ")
+        append_omitted_line(lines, shown=min(len(entries), 10), total=len(entries), indent="  ", source="추출 매니페스트")
     else:
         lines.append("- Entries: none")
 
@@ -889,5 +889,5 @@ def append_extract_section(lines: list[str], section: Mapping[str, object]) -> N
             if not isinstance(item, dict):
                 continue
             lines.append(f"  - {markdown_code(item.get('original_path'))} reason={markdown_line(item.get('reason'))}")
-        append_left_out(lines, len(skipped), 10, indent="  ")
+        append_omitted_line(lines, shown=min(len(skipped), 10), total=len(skipped), indent="  ", source="추출 매니페스트")
     lines.append("")

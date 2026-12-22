@@ -9,7 +9,7 @@ from pathlib import Path
 from ....core.audit import compute_sha256
 from ....core.models import ArtifactRecord
 from ....core.safe_xml import UnsafeXmlError, safe_xml_parse
-from ..._shared import local_name
+from ..._shared import local_name, unreadable_source_record
 from ..._walk import sorted_evidence_files
 from ..common import isoformat_from_timestamp
 from .constants import PROVIDER_NAME
@@ -78,7 +78,11 @@ def collect_task_scheduler(root: Path) -> Iterable[ArtifactRecord]:
     for path in sorted_evidence_files(tasks_root):
         try:
             xml_root = safe_xml_parse(path).getroot()
-        except (ET.ParseError, UnsafeXmlError, OSError):
+        except OSError as exc:
+            yield unreadable_source_record(PROVIDER_NAME, path, exc)
+            continue
+        except (ET.ParseError, UnsafeXmlError) as exc:
+            yield damaged_task_record(path, exc)
             continue
         stat_result = path.stat()
         source_hashes = {"sha256": compute_sha256(path)}
@@ -96,6 +100,12 @@ def collect_task_scheduler(root: Path) -> Iterable[ArtifactRecord]:
         triggers = [local_name(child.tag) for child in find_children(xml_root, "Triggers")]
         trigger_details = task_trigger_details(xml_root)
         principal_details = task_principal_details(xml_root)
+        settings = {local_name(child.tag): (child.text or "").strip() for child in find_children(xml_root, "Settings")}
+        # WHY: task schema: Actions/@Context names the principal the task runs as ([MS-TSCH] 2.5.8); a UserId in Triggers is only
+        # the user whose logon or session change starts it.
+        context = action_details[0]["context"] if action_details else ""
+        sole = principal_details[0] if len(principal_details) == 1 else {}
+        principal = next((item for item in principal_details if item["id"] == context), sole)
         temporal_profile = task_temporal_profile(xml_root, stat_result.st_mtime, trigger_details)
         risk_flags = task_scheduler_risk_flags(command, arguments, working_directory, uri)
         validation_checks = task_scheduler_validation_checks(
@@ -127,12 +137,14 @@ def collect_task_scheduler(root: Path) -> Iterable[ArtifactRecord]:
                 "actions": action_details,
                 "action_count": len(action_details),
                 "author": first_text(xml_root, "Author"),
-                "user_id": first_text(xml_root, "UserId"),
-                "run_level": first_text(xml_root, "RunLevel"),
-                "logon_type": first_text(xml_root, "LogonType"),
+                "user_id": principal.get("user_id", ""),
+                "run_level": principal.get("run_level", ""),
+                "logon_type": principal.get("logon_type", ""),
                 "principals": principal_details,
                 "principal_count": len(principal_details),
-                "hidden": parse_bool_text(first_text(xml_root, "Hidden")),
+                # WHY: schema defaults of Settings: Enabled is true and Hidden is false ([MS-TSCH] 2.5.6).
+                "enabled": parse_bool_text(settings.get("Enabled") or "true"),
+                "hidden": parse_bool_text(settings.get("Hidden") or "false"),
                 "trigger_types": triggers,
                 "trigger_details": trigger_details,
                 "trigger_count": len(trigger_details),
@@ -177,6 +189,25 @@ def collect_task_scheduler(root: Path) -> Iterable[ArtifactRecord]:
         )
 
 
+def damaged_task_record(path: Path, exc: Exception) -> ArtifactRecord:
+    """Row for a task file that is not readable XML: the task exists, its actions could not be decoded."""
+    return ArtifactRecord(
+        provider=PROVIDER_NAME,
+        artifact_type="collection-error",
+        path=str(path.resolve()),
+        supported=True,
+        details={
+            **source_details(path, "task-xml"),
+            "parser_error": True,
+            "reason": "invalid-task-xml",
+            "error": str(exc)[:300],
+            "collection_status": "unreadable-partial",
+            "source_hashes": {"sha256": compute_sha256(path)},
+            "raw_preview": preview_text(path),
+        },
+    )
+
+
 def task_scheduler_risk_flags(command: str, arguments: str, working_directory: str, uri: str) -> list[str]:
     haystack = " ".join((command, arguments, working_directory, uri)).lower()
     flags: list[str] = []
@@ -209,6 +240,7 @@ def task_action_details(root: ET.Element) -> list[dict[str, object]]:
                 "action_type": action_type,
                 "context": context,
                 **normalized_task_action(command, arguments, working_directory),
+                "class_id": first_text(action, "ClassId"),
             }
         )
     return actions
@@ -223,11 +255,13 @@ def task_trigger_details(root: ET.Element) -> list[dict[str, object]]:
         details.append(
             {
                 "trigger_type": local_name(trigger.tag),
-                "enabled": parse_bool_text(first_text(trigger, "Enabled")),
+                # WHY: the schema default of a trigger's Enabled is true ([MS-TSCH] 2.5.3).
+                "enabled": parse_bool_text(first_text(trigger, "Enabled") or "true"),
                 "start_boundary": first_text(trigger, "StartBoundary"),
                 "end_boundary": first_text(trigger, "EndBoundary"),
                 "subscription": first_text(trigger, "Subscription"),
                 "delay": first_text(trigger, "Delay"),
+                "repetition_interval": first_text(trigger, "Interval"),
             }
         )
     return details

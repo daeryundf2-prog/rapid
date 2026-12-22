@@ -72,10 +72,6 @@ families:
   - key: received
     label: Received 체인
     format: mono
-  - key: x_originating_ip
-    semantic: device
-    label: 발신 IP (X-Originating-IP)
-    format: mono
   - key: thread_parent_id
     label: 상위 메시지 (In-Reply-To)
     aliases:
@@ -641,7 +637,7 @@ rules:
   rationale_ko: '메일함 소유 도메인에서 같은 외부 주소로 임계값 이상 발송: 자동 전달·유출.'
   false_positive_ko: 퇴사자 인수인계.
   sources: *id001
-  version: 1
+  version: 2
   status: provisional
   params:
     min_count: 20
@@ -652,7 +648,7 @@ rules:
   rationale_ko: '소유 도메인 발신 메일의 수신자(To/Cc/Bcc)에 개인 웹메일 주소: 유출 정황.'
   false_positive_ko: 정당한 개인 연락.
   sources: *id001
-  version: 1
+  version: 2
   status: verified
   params:
     personal_domains:

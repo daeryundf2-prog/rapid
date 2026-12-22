@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import os
-import subprocess
 import tempfile
 
 from ....core import collection_index
@@ -12,7 +11,6 @@ from ....core.provider_progress import PROVIDER_SCAN_REPORT_EVERY
 from ..._shared import iter_csv_rows
 from ..._walk import sorted_evidence_files
 from .ads import (
-    ADS_ROOT_ENV,
     ads_stream_family,
     collect_ads_stream_artifacts,
     collect_native_ads_stream_artifacts,
@@ -33,6 +31,7 @@ from .indx import (
 )
 from .mft_attributes import (
     decode_mft_runlist,
+    mft_data_size,
     parse_file_name_attribute,
     parse_mft_attribute,
     parse_standard_information,
@@ -100,7 +99,6 @@ from .values import (
 )
 
 __all__ = [
-    "ADS_ROOT_ENV",
     "CONTENT_KIND_LABELS_KO",
     "CONTENT_MAGIC_RULES",
     "FILETIME_OUT_OF_RANGE_ISO",
@@ -147,6 +145,7 @@ __all__ = [
     "load_native_ntfs_parser",
     "looks_like_text",
     "mft_bounded_path_cache_profile",
+    "mft_data_size",
     "mft_preferred_file_name_entry",
     "mft_timestamp_stomping_analysis",
     "ntfs_core_accuracy_gates",
@@ -165,7 +164,6 @@ __all__ = [
     "sniff_content_kind",
     "sorted_evidence_files",
     "split_mft_reference",
-    "subprocess",
     "tempfile",
     "unreadable_mft_slots",
     "usn_bounded_mft_path_correlation",

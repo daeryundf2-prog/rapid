@@ -41,11 +41,12 @@ from .collector import (
 from .mcafee import (
     AV_NEGATIVE,
     AV_THREAT_PATTERNS,
-    AV_USER,
     MAX_LOG_BYTES,
     MAX_LOG_LINES,
     TEXT_PATH,
     WINDOWS_PATH,
+    av_account,
+    without_paths,
 )
 from .ntfs_volume import analysis_ntfs_folders, collect_ntfs_volume_information
 from .secret_policy import (
@@ -75,7 +76,6 @@ from .wallets import electrum_wallet_record
 __all__ = [
     "AV_NEGATIVE",
     "AV_THREAT_PATTERNS",
-    "AV_USER",
     "MAX_LOG_BYTES",
     "MAX_LOG_LINES",
     "MAX_ROWS_PER_TYPE",
@@ -86,6 +86,7 @@ __all__ = [
     "WITHHELD_TEXT",
     "_openssh_private_public_half",
     "analysis_ntfs_folders",
+    "av_account",
     "base_details",
     "classify_private_key",
     "collect_ntfs_volume_information",
@@ -106,4 +107,5 @@ __all__ = [
     "read_prefix",
     "redact_secret_store_text",
     "sha256_of",
+    "without_paths",
 ]

@@ -113,6 +113,7 @@ class _OutputNames:
         self._paths: dict[str, _OutputEntry] = {}
         self._live: dict[tuple[int, int], _OutputEntry] = {}
         self.report: list[dict[str, object]] = []
+        self.uninitialized: list[dict[str, object]] = []
         # The deleted-record sweep folder; its records have no source directory.
         self.deleted_dir = _OutputEntry(self, self.root, DELETED_SWEEP_DIR, None, DELETED_SWEEP_DIR, None)
         if reserve_deleted_dir:
@@ -158,6 +159,20 @@ class _OutputNames:
         """``entry`` (a file) was not written: no name was left for it or for its directory."""
         self.stats["name_collisions_unresolved"] = self.stats.get("name_collisions_unresolved", 0) + 1
         self._record(entry, "file", "unresolved", None)
+
+    def uninitialized_tail(self, entry: _OutputEntry, size: int, valid_data_length: int) -> None:
+        """``entry`` (a file) was written with zeros behind its valid data length."""
+        if len(self.uninitialized) < OUTPUT_NAME_COLLISION_REPORT_LIMIT:
+            self.uninitialized.append(
+                {
+                    "source_name": entry.source_name,
+                    "source_path": entry.source_path,
+                    "mft_segment": entry.segment,
+                    "mft_sequence": entry.sequence,
+                    "size": size,
+                    "valid_data_length": valid_data_length,
+                }
+            )
 
     def directory(self, entry: _OutputEntry) -> Path | None:
         """``entry``'s output directory, created with its parents; None when no name is left."""

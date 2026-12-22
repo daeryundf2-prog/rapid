@@ -55,9 +55,14 @@ def vm_details(path: Path, root: Path, *, product: str, product_label: str, sour
     return details
 
 
+def vmx_is_disk(file_name_key: str, values: dict[str, str]) -> bool:
+    """``ide1:0.fileName`` is a disk unless ``ide1:0.deviceType`` is a CD-ROM (``cdrom-image``, ``atapi-cdrom``, ``cdrom-raw``)."""
+    return "cdrom" not in values.get(file_name_key.rpartition(".")[0] + ".devicetype", "").lower()
+
+
 def vmx_records(path: Path, provider: str, root: Path) -> Iterable[ArtifactRecord]:
     values = parse_vmx_text(read_text(path))
-    disks = sorted({value for key, value in values.items() if VMX_DISK_KEY.match(key) and value})[:20]
+    disks = sorted({value for key, value in values.items() if VMX_DISK_KEY.match(key) and value and vmx_is_disk(key, values)})[:20]
     macs = sorted({value.lower() for key, value in values.items() if VMX_MAC_KEY.match(key) and value})[:20]
     details = vm_details(path, root, product="vmware", product_label="VMware", source_kind="vmx", source_label="VMware 구성(.vmx)")
     details.update(

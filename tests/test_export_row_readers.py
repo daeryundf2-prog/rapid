@@ -12,6 +12,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from rapidtriage.artifacts._export_rows import ExportRows
 from rapidtriage.artifacts.generic.local_llm import local_llm_jsonl_prompt_fragments
 from rapidtriage.artifacts.memory.volatility import load_rows
 from rapidtriage.artifacts.windows.browser.ai_export_rows import (
@@ -21,11 +22,9 @@ from rapidtriage.artifacts.windows.eventlog.exports import (
     collect_csv_events,
     collect_json_like_events,
 )
-from rapidtriage.artifacts.windows.execution import srum_export
 from rapidtriage.artifacts.windows.execution.srum_export import collect_srum_imports
 from rapidtriage.artifacts.windows.filesystem import WindowsFilesystemProvider
 from rapidtriage.artifacts.windows.filesystem import imports as filesystem_imports
-from rapidtriage.artifacts.windows.search_index import exports as search_exports
 from rapidtriage.artifacts.windows.search_index.provider import (
     WindowsSearchIndexProvider,
 )
@@ -41,10 +40,10 @@ class TemporaryRoot(unittest.TestCase):
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
 
-    def write(self, relative: str, data: bytes) -> Path:
+    def write(self, relative: str, data: bytes | str) -> Path:
         path = self.root.joinpath(*relative.split("/"))
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(data)
+        path.write_bytes(data.encode() if isinstance(data, str) else data)
         return path
 
 
@@ -123,8 +122,7 @@ class JsonLinesSeparatorTests(TemporaryRoot):
         self.write("db/videos.jsonl", self.LINES)
         text = self.LINES.decode()
         readers = {
-            "search index": lambda: search_exports.iter_json_rows(self.LINES, json_lines=True),
-            "srum": lambda: srum_export.iter_json_rows(path),
+            "search index and srum": lambda: ExportRows(io.BytesIO(self.LINES), ".jsonl"),
             "filesystem": lambda: filesystem_imports.iter_json_rows(path),
             "ai export": lambda: parse_ai_export_payloads(text, suffix=".jsonl"),
             "volatility": lambda: load_rows(path, io.BytesIO(self.LINES)),
@@ -153,8 +151,7 @@ class RowsWrapperTests(TemporaryRoot):
             data = f'{{"rows": {value}}}'.encode()
             path = self.write("rows.json", data)
             with self.subTest(value=value):
-                self.assertEqual(list(search_exports.iter_json_rows(data, json_lines=False)), [])
-                self.assertEqual(list(srum_export.iter_json_rows(path)), [])
+                self.assertEqual(list(ExportRows(io.BytesIO(data), ".json")), [])
                 self.assertEqual(list(filesystem_imports.iter_json_rows(path)), [])
 
     def test_event_with_a_scalar_field_named_like_a_wrapper(self) -> None:
@@ -201,7 +198,11 @@ class SrumJsonTests(TemporaryRoot):
 
     def rows(self) -> list[tuple[object, ...]]:
         names = ("source_index", "app_id", "bytes_sent", "bytes_received", "bytes_total", "timestamp")
-        return [tuple(record.details[name] for name in names) for record in collect_srum_imports(self.root)]
+        return [
+            tuple(record.details[name] for name in names)
+            for record in collect_srum_imports(self.root)
+            if record.artifact_type != "collection-error"
+        ]
 
     def entry(self, sent: object, received: object) -> dict[str, object]:
         return {"AppId": self.APP, "BytesSent": sent, "BytesRecvd": received, "TimeStamp": "2024-01-02T03:00:00Z"}
@@ -222,16 +223,61 @@ class SrumJsonTests(TemporaryRoot):
         self.assertEqual(self.rows(), expected * 2)
 
 
+class ExportEncodingTests(TemporaryRoot):
+    """PowerShell ``>`` and ``Export-Csv -Encoding Unicode`` write UTF-16LE with a mark; Excel "CSV" writes the ANSI page."""
+
+    CSV = "AppId,BytesSent,User\r\nC:\\도구\\a.exe,5,홍길동\r\n"
+    ENCODINGS = (
+        ("utf-8", b"", "utf-8"),
+        ("utf-8", b"\xef\xbb\xbf", "utf-8-sig"),
+        ("utf-16-le", b"\xff\xfe", "utf-16"),
+        ("utf-16-be", b"\xfe\xff", "utf-16"),
+        ("utf-16-le", b"", "utf-16-le"),
+        ("cp949", b"", "cp949"),
+    )
+
+    def test_srum_and_search_exports_in_every_encoding(self) -> None:
+        json_text = json.dumps([{"AppId": "C:\\도구\\a.exe", "BytesSent": 5, "User": "홍길동"}], ensure_ascii=False)
+        for encoding, mark, name in self.ENCODINGS:
+            for suffix, text in ((".csv", self.CSV), (".json", json_text), (".jsonl", json_text[1:-1] + "\n")):
+                with self.subTest(encoding=name, suffix=suffix):
+                    path = self.write(f"SRUM/network{suffix}", mark + text.encode(encoding))
+                    [row] = [record.details for record in collect_srum_imports(self.root)]
+                    self.assertEqual((row["app_id"], row["bytes_sent"], row["user"], row["source_encoding"]), ("C:\\도구\\a.exe", 5, "홍길동", name))
+                    path.unlink()
+        self.write("windows-search/export.csv", b"\xff\xfe" + "DocID,Path\r\n1,C:\\자료\\a.txt\r\n".encode("utf-16-le"))
+        [row] = [record.details for record in WindowsSearchIndexProvider().collect(self.root) if record.artifact_type == "windows-search-index-entry"]
+        self.assertEqual((row["item_path"], row["source_encoding"]), ("C:\\자료\\a.txt", "utf-16"))
+
+    def test_an_export_that_cannot_be_read_is_reported(self) -> None:
+        cases = {
+            "encoding.csv": (b"AppId,BytesSent\r\na.exe,1\r\n\xff\xff,2\r\n", 0, "export-unreadable"),
+            "cut.json": (b'[{"AppId": "a.exe", "BytesSent": 1}, {"App', 0, "export-unreadable"),
+            "line.jsonl": (b'{"AppId": "a.exe", "BytesSent": 1}\n{"App\n', 1, "export-rows-unreadable"),
+        }
+        for folder, collect in (("SRUM", collect_srum_imports), ("windows-search", WindowsSearchIndexProvider().collect)):
+            for name, (data, row_count, reason) in cases.items():
+                with self.subTest(folder=folder, name=name):
+                    path = self.write(f"{folder}/{name}", data)
+                    records = list(collect(self.root))
+                    [error] = [record.details for record in records if record.artifact_type == "collection-error"]
+                    self.assertEqual((error["parser_error"], error["reason"], Path(str(error["source_path"])).name), (True, reason, name))
+                    self.assertEqual(sum(record.artifact_type in ("srum-entry", "srum-network-usage", "windows-search-index-entry") for record in records), row_count)
+                    path.unlink()
+
+
 class SearchExportTests(TemporaryRoot):
     def test_json_lines_continue_after_a_damaged_line(self) -> None:
         data = b'\xef\xbb\xbf{"System.ItemPathDisplay": "C:\\\\a.txt"}\n{"System.ItemPathDisplay"\n\n[1]\n{"System.ItemPathDisplay": "C:\\\\b.txt"}'
-        rows = list(search_exports.iter_json_rows(data, json_lines=True))
+        rows = ExportRows(io.BytesIO(data), ".jsonl")
         self.assertEqual([row["System.ItemPathDisplay"] for row in rows], ["C:\\a.txt", "C:\\b.txt"])
+        self.assertEqual((rows.unreadable_row_count, rows.first_unreadable_line), (2, 2))
 
-    def test_undecodable_documents_give_no_rows(self) -> None:
-        for data in (b'[{"Path": "C:\\\\a.txt"}, {"Path"', b'{"Path": "\xff"}', b'"text"', b"7"):
+    def test_undecodable_documents_give_no_rows_and_an_error(self) -> None:
+        for data, reported in ((b'[{"Path": "C:\\\\a.txt"}, {"Path"', True), (b'{"Path": "\xff"}', True), (b'"text"', False), (b"7", False)):
             with self.subTest(data=data):
-                self.assertEqual(list(search_exports.iter_json_rows(data, json_lines=False)), [])
+                rows = ExportRows(io.BytesIO(data), ".json")
+                self.assertEqual((list(rows), bool(rows.error)), ([], reported))
 
     def test_exported_properties_reach_their_own_fields(self) -> None:
         """Windows property names: each System.* column feeds one field and never a neighbour."""

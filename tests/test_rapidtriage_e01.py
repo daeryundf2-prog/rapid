@@ -7,6 +7,7 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import patch
 
@@ -80,7 +81,12 @@ def _fake_index(children: dict | None, dos_names: set[str] | frozenset[str] = fr
     return [_FakeIndexEntry(name, record, name in dos_names) for name, record in (children or {}).items()]
 
 
+_RESIDENT_DATA = SimpleNamespace(find=lambda _name, _type: [SimpleNamespace(header=SimpleNamespace(resident=True))])
+
+
 class _FakeNtfsRecord:
+    attributes = _RESIDENT_DATA
+
     def __init__(self, segment: int, data: bytes = b"", children: dict | None = None) -> None:
         self.segment, self._data, self._children = segment, data, children
 
@@ -560,6 +566,8 @@ Units are in 512-byte sectors
         segments = iter(range(100, 1000))
 
         class Node:
+            attributes = _RESIDENT_DATA
+
             def __init__(self, data: bytes | None = None, children: dict | None = None) -> None:
                 self.segment, self._data, self._children = next(segments), data, children
 
@@ -626,6 +634,7 @@ Units are in 512-byte sectors
             Flags = 0  # in-use bit cleared: a deleted record
 
         class DeletedRecord:
+            attributes = _RESIDENT_DATA
             header = Header()
             filename = "gone.docx"
 
@@ -1160,6 +1169,7 @@ Units are in 512-byte sectors
             Flags = 0
 
         class DeletedRecord:
+            attributes = _RESIDENT_DATA
             header = Header()
             filename = "gone.docx"
 
@@ -1191,6 +1201,7 @@ Units are in 512-byte sectors
     def _fake_ntfs_fixtures(self):
         class _FakeFile:
             _counter = 0
+            attributes = _RESIDENT_DATA
 
             def __init__(self, segment=None):
                 if segment is None:
@@ -1683,6 +1694,12 @@ Units are in 512-byte sectors
             self.assertEqual(recover_argv[recover_argv.index("-o") + 1], "0")
             stage_status = json.loads((stage_dir / "rapidtriage-e01-stage-status.json").read_text(encoding="utf-8"))
             self.assertEqual(stage_status["stages"]["partition-enumeration"]["status"], "skipped")
+            selection = result.partition_selection
+            self.assertEqual(
+                (selection["selected_byte_offset"], selection["selected_filesystem_guess"], selection["selection_source"]),
+                (0, "ext2", "largest-supported-filesystem"),
+            )
+            self.assertFalse([warning for warning in result.warnings if "no recognized filesystem" in warning])
 
     def test_extract_e01_records_user_partition_override(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:

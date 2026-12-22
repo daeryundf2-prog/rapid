@@ -10,6 +10,7 @@ const HBIN_HEADER_SIZE: usize = 32;
 const HBIN_ALIGNMENT: usize = 4096;
 const KEY_COMP_NAME: u16 = 0x0020;
 const VALUE_COMP_NAME: u16 = 0x0001;
+const REG_QWORD: u32 = 11;
 
 /// Insertion-ordered counter mirroring a Python `Counter` built with `+=`.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
@@ -77,6 +78,8 @@ pub struct FreeCell {
     pub cell_size: u64,
     pub hbin_offset: u64,
     pub cell_index: u64,
+    /// Found inside a free cell that joined it with its neighbours, not at the start of a cell.
+    pub merged: bool,
     pub kind: FreeCellKind,
 }
 
@@ -128,17 +131,59 @@ fn parse_vk(blob: &[u8], cell_size: usize) -> Option<FreeValueCell> {
         name_bytes(blob, 24, name_length, cell_size),
         flags & VALUE_COMP_NAME != 0,
     );
-    if !text::is_plausible_cell_name(&name) {
+    let value_type = field(blob, 16, 4) as u32;
+    let default_value = name_length == 0 && (1..=REG_QWORD).contains(&value_type);
+    if !default_value && !text::is_plausible_cell_name(&name) {
         return None;
     }
     Some(FreeValueCell {
         flags,
         name,
         name_encoding,
-        value_type: field(blob, 16, 4) as u32,
+        value_type,
         data_raw_size: field(blob, 8, 4) as u32,
         data_relative_offset: field(blob, 12, 4) as u32,
     })
+}
+
+/// `iter_merged_free_cells`: old nk/vk cells inside the free cell `data[start..end]`, its first
+/// cell excepted. Joining free neighbours rewrites only the first size field; the other headers stay.
+fn merged_free_cells(data: &[u8], start: usize, end: usize, cells: &mut Vec<(usize, usize, bool)>) {
+    let mut cell = start + 8;
+    while cell + 24 <= end {
+        let signature = &data[cell + 4..cell + 6];
+        let is_key = signature == b"nk";
+        if is_key || signature == b"vk" {
+            let size = (read_le(data, cell, 4) as u32 as i32).unsigned_abs() as usize;
+            let fixed = if is_key { 80 } else { 24 };
+            if size >= fixed && size.is_multiple_of(8) && cell + size <= end {
+                let blob = &data[cell..cell + size];
+                let name_length = field(blob, if is_key { 76 } else { 6 }, 2) as usize;
+                if fixed + name_length <= size {
+                    let compressed = if is_key {
+                        field(blob, 6, 2) as u16 & KEY_COMP_NAME != 0
+                    } else {
+                        field(blob, 20, 2) as u16 & VALUE_COMP_NAME != 0
+                    };
+                    let valid = if is_key {
+                        !text::filetime_to_iso_ticks(field(blob, 8, 8)).is_empty()
+                    } else {
+                        field(blob, 16, 4) as u32 <= REG_QWORD
+                    };
+                    let (name, _) =
+                        text::decode_cell_name(&blob[fixed..fixed + name_length], compressed);
+                    if valid
+                        && (text::is_plausible_cell_name(&name) || (!is_key && name_length == 0))
+                    {
+                        cells.push((cell, size, true));
+                        cell += size;
+                        continue;
+                    }
+                }
+            }
+        }
+        cell += 8;
+    }
 }
 
 /// `iter_registry_free_cell_candidates`: walk every hbin up to the readable hive-bin end,
@@ -180,22 +225,40 @@ pub fn free_cell_candidates(hive: &Hive<'_>) -> (Vec<FreeCell>, OrderedCounter) 
             } else if signature == b"vk" {
                 stats.add(if free { "free_vk" } else { "allocated_vk" }, 1);
             }
+            let mut cells = Vec::new();
             if free && (signature == b"nk" || signature == b"vk") {
-                let cell = &data[cursor..cursor + size];
-                let kind = if signature == b"nk" {
-                    parse_nk(cell, size).map(FreeCellKind::Key)
+                cells.push((cursor, size, false));
+            }
+            if free {
+                merged_free_cells(data, cursor, cursor + size, &mut cells);
+            }
+            for (start, length, merged) in cells {
+                let cell = &data[start..start + length];
+                let is_key = &cell[4..6] == b"nk";
+                let kind = if is_key {
+                    parse_nk(cell, length).map(FreeCellKind::Key)
                 } else {
-                    parse_vk(cell, size).map(FreeCellKind::Value)
+                    parse_vk(cell, length).map(FreeCellKind::Value)
                 };
-                if let Some(kind) = kind {
-                    candidates.push(FreeCell {
-                        cell_offset: cursor as u64,
-                        cell_size: size as u64,
-                        hbin_offset: offset,
-                        cell_index: candidates.len() as u64,
-                        kind,
-                    });
+                let Some(kind) = kind else { continue };
+                if merged {
+                    stats.add(
+                        if is_key {
+                            "merged_free_nk"
+                        } else {
+                            "merged_free_vk"
+                        },
+                        1,
+                    );
                 }
+                candidates.push(FreeCell {
+                    cell_offset: start as u64,
+                    cell_size: length as u64,
+                    hbin_offset: offset,
+                    cell_index: candidates.len() as u64,
+                    merged,
+                    kind,
+                });
             }
             cursor += size + (8 - size % 8) % 8;
         }

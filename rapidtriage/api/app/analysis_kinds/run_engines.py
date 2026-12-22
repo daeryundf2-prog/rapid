@@ -292,6 +292,7 @@ def run_triage_flags_kind(ctx: AnalysisContext) -> None:
                 "rows_scanned",
                 "skipped_sources",
                 "suppressed",
+                "rule_limits",
                 "rule_errors",
                 "elapsed_s",
                 "limitation",

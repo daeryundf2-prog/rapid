@@ -61,7 +61,7 @@ export const MESSENGER_CORE: FieldDef[] = [
   { key: ["service", "app_name", "client_label"], label: "서비스" },
   { key: ["conversation_title", "chat_title", "room_name"], label: "대화방" },
   { key: ["sender", "sender_name", "counterpart"], label: "보낸 사람" },
-  { key: ["recipient", "recipient_name"], label: "받는 사람" },
+  { key: ["recipient"], label: "받는 사람" },
   { key: ["direction"], label: "방향" },
   { key: ["message_text_preview", "message_text", "message"], label: "본문" },
   { key: ["attachments", "attachment_name", "file_name"], label: "첨부" },

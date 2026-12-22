@@ -66,8 +66,10 @@ from .reg_export import (
     decode_export_bytes,
     decode_export_value,
     iter_export_keys,
+    iter_logical_lines,
     read_export_lines,
     read_export_snapshot,
+    unescape_reg_string,
 )
 from .rows import TIMESTAMP_KINDS, DepthRow, DepthStats
 from .sources import ExportKeySource, HiveKeySource, KeyView, RegistryValueMap
@@ -109,10 +111,12 @@ __all__ = [
     "is_secret_value",
     "iter_depth_rows",
     "iter_export_keys",
+    "iter_logical_lines",
     "read_export_lines",
     "read_export_snapshot",
     "ssh_client_rows",
     "startup_approved_rows",
     "startup_approved_state",
     "systemtime_text",
+    "unescape_reg_string",
 ]

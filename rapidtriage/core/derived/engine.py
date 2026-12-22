@@ -67,6 +67,7 @@ import json
 import time
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
+from email.utils import getaddresses
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
@@ -221,6 +222,12 @@ def iter_items(value: object, semantic: str) -> Iterable[object]:
             if len(parts) > 1 and all("@" in part for part in parts if part):
                 yield from (part for part in parts if part)
                 continue
+            if len(parts) > 1 and item.count("@") > 1:
+                # WHY: RFC 5322 3.4 format: a display name may hold the separator itself ("Kim, Min" <kim@a.example>).
+                mailboxes = [(name, address) for name, address in getaddresses([item.replace(";", ",")]) if "@" in address]
+                if mailboxes:
+                    yield from (f"{name} <{address}>" if name else address for name, address in mailboxes)
+                    continue
         yield item
 
 
