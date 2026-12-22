@@ -194,12 +194,18 @@ def _event_node(row: Mapping[str, object]) -> dict[str, object]:
     return node
 
 
-def _hash_record_node(row: Mapping[str, object]) -> dict[str, object]:
+def _hash_target_citation(row: Mapping[str, object], citations: Mapping[tuple[str, str], str]) -> str:
+    """Citation id of a hash record's target: imports store the target's row id, other writers its citation id."""
+    target_id = str(row["target_id"] or "")
+    return citations.get((str(row["target_type"] or ""), target_id), target_id)
+
+
+def _hash_record_node(row: Mapping[str, object], citations: Mapping[tuple[str, str], str]) -> dict[str, object]:
     facet = {
         "@type": "rapidtriage:HashRecordFacet",
         "rapidtriage:hashScope": str(row["hash_scope"] or ""),
         "rapidtriage:targetType": str(row["target_type"] or ""),
-        "rapidtriage:targetCitationId": str(row["target_id"] or ""),
+        "rapidtriage:targetCitationId": _hash_target_citation(row, citations),
         "rapidtriage:calculatedAt": str(row["calculated_at"] or ""),
     }
     return {
@@ -393,6 +399,7 @@ def _provenance_nodes(
 def _relationship_nodes(
     rows: Mapping[str, Sequence[Mapping[str, object]]],
     nodes: Sequence[Mapping[str, object]],
+    citations: Mapping[tuple[str, str], str],
 ) -> list[dict[str, object]]:
     """Observable relationships: artifact -> file, event -> file/artifact, hash_record -> cited target."""
     file_ids = {int(row["id"]): _node_id("file", str(row["citation_id"]), row["id"]) for row in rows["file_record"]}
@@ -429,7 +436,7 @@ def _relationship_nodes(
             if event_row[column] is not None:
                 relate(event_row, "event", lookup.get(int(event_row[column])), kind, suffix=f"-{kind}")
     for hash_row in rows["hash_record"]:
-        relate(hash_row, "hash", node_id_by_citation.get(str(hash_row["target_id"] or "")), "hash-of")
+        relate(hash_row, "hash", node_id_by_citation.get(_hash_target_citation(hash_row, citations)), "hash-of")
     return relationships
 
 
@@ -510,7 +517,12 @@ def build_case_uco_document(
     file_nodes = [_file_record_node(row) for row in rows["file_record"]]
     artifact_nodes = [_artifact_node(row) for row in rows["artifact"]]
     event_nodes = [_event_node(row) for row in rows["event"]]
-    hash_nodes = [_hash_record_node(row) for row in rows["hash_record"]]
+    citations = {
+        (table, str(row["id"])): str(row["citation_id"])
+        for table in ("evidence_source", "file_record", "artifact", "event")
+        for row in rows[table]
+    }
+    hash_nodes = [_hash_record_node(row, citations) for row in rows["hash_record"]]
     evidence_children: dict[int, list[str]] = {}
     for table, table_nodes in (("file_record", file_nodes), ("artifact", artifact_nodes), ("event", event_nodes)):
         for row, node in zip(rows[table], table_nodes, strict=True):
@@ -518,7 +530,7 @@ def build_case_uco_document(
                 evidence_children.setdefault(int(row["evidence_source_id"]), []).append(str(node["@id"]))
     provenance_nodes = _provenance_nodes(rows["evidence_source"], rows["acquisition_metadata"], evidence_children)
     nodes = [*file_nodes, *artifact_nodes, *event_nodes, *hash_nodes, *provenance_nodes]
-    relationships = _relationship_nodes(rows, nodes)
+    relationships = _relationship_nodes(rows, nodes, citations)
     nodes.extend(relationships)
     bundle = _case_bundle_node(case_row, normalized_case_id, nodes)
 
