@@ -184,6 +184,12 @@ def decode_srudb_ese_catalog(path: Path, *, max_bytes: int = SRUM_NATIVE_DECODE_
     }
 
 
+def is_srum_data_table(name: str) -> bool:
+    """Tables whose rows are emitted. MSys* tables are ESE catalog metadata; ``{FEE4E14F-...}LT`` is the
+    long-term Energy Usage table, not a long-value tree (those are catalog objects, never tables)."""
+    return not name.startswith("MSys")
+
+
 def iter_srudb_schema_rows(path: Path, *, max_bytes: int = SRUM_NATIVE_DECODE_MAX_BYTES) -> Iterable[dict[str, object]]:
     try:
         stat_result = path.stat()
@@ -194,9 +200,7 @@ def iter_srudb_schema_rows(path: Path, *, max_bytes: int = SRUM_NATIVE_DECODE_MA
         return
     db = EseDatabase(blob)
     for table in db.tables:
-        # MSys* entries are ESE catalog metadata and *LT tables hold raw
-        # long-value payloads keyed by parent id; neither is a SRUM data row.
-        if table.name.startswith("MSys") or table.name.endswith("LT"):
+        if not is_srum_data_table(table.name):
             continue
         for node, row, markers in db.iter_table_rows(table):
             yield {
