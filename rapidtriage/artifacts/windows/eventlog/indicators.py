@@ -7,6 +7,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 
 from ..._shared import mapping_field
+from .binxml_decoder import EVTX_SYSTEM_ATTRIBUTE_FIELDS
 from .constants import NATIVE_EVTX_BINXML_STATUS
 from .values import channel_hint_from_path, first_matching_string, list_field
 
@@ -161,33 +162,29 @@ def native_evtx_system_field_name(path_suffix: str) -> str:
     normalized = path_suffix.strip("/")
     if not normalized or normalized.startswith("@"):
         return ""
+    element, _, attribute = normalized.partition("/@")
+    attribute_field = EVTX_SYSTEM_ATTRIBUTE_FIELDS.get((element, attribute))
+    if attribute_field:
+        return attribute_field
     aliases = {
         "ProviderName": "ProviderName",
         "Provider/Name": "ProviderName",
-        "Provider/@Name": "ProviderName",
         "EventID": "EventID",
         "EventID/Qualifiers": "EventIDQualifiers",
-        "EventID/@Qualifiers": "EventIDQualifiers",
         "Version": "Version",
         "Level": "Level",
         "Task": "Task",
         "Opcode": "Opcode",
         "Keywords": "Keywords",
         "TimeCreated/SystemTime": "TimeCreated",
-        "TimeCreated/@SystemTime": "TimeCreated",
         "EventRecordID": "EventRecordID",
         "Correlation/ActivityID": "CorrelationActivityID",
-        "Correlation/@ActivityID": "CorrelationActivityID",
         "Correlation/RelatedActivityID": "CorrelationRelatedActivityID",
-        "Correlation/@RelatedActivityID": "CorrelationRelatedActivityID",
         "Execution/ProcessID": "ProcessID",
-        "Execution/@ProcessID": "ProcessID",
         "Execution/ThreadID": "ThreadID",
-        "Execution/@ThreadID": "ThreadID",
         "Channel": "Channel",
         "Computer": "Computer",
         "Security/UserID": "UserID",
-        "Security/@UserID": "UserID",
     }
     return aliases.get(normalized, normalized.split("/")[-1])
 

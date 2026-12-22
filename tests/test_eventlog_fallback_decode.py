@@ -21,7 +21,9 @@ from tests.evtx_engine_corpus import (
     CharRef,
     Chunk,
     Event,
+    Sub,
     add_event,
+    el,
     file_bytes,
     filetime,
     undecodable_chunk,
@@ -135,16 +137,22 @@ class SpecificationExampleTests(unittest.TestCase):
         self.assertNotIn("Event/Element3", parsed["value_field_map"])
         self.assertIn("<Element3 AttrA=\"abc\" AttrB=\"def&amp;&lt;ghi\"/>", parsed["rendered_preview"])
 
+    def test_element_text_made_of_several_parts(self) -> None:
+        """MS-EVEN6 2.2.12.5: an EntityRef stands for its character; Content is one run of character data."""
+        parsed = parse_native_evtx_binxml(specification_example("4.7-simple-fragment"))
+        (field,) = [item for item in parsed["value_fields"] if item["element_path"] == "Event/Element2"]
+        self.assertEqual((field["text"], field["value_type"]), (" def &< ghi ", "StringType"))
+        self.assertIn("<Element2> def &amp;&lt; ghi </Element2>", parsed["rendered_preview"])
+
     def test_template_instance(self) -> None:
         """MS-EVEN6 4.8: "0c 00" (the grammar's %b0 is a binary zero) and substitutions inside attributes."""
         parsed = parse_native_evtx_binxml(specification_example("4.8-template-instance"))
         self.assertEqual((parsed["warnings"], parsed["template_ids"]), ([], ["cc4c464a-dc16-8e46-80a2-dc45ea949cbd"]))
-        fields = parsed["value_field_map"]
-        self.assertEqual(fields["Event/System/Provider/@Guid"], ["{03f41308-fa7b-4fb3-98b8-c2ed0a40d1ef}"])
         system_fields = native_evtx_promoted_fields(parsed)["system_fields"]
         self.assertLessEqual(
             {
                 "ProviderName": "Microsoft-Windows-Wevttest",
+                "ProviderGuid": "{03f41308-fa7b-4fb3-98b8-c2ed0a40d1ef}",
                 "EventID": "100",
                 "Version": "0",
                 "Level": "1",
@@ -179,6 +187,17 @@ class SpecificationExampleTests(unittest.TestCase):
 
 
 class EmptyEventDataTests(unittest.TestCase):
+    def test_provider_guid_of_a_fallback_row(self) -> None:
+        guid = bytes.fromhex("d1085955d7a69546 8e1e26931d2012f4")
+        system = el("System", children=[el("Provider", attrs=[("Guid", Sub(1, 0x0F))]), el("Execution", attrs=[("ProcessorID", Sub(2, 0x04))]), el("Task", children=[Sub(0, 0x06)])])
+        chunk = Chunk()
+        values = [(0x06, b"\x01"), (0x0F, guid), (0x04, b"\x03")]
+        chunk.add(1, WHEN, lambda at: b"\x0f\x01\x01\x00" + chunk.instance(at + 4, "guid", el("Event", children=[system]), values))
+        (row,) = event_details(file_bytes([chunk.finish()]))
+        self.assertEqual((row["evtx_decoder_version"], row["provider_guid"]), ("legacy-token-scan", "555908d1-a6d7-4695-8e1e-26931d2012f4"))
+        self.assertEqual(row["binxml_system_fields"]["ProcessorID"], "3")
+        self.assertNotIn("@Guid", row["binxml_system_fields"])
+
     def test_empty_value_keeps_its_place_in_the_sequence(self) -> None:
         """A message's %n counts the event's values, so an empty one cannot be left out of the sequence."""
         fields = [
