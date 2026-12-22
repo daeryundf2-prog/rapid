@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import re
 import zlib
 from typing import TYPE_CHECKING
 
 from ..aes_cbc import aes_cbc_decrypt
-from .inflate import MAX_DECOMPRESSED_STREAM_BYTES, _inflate
+from .inflate import MAX_DECOMPRESSED_STREAM_BYTES, TextTooLarge, _inflate
 from .pdf_syntax import (
     _PDF_ENDSTREAM_RE,
     _PDF_OBJ_RE,
@@ -140,6 +141,31 @@ def open_pdf_security(data: bytes, encrypt_dictionary: bytes) -> tuple[_PdfSecur
     return _PdfSecurity(key, aes=aes, revision=revision), ""
 
 
+_PDF_FLATE_NAMES = (b"FlateDecode", b"Fl")
+_PDF_ASCII85_NAMES = (b"ASCII85Decode", b"A85")
+_PDF_ASCII_HEX_NAMES = (b"ASCIIHexDecode", b"AHx")
+_PDF_ASCII85_RE = re.compile(rb"[!-uz\x00\t\n\x0c\r ]*")
+_PDF_ASCII_HEX_RE = re.compile(rb"[0-9A-Fa-f\x00\t\n\x0c\r ]*")
+
+
+def _pdf_ascii_bytes(name: bytes, data: bytes, limit: int) -> tuple[bytes | None, bool]:
+    """``(bytes up to the end marker or the first damaged character, damaged)`` of an ASCII filter (7.4.2, 7.4.3)."""
+    ascii85 = name in _PDF_ASCII85_NAMES
+    if ascii85:
+        data = data.lstrip().removeprefix(b"<~")
+    encoded = (_PDF_ASCII85_RE if ascii85 else _PDF_ASCII_HEX_RE).match(data).group(0)  # type: ignore[union-attr]
+    damaged = data[len(encoded) : len(encoded) + 1] not in (b"", b"~" if ascii85 else b">")
+    if ascii85:
+        if limit > 0 and len(encoded) * 4 // 5 + encoded.count(b"z") * 4 > limit:
+            raise TextTooLarge("pdf stream expands beyond text extraction size limit")
+        try:
+            return base64.a85decode(encoded, ignorechars=b"\x00\t\n\x0c\r "), damaged
+        except ValueError:
+            return None, True
+    digits = encoded.translate(None, b"\x00\t\n\x0c\r ")
+    return bytes.fromhex((digits + b"0" * (len(digits) % 2)).decode("ascii")), damaged
+
+
 class _PdfDocument:
     def __init__(self, data: bytes, *, max_stream_bytes: int = MAX_DECOMPRESSED_STREAM_BYTES) -> None:
         self.data = data
@@ -218,7 +244,7 @@ class _PdfDocument:
             return None
         filters = _pdf_dict_value(obj.dictionary, b"Filter") or b""
         names = re.findall(rb"/([A-Za-z0-9]+)", filters)
-        if any(name not in (b"FlateDecode", b"Fl") for name in names):
+        if any(name not in (*_PDF_FLATE_NAMES, *_PDF_ASCII85_NAMES, *_PDF_ASCII_HEX_NAMES) for name in names):
             return None  # DCT/JPX/CCITT/LZW: not a text stream
         data = obj.stream
         if self.security is not None and self.security.key and obj.number and not re.search(rb"/Type\s*/XRef", obj.dictionary):
@@ -227,7 +253,7 @@ class _PdfDocument:
                 data = data[:length]
             data = self.security.decrypt(obj.number, obj.generation, data)
         for name in names:
-            if name in (b"FlateDecode", b"Fl"):
+            if name in _PDF_FLATE_NAMES:
                 try:
                     data = _inflate(data, raw=False, limit=self.max_stream_bytes, label="pdf stream")
                 except zlib.error:
@@ -237,7 +263,12 @@ class _PdfDocument:
                         self.warnings.append("FlateDecode 실패")
                         return None
             else:
-                return None  # DCT/JPX/CCITT/LZW: not a text stream
+                decoded, damaged = _pdf_ascii_bytes(name, data, self.max_stream_bytes)
+                if damaged:
+                    self.warnings.append(f"{name.decode('ascii')} 손상")
+                if decoded is None:
+                    return None
+                data = decoded
         return data
 
     def encrypted(self) -> bool:

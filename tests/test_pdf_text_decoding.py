@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import tempfile
 import unittest
@@ -166,12 +167,52 @@ class DocumentStructureTests(unittest.TestCase):
                 self.assertEqual(extract(pdf({3: page, 4: stream(one), 5: MAC_FONT, 6: stream(two)})).text, expected)
         damaged = b"<< /Filter /FlateDecode >>\nstream\nxxxx\nendstream"
         found = extract(pdf({3: page, 4: damaged, 5: WIN_FONT, 6: stream(b"0 -20 Td (second) Tj ET")}))
-        self.assertEqual((found.text, len(found.warnings)), ("second", 1))
+        self.assertEqual(found.text, "second")
+        self.assertIn("FlateDecode 실패", found.warnings)
 
     def test_form_text_is_not_glued_to_the_page_text(self) -> None:
         page = b"<< /Type /Page /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> /XObject << /Fm0 6 0 R >> >> >>"
         form = stream(b"BT /F1 10 Tf (form) Tj ET", b"/Type /XObject /Subtype /Form /BBox [0 0 9 9]")
         self.assertEqual(extract(pdf({3: page, 4: stream(b"BT /F1 10 Tf (page) Tj ET /Fm0 Do"), 5: WIN_FONT, 6: form})).text, "page\nform")
+
+    def test_ascii_filters_before_flate(self) -> None:
+        """7.4.2 / 7.4.3: hexadecimal pairs up to ">" with an assumed last 0, base-85 groups up to "~>", white space
+        ignored in both; Table 5: the filters of an array apply in order."""
+        page = b"<< /Type /Page /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>"
+        content = b"BT /F1 10 Tf 72 720 Td (reportlab) Tj ET"
+        packed = zlib.compress(content)
+        ascii85 = base64.a85encode(packed, wrapcol=20) + b"~>"
+        for filters, data, expected in (
+            (b"[/ASCII85Decode /FlateDecode]", ascii85, "reportlab"),
+            (b"[ /A85 /Fl ]", ascii85[:-2], "reportlab"),
+            (b"/ASCII85Decode", base64.a85encode(content + bytes(8)) + b"~>", "reportlab"),
+            (b"[/ASCIIHexDecode /FlateDecode]", packed.hex(" ").encode() + b"\n>", "reportlab"),
+            (b"/AHx", (content + b" ").hex().encode()[:-1] + b" >", "reportlab"),
+        ):
+            with self.subTest(filters=filters):
+                body = b"<< /Filter " + filters + b" /Length %d >>\nstream\n" % len(data) + data + b"\nendstream"
+                found = extract(pdf({3: page, 4: body, 5: WIN_FONT}))
+                self.assertEqual((found.status, found.text, found.reason), ("ok", expected, ""))
+
+    def test_content_stream_that_cannot_be_decoded_is_disclosed(self) -> None:
+        """A page stream with a filter the reader lacks (7.4.4 LZWDecode) or with damage loses its text: the row says so."""
+        page = b"<< /Type /Page /Contents [4 0 R 6 0 R] /Resources << /Font << /F1 5 0 R >> >> >>"
+        kept = stream(b"BT /F1 10 Tf 72 720 Td (kept) Tj ET")
+        for name, body in (
+            ("unsupported", b"<< /Filter /LZWDecode >>\nstream\n\x80\x0b\x60\nendstream"),
+            ("overflowing base-85 group", b"<< /Filter /ASCII85Decode >>\nstream\nuuuuu~>\nendstream"),
+            ("damaged flate", b"<< /Filter /FlateDecode >>\nstream\nxxxx\nendstream"),
+        ):
+            with self.subTest(name=name):
+                found = extract(pdf({3: page, 4: body, 5: WIN_FONT, 6: kept}))
+                self.assertEqual((found.status, found.text), ("ok", "kept"))
+                self.assertIn("스트림 1개", found.reason)
+                alone = extract(pdf({3: page.replace(b" 6 0 R]", b"]"), 4: body, 5: WIN_FONT}))
+                self.assertEqual(alone.status, "no-text")
+                self.assertIn("스트림 1개", alone.reason)
+        cut = base64.a85encode(b"BT /F1 10 Tf 72 720 Td (kept) Tj ET BT (lost) Tj ET")
+        found = extract(pdf({3: page, 4: b"<< /Filter /A85 >>\nstream\n" + cut[:45] + b"\xff" + cut[46:] + b"~>\nendstream", 5: WIN_FONT}))
+        self.assertEqual((found.text, found.warnings), ("kept", ["A85 손상"]))
 
     def test_resources_are_inherited_from_the_nearest_parent(self) -> None:
         """7.7.3.4: a page without /Resources uses those of its ancestor, not of another branch with the same font name."""

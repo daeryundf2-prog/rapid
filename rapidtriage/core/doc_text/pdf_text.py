@@ -18,6 +18,7 @@ from .pdf_syntax import (
     _pdf_number,
     _pdf_ref,
     _pdf_string_bytes,
+    _PdfObject,
 )
 
 _PDF_TOKEN_RE = re.compile(
@@ -158,6 +159,14 @@ def _pdf_content_refs(doc: _PdfDocument, page: bytes) -> list[int]:
     return [int(number) for number, _generation in _PDF_REF_RE.findall(contents)]
 
 
+def _pdf_stream_contents(doc: _PdfDocument, streams: Iterable[_PdfObject], unread: set[int]) -> Iterator[bytes | None]:
+    for obj in streams:
+        content = doc.stream_bytes(obj)
+        if content is None:
+            unread.add(obj.number)
+        yield content
+
+
 _PDF_NAMED_REF_RE = re.compile(rb"/([^\s/<>\[\]()]+)\s+(\d+)\s+\d+\s+R")
 
 
@@ -208,14 +217,15 @@ def extract_pdf_document_text(path: Path, *, max_stream_bytes: int = MAX_DECOMPR
     texts: list[str] = []
     pages = doc.pages()
     image_only_pages = 0
+    unread_streams: set[int] = set()
     for page in pages:
         resources = doc.page_resources(page)
         fonts = {**global_fonts, **_pdf_font_map(doc, resources)}
         streams = [obj for ref in _pdf_content_refs(doc, page.dictionary) if (obj := doc.get(ref)) is not None]
-        page_text = [_pdf_content_text((doc.stream_bytes(obj) for obj in streams), fonts, default_font)]
+        page_text = [_pdf_content_text(_pdf_stream_contents(doc, streams, unread_streams), fonts, default_font)]
         page_text.extend(_pdf_form_texts(doc, resources, fonts, default_font, depth=0))
         text = "\n".join(item for item in page_text if item)
-        if not text.strip() and b"/XObject" in resources:
+        if not text.strip() and b"/XObject" in resources and unread_streams.isdisjoint(obj.number for obj in streams):
             image_only_pages += 1
         texts.append(text)
     if not pages:
@@ -234,17 +244,21 @@ def extract_pdf_document_text(path: Path, *, max_stream_bytes: int = MAX_DECOMPR
         if glyph_only
         else ""
     )
+    unread_note = (
+        f"페이지 내용 스트림 {len(unread_streams):,}개를 풀지 못함(손상 또는 미지원 필터): 그 텍스트는 검색되지 않음"
+        if unread_streams
+        else ""
+    )
+    notes = [note for note in (glyph_note, unread_note) if note]
     reason = ""
     if not clean_extracted_text(body):
-        reason = glyph_note or (
-            f"텍스트 레이어 없음(이미지 전용 페이지 {image_only_pages}/{len(pages)}): OCR 필요"
-            if image_only_pages
-            else "텍스트 객체 없음 또는 ToUnicode 없는 CID 글꼴"
-        )
-    warnings = doc.warnings[:5] + ([glyph_note] if glyph_note else [])
+        image_note = f"텍스트 레이어 없음(이미지 전용 페이지 {image_only_pages}/{len(pages)}): OCR 필요" if image_only_pages else ""
+        reason = " · ".join(item for item in (glyph_note or image_note, unread_note) if item)
+        reason = reason or "텍스트 객체 없음 또는 ToUnicode 없는 CID 글꼴"
+    warnings = doc.warnings[:5] + notes
     result = finalize(body, method="pdf-native", empty_reason=reason, warnings=warnings)
-    if glyph_note and result.status == "ok":
-        # WHY: the glyph-only reason travels with the PDF document row (docs collection, search
+    if notes and result.status == "ok":
+        # WHY: what the PDF text leaves out travels with the document row (docs collection, search
         # index) so a search miss is not read as the text's absence.
-        result = replace(result, reason=glyph_note)
+        result = replace(result, reason=" · ".join(notes))
     return result
