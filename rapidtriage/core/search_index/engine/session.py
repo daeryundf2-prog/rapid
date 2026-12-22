@@ -1,0 +1,260 @@
+"""One read-only index connection: query preparation, regex pre-pass and the materialised result."""
+
+from __future__ import annotations
+
+import datetime as dt
+import functools
+import sqlite3
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from ..query import MAX_LIST_ITEMS, ParsedQuery, QueryError
+from ..regex_guard import RowTimeout, RowTruncated
+from ..schema import (
+    QUERY_GRACE_SECONDS,
+    TOKENIZER_TRIGRAM,
+    media_missing_hash_counts,
+    open_read_only,
+)
+from ..textutil import parse_offset
+from .budget import Budget, Interrupted
+from .compiler import (
+    CompileContext,
+    Compiler,
+    HashsetResolver,
+    ReviewProvider,
+    SearchOptions,
+)
+from .sql_functions import register_functions
+from .values import ascii_lower, resolve_time
+
+# The aggregate pass materialises at most this many matching rows (memory guard).
+TOTAL_CAP = 1_000_000
+GRACE_SECONDS = QUERY_GRACE_SECONDS
+PROGRESS_OPCODES = 20_000
+REGEX_FETCH = 256
+REGEX_CHECK_ROWS = 64
+
+
+@dataclass
+class Prepared:
+    """A compiled query: set-mode predicate, optional row-mode predicate, regex jobs done."""
+
+    where: str
+    params: list[object]
+    ctx: CompileContext
+    row_where: str | None = None
+    row_params: list[object] = field(default_factory=list)
+    regex_spans: dict[str, dict[int, tuple[int, int]]] = field(default_factory=dict)
+    regex_unchecked: int = 0
+    regex_long_rows: int = 0
+    regex_row_cap: int = 0
+
+
+def long_row_warning(prepared: Prepared) -> str:
+    """Warning for rows the regex pre-pass checked only up to the per-row cap."""
+    return (
+        f"정규식은 행당 앞 {prepared.regex_row_cap:,}자만 확인합니다: 더 긴 행 {prepared.regex_long_rows:,}개는 "
+        "그 앞에서 일치하지 않아 뒷부분을 확인하지 못했습니다"
+    )
+
+
+class SearchIndex:
+    """One read-only index connection with its meta, opened per request and closed promptly."""
+
+    def __init__(self, index_path: Path, meta: Mapping[str, object], *, budget: Budget) -> None:
+        self.path = index_path
+        self.meta = meta
+        self.budget = budget
+        self.connection = open_read_only(index_path)
+        try:
+            register_functions(self.connection)
+            self.connection.set_progress_handler(self._progress, PROGRESS_OPCODES)
+        except BaseException:
+            self.connection.close()
+            raise
+
+    def _progress(self) -> int:
+        return 1 if self.budget.expired() else 0
+
+    def close(self) -> None:
+        try:
+            self.connection.set_progress_handler(None, 0)
+            self.connection.close()
+        except sqlite3.Error:
+            pass
+
+    def __enter__(self) -> SearchIndex:
+        return self
+
+    def __exit__(self, *_exc: object) -> None:
+        self.close()
+
+    def grace(self) -> None:
+        """After a budget cut: a short grace budget to page/aggregate what was found (not after a disconnect)."""
+        if not self.budget.cancelled:
+            self.budget = Budget(GRACE_SECONDS, self.budget.cancel_event)
+
+    @property
+    def tokenizer(self) -> str:
+        return str(self.meta.get("tokenizer") or TOKENIZER_TRIGRAM)
+
+    @functools.cached_property
+    def build_id(self) -> str:
+        row = self.connection.execute("SELECT value FROM search_meta WHERE key = 'build_id'").fetchone()
+        return str(row[0]) if row else ""
+
+    @functools.cached_property
+    def missing_media_hashes(self) -> Mapping[str, int]:
+        summary = self.meta.get("summary")
+        if isinstance(summary, Mapping) and isinstance(summary.get("media_missing_hash_counts"), Mapping):
+            return summary["media_missing_hash_counts"]
+        # WHY: Older index builds do not store digest coverage, so derive it from the indexed rows.
+        return media_missing_hash_counts(self.connection)
+
+    def hash_coverage(self, algorithms: Iterable[str], warnings: list[str]) -> dict[str, int]:
+        counts = {}
+        for algorithm in sorted(set(algorithms)):
+            count = self.missing_media_hashes.get(algorithm, 0)
+            if count:
+                counts[algorithm] = count
+                warnings.append(f"이 색인의 미디어 행 {count:,}건에 {algorithm.upper()} 해시가 없어 이 알고리즘으로 대조할 수 없습니다")
+        return counts
+
+    def tz(self, override: str | None) -> dt.timedelta:
+        if override:
+            offset = parse_offset(override)
+            if offset is None:
+                raise QueryError("options.tz는 +09:00 같은 UTC 오프셋이어야 합니다")
+            return offset
+        return parse_offset(self.meta.get("tz")) or dt.timedelta(0)
+
+    def reference_ms(self, override: str | None, tz: dt.timedelta) -> int | None:
+        if override:
+            return resolve_time(override, 0, end=False, tz=tz, ref_ms=None)
+        row = self.connection.execute("SELECT MAX(ts) FROM search_doc").fetchone()
+        return int(row[0]) if row and row[0] is not None else None
+
+    def prepare(
+        self,
+        parsed: ParsedQuery,
+        options: SearchOptions,
+        *,
+        review_provider: ReviewProvider | None,
+        hashset_resolver: HashsetResolver | None,
+        row_mode: bool,
+    ) -> Prepared:
+        tz = self.tz(options.tz)
+        ctx = CompileContext(
+            connection=self.connection,
+            tokenizer=self.tokenizer,
+            tz=tz,
+            ref_ms=self.reference_ms(options.reference_ts, tz),
+            options=options,
+            review_provider=review_provider,
+            hashset_resolver=hashset_resolver,
+        )
+        ctx.warnings.extend(parsed.warnings)
+        compiler = Compiler(ctx)
+        assert parsed.root is not None
+        where, params = compiler.compile(parsed.root)
+        hidden: list[str] = []
+        for hashset_id in options.hide_hashsets[:MAX_LIST_ITEMS]:
+            sql = compiler.hashset_clause(str(hashset_id), 0, missing_ok=True)
+            if sql is not None:
+                hidden.append(sql)
+        for sql in hidden:
+            where = f"({where}) AND NOT ({sql})"
+        prepared = Prepared(where=where, params=params, ctx=ctx)
+        if row_mode and not ctx.regex_jobs:
+            row_compiler = Compiler(ctx, mode="row")
+            row_where, row_params = row_compiler.compile(parsed.root)
+            for hashset_id in options.hide_hashsets[:MAX_LIST_ITEMS]:
+                if hashset_id in ctx.attached:
+                    sql = row_compiler.hashset_clause(str(hashset_id), 0, missing_ok=True)
+                    row_where = f"({row_where}) AND NOT ({sql})"
+            prepared.row_where, prepared.row_params = row_where, row_params
+        return prepared
+
+    def run_regex_jobs(self, prepared: Prepared) -> None:
+        """Match every ``re:`` term's candidates in Python (cooperative; raises :class:`Interrupted`)."""
+        for job in prepared.ctx.regex_jobs:
+            self.connection.execute(f"CREATE TEMP TABLE IF NOT EXISTS {job.table} (doc_id INTEGER PRIMARY KEY, s INTEGER, e INTEGER)")
+        for job in prepared.ctx.regex_jobs:
+            spans = prepared.regex_spans.setdefault(job.table, {})
+            if job.literal and self.tokenizer == TOKENIZER_TRIGRAM and "%" not in job.literal and "_" not in job.literal:
+                sql = "SELECT d.doc_id, d.text FROM search_doc d WHERE d.doc_id IN (SELECT rowid FROM search_text WHERE text LIKE ?) ORDER BY d.doc_id"
+                params: list[object] = [f"%{job.literal}%"]
+            elif job.literal:
+                sql = "SELECT doc_id, text FROM search_doc WHERE text IS NOT NULL AND instr(lower(text), ?) > 0 ORDER BY doc_id"
+                params = [ascii_lower(job.literal)]
+            else:
+                sql = "SELECT doc_id, text FROM search_doc WHERE text IS NOT NULL ORDER BY doc_id"
+                params = []
+            cursor = self.connection.execute(sql, params)
+            found: list[tuple[int, int, int]] = []
+            checked = 0
+            try:
+                while True:
+                    chunk = cursor.fetchmany(REGEX_FETCH)
+                    if not chunk:
+                        break
+                    for doc_id, text in chunk:
+                        checked += 1
+                        if checked % REGEX_CHECK_ROWS == 0:
+                            self.budget.check()
+                        try:
+                            span = job.matcher.search(str(text or ""))
+                        except RowTimeout:
+                            prepared.regex_unchecked += 1
+                            continue
+                        except RowTruncated as exc:
+                            prepared.regex_long_rows += 1
+                            prepared.regex_row_cap = exc.limit
+                            continue
+                        if span is not None:
+                            found.append((int(doc_id), span[0], span[1]))
+                            spans[int(doc_id)] = span
+                    if found:
+                        self.connection.executemany(f"INSERT OR IGNORE INTO temp.{job.table} VALUES (?, ?, ?)", found)
+                        found.clear()
+                    self.budget.check()
+            except sqlite3.OperationalError as exc:
+                if self.budget.expired():
+                    raise Interrupted(self.budget.reason or "") from exc
+                raise
+            finally:
+                cursor.close()
+                if found:
+                    self.connection.executemany(f"INSERT OR IGNORE INTO temp.{job.table} VALUES (?, ?, ?)", found)
+
+    def materialize(self, where: str, params: list[object], *, table: str = "m") -> tuple[int, bool]:
+        """One pass of the predicate -> ``temp.<table>`` (at most ``TOTAL_CAP + 1`` rows); ``(rows, capped)``."""
+        connection = self.connection
+        connection.execute(f"DROP TABLE IF EXISTS temp.{table}")
+        connection.execute(
+            f"CREATE TEMP TABLE {table} (doc_id INTEGER PRIMARY KEY, group_id INTEGER, ts INTEGER, domain TEXT, "
+            "collection TEXT, artifact_type TEXT, ts_kind TEXT, actor TEXT, computer TEXT, first INTEGER)"
+        )
+        try:
+            # ``first``: the group's representative row in this result (the primary row when it matched).
+            connection.execute(
+                f"INSERT INTO temp.{table} (doc_id, group_id, ts, domain, collection, artifact_type, ts_kind, actor, computer, first) "
+                "SELECT d.doc_id, d.group_id, d.ts, d.domain, d.collection, d.artifact_type, d.ts_kind, d.actor, d.computer, d.doc_id = d.group_id "
+                f"FROM search_doc d WHERE {where} LIMIT ?",
+                [*params, TOTAL_CAP + 1],
+            )
+            count = int(connection.execute(f"SELECT COUNT(*) FROM temp.{table}").fetchone()[0])
+            capped = count > TOTAL_CAP
+            connection.execute(f"CREATE INDEX temp.{table}_group ON {table}(group_id)")
+            # Groups whose primary row did not match (a time window hit only a repeated row): their smallest row.
+            connection.execute(
+                f"UPDATE temp.{table} SET first = 1 WHERE doc_id IN (SELECT MIN(doc_id) FROM temp.{table} "
+                f"WHERE doc_id != group_id AND group_id NOT IN (SELECT doc_id FROM temp.{table}) GROUP BY group_id)"
+            )
+        except sqlite3.OperationalError as exc:
+            if self.budget.expired():
+                raise Interrupted(self.budget.reason or "") from exc
+            raise
+        return count, capped

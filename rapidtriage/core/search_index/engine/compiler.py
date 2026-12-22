@@ -1,0 +1,689 @@
+"""Compilation of a parsed query into one parameterised SQL predicate."""
+
+from __future__ import annotations
+
+import datetime as dt
+import re
+import sqlite3
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from ...files import CATEGORY_RULES
+from ..query import Group, Node, Not, QueryError, Term, Value, validate_regex
+from ..regex_guard import GuardedRegex
+from ..schema import TOKENIZER_TRIGRAM
+from ..textutil import HASH_LENGTHS, fold, nfc, normalize_hash, path_key
+from .values import (
+    _bool,
+    _items,
+    _scalar,
+    ascii_lower,
+    glob_escape,
+    glob_to_like,
+    like_escape,
+    parse_duration,
+    parse_size,
+    resolve_time,
+)
+
+MAX_HASHSETS = 8
+AFTER_HOURS_START = 22
+AFTER_HOURS_END = 6
+AROUND_REF_RE = re.compile(
+    r"^(?:(?P<collection>[a-z]+)(?::(?P<kind>[A-Za-z0-9_.-]{1,64}))?)?(?P<locator>/(?:artifacts|candidates|inventory|events|indicators|results|rows|entries)/\d{1,12})$"
+)
+HASHSET_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+ANALYSIS_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+
+DOMAINS = frozenset(
+    {"os", "execution", "filesystem", "registry", "eventlog", "web", "messaging", "cloud", "media", "mobile", "devices",
+     "anti-forensics", "incident", "memory", "location", "other"}
+)
+COLLECTIONS = frozenset({"files", "docs", "artifacts", "indicators", "analysis"})
+EXTSETS: dict[str, tuple[str, ...]] = {
+    "documents": CATEGORY_RULES["documents"]["extensions"],
+    "executables": CATEGORY_RULES["executables"]["extensions"],
+    "archives": CATEGORY_RULES["archives"]["extensions"],
+    "images": CATEGORY_RULES.get("images", {}).get("extensions", (".jpg", ".jpeg", ".png", ".gif", ".bmp", ".tif", ".tiff", ".heic", ".webp")),
+    "scripts": (".ps1", ".psm1", ".bat", ".cmd", ".vbs", ".vbe", ".js", ".jse", ".wsf", ".hta", ".py", ".sh", ".pl", ".rb"),
+    "config": (".ini", ".cfg", ".conf", ".xml", ".json", ".yaml", ".yml", ".reg", ".inf", ".plist", ".config"),
+    "db": CATEGORY_RULES["databases"]["extensions"],
+    "email": CATEGORY_RULES["emails"]["extensions"],
+}
+REVIEW_FIELDS = frozenset({"review", "tag", "note", "bookmark"})
+BOOKMARK_TAG = "북마크"
+TEXT_SQL_FIELDS = frozenset({"kw", "word", "near"})
+
+
+@dataclass
+class SearchOptions:
+    tz: str | None = None
+    reference_ts: str | None = None
+    case_sensitive: bool = False
+    whole_word: bool = False
+    hide_hashsets: list[str] = field(default_factory=list)
+
+    def cache_key(self) -> dict[str, object]:
+        return {
+            "tz": self.tz or "",
+            "reference_ts": self.reference_ts or "",
+            "case_sensitive": self.case_sensitive,
+            "whole_word": self.whole_word,
+            "hide_hashsets": sorted(self.hide_hashsets),
+        }
+
+
+ReviewProvider = Callable[[], list[Mapping[str, object]] | None]
+HashsetResolver = Callable[[str], Path | None]
+
+
+# ---------------------------------------------------------------------------
+# compiler
+# ---------------------------------------------------------------------------
+
+
+@dataclass
+class RegexJob:
+    """One ``re:`` term: matched in Python into ``temp.<table>`` before the predicate runs."""
+
+    table: str
+    pattern: str
+    flags: str
+    literal: str
+    matcher: GuardedRegex
+    positive: bool
+    position: int
+
+
+@dataclass
+class Driver:
+    """A top-level positive keyword whose FTS order drives the first page."""
+
+    literal: str
+
+
+@dataclass
+class CompileContext:
+    connection: sqlite3.Connection
+    tokenizer: str
+    tz: dt.timedelta
+    ref_ms: int | None
+    options: SearchOptions
+    review_provider: ReviewProvider | None = None
+    hashset_resolver: HashsetResolver | None = None
+    warnings: list[str] = field(default_factory=list)
+    hash_algorithms: set[str] = field(default_factory=set)
+    gap_seconds: int | None = None
+    time_range: tuple[int | None, int | None] | None = None
+    text_terms: list[tuple[str, str]] = field(default_factory=list)  # (field, literal)
+    regex_jobs: list[RegexJob] = field(default_factory=list)
+    drivers: list[Driver] = field(default_factory=list)
+    attached: dict[str, str] = field(default_factory=dict)
+    temp_tables: int = 0
+    uses_review: bool = False
+    _marks: list[Mapping[str, object]] | None = None
+
+    def warn(self, message: str) -> None:
+        if message not in self.warnings:
+            self.warnings.append(message)
+
+
+class Compiler:
+    """``mode="set"`` for the whole index, ``mode="row"`` for checking known candidates."""
+
+    def __init__(self, ctx: CompileContext, *, mode: str = "set") -> None:
+        self.ctx = ctx
+        self.mode = mode
+        self._regex_tables: dict[int, str] = {}
+
+    def compile(self, node: Node, *, negated: bool = False, top: bool = True) -> tuple[str, list[object]]:
+        if isinstance(node, Term):
+            return self.term(node, negated, top)
+        if isinstance(node, Not):
+            sql, params = self.compile(node.child, negated=not negated, top=False)
+            return f"NOT COALESCE(({sql}), 0)", params
+        assert isinstance(node, Group)
+        parts: list[str] = []
+        params: list[object] = []
+        for child in node.children:
+            sql, child_params = self.compile(child, negated=negated, top=top and node.op == "AND")
+            parts.append(f"({sql})")
+            params.extend(child_params)
+        return f" {node.op} ".join(parts), params
+
+    # -- helpers -------------------------------------------------------------
+
+    def group_in(self, column: str, source: str, where: str) -> str:
+        """Rows whose group has a matching row in ``source`` (``column`` = its doc id)."""
+        if self.mode == "row":
+            return f"EXISTS (SELECT 1 FROM {source} WHERE {column} = d.group_id AND ({where}))"
+        return f"d.group_id IN (SELECT {column} FROM {source} WHERE {where})"
+
+    def _fts_ok(self, literal: str) -> bool:
+        return self.ctx.tokenizer == TOKENIZER_TRIGRAM and len(literal) >= 3 and "%" not in literal and "_" not in literal
+
+    def text_check(self, literal: str, extra: str = "", extra_params: Sequence[object] = ()) -> tuple[str, list[object]]:
+        """Rows whose primary text contains ``literal`` (+ ``extra`` on ``{text}``)."""
+        if self.mode == "row":
+            sql = "p.text IS NOT NULL AND instr(lower(p.text), ?) > 0"
+            params: list[object] = [ascii_lower(literal)]
+            if extra:
+                sql += " AND " + extra.format(text="p.text")
+                params.extend(extra_params)
+            return f"EXISTS (SELECT 1 FROM search_doc p WHERE p.doc_id = d.group_id AND {sql})", params
+        if self._fts_ok(literal):
+            sql = "SELECT rowid FROM search_text WHERE text LIKE ?"
+            params = [f"%{literal}%"]
+        else:
+            sql = "SELECT doc_id FROM search_doc WHERE text IS NOT NULL AND instr(lower(text), ?) > 0"
+            params = [ascii_lower(literal)]
+        if extra:
+            sql += " AND " + extra.format(text="text")
+            params.extend(extra_params)
+        return f"d.group_id IN ({sql})", params
+
+    def add_driver(self, literal: str, negated: bool, top: bool) -> None:
+        if self.mode == "set" and top and not negated and self._fts_ok(literal):
+            self.ctx.drivers.append(Driver(literal))
+
+    # -- text --------------------------------------------------------------
+
+    def regex_term(self, term: Term, value: Value, negated: bool) -> tuple[str, list[object]]:
+        key = id(term)
+        table = self._regex_tables.get(key)
+        if table is None:
+            flags = value.flags if value.kind == "regex" else ""
+            info = validate_regex(value.text, value.pos or term.pos, flags)
+            self.ctx.temp_tables += 1
+            table = f"rx_{self.ctx.temp_tables}"
+            self._regex_tables[key] = table
+            literal = info.literal if len(info.literal) >= 3 else ""
+            if not literal:
+                self.ctx.warn("정규식에 3자 이상 고정 문자열이 없어 전체 본문을 훑습니다(느릴 수 있음)")
+            self.ctx.regex_jobs.append(
+                RegexJob(table, value.text, flags, literal, GuardedRegex(info.compiled), not negated, value.pos or term.pos)
+            )
+        return f"d.group_id IN (SELECT doc_id FROM temp.{table})", []
+
+    def text_term(self, term: Term, value: Value, negated: bool, top: bool) -> tuple[str, list[object]]:
+        name = term.field
+        if self.ctx.options.whole_word and name == "kw":
+            name = "word"
+        if name == "re" or value.kind == "regex":
+            if self.mode == "row":
+                raise QueryError("정규식은 행 검사 모드에서 쓸 수 없습니다")  # callers never compile regexes in row mode
+            return self.regex_term(term, value, negated)
+        if name == "near":
+            items = _items(value)
+            if len(items) != 3 or any(item.kind not in {"token", "phrase"} for item in items):
+                raise QueryError("near:(단어1, 단어2, 거리) 형식이어야 합니다", value.pos or term.pos)
+            left, right = nfc(items[0].text.strip()), nfc(items[1].text.strip())
+            try:
+                distance = int(items[2].text.strip())
+            except ValueError as exc:
+                raise QueryError("near: 거리는 단어 수(정수)여야 합니다", items[2].pos) from exc
+            if not 0 <= distance <= 100:
+                raise QueryError("near: 거리는 0~100 단어여야 합니다", items[2].pos)
+            if not left or not right:
+                raise QueryError("빈 검색어입니다", value.pos or term.pos)
+            if not negated and self.mode == "set":
+                self.ctx.text_terms.extend([("near", left), ("near", right)])
+            self.add_driver(left, negated, top)
+            extra = "sx_near({text}, ?, ?, ?)"
+            params: list[object] = [left, right, distance]
+            if self.mode == "set" and self._fts_ok(right):
+                extra += " AND {text} LIKE ?"
+                params.append(f"%{right}%")
+            return self.text_check(left, extra, params)
+        parts: list[str] = []
+        params = []
+        items = _items(value)
+        for item in items:
+            literal = nfc(_scalar(item, name))
+            if not literal:
+                raise QueryError("빈 검색어입니다", item.pos or term.pos)
+            if not negated and self.mode == "set":
+                self.ctx.text_terms.append((name, literal))
+            if len(items) == 1:
+                self.add_driver(literal, negated, top)
+            extra = ""
+            extra_params: list[object] = []
+            if name == "word":
+                extra, extra_params = "sx_word({text}, ?)", [literal]
+            if self.ctx.options.case_sensitive:
+                extra = f"{extra} AND instr({{text}}, ?) > 0" if extra else "instr({text}, ?) > 0"
+                extra_params.append(literal)
+            sql, sql_params = self.text_check(literal, extra, extra_params)
+            parts.append(sql)
+            params.extend(sql_params)
+        return " OR ".join(parts), params
+
+    # -- fields ------------------------------------------------------------
+
+    def term(self, term: Term, negated: bool, top: bool) -> tuple[str, list[object]]:
+        name = term.field
+        value = term.value
+        if name in {"kw", "word", "re", "near"}:
+            return self.text_term(term, value, negated, top)
+        if name.startswith("data."):
+            return self.data_field(term, negated, top)
+        if name in REVIEW_FIELDS:
+            self.ctx.uses_review = True
+        handler = getattr(self, "field_" + name, None)
+        if handler is None:
+            raise QueryError(f"알 수 없는 필드입니다: {name}", term.pos)
+        if name in {"time", "around"}:
+            return handler(term, value, negated, top)
+        return handler(term, value, negated)
+
+    def data_field(self, term: Term, negated: bool, top: bool) -> tuple[str, list[object]]:
+        data_name = term.field[5:]
+        if not data_name:
+            raise QueryError("data. 뒤에 EventData 필드 이름이 필요합니다", term.pos)
+        parts: list[str] = []
+        params: list[object] = []
+        items = _items(term.value)
+        for item in items:
+            raw = _scalar(item, term.field)
+            prefix = raw.endswith("*")
+            wanted = raw[:-1] if prefix else raw
+            literal = nfc(f"{data_name}={wanted}")
+            if len(items) == 1:
+                self.add_driver(literal, negated, top)
+            sql, sql_params = self.text_check(literal, "sx_data({text}, ?, ?, ?)", (data_name, wanted, 1 if prefix else 0))
+            parts.append(sql)
+            params.extend(sql_params)
+        return " OR ".join(parts), params
+
+    def field_time(self, term: Term, value: Value, negated: bool, top: bool) -> tuple[str, list[object]]:
+        if value.kind == "range":
+            low = resolve_time(value.low, value.pos, end=False, tz=self.ctx.tz, ref_ms=self.ctx.ref_ms)
+            high = resolve_time(value.high, value.pos, end=True, tz=self.ctx.tz, ref_ms=self.ctx.ref_ms)
+        elif value.kind in {"token", "phrase"}:
+            low = resolve_time(value.text, value.pos, end=False, tz=self.ctx.tz, ref_ms=self.ctx.ref_ms)
+            high = resolve_time(value.text, value.pos, end=True, tz=self.ctx.tz, ref_ms=self.ctx.ref_ms)
+        else:
+            raise QueryError("time: 값은 [시작 .. 끝] 또는 날짜여야 합니다", value.pos or term.pos)
+        if low is not None and high is not None:
+            if low > high:
+                raise QueryError("시간 범위의 시작이 끝보다 늦습니다", value.pos or term.pos)
+            if low == high:
+                self.ctx.warn("시간 범위의 길이가 0입니다(그 한 순간만 찾습니다)")
+        if not negated and top and self.ctx.time_range is None:
+            self.ctx.time_range = (low, high)
+        clauses = ["d.ts IS NOT NULL"]
+        params: list[object] = []
+        if low is not None:
+            clauses.append("d.ts >= ?")
+            params.append(low)
+        if high is not None:
+            clauses.append("d.ts <= ?")
+            params.append(high)
+        return " AND ".join(clauses), params
+
+    def field_around(self, term: Term, value: Value, negated: bool, top: bool) -> tuple[str, list[object]]:
+        items = _items(value)
+        if not 1 <= len(items) <= 2:
+            raise QueryError("around:(<로케이터>, 5m) 형식이어야 합니다", value.pos or term.pos)
+        reference = _scalar(items[0], "around")
+        window = parse_duration(items[1].text, items[1].pos, label="around:") if len(items) == 2 else 300
+        if window > 7 * 86400:
+            raise QueryError("around: 기간은 최대 7d입니다", items[-1].pos)
+        if window == 0:
+            self.ctx.warn("around: 기간이 0이라 기준 행과 같은 시각만 찾습니다")
+        times = self.reference_times(reference, items[0].pos or term.pos)
+        clauses = []
+        params: list[object] = []
+        for millis in times[:16]:
+            clauses.append("(d.ts BETWEEN ? AND ?)")
+            params.extend([millis - window * 1000, millis + window * 1000])
+        if not negated and top and self.ctx.time_range is None:
+            self.ctx.time_range = (min(times) - window * 1000, max(times) + window * 1000)
+        return " OR ".join(clauses), params
+
+    def reference_times(self, reference: str, position: int) -> list[int]:
+        connection = self.ctx.connection
+        if reference.isdigit():
+            if len(reference) > 12:
+                raise QueryError("around: doc_id가 너무 큽니다(최대 12자리)", position)
+            rows = connection.execute(
+                "SELECT ts FROM search_doc WHERE group_id = (SELECT group_id FROM search_doc WHERE doc_id = ?) AND ts IS NOT NULL",
+                (int(reference),),
+            ).fetchall()
+        else:
+            match = AROUND_REF_RE.match(reference)
+            if match is None:
+                raise QueryError("around: 기준은 doc_id 또는 <컬렉션>[:<종류>]/<로케이터> 형식이어야 합니다(예: artifacts:eventlog/artifacts/12)", position)
+            sql = "SELECT ts, collection, kind FROM search_doc WHERE locator = ? AND ts IS NOT NULL"
+            params: list[object] = [match.group("locator")]
+            if match.group("collection"):
+                sql += " AND collection = ?"
+                params.append(match.group("collection"))
+            if match.group("kind"):
+                sql += " AND kind = ?"
+                params.append(match.group("kind"))
+            rows = connection.execute(sql + " LIMIT 64", params).fetchall()
+            owners = {(row[1], row[2]) for row in rows}
+            if len(owners) > 1:
+                raise QueryError("around: 기준 로케이터가 여러 컬렉션에 있습니다. <컬렉션>:<종류>를 붙이세요", position)
+        times = sorted({int(row[0]) for row in rows})
+        if not times:
+            raise QueryError("around: 기준 행을 찾을 수 없거나 시각이 없습니다", position)
+        return times
+
+    def field_tskind(self, term: Term, value: Value, negated: bool) -> tuple[str, list[object]]:
+        clauses: list[str] = []
+        params: list[object] = []
+        for item in _items(value):
+            kind = fold(_scalar(item, "tskind"))
+            label = kind.replace("_", "-")
+            family = kind.replace("-", "_")
+            clauses.append("d.ts_family = ? OR d.ts_kind = ? OR (',' || d.ts_labels || ',') LIKE ?")
+            params.extend([family, label, f"%,{like_escape(label)},%"])
+        return " OR ".join(f"({clause})" for clause in clauses), params
+
+    def field_in(self, term: Term, value: Value, negated: bool) -> tuple[str, list[object]]:
+        names: list[str] = []
+        for item in _items(value):
+            name = fold(_scalar(item, "in"))
+            name = {"documents": "docs", "doc": "docs", "file": "files", "indicator": "indicators", "analyses": "analysis"}.get(name, name)
+            if name not in DOMAINS and name not in COLLECTIONS:
+                raise QueryError(f"알 수 없는 도메인입니다: {name}", item.pos or term.pos)
+            names.append(name)
+        marks = ", ".join("?" for _ in names)
+        return f"d.domain IN ({marks}) OR d.collection IN ({marks})", [*names, *names]
+
+    def field_type(self, term: Term, value: Value, negated: bool) -> tuple[str, list[object]]:
+        exact: list[str] = []
+        clauses: list[str] = []
+        params: list[object] = []
+        for item in _items(value):
+            text = fold(_scalar(item, "type"))
+            if "*" in text or "?" in text:
+                clauses.append("d.artifact_type GLOB ?")
+                params.append(glob_escape(text))
+            else:
+                exact.append(text)
+        if exact:
+            clauses.insert(0, f"d.artifact_type IN ({', '.join('?' for _ in exact)})")
+            params[0:0] = exact
+        return " OR ".join(clauses), params
+
+    def _like_column(self, column: str, term: Term, value: Value) -> tuple[str, list[object]]:
+        clauses: list[str] = []
+        params: list[object] = []
+        for item in _items(value):
+            text = nfc(_scalar(item, term.field))
+            clauses.append(f"{column} LIKE ? ESCAPE '\\'")
+            params.append(glob_to_like(text))
+        return " OR ".join(clauses), params
+
+    def field_actor(self, term: Term, value: Value, negated: bool) -> tuple[str, list[object]]:
+        return self._like_column("d.actor", term, value)
+
+    def field_sid(self, term: Term, value: Value, negated: bool) -> tuple[str, list[object]]:
+        return self._like_column("d.actor_sid", term, value)
+
+    def field_computer(self, term: Term, value: Value, negated: bool) -> tuple[str, list[object]]:
+        return self._like_column("d.computer", term, value)
+
+    def field_afterhours(self, term: Term, value: Value, negated: bool) -> tuple[str, list[object]]:
+        wanted = _bool(value, "afterhours")
+        offset = int(self.ctx.tz.total_seconds())
+        expression = "(((d.ts / 1000 + ?) % 86400) + 86400) % 86400"
+        inside = f"({expression} >= ? OR {expression} < ?)"
+        params: list[object] = [offset, AFTER_HOURS_START * 3600, offset, AFTER_HOURS_END * 3600]
+        if wanted:
+            return f"d.ts IS NOT NULL AND {inside}", params
+        return f"d.ts IS NOT NULL AND NOT {inside}", params
+
+    def field_gap(self, term: Term, value: Value, negated: bool) -> tuple[str, list[object]]:
+        text = _scalar(value, "gap").lstrip(">=").strip()
+        seconds = parse_duration(text, value.pos or term.pos, label="gap:")
+        if seconds < 60:
+            raise QueryError("gap: 기간은 1m 이상이어야 합니다", value.pos or term.pos)
+        self.ctx.gap_seconds = seconds
+        return "d.ts IS NOT NULL", []
+
+    def _hash_clause(self, pairs: list[tuple[str, str]]) -> tuple[str, list[object]]:
+        values = ", ".join("(?, ?)" for _ in pairs)
+        params: list[object] = [part for pair in pairs for part in pair]
+        return f"d.group_id IN (SELECT doc_id FROM search_hash WHERE (algorithm, value) IN (VALUES {values}))", params
+
+    def field_hash(self, term: Term, value: Value, negated: bool, *, algorithm: str | None = None) -> tuple[str, list[object]]:
+        pairs: list[tuple[str, str]] = []
+        for item in _items(value):
+            normalized = normalize_hash(_scalar(item, term.field))
+            if normalized is None:
+                raise QueryError("해시 형식이 아닙니다(MD5 32자·SHA-1 40자·SHA-256 64자 16진수)", item.pos or term.pos)
+            if algorithm is not None and normalized[0] != algorithm:
+                raise QueryError(f"{algorithm.upper()} 해시 길이가 아닙니다", item.pos or term.pos)
+            pairs.append(normalized)
+        self.ctx.hash_algorithms.update(algorithm for algorithm, _ in pairs)
+        return self._hash_clause(pairs)
+
+    def field_md5(self, term: Term, value: Value, negated: bool) -> tuple[str, list[object]]:
+        return self.field_hash(term, value, negated, algorithm="md5")
+
+    def field_sha1(self, term: Term, value: Value, negated: bool) -> tuple[str, list[object]]:
+        return self.field_hash(term, value, negated, algorithm="sha1")
+
+    def field_sha256(self, term: Term, value: Value, negated: bool) -> tuple[str, list[object]]:
+        return self.field_hash(term, value, negated, algorithm="sha256")
+
+    def hashset_alias(self, hashset_id: str, position: int, *, missing_ok: bool = False) -> str | None:
+        if not HASHSET_ID_RE.fullmatch(hashset_id):
+            raise QueryError(f"해시 세트 id 형식이 아닙니다: {hashset_id}", position)
+        if hashset_id in self.ctx.attached:
+            return self.ctx.attached[hashset_id]
+        path = self.ctx.hashset_resolver(hashset_id) if self.ctx.hashset_resolver is not None else None
+        if path is None or not path.is_file():
+            if missing_ok:
+                self.ctx.warn(f"숨길 해시 세트를 찾을 수 없어 무시했습니다(삭제됨?): {hashset_id}")
+                return None
+            raise QueryError(f"해시 세트를 찾을 수 없습니다: {hashset_id}", position, status=404)
+        if len(self.ctx.attached) >= MAX_HASHSETS:
+            raise QueryError(f"해시 세트는 한 질의에 최대 {MAX_HASHSETS}개까지 쓸 수 있습니다", position)
+        alias = f"hs{len(self.ctx.attached)}"
+        self.ctx.connection.execute(f"ATTACH DATABASE ? AS {alias}", (f"{path.resolve().as_uri()}?mode=ro",))
+        # WHY: SQLite primary-key prefix probes find digest algorithms without
+        # scanning large sets or requiring newer set metadata.
+        for algorithm in HASH_LENGTHS.values():
+            if self.ctx.connection.execute(f"SELECT 1 FROM {alias}.hash_entry WHERE algorithm = ? LIMIT 1", (algorithm,)).fetchone():
+                self.ctx.hash_algorithms.add(algorithm)
+        self.ctx.attached[hashset_id] = alias
+        return alias
+
+    def hashset_clause(self, hashset_id: str, position: int, *, missing_ok: bool = False) -> str | None:
+        alias = self.hashset_alias(hashset_id, position, missing_ok=missing_ok)
+        if alias is None:
+            return None
+        return self.group_in("h.doc_id", f"search_hash h JOIN {alias}.hash_entry s ON s.algorithm = h.algorithm AND s.value = h.value", "1")
+
+    def field_hashset(self, term: Term, value: Value, negated: bool) -> tuple[str, list[object]]:
+        parts: list[str] = []
+        for item in _items(value):
+            sql = self.hashset_clause(_scalar(item, "hashset"), item.pos or term.pos)
+            assert sql is not None
+            parts.append(sql)
+        return " OR ".join(parts), []
+
+    def _path_pattern(self, raw: str) -> str:
+        text = path_key(nfc(raw))
+        if len(text) >= 2 and text[1] == ":" and text[0].isalpha():
+            text = text[2:]
+        return text
+
+    def field_path(self, term: Term, value: Value, negated: bool) -> tuple[str, list[object]]:
+        clauses: list[str] = []
+        params: list[object] = []
+        for item in _items(value):
+            pattern = self._path_pattern(_scalar(item, "path"))
+            if "*" not in pattern and "?" not in pattern:
+                pattern = f"*{pattern}*"
+            clauses.append("d.path_fold GLOB ? OR d.path2_fold GLOB ?")
+            params.extend([glob_escape(pattern)] * 2)
+        return " OR ".join(clauses), params
+
+    def field_under(self, term: Term, value: Value, negated: bool) -> tuple[str, list[object]]:
+        clauses: list[str] = []
+        params: list[object] = []
+        for item in _items(value):
+            prefix = self._path_pattern(_scalar(item, "under")).replace("*", "").replace("?", "")
+            if not prefix.startswith("/"):
+                prefix = "/" + prefix
+            prefix = prefix.rstrip("/") + "/"
+            clauses.append("d.path_fold GLOB ? OR d.path2_fold GLOB ?")
+            params.extend([glob_escape(prefix) + "*"] * 2)
+        return " OR ".join(clauses), params
+
+    def field_ext(self, term: Term, value: Value, negated: bool) -> tuple[str, list[object]]:
+        names = [fold(_scalar(item, "ext")).lstrip(".") for item in _items(value)]
+        return f"d.ext IN ({', '.join('?' for _ in names)})", names
+
+    def field_extset(self, term: Term, value: Value, negated: bool) -> tuple[str, list[object]]:
+        names: list[str] = []
+        for item in _items(value):
+            key = fold(_scalar(item, "extset"))
+            if key not in EXTSETS:
+                raise QueryError(f"알 수 없는 확장자 묶음입니다: {key} (가능: {', '.join(EXTSETS)})", item.pos or term.pos)
+            names.extend(ext.lstrip(".") for ext in EXTSETS[key])
+        names = sorted(set(names))
+        return f"d.ext IN ({', '.join('?' for _ in names)})", names
+
+    def field_size(self, term: Term, value: Value, negated: bool) -> tuple[str, list[object]]:
+        position = value.pos or term.pos
+        if value.kind == "range":
+            clauses = ["d.size IS NOT NULL"]
+            params: list[object] = []
+            if value.low:
+                clauses.append("d.size >= ?")
+                params.append(parse_size(value.low, position))
+            if value.high:
+                clauses.append("d.size <= ?")
+                params.append(parse_size(value.high, position))
+            return " AND ".join(clauses), params
+        text = _scalar(value, "size")
+        for operator in (">=", "<=", ">", "<", "="):
+            if text.startswith(operator):
+                return f"d.size {operator} ?", [parse_size(text[len(operator):], position)]
+        return "d.size = ?", [parse_size(text, position)]
+
+    def _flag(self, column: str, value: Value, name: str) -> tuple[str, list[object]]:
+        return f"d.{column} = ?", [1 if _bool(value, name) else 0]
+
+    def field_deleted(self, term: Term, value: Value, negated: bool) -> tuple[str, list[object]]:
+        return self._flag("deleted", value, "deleted")
+
+    def field_mismatch(self, term: Term, value: Value, negated: bool) -> tuple[str, list[object]]:
+        return self._flag("sig_mismatch", value, "mismatch")
+
+    def field_archive(self, term: Term, value: Value, negated: bool) -> tuple[str, list[object]]:
+        return self._flag("in_archive", value, "archive")
+
+    def _search_field(self, name: str, term: Term, value: Value) -> tuple[str, list[object]]:
+        clauses: list[str] = []
+        params: list[object] = []
+        for item in _items(value):
+            text = fold(_scalar(item, term.field))
+            pattern = glob_to_like(text) if ("*" in text or "?" in text) else f"%{like_escape(text)}%"
+            clauses.append("f.value_fold LIKE ? ESCAPE '\\'")
+            params.append(pattern)
+        return self.group_in("f.doc_id", "search_field f", f"f.name = ? AND ({' OR '.join(clauses)})"), [name, *params]
+
+    def field_author(self, term: Term, value: Value, negated: bool) -> tuple[str, list[object]]:
+        return self._search_field("author", term, value)
+
+    def field_savedby(self, term: Term, value: Value, negated: bool) -> tuple[str, list[object]]:
+        return self._search_field("last_saved_by", term, value)
+
+    def field_template(self, term: Term, value: Value, negated: bool) -> tuple[str, list[object]]:
+        return self._search_field("template", term, value)
+
+    def field_provider(self, term: Term, value: Value, negated: bool) -> tuple[str, list[object]]:
+        return self._search_field("provider", term, value)
+
+    def field_channel(self, term: Term, value: Value, negated: bool) -> tuple[str, list[object]]:
+        return self._search_field("channel", term, value)
+
+    def field_eventid(self, term: Term, value: Value, negated: bool) -> tuple[str, list[object]]:
+        exact: list[int] = []
+        ranges: list[tuple[int, int]] = []
+        for item in _items(value):
+            text = _scalar(item, "eventid")
+            match = re.fullmatch(r"(\d{1,6})\s*-\s*(\d{1,6})", text)
+            if match is not None:
+                low, high = int(match.group(1)), int(match.group(2))
+                if low > high:
+                    raise QueryError("이벤트 ID 범위의 시작이 끝보다 큽니다", item.pos or term.pos)
+                ranges.append((low, high))
+            elif text.isdigit() and len(text) <= 6:
+                exact.append(int(text))
+            else:
+                raise QueryError("eventid: 값은 숫자·범위(7045-7050)·목록이어야 합니다", item.pos or term.pos)
+        clauses: list[str] = []
+        params: list[object] = []
+        if exact:
+            clauses.append(f"f.value_int IN ({', '.join('?' for _ in exact)})")
+            params.extend(exact)
+        for low, high in ranges:
+            clauses.append("f.value_int BETWEEN ? AND ?")
+            params.extend([low, high])
+        return self.group_in("f.doc_id", "search_field f", f"f.name = 'eventid' AND ({' OR '.join(clauses)})"), params
+
+    def field_analysis(self, term: Term, value: Value, negated: bool) -> tuple[str, list[object]]:
+        ids = []
+        for item in _items(value):
+            text = _scalar(item, "analysis")
+            if not ANALYSIS_ID_RE.fullmatch(text):
+                raise QueryError(f"분석 id 형식이 아닙니다: {text}", item.pos or term.pos)
+            ids.append(text)
+        return f"d.analysis_id IN ({', '.join('?' for _ in ids)})", ids
+
+    # -- review --------------------------------------------------------------
+
+    def marks(self) -> list[Mapping[str, object]]:
+        if self.ctx._marks is None:
+            marks = self.ctx.review_provider() if self.ctx.review_provider is not None else None
+            if marks is None:
+                self.ctx.warn("케이스 DB가 없어 리뷰 조건과 일치하는 행이 없습니다")
+                marks = []
+            self.ctx._marks = [mark for mark in marks if mark.get("locator")]
+        return self.ctx._marks
+
+    def review_table(self, predicate: Callable[[Mapping[str, object]], bool]) -> str:
+        self.ctx.temp_tables += 1
+        name = f"rv_{self.ctx.temp_tables}"
+        connection = self.ctx.connection
+        connection.execute(f"CREATE TEMP TABLE {name} (collection TEXT, kind TEXT, locator TEXT, PRIMARY KEY (collection, kind, locator)) WITHOUT ROWID")
+        connection.executemany(
+            f"INSERT OR IGNORE INTO temp.{name} VALUES (?, ?, ?)",
+            [(str(mark.get("collection") or ""), str(mark.get("kind") or ""), str(mark.get("locator") or "")) for mark in self.marks() if predicate(mark)],
+        )
+        return f"(d.collection, d.kind, d.locator) IN (SELECT collection, kind, locator FROM temp.{name})"
+
+    def field_review(self, term: Term, value: Value, negated: bool) -> tuple[str, list[object]]:
+        statuses = {fold(_scalar(item, "review")) for item in _items(value)}
+        clauses: list[str] = []
+        if "unreviewed" in statuses:
+            clauses.append("NOT " + self.review_table(lambda mark: True))
+            statuses.discard("unreviewed")
+        if "include-in-report" in statuses:
+            clauses.append(self.review_table(lambda mark: bool(mark.get("include_in_report"))))
+            statuses.discard("include-in-report")
+        if statuses:
+            clauses.append(self.review_table(lambda mark: fold(mark.get("status")) in statuses))
+        return " OR ".join(f"({clause})" for clause in clauses), []
+
+    def field_tag(self, term: Term, value: Value, negated: bool) -> tuple[str, list[object]]:
+        wanted = {fold(_scalar(item, "tag")) for item in _items(value)}
+        return self.review_table(lambda mark: bool(wanted & {fold(tag) for tag in (mark.get("tags") or [])})), []
+
+    def field_note(self, term: Term, value: Value, negated: bool) -> tuple[str, list[object]]:
+        needles = [fold(_scalar(item, "note")) for item in _items(value)]
+        return self.review_table(lambda mark: any(needle in fold(mark.get("note")) for needle in needles)), []
+
+    def field_bookmark(self, term: Term, value: Value, negated: bool) -> tuple[str, list[object]]:
+        sql = self.review_table(lambda mark: BOOKMARK_TAG in (mark.get("tags") or []))
+        return (sql if _bool(value, "bookmark") else f"NOT {sql}"), []

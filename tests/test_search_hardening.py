@@ -23,7 +23,7 @@ from unittest import mock
 
 from rapidtriage.core.analysis_state import TERMINAL_STATUSES
 from rapidtriage.core.search_index import build as build_module
-from rapidtriage.core.search_index import engine
+from rapidtriage.core.search_index import engine, staleness
 from rapidtriage.core.search_index.build import (
     IndexSwapFailed,
     build_search_index,
@@ -406,7 +406,7 @@ class HardeningEngineTests(unittest.TestCase):
 
     def test_cursor_keeps_the_effective_sort(self) -> None:
         q = "in:(files, docs, artifacts, indicators, analysis)"
-        with mock.patch.object(engine, "SORT_TS_CAP", 2):
+        with mock.patch.object(engine.execution, "SORT_TS_CAP", 2):
             first = self.run_q(q, sort="ts", limit=4)
         self.assertEqual(first["page"]["sort"], "relevance")
         seen = [row["doc_id"] for row in first["rows"]]
@@ -469,26 +469,26 @@ class HardeningEngineTests(unittest.TestCase):
                         second = self.run_q(q, collapse=collapse, limit=2, aggregates=False, cursor=first["page"]["next_cursor"])
                         back = self.run_q(q, collapse=collapse, limit=2, aggregates=False, cursor=second["page"]["previous_cursor"])
                         self.assertEqual([row["doc_id"] for row in back["rows"]], [row["doc_id"] for row in first["rows"]])
-        with mock.patch.object(engine, "DRIVER_CHUNK", 1), mock.patch.object(engine, "DRIVER_MAX_CHUNKS", 1):
+        with mock.patch.object(engine.pages, "DRIVER_CHUNK", 1), mock.patch.object(engine.pages, "DRIVER_MAX_CHUNKS", 1):
             fallback = self.run_q("AnyDesk -in:files", aggregates=False, limit=2)
         self.assertEqual([row["doc_id"] for row in fallback["rows"]], [row["doc_id"] for row in self.run_q("AnyDesk -in:files", limit=2)["rows"]])
 
     def test_aggregates_run_the_predicate_once(self) -> None:
         statements: list[str] = []
-        original = engine.open_read_only
+        original = engine.session.open_read_only
 
         def traced(path: Path) -> sqlite3.Connection:
             connection = original(path)
             connection.set_trace_callback(statements.append)
             return connection
 
-        with mock.patch.object(engine, "open_read_only", traced):
+        with mock.patch.object(engine.session, "open_read_only", traced):
             result = self.run_q("AnyDesk", histogram="auto", collapse=True)
         self.assertIsNotNone(result["histogram"])
         fts = [sql for sql in statements if "search_text WHERE text LIKE" in sql]
         self.assertEqual(len(fts), 1, fts)
         statements.clear()
-        with mock.patch.object(engine, "open_read_only", traced):
+        with mock.patch.object(engine.session, "open_read_only", traced):
             fast = self.run_q("AnyDesk", aggregates=False)
         self.assertTrue(fast["rows"])
         self.assertFalse(any("INSERT INTO temp.m" in sql for sql in statements))
@@ -496,7 +496,7 @@ class HardeningEngineTests(unittest.TestCase):
 
     def test_budget_cuts_a_slow_statement(self) -> None:
         slow = "d.doc_id IN (WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < 200000000) SELECT x FROM c)"
-        with mock.patch.object(Compiler, "field_ext", lambda self, term, value, negated: (slow, [])), mock.patch.object(engine, "GRACE_SECONDS", 0.5):
+        with mock.patch.object(Compiler, "field_ext", lambda self, term, value, negated: (slow, [])), mock.patch.object(engine.session, "GRACE_SECONDS", 0.5):
             started = time.monotonic()
             result = self.run_q("ext:exe", budget=Budget(0.3))
         elapsed = time.monotonic() - started
@@ -602,7 +602,7 @@ class IndexSwapTests(unittest.TestCase):
             connection.close()
 
     def test_meta_read_retries_a_short_lock_and_reports_corruption(self) -> None:
-        original = build_module.open_read_only
+        original = staleness.open_read_only
         calls = {"n": 0}
 
         def flaky(path: Path) -> sqlite3.Connection:
@@ -611,7 +611,7 @@ class IndexSwapTests(unittest.TestCase):
                 raise sqlite3.OperationalError("database is locked")
             return original(path)
 
-        with mock.patch.object(build_module, "open_read_only", flaky):
+        with mock.patch.object(staleness, "open_read_only", flaky):
             meta, reason = read_index_meta(self.index)
         self.assertIsNone(reason)
         self.assertEqual(meta["build_id"], self.old_build)

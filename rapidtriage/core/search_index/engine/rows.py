@@ -1,0 +1,132 @@
+"""Result row payloads and their snippets."""
+
+from __future__ import annotations
+
+import datetime as dt
+import json
+import sqlite3
+
+from ..regex_guard import GuardedRegex
+from ..textutil import ms_to_iso
+from .sql_functions import _literal_regex, _word_regex
+
+SNIPPET_BEFORE = 80
+SNIPPET_AFTER = 200
+MAX_MARKS = 20
+
+
+# ---------------------------------------------------------------------------
+# snippets
+# ---------------------------------------------------------------------------
+
+
+def build_snippet(
+    text: str,
+    terms: list[tuple[str, str]],
+    regexes: list[tuple[GuardedRegex, tuple[int, int] | None]],
+    *,
+    highlight: bool,
+) -> tuple[dict[str, object], list[dict[str, str]]]:
+    """``{text, marks:[[start,end]…]}`` around the first match, and the terms that matched.
+
+    Regex spans come from the pre-pass (the same guarded matcher); highlighting inside the
+    window re-runs the guarded matcher on that short window only.
+    """
+    matched: list[dict[str, str]] = []
+    spans: list[tuple[int, int]] = []
+    for field_name, literal in terms:
+        pattern = _word_regex(literal) if field_name == "word" else _literal_regex(literal)
+        found = pattern.search(text)
+        if found is not None:
+            matched.append({"term": literal, "field": field_name})
+            spans.append((found.start(), found.end()))
+    for matcher, span in regexes:
+        if span is not None and span[1] > span[0]:
+            matched.append({"term": matcher.pattern, "field": "re"})
+            spans.append(span)
+    if not spans:
+        body = text.split("\n", 1)
+        excerpt = (body[1] if len(body) > 1 else body[0])[: SNIPPET_AFTER + SNIPPET_BEFORE]
+        return {"text": " ".join(excerpt.split()), "marks": []}, matched
+    first = min(spans)[0]
+    start = max(0, first - SNIPPET_BEFORE)
+    end = min(len(text), first + SNIPPET_AFTER)
+    window = text[start:end]
+    marks: list[list[int]] = []
+    if highlight:
+        for field_name, literal in terms:
+            pattern = _word_regex(literal) if field_name == "word" else _literal_regex(literal)
+            for found in pattern.finditer(window):
+                if found.end() > found.start():
+                    marks.append([found.start(), found.end()])
+                if len(marks) >= MAX_MARKS:
+                    break
+        for matcher, _span in regexes:
+            if len(marks) >= MAX_MARKS:
+                break
+            marks.extend([a, b] for a, b in matcher.spans(text, start, end, MAX_MARKS - len(marks)))
+        marks.sort()
+    prefix = "…" if start > 0 else ""
+    suffix = "…" if end < len(text) else ""
+    shift = len(prefix)
+    return {"text": prefix + window.replace("\n", " ") + suffix, "marks": [[a + shift, b + shift] for a, b in marks]}, matched
+
+
+def _row_payload(
+    row: sqlite3.Row,
+    *,
+    tz: dt.timedelta,
+    terms: list[tuple[str, str]],
+    regexes: list[tuple[GuardedRegex, tuple[int, int] | None]],
+    highlight: bool,
+    ts_kinds: list[str] | None,
+) -> dict[str, object]:
+    text = str(row["ptext"] or "")
+    snippet, matched = build_snippet(text, terms, regexes, highlight=highlight)
+    try:
+        fields = json.loads(row["pfields"] or "{}")
+    except ValueError:
+        fields = {}
+    fields = dict(list(fields.items())[:20]) if isinstance(fields, dict) else {}
+    ts = row["ts"]
+    return {
+        "doc_id": int(row["doc_id"]),
+        "group_id": int(row["group_id"]),
+        "collection": row["collection"],
+        "kind": row["kind"],
+        "locator": row["locator"],
+        "analysis_id": row["analysis_id"],
+        "domain": row["domain"],
+        "artifact_type": row["artifact_type"],
+        "title": row["title"],
+        "path": row["path"],
+        "target_path": row["path2"] or None,
+        "size": row["size"],
+        "ts": ms_to_iso(ts, dt.timedelta(0)) if ts is not None else None,
+        "ts_local": ms_to_iso(ts, tz) if ts is not None else None,
+        "ts_kind": row["ts_kind"] or None,
+        "ts_kinds": ts_kinds if ts_kinds is not None else ([row["ts_kind"]] if row["ts_kind"] else []),
+        "actor": row["actor"],
+        "computer": row["computer"],
+        "hashes": {"md5": row["md5"] or None, "sha1": row["sha1"] or None, "sha256": row["sha256"] or None},
+        "flags": {"deleted": bool(row["deleted"]), "sig_mismatch": bool(row["sig_mismatch"]), "in_archive": bool(row["in_archive"])},
+        "truncated": bool(row["truncated"]),
+        "snippet": snippet,
+        "matched": matched,
+        "fields": fields,
+        "review": None,
+        "pii": None,
+        "masked_preview": [],
+    }
+
+
+def fetch_rows(connection: sqlite3.Connection, doc_ids: list[int]) -> dict[int, sqlite3.Row]:
+    if not doc_ids:
+        return {}
+    marks = ", ".join("?" for _ in doc_ids)
+    rows = connection.execute(
+        "SELECT d.*, p.text AS ptext, p.fields_json AS pfields FROM search_doc d JOIN search_doc p ON p.doc_id = d.group_id "
+        f"WHERE d.doc_id IN ({marks})",
+        doc_ids,
+    ).fetchall()
+    return {int(row["doc_id"]): row for row in rows}
