@@ -105,20 +105,7 @@ def build_case_report_markdown(
     if template == "executive-summary":
         lines.append("- 상세 parser/output 경로는 executive summary에서 생략함. 필요 시 technical appendix 템플릿을 생성해 검증한다.")
     else:
-        for step in run_summary.get("steps", []):
-            if not isinstance(step, Mapping):
-                continue
-            # WHY: evidence (N4) of each step's own duration is its plan-derived duration_ms, reused as-is.
-            duration_ms = step.get("duration_ms")
-            duration_suffix = (
-                f", 소요={int(duration_ms) / 1000:.1f}s" if isinstance(duration_ms, int) else ""
-            )
-            lines.append(
-                f"- {markdown_code(step.get('name'))}: {markdown_text(step.get('status'))} "
-                f"(output={markdown_code(step.get('output', ''))}{duration_suffix})"
-            )
-        if not any(line.startswith("- `") for line in lines[-20:]):
-            lines.append("- 절차 정보 없음")
+        _append_step_lines(lines, run_summary)
 
     lines.extend(
         [
@@ -137,31 +124,10 @@ def build_case_report_markdown(
             "",
         ]
     )
-    indicator_rows = build_case_indicator_rows(case_payload)
     lines.extend(["### IOC/Indicator review pivots", ""])
-    if indicator_rows:
-        for item in indicator_rows:
-            lines.append(
-                f"- {markdown_code(item.get('summary'))} status={markdown_code(item.get('status'))}"
-                f" report={item.get('include_in_report')} tags={markdown_text(item.get('tags') or '없음')}"
-                f" note={markdown_text(item.get('note') or '없음')}"
-            )
-    else:
-        lines.append("- 저장된 indicator 리뷰 항목 없음.")
-    lines.append("")
-
-    compare_rows = build_case_compare_rows(case_payload)
+    lines.extend(_review_pivot_lines(build_case_indicator_rows(case_payload), "- 저장된 indicator 리뷰 항목 없음."))
     lines.extend(["### A/B compare review pivots", ""])
-    if compare_rows:
-        for item in compare_rows:
-            lines.append(
-                f"- {markdown_code(item.get('summary'))} status={markdown_code(item.get('status'))}"
-                f" report={item.get('include_in_report')} tags={markdown_text(item.get('tags') or '없음')}"
-                f" note={markdown_text(item.get('note') or '없음')}"
-            )
-    else:
-        lines.append("- 저장된 compare 리뷰 항목 없음.")
-    lines.append("")
+    lines.extend(_review_pivot_lines(build_case_compare_rows(case_payload), "- 저장된 compare 리뷰 항목 없음."))
 
     lines.extend(["## 5. 제출 증거 및 해시값", ""])
     items = submission_manifest.get("items")
@@ -169,65 +135,13 @@ def build_case_report_markdown(
         for index, item in enumerate(items, start=1):
             if not isinstance(item, Mapping):
                 continue
-            evidence = item.get("evidence") if isinstance(item.get("evidence"), Mapping) else {}
-            hashes = evidence.get("hashes") if isinstance(evidence.get("hashes"), Mapping) else {}
-            review = item.get("review") if isinstance(item.get("review"), Mapping) else {}
-            source_hits = extract_source_hit_notes(str(item.get("note") or ""))
-            lines.extend(
-                [
-                    f"### 5.{index}. {markdown_text(item.get('summary') or evidence.get('name') or 'Evidence')}",
-                    "",
-                    f"- 북마크 ID: {markdown_code(item.get('bookmark_id', ''))}",
-                    f"- 파일명: {markdown_code(evidence.get('name', ''))}",
-                    f"- 경로: {markdown_code(evidence.get('path', ''))}",
-                    f"- 크기: {evidence.get('size', 0)} bytes",
-                    *modified_time_lines(evidence),
-                    f"- 검토 상태: {markdown_code(review.get('status', ''))}",
-                    f"- 태그: {markdown_text(', '.join(str(tag) for tag in item.get('tags', [])) or '없음')}",
-                    f"- 분석자 메모: {markdown_text(item.get('note') or '없음')}",
-                ]
-            )
-            record_time_line = bookmark_record_time_line(item)
-            if record_time_line:
-                lines.append(record_time_line)
-            if source_hits:
-                lines.append("- Source-search cited hits:")
-                for hit in source_hits:
-                    lines.append(f"  - Citation: {markdown_text(hit.get('citation', ''))}")
-                    if hit.get("source_type"):
-                        lines.append(f"    - Source type: {markdown_code(hit.get('source_type'))}")
-                    if hit.get("structured_citation"):
-                        lines.append(f"    - Structured citation: {markdown_text(hit.get('structured_citation'))}")
-                    if hit.get("source_locator"):
-                        lines.append(f"    - Source locator: {markdown_code(hit.get('source_locator'))}")
-                    if hit.get("matched_terms"):
-                        lines.append(f"    - Matched terms: {markdown_text(hit.get('matched_terms'))}")
-                    if hit.get("result_hash"):
-                        lines.append(f"    - Result hash: {markdown_code(hit.get('result_hash'))}")
-                    if hit.get("snippet"):
-                        lines.append(f"    - Snippet: {markdown_text(hit.get('snippet'))}")
-                    if hit.get("review_hint"):
-                        lines.append(f"    - Review hint: {markdown_text(hit.get('review_hint'))}")
-            lines.extend(
-                [
-                    f"- MD5: {markdown_code(hashes.get('md5', ''))}",
-                    f"- SHA1: {markdown_code(hashes.get('sha1', ''))}",
-                    f"- SHA256: {markdown_code(hashes.get('sha256', ''))}",
-                    "",
-                ]
-            )
+            lines.extend(_evidence_item_lines(index, item))
     else:
         lines.append("- 제출 후보로 지정되어 해시 산출된 증거가 없음.")
         lines.append("")
 
-    skipped = submission_manifest.get("skipped")
     lines.extend(["## 6. 해시 산출 제외 항목", ""])
-    if isinstance(skipped, list) and skipped:
-        for item in skipped:
-            if isinstance(item, Mapping):
-                lines.append(f"- {markdown_code(item.get('path', ''))}: {markdown_text(item.get('reason', ''))}")
-    else:
-        lines.append("- 없음")
+    lines.extend(_skipped_item_lines(submission_manifest))
 
     lines.extend(
         [
@@ -246,35 +160,125 @@ def build_case_report_markdown(
         ]
     )
     if template == "technical-appendix":
-        processing = run_summary.get("processing") if isinstance(run_summary.get("processing"), Mapping) else {}
-        source = run_summary.get("source") if isinstance(run_summary.get("source"), Mapping) else {}
-        warnings = processing.get("warnings") if isinstance(processing.get("warnings"), list) else []
-        caps = processing.get("caps") if isinstance(processing.get("caps"), Mapping) else {}
-        lines.extend(
-            [
-                "## 9. Technical appendix",
-                "",
-                f"- Processing profile: {markdown_code(processing.get('profile_label', ''))}",
-                f"- Processing warning count: {processing.get('warning_count', 0)}",
-                f"- Highest warning level: {markdown_code(processing.get('highest_warning_level', 'none'))}",
-                f"- Max extract bytes: {markdown_code(caps.get('max_extract_size_bytes', 0))}",
-                f"- Max extract files: {markdown_code(caps.get('max_file_count', 0))}",
-                f"- Source kind: {markdown_code(source.get('kind', ''))}",
-                f"- Source path: {markdown_code(source.get('source_path', ''))}",
-                f"- Scan scope root: {markdown_code(run_summary.get('scan_scope_root', ''))}",
-                "",
-            ]
-        )
-        if warnings:
-            lines.extend(["### 9.1 Processing warnings", ""])
-            for item in warnings[:20]:
-                if isinstance(item, Mapping):
-                    lines.append(
-                        f"- {markdown_code(item.get('step', ''))} [{markdown_text(item.get('level', ''))}]: "
-                        f"{markdown_text(item.get('message', ''))}"
-                    )
-            lines.append("")
+        lines.extend(_technical_appendix_lines(run_summary))
     return "\n".join(lines)
+
+
+def _append_step_lines(lines: list[str], run_summary: Mapping[str, object]) -> None:
+    for step in run_summary.get("steps", []):
+        if not isinstance(step, Mapping):
+            continue
+        # WHY: evidence (N4) of each step's own duration is its plan-derived duration_ms, reused as-is.
+        duration_ms = step.get("duration_ms")
+        duration_suffix = (
+            f", 소요={int(duration_ms) / 1000:.1f}s" if isinstance(duration_ms, int) else ""
+        )
+        lines.append(
+            f"- {markdown_code(step.get('name'))}: {markdown_text(step.get('status'))} "
+            f"(output={markdown_code(step.get('output', ''))}{duration_suffix})"
+        )
+    if not any(line.startswith("- `") for line in lines[-20:]):
+        lines.append("- 절차 정보 없음")
+
+
+def _review_pivot_lines(rows: list[dict[str, object]], empty: str) -> list[str]:
+    lines = [
+        f"- {markdown_code(item.get('summary'))} status={markdown_code(item.get('status'))}"
+        f" report={item.get('include_in_report')} tags={markdown_text(item.get('tags') or '없음')}"
+        f" note={markdown_text(item.get('note') or '없음')}"
+        for item in rows
+    ]
+    return [*(lines or [empty]), ""]
+
+
+def _evidence_item_lines(index: int, item: Mapping[str, object]) -> list[str]:
+    evidence = item.get("evidence") if isinstance(item.get("evidence"), Mapping) else {}
+    hashes = evidence.get("hashes") if isinstance(evidence.get("hashes"), Mapping) else {}
+    review = item.get("review") if isinstance(item.get("review"), Mapping) else {}
+    source_hits = extract_source_hit_notes(str(item.get("note") or ""))
+    lines = [
+        f"### 5.{index}. {markdown_text(item.get('summary') or evidence.get('name') or 'Evidence')}",
+        "",
+        f"- 북마크 ID: {markdown_code(item.get('bookmark_id', ''))}",
+        f"- 파일명: {markdown_code(evidence.get('name', ''))}",
+        f"- 경로: {markdown_code(evidence.get('path', ''))}",
+        f"- 크기: {evidence.get('size', 0)} bytes",
+        *modified_time_lines(evidence),
+        f"- 검토 상태: {markdown_code(review.get('status', ''))}",
+        f"- 태그: {markdown_text(', '.join(str(tag) for tag in item.get('tags', [])) or '없음')}",
+        f"- 분석자 메모: {markdown_text(item.get('note') or '없음')}",
+    ]
+    record_time_line = bookmark_record_time_line(item)
+    if record_time_line:
+        lines.append(record_time_line)
+    if source_hits:
+        lines.append("- Source-search cited hits:")
+        for hit in source_hits:
+            lines.append(f"  - Citation: {markdown_text(hit.get('citation', ''))}")
+            if hit.get("source_type"):
+                lines.append(f"    - Source type: {markdown_code(hit.get('source_type'))}")
+            if hit.get("structured_citation"):
+                lines.append(f"    - Structured citation: {markdown_text(hit.get('structured_citation'))}")
+            if hit.get("source_locator"):
+                lines.append(f"    - Source locator: {markdown_code(hit.get('source_locator'))}")
+            if hit.get("matched_terms"):
+                lines.append(f"    - Matched terms: {markdown_text(hit.get('matched_terms'))}")
+            if hit.get("result_hash"):
+                lines.append(f"    - Result hash: {markdown_code(hit.get('result_hash'))}")
+            if hit.get("snippet"):
+                lines.append(f"    - Snippet: {markdown_text(hit.get('snippet'))}")
+            if hit.get("review_hint"):
+                lines.append(f"    - Review hint: {markdown_text(hit.get('review_hint'))}")
+    lines.extend(
+        [
+            f"- MD5: {markdown_code(hashes.get('md5', ''))}",
+            f"- SHA1: {markdown_code(hashes.get('sha1', ''))}",
+            f"- SHA256: {markdown_code(hashes.get('sha256', ''))}",
+            "",
+        ]
+    )
+    return lines
+
+
+def _skipped_item_lines(submission_manifest: Mapping[str, object]) -> list[str]:
+    skipped = submission_manifest.get("skipped")
+    if not isinstance(skipped, list) or not skipped:
+        return ["- 없음"]
+    return [
+        f"- {markdown_code(item.get('path', ''))}: {markdown_text(item.get('reason', ''))}"
+        for item in skipped
+        if isinstance(item, Mapping)
+    ]
+
+
+def _technical_appendix_lines(run_summary: Mapping[str, object]) -> list[str]:
+    processing = run_summary.get("processing") if isinstance(run_summary.get("processing"), Mapping) else {}
+    source = run_summary.get("source") if isinstance(run_summary.get("source"), Mapping) else {}
+    warnings = processing.get("warnings") if isinstance(processing.get("warnings"), list) else []
+    caps = processing.get("caps") if isinstance(processing.get("caps"), Mapping) else {}
+    lines = [
+        "## 9. Technical appendix",
+        "",
+        f"- Processing profile: {markdown_code(processing.get('profile_label', ''))}",
+        f"- Processing warning count: {processing.get('warning_count', 0)}",
+        f"- Highest warning level: {markdown_code(processing.get('highest_warning_level', 'none'))}",
+        f"- Max extract bytes: {markdown_code(caps.get('max_extract_size_bytes', 0))}",
+        f"- Max extract files: {markdown_code(caps.get('max_file_count', 0))}",
+        f"- Source kind: {markdown_code(source.get('kind', ''))}",
+        f"- Source path: {markdown_code(source.get('source_path', ''))}",
+        f"- Scan scope root: {markdown_code(run_summary.get('scan_scope_root', ''))}",
+        "",
+    ]
+    if warnings:
+        lines.extend(["### 9.1 Processing warnings", ""])
+        for item in warnings[:20]:
+            if isinstance(item, Mapping):
+                lines.append(
+                    f"- {markdown_code(item.get('step', ''))} [{markdown_text(item.get('level', ''))}]: "
+                    f"{markdown_text(item.get('message', ''))}"
+                )
+        lines.append("")
+    return lines
 
 
 def bookmark_record_time_line(item: Mapping[str, object]) -> str:
@@ -320,6 +324,16 @@ def template_noise_policy(template: str) -> str:
     return policies.get(template, policies["legal-handoff"])
 
 
+_SOURCE_HIT_FIELDS = (
+    ("snippet:", "snippet", 240),
+    ("structured citation:", "structured_citation", 360),
+    ("source locator:", "source_locator", 96),
+    ("matched terms:", "matched_terms", 180),
+    ("result hash:", "result_hash", 96),
+    ("review hint:", "review_hint", 240),
+)
+
+
 def extract_source_hit_notes(note: str) -> list[dict[str, str]]:
     hits: list[dict[str, str]] = []
     current: dict[str, str] | None = None
@@ -335,42 +349,14 @@ def extract_source_hit_notes(note: str) -> list[dict[str, str]]:
             continue
         if not current or not cleaned:
             continue
-        if cleaned.lower().startswith("snippet:"):
-            current["snippet"] = trim_report_inline_text(
-                re.sub(r"^snippet:\s*", "", cleaned, flags=re.IGNORECASE)
-            )
-            continue
-        if cleaned.lower().startswith("structured citation:"):
-            current["structured_citation"] = trim_report_inline_text(
-                re.sub(r"^structured citation:\s*", "", cleaned, flags=re.IGNORECASE),
-                limit=360,
-            )
-            continue
-        if cleaned.lower().startswith("source locator:"):
-            current["source_locator"] = trim_report_inline_text(
-                re.sub(r"^source locator:\s*", "", cleaned, flags=re.IGNORECASE),
-                limit=96,
-            )
-            continue
-        if cleaned.lower().startswith("matched terms:"):
-            current["matched_terms"] = trim_report_inline_text(
-                re.sub(r"^matched terms:\s*", "", cleaned, flags=re.IGNORECASE),
-                limit=180,
-            )
-            continue
-        if cleaned.lower().startswith("result hash:"):
-            current["result_hash"] = trim_report_inline_text(
-                re.sub(r"^result hash:\s*", "", cleaned, flags=re.IGNORECASE),
-                limit=96,
-            )
-            continue
-        if cleaned.lower().startswith("review hint:"):
-            current["review_hint"] = trim_report_inline_text(
-                re.sub(r"^review hint:\s*", "", cleaned, flags=re.IGNORECASE)
-            )
-            continue
-        if "verify" in cleaned.lower() or "review" in cleaned.lower():
-            current.setdefault("review_hint", trim_report_inline_text(cleaned))
+        for prefix, field, limit in _SOURCE_HIT_FIELDS:
+            if cleaned.lower().startswith(prefix):
+                value = re.sub(rf"^{re.escape(prefix)}\s*", "", cleaned, flags=re.IGNORECASE)
+                current[field] = trim_report_inline_text(value, limit=limit)
+                break
+        else:
+            if "verify" in cleaned.lower() or "review" in cleaned.lower():
+                current.setdefault("review_hint", trim_report_inline_text(cleaned))
     return hits
 
 
@@ -447,14 +433,8 @@ def build_hash_only_report(
     else:
         lines.append("- 해시 산출된 제출 증거가 없음.")
         lines.append("")
-    skipped = submission_manifest.get("skipped")
     lines.extend(["## 3. 해시 산출 제외 항목", ""])
-    if isinstance(skipped, list) and skipped:
-        for item in skipped:
-            if isinstance(item, Mapping):
-                lines.append(f"- {markdown_code(item.get('path', ''))}: {markdown_text(item.get('reason', ''))}")
-    else:
-        lines.append("- 없음")
+    lines.extend(_skipped_item_lines(submission_manifest))
     lines.append("")
     return "\n".join(lines)
 
