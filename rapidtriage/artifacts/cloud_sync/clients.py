@@ -176,7 +176,10 @@ def classify_client_path(path: Path, root: Path | None = None) -> tuple[str, str
     index = _index_of(parts, "drive", ("google",))
     if index > 0 and "appdata" in parts[:index] and index + 1 < len(parts) - 1 and parts[index + 1].startswith("user_default"):
         base = prefix.joinpath(*original[: index + 2])
-        role = "sqlite" if name in ("sync_config.db", "snapshot.db") else "other"
+        if name.startswith("sync_log"):
+            role = "sync-log"
+        else:
+            role = "sqlite" if name in ("sync_config.db", "snapshot.db") else "other"
         return "google-drive", f"google-drive|{profile}|backup-and-sync", str(base), role
     # --- Naver MYBOX ---------------------------------------------------------------
     for index, part in enumerate(parts[:-1]):
