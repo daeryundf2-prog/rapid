@@ -161,12 +161,12 @@ def sqlite_deleted_record_candidate_at(
     payload_end = payload_offset + payload_length.value
     if payload_length.value <= 0 or payload_end > page_limit:
         return None
-    # WHY: a payload with overflow pages has a page number inside its local bytes, so it is not a complete record here.
+    # WHY: in the SQLite format a payload with overflow pages has a page number inside its local bytes, so it is not a complete record here.
     if sqlite_local_payload_size(payload_length.value, usable_size) != payload_length.value:
         return None
     payload = page[payload_offset:payload_end]
     record_profile = sqlite_record_preview(payload, text_encoding)
-    # WHY: a record is exactly its header and its values; a longer payload length is not one and would hide real rows behind it.
+    # WHY: in the SQLite format a record is exactly its header and values; a longer payload would hide the rows behind it.
     if record_profile.get("status") != "parsed" or record_profile.get("consumed_payload_bytes") != payload_length.value:
         return None
     serial_types = record_profile.get("serial_types")

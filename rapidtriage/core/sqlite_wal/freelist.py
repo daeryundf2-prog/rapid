@@ -125,7 +125,7 @@ def sqlite_freelist_deleted_table_rows(
     rootpage_map = sqlite_schema_rootpage_map(sqlite_schema_profile(database_path))
     leaf_pages: list[int] = []
     for trunk in freelist_profile.get("trunk_pages", []):
-        # WHY: a leaf count larger than the page means this is no trunk page, so its numbers may name live pages.
+        # WHY: by the SQLite format a leaf count larger than the page is no trunk page; its numbers may name live pages.
         if isinstance(trunk, dict) and "freelist-leaf-count-exceeds-page" not in trunk.get("anomalies", []):
             leaf_pages.extend(int(leaf) for leaf in trunk.get("leaf_pages_preview", []) or [])
     rows: list[dict[str, object]] = []
@@ -150,7 +150,7 @@ def sqlite_freelist_deleted_table_rows(
         for cell in cell_profile.get("cells", []):
             if len(rows) >= max_rows:
                 break
-            # WHY: a row that continues on overflow pages still shows its leading values; the cut one is marked truncated.
+            # WHY: a row that continues on overflow pages is still evidence of its leading values; the cut one is marked truncated.
             if not isinstance(cell, dict) or (cell.get("status") != "parsed" and not cell.get("overflow_page")):
                 continue
             schema_mapping = sqlite_cell_schema_mapping(cell, table) if isinstance(table, dict) else {"status": "unavailable"}
