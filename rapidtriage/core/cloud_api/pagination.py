@@ -143,6 +143,7 @@ def resolve_next_page(
             "next_url": "",
             "next_token_sha256": "",
             "delta_token_sha256": hash_token(delta_token),
+            "unreadable_page": mode == "next_link_field" and payload is None and bool(content),
         }
     next_field = text_value(pagination.get("next_link_field") or "")
     next_value = text_value(payload.get(next_field) if next_field else "")

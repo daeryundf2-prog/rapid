@@ -115,6 +115,20 @@ class CloudApiHttpTests(unittest.TestCase):
         capped = self.collect(f"{server.url}/p0", pagination={**self.PAGING, "max_pages": 2})["pagination_execution_profile"]
         self.assertEqual((capped["status"], capped["page_count"], capped["max_pages_reached"]), ("max-pages-reached", 2, True))
 
+    def test_a_page_whose_next_link_cannot_be_read_is_not_the_last(self) -> None:
+        server = self.serve()
+        body = json.dumps({"value": "x" * 200, "nextLink": f"{server.url}/p1"}).encode()
+        server.routes.update({
+            "/cut": lambda _number: (200, {}, body), "/html": lambda _number: (200, {"Content-Type": "text/html"}, b"<p>sign in</p>"),
+            "/damaged": lambda _number: (200, {}, b'{"nextLink": '), "/last": page({"value": []}), "/empty": lambda _number: (204, {}, b""),
+        })
+        for path, status in (("cut", "stopped-truncated-page"), ("html", "stopped-unreadable-page"), ("damaged", "stopped-unreadable-page"),
+                             ("last", "complete"), ("empty", "complete")):
+            with self.subTest(path=path):
+                row = self.collect(f"{server.url}/{path}", limit=100, pagination=self.PAGING)
+                self.assertEqual(row["pagination_execution_profile"]["status"], status)
+                self.assertEqual(row["truncated"], path == "cut")
+
     def test_failed_later_page_marks_the_request_as_failed_and_keeps_the_first(self) -> None:
         server = self.serve(p1=lambda _number: (403, {}, b"{}"))
         server.routes["/p0"] = page({"nextLink": f"{server.url}/p1"})

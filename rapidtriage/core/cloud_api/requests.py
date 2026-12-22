@@ -190,7 +190,12 @@ def execute_request(
         record_pagination_cursor(pagination_profile, next_profile)
         next_url = str(next_profile.get("next_url") or "")
         if not next_url:
-            pagination_profile["status"] = "complete"
+            if page_result["truncated"]:
+                pagination_profile["status"] = "stopped-truncated-page"
+            elif next_profile.get("unreadable_page"):
+                pagination_profile["status"] = "stopped-unreadable-page"
+            else:
+                pagination_profile["status"] = "complete"
             break
         next_url_hash = hashlib.sha256(next_url.encode("utf-8")).hexdigest()
         if next_url_hash in seen_url_hashes:
