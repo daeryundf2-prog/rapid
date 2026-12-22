@@ -19,44 +19,24 @@ from .constants import (
 )
 
 
-def build_large_scale_performance_matrix(
+def _mapping(source: Mapping[str, object], key: str) -> Mapping[str, object]:
+    value = source.get(key)
+    return value if isinstance(value, Mapping) else {}
+
+
+def _large_scale_items(
     *,
     benchmarks: Sequence[Mapping[str, object]],
+    record_counts: Sequence[int],
     case_db_profile: Mapping[str, object],
-    checks: Sequence[Mapping[str, object]],
+    check_passed: Mapping[str, bool],
     max_query_p95_ms: float,
-    memory_cap_bytes: int = 0,
-) -> dict[str, object]:
-    check_passed = {str(item.get("id")): bool(item.get("passed")) for item in checks}
-    record_counts = [int(item.get("record_count") or 0) for item in benchmarks]
-    covered_targets = [
-        {
-            "label": scale_label(target),
-            "target_record_count": target,
-            "covered": any(count >= target for count in record_counts),
-        }
-        for target in LARGE_SCALE_TARGET_RECORD_COUNTS
-    ]
-    fts_assessment = (
-        case_db_profile.get("case_db_fts_optimization")
-        if isinstance(case_db_profile.get("case_db_fts_optimization"), Mapping)
-        else {}
-    )
-    search_diagnostics = (
-        case_db_profile.get("search_diagnostics")
-        if isinstance(case_db_profile.get("search_diagnostics"), Mapping)
-        else {}
-    )
-    cursor_diagnostics = (
-        search_diagnostics.get("cursor_diagnostics")
-        if isinstance(search_diagnostics.get("cursor_diagnostics"), Mapping)
-        else {}
-    )
-    search_index_health = (
-        case_db_profile.get("search_index_health")
-        if isinstance(case_db_profile.get("search_index_health"), Mapping)
-        else {}
-    )
+    memory_cap_bytes: int,
+) -> list[dict[str, object]]:
+    fts_assessment = _mapping(case_db_profile, "case_db_fts_optimization")
+    search_diagnostics = _mapping(case_db_profile, "search_diagnostics")
+    cursor_diagnostics = _mapping(search_diagnostics, "cursor_diagnostics")
+    search_index_health = _mapping(case_db_profile, "search_index_health")
     hash_cache_contract = build_hash_cache_persistence_contract()
     duplicate_contract = build_duplicate_grouping_contract()
     parser_isolation_contract = build_parser_isolation_contract()
@@ -72,7 +52,7 @@ def build_large_scale_performance_matrix(
     search_index_ready = bool(search_index_health.get("ready_for_large_case_search"))
     fts_ready = bool(fts_assessment.get("ready_for_large_case_search") or case_db_search_ready)
 
-    items = [
+    return [
         large_scale_performance_item_row(
             66,
             "100k/1M/10M benchmark gate",
@@ -322,6 +302,34 @@ def build_large_scale_performance_matrix(
         ),
     ]
 
+
+def build_large_scale_performance_matrix(
+    *,
+    benchmarks: Sequence[Mapping[str, object]],
+    case_db_profile: Mapping[str, object],
+    checks: Sequence[Mapping[str, object]],
+    max_query_p95_ms: float,
+    memory_cap_bytes: int = 0,
+) -> dict[str, object]:
+    record_counts = [int(item.get("record_count") or 0) for item in benchmarks]
+    covered_targets = [
+        {
+            "label": scale_label(target),
+            "target_record_count": target,
+            "covered": any(count >= target for count in record_counts),
+        }
+        for target in LARGE_SCALE_TARGET_RECORD_COUNTS
+    ]
+    cursor_diagnostics = _mapping(_mapping(case_db_profile, "search_diagnostics"), "cursor_diagnostics")
+    search_index_health = _mapping(case_db_profile, "search_index_health")
+    items = _large_scale_items(
+        benchmarks=benchmarks,
+        record_counts=record_counts,
+        case_db_profile=case_db_profile,
+        check_passed={str(item.get("id")): bool(item.get("passed")) for item in checks},
+        max_query_p95_ms=max_query_p95_ms,
+        memory_cap_bytes=memory_cap_bytes,
+    )
     commercial_blockers = sorted(
         {blocker for item in items for blocker in item["commercial_grade_blockers"]}
     )
@@ -339,8 +347,8 @@ def build_large_scale_performance_matrix(
             "commercial_blocker_count": len(commercial_blockers),
             "covered_scale_target_count": sum(bool(item["covered"]) for item in covered_targets),
             "case_db_attached": bool(case_db_profile.get("attached")),
-            "case_db_cursor_ready": cursor_ready,
-            "case_db_search_index_ready": search_index_ready,
+            "case_db_cursor_ready": bool(cursor_diagnostics.get("ready")),
+            "case_db_search_index_ready": bool(search_index_health.get("ready_for_large_case_search")),
         },
         "items": items,
         "commercial_grade_blockers": commercial_blockers,
