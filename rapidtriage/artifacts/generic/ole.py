@@ -61,7 +61,6 @@ DOC_SUMMARY_INFORMATION_PIDS = {
     14: "manager",
     15: "company",
 }
-PROPERTY_SET_TIME_KEYS = {"last_printed_at", "created_at", "modified_at"}
 
 
 def parse_property_set(data: bytes) -> list[dict[int, object]]:

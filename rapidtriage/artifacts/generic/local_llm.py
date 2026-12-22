@@ -33,10 +33,12 @@ from .values import (
     normalize_column,
     normalize_sqlite_time,
     optional_text,
-    quote_sqlite_identifier,
     redact_note_preview,
     safe_source_hashes,
     safe_stat,
+    sqlite_rows_query,
+    sqlite_table_columns,
+    sqlite_table_names,
 )
 
 
@@ -165,20 +167,14 @@ def collect_local_llm_sqlite_prompt_candidates(
     emitted = 0
     with snapshot_stack:
         try:
-            table_rows = connection.execute(
-                "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name"
-            ).fetchall()
+            table_names = sqlite_table_names(connection)
         except sqlite3.Error:
             return
-        for table_row in table_rows[:DESKTOP_AI_TABLE_LIMIT]:
+        for table_name in table_names[:DESKTOP_AI_TABLE_LIMIT]:
             if emitted >= LOCAL_LLM_PROMPT_ROW_LIMIT:
                 break
-            table_name = str(table_row["name"])
             try:
-                columns = [
-                    str(row["name"])
-                    for row in connection.execute(f"PRAGMA table_info({quote_sqlite_identifier(table_name)})").fetchall()
-                ]
+                columns = sqlite_table_columns(connection, table_name)
             except sqlite3.Error:
                 continue
             content_column = first_matching_column(
@@ -192,15 +188,7 @@ def collect_local_llm_sqlite_prompt_candidates(
                 columns,
                 ("createdat", "created_at", "created", "timestamp", "time", "date", "updatedat", "updated_at"),
             )
-            selected_columns = ["rowid", content_column]
-            for optional_column in (role_column, created_column):
-                if optional_column and optional_column not in selected_columns:
-                    selected_columns.append(optional_column)
-            sql = (
-                "SELECT "
-                + ", ".join("rowid" if column == "rowid" else quote_sqlite_identifier(column) for column in selected_columns)
-                + f" FROM {quote_sqlite_identifier(table_name)} LIMIT ?"
-            )
+            sql = sqlite_rows_query(table_name, (content_column, role_column, created_column))
             try:
                 rows = connection.execute(sql, (LOCAL_LLM_PROMPT_ROW_LIMIT - emitted,)).fetchall()
             except sqlite3.Error:

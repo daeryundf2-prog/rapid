@@ -5,12 +5,14 @@ from __future__ import annotations
 import datetime as dt
 import re
 import sqlite3
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from pathlib import Path
 
 from ...core.submission import compute_hashes
 from .._shared import sha256_text
 from .constants import LARGE_FILE_HASH_DEFER_BYTES
+
+W3CDTF_ZONE_RE = re.compile(r"(?:Z|[+-]\d{2}:?\d{2})$")
 
 
 def seconds_to_iso_duration(seconds: int) -> str:
@@ -60,6 +62,24 @@ def sqlite_count_rows(connection: sqlite3.Connection, table_name: str) -> int | 
 
 def quote_sqlite_identifier(value: str) -> str:
     return '"' + value.replace('"', '""') + '"'
+
+
+def sqlite_table_names(connection: sqlite3.Connection) -> list[str]:
+    rows = connection.execute(
+        "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name"
+    ).fetchall()
+    return [str(row[0]) for row in rows]
+
+
+def sqlite_table_columns(connection: sqlite3.Connection, table_name: str) -> list[str]:
+    rows = connection.execute(f"PRAGMA table_info({quote_sqlite_identifier(table_name)})").fetchall()
+    return [str(row[1]) for row in rows]
+
+
+def sqlite_rows_query(table_name: str, columns: Iterable[str]) -> str:
+    """Query for ``rowid`` and the named columns, each once, with the row limit as its parameter."""
+    selected = ", ".join(quote_sqlite_identifier(column) for column in dict.fromkeys(columns) if column)
+    return f"SELECT rowid, {selected} FROM {quote_sqlite_identifier(table_name)} LIMIT ?"
 
 
 def safe_source_hashes(path: Path) -> dict[str, str]:

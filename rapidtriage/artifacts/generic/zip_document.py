@@ -11,8 +11,7 @@ from xml.etree import ElementTree as ET
 
 from ...core.safe_xml import UnsafeXmlError, safe_xml_fromstring
 from .constants import ODF_META_PATHS, OOXML_PROPS_PATHS, OOXML_VBA_PATHS
-from .pdf import W3CDTF_ZONE_RE
-from .values import seconds_to_iso_duration, unique_values
+from .values import W3CDTF_ZONE_RE, seconds_to_iso_duration, unique_values
 
 
 def zip_document_profile(path: Path, suffix: str) -> dict[str, object]:

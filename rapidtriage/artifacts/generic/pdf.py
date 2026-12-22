@@ -8,10 +8,7 @@ import re
 import zlib
 from pathlib import Path
 
-from .values import unique_values
-
-W3CDTF_ZONE_RE = re.compile(r"(?:Z|[+-]\d{2}:?\d{2})$")
-
+from .values import W3CDTF_ZONE_RE, unique_values
 
 PDF_INFO_KEYS = {
     "Title": "title",

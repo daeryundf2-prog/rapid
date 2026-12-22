@@ -7,8 +7,6 @@ import struct
 from collections.abc import Sequence
 
 CFB_MAGIC = bytes.fromhex("d0cf11e0a1b11ae1")
-CFB_FREE = 0xFFFFFFFF
-CFB_END_OF_CHAIN = 0xFFFFFFFE
 CFB_MAX_REGULAR = 0xFFFFFFFA
 
 

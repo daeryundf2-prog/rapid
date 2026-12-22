@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import sqlite3
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 
 from ...core.models import ArtifactRecord
@@ -27,10 +27,11 @@ from .values import (
     normalize_column,
     normalize_sqlite_time,
     optional_text,
-    quote_sqlite_identifier,
     redact_note_preview,
     safe_source_hashes,
     sqlite_count_rows,
+    sqlite_table_columns,
+    sqlite_table_names,
 )
 
 
@@ -39,6 +40,106 @@ def collect_sticky_notes(root: Path) -> Iterable[ArtifactRecord]:
         if path.name.lower() != "plum.sqlite":
             continue
         yield from collect_sticky_notes_sqlite(path)
+
+
+def _sticky_note_record(
+    path: Path,
+    row: sqlite3.Row,
+    text: str,
+    *,
+    columns: Mapping[str, str],
+    table_name: str,
+    source_index: int,
+    source_hashes: dict[str, str],
+    schema_profile: dict[str, object],
+) -> ArtifactRecord:
+    is_deleted = boolish(row[columns["deleted"]]) if columns["deleted"] else False
+    account_hint = optional_text(row[columns["account"]]) if columns["account"] else ""
+    return ArtifactRecord(
+        provider=PROVIDER_NAME,
+        artifact_type="sticky-note",
+        path=str(path.resolve()),
+        supported=True,
+        details={
+            "parser": "sticky-notes-plum",
+            "parser_version": PARSER_VERSION,
+            "source_path": str(path.resolve()),
+            "source_hashes": source_hashes,
+            "source_table": table_name,
+            "source_index": source_index,
+            "rowid": row["rowid"],
+            "created_at": normalize_sqlite_time(row[columns["created"]]) if columns["created"] else "",
+            "updated_at": normalize_sqlite_time(row[columns["updated"]]) if columns["updated"] else "",
+            "is_deleted": is_deleted,
+            "account_hint": account_hint,
+            "color_hint": optional_text(row[columns["color"]]) if columns["color"] else "",
+            "text_preview": redact_note_preview(text),
+            "text_sha256": sha256_text(text),
+            "text_length": len(text),
+            "sticky_note_schema_profile": schema_profile,
+            "sticky_note_review_profile": sticky_note_review_profile(
+                text=text,
+                is_deleted=is_deleted,
+                account_hint=account_hint,
+                source_table=table_name,
+                recovered=False,
+            ),
+            "coverage_status": "plum-sqlite-row-normalized",
+            "validation_required": True,
+            "commercial_grade_ready": False,
+            "commercial_grade_blockers": sticky_notes_blockers(),
+            "risk_flags": sticky_note_risk_flags(text, is_deleted, account_hint=account_hint),
+        },
+    )
+
+
+def _recovery_candidate_record(
+    path: Path,
+    candidate: Mapping[str, object],
+    *,
+    source_index: int,
+    source_hashes: dict[str, str],
+    schema_profile: dict[str, object],
+) -> ArtifactRecord:
+    text = str(candidate["text"])
+    account_hint = str(candidate.get("account_hint", ""))
+    return ArtifactRecord(
+        provider=PROVIDER_NAME,
+        artifact_type="sticky-note-recovery-candidate",
+        path=str(path.resolve()),
+        supported=True,
+        details={
+            "parser": "sticky-notes-plum",
+            "parser_version": PARSER_VERSION,
+            "source_path": str(path.resolve()),
+            "source_hashes": source_hashes,
+            "source_index": source_index,
+            "source_offset": candidate["source_offset"],
+            "encoding": candidate["encoding"],
+            "recovery_method": candidate["recovery_method"],
+            "recovery_reason": candidate["recovery_reason"],
+            "text_preview": redact_note_preview(text),
+            "text_sha256": sha256_text(text),
+            "text_length": len(text),
+            "sticky_note_schema_profile": schema_profile,
+            "sticky_note_review_profile": sticky_note_review_profile(
+                text=text,
+                is_deleted=True,
+                account_hint=account_hint,
+                source_table="bounded-string-scan",
+                recovered=True,
+            ),
+            "coverage_status": "plum-sqlite-bounded-string-recovery-candidate",
+            "validation_required": True,
+            "commercial_grade_ready": False,
+            "commercial_grade_blockers": sticky_notes_blockers(),
+            "risk_flags": sticky_note_risk_flags(
+                text,
+                True,
+                account_hint=account_hint,
+            ),
+        },
+    )
 
 
 def collect_sticky_notes_sqlite(path: Path) -> Iterable[ArtifactRecord]:
@@ -80,11 +181,13 @@ def collect_sticky_notes_sqlite(path: Path) -> Iterable[ArtifactRecord]:
             text_column = first_matching_column(columns, ("text", "content", "body", "note", "plain", "payload"))
             if not text_column:
                 continue
-            created_column = first_matching_column(columns, ("createdat", "created", "createtime", "creationtime"))
-            updated_column = first_matching_column(columns, ("updatedat", "updated", "modified", "modifiedtime", "lastmodified"))
-            deleted_column = first_matching_column(columns, ("isdeleted", "deleted", "trashed"))
-            color_column = first_matching_column(columns, ("color", "theme"))
-            account_column = first_matching_column(columns, ("account", "user", "userid", "email"))
+            note_columns = {
+                "created": first_matching_column(columns, ("createdat", "created", "createtime", "creationtime")),
+                "updated": first_matching_column(columns, ("updatedat", "updated", "modified", "modifiedtime", "lastmodified")),
+                "deleted": first_matching_column(columns, ("isdeleted", "deleted", "trashed")),
+                "color": first_matching_column(columns, ("color", "theme")),
+                "account": first_matching_column(columns, ("account", "user", "userid", "email")),
+            }
             sql = f'SELECT rowid, * FROM "{table_name}" LIMIT ?'
             try:
                 rows = connection.execute(sql, (STICKY_NOTE_ROW_LIMIT - emitted,)).fetchall()
@@ -94,102 +197,37 @@ def collect_sticky_notes_sqlite(path: Path) -> Iterable[ArtifactRecord]:
                 text = optional_text(row[text_column])
                 if not text.strip():
                     continue
-                text_hash = sha256_text(text)
-                live_note_hashes.add(text_hash)
+                live_note_hashes.add(sha256_text(text))
                 emitted += 1
-                is_deleted = boolish(row[deleted_column]) if deleted_column else False
-                account_hint = optional_text(row[account_column]) if account_column else ""
-                yield ArtifactRecord(
-                    provider=PROVIDER_NAME,
-                    artifact_type="sticky-note",
-                    path=str(path.resolve()),
-                    supported=True,
-                    details={
-                        "parser": "sticky-notes-plum",
-                        "parser_version": PARSER_VERSION,
-                        "source_path": str(path.resolve()),
-                        "source_hashes": source_hashes,
-                        "source_table": table_name,
-                        "source_index": emitted - 1,
-                        "rowid": row["rowid"],
-                        "created_at": normalize_sqlite_time(row[created_column]) if created_column else "",
-                        "updated_at": normalize_sqlite_time(row[updated_column]) if updated_column else "",
-                        "is_deleted": is_deleted,
-                        "account_hint": account_hint,
-                        "color_hint": optional_text(row[color_column]) if color_column else "",
-                        "text_preview": redact_note_preview(text),
-                        "text_sha256": text_hash,
-                        "text_length": len(text),
-                        "sticky_note_schema_profile": schema_profile,
-                        "sticky_note_review_profile": sticky_note_review_profile(
-                            text=text,
-                            is_deleted=is_deleted,
-                            account_hint=account_hint,
-                            source_table=table_name,
-                            recovered=False,
-                        ),
-                        "coverage_status": "plum-sqlite-row-normalized",
-                        "validation_required": True,
-                        "commercial_grade_ready": False,
-                        "commercial_grade_blockers": sticky_notes_blockers(),
-                        "risk_flags": sticky_note_risk_flags(text, is_deleted, account_hint=account_hint),
-                    },
+                yield _sticky_note_record(
+                    path,
+                    row,
+                    text,
+                    columns=note_columns,
+                    table_name=table_name,
+                    source_index=emitted - 1,
+                    source_hashes=source_hashes,
+                    schema_profile=schema_profile,
                 )
         for candidate_index, candidate in enumerate(sticky_note_recovery_candidates(path, live_note_hashes)):
-            yield ArtifactRecord(
-                provider=PROVIDER_NAME,
-                artifact_type="sticky-note-recovery-candidate",
-                path=str(path.resolve()),
-                supported=True,
-                details={
-                    "parser": "sticky-notes-plum",
-                    "parser_version": PARSER_VERSION,
-                    "source_path": str(path.resolve()),
-                    "source_hashes": source_hashes,
-                    "source_index": candidate_index,
-                    "source_offset": candidate["source_offset"],
-                    "encoding": candidate["encoding"],
-                    "recovery_method": candidate["recovery_method"],
-                    "recovery_reason": candidate["recovery_reason"],
-                    "text_preview": redact_note_preview(str(candidate["text"])),
-                    "text_sha256": sha256_text(str(candidate["text"])),
-                    "text_length": len(str(candidate["text"])),
-                    "sticky_note_schema_profile": schema_profile,
-                    "sticky_note_review_profile": sticky_note_review_profile(
-                        text=str(candidate["text"]),
-                        is_deleted=True,
-                        account_hint=str(candidate.get("account_hint", "")),
-                        source_table="bounded-string-scan",
-                        recovered=True,
-                    ),
-                    "coverage_status": "plum-sqlite-bounded-string-recovery-candidate",
-                    "validation_required": True,
-                    "commercial_grade_ready": False,
-                    "commercial_grade_blockers": sticky_notes_blockers(),
-                    "risk_flags": sticky_note_risk_flags(
-                        str(candidate["text"]),
-                        True,
-                        account_hint=str(candidate.get("account_hint", "")),
-                    ),
-                },
+            yield _recovery_candidate_record(
+                path,
+                candidate,
+                source_index=candidate_index,
+                source_hashes=source_hashes,
+                schema_profile=schema_profile,
             )
 
 
 def sticky_note_candidate_tables(connection: sqlite3.Connection) -> list[tuple[str, list[str]]]:
     try:
-        table_rows = connection.execute(
-            "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name"
-        ).fetchall()
+        table_names = sqlite_table_names(connection)
     except sqlite3.Error:
         return []
     candidates: list[tuple[str, list[str]]] = []
-    for table_row in table_rows:
-        table_name = str(table_row[0])
+    for table_name in table_names:
         try:
-            columns = [
-                str(row[1])
-                for row in connection.execute(f"PRAGMA table_info({quote_sqlite_identifier(table_name)})").fetchall()
-            ]
+            columns = sqlite_table_columns(connection, table_name)
         except sqlite3.Error:
             continue
         normalized = {normalize_column(column) for column in columns}
@@ -204,19 +242,13 @@ def sticky_notes_schema_profile(
 ) -> dict[str, object]:
     candidate_names = {table_name for table_name, _columns in candidate_tables}
     try:
-        table_rows = connection.execute(
-            "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name"
-        ).fetchall()
+        table_names = sqlite_table_names(connection)
     except sqlite3.Error:
-        table_rows = []
+        table_names = []
     table_profiles: list[dict[str, object]] = []
-    for table_row in table_rows[:30]:
-        table_name = str(table_row[0])
+    for table_name in table_names[:30]:
         try:
-            columns = [
-                str(row[1])
-                for row in connection.execute(f"PRAGMA table_info({quote_sqlite_identifier(table_name)})").fetchall()
-            ]
+            columns = sqlite_table_columns(connection, table_name)
         except sqlite3.Error:
             columns = []
         table_profiles.append(
@@ -241,12 +273,12 @@ def sticky_notes_schema_profile(
     return {
         "profile_version": "sticky-notes-schema-profile-v1",
         "database_open_status": "opened",
-        "table_count": len(table_rows),
+        "table_count": len(table_names),
         "bounded_table_count": len(table_profiles),
         "candidate_note_table_count": len(candidate_tables),
         "candidate_note_tables": [table_name for table_name, _columns in candidate_tables],
         "tables": table_profiles,
-        "truncated_tables": len(table_rows) > len(table_profiles),
+        "truncated_tables": len(table_names) > len(table_profiles),
         "validation_required": True,
         "validation_guidance": (
             "Schema profile identifies plausible Sticky Notes tables and columns. Confirm app version, account/device "

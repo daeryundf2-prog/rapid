@@ -29,11 +29,13 @@ from .values import (
     normalize_column,
     normalize_sqlite_time,
     optional_text,
-    quote_sqlite_identifier,
     redact_note_preview,
     safe_source_hashes,
     safe_stat,
     sqlite_count_rows,
+    sqlite_rows_query,
+    sqlite_table_columns,
+    sqlite_table_names,
 )
 
 
@@ -47,6 +49,7 @@ def collect_desktop_ai_app_inventory(root: Path) -> Iterable[ArtifactRecord]:
         stat_result = safe_stat(path)
         sqlite_profile = desktop_ai_sqlite_profile(path)
         message_tables = sqlite_profile.get("message_table_candidates", []) if isinstance(sqlite_profile, Mapping) else []
+        source_hashes = safe_source_hashes(path)
         yield ArtifactRecord(
             provider=PROVIDER_NAME,
             artifact_type="desktop-ai-app-artifact",
@@ -56,7 +59,7 @@ def collect_desktop_ai_app_inventory(root: Path) -> Iterable[ArtifactRecord]:
                 "parser": "desktop-ai-app-inventory",
                 "parser_version": PARSER_VERSION,
                 "source_path": str(path.resolve()),
-                "source_hashes": safe_source_hashes(path),
+                "source_hashes": source_hashes,
                 "product_hint": product,
                 "artifact_role": desktop_ai_app_role(path),
                 "source_size": stat_result.get("size", 0),
@@ -78,7 +81,7 @@ def collect_desktop_ai_app_inventory(root: Path) -> Iterable[ArtifactRecord]:
             path=path,
             product=product,
             sqlite_profile=sqlite_profile,
-            source_hashes=safe_source_hashes(path),
+            source_hashes=source_hashes,
         )
 
 
@@ -127,15 +130,7 @@ def collect_desktop_ai_conversation_candidates(
                 columns,
                 ("conversationid", "conversation_id", "chatid", "chat_id", "threadid", "thread_id", "sessionid"),
             )
-            selected_columns = ["rowid", content_column]
-            for optional_column in (role_column, created_column, conversation_column):
-                if optional_column and optional_column not in selected_columns:
-                    selected_columns.append(optional_column)
-            sql = (
-                "SELECT "
-                + ", ".join("rowid" if column == "rowid" else quote_sqlite_identifier(column) for column in selected_columns)
-                + f" FROM {quote_sqlite_identifier(table_name)} LIMIT ?"
-            )
+            sql = sqlite_rows_query(table_name, (content_column, role_column, created_column, conversation_column))
             try:
                 rows = connection.execute(sql, (DESKTOP_AI_MESSAGE_ROW_LIMIT - emitted,)).fetchall()
             except sqlite3.Error:
@@ -234,18 +229,12 @@ def desktop_ai_sqlite_profile(path: Path) -> dict[str, object]:
     message_candidates: list[dict[str, object]] = []
     with snapshot_stack:
         try:
-            table_rows = connection.execute(
-                "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name"
-            ).fetchall()
+            table_names = sqlite_table_names(connection)
         except sqlite3.Error as exc:
             return {"database_open_status": "schema-read-failed", "error": str(exc)}
-        for table_row in table_rows[:DESKTOP_AI_TABLE_LIMIT]:
-            table_name = str(table_row["name"])
+        for table_name in table_names[:DESKTOP_AI_TABLE_LIMIT]:
             try:
-                columns = [
-                    str(row["name"])
-                    for row in connection.execute(f"PRAGMA table_info({quote_sqlite_identifier(table_name)})").fetchall()
-                ]
+                columns = sqlite_table_columns(connection, table_name)
             except sqlite3.Error:
                 columns = []
             row_count = sqlite_count_rows(connection, table_name)
@@ -256,11 +245,11 @@ def desktop_ai_sqlite_profile(path: Path) -> dict[str, object]:
                 message_candidates.append(table_profile)
     return {
         "database_open_status": "opened",
-        "table_count": len(table_rows),
+        "table_count": len(table_names),
         "bounded_table_count": len(tables),
         "tables": tables,
         "message_table_candidates": message_candidates,
-        "truncated_tables": len(table_rows) > DESKTOP_AI_TABLE_LIMIT,
+        "truncated_tables": len(table_names) > DESKTOP_AI_TABLE_LIMIT,
     }
 
 
