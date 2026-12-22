@@ -1525,7 +1525,7 @@ def _write_user_profile_fixtures(profile_path: Path, reg_path: Path) -> None:
 "PasswordLastSet"="2024-03-15T12:34:56Z"
 "UserAccountControl"=dword:00000200
 "AdminCount"=dword:00000001
-"F"=hex:{sam_f_reg_hex(last_logon=datetime(2024, 4, 1, 1, 2, 3, tzinfo=timezone.utc), password_last_set=datetime(2024, 3, 15, 12, 34, 56, tzinfo=timezone.utc), rid=1001, uac=0x0200)}
+"F"=hex:{sam_f_reg_hex(last_logon=datetime(2024, 4, 1, 1, 2, 3, tzinfo=timezone.utc), password_last_set=datetime(2024, 3, 15, 12, 34, 56, tzinfo=timezone.utc), rid=1001, uac=0x0010)}
 "V"=hex:{sam_v_reg_hex("alice", "Alice Example")}
 """,
         encoding="utf-16",

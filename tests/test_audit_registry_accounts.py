@@ -167,5 +167,42 @@ class SamNameTests(CollectorTestCase):
         self.assertEqual([record.details["user_name"] for record in records], ["kim"])
 
 
+class ExportedAccountControlTests(unittest.TestCase):
+    def test_f_value_holds_samr_user_account_codes(self) -> None:
+        """[MS-SAMR] 2.2.1.12: the bits stored at F+0x38 are USER_ACCOUNT codes, not the UF_ flags of
+        userAccountControl (disabled is 0x1, a normal account 0x10, auto-locked 0x400)."""
+        from rapidtriage.artifacts.windows.os_account.sam_values import (
+            decode_sam_f_value,
+        )
+
+        cases = {
+            0x0010: ["NORMAL_ACCOUNT"],
+            0x0011: ["ACCOUNTDISABLE", "NORMAL_ACCOUNT"],
+            0x0214: ["PASSWD_NOTREQD", "NORMAL_ACCOUNT", "DONT_EXPIRE_PASSWORD"],
+            0x0410: ["LOCKOUT", "NORMAL_ACCOUNT"],
+            0x0012: ["HOMEDIR_REQUIRED", "NORMAL_ACCOUNT"],
+        }
+        for acb, expected in cases.items():
+            raw = bytearray(0x50)
+            struct.pack_into("<IIH", raw, 0x30, 1001, 513, acb)
+            with self.subTest(acb=hex(acb)):
+                self.assertCountEqual(decode_sam_f_value(bytes(raw))["user_account_control_flags"], expected)
+
+    def test_disabled_account_of_an_export(self) -> None:
+        from rapidtriage.artifacts.windows.os_account.reg_hints import (
+            parse_registry_hints,
+        )
+
+        key = "HKEY_LOCAL_MACHINE\\SAM\\SAM\\Domains\\Account\\Users\\000003E9"
+        for acb, disabled in ((0x0215, True), (0x0214, False)):
+            raw = bytearray(0x50)
+            struct.pack_into("<IIH", raw, 0x30, 1001, 513, acb)
+            text = f'Windows Registry Editor Version 5.00\r\n\r\n[{key}]\r\n"F"=hex:{octets(bytes(raw))}\r\n'
+            with self.subTest(acb=hex(acb)):
+                account = parse_registry_hints(text)["account_lifecycle_hints"][key]
+                self.assertEqual(account["account_disabled_hint"], disabled)
+                self.assertNotIn("LOCKOUT", account["uac_flags"])
+
+
 if __name__ == "__main__":
     unittest.main()

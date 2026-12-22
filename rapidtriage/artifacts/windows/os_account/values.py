@@ -81,6 +81,29 @@ def user_account_control_flags(value: int) -> list[str]:
     return [label for bit, label in flags.items() if value & bit]
 
 
+def sam_account_flags(value: int) -> list[str]:
+    """Names, as in userAccountControl, of the USER_ACCOUNT codes in the SAM F value ([MS-SAMR] 2.2.1.12)."""
+    flags = {
+        0x0001: "ACCOUNTDISABLE",
+        0x0002: "HOMEDIR_REQUIRED",
+        0x0004: "PASSWD_NOTREQD",
+        0x0008: "TEMP_DUPLICATE_ACCOUNT",
+        0x0010: "NORMAL_ACCOUNT",
+        0x0020: "MNS_LOGON_ACCOUNT",
+        0x0040: "INTERDOMAIN_TRUST_ACCOUNT",
+        0x0080: "WORKSTATION_TRUST_ACCOUNT",
+        0x0100: "SERVER_TRUST_ACCOUNT",
+        0x0200: "DONT_EXPIRE_PASSWORD",
+        0x0400: "LOCKOUT",
+        0x0800: "ENCRYPTED_TEXT_PWD_ALLOWED",
+        0x1000: "SMARTCARD_REQUIRED",
+        0x2000: "TRUSTED_FOR_DELEGATION",
+        0x4000: "NOT_DELEGATED",
+        0x8000: "USE_DES_KEY_ONLY",
+    }
+    return [label for bit, label in flags.items() if value & bit]
+
+
 def parse_reg_binary(value: str) -> bytes:
     text = value.strip()
     if ":" in text:

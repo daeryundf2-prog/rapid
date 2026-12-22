@@ -7,7 +7,7 @@ from .constants import SAM_V_DATA_BASE_OFFSET, SAM_V_STRING_LAYOUT
 from .values import (
     extract_utf16le_strings,
     parse_reg_binary,
-    user_account_control_flags,
+    sam_account_flags,
 )
 
 
@@ -60,10 +60,10 @@ def decode_sam_f_value(raw: bytes) -> dict[str, object]:
         if 0 < primary_group < 0x10000000:
             result["primary_group_rid_candidate"] = primary_group
     if len(raw) >= 0x3C:
-        uac = int.from_bytes(raw[0x38:0x3C], "little", signed=False)
-        if uac:
-            result["user_account_control_candidate"] = uac
-            result["user_account_control_flags"] = user_account_control_flags(uac)
+        acb = int.from_bytes(raw[0x38:0x3A], "little", signed=False)
+        if acb:
+            result["user_account_control_candidate"] = acb
+            result["user_account_control_flags"] = sam_account_flags(acb)
     if len(raw) >= 0x44:
         result["country_code_candidate"] = int.from_bytes(raw[0x3C:0x3E], "little", signed=False)
         result["bad_password_count_candidate"] = int.from_bytes(raw[0x40:0x42], "little", signed=False)
