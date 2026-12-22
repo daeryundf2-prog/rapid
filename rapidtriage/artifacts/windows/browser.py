@@ -84,6 +84,7 @@ CHROMIUM_SINGLE_PROFILE_ROOTS: tuple[tuple[str, Sequence[str], Sequence[str]], .
         ("AppData", "Local", "Opera Software", "Opera GX Stable"),
     ),
 )
+PROVIDER_NAME = "windows-browser-artifacts"
 FIREFOX_PROFILE_ROOT = ("AppData", "Roaming", "Mozilla", "Firefox", "Profiles")
 PARSER_VERSION = "windows-browser-v9"
 FUNCTIONAL_SOURCE_BATCH_ID = "commercial-uplift-046-050"
@@ -346,7 +347,7 @@ AI_TRANSCRIPT_BLOCKERS = [
 
 class WindowsBrowserArtifactsProvider:
     collector_kind = "browser"
-    name = "windows-browser-artifacts"
+    name = PROVIDER_NAME
     description = "Windows browser history/download collectors backed by real profile files"
     target_platform = "windows"
 
@@ -756,7 +757,7 @@ def collect_webcachev01_artifacts(root: Path) -> Iterable[ArtifactRecord]:
         decoded = decode_webcache(path)
         decode_summary = decoded.summary()
         yield ArtifactRecord(
-            provider=WindowsBrowserArtifactsProvider.name,
+            provider=PROVIDER_NAME,
             artifact_type="webcachev01-ese-file",
             path=str(path.resolve()),
             supported=True,
@@ -806,7 +807,7 @@ def collect_webcachev01_artifacts(root: Path) -> Iterable[ArtifactRecord]:
             },
         )
         context = BrowserRowContext(
-            provider=WindowsBrowserArtifactsProvider.name,
+            provider=PROVIDER_NAME,
             user=evidence_user_name(path, root) or str(profile.get("profile_name") or ""),
             browser="ie-edge-legacy",
             profile="WebCacheV01",
@@ -922,7 +923,7 @@ def collect_desktop_cloud_sync_db_artifacts(root: Path) -> Iterable[ArtifactReco
         source_hashes = safe_browser_file_hashes(path)
         sync_provider = infer_cloud_sync_provider(path)
         yield ArtifactRecord(
-            provider=WindowsBrowserArtifactsProvider.name,
+            provider=PROVIDER_NAME,
             artifact_type="desktop-cloud-sync-db",
             path=str(path.resolve()),
             supported=True,
@@ -987,14 +988,14 @@ def collect_ai_service_export_artifacts(
             yield from collect_ai_service_export_archive_artifacts(
                 path,
                 root=root,
-                provider=provider or WindowsBrowserArtifactsProvider.name,
+                provider=provider or PROVIDER_NAME,
                 parser_version=parser_version or PARSER_VERSION,
             )
             continue
         record = build_ai_service_export_artifact(
             path,
             root=root,
-            provider=provider or WindowsBrowserArtifactsProvider.name,
+            provider=provider or PROVIDER_NAME,
             parser_version=parser_version or PARSER_VERSION,
         )
         if record:
@@ -1010,7 +1011,7 @@ def collect_ai_service_export_archive_artifacts(
     archive_path: Path,
     *,
     root: Path,
-    provider: str = WindowsBrowserArtifactsProvider.name,
+    provider: str = PROVIDER_NAME,
     parser_version: str = PARSER_VERSION,
 ) -> Iterable[ArtifactRecord]:
     try:
@@ -1066,7 +1067,7 @@ def build_ai_service_export_artifact(
     path: Path,
     *,
     root: Path,
-    provider: str = WindowsBrowserArtifactsProvider.name,
+    provider: str = PROVIDER_NAME,
     parser_version: str = PARSER_VERSION,
 ) -> ArtifactRecord | None:
     try:
@@ -1099,7 +1100,7 @@ def build_ai_service_export_artifact_from_bytes(
     data: bytes,
     *,
     root: Path,
-    provider: str = WindowsBrowserArtifactsProvider.name,
+    provider: str = PROVIDER_NAME,
     parser_version: str = PARSER_VERSION,
     source_suffix: str,
     source_size: int,
@@ -1938,7 +1939,7 @@ def collect_desktop_cloud_sync_row_candidates(
                     emitted += 1
                     row_profile = desktop_cloud_sync_row_profile(values, semantic_hints)
                     yield ArtifactRecord(
-                        provider=WindowsBrowserArtifactsProvider.name,
+                        provider=PROVIDER_NAME,
                         artifact_type="desktop-cloud-sync-row-candidate",
                         path=str(path.resolve()),
                         supported=True,
