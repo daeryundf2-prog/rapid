@@ -18,7 +18,12 @@ from ..registry_depth import (
     read_export_snapshot,
 )
 from ..registry_engine import registry_engine_row_fields
-from .constants import MAX_HIVE_STRING_SCAN_BYTES, MAX_HIVE_STRINGS, PROVIDER_NAME
+from .constants import (
+    MAX_COMPONENTS_RECOVERY_CELLS,
+    MAX_HIVE_STRING_SCAN_BYTES,
+    MAX_HIVE_STRINGS,
+    PROVIDER_NAME,
+)
 from .hive import (
     NativeRegistryHive,
     iter_registry_free_cell_candidates,
@@ -168,14 +173,15 @@ def collect_registry_hive(
         strings_record = _hive_strings_record(path, hive, stat_result.st_size, recovery_candidates, metadata, source_hashes)
         if strings_record is not None:
             yield strings_record
-        for candidate in free_candidates:
+        shown_candidates = shown_free_cells(path, free_candidates)
+        for candidate in shown_candidates:
             yield build_registry_deleted_cell_record(path, candidate, metadata, source_hashes)
         recovery_index = _RegistryRecoveryIndex(recovery_candidates)
         yield from build_registry_key_recovery_records(
-            path, recovery_candidates, metadata, source_hashes, mount=row_context.mount, index=recovery_index
+            path, shown_candidates, metadata, source_hashes, mount=row_context.mount, index=recovery_index
         )
         yield from build_registry_value_recovery_records(
-            path, hive._data, recovery_candidates, metadata, source_hashes, mount=row_context.mount, index=recovery_index
+            path, hive._data, shown_candidates, metadata, source_hashes, mount=row_context.mount, index=recovery_index
         )
         metadata["native_walk"] = {
             "reader": "native-regf-tree-walk",
@@ -191,6 +197,7 @@ def collect_registry_hive(
             if keys_examined
             else None,
             "free_cell_candidate_count": len(free_candidates),
+            "free_cell_shown_count": len(shown_candidates),
             "semantic_row_counts": dict(sorted(semantic_counts.items())),
             "registry_depth": depth_stats.summary(),
             "hive_completeness": completeness,
@@ -218,6 +225,13 @@ def collect_registry_hive(
                 **registry_engine_row_fields(hive.engine_status),
             }
         )
+        if len(shown_candidates) < len(free_candidates):
+            record.details["deleted_cell_rows_truncated"] = True
+            record.details["deleted_cell_row_disclosure"] = (
+                f"삭제된 셀 {len(free_candidates):,}개를 찾았고 그중 {len(shown_candidates):,}개만 행으로 표시합니다"
+                f"(COMPONENTS 하이브는 Windows 구성 요소 서비스 기록이라 최대 {MAX_COMPONENTS_RECOVERY_CELLS:,}개). "
+                "나머지는 개수만 기록합니다."
+            )
         if completeness["status"] != "complete":
             record.details["risk_flags"] = sorted({*record.details["risk_flags"], f"registry-hive-{completeness['status']}"})
         record.details["native_header"] = {
@@ -226,6 +240,17 @@ def collect_registry_hive(
         yield record
     finally:
         hive.close()
+
+
+def shown_free_cells(path: Path, candidates: list[dict[str, object]]) -> list[dict[str, object]]:
+    """The deleted cells that get rows: all of them, but at most ``MAX_COMPONENTS_RECOVERY_CELLS`` of a COMPONENTS hive.
+
+    Cells that still have their own free cell come first, then those inside a joined one; the order stays the file order.
+    """
+    if path.name.upper() != "COMPONENTS" or len(candidates) <= MAX_COMPONENTS_RECOVERY_CELLS:
+        return candidates
+    ranked = sorted(candidates, key=lambda item: item["cell_scan_method"] == "merged-free-cell")
+    return sorted(ranked[:MAX_COMPONENTS_RECOVERY_CELLS], key=lambda item: int(item["cell_offset"]))
 
 
 def _hive_strings_record(
