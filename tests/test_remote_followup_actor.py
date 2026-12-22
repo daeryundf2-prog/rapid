@@ -881,7 +881,7 @@ class RemovedRunsLogTests(unittest.TestCase):
 
         output_dir = self.root / "active-out"
         request = RunRequest(root=str(self.output), mode="fraud", output_dir=str(output_dir))
-        with mock.patch("rapidtriage.core.jobs.execute_run_request", paused):
+        with mock.patch("rapidtriage.core.jobs.store.execute_run_request", paused):
             job = store.submit(request)
             future = store.completion_future(job.run_id)
             try:

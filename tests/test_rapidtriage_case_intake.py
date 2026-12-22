@@ -350,7 +350,7 @@ class CaseIntakeApiTests(unittest.TestCase):
         case = self.create_case(case_root=str(self.temp / "case-folder"))
         evidence = self.client.post(f"/api/cases/{case['case_id']}/evidence", json={
             "evidence_number": "E-01", "source_type": "folder", "path": str(self.evidence_dir)}).json()["evidence"]
-        with patch("rapidtriage.core.jobs.execute_run_request", side_effect=fake_execute):
+        with patch("rapidtriage.core.jobs.store.execute_run_request", side_effect=fake_execute):
             response = self.client.post(f"/api/cases/{case['case_id']}/runs", json={
                 "evidence_citation_id": evidence["citation_id"], "mode": "fraud", "read_only": True,
                 "max_file_count": 500, "wait": True})
@@ -590,7 +590,7 @@ class CaseIntakeApiTests(unittest.TestCase):
         self.assertIn("같은 출력 폴더를 쓰는 처리 작업(busy0001)", clash.json()["detail"])
         # A finished run in that folder does not block (only queued/running ones do).
         busy.status = "completed"
-        with patch("rapidtriage.core.jobs.execute_run_request", side_effect=fake_execute):
+        with patch("rapidtriage.core.jobs.store.execute_run_request", side_effect=fake_execute):
             ok = self.client.post(url, json={"evidence_citation_id": first["citation_id"], "mode": "fraud",
                                              "output_dir": str(shared), "wait": True})
         self.assertEqual(ok.status_code, 202, ok.text)
@@ -805,7 +805,7 @@ class CaseIntakeApiTests(unittest.TestCase):
     def test_review5_case_run_records_snapshot_file_in_audit(self) -> None:
         case = self.create_case()
         evidence = self.add_folder_evidence(case)
-        with patch("rapidtriage.core.jobs.execute_run_request", side_effect=fake_execute):
+        with patch("rapidtriage.core.jobs.store.execute_run_request", side_effect=fake_execute):
             response = self.client.post(f"/api/cases/{case['case_id']}/runs", json={
                 "evidence_citation_id": evidence["citation_id"], "mode": "fraud", "wait": True})
         self.assertEqual(response.status_code, 202, response.text)
@@ -993,7 +993,7 @@ class CaseIntakeApiTests(unittest.TestCase):
     def test_review13_default_wait_false_case_run(self) -> None:
         case = self.create_case(case_root=str(self.temp / "case-folder"))
         evidence = self.add_folder_evidence(case)
-        with patch("rapidtriage.core.jobs.execute_run_request", side_effect=fake_execute):
+        with patch("rapidtriage.core.jobs.store.execute_run_request", side_effect=fake_execute):
             response = self.client.post(f"/api/cases/{case['case_id']}/runs", json={
                 "evidence_citation_id": evidence["citation_id"], "mode": "fraud"})
             self.assertEqual(response.status_code, 202, response.text)
@@ -1029,7 +1029,7 @@ class CaseIntakeApiTests(unittest.TestCase):
             output_dir.mkdir(parents=True, exist_ok=True)
             return json.loads(write_run(output_dir, Path(request.root)).read_text(encoding="utf-8"))
 
-        with patch("rapidtriage.core.jobs.execute_run_request", side_effect=execute_default):
+        with patch("rapidtriage.core.jobs.store.execute_run_request", side_effect=execute_default):
             response = self.client.post(f"/api/cases/{case['case_id']}/runs", json={
                 "evidence_citation_id": evidence["citation_id"], "mode": "fraud", "wait": True})
         self.assertEqual(response.status_code, 202, response.text)
@@ -1043,7 +1043,7 @@ class CaseIntakeApiTests(unittest.TestCase):
         self.assertEqual(case_folder.name, "rapidtriage-case-2026-고단-1234")
         self.assertTrue(snapshot_file.parent.name.startswith("E-01-rapidtriage-run-fraud-"))
         # WHY: a second run of the same case and evidence lands in the same case folder.
-        with patch("rapidtriage.core.jobs.execute_run_request", side_effect=execute_default):
+        with patch("rapidtriage.core.jobs.store.execute_run_request", side_effect=execute_default):
             again = self.client.post(f"/api/cases/{case['case_id']}/runs", json={
                 "evidence_citation_id": evidence["citation_id"], "mode": "fraud", "wait": True})
         self.assertEqual(again.status_code, 202, again.text)

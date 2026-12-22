@@ -113,7 +113,7 @@ class RemotePathConfinementTests(unittest.TestCase):
             folder.mkdir(parents=True)
             for name in range(40):
                 (folder / f"f{name}.txt").write_text("x", encoding="utf-8")
-        with self._roots(), patch("rapidtriage.core.jobs.execute_run_request") as execute:
+        with self._roots(), patch("rapidtriage.core.jobs.store.execute_run_request") as execute:
             started = time.monotonic()
             response = self._run(big, self.output_root / "big", dry_run=False, max_file_count=0)
             elapsed = time.monotonic() - started
