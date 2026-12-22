@@ -115,7 +115,8 @@ pub fn is_plausible_cell_name(name: &str) -> bool {
         return false;
     }
     let has_word = name.chars().any(|ch| {
-        ch.is_ascii_alphanumeric()
+        ch >= '\u{100}'
+            || ch.is_ascii_alphanumeric()
             || matches!(
                 ch,
                 '_' | '.' | '$' | '%' | '{' | '}' | '(' | ')' | ' ' | '-'
@@ -295,7 +296,8 @@ mod tests {
     #[test]
     fn cell_names_follow_python_plausibility() {
         assert!(is_plausible_cell_name("Run"));
-        assert!(!is_plausible_cell_name("한글"));
+        assert!(is_plausible_cell_name("한글"));
+        assert!(!is_plausible_cell_name("!?"));
         assert!(!is_plausible_cell_name("bad\u{1}name"));
         assert!(!is_plausible_cell_name(&"a".repeat(261)));
         assert_eq!(

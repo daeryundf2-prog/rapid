@@ -412,5 +412,34 @@ class TruncatedDataTests(CollectorTestCase):
         self.assertEqual((row["hive_completeness_status"], row["key_tree_status"]), ("incomplete", "partial"))
 
 
+class DeletedValueNameTests(CollectorTestCase):
+    def test_names_without_latin_letters_and_default_values_are_kept(self) -> None:
+        """regf "Key value": a name is UTF-16LE unless VALUE_COMP_NAME is set, and a name length of 0 is the default
+        value; both are as valid in a free cell as an ASCII name."""
+        payloads = []
+        for name in ("최근경로", "", "Ascii"):
+            writer = HiveWriter()
+            writer.write_value(name, REG_DWORD, dword(7))
+            payloads.append(bytes(writer.cells[4:]))
+        blob = HiveWriter().build(Key("ROOT"), free_payloads=tuple(payloads))
+        for engine in engines():
+            with self.subTest(engine=engine):
+                from rapidtriage.artifacts.windows.registry import (
+                    iter_registry_free_cell_candidates,
+                )
+
+                hive = open_engine(blob, engine)
+                cells, stats = iter_registry_free_cell_candidates(hive)
+                self.assertEqual([cell["name"] for cell in cells], ["최근경로", "", "Ascii"])
+                self.assertEqual(stats["free_vk"], 3)
+                hive.close()
+
+    def test_filler_is_not_a_default_value(self) -> None:
+        """A type outside the predefined 0-11 with no name is overwritten space, not a value."""
+        payload = b"vk" + b"\x00" * 10 + b"\xff" * 4 + b"\x00" * 4
+        blob = HiveWriter().build(Key("ROOT"), free_payloads=(payload,))
+        self.assertNotIn("registry-value-recovery-candidate", self.hive_rows("NTUSER.DAT", blob))
+
+
 if __name__ == "__main__":
     unittest.main()

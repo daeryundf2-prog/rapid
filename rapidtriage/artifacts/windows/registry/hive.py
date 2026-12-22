@@ -574,7 +574,7 @@ def iter_registry_free_cell_candidates(hive: NativeRegistryHive) -> tuple[list[d
                 if signature == b"nk":
                     candidate = parse_registry_nk_cell(cell, 0, 4, size, raw_size)
                 else:
-                    candidate = parse_registry_vk_cell(cell, 0, 4, size, raw_size)
+                    candidate = parse_registry_vk_cell(cell, 0, 4, size, raw_size, allow_default=True)
                 if candidate is not None:
                     candidate["cell_offset"] = cursor
                     candidate["cell_relative_offset"] = cursor - HIVE_BIN_BASE_OFFSET
