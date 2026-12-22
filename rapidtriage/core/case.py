@@ -9,7 +9,8 @@ from pathlib import Path
 from typing import Any
 
 from .artifact_profiles import read_payload_record, resolve_records_path
-from .docs import write_result
+from .audit import write_text_atomic
+from .json_safe import json_default
 from .schema_validation import SchemaValidationError, load_schema, validate
 
 
@@ -109,7 +110,10 @@ def load_case_payload(path: Path) -> dict[str, object]:
 
 
 def save_case_payload(path: Path, payload: Mapping[str, object]) -> None:
-    write_result(dict(payload), path.expanduser().resolve())
+    """Replace the case JSON whole: an interrupted save leaves the decisions of the last one."""
+    resolved = path.expanduser().resolve()
+    resolved.parent.mkdir(parents=True, exist_ok=True)
+    write_text_atomic(resolved, json.dumps(dict(payload), ensure_ascii=False, indent=2, default=json_default) + "\n")
 
 
 def create_or_update_case_payload(
