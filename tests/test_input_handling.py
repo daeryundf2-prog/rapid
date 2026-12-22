@@ -32,6 +32,7 @@ from rapidtriage.artifacts.generic.zip_document import zip_document_profile
 from rapidtriage.artifacts.macos import list_strings, parse_launch_agent_plist
 from rapidtriage.artifacts.mobile.ios.backup import sanitize_ios_plist
 from rapidtriage.artifacts.windows.messenger.files import _walk_files
+from rapidtriage.artifacts.windows.system.webshell import resolve_iis_physical_path
 from rapidtriage.core import e01_lazy
 from rapidtriage.core.app_data_coverage import scan_unclaimed_app_data
 from rapidtriage.core.artifacts import run_artifact_collection
@@ -260,6 +261,15 @@ class PathTextTests(unittest.TestCase):
                 _extract_items(RunExtractRequest(rows=[{"path": text}]), [self.root])
             self.assertEqual(refused.exception.status_code, 403)
         self.assertEqual(self.opened, [])
+
+    def test_site_folders(self) -> None:
+        """IIS configuration reference, ``virtualDirectory``: ``physicalPath`` may be local, relative or a share."""
+        for text, expected in (
+            (r"\\server\share", None), ("//server/share", None), ("/srv/web", self.root / "srv" / "web"),
+            (r"%windir%\Web", self.root / "Windows" / "Web"), (r"D:\web", self.root / "web"),
+        ):
+            with self.subTest(text):
+                self.assertEqual(resolve_iis_physical_path(self.root, text), expected)
 
     def test_extension_locale(self) -> None:
         """Chrome for Developers, "chrome.i18n": default_locale names a folder below ``_locales``."""
