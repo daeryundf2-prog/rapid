@@ -85,7 +85,8 @@ def installation_problems(extras: Iterable[str], root: Path = REPO_ROOT) -> list
     version = project_version(root)
     if installed.version != version:
         problems.append(f"rapidtriage {installed.version} is installed, this checkout is {version}")
-    origin = json.loads(installed.read_text("direct_url.json") or "{}")
+    record = Path(str(installed.locate_file(f"rapidtriage-{installed.version}.dist-info/direct_url.json")))
+    origin = json.loads(record.read_text(encoding="utf-8")) if record.is_file() else {}
     source = url2pathname(urlsplit(str(origin.get("url") or "")).path)
     if not origin.get("dir_info", {}).get("editable") or not source or Path(source).resolve() != root.resolve():
         problems.append("the installed rapidtriage is not an editable install of this checkout")

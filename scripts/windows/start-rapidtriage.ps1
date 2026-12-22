@@ -78,6 +78,18 @@ function Invoke-VenvPython {
     return [int]$LASTEXITCODE
 }
 
+# An editable install names this checkout in a UTF-8 .pth file, which Python 3.11 reads in the ANSI
+# code page: below a Korean folder that Python then does not start at all. The same folder written
+# relative to site-packages is plain ASCII.
+function Repair-EditablePath {
+    if ($RepoRoot -notmatch "[^\x00-\x7F]") {
+        return
+    }
+    $sitePackages = Join-Path $RepoRoot ".venv\Lib\site-packages"
+    Get-ChildItem -LiteralPath $sitePackages -Filter "*rapidtriage.pth" -ErrorAction SilentlyContinue |
+        ForEach-Object { Set-Content -LiteralPath $_.FullName -Value "..\..\.." -Encoding Ascii }
+}
+
 Set-Location $RepoRoot
 
 if ($Reinstall -and (Test-Path $VenvPython)) {
@@ -93,14 +105,21 @@ if (!(Test-Path $VenvPython)) {
     }
 }
 
-Write-Step "Installing rapidtriage web dependencies"
-$code = Invoke-VenvPython @("-m", "pip", "install", "-U", "pip")
+Repair-EditablePath
+# pip (and the internet) only when this checkout or one of its dependencies is not installed yet.
+Write-Step "Checking the installed rapidtriage"
+$code = Invoke-VenvPython @("scripts/project_requirements.py", "web")
 if ($code -ne 0) {
-    exit $code
-}
-$code = Invoke-VenvPython @("-m", "pip", "install", "-e", ".[web]")
-if ($code -ne 0) {
-    exit $code
+    Write-Step "Installing rapidtriage web dependencies"
+    $code = Invoke-VenvPython @("-m", "pip", "install", "-U", "pip")
+    if ($code -ne 0) {
+        exit $code
+    }
+    $code = Invoke-VenvPython @("-m", "pip", "install", "-e", ".[web]")
+    if ($code -ne 0) {
+        exit $code
+    }
+    Repair-EditablePath
 }
 
 # Rust engines: built when cargo is installed (also over a loading build, which may be stale), else
