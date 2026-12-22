@@ -42,6 +42,7 @@ from .mft_paths import (
     mft_bounded_path_cache_profile,
     mft_preferred_file_name_entry,
     resolve_mft_bounded_path,
+    same_mft_generation,
 )
 from .mft_records import parse_mft_record_headers
 from .mft_rows import build_mft_inventory_record, build_native_mft_record
@@ -154,6 +155,7 @@ __all__ = [
     "parse_zone_identifier",
     "read_prefix",
     "resolve_mft_bounded_path",
+    "same_mft_generation",
     "signature_mismatch_class",
     "sniff_content_kind",
     "sorted_evidence_files",

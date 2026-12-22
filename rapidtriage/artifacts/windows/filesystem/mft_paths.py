@@ -9,6 +9,13 @@ from ..._shared import mapping_field
 from .values import count_values, mapping_items
 
 
+def same_mft_generation(referenced: int, sequence: int, in_use: object) -> bool:
+    """Whether a file reference with sequence number ``referenced`` names the file whose record has ``sequence``."""
+    # WHY: Record format: the sequence number is incremented when a record is freed, so a free record is one ahead of
+    # the references to the file it last held.
+    return sequence == referenced or (in_use is False and sequence == referenced + 1)
+
+
 def nearest_mft_path_cache(
     path: Path,
     caches_by_volume: Mapping[Path, Mapping[int, Mapping[str, object]]],
@@ -158,7 +165,9 @@ def resolve_mft_bounded_path(record_number: int, nodes: Mapping[int, Mapping[str
             break
         expected_sequence = node.get("parent_sequence_number")
         actual_sequence = parent_node.get("sequence_number")
-        if expected_sequence not in ("", None) and int(expected_sequence or 0) != int(actual_sequence or 0):
+        if expected_sequence not in ("", None) and not same_mft_generation(
+            int(expected_sequence or 0), int(actual_sequence or 0), parent_node.get("in_use")
+        ):
             status = "partial-parent-sequence-mismatch"
             warnings.append(f"parent-sequence-mismatch:{parent_number}")
             break
@@ -181,6 +190,7 @@ def resolve_mft_bounded_path(record_number: int, nodes: Mapping[int, Mapping[str
             {
                 "record_number": item.get("record_number", ""),
                 "sequence_number": item.get("sequence_number", ""),
+                "in_use": item.get("in_use"),
                 "name": item.get("name", ""),
                 "namespace": item.get("namespace", ""),
                 "parent_record_number": item.get("parent_record_number", ""),

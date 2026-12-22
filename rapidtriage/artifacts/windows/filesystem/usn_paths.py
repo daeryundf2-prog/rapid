@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 
 from ..._shared import mapping_field
+from .mft_paths import same_mft_generation
 from .values import mapping_items
 
 
@@ -37,8 +38,10 @@ def mft_cache_entry_sequence(entry: Mapping[str, object]) -> int | None:
     return int(value) if isinstance(value, int) or str(value).isdigit() else None
 
 
-def _sequence_mismatch(expected: int | None, actual: int | None) -> bool:
-    return expected is not None and actual is not None and expected != actual
+def _sequence_mismatch(expected: int | None, actual: int | None, entry: Mapping[str, object] | None) -> bool:
+    chain = mapping_items(entry, "chain") if isinstance(entry, Mapping) else []
+    in_use = chain[0].get("in_use") if chain else None
+    return expected is not None and actual is not None and not same_mft_generation(expected, actual, in_use)
 
 
 def _current_mft_state_matches(
@@ -83,8 +86,8 @@ def usn_bounded_mft_path_correlation(
     # USN record.
     current_sequence = mft_cache_entry_sequence(current) if isinstance(current, Mapping) else None
     parent_cache_sequence = mft_cache_entry_sequence(parent) if isinstance(parent, Mapping) else None
-    file_sequence_mismatch = _sequence_mismatch(frn_sequence, current_sequence)
-    parent_sequence_mismatch = _sequence_mismatch(parent_sequence, parent_cache_sequence)
+    file_sequence_mismatch = _sequence_mismatch(frn_sequence, current_sequence, current)
+    parent_sequence_mismatch = _sequence_mismatch(parent_sequence, parent_cache_sequence, parent)
     unresolved_reasons: list[str] = []
     if file_sequence_mismatch:
         unresolved_reasons.append(
@@ -181,7 +184,7 @@ def usn_parent_name_path_candidate(
         record, "parent_file_reference_number_decoded", "parent_file_reference_number"
     )
     parent_cache_sequence = mft_cache_entry_sequence(parent) if isinstance(parent, Mapping) else None
-    parent_sequence_mismatch = _sequence_mismatch(parent_sequence, parent_cache_sequence)
+    parent_sequence_mismatch = _sequence_mismatch(parent_sequence, parent_cache_sequence, parent)
     parent_path = (
         str(parent.get("path") or "") if isinstance(parent, Mapping) and not parent_sequence_mismatch else ""
     )

@@ -46,12 +46,13 @@ class _NodeView(Mapping):
         self._name_start = array("q")
         self._name_length = array("H")
         self._namespace = bytearray()
+        self._in_use = bytearray()
         self._names = bytearray()
         self._namespaces: list[str] = []
         self._namespace_codes: dict[str, int] = {}
         self._count = 0
 
-    def add(self, number: int, *, sequence: int, name: str, parent: object, parent_sequence: object, namespace: str) -> None:
+    def add(self, number: int, *, sequence: int, name: str, parent: object, parent_sequence: object, namespace: str, in_use: bool) -> None:
         if number < 0:
             return
         grow = number + 1 - len(self._sequence)
@@ -61,6 +62,7 @@ class _NodeView(Mapping):
                 column.extend(fill)
             self._name_length.extend([0] * grow)
             self._namespace.extend(b"\x00" * grow)
+            self._in_use.extend(b"\x00" * grow)
         if self._sequence[number] == _MISSING:
             self._count += 1
         encoded = name.encode("utf-8")[:65535]
@@ -77,6 +79,7 @@ class _NodeView(Mapping):
             self._namespaces.append(namespace)
             code = self._namespace_codes[namespace] = len(self._namespaces)
         self._namespace[number] = code or 0
+        self._in_use[number] = in_use
 
     def __contains__(self, key: object) -> bool:
         return isinstance(key, int) and 0 <= key < len(self._sequence) and self._sequence[key] != _MISSING
@@ -95,6 +98,7 @@ class _NodeView(Mapping):
             "parent_record_number": "" if parent == _MISSING else parent,
             "parent_sequence_number": "" if parent_sequence == _MISSING else parent_sequence,
             "namespace": self._namespaces[code - 1] if code else "",
+            "in_use": bool(self._in_use[key]),
         }
 
     def __iter__(self) -> Iterator[int]:
@@ -188,6 +192,7 @@ def _stage_mft_records(
                     parent=parent.get("record_number", ""),
                     parent_sequence=parent.get("sequence_number", ""),
                     namespace=str(file_name.get("namespace") or ""),
+                    in_use=bool(record.get("in_use")),
                 )
                 details = _mft_row_details(record, file_name, parent, number=number, record_offset=base + offset)
                 out.write(json.dumps(details, ensure_ascii=False) + "\n")
@@ -308,7 +313,7 @@ def parse_mft_file(
 
 
 def parse_usn_file(ctx: AnalysisContext, journal_path: Path, nodes: _NodeView) -> dict[str, object]:
-    from ....artifacts.windows.filesystem import resolve_mft_bounded_path
+    from ....artifacts.windows.filesystem import resolve_mft_bounded_path, same_mft_generation
     from ....core.ntfs_native import resolve_ntfs_engine
 
     # Reads no Python-only field (tests/test_rapid_ntfs_parity.py audits every key read).
@@ -338,7 +343,8 @@ def parse_usn_file(ctx: AnalysisContext, journal_path: Path, nodes: _NodeView) -
                 parent_number = parent_ref.get("record_number") if isinstance(parent_ref, Mapping) else None
                 parent_path, path_status = "", "partial-parent-outside-bounded-scan"
                 if isinstance(parent_number, int) and parent_number in nodes:
-                    if nodes[parent_number]["sequence_number"] != parent_ref.get("sequence_number"):
+                    parent_node = nodes[parent_number]
+                    if not same_mft_generation(int(parent_ref["sequence_number"]), int(parent_node["sequence_number"]), parent_node["in_use"]):
                         # WHY: Record format: another sequence number is another directory in the reused record.
                         path_status = "partial-parent-sequence-mismatch"
                     else:

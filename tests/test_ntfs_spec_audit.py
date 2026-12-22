@@ -297,5 +297,23 @@ class NtfsMetaRowTests(unittest.TestCase):
         self.assertEqual({(row["entry_number"], row["sequence_number"]) for row in rows}, {(60, 7)})
 
 
+    def test_files_of_a_deleted_folder_keep_its_path(self) -> None:
+        """MS FILE_RECORD_SEGMENT_HEADER.SequenceNumber is "incremented each time that a file record segment is freed"."""
+        root = synth.reference(5, 5)
+        specs = [
+            synth.MftSpec(5, sequence=5, directory=True, names=[(".", synth.WIN32_AND_DOS, root)]),
+            synth.MftSpec(50, sequence=4, in_use=False, directory=True, names=[("plans", synth.WIN32, root)]),
+            synth.MftSpec(60, sequence=8, in_use=False, names=[("a.txt", synth.WIN32, synth.reference(50, 3))]),
+        ]
+        journal = b"".join(
+            synth.usn_v2("a.txt", 0x8000_0200, synth.reference(60, 7), synth.reference(50, sequence), index, synth.ticks(index)) for index, sequence in enumerate((3, 2))
+        )
+        rows = self.rows(specs, journal)
+        self.assertEqual([row["path"] for row in rows[1:]], ["\\plans", "\\plans\\a.txt", "\\plans\\a.txt", "a.txt"])
+        cache = filesystem.build_mft_bounded_path_cache(filesystem.parse_mft_record_headers(synth.build_mft(specs)))
+        found = [filesystem.usn_bounded_mft_path_correlation(record, cache) for record in filesystem.parse_usn_record_scan(journal)["records"]]
+        self.assertEqual([(item["path_candidate"], item["file_reference_link"]["file_sequence_match"]) for item in found], [("\\plans\\a.txt", True), ("", True)])
+
+
 if __name__ == "__main__":
     unittest.main()
