@@ -389,7 +389,7 @@ def extract_ntfs_metadata(
         ],
     }
 
-    # WHY: $LogFile (plan r3-os-depth §3.3) and $Boot (R6 S2) are optional, so only the first two set extraction_status.
+    # WHY: $LogFile (docs/plans/r3-os-depth-2026-10-17.md §3.3) and $Boot (R6 S2) are optional NTFS files, so only the first two set extraction_status.
     for target, (entry, skip_reason) in (
         ("mft", _extract_inode(stream_runner, source, sector, MFT_INODE, out_dir / "MFT.bin")),
         ("usn_journal", _extract_usn_journal(runner, stream_runner, source, sector, out_dir, sparse_journal)),

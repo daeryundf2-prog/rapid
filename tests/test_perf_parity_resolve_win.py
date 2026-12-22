@@ -344,7 +344,7 @@ def _shellbag_entry_record(
 
 
 def _old_shellbags_namespace() -> dict[str, object]:
-    # WHY: the verbatim old source imports ``.registry`` relative to the package that held it as one file.
+    # WHY: the reference source resolves artifact modules relative to the package that held it as one file.
     namespace = {**vars(shellbags.bagmru), "__package__": "rapidtriage.artifacts.windows", "__spec__": None}
     exec(compile(OLD_SHELLBAGS_SOURCE, "<old-shellbags>", "exec"), namespace)  # noqa: S102
     return namespace
