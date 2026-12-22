@@ -181,7 +181,7 @@ def sqlite_deleted_record_candidate_at(
         "cell_offset": cell_offset,
         "cell_end_offset": payload_end,
         "payload_length": payload_length.value,
-        "rowid": rowid.value,
+        "rowid": sqlite_signed_rowid(rowid.value),
         "payload_sha256": hashlib.sha256(payload).hexdigest(),
         "record_profile": record_profile,
         "anomalies": [],
@@ -259,7 +259,7 @@ def sqlite_leaf_table_cell_preview(
         "status": "parsed" if record_profile.get("status") == "parsed" else "parsed-with-record-anomalies",
         "payload_length": payload_length.value,
         "payload_varint_size": payload_length.size_bytes,
-        "rowid": rowid.value,
+        "rowid": sqlite_signed_rowid(rowid.value),
         "rowid_varint_size": rowid.size_bytes,
         "payload_offset": payload_offset,
         "local_payload_bytes": len(payload),
@@ -288,6 +288,11 @@ def read_sqlite_varint(data: bytes, offset: int, limit: int | None = None) -> Sq
         if not byte & 0x80:
             return SqliteVarint(value=value, next_offset=current_offset + 1, size_bytes=index + 1)
     raise ValueError("varint-too-long")
+
+
+def sqlite_signed_rowid(value: int) -> int:
+    """A rowid is a 64-bit twos-complement integer (file format 1.6)."""
+    return value - (1 << 64) if value >= 1 << 63 else value
 
 
 def sqlite_record_preview(payload: bytes, text_encoding: str = "utf-8") -> dict[str, object]:
