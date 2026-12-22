@@ -487,7 +487,7 @@ class CapabilitySignalTests(unittest.TestCase):
                 calls.append(id(value))
             return original(value, depth=depth)
 
-        with mock.patch.object(caps, "compact_text", side_effect=counting):
+        with mock.patch.object(caps.signals, "compact_text", side_effect=counting):
             response = caps.build_visible_capability_response(run_summary={"summary": {}}, artifacts=artifacts)
         rows = [row for payload in artifacts.values() for row in payload["artifacts"]]
         self.assertEqual(sorted(calls), sorted(id(row) for row in rows))  # once per row
