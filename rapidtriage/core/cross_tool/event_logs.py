@@ -11,29 +11,36 @@ from .field_aliases import (
     EVTX_EVENT_DATA_PREFIXES,
     EVTX_FIELD_ALIASES,
 )
-from .limits import MAX_FIELD_MISMATCH_SAMPLES, MAX_RECORD_FIELD_DIFF_ROWS
+from .field_diff import (
+    build_field_index,
+    common_record_keys,
+    diff_common_fields,
+    field_indexes,
+)
+from .limits import MAX_RECORD_FIELD_DIFF_ROWS
 from .normalize import first_value, normalize_field_value, normalize_key
 
 
 def record_field_index(rows: Sequence[Mapping[str, object]]) -> dict[str, dict[str, str]]:
-    index: dict[str, dict[str, str]] = {}
-    for row in rows[:MAX_RECORD_FIELD_DIFF_ROWS]:
-        record_keys = evtx_record_key_variants(row)
-        if not record_keys:
-            continue
-        fields: dict[str, str] = {}
-        for canonical, aliases in EVTX_FIELD_ALIASES.items():
-            value = first_value(row, aliases)
-            if value is not None and str(value).strip():
-                fields[canonical] = normalize_field_value(value)
-        if fields.get("event_created_at"):
-            # Compare timestamp semantics, not per-tool text formatting.
-            fields["event_created_at"] = evtx_timestamp_identity(fields["event_created_at"])
-        fields.update(evtx_event_data_fields(row))
-        if fields:
-            for key in record_keys:
-                index.setdefault(key, fields)
-    return index
+    return build_field_index(
+        rows,
+        limit=MAX_RECORD_FIELD_DIFF_ROWS,
+        key_variants=evtx_record_key_variants,
+        normalized_fields=evtx_normalized_fields,
+    )
+
+
+def evtx_normalized_fields(row: Mapping[str, object]) -> dict[str, str]:
+    fields: dict[str, str] = {}
+    for canonical, aliases in EVTX_FIELD_ALIASES.items():
+        value = first_value(row, aliases)
+        if value is not None and str(value).strip():
+            fields[canonical] = normalize_field_value(value)
+    if fields.get("event_created_at"):
+        # Compare timestamp semantics, not per-tool text formatting.
+        fields["event_created_at"] = evtx_timestamp_identity(fields["event_created_at"])
+    fields.update(evtx_event_data_fields(row))
+    return fields
 
 
 def evtx_record_key_variants(row: Mapping[str, object]) -> list[str]:
@@ -118,82 +125,19 @@ def compare_record_fields(
     rapid_dataset: Mapping[str, object],
     reference_dataset: Mapping[str, object],
 ) -> dict[str, object]:
-    rapid_index = rapid_dataset.get("record_field_index") if isinstance(rapid_dataset.get("record_field_index"), Mapping) else {}
-    reference_index = (
-        reference_dataset.get("record_field_index")
-        if isinstance(reference_dataset.get("record_field_index"), Mapping)
-        else {}
-    )
-    common_key_variants = sorted(set(rapid_index) & set(reference_index))
-    common_keys: list[str] = []
-    seen_record_ids: set[str] = set()
-    for key in common_key_variants:
-        rapid_fields = rapid_index.get(key) if isinstance(rapid_index.get(key), Mapping) else {}
-        reference_fields = reference_index.get(key) if isinstance(reference_index.get(key), Mapping) else {}
-        record_id = str(rapid_fields.get("event_record_id") or reference_fields.get("event_record_id") or key)
-        if record_id in seen_record_ids:
-            continue
-        seen_record_ids.add(record_id)
-        common_keys.append(key)
-    compared_field_count = 0
-    mismatch_count = 0
-    missing_common_field_count = 0
-    mismatch_samples: list[dict[str, object]] = []
-    for key in common_keys[:MAX_RECORD_FIELD_DIFF_ROWS]:
-        rapid_fields = rapid_index.get(key) if isinstance(rapid_index.get(key), Mapping) else {}
-        reference_fields = reference_index.get(key) if isinstance(reference_index.get(key), Mapping) else {}
-        field_names = sorted(set(rapid_fields) | set(reference_fields))
-        for field_name in field_names:
-            rapid_value = str(rapid_fields.get(field_name) or "")
-            reference_value = str(reference_fields.get(field_name) or "")
-            if not rapid_value or not reference_value:
-                missing_common_field_count += 1
-                if len(mismatch_samples) < MAX_FIELD_MISMATCH_SAMPLES:
-                    mismatch_samples.append(
-                        {
-                            "record_key": key,
-                            "field": field_name,
-                            "rapid_value": rapid_value,
-                            "reference_value": reference_value,
-                            "status": "missing-field",
-                        }
-                    )
-                continue
-            compared_field_count += 1
-            if rapid_value != reference_value:
-                mismatch_count += 1
-                if len(mismatch_samples) < MAX_FIELD_MISMATCH_SAMPLES:
-                    mismatch_samples.append(
-                        {
-                            "record_key": key,
-                            "field": field_name,
-                            "rapid_value": rapid_value,
-                            "reference_value": reference_value,
-                            "status": "mismatch",
-                        }
-                    )
-    match_count = max(compared_field_count - mismatch_count, 0)
-    field_match_ratio = round(match_count / compared_field_count, 4) if compared_field_count else 0.0
+    rapid_index, reference_index = field_indexes(rapid_dataset, reference_dataset, "record_field_index")
+    common_key_variants, common_keys = common_record_keys(rapid_index, reference_index, ("event_record_id",))
     return {
         "mode": "evtx-record-field-diff",
         "rapid_indexed_record_count": len(rapid_index),
         "reference_indexed_record_count": len(reference_index),
         "common_record_count": len(common_keys),
         "common_record_key_variant_count": len(common_key_variants),
-        "compared_field_count": compared_field_count,
-        "field_match_count": match_count,
-        "mismatch_count": mismatch_count,
-        "missing_common_field_count": missing_common_field_count,
-        "field_match_ratio": field_match_ratio,
-        "compared_canonical_fields": sorted(
-            {
-                field
-                for key in common_keys[:MAX_RECORD_FIELD_DIFF_ROWS]
-                for row in (rapid_index.get(key), reference_index.get(key))
-                if isinstance(row, Mapping)
-                for field in row
-            }
-        )[:500],
-        "mismatch_samples": mismatch_samples,
-        "truncated": len(common_keys) > MAX_RECORD_FIELD_DIFF_ROWS,
+        **diff_common_fields(
+            rapid_index,
+            reference_index,
+            common_keys,
+            key_name="record_key",
+            row_limit=MAX_RECORD_FIELD_DIFF_ROWS,
+        ),
     }

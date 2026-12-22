@@ -12,7 +12,7 @@ from .field_aliases import (
     CLOUD_EXPORT_FIELD_ALIASES,
     EMAIL_FIELD_ALIASES,
 )
-from .field_diff import compare_ntfs_field_indexes
+from .field_diff import build_field_index, compare_ntfs_field_indexes
 from .limits import MAX_MESSAGING_FIELD_DIFF_ROWS
 from .normalize import (
     first_value,
@@ -28,69 +28,53 @@ from .normalize import (
 
 
 def chat_app_field_index(rows: Sequence[Mapping[str, object]]) -> dict[str, dict[str, str]]:
-    return messaging_field_index(
+    return build_field_index(
         rows,
+        limit=MAX_MESSAGING_FIELD_DIFF_ROWS,
         signal=has_chat_app_signal,
-        key_builder=chat_app_key_variants,
-        field_builder=chat_app_normalized_fields,
+        key_variants=chat_app_key_variants,
+        normalized_fields=chat_app_normalized_fields,
     )
 
 
 def email_field_index(rows: Sequence[Mapping[str, object]]) -> dict[str, dict[str, str]]:
-    return messaging_field_index(
+    return build_field_index(
         rows,
+        limit=MAX_MESSAGING_FIELD_DIFF_ROWS,
         signal=has_email_signal,
-        key_builder=email_key_variants,
-        field_builder=email_normalized_fields,
+        key_variants=email_key_variants,
+        normalized_fields=email_normalized_fields,
     )
 
 
 def cloud_export_field_index(rows: Sequence[Mapping[str, object]]) -> dict[str, dict[str, str]]:
-    return messaging_field_index(
+    return build_field_index(
         rows,
+        limit=MAX_MESSAGING_FIELD_DIFF_ROWS,
         signal=has_cloud_export_signal,
-        key_builder=cloud_export_key_variants,
-        field_builder=cloud_export_normalized_fields,
+        key_variants=cloud_export_key_variants,
+        normalized_fields=cloud_export_normalized_fields,
     )
 
 
 def cloud_api_field_index(rows: Sequence[Mapping[str, object]]) -> dict[str, dict[str, str]]:
-    return messaging_field_index(
+    return build_field_index(
         rows,
+        limit=MAX_MESSAGING_FIELD_DIFF_ROWS,
         signal=has_cloud_api_signal,
-        key_builder=cloud_api_key_variants,
-        field_builder=cloud_api_normalized_fields,
+        key_variants=cloud_api_key_variants,
+        normalized_fields=cloud_api_normalized_fields,
     )
 
 
 def ai_transcript_field_index(rows: Sequence[Mapping[str, object]]) -> dict[str, dict[str, str]]:
-    return messaging_field_index(
+    return build_field_index(
         rows,
+        limit=MAX_MESSAGING_FIELD_DIFF_ROWS,
         signal=has_ai_transcript_signal,
-        key_builder=ai_transcript_key_variants,
-        field_builder=ai_transcript_normalized_fields,
+        key_variants=ai_transcript_key_variants,
+        normalized_fields=ai_transcript_normalized_fields,
     )
-
-
-def messaging_field_index(
-    rows: Sequence[Mapping[str, object]],
-    *,
-    signal,
-    key_builder,
-    field_builder,
-) -> dict[str, dict[str, str]]:
-    index: dict[str, dict[str, str]] = {}
-    for row in rows[:MAX_MESSAGING_FIELD_DIFF_ROWS]:
-        if not signal(row):
-            continue
-        keys = key_builder(row)
-        if not keys:
-            continue
-        fields = field_builder(row)
-        if fields:
-            for key in keys:
-                index.setdefault(key, fields)
-    return index
 
 
 def has_chat_app_signal(row: Mapping[str, object]) -> bool:

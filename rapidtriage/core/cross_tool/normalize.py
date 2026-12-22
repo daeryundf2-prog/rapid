@@ -226,8 +226,10 @@ def normalize_hash_value(value: object) -> str:
 
 def value_for_key(row: Mapping[str, object], wanted: str) -> object | None:
     wanted_lower = wanted.lower()
+    dotted_suffix = f".{wanted_lower}"
     for key, value in row.items():
-        if key.lower() == wanted_lower or key.lower().endswith(f".{wanted_lower}"):
+        key_lower = key.lower()
+        if key_lower == wanted_lower or key_lower.endswith(dotted_suffix):
             return value
     return None
 

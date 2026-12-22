@@ -6,7 +6,7 @@ import re
 from collections.abc import Mapping, Sequence
 
 from .field_aliases import MOBILE_APP_FIELD_ALIASES, MOBILE_EXPORT_FIELD_ALIASES
-from .field_diff import compare_ntfs_field_indexes
+from .field_diff import build_field_index, compare_ntfs_field_indexes
 from .limits import MAX_MOBILE_FIELD_DIFF_ROWS
 from .normalize import (
     first_value,
@@ -23,33 +23,23 @@ from .normalize import (
 
 
 def mobile_export_field_index(rows: Sequence[Mapping[str, object]]) -> dict[str, dict[str, str]]:
-    index: dict[str, dict[str, str]] = {}
-    for row in rows[:MAX_MOBILE_FIELD_DIFF_ROWS]:
-        if not has_mobile_export_signal(row):
-            continue
-        keys = mobile_export_key_variants(row)
-        if not keys:
-            continue
-        fields = mobile_export_normalized_fields(row)
-        if fields:
-            for key in keys:
-                index.setdefault(key, fields)
-    return index
+    return build_field_index(
+        rows,
+        limit=MAX_MOBILE_FIELD_DIFF_ROWS,
+        signal=has_mobile_export_signal,
+        key_variants=mobile_export_key_variants,
+        normalized_fields=mobile_export_normalized_fields,
+    )
 
 
 def mobile_app_field_index(rows: Sequence[Mapping[str, object]]) -> dict[str, dict[str, str]]:
-    index: dict[str, dict[str, str]] = {}
-    for row in rows[:MAX_MOBILE_FIELD_DIFF_ROWS]:
-        if not has_mobile_app_signal(row):
-            continue
-        keys = mobile_app_key_variants(row)
-        if not keys:
-            continue
-        fields = mobile_app_normalized_fields(row)
-        if fields:
-            for key in keys:
-                index.setdefault(key, fields)
-    return index
+    return build_field_index(
+        rows,
+        limit=MAX_MOBILE_FIELD_DIFF_ROWS,
+        signal=has_mobile_app_signal,
+        key_variants=mobile_app_key_variants,
+        normalized_fields=mobile_app_normalized_fields,
+    )
 
 
 def has_mobile_export_signal(row: Mapping[str, object]) -> bool:

@@ -71,9 +71,7 @@ def nested_jumplist_destlist_rows(
             if offset_key in emitted_offsets:
                 continue
             emitted_offsets.add(offset_key)
-        for parent_key in ("source_path", "source_sha256", "parser", "artifact_type"):
-            if parent_key in flattened_parent and parent_key not in row:
-                row[f"parent_{parent_key}"] = flattened_parent[parent_key]
+        add_parent_provenance(row, flattened_parent)
         yield row
     for destination in first_nested_list(
         item,
@@ -99,9 +97,7 @@ def nested_jumplist_destlist_rows(
             if offset_key in emitted_offsets:
                 continue
             emitted_offsets.add(offset_key)
-        for parent_key in ("source_path", "source_sha256", "parser", "artifact_type"):
-            if parent_key in flattened_parent and parent_key not in row:
-                row[f"parent_{parent_key}"] = flattened_parent[parent_key]
+        add_parent_provenance(row, flattened_parent)
         yield row
 
 
@@ -152,15 +148,7 @@ def nested_ai_transcript_rows(
         ("details", "transcript", "pairs"),
         ("transcript", "pairs"),
     )
-    for pair in first_nested_list(item, pair_paths):
-        if not isinstance(pair, Mapping):
-            continue
-        row = flatten_mapping(pair)
-        row.setdefault("artifact_type", "ai-transcript-pair")
-        for key, value in parent_values.items():
-            if value not in (None, ""):
-                row.setdefault(key, value)
-        yield row
+    yield from child_rows(item, pair_paths, artifact_type="ai-transcript-pair", parent_values=parent_values)
 
     conversation_paths = (
         ("details", "conversation_rows"),
@@ -170,12 +158,7 @@ def nested_ai_transcript_rows(
     )
     rows = [row for row in first_nested_list(item, conversation_paths) if isinstance(row, Mapping)]
     for pair in pair_ai_conversation_rows(rows):
-        row = flatten_mapping(pair)
-        row.setdefault("artifact_type", "ai-transcript-pair")
-        for key, value in parent_values.items():
-            if value not in (None, ""):
-                row.setdefault(key, value)
-        yield row
+        yield child_row(pair, artifact_type="ai-transcript-pair", parent_values=parent_values)
 
 
 def pair_ai_conversation_rows(rows: Sequence[Mapping[str, object]]) -> list[dict[str, object]]:
@@ -318,15 +301,7 @@ def nested_mobile_export_rows(
         ),
     )
     for artifact_type, paths in nested_groups:
-        for nested in first_nested_list(item, paths):
-            if not isinstance(nested, Mapping):
-                continue
-            row = flatten_mapping(nested)
-            row.setdefault("artifact_type", artifact_type)
-            for key, value in parent_values.items():
-                if value not in (None, ""):
-                    row.setdefault(key, value)
-            yield row
+        yield from child_rows(item, paths, artifact_type=artifact_type, parent_values=parent_values)
 
 
 def nested_mobile_app_rows(
@@ -378,15 +353,7 @@ def nested_mobile_app_rows(
         ),
     )
     for artifact_type, paths in nested_groups:
-        for nested in first_nested_list(item, paths):
-            if not isinstance(nested, Mapping):
-                continue
-            row = flatten_mapping(nested)
-            row.setdefault("artifact_type", artifact_type)
-            for key, value in parent_values.items():
-                if value not in (None, ""):
-                    row.setdefault(key, value)
-            yield row
+        yield from child_rows(item, paths, artifact_type=artifact_type, parent_values=parent_values)
 
 
 def nested_chat_app_rows(
@@ -419,7 +386,7 @@ def nested_chat_app_rows(
             ("conversation_title", "details.conversation_title", "chat_name", "details.chat_name"),
         ),
     }
-    for nested in first_nested_list(
+    yield from child_rows(
         item,
         (
             ("details", "messages"),
@@ -429,15 +396,9 @@ def nested_chat_app_rows(
             ("details", "chat_messages"),
             ("chat_messages",),
         ),
-    ):
-        if not isinstance(nested, Mapping):
-            continue
-        row = flatten_mapping(nested)
-        row.setdefault("artifact_type", "chat-message")
-        for key, value in parent_values.items():
-            if value not in (None, ""):
-                row.setdefault(key, value)
-        yield row
+        artifact_type="chat-message",
+        parent_values=parent_values,
+    )
 
 
 def nested_email_rows(
@@ -456,7 +417,7 @@ def nested_email_rows(
         "folder": first_value(flattened_parent, ("folder", "details.folder", "folder_path", "details.folder_path")),
         "source_path": first_value(flattened_parent, ("source_path", "details.source_path", "path", "details.path")),
     }
-    for nested in first_nested_list(
+    yield from child_rows(
         item,
         (
             ("details", "messages"),
@@ -468,15 +429,9 @@ def nested_email_rows(
             ("details", "exported_messages"),
             ("exported_messages",),
         ),
-    ):
-        if not isinstance(nested, Mapping):
-            continue
-        row = flatten_mapping(nested)
-        row.setdefault("artifact_type", "email-message")
-        for key, value in parent_values.items():
-            if value not in (None, ""):
-                row.setdefault(key, value)
-        yield row
+        artifact_type="email-message",
+        parent_values=parent_values,
+    )
 
 
 def nested_cloud_export_rows(
@@ -501,7 +456,7 @@ def nested_cloud_export_rows(
         "provider": provider,
         "product": product,
     }
-    for nested in first_nested_list(
+    yield from child_rows(
         item,
         (
             ("details", "rows"),
@@ -517,15 +472,9 @@ def nested_cloud_export_rows(
             ("details", "audit_rows"),
             ("audit_rows",),
         ),
-    ):
-        if not isinstance(nested, Mapping):
-            continue
-        row = flatten_mapping(nested)
-        row.setdefault("artifact_type", "cloud-export-row")
-        for key, value in parent_values.items():
-            if value not in (None, ""):
-                row.setdefault(key, value)
-        yield row
+        artifact_type="cloud-export-row",
+        parent_values=parent_values,
+    )
 
 
 def nested_cloud_api_rows(
@@ -544,7 +493,7 @@ def nested_cloud_api_rows(
         "endpoint": endpoint,
         "method": first_value(flattened_parent, ("method", "details.method", "http_method", "details.http_method")),
     }
-    for nested in first_nested_list(
+    yield from child_rows(
         item,
         (
             ("details", "responses"),
@@ -556,15 +505,9 @@ def nested_cloud_api_rows(
             ("details", "api_rows"),
             ("api_rows",),
         ),
-    ):
-        if not isinstance(nested, Mapping):
-            continue
-        row = flatten_mapping(nested)
-        row.setdefault("artifact_type", "cloud-api-response")
-        for key, value in parent_values.items():
-            if value not in (None, ""):
-                row.setdefault(key, value)
-        yield row
+        artifact_type="cloud-api-response",
+        parent_values=parent_values,
+    )
 
 
 def nested_usn_state_replay_rows(
@@ -584,10 +527,41 @@ def nested_usn_state_replay_rows(
             continue
         row = flatten_mapping(transition)
         row.setdefault("artifact_type", "usn-state-replay-transition")
-        for parent_key in ("source_path", "source_sha256", "parser", "artifact_type"):
-            if parent_key in flattened_parent and parent_key not in row:
-                row[f"parent_{parent_key}"] = flattened_parent[parent_key]
+        add_parent_provenance(row, flattened_parent)
         yield row
+
+
+def child_row(
+    nested: Mapping[str, object],
+    *,
+    artifact_type: str,
+    parent_values: Mapping[str, object],
+) -> dict[str, object]:
+    """Flatten one nested row, filling fields it lacks from its container."""
+    row = flatten_mapping(nested)
+    row.setdefault("artifact_type", artifact_type)
+    for key, value in parent_values.items():
+        if value not in (None, ""):
+            row.setdefault(key, value)
+    return row
+
+
+def child_rows(
+    item: Mapping[str, object],
+    paths: Sequence[Sequence[str]],
+    *,
+    artifact_type: str,
+    parent_values: Mapping[str, object],
+) -> Iterable[dict[str, object]]:
+    for nested in first_nested_list(item, paths):
+        if isinstance(nested, Mapping):
+            yield child_row(nested, artifact_type=artifact_type, parent_values=parent_values)
+
+
+def add_parent_provenance(row: dict[str, object], flattened_parent: Mapping[str, object]) -> None:
+    for parent_key in ("source_path", "source_sha256", "parser", "artifact_type"):
+        if parent_key in flattened_parent and parent_key not in row:
+            row[f"parent_{parent_key}"] = flattened_parent[parent_key]
 
 
 def first_nested_list(

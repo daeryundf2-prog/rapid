@@ -29,6 +29,29 @@ from .windows_activity import (
     compare_user_activity_fields,
 )
 
+# WHY: result key, comparison, and whether a field only one tool reports fails the comparison; the order is the report's key order.
+FIELD_COMPARISONS = (
+    ("record_field_comparison", compare_record_fields, True),
+    ("registry_field_comparison", compare_registry_fields, False),
+    ("mft_field_comparison", compare_mft_fields, False),
+    ("usn_field_comparison", compare_usn_fields, False),
+    ("usn_state_replay_field_comparison", compare_usn_state_replay_fields, False),
+    ("ese_field_comparison", compare_ese_fields, False),
+    ("os_account_field_comparison", compare_os_account_fields, False),
+    ("execution_artifact_field_comparison", compare_execution_artifact_fields, False),
+    ("user_activity_field_comparison", compare_user_activity_fields, False),
+    ("system_artifact_field_comparison", compare_system_artifact_fields, False),
+    ("browser_storage_field_comparison", compare_browser_storage_fields, False),
+    ("browser_timeline_field_comparison", compare_browser_timeline_fields, False),
+    ("ai_transcript_field_comparison", compare_ai_transcript_fields, True),
+    ("mobile_export_field_comparison", compare_mobile_export_fields, True),
+    ("mobile_app_field_comparison", compare_mobile_app_fields, True),
+    ("chat_app_field_comparison", compare_chat_app_fields, True),
+    ("email_field_comparison", compare_email_fields, True),
+    ("cloud_export_field_comparison", compare_cloud_export_fields, True),
+    ("cloud_api_field_comparison", compare_cloud_api_fields, True),
+)
+
 
 def compare_datasets(
     rapid_dataset: Mapping[str, object],
@@ -57,69 +80,11 @@ def compare_datasets(
         status = "failed"
     elif abs(row_count_delta) > max(int(reference_dataset.get("row_count", 0)) * 0.25, 10):
         status = "warning"
-    field_comparison = compare_record_fields(rapid_dataset, reference_dataset)
-    registry_field_comparison = compare_registry_fields(rapid_dataset, reference_dataset)
-    mft_field_comparison = compare_mft_fields(rapid_dataset, reference_dataset)
-    usn_field_comparison = compare_usn_fields(rapid_dataset, reference_dataset)
-    usn_state_replay_field_comparison = compare_usn_state_replay_fields(rapid_dataset, reference_dataset)
-    ese_field_comparison = compare_ese_fields(rapid_dataset, reference_dataset)
-    os_account_field_comparison = compare_os_account_fields(rapid_dataset, reference_dataset)
-    execution_artifact_field_comparison = compare_execution_artifact_fields(rapid_dataset, reference_dataset)
-    user_activity_field_comparison = compare_user_activity_fields(rapid_dataset, reference_dataset)
-    system_artifact_field_comparison = compare_system_artifact_fields(rapid_dataset, reference_dataset)
-    browser_storage_field_comparison = compare_browser_storage_fields(rapid_dataset, reference_dataset)
-    browser_timeline_field_comparison = compare_browser_timeline_fields(rapid_dataset, reference_dataset)
-    ai_transcript_field_comparison = compare_ai_transcript_fields(rapid_dataset, reference_dataset)
-    mobile_export_field_comparison = compare_mobile_export_fields(rapid_dataset, reference_dataset)
-    mobile_app_field_comparison = compare_mobile_app_fields(rapid_dataset, reference_dataset)
-    chat_app_field_comparison = compare_chat_app_fields(rapid_dataset, reference_dataset)
-    email_field_comparison = compare_email_fields(rapid_dataset, reference_dataset)
-    cloud_export_field_comparison = compare_cloud_export_fields(rapid_dataset, reference_dataset)
-    cloud_api_field_comparison = compare_cloud_api_fields(rapid_dataset, reference_dataset)
-    if field_comparison["mismatch_count"] or field_comparison["missing_common_field_count"]:
-        status = "failed"
-    if registry_field_comparison["mismatch_count"]:
-        status = "failed"
-    if mft_field_comparison["mismatch_count"]:
-        status = "failed"
-    if usn_field_comparison["mismatch_count"]:
-        status = "failed"
-    if usn_state_replay_field_comparison["mismatch_count"]:
-        status = "failed"
-    if ese_field_comparison["mismatch_count"]:
-        status = "failed"
-    if os_account_field_comparison["mismatch_count"]:
-        status = "failed"
-    if execution_artifact_field_comparison["mismatch_count"]:
-        status = "failed"
-    if user_activity_field_comparison["mismatch_count"]:
-        status = "failed"
-    if system_artifact_field_comparison["mismatch_count"]:
-        status = "failed"
-    if browser_storage_field_comparison["mismatch_count"]:
-        status = "failed"
-    if browser_timeline_field_comparison["mismatch_count"]:
-        status = "failed"
-    if (
-        ai_transcript_field_comparison["mismatch_count"]
-        or ai_transcript_field_comparison["missing_common_field_count"]
-    ):
-        status = "failed"
-    if (
-        mobile_export_field_comparison["mismatch_count"]
-        or mobile_export_field_comparison["missing_common_field_count"]
-    ):
-        status = "failed"
-    if mobile_app_field_comparison["mismatch_count"] or mobile_app_field_comparison["missing_common_field_count"]:
-        status = "failed"
-    if chat_app_field_comparison["mismatch_count"] or chat_app_field_comparison["missing_common_field_count"]:
-        status = "failed"
-    if email_field_comparison["mismatch_count"] or email_field_comparison["missing_common_field_count"]:
-        status = "failed"
-    if cloud_export_field_comparison["mismatch_count"] or cloud_export_field_comparison["missing_common_field_count"]:
-        status = "failed"
-    if cloud_api_field_comparison["mismatch_count"] or cloud_api_field_comparison["missing_common_field_count"]:
-        status = "failed"
+    field_comparisons: dict[str, dict[str, object]] = {}
+    for name, compare_fields, missing_field_fails in FIELD_COMPARISONS:
+        comparison = field_comparisons[name] = compare_fields(rapid_dataset, reference_dataset)
+        if comparison["mismatch_count"] or (missing_field_fails and comparison["missing_common_field_count"]):
+            status = "failed"
     if input_quality_blockers:
         status = "failed"
     return {
@@ -151,25 +116,7 @@ def compare_datasets(
             else [],
             "blockers": input_quality_blockers,
         },
-        "record_field_comparison": field_comparison,
-        "registry_field_comparison": registry_field_comparison,
-        "mft_field_comparison": mft_field_comparison,
-        "usn_field_comparison": usn_field_comparison,
-        "usn_state_replay_field_comparison": usn_state_replay_field_comparison,
-        "ese_field_comparison": ese_field_comparison,
-        "os_account_field_comparison": os_account_field_comparison,
-        "execution_artifact_field_comparison": execution_artifact_field_comparison,
-        "user_activity_field_comparison": user_activity_field_comparison,
-        "system_artifact_field_comparison": system_artifact_field_comparison,
-        "browser_storage_field_comparison": browser_storage_field_comparison,
-        "browser_timeline_field_comparison": browser_timeline_field_comparison,
-        "ai_transcript_field_comparison": ai_transcript_field_comparison,
-        "mobile_export_field_comparison": mobile_export_field_comparison,
-        "mobile_app_field_comparison": mobile_app_field_comparison,
-        "chat_app_field_comparison": chat_app_field_comparison,
-        "email_field_comparison": email_field_comparison,
-        "cloud_export_field_comparison": cloud_export_field_comparison,
-        "cloud_api_field_comparison": cloud_api_field_comparison,
+        **field_comparisons,
         "release_gate": "review-required" if status != "pass" else "comparison-passed",
     }
 

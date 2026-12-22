@@ -9,7 +9,7 @@ from .field_aliases import (
     USN_FIELD_ALIASES,
     USN_STATE_REPLAY_FIELD_ALIASES,
 )
-from .field_diff import compare_ntfs_field_indexes
+from .field_diff import build_field_index, compare_ntfs_field_indexes
 from .limits import MAX_NTFS_FIELD_DIFF_ROWS, MAX_USN_STATE_REPLAY_FIELD_DIFF_ROWS
 from .normalize import (
     first_value,
@@ -25,42 +25,30 @@ from .normalize import (
 
 
 def mft_field_index(rows: Sequence[Mapping[str, object]]) -> dict[str, dict[str, str]]:
-    index: dict[str, dict[str, str]] = {}
-    for row in rows[:MAX_NTFS_FIELD_DIFF_ROWS]:
-        keys = mft_key_variants(row)
-        if not keys:
-            continue
-        fields = mft_normalized_fields(row)
-        if fields:
-            for key in keys:
-                index.setdefault(key, fields)
-    return index
+    return build_field_index(
+        rows,
+        limit=MAX_NTFS_FIELD_DIFF_ROWS,
+        key_variants=mft_key_variants,
+        normalized_fields=mft_normalized_fields,
+    )
 
 
 def usn_field_index(rows: Sequence[Mapping[str, object]]) -> dict[str, dict[str, str]]:
-    index: dict[str, dict[str, str]] = {}
-    for row in rows[:MAX_NTFS_FIELD_DIFF_ROWS]:
-        keys = usn_key_variants(row)
-        if not keys:
-            continue
-        fields = usn_normalized_fields(row)
-        if fields:
-            for key in keys:
-                index.setdefault(key, fields)
-    return index
+    return build_field_index(
+        rows,
+        limit=MAX_NTFS_FIELD_DIFF_ROWS,
+        key_variants=usn_key_variants,
+        normalized_fields=usn_normalized_fields,
+    )
 
 
 def usn_state_replay_field_index(rows: Sequence[Mapping[str, object]]) -> dict[str, dict[str, str]]:
-    index: dict[str, dict[str, str]] = {}
-    for row in rows[:MAX_USN_STATE_REPLAY_FIELD_DIFF_ROWS]:
-        keys = usn_state_replay_key_variants(row)
-        if not keys:
-            continue
-        fields = usn_state_replay_normalized_fields(row)
-        if fields:
-            for key in keys:
-                index.setdefault(key, fields)
-    return index
+    return build_field_index(
+        rows,
+        limit=MAX_USN_STATE_REPLAY_FIELD_DIFF_ROWS,
+        key_variants=usn_state_replay_key_variants,
+        normalized_fields=usn_state_replay_normalized_fields,
+    )
 
 
 def mft_key_variants(row: Mapping[str, object]) -> list[str]:

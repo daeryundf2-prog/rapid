@@ -10,7 +10,7 @@ from .field_aliases import (
     SYSTEM_ARTIFACT_FIELD_ALIASES,
     USER_ACTIVITY_FIELD_ALIASES,
 )
-from .field_diff import compare_ntfs_field_indexes
+from .field_diff import build_field_index, compare_ntfs_field_indexes
 from .limits import (
     MAX_EXECUTION_ARTIFACT_FIELD_DIFF_ROWS,
     MAX_OS_ACCOUNT_FIELD_DIFF_ROWS,
@@ -35,16 +35,12 @@ from .normalize import (
 
 
 def os_account_field_index(rows: Sequence[Mapping[str, object]]) -> dict[str, dict[str, str]]:
-    index: dict[str, dict[str, str]] = {}
-    for row in rows[:MAX_OS_ACCOUNT_FIELD_DIFF_ROWS]:
-        keys = os_account_key_variants(row)
-        if not keys:
-            continue
-        fields = os_account_normalized_fields(row)
-        if fields:
-            for key in keys:
-                index.setdefault(key, fields)
-    return index
+    return build_field_index(
+        rows,
+        limit=MAX_OS_ACCOUNT_FIELD_DIFF_ROWS,
+        key_variants=os_account_key_variants,
+        normalized_fields=os_account_normalized_fields,
+    )
 
 
 def os_account_key_variants(row: Mapping[str, object]) -> list[str]:
@@ -98,16 +94,12 @@ def os_account_normalized_fields(row: Mapping[str, object]) -> dict[str, str]:
 
 
 def execution_artifact_field_index(rows: Sequence[Mapping[str, object]]) -> dict[str, dict[str, str]]:
-    index: dict[str, dict[str, str]] = {}
-    for row in rows[:MAX_EXECUTION_ARTIFACT_FIELD_DIFF_ROWS]:
-        keys = execution_artifact_key_variants(row)
-        if not keys:
-            continue
-        fields = execution_artifact_normalized_fields(row)
-        if fields:
-            for key in keys:
-                index.setdefault(key, fields)
-    return index
+    return build_field_index(
+        rows,
+        limit=MAX_EXECUTION_ARTIFACT_FIELD_DIFF_ROWS,
+        key_variants=execution_artifact_key_variants,
+        normalized_fields=execution_artifact_normalized_fields,
+    )
 
 
 def execution_artifact_key_variants(row: Mapping[str, object]) -> list[str]:
@@ -208,16 +200,12 @@ def compare_execution_artifact_fields(
 
 
 def user_activity_field_index(rows: Sequence[Mapping[str, object]]) -> dict[str, dict[str, str]]:
-    index: dict[str, dict[str, str]] = {}
-    for row in rows[:MAX_USER_ACTIVITY_FIELD_DIFF_ROWS]:
-        keys = user_activity_key_variants(row)
-        if not keys:
-            continue
-        fields = user_activity_normalized_fields(row)
-        if fields:
-            for key in keys:
-                index.setdefault(key, fields)
-    return index
+    return build_field_index(
+        rows,
+        limit=MAX_USER_ACTIVITY_FIELD_DIFF_ROWS,
+        key_variants=user_activity_key_variants,
+        normalized_fields=user_activity_normalized_fields,
+    )
 
 
 def user_activity_key_variants(row: Mapping[str, object]) -> list[str]:
@@ -314,16 +302,12 @@ def compare_user_activity_fields(
 
 
 def system_artifact_field_index(rows: Sequence[Mapping[str, object]]) -> dict[str, dict[str, str]]:
-    index: dict[str, dict[str, str]] = {}
-    for row in rows[:MAX_SYSTEM_ARTIFACT_FIELD_DIFF_ROWS]:
-        keys = system_artifact_key_variants(row)
-        if not keys:
-            continue
-        fields = system_artifact_normalized_fields(row)
-        if fields:
-            for key in keys:
-                index.setdefault(key, fields)
-    return index
+    return build_field_index(
+        rows,
+        limit=MAX_SYSTEM_ARTIFACT_FIELD_DIFF_ROWS,
+        key_variants=system_artifact_key_variants,
+        normalized_fields=system_artifact_normalized_fields,
+    )
 
 
 def system_artifact_key_variants(row: Mapping[str, object]) -> list[str]:

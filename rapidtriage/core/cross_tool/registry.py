@@ -6,7 +6,13 @@ import hashlib
 from collections.abc import Mapping, Sequence
 
 from .field_aliases import REGISTRY_FIELD_ALIASES
-from .limits import MAX_FIELD_MISMATCH_SAMPLES, MAX_REGISTRY_FIELD_DIFF_ROWS
+from .field_diff import (
+    build_field_index,
+    common_record_keys,
+    diff_common_fields,
+    field_indexes,
+)
+from .limits import MAX_REGISTRY_FIELD_DIFF_ROWS
 from .normalize import (
     first_value,
     normalize_field_value,
@@ -17,16 +23,12 @@ from .normalize import (
 
 
 def registry_field_index(rows: Sequence[Mapping[str, object]]) -> dict[str, dict[str, str]]:
-    index: dict[str, dict[str, str]] = {}
-    for row in rows[:MAX_REGISTRY_FIELD_DIFF_ROWS]:
-        registry_keys = registry_key_variants(row)
-        if not registry_keys:
-            continue
-        fields = registry_normalized_fields(row)
-        if fields:
-            for key in registry_keys:
-                index.setdefault(key, fields)
-    return index
+    return build_field_index(
+        rows,
+        limit=MAX_REGISTRY_FIELD_DIFF_ROWS,
+        key_variants=registry_key_variants,
+        normalized_fields=registry_normalized_fields,
+    )
 
 
 def registry_key_variants(row: Mapping[str, object]) -> list[str]:
@@ -74,90 +76,19 @@ def compare_registry_fields(
     rapid_dataset: Mapping[str, object],
     reference_dataset: Mapping[str, object],
 ) -> dict[str, object]:
-    rapid_index = rapid_dataset.get("registry_field_index") if isinstance(rapid_dataset.get("registry_field_index"), Mapping) else {}
-    reference_index = (
-        reference_dataset.get("registry_field_index")
-        if isinstance(reference_dataset.get("registry_field_index"), Mapping)
-        else {}
-    )
-    common_key_variants = sorted(set(rapid_index) & set(reference_index))
-    common_keys: list[str] = []
-    seen_identity: set[str] = set()
-    for key in common_key_variants:
-        rapid_fields = rapid_index.get(key) if isinstance(rapid_index.get(key), Mapping) else {}
-        reference_fields = reference_index.get(key) if isinstance(reference_index.get(key), Mapping) else {}
-        identity = str(
-            rapid_fields.get("cell_offset")
-            or reference_fields.get("cell_offset")
-            or rapid_fields.get("key_path")
-            or reference_fields.get("key_path")
-            or key
-        )
-        if identity in seen_identity:
-            continue
-        seen_identity.add(identity)
-        common_keys.append(key)
-
-    compared_field_count = 0
-    mismatch_count = 0
-    missing_common_field_count = 0
-    mismatch_samples: list[dict[str, object]] = []
-    for key in common_keys[:MAX_REGISTRY_FIELD_DIFF_ROWS]:
-        rapid_fields = rapid_index.get(key) if isinstance(rapid_index.get(key), Mapping) else {}
-        reference_fields = reference_index.get(key) if isinstance(reference_index.get(key), Mapping) else {}
-        field_names = sorted(set(rapid_fields) | set(reference_fields))
-        for field_name in field_names:
-            rapid_value = str(rapid_fields.get(field_name) or "")
-            reference_value = str(reference_fields.get(field_name) or "")
-            if not rapid_value or not reference_value:
-                missing_common_field_count += 1
-                if len(mismatch_samples) < MAX_FIELD_MISMATCH_SAMPLES:
-                    mismatch_samples.append(
-                        {
-                            "registry_key": key,
-                            "field": field_name,
-                            "rapid_value": rapid_value,
-                            "reference_value": reference_value,
-                            "status": "missing-field",
-                        }
-                    )
-                continue
-            compared_field_count += 1
-            if rapid_value != reference_value:
-                mismatch_count += 1
-                if len(mismatch_samples) < MAX_FIELD_MISMATCH_SAMPLES:
-                    mismatch_samples.append(
-                        {
-                            "registry_key": key,
-                            "field": field_name,
-                            "rapid_value": rapid_value,
-                            "reference_value": reference_value,
-                            "status": "mismatch",
-                        }
-                    )
-    match_count = max(compared_field_count - mismatch_count, 0)
-    field_match_ratio = round(match_count / compared_field_count, 4) if compared_field_count else 0.0
-    compared_fields = sorted(
-        {
-            field
-            for key in common_keys[:MAX_REGISTRY_FIELD_DIFF_ROWS]
-            for row in (rapid_index.get(key), reference_index.get(key))
-            if isinstance(row, Mapping)
-            for field in row
-        }
-    )[:500]
+    rapid_index, reference_index = field_indexes(rapid_dataset, reference_dataset, "registry_field_index")
+    common_key_variants, common_keys = common_record_keys(rapid_index, reference_index, ("cell_offset", "key_path"))
     return {
         "mode": "registry-key-value-deleted-cell-field-diff",
         "rapid_indexed_registry_count": len(rapid_index),
         "reference_indexed_registry_count": len(reference_index),
         "common_registry_count": len(common_keys),
         "common_registry_key_variant_count": len(common_key_variants),
-        "compared_field_count": compared_field_count,
-        "field_match_count": match_count,
-        "mismatch_count": mismatch_count,
-        "missing_common_field_count": missing_common_field_count,
-        "field_match_ratio": field_match_ratio,
-        "compared_canonical_fields": compared_fields,
-        "mismatch_samples": mismatch_samples,
-        "truncated": len(common_keys) > MAX_REGISTRY_FIELD_DIFF_ROWS,
+        **diff_common_fields(
+            rapid_index,
+            reference_index,
+            common_keys,
+            key_name="registry_key",
+            row_limit=MAX_REGISTRY_FIELD_DIFF_ROWS,
+        ),
     }

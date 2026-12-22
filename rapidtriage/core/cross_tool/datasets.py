@@ -51,8 +51,8 @@ def load_tool_dataset(name: str, path: Path) -> dict[str, object]:
     sampled_rows = list(iter_rows(path, max_rows=MAX_ROWS_PER_TOOL + 1))
     truncated = len(sampled_rows) > MAX_ROWS_PER_TOOL
     rows = sampled_rows[:MAX_ROWS_PER_TOOL]
-    keys = sorted({key for row in rows for key in candidate_keys(row)})
-    key_quality = key_quality_profile(rows)
+    row_keys = [candidate_keys(row) for row in rows]
+    keys = sorted({key for candidates in row_keys for key in candidates})
     return {
         "name": name,
         "path": str(path),
@@ -63,7 +63,7 @@ def load_tool_dataset(name: str, path: Path) -> dict[str, object]:
         "row_cap": MAX_ROWS_PER_TOOL,
         "key_count": len(keys),
         "keys": keys[:5000],
-        "key_quality": key_quality,
+        "key_quality": key_quality_profile(row_keys),
         "sample_rows": rows[:5],
         "record_field_index": record_field_index(rows),
         "registry_field_index": registry_field_index(rows),
@@ -87,11 +87,11 @@ def load_tool_dataset(name: str, path: Path) -> dict[str, object]:
     }
 
 
-def key_quality_profile(rows: Sequence[Mapping[str, object]]) -> dict[str, object]:
+def key_quality_profile(row_keys: Sequence[Sequence[str]]) -> dict[str, object]:
     key_counts: dict[str, int] = {}
     keyed_row_count = 0
-    for row in rows:
-        identity_key = primary_identity_key(row)
+    for candidates in row_keys:
+        identity_key = candidates[0] if candidates else ""
         if identity_key:
             keyed_row_count += 1
             key_counts[identity_key] = key_counts.get(identity_key, 0) + 1
@@ -105,18 +105,13 @@ def key_quality_profile(rows: Sequence[Mapping[str, object]]) -> dict[str, objec
     )
     return {
         "profile_version": "cross-tool-key-quality-v1",
-        "row_count": len(rows),
+        "row_count": len(row_keys),
         "keyed_row_count": keyed_row_count,
-        "unkeyed_row_count": max(len(rows) - keyed_row_count, 0),
+        "unkeyed_row_count": max(len(row_keys) - keyed_row_count, 0),
         "unique_key_count": len(key_counts),
         "duplicate_key_count": len(duplicate_items),
         "duplicate_key_samples": duplicate_items[:50],
     }
-
-
-def primary_identity_key(row: Mapping[str, object]) -> str:
-    keys = candidate_keys(row)
-    return keys[0] if keys else ""
 
 
 def iter_rows(path: Path, *, max_rows: int) -> Iterable[dict[str, object]]:

@@ -7,7 +7,7 @@ import json
 from collections.abc import Iterable, Mapping
 from pathlib import Path
 
-from .comparison import comparison_has_input_quality_blockers
+from .comparison import FIELD_COMPARISONS, comparison_has_input_quality_blockers
 from .limits import FUNCTIONAL_VALIDATION_BATCH_ID
 
 
@@ -192,27 +192,7 @@ def build_trusted_tool_diff_manifest(
     comparison_summaries: list[dict[str, object]] = []
     for comparison in comparisons:
         field_blocks = {}
-        for field_name in (
-            "record_field_comparison",
-            "registry_field_comparison",
-            "mft_field_comparison",
-            "usn_field_comparison",
-            "usn_state_replay_field_comparison",
-            "ese_field_comparison",
-            "os_account_field_comparison",
-            "execution_artifact_field_comparison",
-            "user_activity_field_comparison",
-            "system_artifact_field_comparison",
-            "browser_storage_field_comparison",
-            "browser_timeline_field_comparison",
-            "ai_transcript_field_comparison",
-            "mobile_export_field_comparison",
-            "mobile_app_field_comparison",
-            "chat_app_field_comparison",
-            "email_field_comparison",
-            "cloud_export_field_comparison",
-            "cloud_api_field_comparison",
-        ):
+        for field_name, _, _ in FIELD_COMPARISONS:
             field_comparison = comparison.get(field_name)
             if not isinstance(field_comparison, Mapping):
                 continue

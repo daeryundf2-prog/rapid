@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 
 from .field_aliases import BROWSER_STORAGE_FIELD_ALIASES, BROWSER_TIMELINE_FIELD_ALIASES
-from .field_diff import compare_ntfs_field_indexes
+from .field_diff import build_field_index, compare_ntfs_field_indexes
 from .limits import MAX_BROWSER_FIELD_DIFF_ROWS
 from .normalize import (
     first_value,
@@ -20,16 +20,12 @@ from .normalize import (
 
 
 def browser_storage_field_index(rows: Sequence[Mapping[str, object]]) -> dict[str, dict[str, str]]:
-    index: dict[str, dict[str, str]] = {}
-    for row in rows[:MAX_BROWSER_FIELD_DIFF_ROWS]:
-        keys = browser_storage_key_variants(row)
-        if not keys:
-            continue
-        fields = browser_storage_normalized_fields(row)
-        if fields:
-            for key in keys:
-                index.setdefault(key, fields)
-    return index
+    return build_field_index(
+        rows,
+        limit=MAX_BROWSER_FIELD_DIFF_ROWS,
+        key_variants=browser_storage_key_variants,
+        normalized_fields=browser_storage_normalized_fields,
+    )
 
 
 def browser_storage_key_variants(row: Mapping[str, object]) -> list[str]:
@@ -70,16 +66,12 @@ def browser_storage_normalized_fields(row: Mapping[str, object]) -> dict[str, st
 
 
 def browser_timeline_field_index(rows: Sequence[Mapping[str, object]]) -> dict[str, dict[str, str]]:
-    index: dict[str, dict[str, str]] = {}
-    for row in rows[:MAX_BROWSER_FIELD_DIFF_ROWS]:
-        keys = browser_timeline_key_variants(row)
-        if not keys:
-            continue
-        fields = browser_timeline_normalized_fields(row)
-        if fields:
-            for key in keys:
-                index.setdefault(key, fields)
-    return index
+    return build_field_index(
+        rows,
+        limit=MAX_BROWSER_FIELD_DIFF_ROWS,
+        key_variants=browser_timeline_key_variants,
+        normalized_fields=browser_timeline_normalized_fields,
+    )
 
 
 def browser_timeline_key_variants(row: Mapping[str, object]) -> list[str]:
