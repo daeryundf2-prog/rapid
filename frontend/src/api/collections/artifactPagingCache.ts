@@ -45,3 +45,29 @@ export function resetArtifactCountsCache(runId?: string): void {
   if (runId === undefined) artifactPagingCaches.clear();
   else artifactPagingCaches.delete(runId);
 }
+
+/** The cursors of one filtered listing (LRU per run), created on first use. */
+export function listingCursors(runId: string, key: string): Map<number, string> {
+  const listings = artifactPagingCache(runId).cursors;
+  const existing = listings.get(key);
+  if (existing) {
+    listings.delete(key);
+    listings.set(key, existing);
+    return existing;
+  }
+  if (listings.size >= MAX_CURSOR_QUERIES_PER_RUN) {
+    const oldestKey = listings.keys().next().value;
+    if (oldestKey !== undefined) listings.delete(oldestKey);
+  }
+  const cursors = new Map<number, string>();
+  listings.set(key, cursors);
+  return cursors;
+}
+
+export function rememberCursor(cursors: Map<number, string>, position: number, cursor: string): void {
+  if (!cursors.has(position) && cursors.size >= MAX_CURSORS_PER_QUERY) {
+    const oldest = cursors.keys().next().value;
+    if (oldest !== undefined) cursors.delete(oldest);
+  }
+  cursors.set(position, cursor);
+}

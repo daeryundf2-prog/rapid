@@ -1,10 +1,6 @@
 import { api } from "../client";
 import { type ArtifactsQuery, artifactsQueryString } from "../runs";
-import {
-  artifactPagingCache,
-  MAX_CURSOR_QUERIES_PER_RUN,
-  MAX_CURSORS_PER_QUERY,
-} from "./artifactPagingCache";
+import { listingCursors, rememberCursor } from "./artifactPagingCache";
 import { type ArtifactKindPage, artifactWindow, kindTotal, pageFlags, withLocator } from "./artifactRequests";
 import { type ChannelQuery, channelParams, type FlagFilter, flagQuery } from "./listingFilters";
 import { asNumber, asRows, enc, now, type RawPage, type RawRow } from "./page";
@@ -49,6 +45,19 @@ function cursorPosition(after: string): number | null {
   return /^\d+$/.test(tail) ? Number(tail) : null;
 }
 
+/** Rows of a window by kind and JSONL record index (`cross_kind.order` names them that way). */
+function rowsByRecordIndex(window: Record<string, ArtifactKindPage>): Map<string, Map<number, RawRow>> {
+  const byKind = new Map<string, Map<number, RawRow>>();
+  for (const [k, page] of Object.entries(window)) {
+    const index = new Map<number, RawRow>();
+    for (const row of asRows(page.artifacts)) {
+      if (typeof row.record_index === "number") index.set(row.record_index, row);
+    }
+    byKind.set(k, index);
+  }
+  return byKind;
+}
+
 /**
  * One page of a type-filtered listing across kinds (all kinds, or a category's kinds): the
  * server pages the matches as one collection (`cross_kind`). The page starts at the nearest
@@ -91,22 +100,7 @@ export async function fetchCrossKindPage(
       kinds,
     };
   }
-  const crossKindCursors = artifactPagingCache(runId).cursors;
-  const key = JSON.stringify([kinds ?? null, filter ?? "", [...types].sort(), fl]);
-  const existingCursors = crossKindCursors.get(key);
-  let cursors: Map<number, string>;
-  if (existingCursors) {
-    crossKindCursors.delete(key);
-    crossKindCursors.set(key, existingCursors);
-    cursors = existingCursors;
-  } else {
-    if (crossKindCursors.size >= MAX_CURSOR_QUERIES_PER_RUN) {
-      const oldestKey = crossKindCursors.keys().next().value;
-      if (oldestKey !== undefined) crossKindCursors.delete(oldestKey);
-    }
-    cursors = new Map<number, string>();
-    crossKindCursors.set(key, cursors);
-  }
+  const cursors = listingCursors(runId, JSON.stringify([kinds ?? null, filter ?? "", [...types].sort(), fl]));
   let pos = 0;
   let after: string | undefined;
   for (const [known, cursor] of cursors) {
@@ -128,15 +122,7 @@ export async function fetchCrossKindPage(
       signal,
     );
     const cross = payload.cross_kind ?? {};
-    const window = payload.artifacts ?? {};
-    const byKind = new Map<string, Map<number, RawRow>>();
-    for (const [k, page] of Object.entries(window)) {
-      const index = new Map<number, RawRow>();
-      for (const row of asRows(page.artifacts)) {
-        if (typeof row.record_index === "number") index.set(row.record_index, row);
-      }
-      byKind.set(k, index);
-    }
+    const byKind = rowsByRecordIndex(payload.artifacts ?? {});
     const order = Array.isArray(cross.order) ? cross.order : [];
     order.forEach((entry, i) => {
       if (!Array.isArray(entry)) return;
@@ -150,13 +136,7 @@ export async function fetchCrossKindPage(
     truncated = cross.truncated === true;
     const nextAfter = typeof cross.next_after === "string" && cross.next_after ? cross.next_after : null;
     const nextPos = (nextAfter ? cursorPosition(nextAfter) : null) ?? pos + order.length;
-    if (nextAfter) {
-      if (!cursors.has(nextPos) && cursors.size >= MAX_CURSORS_PER_QUERY) {
-        const oldestPos = cursors.keys().next().value;
-        if (oldestPos !== undefined) cursors.delete(oldestPos);
-      }
-      cursors.set(nextPos, nextAfter);
-    }
+    if (nextAfter) rememberCursor(cursors, nextPos, nextAfter);
     pos = nextPos;
     after = nextAfter ?? undefined;
     if (!nextAfter) {

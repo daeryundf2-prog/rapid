@@ -1,7 +1,7 @@
 import type { ServerSort } from "../../contracts/collection";
 import { api } from "../client";
 import { type ArtifactKindPage, sortStateOf } from "./artifactRequests";
-import { type FlagFilter, flagQueryString, hasConditions } from "./listingFilters";
+import { type FlagFilter, flagQueryString, hasConditions, textAndValuesQuery } from "./listingFilters";
 import { asNumber, asRows, enc, now, type RawPage, type TimelineHistogramRow } from "./page";
 
 async function jsonPaged(
@@ -121,15 +121,9 @@ export const fetchFilesPage = (
 ) => {
   const route = parseFilesCategory(category);
   const pathQuery = filesPathQueryString(path);
-  const extraParams = new URLSearchParams();
-  const q = textQuery?.trim();
-  if (q) extraParams.set("q", q);
-  for (const ext of extensions ?? []) {
-    const clean = ext.trim().replace(/^\.+/, "").toLowerCase();
-    if (clean) extraParams.append("extension", clean);
-  }
-  const extraText = extraParams.toString();
-  const suffix = extraText ? `&${extraText}` : "";
+  const suffix = textAndValuesQuery(textQuery, "extension", extensions, (ext) =>
+    ext.trim().replace(/^\.+/, "").toLowerCase(),
+  );
   return jsonPaged(
     runId,
     "files",
@@ -189,15 +183,7 @@ export const fetchTimelinePage = (
   textQuery?: string,
   eventTypes?: readonly string[],
 ) => {
-  const extraParams = new URLSearchParams();
-  const q = textQuery?.trim();
-  if (q) extraParams.set("q", q);
-  for (const type of eventTypes ?? []) {
-    const clean = type.trim();
-    if (clean) extraParams.append("event_type", clean);
-  }
-  const extraText = extraParams.toString();
-  const extra = extraText ? `&${extraText}` : "";
+  const extra = textAndValuesQuery(textQuery, "event_type", eventTypes);
   return jsonPaged(
     runId,
     "timeline",
@@ -221,15 +207,7 @@ export const fetchIndicatorsPage = (
   textQuery?: string,
   types?: readonly string[],
 ) => {
-  const extraParams = new URLSearchParams();
-  const q = textQuery?.trim();
-  if (q) extraParams.set("q", q);
-  for (const type of types ?? []) {
-    const clean = type.trim();
-    if (clean) extraParams.append("type", clean);
-  }
-  const extraText = extraParams.toString();
-  const extra = extraText ? `&${extraText}` : "";
+  const extra = textAndValuesQuery(textQuery, "type", types);
   return jsonPaged(
     runId,
     "indicators",

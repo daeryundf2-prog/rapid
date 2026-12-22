@@ -132,30 +132,42 @@ export async function fetchArtifactsPage(
   }
   if (filter) {
     // All kinds + path filter: per-kind matches from the first window only.
-    const window = await artifactWindow(
-      runId,
-      { offset: 0, limit, path_contains: filter, artifact_type: types },
-      signal,
-    );
-    const rows: RawRow[] = [];
-    for (const k of Object.keys(window).sort()) {
-      for (const [i, row] of asRows(window[k]?.artifacts).entries()) rows.push(withLocator(row, k, i));
-    }
-    const flags = pageFlags(Object.values(window));
-    return {
-      rows,
-      total: offset === 0 ? rows.length : null,
-      offset,
-      backend: "file",
-      hasMore: false,
-      truncated: flags.truncated || flags.hasMore,
-      scanned: flags.scanned,
-      elapsedMs: Math.round(now() - started),
-    };
+    const page = await firstFilteredWindow(runId, undefined, filter, offset, limit, signal);
+    return { ...page, elapsedMs: Math.round(now() - started) };
   }
   const counts = await artifactKindCounts(runId, signal);
   const { rows, total } = await pageAcrossKinds(runId, counts, offset, limit, signal);
   return { rows, total, offset, backend: "file", truncated: false, elapsedMs: Math.round(now() - started) };
+}
+
+/** The first window of a path filter over several kinds: every match it holds, kind by kind. */
+async function firstFilteredWindow(
+  runId: string,
+  kinds: string[] | undefined,
+  filter: string,
+  offset: number,
+  limit: number,
+  signal?: AbortSignal,
+): Promise<Omit<RawPage, "elapsedMs">> {
+  const window = await artifactWindow(
+    runId,
+    { kind: kinds, offset: 0, limit, path_contains: filter },
+    signal,
+  );
+  const rows: RawRow[] = [];
+  for (const k of kinds ?? Object.keys(window).sort()) {
+    for (const [i, row] of asRows(window[k]?.artifacts).entries()) rows.push(withLocator(row, k, i));
+  }
+  const flags = pageFlags(Object.values(window));
+  return {
+    rows,
+    total: offset === 0 ? rows.length : null,
+    offset,
+    backend: "file",
+    hasMore: false,
+    truncated: flags.truncated || flags.hasMore,
+    scanned: flags.scanned,
+  };
 }
 
 /** Concatenate kinds in `counts` order and fetch the [offset, offset+limit) window (one `kind=` request per kind touched). */
@@ -223,27 +235,8 @@ async function fetchArtifactKindsPage(
   }
   if (filter) {
     // Path filter: one request with every category kind (repeatable kind=), first window only.
-    const window = await artifactWindow(
-      runId,
-      { kind: kinds, offset: 0, limit, path_contains: filter, artifact_type: types },
-      signal,
-    );
-    const rows: RawRow[] = [];
-    for (const k of kinds) {
-      for (const [i, row] of asRows(window[k]?.artifacts).entries()) rows.push(withLocator(row, k, i));
-    }
-    const flags = pageFlags(Object.values(window));
-    return {
-      rows,
-      total: offset === 0 ? rows.length : null,
-      offset,
-      backend: "file",
-      hasMore: false,
-      truncated: flags.truncated || flags.hasMore,
-      scanned: flags.scanned,
-      elapsedMs: Math.round(now() - started),
-      kinds,
-    };
+    const page = await firstFilteredWindow(runId, kinds, filter, offset, limit, signal);
+    return { ...page, elapsedMs: Math.round(now() - started), kinds };
   }
   const { rows, total } = await pageAcrossKinds(runId, counts, offset, limit, signal);
   return {

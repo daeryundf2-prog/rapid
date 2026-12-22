@@ -1,4 +1,5 @@
 import { api } from "../client";
+import { textAndValuesQuery } from "./listingFilters";
 import { asNumber, asRows, enc, now, type RawPage } from "./page";
 
 /**
@@ -48,15 +49,7 @@ export async function fetchDocsPage(
   kinds?: readonly string[],
 ): Promise<RawPage> {
   const started = now();
-  const extraParams = new URLSearchParams();
-  const q = textQuery?.trim();
-  if (q) extraParams.set("q", q);
-  for (const kind of kinds ?? []) {
-    const clean = kind.trim();
-    if (clean) extraParams.append("kind", clean);
-  }
-  const extraText = extraParams.toString();
-  const extra = extraText ? `&${extraText}` : "";
+  const extra = textAndValuesQuery(textQuery, "kind", kinds);
   const payload = await api<Record<string, unknown>>(
     `/api/runs/${enc(runId)}/docs?offset=${offset}&limit=${limit}${docsViewQuery(view)}${extra}`,
     { signal },

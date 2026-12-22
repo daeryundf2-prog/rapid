@@ -70,3 +70,21 @@ export function flagQueryString(filter: FlagFilter | undefined): string {
   const text = params.toString();
   return text ? `&${text}` : "";
 }
+
+/** `&q=…&<key>=…` of a listing: the text filter and repeated exact values ("" when neither is set). */
+export function textAndValuesQuery(
+  textQuery: string | undefined,
+  key: string,
+  values: readonly string[] | undefined,
+  clean: (value: string) => string = (value) => value.trim(),
+): string {
+  const params = new URLSearchParams();
+  const q = textQuery?.trim();
+  if (q) params.set("q", q);
+  for (const value of values ?? []) {
+    const cleaned = clean(value);
+    if (cleaned) params.append(key, cleaned);
+  }
+  const text = params.toString();
+  return text ? `&${text}` : "";
+}
