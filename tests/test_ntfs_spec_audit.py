@@ -278,5 +278,24 @@ class NtfsMetaRowTests(unittest.TestCase):
                 self.assertEqual(row["details"]["size"], size)
 
 
+    def test_change_record_does_not_get_the_path_of_a_reused_parent(self) -> None:
+        """Record 50 was \\old when "a.txt" changed (sequence 3) and is \\Payroll now (sequence 4)."""
+        root = synth.reference(5, 5)
+        specs = [
+            synth.MftSpec(5, sequence=5, directory=True, names=[(".", synth.WIN32_AND_DOS, root)]),
+            synth.MftSpec(50, sequence=4, directory=True, names=[("Payroll", synth.WIN32, root)]),
+            synth.MftSpec(51, sequence=1, directory=True, names=[("lost", synth.WIN32, synth.reference(9_000, 1))]),
+        ]
+        parents = (synth.reference(50, 3), synth.reference(50, 4), synth.reference(51, 1), synth.reference(8_000, 1))
+        journal = b"".join(synth.usn_v2("a.txt", 0x100, synth.reference(60, 7), parent, index, synth.ticks(index)) for index, parent in enumerate(parents))
+        rows = [row for row in self.rows(specs, journal) if row["source"] == "usn"]
+        self.assertEqual([row["path"] for row in rows], ["a.txt", "\\Payroll\\a.txt", "\\lost\\a.txt", "a.txt"])
+        self.assertEqual(
+            [row["path_status"] for row in rows],
+            ["partial-parent-sequence-mismatch", "reconstructed-bounded-parent-cache"] + ["partial-parent-outside-bounded-scan"] * 2,
+        )
+        self.assertEqual({(row["entry_number"], row["sequence_number"]) for row in rows}, {(60, 7)})
+
+
 if __name__ == "__main__":
     unittest.main()

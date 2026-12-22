@@ -315,7 +315,7 @@ def parse_usn_file(ctx: AnalysisContext, journal_path: Path, nodes: _NodeView) -
     engine = resolve_ntfs_engine()
 
     size = journal_path.stat().st_size
-    parent_paths: dict[int, str] = {}
+    parent_paths: dict[int, tuple[str, str]] = {}
     count = 0
     position = 0
     with journal_path.open("rb") as handle:
@@ -336,11 +336,16 @@ def parse_usn_file(ctx: AnalysisContext, journal_path: Path, nodes: _NodeView) -
                 file_ref = record.get("file_reference_number_decoded") or {}
                 parent_ref = record.get("parent_file_reference_number_decoded") or {}
                 parent_number = parent_ref.get("record_number") if isinstance(parent_ref, Mapping) else None
-                parent_path = ""
+                parent_path, path_status = "", "partial-parent-outside-bounded-scan"
                 if isinstance(parent_number, int) and parent_number in nodes:
-                    if parent_number not in parent_paths:
-                        parent_paths[parent_number] = str(resolve_mft_bounded_path(parent_number, nodes).get("path") or "")
-                    parent_path = parent_paths[parent_number]
+                    if nodes[parent_number]["sequence_number"] != parent_ref.get("sequence_number"):
+                        # WHY: Record format: another sequence number is another directory in the reused record.
+                        path_status = "partial-parent-sequence-mismatch"
+                    else:
+                        if parent_number not in parent_paths:
+                            found = resolve_mft_bounded_path(parent_number, nodes)
+                            parent_paths[parent_number] = str(found.get("path") or ""), str(found.get("status") or "")
+                        parent_path, path_status = parent_paths[parent_number]
                 file_name = str(record.get("file_name") or "")
                 path = f"{parent_path.rstrip(chr(92))}\\{file_name}" if parent_path else file_name
                 ctx.write_row(
@@ -353,9 +358,11 @@ def parse_usn_file(ctx: AnalysisContext, journal_path: Path, nodes: _NodeView) -
                             "file_name": file_name,
                             "timestamp": record.get("timestamp"),
                             "entry_number": file_ref.get("record_number") if isinstance(file_ref, Mapping) else None,
+                            "sequence_number": file_ref.get("sequence_number") if isinstance(file_ref, Mapping) else None,
                             "parent_entry_number": parent_number,
                             "parent_path": parent_path or None,
                             "path": path,
+                            "path_status": path_status,
                             "file_attributes": record.get("file_attribute_names"),
                             "record_offset": position + int(record.get("record_offset") or 0),
                             "validation_status": record.get("validation_status"),
