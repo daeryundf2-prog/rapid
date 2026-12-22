@@ -18,6 +18,7 @@ from .outputs import (
 from .review_evidence import search_core_accuracy_gates
 from .sources import (
     IMAGE_EXTS,
+    MatchLimit,
     normalize_document_extraction_error,
     search_docs,
     search_ocr,
@@ -26,6 +27,7 @@ from .unified import run_unified_search
 
 __all__ = [
     "IMAGE_EXTS",
+    "MatchLimit",
     "SearchError",
     "build_advanced_search_trusted_diff",
     "build_keyword_match_plan",

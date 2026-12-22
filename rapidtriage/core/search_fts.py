@@ -39,6 +39,7 @@ from .docs import build_preview
 from .json_stream import JsonStreamError, iter_array_items
 from .run.persist import CASE_DB_FILE_NAME
 from .search import (
+    MatchLimit,
     build_keyword_match_plan,
     build_search_match_metadata,
     compact_json_preview,
@@ -484,7 +485,7 @@ def fts_unified_matches(
     include_ocr: bool,
     limit: int,
     budget: SearchBudget,
-    ocr_search: Callable[[int, SourceScan], tuple[list[dict[str, object]], list[dict[str, str]]]] | None = None,
+    ocr_search: Callable[[MatchLimit, SourceScan], tuple[list[dict[str, object]], list[dict[str, str]]]] | None = None,
 ) -> tuple[list[dict[str, object]], list[dict[str, object]], list[dict[str, str]]]:
     """Unified-search matches from the case DB index.
 
@@ -558,7 +559,11 @@ def fts_unified_matches(
             budget.skip_source("ocr", "limit")
         else:
             scan = budget.start_source("ocr", sources_left=1)
-            remaining = (limit - collector.visible) if limit else 0
+            remaining = MatchLimit(
+                (limit - collector.visible) if limit else 0,
+                accepts=lambda match: collector.accepts_path(str(match.get("path") or "")),
+                hidden=is_known_good_search_match if hide_known_good else None,
+            )
             ocr_matches, ocr_errors = ocr_search(remaining, scan)
             for match in ocr_matches:
                 if collector.full:

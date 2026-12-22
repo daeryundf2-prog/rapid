@@ -13,6 +13,7 @@ from ..textnorm import normalize_search_text
 from .filters import (
     apply_known_good_search_suppression,
     filter_matches,
+    is_known_good_search_match,
     normalize_extensions,
 )
 from .hit_manifests import (
@@ -36,6 +37,7 @@ from .review_evidence import (
     workbench_search_profile,
 )
 from .sources import (
+    MatchLimit,
     search_artifacts,
     search_docs,
     search_files,
@@ -260,6 +262,7 @@ def _collect_matches(
         include_ocr=include_ocr,
         limit=limit,
         budget=budget,
+        hide_known_good=hide_known_good,
     )
     return SEARCH_BACKEND_SCAN, budget, index_error, found
 
@@ -372,9 +375,15 @@ def scan_unified_matches(
     include_ocr: bool,
     limit: int,
     budget: SearchBudget,
+    hide_known_good: bool = False,
 ) -> tuple[list[dict[str, object]], list[dict[str, object]], list[dict[str, str]]]:
     """Scan backend: requested sources only, in scan order, each stopping at
-    the limit still open and at its share of the wall-clock budget."""
+    the limit still open and at its share of the wall-clock budget. Only rows the
+    result shows (path, extension and source filters, known-good hiding) use the limit."""
+
+    def accepts(match: Mapping[str, object]) -> bool:
+        return bool(filter_matches([match], sources=sources, extensions=extensions, path_fragment=path_fragment))
+
     planned = [
         source
         for source in SCAN_SOURCE_ORDER
@@ -386,10 +395,12 @@ def scan_unified_matches(
     ocr_errors: list[dict[str, str]] = []
     visible = 0
     for position, source in enumerate(planned):
-        remaining = max(0, limit - visible) if limit else 0
-        if limit and remaining == 0:
+        if limit and visible >= limit:
             budget.skip_source(source, "limit")
             continue
+        remaining = MatchLimit(
+            limit - visible if limit else 0, accepts=accepts, hidden=is_known_good_search_match if hide_known_good else None
+        )
         scan = budget.start_source(source, sources_left=len(planned) - position)
         if source == "documents":
             found, document_errors = search_docs(
@@ -413,8 +424,7 @@ def scan_unified_matches(
             found = search_timeline(outputs, keywords, limit=remaining, search_options=search_options, scan=scan)
         else:
             found, ocr_errors = search_ocr(outputs, keywords, limit=remaining, search_options=search_options, scan=scan)
-        kept = filter_matches(found, sources=sources, extensions=extensions, path_fragment=path_fragment)
-        matches.extend(kept)
-        visible += len(kept)
-        scan.finish(matches=len(kept), limit_reached=bool(limit) and len(found) >= remaining)
+        matches.extend(found)
+        visible += remaining.count
+        scan.finish(matches=len(found), limit_reached=remaining.reached)
     return matches, document_errors, ocr_errors

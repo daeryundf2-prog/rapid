@@ -95,5 +95,30 @@ class UnifiedSearchReferenceTests(unittest.TestCase):
                 self.assertEqual(expected - self.found(summary, keyword), set())
 
 
+class ScanLimitTests(unittest.TestCase):
+    """``limit`` counts the rows the result shows, on both backends."""
+
+    def scan(self, rows: list[dict[str, object]], **options) -> list[str]:
+        with tempfile.TemporaryDirectory() as temp:
+            output = Path(temp) / "files.json"
+            output.write_text(json.dumps({"candidates": rows}, ensure_ascii=False), encoding="utf-8")
+            result = run_unified_search(
+                {"outputs": {"files": str(output)}}, ["급여"], sources=["files"], limit=2, include_ocr=False,
+                include_analysis=False, scan_budget_seconds=0, **options,
+            )
+        self.assertEqual(result["backend"], "scan")
+        return [match["path"] for match in result["matches"]]
+
+    def test_rows_the_filters_drop_do_not_use_the_limit(self) -> None:
+        rows = [{"path": f"/ev/a/급여{index}.pdf"} for index in range(5)] + [{"path": f"/ev/b/급여{index}.docx"} for index in range(3)]
+        self.assertEqual(self.scan(rows, extensions=["docx"]), ["/ev/b/급여0.docx", "/ev/b/급여1.docx"])
+        self.assertEqual(self.scan(rows, path_contains="/b/"), ["/ev/b/급여0.docx", "/ev/b/급여1.docx"])
+
+    def test_hidden_known_good_rows_do_not_use_the_limit(self) -> None:
+        rows = [{"path": f"/ev/급여{index}.pdf", "known_good_status": "known-good-feed-match"} for index in range(5)]
+        rows.append({"path": "/ev/급여장부.pdf"})
+        self.assertEqual(self.scan(rows, hide_known_good=True), ["/ev/급여장부.pdf"])
+
+
 if __name__ == "__main__":
     unittest.main()
