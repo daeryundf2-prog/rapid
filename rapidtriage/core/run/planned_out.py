@@ -4,8 +4,11 @@ A skipped or cancelled stage still leaves an output of the usual shape so the
 summary, report, and readers keep their contract: the payload is produced by
 the real stage function over an empty input (zero rows) and is marked with
 ``plan_status`` (``skipped``/``cancelled``) and the Korean ``plan_reason``.
-Stage outputs built from partial provider inputs (``finish``, a cancelled or
-skipped provider) carry ``inputs_partial: true`` and ``partial_kinds``.
+A docs, files or timeline stage cancelled while it ran keeps the rows it had
+and carries ``plan_status`` ``partial`` (``cancelled`` without rows).
+Stage outputs built from partial inputs (``finish``, a cancelled or skipped
+provider, a cancelled docs or files stage) carry ``inputs_partial: true`` and
+``partial_kinds``.
 """
 
 from __future__ import annotations
@@ -26,7 +29,9 @@ from .steps import annotate_step
 
 __all__ = [
     "apply_plan_to_steps",
+    "cancelled_stage_names",
     "mark_inputs_partial",
+    "mark_stage_cancelled",
     "partial_provider_kinds",
     "plan_step_rows",
     "planned_out_artifact_payload",
@@ -49,6 +54,16 @@ def _mark(payload: dict[str, object], status: str, reason: str | None) -> dict[s
         summary["plan_status"] = status
         summary["plan_reason"] = reason or ""
     return payload
+
+
+def mark_stage_cancelled(payload: dict[str, object], reason: str, *, kept_rows: int) -> dict[str, object]:
+    """Mark the output of a stage cancelled while it ran (``partial`` when it kept rows, as for providers)."""
+    return _mark(payload, "partial" if kept_rows else "cancelled", reason)
+
+
+def cancelled_stage_names(payloads: Mapping[str, Mapping[str, object]]) -> list[str]:
+    """Names of the stages whose payload a cancel left empty or incomplete."""
+    return [name for name, payload in payloads.items() if payload.get("plan_status") in {"partial", "cancelled"}]
 
 
 def planned_out_artifact_payload(input_root: InputRoot, kind: str, records_path: Path) -> dict[str, object]:
@@ -267,8 +282,6 @@ def apply_plan_to_steps(step_rows: list[dict[str, object]], plan: Mapping[str, o
         row["duration_ms"] = task.get("duration_ms")
         status = str(task.get("status") or "")
         if status not in {"skipped", "cancelled", "partial"} or task.get("reason") in OPTION_REASONS:
-            continue
-        if status == "partial" and task.get("type") != "provider":
             continue
         requested_by = task.get("requested_by") if isinstance(task.get("requested_by"), Mapping) else None
         who = f" ({requested_by.get('actor')}, {requested_by.get('at') or ''})" if requested_by else ""

@@ -15,6 +15,7 @@ from ..files import (
     iter_evidence_files,
 )
 from ..link_safe_walk import WalkStats, info_is_link
+from ..provider_progress import raise_if_stage_cancelled
 
 # WHY: Fingerprints need the path and logical byte size, the exact nanosecond
 # timestamp for identity, and its stat-compatible seconds value for the summary.
@@ -40,6 +41,7 @@ def _directory_metadata(
     keep_file_link = evidence_file_link_filter(root)
     pending = [root]
     while pending:
+        raise_if_stage_cancelled()
         directory = pending.pop()
         try:
             entries = read_directory(directory)

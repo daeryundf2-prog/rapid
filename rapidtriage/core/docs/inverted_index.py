@@ -13,6 +13,7 @@ from pathlib import Path
 
 from ..input_root import InputRoot, resolve_input_root
 from ..models import DocumentCandidate
+from ..provider_progress import raise_if_stage_cancelled
 from ..textnorm import normalize_nfc, normalize_search_text
 
 DOCS_INDEX_TOKEN_PATTERN = re.compile(r"[\w@./:-]{2,}", flags=re.UNICODE)
@@ -36,6 +37,7 @@ def build_docs_index(
     total_occurrences = 0
     indexed_document_count = 0
     for document_id, candidate in enumerate(candidates):
+        raise_if_stage_cancelled()
         text = text_by_path.get(candidate.path, "")
         if text:
             indexed_document_count += 1

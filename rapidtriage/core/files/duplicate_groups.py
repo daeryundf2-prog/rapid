@@ -11,6 +11,7 @@ from pathlib import Path
 from .. import collection_index
 from ..hash_cache import HASH_ALGORITHMS, compute_hashes_cached, store_hashes
 from ..models import FileCandidate
+from ..provider_progress import StageCancelled, stage_tick
 
 DEDUPLICATE_CONTENT_GAP_ID = "#77"
 
@@ -88,7 +89,9 @@ def build_duplicate_content_groups(
     hashed_count = 0
     skipped_large = 0
     skipped_cap = 0
+    skipped_cancelled = 0
     hash_errors = 0
+    to_hash = sum(len(bucket) for size, bucket in size_buckets.items() if len(bucket) > 1 and size <= max_hash_bytes)
     for size, bucket in size_buckets.items():
         if len(bucket) < 2:
             continue
@@ -96,6 +99,9 @@ def build_duplicate_content_groups(
             skipped_large += len(bucket)
             continue
         for candidate in bucket:
+            if stage_tick("중복 파일 해시 계산 중 · 파일", hashed_count, to_hash):
+                skipped_cancelled += 1
+                continue
             if max_files_to_hash and hashed_count >= max_files_to_hash:
                 skipped_cap += 1
                 continue
@@ -115,6 +121,9 @@ def build_duplicate_content_groups(
                 )
                 if computed is None:
                     computed = compute_hashes_cached(Path(candidate.path), algorithms=algorithms)
+            except StageCancelled:
+                skipped_cancelled += 1
+                continue
             except OSError:
                 hash_errors += 1
                 continue
@@ -169,7 +178,9 @@ def build_duplicate_content_groups(
                 "max_hash_bytes": max_hash_bytes,
                 "max_files_to_hash": max_files_to_hash,
                 "group_count_before_cap": total_groups,
-                "truncated": bool(skipped_cap or (max_groups and total_groups > max_groups)),
+                "truncated": bool(skipped_cap or skipped_cancelled or (max_groups and total_groups > max_groups)),
             }
         )
+        if skipped_cancelled:
+            stats["skipped_cancelled_file_count"] = skipped_cancelled
     return groups

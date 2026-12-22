@@ -11,6 +11,7 @@ from ..artifacts import SUPPORTED_ARTIFACT_KINDS, run_artifact_collection
 from ..docs import scan_document_candidates
 from ..files import run_files_scan
 from ..input_root import resolve_input_root
+from ..provider_progress import stage_cancelled
 from ..rules import RuleSet, annotate_timeline_payload
 from .artifact_events import extract_artifact_events
 from .builder import TimelineBuilder
@@ -42,6 +43,9 @@ def run_timeline(
 
     ``reference_time`` (run start or acquisition time, when known) bounds the
     plausible range at reference + 1 day instead of the wall clock.
+
+    When the run stage is cancelled, the payload holds the events collected so
+    far and ``summary.unread_input_count`` the artifact inputs not opened.
     """
     input_root = resolve_input_root(root or Path.cwd(), kind=input_kind)
     normalized_files = normalize_input_paths(files_inputs)
@@ -74,8 +78,12 @@ def run_timeline(
             extract_document_candidate_events(scan_document_candidates(input_root), Path("generated:docs"), file_times=file_times)
         )
 
+    unread_inputs = 0
     if normalized_artifacts:
         for input_path in normalized_artifacts:
+            if stage_cancelled():
+                unread_inputs += 1
+                continue
             payload = load_input_payload(input_path, expected_command="artifacts", input_payloads=input_payloads)
             builder.extend(extract_artifact_events(payload, input_path, stats=stats))
     else:
@@ -135,6 +143,8 @@ def run_timeline(
         },
         "events": events,
     }
+    if unread_inputs:
+        payload["summary"]["unread_input_count"] = unread_inputs
     if rule_set is not None:
         annotate_timeline_payload(payload, rule_set)
     return payload

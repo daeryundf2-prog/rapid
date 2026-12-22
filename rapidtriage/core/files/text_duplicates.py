@@ -16,6 +16,11 @@ from ..models import FileCandidate
 from ..native_engines import PYTHON as PYTHON_ENGINE
 from ..native_engines import RUST as RUST_ENGINE
 from ..native_engines import loaded_build_sha256
+from ..provider_progress import (
+    StageCancelled,
+    raise_if_stage_cancelled,
+    stage_cancelled,
+)
 from .duplicate_groups import DEDUPLICATE_CONTENT_GAP_ID, _duplicate_report_path
 
 FUZZY_TEXT_MAX_BYTES = 256 * 1024
@@ -65,6 +70,7 @@ def build_fuzzy_text_duplicate_groups(
     eligible = 0
     read_errors = 0
     skipped_cap = 0
+    skipped_cancelled = 0
     # WHY: Copy timestamps can change between scans. Evidence-relative paths keep the same files
     # under the cap and the same left operand for difflib's asymmetric ratio.
     for candidate in sorted(candidates, key=lambda item: (item.relative_path or item.path, item.path)):
@@ -73,6 +79,9 @@ def build_fuzzy_text_duplicate_groups(
         eligible += 1
         if text_status is not None:
             text_status[candidate.path] = "unknown"
+        if stage_cancelled():
+            skipped_cancelled += 1
+            continue
         if len(text_items) >= max_files:
             skipped_cap += 1
             continue
@@ -95,15 +104,21 @@ def build_fuzzy_text_duplicate_groups(
                 "normalized_sha256": hashlib.sha256(normalized.encode("utf-8")).hexdigest(),
             }
         )
-    comparison = near_duplicate_text_pairs(
-        [item["normalized"] for item in text_items],
-        [item["tokens"] for item in text_items],
-        min_similarity=min_similarity,
-        ratio_char_budget=ratio_char_budget,
-        ratio_pair_work_limit=ratio_pair_work_limit,
-        ratio_work_budget=ratio_work_budget,
-        stats=stats,
-    )
+    comparison_cancelled = bool(skipped_cancelled)
+    comparison = NearDuplicatePairs([], 0, 0, 0)
+    if not comparison_cancelled:
+        try:
+            comparison = near_duplicate_text_pairs(
+                [item["normalized"] for item in text_items],
+                [item["tokens"] for item in text_items],
+                min_similarity=min_similarity,
+                ratio_char_budget=ratio_char_budget,
+                ratio_pair_work_limit=ratio_pair_work_limit,
+                ratio_work_budget=ratio_work_budget,
+                stats=stats,
+            )
+        except StageCancelled:
+            comparison_cancelled = True
     groups: list[dict[str, object]] = []
     for component in _linked_components(len(text_items), comparison.pairs):
         members = sorted((text_items[index] for index in component), key=lambda item: item["candidate"].path.lower())
@@ -149,13 +164,15 @@ def build_fuzzy_text_duplicate_groups(
             truncation_reasons.append("ratio_pair_work_limit")
         if comparison.run_work_skipped_pairs:
             truncation_reasons.append("ratio_work_budget")
+        if comparison_cancelled:
+            truncation_reasons.append("cancelled")
         stats.update(
             {
                 "comparison_order": "relative-path-codepoint-ascending",
                 "eligible_text_file_count": eligible,
                 "read_error_file_count": read_errors,
                 "skipped_cap_file_count": skipped_cap,
-                "compared_text_file_count": len(text_items),
+                "compared_text_file_count": 0 if comparison_cancelled else len(text_items),
                 "max_files": max_files,
                 "ratio_char_budget": ratio_char_budget,
                 "ratio_char_count": comparison.ratio_chars,
@@ -330,6 +347,7 @@ def python_near_duplicate_pairs(
 
     for left_index, left in enumerate(texts):
         for right_index in range(left_index + 1, len(texts)):
+            raise_if_stage_cancelled()
             right = texts[right_index]
             if jaccard_similarity(token_sets[left_index], token_sets[right_index]) < min_similarity:
                 # WHY: Rejecting impossible matches before charging the budget keeps them out of the

@@ -9,10 +9,12 @@ from pathlib import Path
 from ..approved_inputs import FileIdentity
 from ..extract import DEFAULT_EXTRACT_MANIFEST_NAME
 from ..files import DEFAULT_KNOWN_GOOD_MAX_HASH_BYTES
+from ..provider_progress import stage_control
 from ..rules import RuleSet
 from .checkpoints import record_run_checkpoint
 from .persist import CASE_DB_FILE_NAME, DOCS_TEXT_SPOOL_NAME
-from .plan import PLAN_FILE_NAME
+from .plan import PLAN_FILE_NAME, REASON_RUNNING_CANCEL
+from .planned_out import mark_stage_cancelled
 from .profiles import RunProfile
 from .progress import RunProgress
 
@@ -117,6 +119,31 @@ class StageState:
     def finish(self, stage: str, details: Mapping[str, object] | None = None) -> None:
         self.record_memory_cap(stage)
         self.progress.complete_stage(stage, details)
+
+    def run_cancellable(
+        self,
+        task_id: str,
+        produce: Callable[[], dict[str, object]],
+        kept_rows: Callable[[Mapping[str, object]], int],
+    ) -> dict[str, object]:
+        """``produce()`` with the plan's cancel check and file-count messages of ``task_id``.
+
+        A payload the cancel cut short is marked with ``plan_status``, so
+        ``--resume`` never reuses it.
+        """
+        with stage_control(self.progress.cancel_checker(task_id), self.progress.message_reporter(task_id)) as control:
+            payload = produce()
+        if control.interrupted:
+            reason = str((self.progress.task_record(task_id) or {}).get("reason") or REASON_RUNNING_CANCEL)
+            mark_stage_cancelled(payload, reason, kept_rows=kept_rows(payload))
+        return payload
+
+    def finish_cancellable(self, stage: str, payload: Mapping[str, object], kept_rows: int) -> None:
+        """:meth:`finish` with the partial state and kept row count when a cancel cut ``payload`` short."""
+        status = payload.get("plan_status")
+        self.finish(stage, {
+            "status": status, "reason": payload.get("plan_reason"), "artifact_count": kept_rows,
+        } if status else None)
 
     def planned_out(self, task_id: str) -> tuple[str, str] | None:
         """``(status, reason)`` when the plan skipped/cancelled ``task_id`` (cancel_all, skip, finish)."""

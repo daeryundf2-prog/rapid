@@ -13,8 +13,8 @@
   ],
   "properties": {
     "plan_status": {
-      "enum": ["skipped", "cancelled"],
-      "description": "Run plan: the docs task did not run; the payload is the zero-row shape (core/run/planned_out.py)"
+      "enum": ["skipped", "cancelled", "partial"],
+      "$comment": "Run plan: the docs task did not run (zero-row shape, core/run/planned_out.py), or was cancelled while it ran (partial: the documents read so far)"
     },
     "plan_reason": {
       "type": "string"
@@ -42,7 +42,15 @@
       ],
       "properties": {
         "plan_status": {
-          "enum": ["skipped", "cancelled"]
+          "enum": ["skipped", "cancelled", "partial"]
+        },
+        "unread_document_count": {
+          "type": "integer",
+          "$comment": "Listed documents whose text a cancelled docs stage did not read (text_status cancelled)"
+        },
+        "candidate_listing_complete": {
+          "const": false,
+          "$comment": "Present when a cancel stopped the document listing itself"
         },
         "plan_reason": {
           "type": "string"
