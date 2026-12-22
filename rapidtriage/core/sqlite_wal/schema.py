@@ -173,7 +173,9 @@ def sqlite_schema_profile(database_path: Path) -> dict[str, object]:
 
 def sqlite_table_columns(connection: sqlite3.Connection, table_name: str) -> list[dict[str, object]]:
     quoted_name = '"' + table_name.replace('"', '""') + '"'
-    rows = connection.execute(f"PRAGMA table_info({quoted_name})").fetchall()
+    # WHY: a record holds a value for each STORED generated column (hidden 3) but none for a VIRTUAL one (hidden 2),
+    # and table_info lists neither, so its positions shift from the first STORED column on.
+    rows = connection.execute(f"PRAGMA table_xinfo({quoted_name})").fetchall()
     return [
         {
             "cid": row["cid"],
@@ -184,4 +186,5 @@ def sqlite_table_columns(connection: sqlite3.Connection, table_name: str) -> lis
             "primary_key": bool(row["pk"]),
         }
         for row in rows
+        if row["hidden"] != 2
     ]

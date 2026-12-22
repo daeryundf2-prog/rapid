@@ -21,7 +21,12 @@ from rapidtriage.core.sqlite_wal.freelist import (
     sqlite_freelist_deleted_table_rows,
     sqlite_freelist_profile,
 )
-from rapidtriage.core.sqlite_wal.schema import sqlite_database_header_profile
+from rapidtriage.core.sqlite_wal.schema import (
+    sqlite_cell_schema_mapping,
+    sqlite_database_header_profile,
+    sqlite_schema_profile,
+    sqlite_schema_rootpage_map,
+)
 from rapidtriage.core.sqlite_wal.trusted_diff import (
     sqlite_candidate_matches_trusted_row,
 )
@@ -213,6 +218,30 @@ class RecordDecodingTests(DatabaseCase):
         page[3:5] = (0xFFFF).to_bytes(2, "big")
         damaged = sqlite_page_profile(page_number=2, page=bytes(page), page_size=PAGE)
         self.assertEqual(damaged["cell_profile"]["anomalies"], ["cell-pointer-array-out-of-range"])
+
+
+class ColumnMappingTests(DatabaseCase):
+    """The columns of a table are matched to record values by position (file format 2.3 and 2.4)."""
+
+    def first_row(self, *statements: str) -> dict[str, dict]:
+        with contextlib.closing(open_database(self.path)) as connection:
+            for statement in statements:
+                connection.execute(statement)
+        table = next(iter(sqlite_schema_rootpage_map(sqlite_schema_profile(self.path)).values()))
+        page = page_of(self.path.read_bytes(), table["rootpage"])
+        cell = sqlite_page_profile(page_number=2, page=page, page_size=PAGE)["cell_profile"]["cells"][0]
+        mapping = sqlite_cell_schema_mapping(cell, table)
+        self.assertEqual(mapping["anomalies"], [])
+        return {column["name"]: column for column in mapping["columns"]}
+
+    def test_stored_generated_column_does_not_shift_the_next_one(self) -> None:
+        """gencol.html 2.1: a STORED generated column is in the record, a VIRTUAL one is not."""
+        columns = self.first_row(
+            "CREATE TABLE t(sender TEXT, tag TEXT AS (sender || '!') STORED, n INT AS (7), receiver TEXT)",
+            "INSERT INTO t(sender, receiver) VALUES('kim', 'lee')",
+        )
+        self.assertEqual({name: c["value_preview"]["text_preview"] for name, c in columns.items()},
+                         {"sender": "kim", "tag": "kim!", "receiver": "lee"})
 
 
 class FreeblockTests(DatabaseCase):
