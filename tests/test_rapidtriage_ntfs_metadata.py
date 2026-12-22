@@ -263,5 +263,65 @@ Units are in 512-byte sectors
             self.assertEqual(payload["skipped"][0]["target"], "usn_journal")
 
 
+class SyntheticDisk:
+    """A raw disk image and Sleuth Kit tools that read it the way the real ones do.
+
+    Source: sleuthkit develop, tools/fstools/icat.cpp and fls.cpp ("imgaddr * img->sector_size", "-b dev_sector_size"),
+    tsk/img/raw.cpp (sector_size 512 unless given), tsk/vs/gpt.c (mmls tries 512 to 8192 by itself).
+    """
+
+    def __init__(self, folder: Path, partitions: dict[int, tuple[int, str, str]], *, sector_size: int = 512, table: bool = True) -> None:
+        self.image, self.out, self.table, self.failing = folder / "disk.raw", folder / "meta", table, ()
+        self.partitions = {start * sector_size: files for start, (_count, _description, files) in partitions.items()}
+        end = max(self.partitions) + 512
+        blob = bytearray(end)
+        for offset, files in self.partitions.items():
+            blob[offset + 3 : offset + 11] = b"NTFS    " if files else b"EXFAT   "
+        self.image.write_bytes(blob)
+        self.listing = f"GUID Partition Table (EFI)\nOffset Sector: 0\nUnits are in {sector_size}-byte sectors\n\n" + "".join(
+            f"{index + 4:03d}:  {index:03d}       {start:010d}   {start + count - 1:010d}   {count:010d}   {description}\n"
+            for index, (start, (count, description, _files)) in enumerate(partitions.items())
+        )
+
+    def volume(self, argv: list[str]) -> str:
+        sector_size = int(argv[argv.index("-b") + 1]) if "-b" in argv else 512
+        return self.partitions.get(int(argv[argv.index("-o") + 1]) * sector_size, "")
+
+    def run(self, command) -> subprocess.CompletedProcess:
+        argv = [str(part) for part in command]
+        if argv[0] == "mmls":
+            return subprocess.CompletedProcess(argv, 0, self.listing, "") if self.table else subprocess.CompletedProcess(argv, 1, "", "Cannot determine partition type")
+        if not self.volume(argv):
+            return subprocess.CompletedProcess(argv, 1, "", "Cannot determine file system type")
+        return subprocess.CompletedProcess(argv, 0, FLS_EXTEND_OUTPUT if argv[0] == "fls" else "File System Type: NTFS\n", "")
+
+    def stream(self, command, output_path: Path) -> subprocess.CompletedProcess:
+        argv = [str(part) for part in command]
+        name = self.volume(argv)
+        output_path.write_bytes(f"{name}:{argv[-1]}".ljust(512).encode() if name else b"")
+        failed = not name or argv[-1] in self.failing
+        return subprocess.CompletedProcess(argv, int(failed), b"", b"Error reading image" if failed else b"")
+
+    def extract(self, **options) -> dict[str, object]:
+        return extract_ntfs_metadata(self.image, self.out, runner=self.run, stream_runner=self.stream, tool_resolver=_all_tools, **options)
+
+
+def content(entry) -> str:
+    return Path(entry["path"]).read_text(encoding="utf-8").strip()
+
+
+class SyntheticDiskTests(unittest.TestCase):
+    def setUp(self) -> None:
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.folder = Path(folder.name)
+
+    def test_partition_of_a_4kn_disk_is_read_at_its_offset(self) -> None:
+        disk = SyntheticDisk(self.folder, {6: (4096, "Basic data partition", "C")}, sector_size=4096)
+        found = disk.extract()
+        self.assertEqual((found["extraction_status"], found["partition"]["byte_offset"]), ("complete", 24_576))
+        self.assertEqual({name: content(entry) for name, entry in found["outputs"].items()}, {"mft": "C:0", "usn_journal": "C:138837-128-686", "logfile": "C:2", "boot": "C:7"})
+
+
 if __name__ == "__main__":
     unittest.main()
