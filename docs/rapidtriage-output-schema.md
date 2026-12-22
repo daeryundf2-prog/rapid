@@ -444,7 +444,7 @@ The web API also exposes `/api/runs/{run_id}/outputs/{output_name}/preview` (`ru
 - `review_items` — bookmarked include-in-report count; written as `0` at run time and refreshed from `rapidtriage-case.json` when the API serves the summary, because review state changes after the run completes
 - `indicators` — extracted indicator (IOC) count
 
-Run summaries written before this block existed are backfilled by the API with the same formulas (`rapidtriage/core/run/summary.py: derive_counts`), so `summary.counts` is always present on `/api/runs/{run_id}` and `/api/runs/{run_id}/summary` responses.
+Run summaries written before this block existed are backfilled by the API with the same formulas (`rapidtriage/core/run/summary/: derive_counts`), so `summary.counts` is always present on `/api/runs/{run_id}` and `/api/runs/{run_id}/summary` responses.
 
 ### v2 workbench browse endpoints
 

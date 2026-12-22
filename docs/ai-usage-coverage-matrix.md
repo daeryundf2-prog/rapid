@@ -30,13 +30,13 @@
 - **Rapid 현재.** `있음` = 전용 수집기가 행을 낸다(수집기 kind와 코드 위치 표시). `부분` = 도메인만, 경로 용어 후보만, 범용 인벤토리만. `없음` = 잡지 않는다.
 - **우선순위.** 실무 빈도(상·중·하) × 구현 난이도(쉬움·보통·어려움). `P1` = 빈도 상이고 쉬움~보통, `P2` = 빈도 중 또는 난이도 보통, `P3` = 빈도 하 또는 어려움(암호화·비공개 형식·클라우드 전용).
 - **경로 표기.** `%APPDATA%` = `C:\Users\<user>\AppData\Roaming`, `%LOCALAPPDATA%` = `...\AppData\Local`, `~` = Windows에서 `%USERPROFILE%`. macOS는 `~/Library/...`, Linux는 XDG(`~/.config`, `~/.local/share`, `~/.local/state`).
-- **비밀값.** 이 표는 비밀값을 적지 않는다. Rapid도 같은 원칙이다. 토큰·API 키·쿠키·세션 값은 출력하지 않고 키 **이름**과 파일 **존재**만 다룬다. 에이전트 수집기는 모든 텍스트 필드를 내보내기 전에 가린다([AI coding-agent artifacts](ai-agent-artifacts.md)의 Bounds and privacy). 브라우저 쿠키·비밀번호 저장소는 인벤토리만 하고 복호화하지 않는다(`rapidtriage/artifacts/windows/browser.py`의 `BROWSER_SECRET_HANDLING_WARNING`). 아래 표에서 `auth.json`, `secrets/`, `.env`, `credentials`, `access.key`, `credential_vault` 같은 파일은 **존재만** 기록할 대상이고 내용은 읽지 않는다. 새 수집기도 이 규칙을 따른다.
+- **비밀값.** 이 표는 비밀값을 적지 않는다. Rapid도 같은 원칙이다. 토큰·API 키·쿠키·세션 값은 출력하지 않고 키 **이름**과 파일 **존재**만 다룬다. 에이전트 수집기는 모든 텍스트 필드를 내보내기 전에 가린다([AI coding-agent artifacts](ai-agent-artifacts.md)의 Bounds and privacy). 브라우저 쿠키·비밀번호 저장소는 인벤토리만 하고 복호화하지 않는다(`rapidtriage/artifacts/windows/browser/`의 `BROWSER_SECRET_HANDLING_WARNING`). 아래 표에서 `auth.json`, `secrets/`, `.env`, `credentials`, `access.key`, `credential_vault` 같은 파일은 **존재만** 기록할 대상이고 내용은 읽지 않는다. 새 수집기도 이 규칙을 따른다.
 
 ## A. 웹 채팅 서비스
 
 정의: 브라우저로 접속해 쓰는 대화형 AI 사이트. 대화 본문은 계정(서버)에 있다. 모두 `클라우드 전용`이다.
 
-Rapid 공통: 방문 기록에서 아래 호스트와 그 하위 도메인을 `browser-ai-usage` 행으로 낸다(`rapidtriage/core/ai_service_domains.py`, `rapidtriage/artifacts/windows/browser.py`의 `detect_ai_service`). 메모리 이미지 문자열의 URL도 같은 목록으로 분류한다(`rapidtriage/artifacts/memory.py`의 `classify_memory_url`). 브라우저 Local Storage·IndexedDB·Session Storage·Cache에서 역할·내용 형태의 조각을 `browser-ai-conversation` 후보로 낸다.
+Rapid 공통: 방문 기록에서 아래 호스트와 그 하위 도메인을 `browser-ai-usage` 행으로 낸다(`rapidtriage/core/ai_service_domains.py`, `rapidtriage/artifacts/windows/browser/`의 `detect_ai_service`). 메모리 이미지 문자열의 URL도 같은 목록으로 분류한다(`rapidtriage/artifacts/memory/`의 `classify_memory_url`). 브라우저 Local Storage·IndexedDB·Session Storage·Cache에서 역할·내용 형태의 조각을 `browser-ai-conversation` 후보로 낸다.
 
 | 제품 | 호스트(방문 기록에서 찾는 이름) | 근거 | Rapid 현재 | 우선순위 |
 |---|---|---|---|---|
@@ -81,7 +81,7 @@ Rapid 공통: 방문 기록에서 아래 호스트와 그 하위 도메인을 `b
 
 | 서비스 | 받는 곳·형식 | 근거 | Rapid 현재 |
 |---|---|---|---|
-| ChatGPT | 이메일 링크(24시간)로 ZIP. `index.html`(현재)·`chat.html`(이전) 뷰어와 JSON 대화. `conversations.json` 이름은 현재 도움말에 없음 [미확인] | [Exporting your ChatGPT history](https://help.openai.com/en/articles/7260999-exporting-your-chatgpt-history-and-data) | 있음: `ai-service-export-conversation`(`rapidtriage/artifacts/cloud.py`의 `openai-chatgpt-export`, `rapidtriage/artifacts/windows/browser.py`의 `collect_ai_service_export_artifacts`) |
+| ChatGPT | 이메일 링크(24시간)로 ZIP. `index.html`(현재)·`chat.html`(이전) 뷰어와 JSON 대화. `conversations.json` 이름은 현재 도움말에 없음 [미확인] | [Exporting your ChatGPT history](https://help.openai.com/en/articles/7260999-exporting-your-chatgpt-history-and-data) | 있음: `ai-service-export-conversation`(`rapidtriage/artifacts/cloud/`의 `openai-chatgpt-export`, `rapidtriage/artifacts/windows/browser/`의 `collect_ai_service_export_artifacts`) |
 | Claude | 설정 > Privacy > Export data, 이메일 링크(24시간). 파일 이름 [미확인] | [Export your Claude data](https://support.claude.com/en/articles/9450526-export-your-claude-data) | 부분: 경로에 `claude`·`anthropic`·`export`가 있으면 JSON을 후보로 읽음 |
 | Gemini | Google Takeout "My Activity > Gemini Apps", 링크 7일. 내부 파일 이름 [미확인] | [Gemini 내보내기](https://support.google.com/gemini/answer/16920332) | 부분: Takeout 범용 수집, Gemini 활동 전용 파서 없음 |
 | Microsoft Copilot(개인) | 개인정보 대시보드 > Copilot > 활동 기록 내보내기 → CSV | [Copilot 활동 기록](https://support.microsoft.com/en-us/privacy/manage-your-copilot-activity-history-in-the-privacy-dashboard) | 없음 |
@@ -93,7 +93,7 @@ Rapid 공통: 방문 기록에서 아래 호스트와 그 하위 도메인을 `b
 
 정의: 서비스 회사가 배포하는 설치형 채팅 앱. 대부분 대화는 서버에 있고 PC에는 설치 흔적(Store 패키지, 프로그램 폴더), 설정, 로그, 캐시가 남는다.
 
-Rapid 공통: `AppData`·`Application Support`·`Packages`·`Local Storage`·`IndexedDB` 아래 경로에 제품 이름이 들어 있으면 `desktop-ai-app-artifact`로 인벤토리하고, SQLite면 메시지 테이블 후보를 `desktop-ai-conversation-candidate`로 낸다(`rapidtriage/artifacts/generic.py`의 `DESKTOP_AI_APP_PATH_TERMS`). 제품 전용 파서는 없다.
+Rapid 공통: `AppData`·`Application Support`·`Packages`·`Local Storage`·`IndexedDB` 아래 경로에 제품 이름이 들어 있으면 `desktop-ai-app-artifact`로 인벤토리하고, SQLite면 메시지 테이블 후보를 `desktop-ai-conversation-candidate`로 낸다(`rapidtriage/artifacts/generic/`의 `DESKTOP_AI_APP_PATH_TERMS`). 제품 전용 파서는 없다.
 
 | 제품 | 분류 | 흔적 | 근거 | Rapid 현재 | 우선순위 |
 |---|---|---|---|---|---|
@@ -105,7 +105,7 @@ Rapid 공통: `AppData`·`Application Support`·`Packages`·`Local Storage`·`In
 | Microsoft Copilot 앱 | 부분 | Store ID `9NHT9RB2F4HD`, 패키지 `Microsoft.Copilot`, 정책 `TurnOffWindowsCopilot`(WindowsAI CSP). 대화는 서버(활동 기록). 앱 데이터 경로 [미확인] | [Manage Copilot in Windows](https://learn.microsoft.com/en-us/windows/client-management/manage-windows-copilot) | 부분(경로 용어 `copilot`) | P1 |
 | Microsoft Copilot Actions(Windows 에이전트 기능) | 부분 | 설정 > System > AI Components > Experimental agentic features. 별도 agent 계정과 agent workspace(별도 Windows 세션)를 만들고, EPM 환경에서는 `C:\Users\` 아래 `_$`로 끝나는 프로필이 남음. 문서·다운로드 등 폴더 ACL 변경 | [Experimental agentic features](https://support.microsoft.com/en-us/windows/ai/ai-features/experimental-agentic-features) | 없음(계정·프로필 목록은 범용 수집에 있음) | P2 |
 | Microsoft Copilot Vision | 클라우드 전용 | 세션 데이터를 최대 47시간 보관(서버) | [Using Copilot Vision](https://support.microsoft.com/en-us/topic/using-copilot-vision-with-microsoft-copilot-3c67686f-fa97-40f6-8a3e-0e45265d425f) | 없음 | P3 |
-| Windows Recall (Copilot+ PC) | 로컬 | 스냅샷과 OCR 텍스트가 기기에 저장(공식). `%LOCALAPPDATA%\CoreAIPlatform.00\UKP\{GUID}\ukg.db`, `ImageStore\` (2차) | [Manage Recall](https://learn.microsoft.com/en-us/windows/client-management/manage-recall), (2차) [Velociraptor Recall 아티팩트](https://docs.velociraptor.app/exchange/artifacts/pages/windows.system.recall.windowcaptureevent) | 있음: Recall 저장소 인벤토리(`rapidtriage/artifacts/windows/system.py`의 `RECALL_DB_NAMES`) | P1 |
+| Windows Recall (Copilot+ PC) | 로컬 | 스냅샷과 OCR 텍스트가 기기에 저장(공식). `%LOCALAPPDATA%\CoreAIPlatform.00\UKP\{GUID}\ukg.db`, `ImageStore\` (2차) | [Manage Recall](https://learn.microsoft.com/en-us/windows/client-management/manage-recall), (2차) [Velociraptor Recall 아티팩트](https://docs.velociraptor.app/exchange/artifacts/pages/windows.system.recall.windowcaptureevent) | 있음: Recall 저장소 인벤토리(`rapidtriage/artifacts/windows/system/`의 `RECALL_DB_NAMES`) | P1 |
 | Gemini 데스크톱 앱 | 클라우드 전용 | Windows 10+/macOS 15+. 로컬 경로 [미확인]. 기록은 Google 계정 | [gemini.google/desktop](https://gemini.google/desktop/), [FAQ](https://support.google.com/gemini/answer/17011627) | 부분(경로 용어 `gemini`) | P3 |
 | Perplexity 데스크톱 앱 | 부분 | Store ID `9P9XG917PWCJ`. 로컬 경로 [미확인] | [Get started](https://www.perplexity.ai/help-center/en/articles/19800002-get-started) | 부분(경로 용어) | P3 |
 | Grok Bot 데스크톱 앱(xAI) | 부분 | macOS·Windows·Linux 앱, Cursor 계정 로그인. 작업은 클라우드 컴퓨터에서 돌고 대화는 계정에 동기화. 사용자가 허락하면 내 PC에서 명령 실행("Execution on this computer"). 앱 데이터 경로 [미확인] | [Grok Bot FAQ](https://docs.x.ai/grok-bot/faq), [x.ai/bot](https://x.ai/bot) | 없음 | P2 |
@@ -267,7 +267,7 @@ Rapid 공통: `editor-chat`이 Cursor·Code·Code - Insiders·VSCodium의 `state
 
 정의: 사용자 PC에서 모델을 내려받아 돌리는 런타임과 채팅 UI. 모델 파일·로그·대화 DB가 로컬이다.
 
-Rapid 공통: 경로에 제품 이름이 들어 있는 설정·로그·DB(`.json`, `.jsonl`, `.yaml`, `.toml`, `.log`, `.txt`, `.sqlite`, `.db`)와 GGUF·safetensors 모델을 `local-llm-artifact`로 인벤토리하고, 텍스트·SQLite에서 프롬프트 후보를 `local-llm-prompt-candidate`로 낸다(`rapidtriage/artifacts/generic.py`의 `LOCAL_LLM_PATH_TERMS`, `infer_local_llm_product`). 이번 PR에서 Jan·AnythingLLM·Msty·AI:GO·LocalAI·Open WebUI·text-generation-webui·KoboldCpp 경로 용어와 `.jsonl` 읽기를 더했다. `.jsonl`은 줄마다 `role`·`content`를 읽어 `user: …`/`assistant: …` 후보로 낸다(`local_llm_jsonl_prompt_fragments`).
+Rapid 공통: 경로에 제품 이름이 들어 있는 설정·로그·DB(`.json`, `.jsonl`, `.yaml`, `.toml`, `.log`, `.txt`, `.sqlite`, `.db`)와 GGUF·safetensors 모델을 `local-llm-artifact`로 인벤토리하고, 텍스트·SQLite에서 프롬프트 후보를 `local-llm-prompt-candidate`로 낸다(`rapidtriage/artifacts/generic/`의 `LOCAL_LLM_PATH_TERMS`, `infer_local_llm_product`). 이번 PR에서 Jan·AnythingLLM·Msty·AI:GO·LocalAI·Open WebUI·text-generation-webui·KoboldCpp 경로 용어와 `.jsonl` 읽기를 더했다. `.jsonl`은 줄마다 `role`·`content`를 읽어 `user: …`/`assistant: …` 후보로 낸다(`local_llm_jsonl_prompt_fragments`).
 
 | 제품 | 분류 | 흔적 | 근거 | Rapid 현재 | 우선순위 |
 |---|---|---|---|---|---|
@@ -312,7 +312,7 @@ Rapid 공통: 경로에 제품 이름이 들어 있는 설정·로그·DB(`.json
 
 | 제품 | 분류 | 흔적 | 근거 | Rapid 현재 | 우선순위 |
 |---|---|---|---|---|---|
-| AUTOMATIC1111 SD WebUI, Forge | 로컬 | `outputs/txt2img-images/...`, PNG 텍스트 청크 `parameters`(프롬프트·시드·모델), `params.txt`(마지막 생성), Save 시 `log/images/log.csv` | [images.py](https://github.com/AUTOMATIC1111/stable-diffusion-webui/blob/master/modules/images.py), [shared_options.py](https://github.com/AUTOMATIC1111/stable-diffusion-webui/blob/master/modules/shared_options.py), [Forge shared_options.py](https://github.com/lllyasviel/stable-diffusion-webui-forge/blob/main/modules/shared_options.py) | 부분: 미디어 메타데이터 문자열 힌트(`rapidtriage/artifacts/media.py`의 `MEDIA_AUTHENTICITY_TEXT_HINTS`). 청크 파서 없음 | P2 |
+| AUTOMATIC1111 SD WebUI, Forge | 로컬 | `outputs/txt2img-images/...`, PNG 텍스트 청크 `parameters`(프롬프트·시드·모델), `params.txt`(마지막 생성), Save 시 `log/images/log.csv` | [images.py](https://github.com/AUTOMATIC1111/stable-diffusion-webui/blob/master/modules/images.py), [shared_options.py](https://github.com/AUTOMATIC1111/stable-diffusion-webui/blob/master/modules/shared_options.py), [Forge shared_options.py](https://github.com/lllyasviel/stable-diffusion-webui-forge/blob/main/modules/shared_options.py) | 부분: 미디어 메타데이터 문자열 힌트(`rapidtriage/artifacts/media/`의 `MEDIA_AUTHENTICITY_TEXT_HINTS`). 청크 파서 없음 | P2 |
 | ComfyUI | 로컬 | `output/ComfyUI_#####_.png`, PNG tEXt `prompt`(API 그래프)·`workflow`(UI 그래프), `user/default/` 워크플로, 데스크톱 앱 `%APPDATA%\ComfyUI\user` | [workflow metadata](https://docs.comfy.org/development/api-development/workflow-metadata), [nodes.py](https://github.com/comfyanonymous/ComfyUI/blob/master/nodes.py) | 부분(문자열 힌트 `comfyui`) | P2 |
 | Fooocus | 로컬 | `outputs/<YYYY-MM-DD>/log.html`(이미지별 생성 파라미터) | [private_logger.py](https://github.com/lllyasviel/Fooocus/blob/main/modules/private_logger.py) | 없음 | P3 |
 | InvokeAI | 로컬 | 루트(`INVOKEAI_ROOT`, 기본 `~/invokeai`): `databases/invokeai.db`, `outputs/images/`, `invokeai.yaml` | [invokeai.yaml](https://invoke.ai/configuration/invokeai-yaml/) | 없음 | P3 |

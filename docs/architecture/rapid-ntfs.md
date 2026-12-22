@@ -1,7 +1,7 @@
 # rapid-ntfs: Rust $MFT / $UsnJrnl parser
 
 `engines/rust/crates/rapid-ntfs` is a Rust port of the two native NTFS metadata
-parsers in `rapidtriage/artifacts/windows/filesystem.py`:
+parsers in `rapidtriage/artifacts/windows/filesystem/`:
 
 | Python (reference) | Rust | PyO3 (`rapid_ntfs_native`) |
 |---|---|---|
@@ -48,7 +48,7 @@ RAPIDTRIAGE_NTFS_ENGINE=rust
 ```
 
 The extension serves the NTFS-meta analysis (`parse_mft_file` / `parse_usn_file` in
-`rapidtriage/api/app/analysis_kinds.py`) and, in a run, the byte statistics above.
+`rapidtriage/api/app/analysis_kinds/`) and, in a run, the byte statistics above.
 Each parser step resolves
 the engine once per input with `rapidtriage.core.ntfs_native.resolve_ntfs_engine`;
 the byte statistics read the same switch through

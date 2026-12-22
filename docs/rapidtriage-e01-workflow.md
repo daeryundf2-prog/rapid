@@ -40,7 +40,7 @@ On Windows, a native Sleuth Kit build with EWF support can read E01/Ex01 directl
 
 ### Native fallback path (`python-native-ewf`)
 
-When neither `ewfmount` nor an EWF-capable Sleuth Kit is available, `extract_e01_to_directory` falls back to a native Python path (`rapidtriage/core/e01_native.py`) built on `pyewf` + `dissect.ntfs`:
+When neither `ewfmount` nor an EWF-capable Sleuth Kit is available, `extract_e01_to_directory` falls back to a native Python path (`rapidtriage/core/e01_native/`) built on `pyewf` + `dissect.ntfs`:
 
 - reads segmented EWF sets directly via `pyewf` (segment discovery from the `.E01`-`.Exx` naming pattern)
 - parses MBR/GPT partition tables natively and selects the largest supported filesystem (manual `--e01-partition-start-sector` override is honored)

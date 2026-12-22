@@ -1,7 +1,7 @@
 # Registry hive reader: Rust engine
 
 The hive-reading layer of the Windows registry collectors — `NativeRegistryHive` in
-`rapidtriage/artifacts/windows/registry.py`, plus the whole-hive free-cell allocator walk and the
+`rapidtriage/artifacts/windows/registry/`, plus the whole-hive free-cell allocator walk and the
 UTF-16LE string pivot — has a second engine written in Rust:
 `engines/rust/crates/rapid-registry`, exposed to Python as the PyO3 extension module
 `rapid_registry_native`. It is used by default when it loads (`auto`); Python is the reference.

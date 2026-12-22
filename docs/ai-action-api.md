@@ -144,7 +144,7 @@ Rapid에는 MCP 서버가 없다. 에이전트는 위 HTTP 호출을 그대로 �
 3. 보고서용 사실: `GET …/memory/{id}?verify=true`로 근거 행을 확인한다.
 4. 세션 끝: 찾은 사실(근거 행 포함), 결정, 남은 일을 `POST …/memory`. 틀린 메모는 `supersedes`나 `withdraw`로 고친다.
 
-로컬 임베딩(의미 검색)은 넣지 않았다. 항목이 수천 건을 넘거나 의미 검색이 필요해지면 선택 extra(`rapidtriage[memory-embed]`, 로컬 ONNX 모델, `HF_HUB_OFFLINE=1`)로 `case_memory_vec(entry_id, model, dim, vector)`를 더하는 자리가 `core/case_db/case_memory.py` 모듈 설명에 있다.
+로컬 임베딩(의미 검색)은 넣지 않았다. 항목이 수천 건을 넘거나 의미 검색이 필요해지면 선택 extra(`rapidtriage[memory-embed]`, 로컬 ONNX 모델, `HF_HUB_OFFLINE=1`)로 `case_memory_vec(entry_id, model, dim, vector)`를 더하는 자리가 `core/case_db/case_memory/` 모듈 설명에 있다.
 
 ## 위임 지시를 호출로 옮기는 법
 

@@ -35,5 +35,5 @@
 
 ## 남은 일
 
-- 대형 모듈 분할: `rapidtriage/artifacts/windows/eventlog.py`(약 1.07만 줄) 등. 열린 PR이 정리된 뒤 진행합니다.
+- 대형 모듈 분할: 카카오톡 모듈(`rapidtriage/core/kakaotalk.py`, 약 6,800줄 등)만 남았습니다. 나머지는 주제별 패키지로 나눴습니다.
 - 상용 주장 차단 유지: `commercial_claim_allowed=false`. 외부 기준 도구 대비 차이 검증(trusted diff)과 서명은 아직 없습니다.
