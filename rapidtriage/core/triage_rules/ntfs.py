@@ -104,14 +104,14 @@ class ZeroSubsecond(Rule):
 
 
 class _UsnMftJoin(Rule):
-    """MFT rows and USN rows of the same source joined on the MFT entry number in ``finalize``."""
+    """MFT rows and USN rows of the same source joined on the MFT entry and its generation in :meth:`joined`."""
 
     selector = MFT_ROWS
 
     def __init__(self, params=None) -> None:
         super().__init__(params)
-        self.mft: dict[tuple[str, int], dict[str, dt.datetime | None]] = {}
-        self.usn: list[tuple[RowRef, tuple[str, int], dt.datetime, str, str]] = []
+        self.mft: dict[tuple[str, int], tuple[dict[str, dt.datetime | None], float | None]] = {}
+        self.usn: list[tuple[RowRef, tuple[str, int], float | None, dt.datetime, str, str]] = []
 
     def apply(self, row: RowView, ctx: FlagContext) -> RuleResult | None:
         source = row_source(row)
@@ -119,13 +119,23 @@ class _UsnMftJoin(Rule):
         if key is None:
             return None
         if source == "mft":
-            self.mft[key] = mft_times(row)
+            sequence = row.number("sequence_number")
+            # WHY: Record format: the sequence number is incremented when a record is freed, so the file that was
+            # deleted from a free record had the number before it.
+            self.mft[key] = (mft_times(row), sequence - 1 if sequence and row.flag("in_use") is False else sequence)
         elif source == "usn":
             moment = row.time("timestamp")
             reasons = usn_reasons(row)
             if moment is not None and self.wants(reasons):
-                self.usn.append((row.ref, key, moment, reasons, mft_path(row)))
+                self.usn.append((row.ref, key, row.number("sequence_number"), moment, reasons, mft_path(row)))
         return None
+
+    def joined(self) -> Iterator[tuple[RowRef, tuple[str, int], dt.datetime, str, str, dict[str, dt.datetime | None]]]:
+        """USN rows with the times of their file's MFT row; a record reused by another file is left out."""
+        for ref, key, sequence, moment, reasons, path in self.usn:
+            times, mft_sequence = self.mft.get(key, ({}, None))
+            if times and (sequence is None or mft_sequence is None or sequence == mft_sequence):
+                yield ref, key, moment, reasons, path, times
 
     def wants(self, reasons: str) -> bool:
         raise NotImplementedError
@@ -140,13 +150,11 @@ class FnManipulation(_UsnMftJoin):
 
     def finalize(self, ctx: FlagContext) -> Iterator[tuple[RowRef, RuleResult]]:
         tolerance = dt.timedelta(seconds=float(self.param("tolerance_seconds", 2)))
-        latest: dict[tuple[str, int], tuple[RowRef, dt.datetime, str]] = {}
-        for ref, key, moment, _reasons, path in self.usn:
+        latest: dict[tuple[str, int], tuple[RowRef, dt.datetime, str, dt.datetime | None]] = {}
+        for ref, key, moment, _reasons, path, times in self.joined():
             if key not in latest or moment > latest[key][1]:
-                latest[key] = (ref, moment, path)
-        for key, (ref, moment, path) in latest.items():
-            times = self.mft.get(key)
-            fn_changed = times.get("fn_mft_modified_at") if times else None
+                latest[key] = (ref, moment, path, times.get("fn_mft_modified_at"))
+        for ref, moment, path, fn_changed in latest.values():
             if fn_changed is not None and fn_changed < moment - tolerance:
                 yield ref, RuleResult(evidence(path=path, rename_at=moment, fn_mft_modified_at=fn_changed), note="마지막 이름 변경보다 $FN 변경 시각이 앞섬")
 
@@ -160,9 +168,8 @@ class UsnBasicInfoChange(_UsnMftJoin):
 
     def finalize(self, ctx: FlagContext) -> Iterator[tuple[RowRef, RuleResult]]:
         backdate = dt.timedelta(days=float(self.param("backdate_days", 1)))
-        for ref, key, moment, reasons, path in self.usn:
-            times = self.mft.get(key)
-            si_modified = times.get("si_modified_at") if times else None
+        for ref, _key, moment, reasons, path, times in self.joined():
+            si_modified = times.get("si_modified_at")
             if si_modified is not None and si_modified < moment - backdate:
                 yield ref, RuleResult(
                     evidence(path=path, usn_time=moment, si_modified_at=si_modified, reasons=reasons),

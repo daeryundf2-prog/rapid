@@ -31,7 +31,7 @@ def mft(entry: int, path: str, *, in_use: bool = True, directory: bool = False, 
     }
 
 
-def usn(entry: int, path: str, reasons: list[str], timestamp: str, usn_number: int = 1000) -> dict[str, object]:
+def usn(entry: int, path: str, reasons: list[str], timestamp: str, usn_number: int = 1000, **details: object) -> dict[str, object]:
     """An ``ntfs-meta`` USN row."""
     return {
         "analysis": "ntfs-meta",
@@ -47,6 +47,7 @@ def usn(entry: int, path: str, reasons: list[str], timestamp: str, usn_number: i
                 "timestamp": timestamp,
                 "entry_number": entry,
                 "path": path,
+                **details,
             },
         },
     }
@@ -167,14 +168,20 @@ CASES = {
                 mft(3100, TOOL, si_created_at="2020-02-02T02:02:02.0000000Z", si_modified_at="2020-02-02T02:02:02.0000000Z"),
                 usn(3100, TOOL, ["DATA_EXTEND", "CLOSE"], "2024-05-01T09:59:00.0000000Z", 800),
                 usn(3100, TOOL, ["BASIC_INFO_CHANGE", "CLOSE"], "2024-05-01T10:00:00.0000000Z", 801),
+                # The same file, deleted later: its free record has the next sequence number.
+                mft(3103, TOOL, in_use=False, sequence_number=6, si_created_at="2020-02-02T02:02:02.0000000Z", si_modified_at="2020-02-02T02:02:02.0000000Z"),
+                usn(3103, TOOL, ["BASIC_INFO_CHANGE", "CLOSE"], "2024-05-01T10:00:00.0000000Z", 802, sequence_number=5),
             ],
-            "flagged": [2],
+            "flagged": [2, 4],
         },
         # Attribute change (hidden/archive bit) on a file edited the same morning.
         "negative": {
             "rows": [
                 mft(3101, DOC, si_created_at="2024-04-20T09:00:00.1000000Z", si_modified_at="2024-05-01T09:30:00.1000000Z"),
                 usn(3101, DOC, ["BASIC_INFO_CHANGE", "CLOSE"], "2024-05-01T10:00:00.0000000Z", 810),
+                # MS FILE_RECORD_SEGMENT_HEADER.SequenceNumber: record 3102 was freed and now holds another, old file.
+                mft(3102, TOOL, sequence_number=6, si_created_at="2020-02-02T02:02:02.0000000Z", si_modified_at="2020-02-02T02:02:02.0000000Z"),
+                usn(3102, DOC, ["BASIC_INFO_CHANGE", "CLOSE"], "2024-05-01T10:00:00.0000000Z", 811, sequence_number=5),
             ],
             "flagged": [],
         },
