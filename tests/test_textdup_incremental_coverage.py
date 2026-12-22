@@ -142,7 +142,7 @@ class IncrementalTextCoverageTests(unittest.TestCase):
             return bind(options=options, **kwargs)
 
         (self.root / "b.txt").write_bytes((self.root / "a.txt").read_bytes())
-        with patch.object(run, "build_stage_reuse_binding", old_binding):
+        with patch.object(run.stage_reuse, "build_stage_reuse_binding", old_binding):
             stale = self.scan(resume=False)
         stale["fuzzy_text_duplicate_groups"] = []
         (self.out / "rapidtriage-files.json").write_text(json.dumps(stale), encoding="utf-8")

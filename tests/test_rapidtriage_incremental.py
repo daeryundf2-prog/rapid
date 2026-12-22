@@ -176,7 +176,7 @@ class RapidTriageIncrementalIngestTests(unittest.TestCase):
                 collections.append(str(input_root.root_path))
                 return original(input_root, kind=kind, rule_set=rule_set)
 
-            with mock.patch.object(run_module, "timed_artifact_collection", side_effect=spy):
+            with mock.patch.object(run_module.artifact_collection, "timed_artifact_collection", side_effect=spy):
                 self.assertEqual(
                     main(
                         [
@@ -234,7 +234,7 @@ class RapidTriageIncrementalIngestTests(unittest.TestCase):
                 collected_roots.append(str(input_root.root_path))
                 return original(input_root, kind=kind, rule_set=rule_set, **kwargs)
 
-            with mock.patch.object(run_module, "timed_artifact_collection", side_effect=spy):
+            with mock.patch.object(run_module.artifact_collection, "timed_artifact_collection", side_effect=spy):
                 self.assertEqual(
                     main(
                         [

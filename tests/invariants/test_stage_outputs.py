@@ -131,7 +131,7 @@ class ImageAndScanContract(unittest.TestCase):
             patch.object(e01, "native_e01_available", return_value=True),
             patch.object(e01_native, "open_ewf_segments", lambda parts: e01_native.RawMediaHandle(parts[0])),
             patch.object(e01_native, "NTFS", return_value=fs),
-            patch.object(run, "extract_e01_to_directory", partial(e01.extract_e01_to_directory, tool_resolver=lambda _: None)),
+            patch.object(run.input_preparation, "extract_e01_to_directory", partial(e01.extract_e01_to_directory, tool_resolver=lambda _: None)),
         ):
             with stage_builds(base, "first") as (extract, factory, scan, cls.first_hashes):
                 # Interrupt the real extraction after its initial checkpoint.

@@ -50,15 +50,15 @@ class ArtifactProcessTests(unittest.TestCase):
         output = work / name
         env = {"RAPIDTRIAGE_COLLECTION_INDEX": "1", ARTIFACT_PROCESSES_ENV: "1" if processes else ""}
         pools: list[object] = []
-        real_pool = run.ProcessPoolExecutor
+        real_pool = run.artifact_collection.ProcessPoolExecutor
 
         def counting_pool(*args, **kwargs):
             pool = real_pool(*args, **kwargs)
             pools.append(pool)
             return pool
 
-        with patch.dict(os.environ, env), patch.object(run, "artifact_scheduler_workers", lambda _kinds: 2), patch.object(
-            run, "ProcessPoolExecutor", counting_pool
+        with patch.dict(os.environ, env), patch.object(run.artifact_collection, "artifact_scheduler_workers", lambda _kinds: 2), patch.object(
+            run.artifact_collection, "ProcessPoolExecutor", counting_pool
         ):
             run.run_triage_mode(work / "evidence", mode="fraud", output_dir=output, read_only=True, overwrite=True)
         self.assertEqual(len(pools), 1 if processes else 0)
@@ -81,8 +81,8 @@ class ArtifactProcessTests(unittest.TestCase):
             shutil.copytree(FIXTURES, work / "evidence")
             output = work / "out"
             env = {"RAPIDTRIAGE_COLLECTION_INDEX": "1", ARTIFACT_PROCESSES_ENV: "1"}
-            with patch.dict(os.environ, env), patch.object(run, "artifact_scheduler_workers", lambda _kinds: 2), patch.object(
-                run, "collect_in_worker", collect_once_cancel_arrives
+            with patch.dict(os.environ, env), patch.object(run.artifact_collection, "artifact_scheduler_workers", lambda _kinds: 2), patch.object(
+                run.artifact_collection, "collect_in_worker", collect_once_cancel_arrives
             ), patch.object(RunProgress, "task_cancel_requested", lambda _self, task_id: task_id == CANCELLED_KIND):
                 run.run_triage_mode(work / "evidence", mode="fraud", output_dir=output, read_only=True, overwrite=True)
             statuses = {

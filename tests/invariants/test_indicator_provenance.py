@@ -71,7 +71,7 @@ class IndicatorLifecycleContract(unittest.TestCase):
             patch.object(indicator_kernel, "worker_path", return_value=worker),
             patch.object(indicator_kernel, "scan_batch", side_effect=scan_batch),
         ):
-            with patch.object(run, "build_indicator_summary", side_effect=KeyboardInterrupt):
+            with patch.object(run.stages, "build_indicator_summary", side_effect=KeyboardInterrupt):
                 try:
                     invoke(output, *options)
                 except KeyboardInterrupt:

@@ -80,7 +80,7 @@ def run_case(root: Path, output: Path, engine: str, mode: str = "fraud", *, cros
         stack.enter_context(patch.object(hash_cache, "_HASH_CACHE_EVENTS", []))
         stack.enter_context(patch.object(hash_cache, "_HASH_CACHE_SESSION_ID", ""))
         hash_cache.reset_hash_cache()
-        stack.enter_context(patch.object(run, "artifact_scheduler_workers", lambda _kinds: 1))
+        stack.enter_context(patch.object(run.artifact_collection, "artifact_scheduler_workers", lambda _kinds: 1))
         run.run_triage_mode(root, mode=mode, output_dir=output, read_only=True, overwrite=True)
         expected_statuses = run.engine_statuses() if cross_revision else None
         if engine in ("python", "rust") and scan_calls != set(operations):

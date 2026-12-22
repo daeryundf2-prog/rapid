@@ -37,7 +37,7 @@ class CollectionHashTaskTests(unittest.TestCase):
             return {}
 
         with patch.dict(os.environ, {"RAPIDTRIAGE_COLLECT_ENGINE": "python"}), patch.object(
-            run, "_run_triage_stages", side_effect=before_stages
+            run.pipeline, "_run_triage_stages", side_effect=before_stages
         ) as stages:
             run.run_triage_mode(self.root, mode="seizure", output_dir=self.work / "output", overwrite=True)
         stages.assert_called_once()

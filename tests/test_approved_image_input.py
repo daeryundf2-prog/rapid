@@ -22,7 +22,7 @@ class ApprovedImageTests(unittest.TestCase):
             replacement = source.with_name("replacement")
             replacement.write_bytes(b"revision")
             replacement.replace(source)
-            with patch("rapidtriage.core.run.extract_archive_image_to_directory") as reader:
+            with patch("rapidtriage.core.run.input_preparation.extract_archive_image_to_directory") as reader:
                 with self.assertRaisesRegex((ValueError, OSError), "changed|identity|approved"):
                     prepare_run_input_root(source, input_kind=None, output_dir=source.parent, approved_inputs=approved)
                 reader.assert_not_called()
@@ -41,7 +41,7 @@ class ApprovedImageTests(unittest.TestCase):
                 return ArchiveImageExtractionResult(path, stage_dir, stage_dir / "filesystem", "test", ())
 
             with patch("tempfile.tempdir", scratch), \
-                    patch("rapidtriage.core.run.extract_archive_image_to_directory", side_effect=read_image) as reader:
+                    patch("rapidtriage.core.run.input_preparation.extract_archive_image_to_directory", side_effect=read_image) as reader:
                 root, result = prepare_run_input_root(source, input_kind=None, output_dir=source.parent, approved_inputs=approved)
             reader.assert_called_once()
             self.assertEqual(root.source_path, str(source))
