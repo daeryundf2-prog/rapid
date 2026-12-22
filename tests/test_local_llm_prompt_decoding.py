@@ -96,6 +96,45 @@ class LogTextTests(unittest.TestCase):
             [(0, "user: 계약서 요약"), (text.encode().index(b'{"role": "assistant"'), "assistant: 한 줄 둘째 줄")],
         )
 
+    def test_writer_is_the_role_of_the_line_not_a_label_in_its_text(self) -> None:
+        for line, expected in (
+            ({"role": "assistant", "content": "Set user: admin"}, "assistant-response-candidate"),
+            ({"role": "system", "content": "Answer the user: be brief"}, "system-message-candidate"),
+            ({"role": "tool", "content": "user: admin"}, "local-llm-message-candidate"),
+            ({"role": "user", "content": "what does assistant: mean"}, "user-prompt-candidate"),
+        ):
+            with self.subTest(line=line):
+                fragment = local_llm.local_llm_jsonl_prompt_fragments(json.dumps(line))[0][1]
+                self.assertEqual(local_llm.local_llm_prompt_direction(fragment), expected)
+
+    def test_unescaped_separator_characters_stay_inside_a_json_string(self) -> None:
+        """RFC 8259 7: only the quotation mark, the backslash and U+0000-U+001F must be escaped."""
+        for char in "\u2028\u2029\x85":
+            line = json.dumps({"role": "user", "content": f"one{char}two"}, ensure_ascii=False)
+            with self.subTest(char=ascii(char)):
+                following = '{"role": "user", "content": "next"}'
+                self.assertEqual(
+                    local_llm.local_llm_jsonl_prompt_fragments(f"{line}\r\n{following}\n"),
+                    [(0, "user: one two"), (len(line.encode()) + 2, "user: next")],
+                )
+
+    def test_offsets_are_positions_in_the_file(self) -> None:
+        """Korean text counts three bytes per syllable in UTF-8 and two in CP949, which is not valid UTF-8."""
+        message = '{"role": "user", "content": "계약"}\n'
+        for name, head, tail, marker in (
+            ("a.log", "로그 시작\n", "user: summarise the contract\n", b"user"),
+            ("a.jsonl", "로그 시작\n", message, b"{"),
+            ("a.log", "계약\n" + "x" * 4000 + " ", "prompt: summarise the attached contract for me", b"prompt"),
+        ):
+            for codec in ("utf-8", "cp949"):
+                data = (head + tail).encode(codec)
+                with self.subTest(name=name, codec=codec, marker=marker), tempfile.TemporaryDirectory() as tmp:
+                    path = Path(tmp) / name
+                    path.write_bytes(data)
+                    rows = [record.details for record in local_llm.collect_local_llm_prompt_candidates(path=path, product="", source_hashes={})]
+                    self.assertEqual([row["source_offset"] for row in rows], [data.index(marker)])
+                    rows[0]["content_preview"].encode("utf-8")
+
     def test_plain_log_lines(self) -> None:
         text = "시작\nshort\n2024-03-05 user: 계약 요약\nmodel loaded in 3 ms without errors\nassistant: 요약입니다 끝\n"
         self.assertEqual(

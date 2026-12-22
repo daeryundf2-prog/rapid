@@ -102,7 +102,8 @@ def collect_local_llm_prompt_candidates(
     data = read_prefix(path, LOCAL_LLM_PROMPT_SCAN_BYTES)
     if not data:
         return
-    text = data.decode("utf-8", errors="replace")
+    # WHY: ``surrogateescape`` keeps one character per undecodable byte, so a fragment's byte offset stays exact.
+    text = data.decode("utf-8", errors="surrogateescape")
     fragments = local_llm_jsonl_prompt_fragments(text) if suffix == ".jsonl" else local_llm_text_prompt_fragments(text)
     emitted = 0
     for offset, fragment in fragments:
@@ -288,19 +289,32 @@ def local_llm_risk_flags(path: Path) -> list[str]:
     return flags
 
 
+def source_bytes(text: str) -> bytes:
+    """The file bytes of ``text`` decoded with ``surrogateescape``."""
+    return text.encode("utf-8", errors="surrogateescape")
+
+
+def readable_text(text: str) -> str:
+    return source_bytes(text).decode("utf-8", errors="replace")
+
+
 def local_llm_text_prompt_fragments(text: str) -> list[tuple[int, str]]:
+    """``(byte offset, text)`` of lines, else of passages in one long line, that look like prompts."""
     fragments: list[tuple[int, str]] = []
     offset = 0
     for line in text.splitlines(keepends=True):
-        cleaned = " ".join(line.split()).strip()
+        cleaned = " ".join(readable_text(line).split()).strip()
         lowered = cleaned.lower()
         if 12 <= len(cleaned) <= 4000 and any(term in lowered for term in LOCAL_LLM_TEXT_PROMPT_TERMS):
             fragments.append((offset, cleaned[:2000]))
-        offset += len(line.encode("utf-8", errors="replace"))
+        offset += len(source_bytes(line))
     if fragments:
         return fragments[:LOCAL_LLM_PROMPT_ROW_LIMIT]
+    offset = position = 0
     for match in re.finditer(r"(?is)(prompt|response|completion|conversation|chat)[\"'\s:=]{1,12}.{20,800}", text):
-        fragments.append((match.start(), " ".join(match.group(0).split())[:2000]))
+        offset += len(source_bytes(text[position : match.start()]))
+        position = match.start()
+        fragments.append((offset, " ".join(readable_text(match.group(0)).split())[:2000]))
         if len(fragments) >= LOCAL_LLM_PROMPT_ROW_LIMIT:
             break
     return fragments
@@ -311,17 +325,19 @@ def local_llm_jsonl_prompt_fragments(text: str) -> list[tuple[int, str]]:
 
     A line with ``role`` and ``content`` becomes ``"<role>: <text>"`` at the byte
     offset where the line starts, so direction reads as for plain-text logs. A
-    file without such lines falls back to the plain-text scan.
+    file without such lines falls back to the plain-text scan. Only CR and LF end a
+    line: JSON strings may hold U+2028, U+2029 and U+0085 unescaped (RFC 8259 7).
     """
     fragments: list[tuple[int, str]] = []
-    offset = 0
-    for line in text.splitlines(keepends=True):
-        message = jsonl_role_message(line)
+    offset = position = 0
+    for line in re.finditer(r"[^\r\n]+", text):
+        offset += len(source_bytes(text[position : line.start()]))
+        position = line.start()
+        message = jsonl_role_message(readable_text(line.group()))
         if message:
             fragments.append((offset, message[:2000]))
             if len(fragments) >= LOCAL_LLM_PROMPT_ROW_LIMIT:
                 break
-        offset += len(line.encode("utf-8", errors="replace"))
     return fragments or local_llm_text_prompt_fragments(text)
 
 
@@ -350,14 +366,19 @@ def jsonl_role_message(line: str) -> str:
     return f"{role.strip()}: {' '.join(texts)}"
 
 
+SPEAKER_LABEL_RE = re.compile(r"(user|human|assistant|system|tool|function|developer):")
+
+
 def local_llm_prompt_direction(value: str) -> str:
-    normalized = normalize_key(value)
-    lowered = value.lower()
-    if normalized in {"user", "human", "prompt", "input"} or "user:" in lowered or "human:" in lowered:
+    """Writer named by a role or column name, or by the first ``role:`` label of a text line; a later label is
+    part of what that writer said."""
+    label = SPEAKER_LABEL_RE.search(value.lower())
+    speaker = label.group(1) if label else normalize_key(value)
+    if speaker in {"user", "human", "prompt", "input"}:
         return "user-prompt-candidate"
-    if normalized in {"assistant", "model", "bot", "response", "completion", "output"} or "assistant:" in lowered:
+    if speaker in {"assistant", "model", "bot", "response", "completion", "output"}:
         return "assistant-response-candidate"
-    if normalized == "system" or "system:" in lowered:
+    if speaker == "system":
         return "system-message-candidate"
     return "local-llm-message-candidate"
 
