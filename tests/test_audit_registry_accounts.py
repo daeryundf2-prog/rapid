@@ -15,6 +15,7 @@ from rapidtriage.artifacts.windows.registry import (
     NativeRegistryHive,
     collect_reg_export,
     collect_registry_hive,
+    iter_registry_free_cell_candidates,
 )
 from tests.registry_engine_diff import open_engine, rust_module
 from tests.test_parser_quality_registry import (
@@ -920,6 +921,66 @@ class NetworkKeyClassificationTests(unittest.TestCase):
             found = classify_user_activity_key(f"{user}\\Network\\Z")
             assert found is not None
             self.assertEqual(found["category"], "network-share")
+
+
+class MergedFreeCellTests(CollectorTestCase):
+    @staticmethod
+    def cell(payload: bytes, *, free: bool = False) -> bytes:
+        size = -(-(len(payload) + 4) // 8) * 8
+        return struct.pack("<i", size if free else -size) + payload.ljust(size - 4, b"\x00")
+
+    @staticmethod
+    def with_free_bin(hive: bytes, cells: bytes) -> bytes:
+        """``hive`` with one more bin that is a single free cell holding ``cells``."""
+        size = 4096 - 32
+        body = struct.pack("<i", size) + cells[4:].ljust(size - 4, b"\x00")
+        header = b"hbin" + struct.pack("<2I", len(hive) - 4096, 4096) + bytes(20)
+        blob = bytearray(hive + header + body)
+        struct.pack_into("<I", blob, 0x28, len(blob) - 4096)
+        checksum = 0
+        for (word,) in struct.iter_unpack("<I", blob[:0x1FC]):
+            checksum ^= word
+        struct.pack_into("<I", blob, 0x1FC, checksum)
+        return bytes(blob)
+
+    def test_cells_inside_a_joined_free_cell_are_listed(self) -> None:
+        """regf "Unallocated cell": adjacent unallocated cells are coalesced, "this is why a single unallocated cell may
+        contain multiple remnant records"; yarp RegistryRecover.py scans the whole free cell for nk and vk."""
+
+        def vk(name: bytes, value_type: int = REG_DWORD) -> bytes:
+            return b"vk" + struct.pack("<HIIIHH", len(name), 0x80000004, 7, value_type, 1, 0) + name
+
+        nk = bytearray(b"nk" + struct.pack("<HQ", 0x20, UNIX_EPOCH_FILETIME + 10_000_000) + bytes(64))
+        struct.pack_into("<H", nk, 0x48, 4)
+        cells = [
+            self.cell(vk(b"First"), free=True),
+            self.cell(bytes(nk) + b"Gone"),
+            self.cell(b"\x01" * 20),
+            self.cell(vk(b"Second"), free=True),
+            self.cell(vk(b"BadType", 0x12345)),
+            self.cell(b"text vk inside a string"),
+        ]
+        plain = HiveWriter().build(Key("ROOT"))
+        blob = self.with_free_bin(plain, b"".join(cells))
+        hive = write_hive(self.root, "SOFTWARE", blob)
+        for engine in engines():
+            with self.subTest(engine):
+                opened = open_engine(blob, engine)
+                try:
+                    found, stats = iter_registry_free_cell_candidates(opened)
+                finally:
+                    opened.close()
+                self.assertEqual(
+                    [(item["name"], item["cell_scan_method"]) for item in found],
+                    [("First", "hbin-walk"), ("Gone", "merged-free-cell"), ("Second", "merged-free-cell")],
+                )
+                self.assertEqual(found[1]["cell_offset"], len(plain) + 32 + len(cells[0]))
+                self.assertEqual(found[1]["last_written_at"], "1970-01-01T00:00:01+00:00")
+                self.assertEqual((stats["merged_free_nk"], stats["merged_free_vk"]), (1, 1))
+        rows = [
+            record.details["name"] for record in collect_registry_hive(hive) if record.artifact_type == "registry-deleted-cell-candidate"
+        ]
+        self.assertEqual(rows, ["First", "Gone", "Second"])
 
 
 class CollectorLimitTests(CollectorTestCase):
