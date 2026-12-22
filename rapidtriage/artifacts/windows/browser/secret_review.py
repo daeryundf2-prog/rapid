@@ -16,7 +16,7 @@ from .constants import (
     QC_PREP_BROWSER_SECRET_GOAL,
     QC_PREP_BROWSER_SECRET_ITEM,
 )
-from .values import count_field, stable_browser_sha256
+from .values import count_field, mapping_field, stable_browser_sha256
 
 
 def browser_secret_handling_validation_checks(sensitive_count: int) -> dict[str, object]:
@@ -178,45 +178,28 @@ def browser_secret_authority_manifest(
         ],
         "ready_for_court_report": False,
     }
-    manifest["manifest_sha256"] = stable_browser_sha256(
-        {key: value for key, value in manifest.items() if key != "manifest_sha256"}
-    )
+    manifest["manifest_sha256"] = stable_browser_sha256(manifest)
     return manifest
 
 
-def browser_secret_report_grade_validation_plan(
+def browser_secret_validation_slots(
+    sensitive_store_count: int,
     *,
-    browser: str,
-    profile: str,
-    user: str,
-    profile_dir: Path,
-    storage_inventory: Sequence[Mapping[str, object]],
     checks: Mapping[str, object],
     authority_profile: Mapping[str, object],
     authority_manifest: Mapping[str, object],
-    trusted_diff: Mapping[str, object] | None = None,
-) -> dict[str, object]:
-    sensitive_rows = [row for row in storage_inventory if row.get("sensitive")]
-    trusted_diff = trusted_diff or {}
+    trusted_diff: Mapping[str, object],
+) -> list[dict[str, object]]:
+    """Every report-grade requirement as a slot; an open slot names its blocker."""
 
-    def slot(
-        slot_id: str,
-        *,
-        ready: bool,
-        evidence: str,
-        blocker_id: str | None = None,
-        operator_action: str = "",
-    ) -> dict[str, object]:
-        row: dict[str, object] = {
+    def slot(slot_id: str, *, ready: bool, evidence: str, blocker_id: str, operator_action: str) -> dict[str, object]:
+        return {
             "slot_id": slot_id,
             "status": "complete" if ready else "external-required",
             "evidence": evidence,
+            **({} if ready else {"blocker_id": blocker_id}),
+            "operator_action": operator_action,
         }
-        if blocker_id and not ready:
-            row["blocker_id"] = blocker_id
-        if operator_action:
-            row["operator_action"] = operator_action
-        return row
 
     entries = authority_manifest.get("entries")
     if not isinstance(entries, list):
@@ -227,11 +210,11 @@ def browser_secret_report_grade_validation_plan(
     )
     raw_secret_values_serialized = bool(authority_manifest.get("raw_secret_values_serialized"))
     raw_secret_values_extracted = bool(checks.get("raw_secret_values_extracted"))
-    validation_slots = [
+    return [
         slot(
             "browser-secret-sensitive-store-inventory",
-            ready=bool(sensitive_rows),
-            evidence=f"sensitive_store_count={len(sensitive_rows)}",
+            ready=bool(sensitive_store_count),
+            evidence=f"sensitive_store_count={sensitive_store_count}",
             blocker_id="browser-secret-sensitive-store-inventory-required",
             operator_action="Collect browser profile storage inventory before requesting any reveal authority.",
         ),
@@ -265,8 +248,8 @@ def browser_secret_report_grade_validation_plan(
         ),
         slot(
             "browser-secret-per-store-source-viewer-locators",
-            ready=per_store_locators_present and len(entries) == len(sensitive_rows),
-            evidence=f"locator_count={len(entries)} sensitive_store_count={len(sensitive_rows)}",
+            ready=per_store_locators_present and len(entries) == sensitive_store_count,
+            evidence=f"locator_count={len(entries)} sensitive_store_count={sensitive_store_count}",
             blocker_id="browser-secret-source-viewer-locator-required",
             operator_action="Attach source viewer locators for each sensitive store before review.",
         ),
@@ -331,13 +314,30 @@ def browser_secret_report_grade_validation_plan(
             operator_action="Attach independent reviewer signoff before report-grade secret handling claims.",
         ),
     ]
-    blockers = sorted(
-        {
-            str(item.get("blocker_id"))
-            for item in validation_slots
-            if item.get("status") != "complete" and item.get("blocker_id")
-        }
+
+
+def browser_secret_report_grade_validation_plan(
+    *,
+    browser: str,
+    profile: str,
+    user: str,
+    profile_dir: Path,
+    storage_inventory: Sequence[Mapping[str, object]],
+    checks: Mapping[str, object],
+    authority_profile: Mapping[str, object],
+    authority_manifest: Mapping[str, object],
+    trusted_diff: Mapping[str, object] | None = None,
+) -> dict[str, object]:
+    sensitive_store_count = sum(1 for row in storage_inventory if row.get("sensitive"))
+    trusted_diff = trusted_diff or {}
+    validation_slots = browser_secret_validation_slots(
+        sensitive_store_count,
+        checks=checks,
+        authority_profile=authority_profile,
+        authority_manifest=authority_manifest,
+        trusted_diff=trusted_diff,
     )
+    ready_slot_count = sum(1 for item in validation_slots if item["status"] == "complete")
     plan: dict[str, object] = {
         "profile_version": BROWSER_SECRET_REPORT_GRADE_VALIDATION_PLAN_VERSION,
         "item_number": 42,
@@ -349,18 +349,18 @@ def browser_secret_report_grade_validation_plan(
         "profile": profile,
         "user": user,
         "profile_dir": str(profile_dir.resolve()),
-        "sensitive_store_count": len(sensitive_rows),
+        "sensitive_store_count": sensitive_store_count,
         "authority_manifest_sha256": str(authority_manifest.get("manifest_sha256") or ""),
-        "raw_secret_values_extracted": raw_secret_values_extracted,
-        "raw_secret_values_serialized": raw_secret_values_serialized,
+        "raw_secret_values_extracted": bool(checks.get("raw_secret_values_extracted")),
+        "raw_secret_values_serialized": bool(authority_manifest.get("raw_secret_values_serialized")),
         "controlled_reveal_policy": str(authority_profile.get("controlled_reveal_policy") or ""),
         "trusted_diff_status": str(trusted_diff.get("status") or "missing"),
-        "ready_slot_count": sum(1 for item in validation_slots if item.get("status") == "complete"),
-        "blocking_slot_count": sum(1 for item in validation_slots if item.get("status") != "complete"),
+        "ready_slot_count": ready_slot_count,
+        "blocking_slot_count": len(validation_slots) - ready_slot_count,
         "validation_status": "report-validation-blocked",
         "commercial_grade": False,
         "validation_slots": validation_slots,
-        "blockers": blockers,
+        "blockers": sorted({str(item["blocker_id"]) for item in validation_slots if "blocker_id" in item}),
         "validation_commands": [
             "rapidtriage artifacts <mounted-profile-root> --kind browser --output browser-artifacts.json",
             "rapidtriage commercial-readiness --validation-package docs/validation/rapidtriage-core-forensics-041-050-known-answer.json --limit 45 --json",
@@ -379,9 +379,7 @@ def browser_secret_report_grade_validation_plan(
             ),
         },
     }
-    plan["validation_plan_sha256"] = stable_browser_sha256(
-        {key: value for key, value in plan.items() if key != "validation_plan_sha256"}
-    )
+    plan["validation_plan_sha256"] = stable_browser_sha256(plan)
     return plan
 
 
@@ -406,75 +404,38 @@ def browser_secret_handling_assessment(checks: Mapping[str, object]) -> dict[str
 
 
 def browser_secret_commercial_uplift_evidence(details: Mapping[str, object]) -> dict[str, object]:
-    checks = details.get("secret_handling_validation_checks")
-    if not isinstance(checks, Mapping):
-        checks = {}
-    assessment = details.get("browser_secret_handling_assessment")
-    if not isinstance(assessment, Mapping):
-        assessment = {}
-    authority_profile = details.get("browser_secret_authority_profile")
-    if not isinstance(authority_profile, Mapping):
-        authority_profile = {}
-    authority_manifest = details.get("browser_secret_authority_manifest")
-    if not isinstance(authority_manifest, Mapping):
-        authority_manifest = {}
-    report_grade_validation_plan = details.get("browser_secret_report_grade_validation_plan")
-    if not isinstance(report_grade_validation_plan, Mapping):
-        report_grade_validation_plan = {}
+    checks = mapping_field(details, "secret_handling_validation_checks")
+    assessment = mapping_field(details, "browser_secret_handling_assessment")
+    authority_profile = mapping_field(details, "browser_secret_authority_profile")
+    authority_manifest = mapping_field(details, "browser_secret_authority_manifest")
+    report_grade_validation_plan = mapping_field(details, "browser_secret_report_grade_validation_plan")
     storage_inventory = details.get("storage_inventory")
     if not isinstance(storage_inventory, list):
         storage_inventory = []
-    trusted_diff = (
-        details.get("browser_secret_trusted_diff")
-        if isinstance(details.get("browser_secret_trusted_diff"), Mapping)
-        else {}
+    trusted_diff = mapping_field(details, "browser_secret_trusted_diff")
+    controlled_reveal_disabled = authority_profile.get(
+        "controlled_reveal_policy"
+    ) == "disabled-by-default" and not authority_profile.get("raw_secret_reveal_allowed")
+    controls = (
+        ("raw-secret-values-redacted", not checks.get("raw_secret_values_extracted")),
+        ("cookie-values-not-decrypted", not checks.get("cookie_values_decrypted")),
+        ("password-values-not-decrypted", not checks.get("password_values_decrypted")),
+        ("session-tokens-not-extracted", not checks.get("session_tokens_extracted")),
+        ("strict_legal_warning_present", checks.get("strict_legal_warning_present")),
+        ("scope_review_required", checks.get("scope_review_required")),
+        ("inventory_only_mode", checks.get("inventory_only_mode")),
+        ("browser-secret-authority-profile-present", authority_profile),
+        ("browser-secret-authority-manifest-present", authority_manifest),
+        ("raw-secret-values-not-serialized", authority_manifest.get("raw_secret_values_serialized") is False),
+        ("browser-secret-report-grade-validation-plan-present", report_grade_validation_plan),
+        (
+            "browser-secret-report-grade-ready-slots",
+            int(report_grade_validation_plan.get("ready_slot_count") or 0) >= 7,
+        ),
+        ("controlled-reveal-disabled-by-default", controlled_reveal_disabled),
     )
-    passed_control_ids: list[str] = []
-    failed_control_ids: list[str] = []
-    if not checks.get("raw_secret_values_extracted"):
-        passed_control_ids.append("raw-secret-values-redacted")
-    else:
-        failed_control_ids.append("raw-secret-values-redacted")
-    for check_id, control_id in (
-        ("cookie_values_decrypted", "cookie-values-not-decrypted"),
-        ("password_values_decrypted", "password-values-not-decrypted"),
-        ("session_tokens_extracted", "session-tokens-not-extracted"),
-    ):
-        if not checks.get(check_id):
-            passed_control_ids.append(control_id)
-        else:
-            failed_control_ids.append(control_id)
-    for check_id in ("strict_legal_warning_present", "scope_review_required", "inventory_only_mode"):
-        if checks.get(check_id):
-            passed_control_ids.append(str(check_id))
-        else:
-            failed_control_ids.append(str(check_id))
-    if authority_profile:
-        passed_control_ids.append("browser-secret-authority-profile-present")
-    else:
-        failed_control_ids.append("browser-secret-authority-profile-present")
-    if authority_manifest:
-        passed_control_ids.append("browser-secret-authority-manifest-present")
-    else:
-        failed_control_ids.append("browser-secret-authority-manifest-present")
-    if authority_manifest.get("raw_secret_values_serialized") is False:
-        passed_control_ids.append("raw-secret-values-not-serialized")
-    else:
-        failed_control_ids.append("raw-secret-values-not-serialized")
-    if report_grade_validation_plan:
-        passed_control_ids.append("browser-secret-report-grade-validation-plan-present")
-    else:
-        failed_control_ids.append("browser-secret-report-grade-validation-plan-present")
-    if int(report_grade_validation_plan.get("ready_slot_count") or 0) >= 7:
-        passed_control_ids.append("browser-secret-report-grade-ready-slots")
-    else:
-        failed_control_ids.append("browser-secret-report-grade-ready-slots")
-    if authority_profile.get("controlled_reveal_policy") == "disabled-by-default" and not authority_profile.get(
-        "raw_secret_reveal_allowed"
-    ):
-        passed_control_ids.append("controlled-reveal-disabled-by-default")
-    else:
-        failed_control_ids.append("controlled-reveal-disabled-by-default")
+    passed_control_ids = [control_id for control_id, passed in controls if passed]
+    failed_control_ids = [control_id for control_id, passed in controls if not passed]
     return {
         "batch_id": "commercial-uplift-041-045",
         "item_numbers": [42],
@@ -529,9 +490,7 @@ def browser_secret_commercial_uplift_evidence(details: Mapping[str, object]) -> 
             ),
             "raw_secret_values_serialized": bool(authority_manifest.get("raw_secret_values_serialized")),
             "per_store_reveal_entry_count": int(authority_manifest.get("entry_count") or 0),
-            "controlled_reveal_disabled_by_default": authority_profile.get("controlled_reveal_policy")
-            == "disabled-by-default"
-            and not bool(authority_profile.get("raw_secret_reveal_allowed")),
+            "controlled_reveal_disabled_by_default": controlled_reveal_disabled,
         },
         "reporting_status": "inventory-only-validation-required",
     }
@@ -554,21 +513,9 @@ def browser_secret_reportability_decision(
         blockers.add("case-scope-review-not-required-by-fixture-but-still-operator-owned")
     if not checks.get("inventory_only_mode"):
         blockers.add("inventory-only-mode-not-confirmed")
-    authority_profile = (
-        details.get("browser_secret_authority_profile")
-        if isinstance(details.get("browser_secret_authority_profile"), Mapping)
-        else {}
-    )
-    authority_manifest = (
-        details.get("browser_secret_authority_manifest")
-        if isinstance(details.get("browser_secret_authority_manifest"), Mapping)
-        else {}
-    )
-    report_grade_validation_plan = (
-        details.get("browser_secret_report_grade_validation_plan")
-        if isinstance(details.get("browser_secret_report_grade_validation_plan"), Mapping)
-        else {}
-    )
+    authority_profile = mapping_field(details, "browser_secret_authority_profile")
+    authority_manifest = mapping_field(details, "browser_secret_authority_manifest")
+    report_grade_validation_plan = mapping_field(details, "browser_secret_report_grade_validation_plan")
     return {
         "profile_version": "browser-secret-reportability-decision-v1",
         "commercial_gap_ids": ["#42"],

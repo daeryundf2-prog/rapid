@@ -12,6 +12,7 @@ from ....core.models import ArtifactRecord
 from ....core.sqlite_snapshot import sqlite_snapshot_reference
 from ..common import open_sqlite_snapshot
 from .constants import PARSER_VERSION
+from .values import SQLITE_HEADER
 
 # ---------------------------------------------------------------------------
 # parser-quality-r1: per-row Chromium/Firefox profile parsers.
@@ -27,7 +28,6 @@ from .constants import PARSER_VERSION
 
 BROWSER_ROW_PARSER = "browser-profile-rows-v1"
 BROWSER_NULL_FILL_RATIO = 0.5
-SQLITE_HEADER = b"SQLite format 3\x00"
 
 
 class BrowserRowContext:

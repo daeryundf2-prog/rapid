@@ -11,6 +11,8 @@ from pathlib import Path
 
 from .constants import MAX_BROWSER_DEEP_FILE_HASH_BYTES
 
+SQLITE_HEADER = b"SQLite format 3\x00"
+
 
 def evidence_user_name(path: Path, root: Path) -> str:
     """User folder name of ``path`` (``Users\\<name>\\…``) counted from the evidence root, not the host path."""
@@ -24,6 +26,12 @@ def evidence_user_name(path: Path, root: Path) -> str:
         if index + 1 < len(parts):
             return parts[index + 1]
     return ""
+
+
+def mapping_field(row: Mapping[str, object], key: str) -> Mapping[str, object]:
+    """``row[key]`` when it is a mapping, else an empty one."""
+    value = row.get(key)
+    return value if isinstance(value, Mapping) else {}
 
 
 def browser_unique_preserve_order(values: Sequence[str]) -> list[str]:

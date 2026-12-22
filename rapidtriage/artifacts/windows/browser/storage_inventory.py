@@ -30,11 +30,63 @@ from .constants import (
     QC_PREP_BROWSER_SESSION_ITEM,
 )
 from .values import (
+    SQLITE_HEADER,
     count_field,
     file_hashes,
+    mapping_field,
     relative_profile_path,
     stable_browser_sha256,
 )
+
+
+def source_context_profiles(storage_inventory: Sequence[Mapping[str, object]]) -> list[Mapping[str, object]]:
+    return [
+        context
+        for row in storage_inventory
+        if isinstance(context := row.get("source_context_profile"), Mapping)
+    ]
+
+
+def context_candidate_counts(context_profiles: Sequence[Mapping[str, object]]) -> dict[str, int]:
+    """Candidates of each structure kind over the source context profiles."""
+    return {
+        count_key: sum(len(context.get(key) or []) for context in context_profiles)
+        for count_key, key in (
+            ("extension_manifest_candidate_count", "extension_manifest_candidates"),
+            ("cache_signature_candidate_count", "cache_signature_candidates"),
+            ("sqlite_schema_inventory_count", "sqlite_schema_inventories"),
+            ("session_structure_candidate_count", "session_structure_candidates"),
+        )
+    }
+
+
+def browser_storage_manifests(
+    *,
+    browser: str,
+    profile: str,
+    user: str,
+    profile_dir: Path,
+    storage_inventory: Sequence[Mapping[str, object]],
+) -> tuple[dict[str, object], dict[str, object], dict[str, object]]:
+    """Review profile, citation manifest and depth manifest of one storage inventory."""
+    review_profile = browser_storage_review_profile(storage_inventory)
+    citation_manifest = build_browser_storage_citation_manifest(
+        browser=browser,
+        profile=profile,
+        user=user,
+        profile_dir=profile_dir,
+        storage_inventory=storage_inventory,
+    )
+    depth_manifest = build_browser_storage_depth_manifest(
+        browser=browser,
+        profile=profile,
+        user=user,
+        profile_dir=profile_dir,
+        storage_inventory=storage_inventory,
+        storage_review_profile=review_profile,
+        storage_citation_manifest=citation_manifest,
+    )
+    return review_profile, citation_manifest, depth_manifest
 
 
 def build_browser_storage_citation_manifest(
@@ -45,11 +97,7 @@ def build_browser_storage_citation_manifest(
     profile_dir: Path,
     storage_inventory: Sequence[Mapping[str, object]],
 ) -> dict[str, object]:
-    context_profiles = [
-        row.get("source_context_profile")
-        for row in storage_inventory
-        if isinstance(row.get("source_context_profile"), Mapping)
-    ]
+    context_profiles = source_context_profiles(storage_inventory)
     citations = [
         browser_storage_row_citation(
             browser=browser,
@@ -79,18 +127,7 @@ def build_browser_storage_citation_manifest(
         ),
         "source_context_profile_count": len(context_profiles),
         "source_context_profile_hash_count": sum(1 for row in citations if row.get("source_context_profile_hash")),
-        "extension_manifest_candidate_count": sum(
-            len(profile.get("extension_manifest_candidates") or []) for profile in context_profiles
-        ),
-        "cache_signature_candidate_count": sum(
-            len(profile.get("cache_signature_candidates") or []) for profile in context_profiles
-        ),
-        "sqlite_schema_inventory_count": sum(
-            len(profile.get("sqlite_schema_inventories") or []) for profile in context_profiles
-        ),
-        "session_structure_candidate_count": sum(
-            len(profile.get("session_structure_candidates") or []) for profile in context_profiles
-        ),
+        **context_candidate_counts(context_profiles),
         "storage_type_counts": count_field(storage_inventory, "storage_type"),
         "citations": citations,
         "large_data_controls": {
@@ -98,7 +135,7 @@ def build_browser_storage_citation_manifest(
             "max_browser_storage_context_files_per_store": MAX_BROWSER_STORAGE_CONTEXT_FILES,
             "max_browser_storage_context_bytes_per_file": MAX_BROWSER_STORAGE_CONTEXT_BYTES,
             "inventory_bounded": len(storage_inventory) > len(citations),
-            "source_context_profiles_bounded": any(bool(profile.get("context_entries_bounded")) for profile in context_profiles),
+            "source_context_profiles_bounded": any(bool(context.get("context_entries_bounded")) for context in context_profiles),
             "secret_values_redacted_by_default": True,
             "raw_store_open_requires_authority": True,
         },
@@ -115,9 +152,7 @@ def build_browser_storage_citation_manifest(
         },
         "validation_status": "inventory-implemented-validation-required",
     }
-    manifest["manifest_sha256"] = stable_browser_sha256(
-        {key: value for key, value in manifest.items() if key != "manifest_sha256"}
-    )
+    manifest["manifest_sha256"] = stable_browser_sha256(manifest)
     return manifest
 
 
@@ -236,9 +271,7 @@ def build_browser_storage_depth_manifest(
             "attach Hindsight/BrowserHistoryView/Velociraptor or browser-native trusted diff for critical rows",
         ],
     }
-    manifest["manifest_sha256"] = stable_browser_sha256(
-        {key: value for key, value in manifest.items() if key != "manifest_sha256"}
-    )
+    manifest["manifest_sha256"] = stable_browser_sha256(manifest)
     return manifest
 
 
@@ -252,23 +285,20 @@ def browser_storage_row_citation(
     source_index: int,
 ) -> dict[str, object]:
     source_path = str(row.get("source_path") or "")
-    source_context = row.get("source_context_profile") if isinstance(row.get("source_context_profile"), Mapping) else {}
+    source_context = mapping_field(row, "source_context_profile")
     source_context_summary = {
         "profile_version": str(source_context.get("profile_version") or ""),
         "profile_sha256": str(row.get("source_context_profile_hash") or source_context.get("profile_sha256") or ""),
         "context_file_count": int(source_context.get("context_file_count") or 0),
         "context_entry_count": int(source_context.get("context_entry_count") or 0),
         "context_entries_bounded": bool(source_context.get("context_entries_bounded")),
-        "extension_manifest_candidate_count": len(source_context.get("extension_manifest_candidates") or []),
-        "cache_signature_candidate_count": len(source_context.get("cache_signature_candidates") or []),
-        "sqlite_schema_inventory_count": len(source_context.get("sqlite_schema_inventories") or []),
-        "session_structure_candidate_count": len(source_context.get("session_structure_candidates") or []),
+        **context_candidate_counts([source_context]),
     }
     sample_file_hashes = []
     for sample in row.get("sample_files") or []:
         if not isinstance(sample, Mapping):
             continue
-        hashes = sample.get("hashes") if isinstance(sample.get("hashes"), Mapping) else {}
+        hashes = mapping_field(sample, "hashes")
         if hashes.get("sha256"):
             sample_file_hashes.append(
                 {
@@ -314,21 +344,7 @@ def browser_storage_review_profile(storage_inventory: Sequence[Mapping[str, obje
     sensitive_count = sum(1 for row in storage_inventory if row.get("sensitive"))
     total_bytes = sum(int(row.get("total_bytes") or 0) for row in storage_inventory)
     truncated_count = sum(1 for row in storage_inventory if row.get("inventory_truncated"))
-    context_profiles = [
-        row.get("source_context_profile")
-        for row in storage_inventory
-        if isinstance(row.get("source_context_profile"), Mapping)
-    ]
-    extension_manifest_count = sum(
-        len(profile.get("extension_manifest_candidates") or []) for profile in context_profiles
-    )
-    cache_signature_count = sum(len(profile.get("cache_signature_candidates") or []) for profile in context_profiles)
-    sqlite_schema_inventory_count = sum(
-        len(profile.get("sqlite_schema_inventories") or []) for profile in context_profiles
-    )
-    session_structure_count = sum(
-        len(profile.get("session_structure_candidates") or []) for profile in context_profiles
-    )
+    context_profiles = source_context_profiles(storage_inventory)
     priority = "normal"
     if sensitive_count:
         priority = "legal-scope-review"
@@ -344,10 +360,7 @@ def browser_storage_review_profile(storage_inventory: Sequence[Mapping[str, obje
             len(row.get("sample_files") or []) for row in storage_inventory if isinstance(row.get("sample_files"), list)
         ),
         "source_context_profile_count": len(context_profiles),
-        "extension_manifest_candidate_count": extension_manifest_count,
-        "cache_signature_candidate_count": cache_signature_count,
-        "sqlite_schema_inventory_count": sqlite_schema_inventory_count,
-        "session_structure_candidate_count": session_structure_count,
+        **context_candidate_counts(context_profiles),
         "truncated_inventory_count": truncated_count,
         "review_priority": priority,
         "recommended_view": "group-by-storage-type-then-review-source-context",
@@ -466,22 +479,14 @@ def browser_storage_source_context_profile(
             if item.is_file()
         ]
     )
-    entries: list[dict[str, object]] = []
-    extension_manifests: list[dict[str, object]] = []
-    cache_signatures: list[dict[str, object]] = []
-    sqlite_inventories: list[dict[str, object]] = []
-    session_structures: list[dict[str, object]] = []
-    for file_path in files[:MAX_BROWSER_STORAGE_CONTEXT_FILES]:
-        entry = browser_storage_source_entry(profile_dir, file_path, storage_type=storage_type)
-        entries.append(entry)
-        if entry.get("extension_manifest"):
-            extension_manifests.append(dict(entry["extension_manifest"]))
-        if entry.get("cache_signature"):
-            cache_signatures.append(dict(entry["cache_signature"]))
-        if entry.get("sqlite_schema"):
-            sqlite_inventories.append(dict(entry["sqlite_schema"]))
-        if entry.get("structured_preview"):
-            session_structures.append(dict(entry["structured_preview"]))
+    entries = [
+        browser_storage_source_entry(profile_dir, file_path, storage_type=storage_type)
+        for file_path in files[:MAX_BROWSER_STORAGE_CONTEXT_FILES]
+    ]
+
+    def candidates(key: str) -> list[dict[str, object]]:
+        return [dict(entry[key]) for entry in entries if entry.get(key)][:10]
+
     profile: dict[str, object] = {
         "profile_version": "browser-storage-source-context-profile-v1",
         "parser_version": PARSER_VERSION,
@@ -496,10 +501,10 @@ def browser_storage_source_context_profile(
         "context_entries_bounded": len(files) > len(entries),
         "context_entry_count": len(entries),
         "entries": entries,
-        "extension_manifest_candidates": extension_manifests[:10],
-        "cache_signature_candidates": cache_signatures[:10],
-        "sqlite_schema_inventories": sqlite_inventories[:10],
-        "session_structure_candidates": session_structures[:10],
+        "extension_manifest_candidates": candidates("extension_manifest"),
+        "cache_signature_candidates": candidates("cache_signature"),
+        "sqlite_schema_inventories": candidates("sqlite_schema"),
+        "session_structure_candidates": candidates("structured_preview"),
         "viewer_guidance": {
             "default_view": "metadata-first-storage-context",
             "open_raw_store_requires_authority": sensitive,
@@ -578,7 +583,7 @@ def read_browser_prefix(path: Path, limit: int) -> bytes:
 def browser_storage_file_kind(path: Path, header: bytes) -> str:
     lowered_name = path.name.lower()
     suffix = path.suffix.lower()
-    if header.startswith(b"SQLite format 3\x00"):
+    if header.startswith(SQLITE_HEADER):
         return "sqlite"
     if lowered_name == "manifest.json":
         return "extension-manifest-json"
@@ -594,7 +599,7 @@ def browser_storage_file_kind(path: Path, header: bytes) -> str:
 def browser_storage_signature_flags(path: Path, header: bytes) -> list[str]:
     flags: list[str] = []
     lowered = header[:4096].lower()
-    if header.startswith(b"SQLite format 3\x00"):
+    if header.startswith(SQLITE_HEADER):
         flags.append("sqlite-header")
     if b"http/" in lowered:
         flags.append("http-cache-header")
@@ -610,7 +615,7 @@ def browser_storage_signature_flags(path: Path, header: bytes) -> list[str]:
 
 
 def browser_storage_viewer_for_file(path: Path, header: bytes) -> str:
-    if header.startswith(b"SQLite format 3\x00"):
+    if header.startswith(SQLITE_HEADER):
         return "sqlite-schema-first"
     if path.name.lower() == "manifest.json":
         return "json-extension-manifest"
@@ -670,7 +675,7 @@ def browser_cache_signature_context(path: Path, header: bytes) -> dict[str, obje
 
 
 def browser_sqlite_schema_context(path: Path, header: bytes) -> dict[str, object]:
-    if not header.startswith(b"SQLite format 3\x00"):
+    if not header.startswith(SQLITE_HEADER):
         return {}
     try:
         with open_sqlite_snapshot(path) as connection:

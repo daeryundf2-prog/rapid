@@ -123,9 +123,7 @@ def build_browser_history_download_citation_manifest(
         },
         "validation_status": "implemented-validation-required",
     }
-    manifest["manifest_sha256"] = stable_browser_sha256(
-        {key: value for key, value in manifest.items() if key != "manifest_sha256"}
-    )
+    manifest["manifest_sha256"] = stable_browser_sha256(manifest)
     return manifest
 
 
@@ -217,9 +215,7 @@ def build_browser_timeline_depth_manifest(
             "correlate downloads with filesystem hashes, Zone.Identifier, MFT/USN, and cloud/app exports before final chronology claims",
         ],
     }
-    manifest["manifest_sha256"] = stable_browser_sha256(
-        {key: value for key, value in manifest.items() if key != "manifest_sha256"}
-    )
+    manifest["manifest_sha256"] = stable_browser_sha256(manifest)
     return manifest
 
 

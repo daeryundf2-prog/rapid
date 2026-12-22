@@ -21,6 +21,7 @@ from .constants import (
     QC_PREP_BROWSER_SESSION_ITEM,
 )
 from .timeline import browser_timeline_integrity_profile
+from .values import mapping_field
 
 
 def browser_analyst_review_profile(
@@ -181,12 +182,8 @@ def browser_report_grade_assessment(checks: Mapping[str, object]) -> dict[str, o
 
 def browser_commercial_uplift_evidence(details: Mapping[str, object]) -> dict[str, object]:
     matrix = details.get("browser_validation_matrix") if isinstance(details.get("browser_validation_matrix"), list) else []
-    report_grade = (
-        details.get("browser_report_grade_assessment")
-        if isinstance(details.get("browser_report_grade_assessment"), Mapping)
-        else {}
-    )
-    hashes = details.get("source_hashes") if isinstance(details.get("source_hashes"), Mapping) else {}
+    report_grade = mapping_field(details, "browser_report_grade_assessment")
+    hashes = mapping_field(details, "source_hashes")
     storage_diff = (
         details.get("browser_storage_trusted_diff")
         if isinstance(details.get("browser_storage_trusted_diff"), Mapping)
@@ -197,22 +194,13 @@ def browser_commercial_uplift_evidence(details: Mapping[str, object]) -> dict[st
         if isinstance(details.get("browser_timeline_trusted_diff"), Mapping)
         else {"status": "not-attached"}
     )
-    citation_manifest = (
-        details.get("browser_history_download_citation_manifest")
-        if isinstance(details.get("browser_history_download_citation_manifest"), Mapping)
-        else {}
-    )
-    storage_citation_manifest = (
-        details.get("browser_storage_citation_manifest")
-        if isinstance(details.get("browser_storage_citation_manifest"), Mapping)
-        else {}
-    )
-    storage_review_profile = (
-        details.get("browser_storage_review_profile")
-        if isinstance(details.get("browser_storage_review_profile"), Mapping)
-        else {}
-    )
-    reportability_decision = browser_reportability_decision(report_grade, details)
+    citation_manifest = mapping_field(details, "browser_history_download_citation_manifest")
+    storage_citation_manifest = mapping_field(details, "browser_storage_citation_manifest")
+    storage_review_profile = mapping_field(details, "browser_storage_review_profile")
+
+    def context_count(key: str) -> int:
+        return int(storage_review_profile.get(key) or storage_citation_manifest.get(key) or 0)
+
     return {
         "batch_id": "commercial-uplift-016-020",
         "item_numbers": [19, 20],
@@ -241,7 +229,7 @@ def browser_commercial_uplift_evidence(details: Mapping[str, object]) -> dict[st
             str(item.get("id")) for item in matrix if isinstance(item, Mapping) and not item.get("passed")
         ],
         "report_grade_status": str(report_grade.get("status") or ""),
-        "reportability_decision": reportability_decision,
+        "reportability_decision": browser_reportability_decision(report_grade),
         "commercial_blockers": list(report_grade.get("blockers") or []),
         "browser_storage_trusted_diff": storage_diff,
         "browser_timeline_trusted_diff": timeline_diff,
@@ -254,32 +242,12 @@ def browser_commercial_uplift_evidence(details: Mapping[str, object]) -> dict[st
             "row_citation_count": int(citation_manifest.get("citation_row_count") or 0),
             "storage_citation_manifest_hash": str(storage_citation_manifest.get("manifest_sha256") or ""),
             "storage_citation_count": int(storage_citation_manifest.get("citation_row_count") or 0),
-            "storage_source_context_profile_count": int(
-                storage_review_profile.get("source_context_profile_count")
-                or storage_citation_manifest.get("source_context_profile_count")
-                or 0
-            ),
+            "storage_source_context_profile_count": context_count("source_context_profile_count"),
             "storage_source_context_hash_count": int(storage_citation_manifest.get("source_context_profile_hash_count") or 0),
-            "extension_manifest_candidate_count": int(
-                storage_review_profile.get("extension_manifest_candidate_count")
-                or storage_citation_manifest.get("extension_manifest_candidate_count")
-                or 0
-            ),
-            "cache_signature_candidate_count": int(
-                storage_review_profile.get("cache_signature_candidate_count")
-                or storage_citation_manifest.get("cache_signature_candidate_count")
-                or 0
-            ),
-            "sqlite_schema_inventory_count": int(
-                storage_review_profile.get("sqlite_schema_inventory_count")
-                or storage_citation_manifest.get("sqlite_schema_inventory_count")
-                or 0
-            ),
-            "session_structure_candidate_count": int(
-                storage_review_profile.get("session_structure_candidate_count")
-                or storage_citation_manifest.get("session_structure_candidate_count")
-                or 0
-            ),
+            "extension_manifest_candidate_count": context_count("extension_manifest_candidate_count"),
+            "cache_signature_candidate_count": context_count("cache_signature_candidate_count"),
+            "sqlite_schema_inventory_count": context_count("sqlite_schema_inventory_count"),
+            "session_structure_candidate_count": context_count("session_structure_candidate_count"),
             "max_browser_storage_context_files_per_store": MAX_BROWSER_STORAGE_CONTEXT_FILES,
             "max_browser_storage_context_bytes_per_file": MAX_BROWSER_STORAGE_CONTEXT_BYTES,
             "secret_values_redacted_by_default": True,
@@ -290,15 +258,14 @@ def browser_commercial_uplift_evidence(details: Mapping[str, object]) -> dict[st
     }
 
 
-def browser_reportability_decision(
-    report_grade: Mapping[str, object],
-    details: Mapping[str, object],
-) -> dict[str, object]:
-    blockers = set(str(item) for item in report_grade.get("blockers") or [])
-    blockers.add("browser-secret-legal-opt-in-and-audit-required")
-    blockers.add("browser-deleted-history-and-cache-schema-validation-required")
-    blockers.add("browser-storage-trusted-diff-required")
-    blockers.add("browser-timeline-trusted-diff-required")
+def browser_reportability_decision(report_grade: Mapping[str, object]) -> dict[str, object]:
+    blockers = {
+        *(str(item) for item in report_grade.get("blockers") or []),
+        "browser-secret-legal-opt-in-and-audit-required",
+        "browser-deleted-history-and-cache-schema-validation-required",
+        "browser-storage-trusted-diff-required",
+        "browser-timeline-trusted-diff-required",
+    }
     return {
         "profile_version": "browser-reportability-decision-v1",
         "commercial_gap_ids": ["#19", "#20"],
@@ -325,11 +292,7 @@ def browser_history_downloads_functional_profile(details: Mapping[str, object]) 
     download_count = int(details.get("download_count") or 0)
     timeline_count = int(details.get("unified_timeline_count") or 0)
     browser = str(details.get("browser") or "")
-    citation_manifest = (
-        details.get("browser_history_download_citation_manifest")
-        if isinstance(details.get("browser_history_download_citation_manifest"), Mapping)
-        else {}
-    )
+    citation_manifest = mapping_field(details, "browser_history_download_citation_manifest")
     failed_checks: list[str] = []
     if history_count + download_count == 0:
         failed_checks.append("browser-history-download-rows-not-present")
@@ -399,16 +362,8 @@ def browser_storage_inventory_functional_profile(
 ) -> dict[str, object]:
     inventory_count = int(details.get("storage_inventory_count") or 0)
     sensitive_count = int(details.get("sensitive_inventory_count") or 0)
-    citation_manifest = (
-        details.get("browser_storage_citation_manifest")
-        if isinstance(details.get("browser_storage_citation_manifest"), Mapping)
-        else {}
-    )
-    review_profile = (
-        details.get("browser_storage_review_profile")
-        if isinstance(details.get("browser_storage_review_profile"), Mapping)
-        else {}
-    )
+    citation_manifest = mapping_field(details, "browser_storage_citation_manifest")
+    review_profile = mapping_field(details, "browser_storage_review_profile")
     context_profile_count = int(review_profile.get("source_context_profile_count") or 0)
     extension_manifest_count = int(review_profile.get("extension_manifest_candidate_count") or 0)
     cache_signature_count = int(review_profile.get("cache_signature_candidate_count") or 0)
@@ -483,39 +438,11 @@ def browser_storage_inventory_functional_profile(
 
 
 def browser_core_accuracy_gates(details: Mapping[str, object]) -> list[dict[str, object]]:
-    checks = details.get("validation_checks") if isinstance(details.get("validation_checks"), Mapping) else {}
-    hashes = details.get("source_hashes") if isinstance(details.get("source_hashes"), Mapping) else {}
+    checks = mapping_field(details, "validation_checks")
+    hashes = mapping_field(details, "source_hashes")
     storage_inventory = [
         item for item in details.get("storage_inventory") or [] if isinstance(item, Mapping)
     ]
-    timeline = [item for item in details.get("unified_timeline") or [] if isinstance(item, Mapping)]
-    downloads = [item for item in details.get("download_rows") or [] if isinstance(item, Mapping)]
-    source_profile = details.get("source_profile") if isinstance(details.get("source_profile"), Mapping) else {}
-    secret_checks = (
-        details.get("secret_validation_checks")
-        if isinstance(details.get("secret_validation_checks"), Mapping)
-        else {}
-    )
-    storage_diff = (
-        details.get("browser_storage_trusted_diff")
-        if isinstance(details.get("browser_storage_trusted_diff"), Mapping)
-        else {}
-    )
-    timeline_diff = (
-        details.get("browser_timeline_trusted_diff")
-        if isinstance(details.get("browser_timeline_trusted_diff"), Mapping)
-        else {}
-    )
-    citation_manifest = (
-        details.get("browser_history_download_citation_manifest")
-        if isinstance(details.get("browser_history_download_citation_manifest"), Mapping)
-        else {}
-    )
-    storage_citation_manifest = (
-        details.get("browser_storage_citation_manifest")
-        if isinstance(details.get("browser_storage_citation_manifest"), Mapping)
-        else {}
-    )
     evidence_refs = [
         f"source_path:{details.get('source_path', '')}",
         f"browser:{details.get('browser', '')}",
@@ -523,9 +450,30 @@ def browser_core_accuracy_gates(details: Mapping[str, object]) -> list[dict[str,
     ]
     if hashes.get("sha256"):
         evidence_refs.append(f"source_sha256:{hashes['sha256']}")
+    gates = [
+        build_accuracy_gate(
+            19,
+            satisfied_checks=storage_accuracy_checks(details, checks, storage_inventory),
+            evidence_refs=evidence_refs,
+        ),
+        build_accuracy_gate(20, satisfied_checks=timeline_accuracy_checks(details, checks), evidence_refs=evidence_refs),
+    ]
+    secret_checks = mapping_field(details, "secret_validation_checks")
+    if storage_inventory or secret_checks:
+        satisfied, secret_refs = secret_accuracy_checks(details, checks, secret_checks, storage_inventory)
+        gates.append(build_accuracy_gate(42, satisfied_checks=satisfied, evidence_refs=[*evidence_refs, *secret_refs]))
+    return gates
 
+
+def storage_accuracy_checks(
+    details: Mapping[str, object],
+    checks: Mapping[str, object],
+    storage_inventory: Sequence[Mapping[str, object]],
+) -> list[str]:
+    """Item 19 checks the storage inventory and its citation manifest satisfy."""
+    storage_citation_manifest = mapping_field(details, "browser_storage_citation_manifest")
     item19: list[str] = []
-    if source_profile or details.get("browser") or details.get("profile"):
+    if mapping_field(details, "source_profile") or details.get("browser") or details.get("profile"):
         item19.append("profile/source attribution")
     if storage_inventory:
         item19.append("cache/session schema validation")
@@ -533,27 +481,32 @@ def browser_core_accuracy_gates(details: Mapping[str, object]) -> list[dict[str,
         item19.append("storage review prioritization")
     if storage_citation_manifest.get("manifest_sha256"):
         item19.append("storage citation manifest")
-    if int(storage_citation_manifest.get("source_context_profile_hash_count") or 0) > 0:
-        item19.append("storage source context profiles")
-    if int(storage_citation_manifest.get("cache_signature_candidate_count") or 0) > 0:
-        item19.append("cache signature context")
-    if int(storage_citation_manifest.get("extension_manifest_candidate_count") or 0) > 0:
-        item19.append("extension manifest context")
-    if int(storage_citation_manifest.get("sqlite_schema_inventory_count") or 0) > 0:
-        item19.append("sqlite storage context")
-    if int(storage_citation_manifest.get("session_structure_candidate_count") or 0) > 0:
-        item19.append("session structure context")
-    if int(storage_citation_manifest.get("sample_file_hash_count") or 0) > 0:
-        item19.append("storage sample hash citations")
+    for count_key, check in (
+        ("source_context_profile_hash_count", "storage source context profiles"),
+        ("cache_signature_candidate_count", "cache signature context"),
+        ("extension_manifest_candidate_count", "extension manifest context"),
+        ("sqlite_schema_inventory_count", "sqlite storage context"),
+        ("session_structure_candidate_count", "session structure context"),
+        ("sample_file_hash_count", "storage sample hash citations"),
+    ):
+        if int(storage_citation_manifest.get(count_key) or 0) > 0:
+            item19.append(check)
     if any(str(row.get("storage_type") or "") == "extension" or "extension" in str(row.get("storage_name") or "") for row in storage_inventory):
         item19.append("extension ID/source mapping")
     if details.get("secret_validation_checks") or checks.get("sensitive_storage_inventory_present") is not None:
         item19.append("secret/cookie opt-in legal gate")
     if any(str(row.get("storage_type") or "") in {"sync", "session"} for row in storage_inventory) or not BROWSER_NATIVE_CAPABILITIES["cross_browser_deleted_session_recovery"]:
         item19.append("deleted/synced content warning")
-    if storage_diff.get("status") == "pass":
+    if mapping_field(details, "browser_storage_trusted_diff").get("status") == "pass":
         item19.append("trusted browser storage diff pass")
+    return item19
 
+
+def timeline_accuracy_checks(details: Mapping[str, object], checks: Mapping[str, object]) -> list[str]:
+    """Item 20 checks the unified timeline and its citation manifest satisfy."""
+    timeline = [item for item in details.get("unified_timeline") or [] if isinstance(item, Mapping)]
+    downloads = [item for item in details.get("download_rows") or [] if isinstance(item, Mapping)]
+    citation_manifest = mapping_field(details, "browser_history_download_citation_manifest")
     item20: list[str] = []
     if timeline:
         item20.append("timestamp normalization")
@@ -561,7 +514,7 @@ def browser_core_accuracy_gates(details: Mapping[str, object]) -> list[dict[str,
         item20.append("timeline integrity profile")
     if any(str(row.get("transition") or "") for row in timeline) or checks.get("visit_transition_metadata_present"):
         item20.append("transition semantics")
-    if downloads and any(row.get("target_path") and (row.get("source_url") or row.get("tab_url")) for row in downloads):
+    if any(row.get("target_path") and (row.get("source_url") or row.get("tab_url")) for row in downloads):
         item20.append("download target/source URL linkage")
     if any(row.get("download_evidence") == "macos-quarantine" for row in downloads):
         item20.append("macOS Safari quarantine download correlation")
@@ -571,70 +524,58 @@ def browser_core_accuracy_gates(details: Mapping[str, object]) -> list[dict[str,
         item20.append("sqlite source viewer locators")
     if not BROWSER_NATIVE_CAPABILITIES["safari_windows_profile_support"]:
         item20.append("Safari scope limitation disclosure")
-    if timeline_diff.get("status") == "pass":
+    if mapping_field(details, "browser_timeline_trusted_diff").get("status") == "pass":
         item20.append("trusted browser timeline diff pass")
+    return item20
 
-    gates = [
-        build_accuracy_gate(19, satisfied_checks=item19, evidence_refs=evidence_refs),
-        build_accuracy_gate(20, satisfied_checks=item20, evidence_refs=evidence_refs),
-    ]
-    if storage_inventory or secret_checks:
-        secret_diff = (
-            details.get("browser_secret_trusted_diff")
-            if isinstance(details.get("browser_secret_trusted_diff"), Mapping)
-            else {}
+
+def secret_accuracy_checks(
+    details: Mapping[str, object],
+    checks: Mapping[str, object],
+    secret_checks: Mapping[str, object],
+    storage_inventory: Sequence[Mapping[str, object]],
+) -> tuple[list[str], list[str]]:
+    """Item 42 checks the secret-store handling satisfies, with the extra evidence references."""
+    secret_diff = mapping_field(details, "browser_secret_trusted_diff")
+    authority_profile = mapping_field(details, "browser_secret_authority_profile")
+    authority_manifest = mapping_field(details, "browser_secret_authority_manifest")
+    report_grade_validation_plan = mapping_field(details, "browser_secret_report_grade_validation_plan")
+    evidence_refs: list[str] = []
+    if secret_diff:
+        evidence_refs.append(f"secret_trusted_diff_status:{secret_diff.get('status', '')}")
+        evidence_refs.append(f"secret_trusted_tool:{secret_diff.get('trusted_tool', '')}")
+    item42: list[str] = []
+    if storage_inventory or checks.get("sensitive_storage_inventory_present") is not None:
+        item42.append("sensitive artifact inventory")
+    if secret_checks.get("inventory_only_mode") and not secret_checks.get("raw_secret_values_extracted"):
+        item42.append("secret values redacted by default")
+    if secret_checks.get("strict_legal_warning_present") or BROWSER_SECRET_HANDLING_WARNING:
+        item42.append("strict legal warning")
+    if not BROWSER_NATIVE_CAPABILITIES["password_cookie_session_secret_extraction"]:
+        item42.append("opt-in reveal workflow warning")
+    if secret_checks.get("scope_review_required") is not None:
+        item42.append("audit and scope review requirement")
+    if authority_profile:
+        item42.append("browser secret authority profile")
+    if authority_manifest:
+        item42.append("browser secret authority manifest")
+        evidence_refs.append(
+            f"browser_secret_authority_manifest_sha256:{authority_manifest.get('manifest_sha256', '')}"
         )
-        if secret_diff:
-            evidence_refs.append(f"secret_trusted_diff_status:{secret_diff.get('status', '')}")
-            evidence_refs.append(f"secret_trusted_tool:{secret_diff.get('trusted_tool', '')}")
-        item42: list[str] = []
-        if storage_inventory or checks.get("sensitive_storage_inventory_present") is not None:
-            item42.append("sensitive artifact inventory")
-        if secret_checks.get("inventory_only_mode") and not secret_checks.get("raw_secret_values_extracted"):
-            item42.append("secret values redacted by default")
-        if secret_checks.get("strict_legal_warning_present") or BROWSER_SECRET_HANDLING_WARNING:
-            item42.append("strict legal warning")
-        if not BROWSER_NATIVE_CAPABILITIES["password_cookie_session_secret_extraction"]:
-            item42.append("opt-in reveal workflow warning")
-        if secret_checks.get("scope_review_required") is not None:
-            item42.append("audit and scope review requirement")
-        authority_profile = (
-            details.get("browser_secret_authority_profile")
-            if isinstance(details.get("browser_secret_authority_profile"), Mapping)
-            else {}
+    if report_grade_validation_plan:
+        item42.append("browser secret report-grade validation plan")
+        evidence_refs.append(
+            "browser_secret_report_grade_validation_plan_sha256:"
+            f"{report_grade_validation_plan.get('validation_plan_sha256', '')}"
         )
-        authority_manifest = (
-            details.get("browser_secret_authority_manifest")
-            if isinstance(details.get("browser_secret_authority_manifest"), Mapping)
-            else {}
-        )
-        report_grade_validation_plan = (
-            details.get("browser_secret_report_grade_validation_plan")
-            if isinstance(details.get("browser_secret_report_grade_validation_plan"), Mapping)
-            else {}
-        )
-        if authority_profile:
-            item42.append("browser secret authority profile")
-        if authority_manifest:
-            item42.append("browser secret authority manifest")
-            evidence_refs.append(
-                f"browser_secret_authority_manifest_sha256:{authority_manifest.get('manifest_sha256', '')}"
-            )
-        if report_grade_validation_plan:
-            item42.append("browser secret report-grade validation plan")
-            evidence_refs.append(
-                "browser_secret_report_grade_validation_plan_sha256:"
-                f"{report_grade_validation_plan.get('validation_plan_sha256', '')}"
-            )
-        if int(report_grade_validation_plan.get("ready_slot_count") or 0) >= 7:
-            item42.append("browser secret report-grade ready slots")
-        if authority_manifest.get("raw_secret_values_serialized") is False:
-            item42.append("no raw secret serialization")
-        if authority_profile.get("controlled_reveal_policy") == "disabled-by-default" and not authority_profile.get(
-            "raw_secret_reveal_allowed"
-        ):
-            item42.append("controlled reveal disabled by default")
-        if secret_diff.get("status") == "pass":
-            item42.append("trusted browser secret authority diff pass")
-        gates.append(build_accuracy_gate(42, satisfied_checks=item42, evidence_refs=evidence_refs))
-    return gates
+    if int(report_grade_validation_plan.get("ready_slot_count") or 0) >= 7:
+        item42.append("browser secret report-grade ready slots")
+    if authority_manifest.get("raw_secret_values_serialized") is False:
+        item42.append("no raw secret serialization")
+    if authority_profile.get("controlled_reveal_policy") == "disabled-by-default" and not authority_profile.get(
+        "raw_secret_reveal_allowed"
+    ):
+        item42.append("controlled reveal disabled by default")
+    if secret_diff.get("status") == "pass":
+        item42.append("trusted browser secret authority diff pass")
+    return item42, evidence_refs

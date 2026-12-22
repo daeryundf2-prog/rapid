@@ -496,7 +496,5 @@ def build_ai_service_export_parser_manifest(
         },
         "validation_status": "service-export-parsed-validation-required",
     }
-    manifest["manifest_sha256"] = stable_browser_sha256(
-        {key: value for key, value in manifest.items() if key != "manifest_sha256"}
-    )
+    manifest["manifest_sha256"] = stable_browser_sha256(manifest)
     return manifest

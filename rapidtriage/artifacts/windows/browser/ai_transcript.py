@@ -18,7 +18,37 @@ from .constants import (
     QC_PREP_AI_TRANSCRIPT_GOAL,
     QC_PREP_AI_TRANSCRIPT_ITEM,
 )
-from .values import count_field, stable_browser_sha256
+from .values import count_field, mapping_field, stable_browser_sha256
+
+
+def count_direction(conversation_rows: Sequence[Mapping[str, object]], direction: str) -> int:
+    return sum(1 for row in conversation_rows if row.get("direction") == direction)
+
+
+def ai_transcript_evidence(
+    *,
+    browser: str,
+    profile: str,
+    user: str,
+    profile_dir: Path,
+    conversation_rows: Sequence[Mapping[str, object]],
+) -> dict[str, dict[str, object]]:
+    """Paired transcript, source summary and candidate manifest of the recovered rows."""
+    transcript = build_ai_transcript_summary(conversation_rows)
+    source_summary = summarize_ai_conversation_sources(conversation_rows)
+    return {
+        "transcript": transcript,
+        "source_summary": source_summary,
+        "candidate_manifest": build_ai_transcript_candidate_manifest(
+            browser=browser,
+            profile=profile,
+            user=user,
+            profile_dir=profile_dir,
+            conversation_rows=conversation_rows,
+            transcript=transcript,
+            source_summary=source_summary,
+        ),
+    }
 
 
 def build_ai_transcript_summary(conversation_rows: Sequence[Mapping[str, object]]) -> dict[str, object]:
@@ -41,8 +71,8 @@ def build_ai_transcript_summary(conversation_rows: Sequence[Mapping[str, object]
                 continue
             pairs.append(build_ai_transcript_pair(pending_question, row, len(pairs)))
     orphan_questions += len(pending)
-    question_count = sum(1 for row in conversation_rows if row.get("direction") == "question")
-    answer_count = sum(1 for row in conversation_rows if row.get("direction") == "answer")
+    question_count = count_direction(conversation_rows, "question")
+    answer_count = count_direction(conversation_rows, "answer")
     complete_pair_count = len(pairs)
     denominator = max(question_count, answer_count, 1)
     completeness_score = round(min(1.0, complete_pair_count / denominator), 3)
@@ -202,9 +232,7 @@ def build_ai_transcript_candidate_manifest(
         },
         "validation_status": "candidate-paired-validation-required",
     }
-    manifest["manifest_sha256"] = stable_browser_sha256(
-        {key: value for key, value in manifest.items() if key != "manifest_sha256"}
-    )
+    manifest["manifest_sha256"] = stable_browser_sha256(manifest)
     return manifest
 
 
@@ -294,9 +322,7 @@ def build_ai_transcript_schema_validation_manifest(
             "cite source storage offsets and hashes for every reportable prompt/answer pair",
         ],
     }
-    manifest["manifest_sha256"] = stable_browser_sha256(
-        {key: value for key, value in manifest.items() if key != "manifest_sha256"}
-    )
+    manifest["manifest_sha256"] = stable_browser_sha256(manifest)
     return manifest
 
 
@@ -351,7 +377,7 @@ def ai_conversation_candidate_citation(
 def ai_transcript_pair_citation(pair: Mapping[str, object], *, source_index: int) -> dict[str, object]:
     question = str(pair.get("question") or "")
     answer = str(pair.get("answer") or "")
-    evidence = pair.get("pairing_evidence") if isinstance(pair.get("pairing_evidence"), Mapping) else {}
+    evidence = mapping_field(pair, "pairing_evidence")
     citation_payload = {
         "pair_id": str(pair.get("pair_id") or ""),
         "pair_index": int(pair.get("pair_index") or source_index),

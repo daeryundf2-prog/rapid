@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 
 from ....core.forensic_accuracy import build_accuracy_gate
+from .ai_transcript import count_direction
 from .constants import (
     AI_SERVICE_DOMAINS,
     AI_TRANSCRIPT_BLOCKERS,
@@ -16,32 +17,30 @@ from .constants import (
     QC_PREP_AI_TRANSCRIPT_GOAL,
     QC_PREP_AI_TRANSCRIPT_ITEM,
 )
-from .values import count_field
+from .values import count_field, mapping_field
+
+
+def transcript_direction_count(
+    transcript: Mapping[str, object], conversation_rows: Sequence[Mapping[str, object]], direction: str
+) -> int:
+    return int(transcript.get(f"{direction}_count") or count_direction(conversation_rows, direction))
 
 
 def ai_transcript_analyst_review_profile(details: Mapping[str, object]) -> dict[str, object]:
-    transcript = details.get("transcript") if isinstance(details.get("transcript"), Mapping) else {}
-    source_summary = details.get("source_summary") if isinstance(details.get("source_summary"), Mapping) else {}
+    transcript = mapping_field(details, "transcript")
+    source_summary = mapping_field(details, "source_summary")
     conversation_rows = [row for row in details.get("conversation_rows") or [] if isinstance(row, Mapping)]
-    candidate_manifest = (
-        details.get("ai_transcript_candidate_manifest")
-        if isinstance(details.get("ai_transcript_candidate_manifest"), Mapping)
-        else {}
-    )
-    schema_manifest = (
-        details.get("ai_transcript_schema_validation_manifest")
-        if isinstance(details.get("ai_transcript_schema_validation_manifest"), Mapping)
-        else {}
-    )
-    service_counts = source_summary.get("service_counts") if isinstance(source_summary.get("service_counts"), Mapping) else {}
+    candidate_manifest = mapping_field(details, "ai_transcript_candidate_manifest")
+    schema_manifest = mapping_field(details, "ai_transcript_schema_validation_manifest")
+    service_counts = mapping_field(source_summary, "service_counts")
     source_field_values = {
         "source_path": str(details.get("source_path") or ""),
         "browser": str(details.get("browser") or ""),
         "profile": str(details.get("profile") or ""),
         "ai_usage_count": int(details.get("ai_usage_count") or 0),
         "conversation_candidate_count": len(conversation_rows),
-        "question_count": int(transcript.get("question_count") or sum(1 for row in conversation_rows if row.get("direction") == "question")),
-        "answer_count": int(transcript.get("answer_count") or sum(1 for row in conversation_rows if row.get("direction") == "answer")),
+        "question_count": transcript_direction_count(transcript, conversation_rows, "question"),
+        "answer_count": transcript_direction_count(transcript, conversation_rows, "answer"),
         "complete_pair_count": int(transcript.get("complete_pair_count") or 0),
         "orphan_question_count": int(transcript.get("orphan_question_count") or 0),
         "orphan_answer_count": int(transcript.get("orphan_answer_count") or 0),
@@ -122,36 +121,17 @@ def ai_transcript_analyst_review_profile(details: Mapping[str, object]) -> dict[
 
 
 def ai_transcript_commercial_uplift_evidence(details: Mapping[str, object]) -> dict[str, object]:
-    checks = (
-        details.get("transcript_validation_checks")
-        if isinstance(details.get("transcript_validation_checks"), Mapping)
-        else {}
-    )
-    transcript = details.get("transcript") if isinstance(details.get("transcript"), Mapping) else {}
-    source_summary = details.get("source_summary") if isinstance(details.get("source_summary"), Mapping) else {}
+    checks = mapping_field(details, "transcript_validation_checks")
+    transcript = mapping_field(details, "transcript")
+    source_summary = mapping_field(details, "source_summary")
     conversation_rows = [row for row in details.get("conversation_rows") or [] if isinstance(row, Mapping)]
     trusted_diff = (
         details.get("ai_transcript_trusted_diff")
         if isinstance(details.get("ai_transcript_trusted_diff"), Mapping)
         else {"status": "not-attached", "commercial_grade_evidence": False}
     )
-    candidate_manifest = (
-        details.get("ai_transcript_candidate_manifest")
-        if isinstance(details.get("ai_transcript_candidate_manifest"), Mapping)
-        else {}
-    )
-    schema_manifest = (
-        details.get("ai_transcript_schema_validation_manifest")
-        if isinstance(details.get("ai_transcript_schema_validation_manifest"), Mapping)
-        else {}
-    )
-    reportability_decision = ai_transcript_reportability_decision(
-        details,
-        checks=checks,
-        transcript=transcript,
-        conversation_rows=conversation_rows,
-        trusted_diff=trusted_diff,
-    )
+    candidate_manifest = mapping_field(details, "ai_transcript_candidate_manifest")
+    schema_manifest = mapping_field(details, "ai_transcript_schema_validation_manifest")
     return {
         "batch_id": "commercial-uplift-021-025",
         "item_numbers": [21],
@@ -167,7 +147,13 @@ def ai_transcript_commercial_uplift_evidence(details: Mapping[str, object]) -> d
         ),
         "implementation_track": "ai-transcript-parser-validation",
         "objective": "Expose AI service question/answer candidate pairing evidence, source storage provenance, and validation blockers without claiming complete transcript recovery.",
-        "reportability_decision": reportability_decision,
+        "reportability_decision": ai_transcript_reportability_decision(
+            checks=checks,
+            transcript=transcript,
+            source_summary=source_summary,
+            conversation_rows=conversation_rows,
+            trusted_diff=trusted_diff,
+        ),
         "ai_transcript_trusted_diff": trusted_diff,
         "source_refs": [
             f"source_path:{details.get('source_path', '')}",
@@ -181,8 +167,8 @@ def ai_transcript_commercial_uplift_evidence(details: Mapping[str, object]) -> d
         "failed_validation_check_ids": [str(key) for key, value in checks.items() if not bool(value)],
         "candidate_quality": {
             "conversation_candidate_count": len(conversation_rows),
-            "question_count": int(transcript.get("question_count") or sum(1 for row in conversation_rows if row.get("direction") == "question")),
-            "answer_count": int(transcript.get("answer_count") or sum(1 for row in conversation_rows if row.get("direction") == "answer")),
+            "question_count": transcript_direction_count(transcript, conversation_rows, "question"),
+            "answer_count": transcript_direction_count(transcript, conversation_rows, "answer"),
             "complete_pair_count": int(transcript.get("complete_pair_count") or 0),
             "orphan_question_count": int(transcript.get("orphan_question_count") or 0),
             "orphan_answer_count": int(transcript.get("orphan_answer_count") or 0),
@@ -216,8 +202,8 @@ def ai_transcript_functional_profile(
     conversation_rows: Sequence[Mapping[str, object]],
     trusted_diff: Mapping[str, object],
 ) -> dict[str, object]:
-    question_count = int(transcript.get("question_count") or sum(1 for row in conversation_rows if row.get("direction") == "question"))
-    answer_count = int(transcript.get("answer_count") or sum(1 for row in conversation_rows if row.get("direction") == "answer"))
+    question_count = transcript_direction_count(transcript, conversation_rows, "question")
+    answer_count = transcript_direction_count(transcript, conversation_rows, "answer")
     failed_checks: list[str] = []
     if not conversation_rows:
         failed_checks.append("ai-transcript-candidate-rows-not-present")
@@ -229,21 +215,13 @@ def ai_transcript_functional_profile(
         failed_checks.append("ai-service-schema-version-not-validated")
     if trusted_diff.get("status") != "pass":
         failed_checks.append("ai-transcript-trusted-export-diff-required")
-    candidate_manifest = (
-        details.get("ai_transcript_candidate_manifest")
-        if isinstance(details.get("ai_transcript_candidate_manifest"), Mapping)
-        else {}
-    )
+    candidate_manifest = mapping_field(details, "ai_transcript_candidate_manifest")
     if not candidate_manifest.get("manifest_sha256"):
         failed_checks.append("ai-transcript-candidate-manifest-not-emitted")
-    schema_manifest = (
-        details.get("ai_transcript_schema_validation_manifest")
-        if isinstance(details.get("ai_transcript_schema_validation_manifest"), Mapping)
-        else {}
-    )
+    schema_manifest = mapping_field(details, "ai_transcript_schema_validation_manifest")
     if not schema_manifest.get("manifest_sha256"):
         failed_checks.append("ai-transcript-schema-validation-manifest-not-emitted")
-    service_counts = source_summary.get("service_counts") if isinstance(source_summary.get("service_counts"), Mapping) else {}
+    service_counts = mapping_field(source_summary, "service_counts")
     passed_checks = [
         "ai-service-domain-detection-enabled",
         "browser-storage-fragment-source-hash-preserved",
@@ -297,12 +275,12 @@ def ai_transcript_functional_profile(
 
 
 def ai_transcript_reportability_decision(
-    details: Mapping[str, object],
     *,
     checks: Mapping[str, object],
     transcript: Mapping[str, object],
+    source_summary: Mapping[str, object],
     conversation_rows: Sequence[Mapping[str, object]],
-    trusted_diff: Mapping[str, object] | None = None,
+    trusted_diff: Mapping[str, object],
 ) -> dict[str, object]:
     blockers = set(AI_TRANSCRIPT_BLOCKERS)
     if not checks.get("service_side_export_validated"):
@@ -315,9 +293,8 @@ def ai_transcript_reportability_decision(
         blockers.add("orphan-question-answer-candidates-present")
     if not transcript.get("complete_pair_count"):
         blockers.add("no-complete-question-answer-pairs")
-    if not trusted_diff or trusted_diff.get("status") != "pass":
+    if trusted_diff.get("status") != "pass":
         blockers.add("ai-transcript-trusted-export-diff-required")
-    source_summary = details.get("source_summary") if isinstance(details.get("source_summary"), Mapping) else {}
     return {
         "profile_version": "ai-transcript-reportability-decision-v1",
         "commercial_gap_ids": ["#21"],
@@ -339,18 +316,10 @@ def ai_transcript_reportability_decision(
 
 def ai_transcript_core_accuracy_gates(details: Mapping[str, object]) -> list[dict[str, object]]:
     rows = [item for item in details.get("conversation_rows") or [] if isinstance(item, Mapping)]
-    transcript = details.get("transcript") if isinstance(details.get("transcript"), Mapping) else {}
-    source_summary = details.get("source_summary") if isinstance(details.get("source_summary"), Mapping) else {}
-    trusted_diff = (
-        details.get("ai_transcript_trusted_diff")
-        if isinstance(details.get("ai_transcript_trusted_diff"), Mapping)
-        else {}
-    )
-    candidate_manifest = (
-        details.get("ai_transcript_candidate_manifest")
-        if isinstance(details.get("ai_transcript_candidate_manifest"), Mapping)
-        else {}
-    )
+    transcript = mapping_field(details, "transcript")
+    source_summary = mapping_field(details, "source_summary")
+    trusted_diff = mapping_field(details, "ai_transcript_trusted_diff")
+    candidate_manifest = mapping_field(details, "ai_transcript_candidate_manifest")
     evidence_refs = [
         f"source_path:{details.get('source_path', '')}",
         f"browser:{details.get('browser', '')}",

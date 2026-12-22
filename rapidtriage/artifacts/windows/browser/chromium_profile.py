@@ -29,6 +29,7 @@ from .values import (
     browser_int,
     chromium_transition_profile,
     first_existing,
+    mapping_field,
     webkit_micros_to_iso,
 )
 
@@ -380,10 +381,10 @@ def chromium_preferences_rows(context: BrowserRowContext, profile_dir: Path, err
     if payload is None:
         return []
     source = path.resolve()
-    profile = payload.get("profile") if isinstance(payload.get("profile"), Mapping) else {}
-    sync = payload.get("sync") if isinstance(payload.get("sync"), Mapping) else {}
+    profile = mapping_field(payload, "profile")
+    sync = mapping_field(payload, "sync")
     accounts = chromium_account_fields(payload)
-    created = webkit_micros_to_iso(profile.get("creation_time")) if isinstance(profile, Mapping) else None
+    created = webkit_micros_to_iso(profile.get("creation_time"))
     return [
         browser_row_record(
             context,
@@ -394,13 +395,13 @@ def chromium_preferences_rows(context: BrowserRowContext, profile_dir: Path, err
             source_table="Preferences",
             source_row_id="profile",
             fields={
-                "profile_name": str(profile.get("name") or "") if isinstance(profile, Mapping) else "",
+                "profile_name": str(profile.get("name") or ""),
                 "accounts": accounts,
                 "account_emails": sorted({str(item["email"]) for item in accounts if item.get("email")}),
-                "sync_has_setup_completed": sync.get("has_setup_completed") if isinstance(sync, Mapping) else None,
-                "sync_requested": sync.get("requested") if isinstance(sync, Mapping) else None,
-                "sync_keep_everything_synced": sync.get("keep_everything_synced") if isinstance(sync, Mapping) else None,
-                "profile_exit_type": str(profile.get("exit_type") or "") if isinstance(profile, Mapping) else "",
+                "sync_has_setup_completed": sync.get("has_setup_completed"),
+                "sync_requested": sync.get("requested"),
+                "sync_keep_everything_synced": sync.get("keep_everything_synced"),
+                "profile_exit_type": str(profile.get("exit_type") or ""),
             },
         )
     ]

@@ -255,15 +255,6 @@ BROWSER_REPORT_GRADE_BLOCKERS = [
 ]
 BROWSER_SECRET_TRUSTED_DIFF_BLOCKER = "browser-secret-authority-diff-required"
 BROWSER_SECRET_REPORT_GRADE_VALIDATION_PLAN_VERSION = "browser-secret-report-grade-validation-plan-v1"
-BROWSER_SECRET_REPORT_GRADE_VALIDATION_BLOCKERS = [
-    "browser-secret-lawful-authority-record-required",
-    "browser-secret-controlled-reveal-audit-required",
-    "browser-secret-dpapi-keychain-known-answer-required",
-    "browser-secret-browser-version-corpus-required",
-    "browser-secret-rbac-enforcement-required",
-    BROWSER_SECRET_TRUSTED_DIFF_BLOCKER,
-    "browser-secret-independent-review-required",
-]
 BROWSER_TRUSTED_TOOLS = {"browserhistoryview", "hindsight", "sqlite", "browser native query", "velociraptor"}
 BROWSER_SECRET_TRUSTED_TOOLS = {
     "browser-native-store-inventory",
