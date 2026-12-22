@@ -31,6 +31,8 @@ USER_ACTIVITY_KEY_PATTERNS: tuple[tuple[str, str, str], ...] = (
     ("mountpoints2", "mounted-device", "MountPoints2 device history"),
     ("\\network\\", "network-share", "Mapped network share"),
 )
+# Mapped drives are <user hive>\Network\<letter>; HKLM\SYSTEM\...\Control\Network\{class GUID} lists adapters.
+USER_NETWORK_KEY = re.compile(r"(?:hkey_current_user|hkcu|(?:hkey_users|hku)\\[^\\]+)\\network\\")
 MRU_LIST_NAMES = frozenset({"mrulist", "mrulistex"})
 ROT13_TRANS = str.maketrans(
     "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz",
@@ -42,7 +44,7 @@ def classify_user_activity_key(value: str) -> dict[str, str] | None:
     lowered = value.lower()
     normalized = lowered.replace("/", "\\")
     for pattern, category, label in USER_ACTIVITY_KEY_PATTERNS:
-        if pattern in normalized:
+        if pattern in normalized and (category != "network-share" or USER_NETWORK_KEY.match(normalized)):
             return {"category": category, "label": label, "matched_pattern": pattern}
     return None
 
@@ -314,7 +316,7 @@ def user_activity_target_coverage(
         "Clipboard": category == "clipboard-history" or "clipboard" in combined,
         "ShellBags": category == "shellbag" or "bagmru" in combined or "\\bags" in combined,
         "MountPoints2": category == "mounted-device" or "mountpoints2" in combined,
-        "Network": category == "network-share" or "\\network\\" in combined,
+        "Network": category == "network-share",
         "ComDlg32": "comdlg32" in combined,
     }
     return {

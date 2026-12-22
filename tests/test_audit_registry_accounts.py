@@ -716,5 +716,20 @@ class ProfileHiveTests(CollectorTestCase):
         self.assertEqual({item["sid"] for item in profile_sid_candidates(self.root, "kim")}, {"S-1-5-21-1-2-3-1002"})
 
 
+class NetworkKeyClassificationTests(unittest.TestCase):
+    def test_only_the_network_key_of_a_user_is_a_mapped_drive(self) -> None:
+        """Mapped drives are ``HKCU\\Network\\<letter>``; ``Control\\Network\\{4D36E972-...}`` lists network adapters."""
+        from rapidtriage.artifacts.windows.registry.user_activity import (
+            classify_user_activity_key,
+        )
+
+        adapter = "Control\\Network\\{4D36E972-E325-11CE-BFC1-08002BE10318}\\{5D95F948}\\Connection"
+        self.assertIsNone(classify_user_activity_key(f"HKEY_LOCAL_MACHINE\\SYSTEM\\CurrentControlSet\\{adapter}"))
+        for user in ("HKEY_CURRENT_USER", "HKEY_USERS\\S-1-5-21-1-2-3-1001"):
+            found = classify_user_activity_key(f"{user}\\Network\\Z")
+            assert found is not None
+            self.assertEqual(found["category"], "network-share")
+
+
 if __name__ == "__main__":
     unittest.main()
