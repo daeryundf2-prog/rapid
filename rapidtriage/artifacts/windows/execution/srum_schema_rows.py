@@ -73,7 +73,7 @@ def build_srum_schema_row_record(
     identity = srum_schema_row_identities(row, entry.get("id_map"))
     app_identity = identity["app_identity"]
     user_sid = identity["user_sid"]
-    timestamp = str(row.get("TimeStamp") or row.get("EndTime") or row.get("Timestamp") or "")
+    timestamp = srum_timestamp_utc(row.get("TimeStamp") or row.get("Timestamp"))
     # A record whose structure could not be decoded is still emitted at its
     # offset (counted, never dropped) but carries no decoded values; a row of
     # a table whose catalog is incomplete may lack columns (fixed values past
@@ -286,3 +286,8 @@ def srum_schema_row_identities(row: Mapping[str, object], id_map: object) -> dic
             status = "resolved" if value else "id-map-entry-without-value"
         identities["app_id_status" if column == "AppId" else "user_id_status"] = status
     return identities
+
+
+def srum_timestamp_utc(value: object) -> str:
+    """SRUM TimeStamp (OLE Automation date, UTC) with its offset; empty when the column holds no date."""
+    return f"{value}+00:00" if isinstance(value, str) and value else ""

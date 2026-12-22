@@ -84,6 +84,10 @@ class SrumUsageRowTests(unittest.TestCase):
         self.assertEqual((row["app_id_status"], row["user_id_status"]), ("id-map-entry-without-value", "not-in-id-map"))
         self.assertFalse(row["validation_checks"]["has_app_identity"])
 
+    def test_time_stamp_is_utc(self) -> None:
+        """Microsoft Learn, "Date Data Type": 45292.75 is 2024-01-01 18:00; SRUM stores UTC (dissect sru.py, SrumECmd)."""
+        self.assertEqual(self.usage(7, 9)["timestamp"], "2024-01-01T18:00:00+00:00")
+
     def test_long_term_energy_table_is_a_data_table(self) -> None:
         """esedb-kb: {FEE4E14F-02A9-4550-B5CE-5FA2DA202E37}LT holds long-term energy usage rows."""
         _inventory, rows = collect([self.MAP, (ENERGY_USAGE_LONG_TERM, USAGE_COLUMNS, [usage_row(3, 45292.75, 7, 9)])])
