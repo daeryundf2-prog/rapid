@@ -261,6 +261,11 @@ class ExecutionTraceTests(unittest.TestCase):
         self.assertEqual(suspicious["shimcache"]["evidence"]["timestamp_label"], "file_last_modified")
         self.assertEqual({tuple(flag["evidence"]["sources"]) for flag in flags["execution.multi_source"]}, {("amcache", "bam", "prefetch")})
 
+    def test_same_file_name_in_other_folders_corroborates_nothing(self) -> None:
+        """Catalogue execution.multi_source speaks of one executable; setup.exe of two folders is two files."""
+        rows = self.rows(r"C:\Users\kim\Downloads\setup.exe", prefetch=r"\USERS\KIM\DESKTOP\OTHER\SETUP.EXE")
+        self.assertNotIn("execution.multi_source", run_rows(rows)[0])
+
     def test_long_name_cut_by_prefetch_is_not_missing_there(self) -> None:
         """libscca: the executable name of the header holds 29 characters, so a longer name is stored cut."""
         rows = self.rows(r"C:\Users\kim\Desktop\a_very_long_name_of_a_portable_tool.exe")

@@ -238,7 +238,9 @@ class SrumBulkUpload(Rule):
 
 @register("execution.multi_source")
 class MultiSource(Rule):
-    """Same executable (outside Windows/Program Files) in Prefetch, Amcache and BAM: execution corroborated."""
+    """Same executable path (outside Windows/Program Files) in Prefetch, Amcache and BAM: execution corroborated.
+
+    The volume is left out: Prefetch and BAM name it as a device, Amcache by drive letter."""
 
     selector = TRACES
 
@@ -251,19 +253,19 @@ class MultiSource(Rule):
         if source_label(row) == "shimcache":
             return None
         path = trace_path(row)
-        name = trace_name(row)
-        if not name or (path and under_system_dir(path)):
+        rest = split_windows_path(path)[1]
+        if not rest or under_system_dir(path):
             return None
-        self.sources[name].add(source_label(row))
-        self.rows[name].append(row.ref)
+        self.sources[rest].add(source_label(row))
+        self.rows[rest].append(row.ref)
         return None
 
     def finalize(self, ctx: FlagContext) -> Iterator[tuple[RowRef, RuleResult]]:
         minimum = int(self.param("min_sources", 3))
-        for name, sources in self.sources.items():
+        for rest, sources in self.sources.items():
             if len(sources) >= minimum:
-                for ref in self.rows[name]:
-                    yield ref, RuleResult(evidence(executable=name, sources=sorted(sources)), note="실행 신뢰도 보강 지표(의심 아님)")
+                for ref in self.rows[rest]:
+                    yield ref, RuleResult(evidence(executable=base_name(rest), path=rest, sources=sorted(sources)), note="실행 신뢰도 보강 지표(의심 아님)")
 
 
 # --- R5 L2: startup items (StartupApproved registry rows and Startup-folder files) ---------------
