@@ -174,135 +174,32 @@ def match_usbstor_to_usb(
 def usb_and_mounted_device_records(context: NativeHiveRowContext, ccs: str) -> Iterable[ArtifactRecord]:
     hive = context.hive
     mounted_key = hive.open_key("MountedDevices")
-    mounted: list[dict[str, object]] = []
-    for value in hive.values(mounted_key) if mounted_key is not None else []:
-        name = str(value.name)
-        decoded = decode_mounted_device_data(hive.value_bytes(value))
-        entry: dict[str, object] = {"mount_name": name, **decoded}
-        if name.lower().startswith("\\dosdevices\\"):
-            entry["mount_kind"] = "drive-letter"
-            entry["drive_letter"] = name[len("\\DosDevices\\") :]
-        elif name.lower().startswith("\\??\\volume"):
-            entry["mount_kind"] = "volume-guid"
-            entry["volume_guid"] = name[len("\\??\\Volume") :]
-        else:
-            entry["mount_kind"] = "other"
-        mounted.append(entry)
-    device_class_times: dict[str, list[tuple[str, str]]] = {}
-    for class_guid in (DEVICE_CLASS_DISK, DEVICE_CLASS_VOLUME):
-        class_key = hive.open_key(f"{ccs}\\Control\\DeviceClasses\\{class_guid}")
-        for interface in hive.subkeys(class_key) if class_key is not None else []:
-            device_class_times.setdefault(str(interface.name).lower(), []).append((class_guid, interface.last_written_at))
-    usb_by_serial: dict[str, list[dict[str, str]]] = {}
-    usb_by_parent_prefix: dict[str, dict[str, str]] = {}
-    usb_by_container: dict[str, list[dict[str, str]]] = {}
-    usb_root = hive.open_key(f"{ccs}\\Enum\\USB")
-    for vid_pid in hive.subkeys(usb_root) if usb_root is not None else []:
-        vid_match = re.search(r"VID_([0-9A-Fa-f]{4})", str(vid_pid.name))
-        pid_match = re.search(r"PID_([0-9A-Fa-f]{4})", str(vid_pid.name))
-        for instance in hive.subkeys(vid_pid):
-            instance_values = hive.values_dict(instance)
-            container = registry_text(instance_values.get("ContainerID")).lower()
-            entry = {
-                "vid": vid_match.group(1).upper() if vid_match else "",
-                "pid": pid_match.group(1).upper() if pid_match else "",
-                "usb_key_path": context.key_path(f"{ccs}\\Enum\\USB\\{vid_pid.name}\\{instance.name}"),
-                "usb_key_last_written_at": instance.last_written_at,
-                "usb_instance_id": str(instance.name),
-                "usb_service": registry_text(instance_values.get("Service")),
-                "container_id": container,
-            }
-            usb_by_serial.setdefault(str(instance.name).lower(), []).append(entry)
-            parent_prefix = registry_text(instance_values.get("ParentIdPrefix")).lower()
-            if parent_prefix:
-                usb_by_parent_prefix.setdefault(parent_prefix, entry)
-            if container and "&mi_" not in str(vid_pid.name).lower():
-                usb_by_container.setdefault(container, []).append(entry)
-    usbstor = hive.open_key(f"{ccs}\\Enum\\USBSTOR")
+    mounted = _mounted_devices(hive, mounted_key)
+    interface_times = _device_interface_times(hive, ccs)
+    usb_parents = _usb_parents(context, ccs)
     matched_mounts: dict[str, str] = {}
+    usbstor = hive.open_key(f"{ccs}\\Enum\\USBSTOR")
     for device_class in hive.subkeys(usbstor) if usbstor is not None else []:
-        identity = parse_usbstor_device_class(str(device_class.name))
         for instance in hive.subkeys(device_class):
             serial = str(instance.name)
-            serial_core = re.sub(r"&\d+$", "", serial)
-            values = hive.values_dict(instance)
-            times = usb_device_property_times(hive, instance)
             needle = f"#{serial.lower()}#"
-            drive_letters = sorted(
-                str(item.get("drive_letter"))
-                for item in mounted
-                if item.get("drive_letter") and needle in str(item.get("device_path") or "").lower()
-            )
-            volume_guids = sorted(
-                str(item.get("volume_guid"))
-                for item in mounted
-                if item.get("volume_guid") and needle in str(item.get("device_path") or "").lower()
-            )
-            for item in mounted:
-                if needle in str(item.get("device_path") or "").lower():
-                    matched_mounts[str(item["mount_name"])] = serial
-            interface_times = sorted(
-                {stamp for name, rows in device_class_times.items() if needle in name for _guid, stamp in rows}
-            )
-            container_id = registry_text(values.get("ContainerID"))
-            usb, usb_join_method, usb_ambiguous = match_usbstor_to_usb(
-                serial_core, container_id, usb_by_serial, usb_by_parent_prefix, usb_by_container, full_serial=serial
-            )
-            friendly = registry_text(values.get("FriendlyName"))
-            timestamp = times.get("last_arrival_at") or times.get("first_install_at") or ""
-            yield context.row(
-                "windows-usb-device",
-                label="USB 저장장치",
-                relative_key=f"{ccs}\\Enum\\USBSTOR\\{device_class.name}\\{serial}",
-                key=instance,
-                fields={
-                    **identity,
-                    "device_class_id": str(device_class.name),
-                    "serial_number": serial,
-                    "serial_is_os_generated": len(serial) > 1 and serial[1] == "&",
-                    "friendly_name": friendly,
-                    "container_id": container_id,
-                    "driver": registry_text(values.get("Driver")),
-                    "vid": usb.get("vid", ""),
-                    "pid": usb.get("pid", ""),
-                    "usb_join_method": usb_join_method,
-                    "usb_join_ambiguous_candidates": [
-                        {
-                            "vid": item.get("vid", ""),
-                            "pid": item.get("pid", ""),
-                            "usb_key_path": item.get("usb_key_path", ""),
-                            "container_id": item.get("container_id", ""),
-                        }
-                        for item in usb_ambiguous
-                    ],
-                    "usb_instance_id": usb.get("usb_instance_id", ""),
-                    "usb_key_path": usb.get("usb_key_path", ""),
-                    "usb_key_last_written_at": usb.get("usb_key_last_written_at", ""),
-                    "first_install_at": times.get("first_install_at", ""),
-                    "install_at": times.get("install_at", ""),
-                    "last_arrival_at": times.get("last_arrival_at", ""),
-                    "last_removal_at": times.get("last_removal_at", ""),
-                    "device_interface_last_written_at": interface_times,
-                    "drive_letters": drive_letters,
-                    "volume_guids": volume_guids,
-                    "timeline_events": [
-                        {"kind": field, "timestamp": times[field]}
-                        for field in ("first_install_at", "install_at", "last_arrival_at", "last_removal_at")
-                        if times.get(field)
-                    ],
-                    "control_set": ccs,
-                },
-                timestamp=timestamp,
-                timestamp_label="last_arrival" if times.get("last_arrival_at") else "first_install",
-                raw_preview=f"{friendly or device_class.name} [{serial}]",
+            mounts = [item for item in mounted if needle in str(item.get("device_path") or "").lower()]
+            for item in mounts:
+                matched_mounts[str(item["mount_name"])] = serial
+            yield _usbstor_record(
+                context,
+                ccs,
+                str(device_class.name),
+                instance,
+                mounts,
+                sorted({stamp for name, stamps in interface_times.items() if needle in name for stamp in stamps}),
+                usb_parents,
             )
     for item in mounted:
         name = str(item["mount_name"])
         device_path = str(item.get("device_path") or "")
-        identity = {}
         match = re.search(r"USBSTOR#([^#]+)#", device_path, re.IGNORECASE)
-        if match:
-            identity = parse_usbstor_device_class(match.group(1))
+        identity = parse_usbstor_device_class(match.group(1)) if match else {}
         yield context.row(
             "windows-mounted-device",
             label="마운트된 장치",
@@ -318,3 +215,133 @@ def usb_and_mounted_device_records(context: NativeHiveRowContext, ccs: str) -> I
             },
             raw_preview=f"{name} → {device_path or item.get('partition_guid') or item.get('disk_signature') or ''}",
         )
+
+
+def _mounted_devices(hive: NativeRegistryHive, mounted_key: NativeRegistryKey | None) -> list[dict[str, object]]:
+    mounted: list[dict[str, object]] = []
+    for value in hive.values(mounted_key) if mounted_key is not None else []:
+        name = str(value.name)
+        entry: dict[str, object] = {"mount_name": name, **decode_mounted_device_data(hive.value_bytes(value))}
+        if name.lower().startswith("\\dosdevices\\"):
+            entry["mount_kind"] = "drive-letter"
+            entry["drive_letter"] = name[len("\\DosDevices\\") :]
+        elif name.lower().startswith("\\??\\volume"):
+            entry["mount_kind"] = "volume-guid"
+            entry["volume_guid"] = name[len("\\??\\Volume") :]
+        else:
+            entry["mount_kind"] = "other"
+        mounted.append(entry)
+    return mounted
+
+
+def _device_interface_times(hive: NativeRegistryHive, ccs: str) -> dict[str, list[str]]:
+    """LastWrite times of the disk and volume device interfaces, by lowercase interface name."""
+    times: dict[str, list[str]] = {}
+    for class_guid in (DEVICE_CLASS_DISK, DEVICE_CLASS_VOLUME):
+        class_key = hive.open_key(f"{ccs}\\Control\\DeviceClasses\\{class_guid}")
+        for interface in hive.subkeys(class_key) if class_key is not None else []:
+            times.setdefault(str(interface.name).lower(), []).append(interface.last_written_at)
+    return times
+
+
+def _usb_parents(
+    context: NativeHiveRowContext, ccs: str
+) -> tuple[dict[str, list[dict[str, str]]], dict[str, dict[str, str]], dict[str, list[dict[str, str]]]]:
+    """Enum\\USB instances by serial, by ParentIdPrefix and by ContainerID."""
+    hive = context.hive
+    by_serial: dict[str, list[dict[str, str]]] = {}
+    by_parent_prefix: dict[str, dict[str, str]] = {}
+    by_container: dict[str, list[dict[str, str]]] = {}
+    usb_root = hive.open_key(f"{ccs}\\Enum\\USB")
+    for vid_pid in hive.subkeys(usb_root) if usb_root is not None else []:
+        vid_match = re.search(r"VID_([0-9A-Fa-f]{4})", str(vid_pid.name))
+        pid_match = re.search(r"PID_([0-9A-Fa-f]{4})", str(vid_pid.name))
+        for instance in hive.subkeys(vid_pid):
+            values = hive.values_dict(instance)
+            container = registry_text(values.get("ContainerID")).lower()
+            entry = {
+                "vid": vid_match.group(1).upper() if vid_match else "",
+                "pid": pid_match.group(1).upper() if pid_match else "",
+                "usb_key_path": context.key_path(f"{ccs}\\Enum\\USB\\{vid_pid.name}\\{instance.name}"),
+                "usb_key_last_written_at": instance.last_written_at,
+                "usb_instance_id": str(instance.name),
+                "usb_service": registry_text(values.get("Service")),
+                "container_id": container,
+            }
+            by_serial.setdefault(str(instance.name).lower(), []).append(entry)
+            parent_prefix = registry_text(values.get("ParentIdPrefix")).lower()
+            if parent_prefix:
+                by_parent_prefix.setdefault(parent_prefix, entry)
+            if container and "&mi_" not in str(vid_pid.name).lower():
+                by_container.setdefault(container, []).append(entry)
+    return by_serial, by_parent_prefix, by_container
+
+
+def _usbstor_record(
+    context: NativeHiveRowContext,
+    ccs: str,
+    device_class_id: str,
+    instance: NativeRegistryKey,
+    mounts: Sequence[Mapping[str, object]],
+    interface_times: Sequence[str],
+    usb_parents: tuple[
+        Mapping[str, Sequence[Mapping[str, str]]],
+        Mapping[str, Mapping[str, str]],
+        Mapping[str, Sequence[Mapping[str, str]]],
+    ],
+) -> ArtifactRecord:
+    hive = context.hive
+    serial = str(instance.name)
+    values = hive.values_dict(instance)
+    times = usb_device_property_times(hive, instance)
+    container_id = registry_text(values.get("ContainerID"))
+    usb, usb_join_method, usb_ambiguous = match_usbstor_to_usb(
+        re.sub(r"&\d+$", "", serial), container_id, *usb_parents, full_serial=serial
+    )
+    friendly = registry_text(values.get("FriendlyName"))
+    return context.row(
+        "windows-usb-device",
+        label="USB 저장장치",
+        relative_key=f"{ccs}\\Enum\\USBSTOR\\{device_class_id}\\{serial}",
+        key=instance,
+        fields={
+            **parse_usbstor_device_class(device_class_id),
+            "device_class_id": device_class_id,
+            "serial_number": serial,
+            "serial_is_os_generated": len(serial) > 1 and serial[1] == "&",
+            "friendly_name": friendly,
+            "container_id": container_id,
+            "driver": registry_text(values.get("Driver")),
+            "vid": usb.get("vid", ""),
+            "pid": usb.get("pid", ""),
+            "usb_join_method": usb_join_method,
+            "usb_join_ambiguous_candidates": [
+                {
+                    "vid": item.get("vid", ""),
+                    "pid": item.get("pid", ""),
+                    "usb_key_path": item.get("usb_key_path", ""),
+                    "container_id": item.get("container_id", ""),
+                }
+                for item in usb_ambiguous
+            ],
+            "usb_instance_id": usb.get("usb_instance_id", ""),
+            "usb_key_path": usb.get("usb_key_path", ""),
+            "usb_key_last_written_at": usb.get("usb_key_last_written_at", ""),
+            "first_install_at": times.get("first_install_at", ""),
+            "install_at": times.get("install_at", ""),
+            "last_arrival_at": times.get("last_arrival_at", ""),
+            "last_removal_at": times.get("last_removal_at", ""),
+            "device_interface_last_written_at": interface_times,
+            "drive_letters": sorted(str(item["drive_letter"]) for item in mounts if item.get("drive_letter")),
+            "volume_guids": sorted(str(item["volume_guid"]) for item in mounts if item.get("volume_guid")),
+            "timeline_events": [
+                {"kind": field, "timestamp": times[field]}
+                for field in ("first_install_at", "install_at", "last_arrival_at", "last_removal_at")
+                if times.get(field)
+            ],
+            "control_set": ccs,
+        },
+        timestamp=times.get("last_arrival_at") or times.get("first_install_at") or "",
+        timestamp_label="last_arrival" if times.get("last_arrival_at") else "first_install",
+        raw_preview=f"{friendly or device_class_id} [{serial}]",
+    )
