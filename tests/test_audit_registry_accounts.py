@@ -441,5 +441,39 @@ class DeletedValueNameTests(CollectorTestCase):
         self.assertNotIn("registry-value-recovery-candidate", self.hive_rows("NTUSER.DAT", blob))
 
 
+class DeletedValueDataTests(CollectorTestCase):
+    def test_data_of_a_reused_cell_belongs_to_the_live_value(self) -> None:
+        """regf "Cell": a negative size is an allocated cell. Once the freed data cell of a deleted value has been
+        allocated again, its content is the data of the live value that owns it now."""
+        writer = HiveWriter()
+        live = sz("C:\\Live\\current.exe")
+        root = Key("ROOT").value("Current", REG_SZ, live)
+        blob = writer.build(root)
+        hive = NativeRegistryHive.from_bytes(blob)
+        assert hive is not None
+        data_offset = int(hive.values(hive.root)[0].data_offset)
+        hive.close()
+
+        def deleted(offset: int, size: int) -> bytes:
+            return b"vk" + struct.pack("<HIIIHH", 3, size, offset, REG_SZ, 1, 0) + b"Old"
+
+        for name, offset, size in (("whole", data_offset, len(live)), ("inside", data_offset + 8, 16)):
+            with self.subTest(reused=name):
+                blob = HiveWriter().build(root, free_payloads=(deleted(offset, size),))
+                (row,) = self.hive_rows("NTUSER.DAT", blob)["registry-value-recovery-candidate"]
+                self.assertEqual((row["name"], row["decoded_data_preview"]), ("Old", ""))
+                self.assertEqual(row["value_data_state"], "reused-by-allocated-cell")
+
+    def test_data_still_in_free_space_is_previewed(self) -> None:
+        writer = HiveWriter()
+        first = writer.build(Key("ROOT"), free_payloads=(sz("C:\\Old\\gone.exe"),))
+        data_cell = first.index(sz("C:\\Old\\gone.exe")) - 4 - 4096
+        size = len(sz("C:\\Old\\gone.exe"))
+        vk = b"vk" + struct.pack("<HIIIHH", 3, size, data_cell, REG_SZ, 1, 0) + b"Old"
+        blob = HiveWriter().build(Key("ROOT"), free_payloads=(sz("C:\\Old\\gone.exe"), vk))
+        (row,) = self.hive_rows("NTUSER.DAT", blob)["registry-value-recovery-candidate"]
+        self.assertEqual((row["decoded_data_preview"], row["value_data_state"]), ("C:\\Old\\gone.exe", "free-cell"))
+
+
 if __name__ == "__main__":
     unittest.main()

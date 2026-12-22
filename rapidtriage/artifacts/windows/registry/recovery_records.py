@@ -27,6 +27,7 @@ from .recovery import (
     registry_recovery_identity_profile,
     registry_recovery_validation_profile,
     registry_value_data_preview,
+    registry_value_data_state,
     registry_value_parent_map,
 )
 from .report_grade import (
@@ -231,7 +232,8 @@ def build_registry_value_recovery_records(
             parent_key_path, _ = registry_key_path_for_node(parent, key_by_offset)
             parent_path = f"{path_prefix}\\{parent_key_path}" if parent_key_path else path_prefix
         parent_cell_offset = parent.get("cell_offset", 0) if parent is not None else 0
-        decoded_data = registry_value_data_preview(blob, candidate)
+        data_state = registry_value_data_state(blob, candidate)
+        decoded_data = registry_value_data_preview(blob, candidate) if data_state in {"inline", "free-cell"} else ""
         # R5 review: an old/deleted Password/ProxyPassword/… value keeps no data, no data hash.
         secret_withheld = is_secret_value_cell(candidate) and bool(decoded_data)
         if secret_withheld:
@@ -290,7 +292,12 @@ def build_registry_value_recovery_records(
             },
             identity_tail={},
             validation_guidance="Recovered free vk cells may be stale, partially overwritten, or unrelated to the nearest key; validate with a second parser and surrounding hive context.",
-            row_fields={**value_fields, "decoded_data_preview": decoded_data, **parent_fields},
+            row_fields={
+                **value_fields,
+                "value_data_state": data_state,
+                "decoded_data_preview": decoded_data,
+                **parent_fields,
+            },
         )
 
 

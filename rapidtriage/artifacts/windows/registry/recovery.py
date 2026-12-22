@@ -14,7 +14,13 @@ from ..._shared import (
 )
 from ..registry_depth import SECRET_VALUE_NAMES
 from .cells import registry_relative_to_file_offset
+from .constants import (
+    HIVE_BIN_BASE_OFFSET,
+    HIVE_BIN_HEADER_SIZE,
+    REGISTRY_HBIN_SIGNATURE,
+)
 from .report_grade import matrix_ids
+from .values import read_i32
 
 
 def registry_recovery_evidence(
@@ -455,6 +461,36 @@ def deleted_secret_value_strings(blob: bytes, candidates: Sequence[Mapping[str, 
         if len(secret) >= 4:
             secrets.add(secret)
     return secrets
+
+
+def registry_value_data_state(blob: bytes, value_cell: Mapping[str, object]) -> str:
+    """Who holds the data of a deleted value now: ``inline``, ``free-cell``, ``reused-by-allocated-cell`` ...
+
+    A freed data cell is merged with free neighbours and handed out again, so the size field in front of the
+    old data can be stale; the cells of its bin are walked to find the cell that covers the data today.
+    """
+    size = int(value_cell.get("value_data_size") or 0)
+    if value_cell.get("value_data_inline"):
+        return "inline"
+    if size <= 0:
+        return "no-data"
+    start = int(value_cell.get("value_data_offset") or 0) + 4
+    page = start - start % 4096
+    while page >= HIVE_BIN_BASE_OFFSET and blob[page : page + 4] != REGISTRY_HBIN_SIGNATURE:
+        page -= 4096
+    bin_end = min(len(blob), page + read_u32(blob, page + 8)) if page >= HIVE_BIN_BASE_OFFSET else 0
+    cursor = page + HIVE_BIN_HEADER_SIZE
+    while cursor + 8 <= bin_end:
+        cell_size = read_i32(blob, cursor)
+        cell_end = cursor + abs(cell_size)
+        if abs(cell_size) < 8 or cell_end > bin_end:
+            break
+        if start < cell_end:
+            if cell_size < 0:
+                return "reused-by-allocated-cell"
+            return "free-cell" if start + size <= cell_end else "partly-reused"
+        cursor = cell_end
+    return "unresolved"
 
 
 def registry_value_data_preview(blob: bytes, value_cell: Mapping[str, object]) -> str:
