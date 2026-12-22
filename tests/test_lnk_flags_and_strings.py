@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import struct
+import tempfile
 import unittest
+from pathlib import Path
 
 from rapidtriage.artifacts.windows.recent_files import parse_lnk_metadata_from_bytes
+from rapidtriage.artifacts.windows.system_extras.startup import shortcut_fields
 
 # WHY: names and order of the specification table, bit 0 first; None is an unused bit.
 LINK_FLAGS = (
@@ -53,6 +56,13 @@ class StringDataTests(unittest.TestCase):
                 details = link(flags, strings=struct.pack("<H", len(arguments)) + raw)
                 self.assertEqual(details["command_line_arguments"], arguments)
 
+    def test_startup_item_keeps_arguments_behind_long_padding(self) -> None:
+        arguments = " " * 1200 + "/c calc.exe"
+        header = struct.pack("<I16sII", 0x4C, bytes.fromhex("0114020000000000c000000000000046"), 0xA0, 0).ljust(0x4C, b"\0")
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "a.lnk"
+            path.write_bytes(header + struct.pack("<H", len(arguments)) + arguments.encode("utf-16-le") + bytes(4))
+            self.assertEqual(shortcut_fields(path)["command_line_arguments"], arguments)
 
     def test_a_string_cut_by_the_file_end_is_named(self) -> None:
         path, arguments = "..\\secret\\plan.docx", "/safe"
