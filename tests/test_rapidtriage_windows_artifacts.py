@@ -3833,7 +3833,7 @@ class RapidTriageWindowsArtifactsTests(unittest.TestCase):
             )
             self.assertEqual(
                 win7["details"]["display_path"],
-                r"%AppData%\Roaming\Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar\File Explorer.lnk",
+                r"%AppData%\Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar\File Explorer.lnk",
             )
             self.assertEqual(win7["details"]["run_counter"], 20)
             self.assertEqual(win7["details"]["focus_count"], 3)
