@@ -392,6 +392,16 @@ class ShortcutMachineTests(unittest.TestCase):
             rows["recent-files"] = [{"artifact_type": "recent-shortcut", "path": "plan.lnk", "details": link}]
             self.assertEqual(len(run_rows(rows)[0].get("lnk.foreign_machine", [])), flagged, machine)
 
+class DriveLetterTests(unittest.TestCase):
+    def test_drive_of_unknown_kind_is_not_called_removable(self) -> None:
+        """MountedDevices ties a letter to a USB device; without that value "D:" may be a second fixed disk."""
+        bag = {"artifact_type": "shellbag-entry", "path": "UsrClass.dat", "details": {"shell_path": "D:\\Work"}}
+        flags, _ = run_rows({"windows-shellbags": [bag]})
+        self.assertEqual(flags["registry.shellbag_removable_network"][0]["evidence"]["reason"], "시스템 볼륨이 아닌 드라이브 D:(종류 미상)")
+        mounted = {"artifact_type": "windows-mounted-device", "path": "SYSTEM", "details": {"drive_letter": "D:", "removable_usb": True}}
+        flags, _ = run_rows({"windows-shellbags": [bag], "windows-registry": [mounted]})
+        self.assertEqual(flags["registry.shellbag_removable_network"][0]["evidence"]["reason"], "이동식 드라이브 D:")
+
 
 if __name__ == "__main__":
     unittest.main()
