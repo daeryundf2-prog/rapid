@@ -96,6 +96,11 @@ def collect_task_scheduler(root: Path) -> Iterable[ArtifactRecord]:
         triggers = [local_name(child.tag) for child in find_children(xml_root, "Triggers")]
         trigger_details = task_trigger_details(xml_root)
         principal_details = task_principal_details(xml_root)
+        # WHY: Actions/@Context names the principal the task runs as ([MS-TSCH] 2.5.8); a UserId in Triggers is only
+        # the user whose logon or session change starts it.
+        context = action_details[0]["context"] if action_details else ""
+        sole = principal_details[0] if len(principal_details) == 1 else {}
+        principal = next((item for item in principal_details if item["id"] == context), sole)
         temporal_profile = task_temporal_profile(xml_root, stat_result.st_mtime, trigger_details)
         risk_flags = task_scheduler_risk_flags(command, arguments, working_directory, uri)
         validation_checks = task_scheduler_validation_checks(
@@ -127,9 +132,9 @@ def collect_task_scheduler(root: Path) -> Iterable[ArtifactRecord]:
                 "actions": action_details,
                 "action_count": len(action_details),
                 "author": first_text(xml_root, "Author"),
-                "user_id": first_text(xml_root, "UserId"),
-                "run_level": first_text(xml_root, "RunLevel"),
-                "logon_type": first_text(xml_root, "LogonType"),
+                "user_id": principal.get("user_id", ""),
+                "run_level": principal.get("run_level", ""),
+                "logon_type": principal.get("logon_type", ""),
                 "principals": principal_details,
                 "principal_count": len(principal_details),
                 "hidden": parse_bool_text(first_text(xml_root, "Hidden")),

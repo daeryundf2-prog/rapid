@@ -589,5 +589,35 @@ class ShellItemFileReferenceTests(unittest.TestCase):
                 self.assertEqual((decoded.get("mft_entry"), decoded.get("mft_sequence")), expected)
 
 
+TASK_XML = """<?xml version="1.0" encoding="UTF-16"?>
+<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+  <Triggers>
+    <LogonTrigger><UserId>PC\\kim</UserId></LogonTrigger>
+    <BootTrigger><Enabled>false</Enabled></BootTrigger>
+  </Triggers>
+  <Principals>
+    <Principal id="Other"><UserId>PC\\other</UserId><RunLevel>LeastPrivilege</RunLevel></Principal>
+    <Principal id="Author"><UserId>S-1-5-18</UserId><RunLevel>HighestAvailable</RunLevel></Principal>
+  </Principals>
+  <Actions Context="Author"><Exec><Command>C:\\x.exe</Command></Exec></Actions>
+</Task>"""
+
+
+class TaskTests(CollectorTestCase):
+    def tasks(self, **files: bytes) -> list:
+        from rapidtriage.artifacts.windows.system import collect_task_scheduler
+
+        for name, content in files.items():
+            path = self.root / "Windows" / "System32" / "Tasks" / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(content)
+        return list(collect_task_scheduler(self.root))
+
+    def test_task_runs_as_the_principal_of_its_actions(self) -> None:
+        """[MS-TSCH] 2.5.7/2.5.8: the Context of Actions names the Principal the task runs as; the UserId of a
+        LogonTrigger is the user whose logon starts it."""
+        (record,) = self.tasks(Task=TASK_XML.encode("utf-16"))
+        self.assertEqual((record.details["user_id"], record.details["run_level"]), ("S-1-5-18", "HighestAvailable"))
+
 if __name__ == "__main__":
     unittest.main()
