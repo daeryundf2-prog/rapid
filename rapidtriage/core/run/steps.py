@@ -8,7 +8,7 @@ from pathlib import Path
 
 from ..collector_errors import REASON_LABELS_KO, reason_next_actions
 from ..extract import extract_manifest_disabled
-from ..reporting import NO_ROWS_NOTICE
+from ..report_text import NO_ROWS_NOTICE
 
 __all__ = [
     "annotate_step",
@@ -163,7 +163,7 @@ def _artifact_step(kind: str, payload: Mapping[str, object], *, output: Path) ->
         level = "failed"
         # One message, as before: the reason breakdown and the next action ride
         # along so they do not inflate ``summary.counts.validation_issues``.
-        parts = [f"{kind}: 읽기 오류 {parser_error_count}건(나머지 처리는 계속함)."]
+        parts = [f"{kind}: 파서 오류 {parser_error_count}건(나머지 처리는 계속함)."]
         if error_reasons:
             breakdown = ", ".join(
                 f"{REASON_LABELS_KO.get(str(reason), str(reason))} {count}건"
@@ -574,7 +574,7 @@ def files_warning_messages(payload: Mapping[str, object]) -> list[str]:
     if scanned_count == 0:
         return ["스캔한 파일이 없습니다. 증거 경로나 마운트 위치를 확인하세요."]
     if candidate_count == 0:
-        return ["스캔한 파일 중 이 처리 목적에 맞는 후보가 없습니다."]
+        return ["스캔한 파일 중 이 분석 모드에 맞는 후보가 없습니다."]
     return []
 
 
@@ -621,7 +621,7 @@ def extract_warning_messages(
     if "read-only" in skip_reason_counts:
         messages.append("읽기 전용이라 추출하지 않았습니다.")
     if "dry-run" in skip_reason_counts:
-        messages.append("미리보기만 실행해 추출하지 않았습니다.")
+        messages.append("시험 실행이라 추출하지 않았습니다.")
     if "max-file-count" in skip_reason_counts:
         messages.append("추출 파일 수 상한에 걸려 일부만 추출했습니다.")
     if "max-extract-size" in skip_reason_counts:

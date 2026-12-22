@@ -282,7 +282,7 @@ class RapidTriageFinalRoadmapTests(unittest.TestCase):
             submission_readiness = json.loads(
                 (bundle_dir / "rapidtriage-submission-readiness.json").read_text(encoding="utf-8")
             )
-            self.assertIn("Reviewer Bundle", reviewer_html)
+            self.assertIn("Rapid 검토 번들", reviewer_html)
             self.assertIn("rapidtriage-bundle-manifest.json", reviewer_html)
             self.assertIn("검토 순서", reviewer_html)
             self.assertIn("미리 보기", reviewer_html)

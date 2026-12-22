@@ -7,6 +7,7 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 from ..audit import compute_sha256
+from ..independent_reference import references_gaps
 from .constants import ValidationError, hashlib_json
 
 REFERENCE_DIFF_MISSING = "reference-manifest-diff-missing"
@@ -50,7 +51,9 @@ def build_known_answer_validation(
         else:
             manifest_error = "manifest must contain a datasets list"
     datasets = [
-        known_answer_dataset_row(item, index) for index, item in enumerate(raw_datasets) if isinstance(item, Mapping)
+        known_answer_dataset_row(item, index, base_dir=resolved.parent)
+        for index, item in enumerate(raw_datasets)
+        if isinstance(item, Mapping)
     ]
     status_counts: dict[str, int] = {}
     for item in datasets:
@@ -81,7 +84,7 @@ def build_known_answer_validation(
     }
 
 
-def known_answer_dataset_row(item: Mapping[str, object], index: int) -> dict[str, object]:
+def known_answer_dataset_row(item: Mapping[str, object], index: int, *, base_dir: Path) -> dict[str, object]:
     expected = item.get("expected") if isinstance(item.get("expected"), Mapping) else {}
     expected_assertions = extract_expected_assertions(expected)
     backlog_items = item.get("backlog_items") or item.get("commercial_items") or item.get("item_numbers")
@@ -110,6 +113,11 @@ def known_answer_dataset_row(item: Mapping[str, object], index: int) -> dict[str
         "evidence_files": evidence_files,
         "evidence_hash_count": len(evidence_hashes),
         "dataset_hash": hashlib_json(core),
+        "validated_missing": references_gaps(
+            item.get("independent_references"),
+            rapid_sha256=str(item.get("rapid_output_sha256") or ""),
+            base_dir=base_dir,
+        ),
         "notes": str(item.get("notes") or ""),
     }
 

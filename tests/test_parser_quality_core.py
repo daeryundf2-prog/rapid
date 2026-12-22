@@ -594,14 +594,14 @@ class StepWarningTests(unittest.TestCase):
         self.assertEqual(collect_cap_disclosures({"summary": {"a": {"b_truncated": True}}, "candidates": [{"x_truncated": True}]}), ["summary.a.b_truncated"])
 
     def test_report_disclosures_and_checkpoint_refresh(self) -> None:
-        markdown = "# r\n\n- Document matches: 3\n- File candidates: 2\n\n## 처리 설정\n\n- 읽기 전용: 예\n"
+        markdown = "# r\n\n- 문서 키워드 일치: 3\n- 파일 후보: 2\n\n## 처리 설정\n\n- 읽기 전용 실행: 예\n"
         summary = {"disclosures": {"documents": {"candidate_count": 9, "indexed_with_text_count": 7, "encrypted_count": 1},
                                    "missing_tools": {"yara": {"available": False, "note": "YARA 없음"}},
                                    "caps": {"files": ["summary.fuzzy_text_duplicates_truncated"]},
                                    "acquisition_copy_note": "사본 시각 설명",
                                    "timezone": {"evidence_timezone": {"name": "Korea Standard Time", "utc_offset": "+09:00"}}}}
         text = apply_report_disclosures(markdown, summary)
-        self.assertNotIn("Document matches", text)
+        self.assertNotIn("- 문서 키워드 일치: 3", text)
         self.assertIn("문서 후보: 9", text)
         self.assertLess(text.index("## 처리 한계"), text.index("## 처리 설정"))
         self.assertIn("YARA 없음", text)

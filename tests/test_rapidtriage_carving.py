@@ -83,7 +83,7 @@ class RapidTriageCarvingTests(unittest.TestCase):
             self.assertEqual(entry["confidence"], "high")
             self.assertEqual(entry["recovery"]["boundary_method"], "length-field")
             self.assertEqual(entry["recovery"]["candidate_kind"], "carved")
-            self.assertEqual(entry["recovery"]["validation_status"], "validated")
+            self.assertEqual(entry["recovery"]["validation_status"], "partial")
 
     def test_structural_rejection_emits_false_positive_row(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:

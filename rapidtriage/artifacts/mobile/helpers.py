@@ -75,9 +75,7 @@ def _matrix_item_numbers(rows: Sequence[Mapping[str, object]], fallback: Sequenc
     return sorted(numbers)
 
 
-def _mobile_matrix_status(complete: bool, observed: bool) -> str:
-    if complete:
-        return "validated"
+def _mobile_matrix_status(observed: bool) -> str:
     if observed:
         return "observed-validation-required"
     return "supported-not-observed"

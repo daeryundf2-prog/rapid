@@ -362,7 +362,7 @@ class RunReportDecisionCapTests(unittest.TestCase):
         self.assertIn(f"- {warning}", lines)
         self.assertIn(f"- {skipped}", lines)
         self.assertEqual(len(lines), REPORT_DECISION_LIMIT + 1)
-        self.assertEqual(lines[-1].split()[2], "12")
+        self.assertIn("나머지 12건은 표시하지 않음", lines[-1])
         self.assertEqual(report_decision_lines(["a", "b"]), ["- a", "- b"])
 
 

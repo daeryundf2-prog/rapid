@@ -18,6 +18,7 @@ The sample JSON uses a few placeholders so the examples stay stable across machi
 
 - Output: `rapidtriage-validation-package.json`, `rapidtriage-validation-report.md` and `rapidtriage-validation-artifacts.json` (SHA256 of the first two).
 - Top-level keys: `command`, `generated_at`, `platform`, `status`, `commercial_claim_allowed` (always `false`), `output_dir`, `outputs`, `checks`, `known_answer_validation`, `independent_validation_report`, `external_tool_versions`, `known_limits`.
+- `known_answer_validation.datasets[].validated_missing` says in Korean what keeps a dataset from counting as validated. It is empty only when `independent_references[]` names a tool other than Rapid with its `version`, `path` and `sha256`, and the file still has that hash.
 
 ### `manifest`
 

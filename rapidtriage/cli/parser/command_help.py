@@ -101,8 +101,9 @@ COMMAND_GROUPS: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
     (
         "보고와 제출",
         (
-            ("bundle", "보고서, 선택 증거, 해시, 감사 기록을 제출용으로 묶습니다"),
+            ("bundle", "보고서 초안, 선택한 증거 목록, 해시, 감사 기록을 묶습니다"),
             ("case-db-report", "사건 DB에서 보고 대상으로 고른 항목을 내보냅니다"),
+            ("verify", "받은 번들이나 산출물의 해시가 기록과 맞는지 확인합니다"),
             ("report-numbers", "보고서의 숫자가 원래 기록과 맞는지 확인합니다"),
             ("case-export-uco", "사건을 CASE/UCO 형식으로 내보냅니다"),
         ),

@@ -6,6 +6,7 @@ import html
 from collections.abc import Mapping
 
 from ..case_report import report_export_csp
+from ..report_text import REVIEW_LABELS, event_text, label
 from .constants import BUNDLE_CONTENT_NOTE, BUNDLE_MEMBERS
 
 
@@ -28,8 +29,8 @@ def render_reviewer_html(
         rows.append(
             "<tr>"
             f"<td>{escape(item.get('bookmark_id', ''))}</td>"
-            f"<td>{escape(item.get('summary', ''))}<br><small>{escape(item.get('path', ''))}</small><br><small>태그: {escape(', '.join(str(tag) for tag in tags) or '없음')}</small></td>"
-            f"<td>{escape(review.get('status', ''))}<br><small>{escape(item.get('note', ''))}</small></td>"
+            f"<td>{escape(event_text(item.get('summary', '')))}<br><small>{escape(item.get('path', ''))}</small><br><small>태그: {escape(', '.join(str(tag) for tag in tags) or '없음')}</small></td>"
+            f"<td>{escape(label(REVIEW_LABELS, review.get('status') or 'unreviewed'))}<br><small>{escape(item.get('note', ''))}</small></td>"
             f"<td><code>{escape(hashes.get('sha256', ''))}</code></td>"
             "</tr>"
         )
@@ -42,7 +43,7 @@ def render_reviewer_html(
             '<meta name="viewport" content="width=device-width, initial-scale=1" />',
             '<meta name="referrer" content="no-referrer" />',
             f'<meta http-equiv="Content-Security-Policy" content="{escape(report_export_csp())}" />',
-            "<title>Rapid Reviewer Bundle</title>",
+            "<title>Rapid 검토 번들</title>",
             "<style>",
             "body{font-family:'Malgun Gothic','Apple SD Gothic Neo','Noto Sans KR',sans-serif;margin:32px;background:#f7f2ea;color:#1f2528}",
             "main{max-width:1100px;margin:auto;background:white;border:1px solid #ddd0bf;border-radius:12px;padding:24px}",
@@ -53,7 +54,7 @@ def render_reviewer_html(
             "</style>",
             "</head>",
             "<body><main>",
-            "<h1>Rapid Reviewer Bundle</h1>",
+            "<h1>Rapid 검토 번들</h1>",
             f"<p><strong>{escape(BUNDLE_CONTENT_NOTE)}</strong></p>",
             "<p><strong>무결성 확인:</strong> 받은 ZIP 파일을 그대로 두고 <code>rapidtriage verify 번들.zip</code>을 실행하면 "
             "<code>rapidtriage-bundle-manifest.json</code>에 기록된 파일별 해시와 해시 체인을 다시 계산합니다. "
@@ -62,7 +63,7 @@ def render_reviewer_html(
             f"<span class=\"metric\">해시한 증거: {escape(manifest_summary.get('hashed_item_count', 0))}</span>",
             f"<span class=\"metric\">제외: {escape(manifest_summary.get('skipped_count', 0))}</span>",
             f"<span class=\"metric\">관련 있음: {escape(status_counts.get('relevant', 0))}</span>",
-            f"<span class=\"metric\">추가 검토: {escape(status_counts.get('needs-review', 0))}</span>",
+            f"<span class=\"metric\">재검토: {escape(status_counts.get('needs-review', 0))}</span>",
             "<h2>들어 있는 파일</h2>",
             "<table><thead><tr><th>파일</th><th>내용</th></tr></thead><tbody>",
             *(f"<tr><td><code>{escape(name)}</code></td><td>{escape(text)}</td></tr>" for name, text in BUNDLE_MEMBERS),
@@ -117,9 +118,9 @@ def build_selected_preview(items: object, *, limit: int = 6) -> str:
         sha256 = str(hashes.get("sha256") or "")
         cards.append(
             "<article class=\"card\">"
-            f"<strong>{escape(item.get('summary') or item.get('bookmark_id') or 'Evidence')}</strong><br>"
+            f"<strong>{escape(event_text(item.get('summary') or item.get('bookmark_id') or '증거'))}</strong><br>"
             f"<small>{escape(item.get('path', ''))}</small><br>"
-            f"<span>상태: {escape(review.get('status', 'unreviewed'))}</span><br>"
+            f"<span>상태: {escape(label(REVIEW_LABELS, review.get('status') or 'unreviewed'))}</span><br>"
             f"<span>SHA256: <code>{escape(sha256[:24] + ('...' if len(sha256) > 24 else ''))}</code></span>"
             "</article>"
         )

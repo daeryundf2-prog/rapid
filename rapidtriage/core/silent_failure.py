@@ -225,7 +225,7 @@ def build_parser_error_checks(
                     f"parser-errors-{kind}",
                     "failed",
                     f"parser_error_count={error_count}",
-                    f"{kind}: 읽기 오류가 있습니다. 보고하기 전에 오류 내용을 확인하세요.",
+                    f"{kind}: 파서 오류가 있습니다. 보고하기 전에 오류 내용을 확인하세요.",
                 )
             )
     return checks
@@ -272,7 +272,7 @@ def build_operator_guidance(risk_checks: Sequence[Mapping[str, object]]) -> list
     return [
         "경고와 실패 항목을 확인하기 전에는 처리가 끝났다고 보지 마세요.",
         "중요한 결과는 다른 도구와 비교한 뒤 결론을 내세요.",
-        "원본 파일이 있는데 건수가 0이면 읽기 오류, 원본 경로, 마운트 상태를 확인하세요.",
+        "원본 파일이 있는데 건수가 0이면 파서 오류, 원본 경로, 마운트 상태를 확인하세요.",
     ]
 
 

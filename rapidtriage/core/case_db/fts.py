@@ -8,6 +8,7 @@ import sqlite3
 from collections.abc import Mapping, Sequence
 
 from ..forensic_accuracy import build_accuracy_gate
+from ..independent_reference import not_validated
 from ..textnorm import normalize_nfc
 from .constants import (
     FUNCTIONAL_SCALE_BATCH_ID,
@@ -636,7 +637,7 @@ def case_db_fts_functional_profile(
         "status": "implemented-case-db-fts5-validation-required",
         "implemented": True,
         "usable": True,
-        "validated": True,
+        **not_validated(),
         "ready_for_commercial_claim": False,
         "controls": {
             "fts_tables": list(fts_tables),

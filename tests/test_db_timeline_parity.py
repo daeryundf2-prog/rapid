@@ -186,7 +186,8 @@ build_run_case_db(Path(sys.argv[1]), json.loads(sys.argv[2]), root=sys.argv[1])
             self.assertEqual(len(rows), len(result["events"]))
             for row, event in zip(rows, result["events"]):
                 self.assertTrue(row.startswith(f"- `{event['timestamp']}`"), row)
-                self.assertIn(f"`{event['event_type']}` `{event['path']}` — {event['summary']}", row)
+                self.assertIn(f"`{event['event_type']}` `{event['path']}` — ", row)
+                self.assertTrue(row.partition(" — ")[2].endswith(event["summary"].partition(": ")[2]), row)
 
             original = root / "reference.db"
             # The original importer expanded each row twice, independently

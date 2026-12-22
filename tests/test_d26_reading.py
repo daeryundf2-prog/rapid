@@ -155,7 +155,7 @@ class D26ReadingRunTests(unittest.TestCase):
             "usb-setupapi-device-install-candidate", self.timeline["summary"]["unmapped_artifact_type_counts"]
         )
         self.assertIn("`2026-11-20T15:10:00` (시간대 미확정", self.run_report)
-        self.assertIn("timezone=local-unknown (시간대 미확정", self.timeline_report)
+        self.assertIn("시간대 표기 `local-unknown` (시간대 미확정", self.timeline_report)
         self.assertNotIn("15:10:00+09:00", self.run_report + self.timeline_report)
         self.assertNotIn("15:10:00+00:00", self.run_report + self.timeline_report)
 

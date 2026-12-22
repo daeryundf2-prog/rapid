@@ -241,7 +241,7 @@ def save_run_bookmark(store: RunJobStore, run_id: str, request: BookmarkCreateRe
             payload = create_or_update_case_payload(
                 case_path,
                 case_id=request.case_id or f"run-{run_id}",
-                title=request.title or f"rapidtriage run {run_id}",
+                title=request.title or f"처리 작업 {run_id}",
                 source_path=source_path,
                 source_pointer=request.pointer,
                 bookmark_id=request.bookmark_id,

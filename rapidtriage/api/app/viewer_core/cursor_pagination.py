@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 
 from ....core.forensic_accuracy import build_accuracy_gate
+from ....core.independent_reference import not_validated
 from ..constants import (
     FUNCTIONAL_SCALE_BATCH_ID,
     PAGINATION_TRUSTED_DIFF_BLOCKER_78,
@@ -79,7 +80,7 @@ def cursor_api_functional_profile(
         "status": "implemented-for-run-output-endpoints-validation-required",
         "implemented": True,
         "usable": True,
-        "validated": True,
+        **not_validated(),
         "ready_for_commercial_claim": False,
         "controls": {
             "collection": collection_name,

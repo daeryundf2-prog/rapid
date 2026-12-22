@@ -8,7 +8,7 @@ listed for a person instead of being trusted. No autoresearcher code is copied.
 Two kinds of numbers:
 
 * **Bound fields** are the count and size lines the report generator writes from
-  the records (``- 검토 항목 수: N``, ``- 크기: N bytes`` of evidence ``5.i``...).
+  the records (``- 검토 항목 수: N``, ``- 크기: N바이트`` of evidence ``5.i``...).
   A bound field whose number differs from its record is a mismatch: the verdict
   is ``failed``. A record the field needs but that was not given makes the
   verdict ``incomplete``.
@@ -42,11 +42,12 @@ BOUND_FIELDS: dict[str, tuple[str, tuple[str, ...]]] = {
     "해시 산출 항목 수": ("manifest", ("summary", "hashed_item_count")),
     "인계 증거 항목 수": ("manifest", ("summary", "hashed_item_count")),
     "해시 산출 제외 항목 수": ("manifest", ("summary", "skipped_count")),
+    "처리 경고 수": ("run_summary", ("processing", "warning_count")),
     "Processing warning count": ("run_summary", ("processing", "warning_count")),
 }
 _BOUND_LINE = re.compile(r"^\s*-\s*(?P<label>[^:]+?)\s*:\s*(?P<value>-?[\d,]+(?:\.\d+)?)\s*$")
 _EVIDENCE_HEADING = re.compile(r"^###\s+5\.(?P<index>\d+)\.\s")
-_SIZE_LINE = re.compile(r"^\s*-\s*크기\s*:\s*(?P<value>[\d,]+)\s*bytes\s*$")
+_SIZE_LINE = re.compile(r"^\s*-\s*크기\s*:\s*(?P<value>[\d,]+)\s*(?:바이트|bytes)\s*$")
 
 _CODE_SPAN = re.compile(r"(`+).*?\1")
 _SKIPS = (

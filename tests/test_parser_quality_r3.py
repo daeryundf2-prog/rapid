@@ -256,7 +256,7 @@ class WarningLevelTests(unittest.TestCase):
             {"name": "docs", "warning_level": "warning", "warning_messages": ["문서 8건: 크기 상한 초과로 본문 미추출 (too-large)"]},
         ]
         rows = build_processing_decision_rows(steps, {})
-        self.assertIn("이메일(PST·ICS 포함) [알림]: email: 메일 폴더 없음", rows)
+        self.assertIn("이메일(PST·ICS 포함) [알림]: 메일 폴더 없음", rows)
         self.assertFalse(any("수집된 행 없음" in row for row in rows))
         self.assertIn("문서 검색·색인 [경고]: 문서 8건: 크기 상한 초과로 본문 미추출 (too-large)", rows)
         warnings = [{"step": "a", "level": "notice"}, {"step": "b", "level": "warning"}, {"step": "c", "level": "notice"}]
@@ -314,7 +314,7 @@ class ReportCopyTimeTests(unittest.TestCase):
         append_candidate_rows(lines, items)
         self.assertIn("수정 시각: 취득 사본(원본 아님)", lines[0])
         self.assertNotIn("2026-10-09", lines[0])
-        self.assertIn("수정 시각: 2025-01-02T03:04:05+00:00", lines[1])
+        self.assertIn("수정 시각 2025-01-02T03:04:05+00:00", lines[1])
 
     def test_disclosures_explain_atime_may_reflect_tool_reads(self) -> None:
         disclosures = build_run_disclosures(

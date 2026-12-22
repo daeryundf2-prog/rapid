@@ -410,6 +410,14 @@
   `--resume` rebuilds them, and progress shows file counts. Binary checks, SQLite header and
   freelist reads, browser AI storage and large JSON/JSONL event log exports no longer load
   the whole file.
+- The run report, timeline report, case report (Markdown, HTML, DOCX, PDF), 감정서 draft and reviewer
+  bundle page are written in Korean and use the console's words for modes, warning levels and steps
+  (`전체 처리`, `알림`, `누락 위험 점검`). Processing warnings left out of a report are counted. JSON
+  and CSV keep their field names and codes.
+  "Validated" now needs a comparison with another tool: its name, its version and the SHA-256 of its
+  output file, which is hashed again. Rapid's own fixtures, benchmarks and outputs no longer count,
+  and a carved file whose signature or length matched is `partial`. `validated_missing` says in
+  Korean what is absent.
 - `near:(a, b, n)` search walks the two phrases' hits in text order and stops at the first
   pair within `n` words, instead of indexing every word of each candidate row. Results are
   unchanged (`tests/test_search_query.py` compares it with the word-index definition);

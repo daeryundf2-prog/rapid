@@ -9,6 +9,7 @@ from pathlib import Path
 
 from ..filetime import LOCAL_TIMEZONE_LABELS
 from ..report_grade import as_mapping
+from ..report_text import TIME_ORIGIN_LABELS, event_text, label, row_limits
 from .times import _is_wall_clock
 from .timezones import time_basis_header
 
@@ -21,12 +22,12 @@ def build_timeline_report(payload: Mapping[str, object]) -> str:
     evidence_tz = timezone.get("evidence_timezone")
 
     lines = [
-        "# Rapid 타임라인",
+        "# Rapid 타임라인 보고서",
         "",
-        f"- 작성 시각: `{payload.get('generated_at', '')}`",
-        f"- 이벤트: {summary.get('event_count', 0)}",
-        f"- 가장 이른 시각: `{summary.get('earliest_event_at')}`",
-        f"- 가장 늦은 시각: `{summary.get('latest_event_at')}`",
+        f"- 생성 시각: `{payload.get('generated_at', '')}`",
+        f"- 이벤트 수: {summary.get('event_count', 0)}",
+        f"- 가장 이른 이벤트: `{summary.get('earliest_event_at')}`",
+        f"- 가장 늦은 이벤트: `{summary.get('latest_event_at')}`",
         *(
             [
                 f"- 시간대 미확정 현지 시각 범위: `{timezone.get('local_wall_clock_earliest')}` ~ "
@@ -36,7 +37,7 @@ def build_timeline_report(payload: Mapping[str, object]) -> str:
             else []
         ),
         "",
-        "## 시각 기준 / Time basis",
+        "## 시각 기준",
         "",
         time_basis_header(events if isinstance(events, list) else []),
         (
@@ -46,7 +47,7 @@ def build_timeline_report(payload: Mapping[str, object]) -> str:
             if isinstance(evidence_tz, Mapping)
             else "- 증거 시스템 시간대: 보고되지 않음 (레지스트리 TimeZoneInformation 없음)"
         ),
-        f"- 파일 시각 출처: `{summary.get('file_time_origin', 'unknown')}`",
+        f"- 파일 시각 출처: {label(TIME_ORIGIN_LABELS, summary.get('file_time_origin') or 'unknown')}",
         "- 취득 사본 시각(호스트 mtime/ctime/atime)은 증거 시각이 아니므로 이벤트로 넣지 않았습니다"
         f" (사본 시각만 있는 파일 후보 {summary.get('acquisition_copy_time_candidates_not_emitted', 0)}건).",
         f"- 범위 밖 시각 제외: {summary.get('out_of_range_excluded_count', 0)}건 (1980-01-01 이전, DOS 0 시각, "
@@ -84,18 +85,18 @@ def build_timeline_report(payload: Mapping[str, object]) -> str:
             "",
         ]
 
-    lines += ["## 사용한 결과 파일", ""]
+    lines += ["## 입력 자료", ""]
     if isinstance(inputs, dict):
-        for key, label in (("files", "파일 목록"), ("docs", "문서 검색"), ("artifacts", "아티팩트")):
+        for key, title in (("files", "파일 목록"), ("docs", "문서 검색 결과"), ("artifacts", "아티팩트")):
             rows = [str(row) for row in inputs.get(key) or []]
             folders = sorted({str(Path(row).parent) for row in rows})
             if len(rows) > 1 and len(folders) == 1:
-                lines.append(f"- {label}: `{folders[0]}` 폴더의 파일 {len(rows)}개")
+                lines.append(f"- {title}: `{folders[0]}` 폴더의 파일 {len(rows)}개")
             else:
-                lines += [f"- {label}: `{row}`" for row in rows] or [f"- {label}: 없음"]
+                lines += [f"- {title}: `{row}`" for row in rows] or [f"- {title}: 없음"]
         lines.append("")
 
-    lines.extend(["## 이벤트 종류별 건수", ""])
+    lines.extend(["## 이벤트 종류별 수", ""])
     event_type_counts = summary.get("event_type_counts", {})
     if isinstance(event_type_counts, dict) and event_type_counts:
         for name, count in sorted(event_type_counts.items()):
@@ -125,7 +126,7 @@ def _event_line(event: Mapping[str, object]) -> str:
     kind_text = f" [{kind}]" if kind else ""
     return (
         f"- `{event.get('timestamp')}`{kind_text} `{event.get('source')}` `{event.get('event_type')}` "
-        f"`{event.get('path')}` — {event.get('summary')}{suffix}"
+        f"`{event.get('path')}` — {event_text(event.get('summary'))}{suffix}"
     )
 
 
@@ -149,7 +150,7 @@ def activity_count_lines(events: Sequence[Mapping[str, object]]) -> list[str]:
         ordered = sorted(counter.items(), key=lambda item: (not item[0].isdigit(), int(item[0]) if item[0].isdigit() else 0, item[0]))
         return ", ".join(f"유형 {name}: {count}건" for name, count in ordered) or "없음"
 
-    lines = ["## 활동 집계 / Activity counts", ""]
+    lines = ["## 활동 집계", ""]
     if active or recovered:
         lines.append(
             f"- 로그온 성공(4624): 활성 {sum(active.values())}건 ({by_type(active)})"
@@ -201,13 +202,17 @@ def timeline_report_caveat(event: Mapping[str, object]) -> str:
     timezone_label = str(event.get("timezone") or "")
     if timezone_label in LOCAL_TIMEZONE_LABELS:
         undeclared = ", 원문에 시간대 표기 없음: UTC로 간주하지 않음" if details.get("timezone_declared") is False else ""
-        bits.append(f"timezone={timezone_label} (시간대 미확정: 오프셋 없는 현지 시각 원문{undeclared})")
+        bits.append(f"시간대 표기 `{timezone_label}` (시간대 미확정: 오프셋 없는 현지 시각 원문{undeclared})")
     elif _is_wall_clock(event):
-        bits.append(f"timezone={timezone_label or '-'} (오프셋 없는 원문 시각: UTC 미확인)")
+        bits.append(f"시간대 표기 `{timezone_label or '-'}` (오프셋 없는 원문 시각: UTC 미확인)")
     elif timezone_label and timezone_label != "UTC":
-        bits.append(f"timezone={timezone_label}")
+        bits.append(f"시간대 표기 `{timezone_label}`")
     if details.get("validation_required") is True:
-        bits.append("원본 확인 필요")
+        bits.append("보고 전에 원본이나 다른 도구와 대조해야 함")
+    limits = row_limits(details.get("blockers"))
+    if limits:
+        more = f" 외 {len(limits) - 3}건" if len(limits) > 3 else ""
+        bits.append(f"남은 한계 {', '.join(f'`{item}`' for item in limits[:3])}{more}")
     if not bits:
         return ""
     return "주의: " + "; ".join(bits)

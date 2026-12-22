@@ -5,6 +5,24 @@ from pathlib import Path
 from typing import Any
 
 from .filetime import LOCAL_TIMEZONE_LABELS
+from .report_markdown import markdown_code
+from .report_text import (
+    CATEGORY_LABELS,
+    LEVEL_LABELS,
+    MODE_LABELS,
+    NO_ROWS_NOTICE,
+    SKIP_REASON_LABELS,
+    STATUS_LABELS,
+    counts_text,
+    detail_text,
+    event_text,
+    label,
+    labels,
+    message_text,
+    output_text,
+    step_label,
+    yes_no,
+)
 from .timeline import activity_count_lines
 
 
@@ -120,8 +138,8 @@ def build_run_report_context(
         "timeline": build_timeline_rows(timeline_payload),
         "activity_counts": build_activity_count_lines(timeline_payload),
         "extracts": [
-            build_extract_context("### 문서", docs_extract_payload),
-            build_extract_context("### 파일", files_extract_payload),
+            build_extract_context("### 추출한 문서", docs_extract_payload),
+            build_extract_context("### 추출한 파일", files_extract_payload),
         ],
         "compare_results": build_compare_rows(summary_payload.get("compare_results")),
         "outputs": [{"name": name, "path": path} for name, path in outputs.items()],
@@ -202,20 +220,8 @@ def build_silent_failure_context(payload: Mapping[str, object]) -> dict[str, obj
     }
 
 
-def step_label(name: object) -> str:
-    """Korean name of a processing step or collector; the id when it has none (a plug-in collector)."""
-    from .run.plan.catalog import TASK_LABELS
-
-    key = str(name or "").removeprefix("artifacts-")
-    return {**TASK_LABELS, "docs-index": "문서 색인", "silent-failure-detector": "누락 위험 점검"}.get(key, key)
-
-
-def yes_no(value: object) -> str:
-    return "예" if value else "아니요"
-
-
-def limit_text(value: object, unit: str) -> str:
-    return f"{int(value):,}{unit}" if isinstance(value, int) and value else "제한 없음"
+def cap_text(value: object, unit: str) -> str:
+    return f"{int(value):,}{unit}" if value else "없음"
 
 
 def render_run_markdown_report(report_context: Mapping[str, object]) -> str:
@@ -225,18 +231,18 @@ def render_run_markdown_report(report_context: Mapping[str, object]) -> str:
     caps = processing["caps"]
 
     lines = [
-        "# Rapid 처리 결과 요약",
+        "# Rapid 자동 분석 보고서",
         "",
-        "> 처리 작업이 자동으로 만든 요약입니다. 보고서에 옮기기 전에 원본과 대조하세요.",
+        "> 자동 분석 결과를 정리한 문서입니다. 증거 원본과 대조하기 전에는 결론으로 쓰지 마십시오.",
         "",
-        "## 사건 개요 / Case overview",
+        "## 사건 개요",
         "",
-        f"- 처리 목적: {RUN_MODE_LABELS.get(str(overview['mode']), overview['mode'])} (`{overview['mode']}`)",
-        f"- 증거 위치: `{overview['root']}`",
-        f"- 스캔 범위: `{overview['scan_scope_root']}`",
-        f"- 작성 시각: `{overview['generated_at']}`",
-        f"- 결과 폴더: `{overview['output_dir']}`",
-        f"- Document matches: {overview['document_match_count']}",
+        f"- 분석 모드: {label(MODE_LABELS, overview['mode'])} ({markdown_code(overview['mode'])})",
+        f"- 증거 경로: {markdown_code(overview['root'])}",
+        f"- 스캔 범위: {markdown_code(overview['scan_scope_root'])}",
+        f"- 생성 시각: {markdown_code(overview['generated_at'])}",
+        f"- 산출물 폴더: {markdown_code(overview['output_dir'])}",
+        f"- 문서 키워드 일치: {overview['document_match_count']}",
         f"- 파일 후보: {overview['file_candidate_count']}",
         f"- 타임라인 이벤트: {overview['timeline_event_count']}",
         "",
@@ -244,36 +250,36 @@ def render_run_markdown_report(report_context: Mapping[str, object]) -> str:
         "",
         "## 처리 설정",
         "",
-        f"- 키워드: {', '.join(profile['keywords'])}",
-        f"- 파일 스캔 분류: {', '.join(profile['file_scan_categories'])}",
-        f"- 읽기 전용: {yes_no(processing['read_only'])}",
-        f"- 미리보기만 실행: {yes_no(processing['dry_run'])}",
-        f"- 이전 결과 이어서 처리: {yes_no(processing['resume'])} (재사용 {processing['reused_output_count']}개)",
-        f"- 추출 크기 상한: {limit_text(caps.get('max_extract_size_bytes'), '바이트')}",
-        f"- 추출 파일 수 상한: {limit_text(caps.get('max_file_count'), '개')}",
+        f"- 검색 키워드: {', '.join(profile['keywords']) or '없음'}",
+        f"- 파일 스캔 범주: {labels(CATEGORY_LABELS, profile['file_scan_categories'])}",
+        f"- 읽기 전용 실행: {yes_no(processing['read_only'])}",
+        f"- 시험 실행: {yes_no(processing['dry_run'])}",
+        f"- 이전 결과 재사용: {yes_no(processing['resume'])} ({processing['reused_output_count']}건 재사용)",
+        f"- 추출 크기 상한: {cap_text(caps.get('max_extract_size_bytes'), '바이트')}",
+        f"- 추출 파일 수 상한: {cap_text(caps.get('max_file_count'), '개')}",
     ]
     if processing["reused_outputs"]:
-        lines.append(f"- 재사용한 결과: {', '.join(str(item) for item in processing['reused_outputs'])}")
+        lines.append(f"- 재사용한 산출물: {', '.join(step_label(item) for item in processing['reused_outputs'])}")
     append_processing_sections(lines, processing, report_context.get("silent_failure_detection", {}))
     append_step_table(lines, report_context["steps"])
     append_summary_sections(lines, report_context["summary"])
     append_hit_sections(lines, report_context)
 
-    lines.extend(["", "## 관련 문서 / Related documents", ""])
+    lines.extend(["", "## 관련 문서 (처음 10건)", ""])
     append_related_document_rows(lines, report_context["related_documents"])
 
     for title, key in (
         ("## 최근 파일 후보", "recent_file_candidates"),
         ("## 큰 파일 후보", "large_file_candidates"),
-        ("## 주요 위치의 파일 후보", "preferred_location_candidates"),
+        ("## 우선 확인 위치의 파일 후보", "preferred_location_candidates"),
     ):
         lines.extend(["", title, ""])
         append_candidate_rows(lines, report_context[key])
 
-    lines.extend(["", "## 아티팩트 / Artifacts (수집 항목마다 처음 10건)", ""])
+    lines.extend(["", "## 아티팩트 요약 (종류마다 처음 10건)", ""])
     append_artifact_rows(lines, report_context["artifact_summary"])
 
-    lines.extend(["", "## 타임라인 / Timeline (처음 20건)", ""])
+    lines.extend(["", "## 타임라인 (처음 20건)", ""])
     append_timeline_section_rows(lines, report_context["timeline"])
 
     lines.extend(["", "## 추출 결과", ""])
@@ -281,43 +287,57 @@ def render_run_markdown_report(report_context: Mapping[str, object]) -> str:
         append_extract_section(lines, extract)
 
     if report_context["compare_results"]:
-        lines.extend(["", "## 파일 비교 결과", ""])
+        lines.extend(["", "## 비교 결과 (처음 10건)", ""])
         for item in report_context["compare_results"][:10]:
             lines.append(
-                f"- `{item.get('timestamp')}` `{item.get('status')}` `{item.get('path')}` — {item.get('summary')}"
+                f"- `{item.get('timestamp')}` {label(STATUS_LABELS, item.get('status'))} `{item.get('path')}`"
+                f" — {item.get('summary')}"
             )
 
-    lines.extend(["", "## 결과 파일", ""])
+    lines.extend(["", "## 산출물 위치", ""])
     for item in report_context["outputs"]:
-        lines.append(f"- `{item['name']}`: `{item['path']}`")
+        lines.append(f"- {output_text(item['name'])}: `{item['path']}`")
     return "\n".join(lines) + "\n"
 
 
+PROCESSING_WARNING_LIMIT = 20
+RISK_CHECK_LIMIT = 10
+
+
+def processing_warning_lines(warnings: list[object]) -> list[str]:
+    """Failures, then warnings, up to :data:`PROCESSING_WARNING_LIMIT`; the rest and the notices are counted."""
+    rows = [item for item in warnings if isinstance(item, Mapping)]
+    serious = sorted(
+        (item for item in rows if item.get("level") != "notice"), key=lambda item: item.get("level") not in {"failed", "error"}
+    )
+    lines = [
+        f"- {step_label(item.get('step'))} [{label(LEVEL_LABELS, item.get('level'))}]: {message_text(item.get('message'), step=item.get('step'))}"
+        for item in serious[:PROCESSING_WARNING_LIMIT]
+    ]
+    where = "`rapidtriage-run-summary.json`의 `processing.warnings`에 있음"
+    if len(serious) > len(lines):
+        lines.append(f"- 나머지 {len(serious) - len(lines)}건은 표시하지 않음. {where}")
+    if len(rows) > len(serious):
+        lines.append(f"- 그 밖에 알림 {len(rows) - len(serious)}건: {where}")
+    return lines or ["- 없음"]
+
+
 def append_processing_sections(lines: list[str], processing: Mapping[str, object], silent_failure: object) -> None:
-    lines.extend(["", "### 경고", ""])
-    warnings = [item for item in processing["warnings"] if isinstance(item, dict)]
-    serious = sorted((item for item in warnings if item.get("level") != "notice"), key=lambda item: item.get("level") != "failed")
-    for item in serious[:REPORT_WARNING_LIMIT]:
-        lines.append(f"- {step_label(item.get('step'))} [{LEVEL_LABELS.get(str(item.get('level')), item.get('level'))}]: {item.get('message')}")
-    if len(serious) > REPORT_WARNING_LIMIT:
-        lines.append(f"- … 경고 {len(serious) - REPORT_WARNING_LIMIT}건 더 있음: rapidtriage-run-summary.json의 `warnings`를 보세요.")
-    if not serious:
-        lines.append("- 없음")
+    lines.extend(["", "### 처리 경고", "", *processing_warning_lines(processing["warnings"])])
 
     if isinstance(silent_failure, Mapping):
         risk_checks = [item for item in silent_failure.get("risk_checks") or [] if isinstance(item, Mapping)]
         lines.extend(["", "### 누락 위험 점검", ""])
         lines.append(f"- 점검 {silent_failure.get('check_count', 0)}건 중 확인이 필요한 항목 {len(risk_checks)}건")
         lines.extend(
-            f"- [{LEVEL_LABELS.get(str(item.get('level')), item.get('level'))}] {item.get('message', '')} ({item.get('detail', '')})"
-            for item in risk_checks[:10]
+            f"- [{label(LEVEL_LABELS, item.get('level'))}] {message_text(item.get('message'))} ({detail_text(item.get('detail'))})"
+            for item in risk_checks[:RISK_CHECK_LIMIT]
         )
+        if len(risk_checks) > RISK_CHECK_LIMIT:
+            lines.append(f"- 나머지 {len(risk_checks) - RISK_CHECK_LIMIT}건은 표시하지 않음")
 
-    lines.extend(["", "### 건너뛴 처리, 상한, 재사용", ""])
-    if processing.get("decisions"):
-        lines.extend(report_decision_lines(processing["decisions"]))
-    else:
-        lines.append("- 없음")
+    lines.extend(["", "### 건너뜀·상한 적용·재사용 기록", ""])
+    lines.extend(report_decision_lines(processing["decisions"]) or ["- 없음"])
 
 
 def append_step_table(lines: list[str], steps: Iterable[Mapping[str, object]]) -> None:
@@ -334,10 +354,10 @@ def append_step_table(lines: list[str], steps: Iterable[Mapping[str, object]]) -
         count = next((details[key] for key in STEP_COUNT_KEYS if key in details), None)
         duration = details.get("duration_ms")
         rows.append(
-            f"| {step_label(name)} | {STATUS_LABELS.get(status, status)} | {f'{count:,}' if isinstance(count, int) else '-'} |"
+            f"| {step_label(name)} | {label(STATUS_LABELS, status)} | {f'{count:,}' if isinstance(count, int) else '-'} |"
             f" {f'{duration / 1000:.1f}초' if isinstance(duration, (int, float)) else '-'} |"
         )
-    lines.extend(["", "## 단계별 결과", "", "| 단계 | 상태 | 건수 | 걸린 시간 |", "|---|---|---|---|", *rows])
+    lines.extend(["", "## 단계별 결과", "", "| 단계 | 상태 | 건수 | 소요 시간 |", "|---|---|---|---|", *rows])
     if empty:
         lines.extend(["", f"- 기록이 없던 수집 항목 {len(empty)}개: {', '.join(empty)}"])
 
@@ -353,18 +373,18 @@ def append_summary_sections(lines: list[str], summary: Mapping[str, object]) -> 
     lines.extend(
         [
             "",
-            "## 집계",
+            "## 요약",
             "",
             f"- 문서 후보: {summary['document_candidate_count']}",
-            f"- Document matches: {summary['document_match_count']}",
+            f"- 문서 키워드 일치(후보 중): {summary['document_match_count']}",
             f"- 스캔 파일: {summary['scanned_file_count']}",
             f"- 파일 후보: {summary['file_candidate_count']}",
             f"- 추출한 문서: {summary['docs_extracted_count']}",
             f"- 추출한 파일: {summary['files_extracted_count']}",
-            f"- 주요 위치의 파일 후보: {summary['preferred_location_candidate_count']}",
+            f"- 우선 확인 위치의 파일 후보: {summary['preferred_location_candidate_count']}",
             f"- 타임라인 이벤트: {summary['timeline_event_count']}",
             "",
-            "### 수집 항목별 건수",
+            "### 종류별 아티팩트 수",
             "",
         ]
     )
@@ -373,18 +393,18 @@ def append_summary_sections(lines: list[str], summary: Mapping[str, object]) -> 
         [row for row in summary["artifact_outputs"] if row["artifact_count"]],
         lambda row: f"- {step_label(row['kind'])}: {row['artifact_count']:,}",
     )
-    lines.extend(["", "### 키워드별 문서 수", ""])
+    lines.extend(["", "### 일치한 키워드 수", ""])
     append_rows_or_none(lines, summary["matched_keyword_counts"], lambda row: f"- `{row['keyword']}`: {row['count']}")
-    lines.extend(["", "### 분류별 파일 수", ""])
-    append_rows_or_none(lines, summary["file_category_counts"], lambda row: f"- `{row['category']}`: {row['count']}")
+    lines.extend(["", "### 파일 범주별 수", ""])
+    append_rows_or_none(lines, summary["file_category_counts"], lambda row: f"- {label(CATEGORY_LABELS, row['category'])}: {row['count']}")
 
 
 def append_hit_sections(lines: list[str], report_context: Mapping[str, object]) -> None:
-    lines.extend(["", "## 먼저 볼 항목 / Key hits", ""])
+    lines.extend(["", "## 주요 적중 항목", ""])
     append_rows_or_none(lines, report_context["key_hits"], lambda row: f"- {row}")
-    lines.extend(["", "## 일치한 규칙 / Matched rules", ""])
+    lines.extend(["", "## 일치한 규칙", ""])
     append_rows_or_none(lines, report_context["matched_rules"], lambda rule_id: f"- `{rule_id}`")
-    lines.extend(["", "## 침해지표 일치 / IOC hits", ""])
+    lines.extend(["", "## IOC 적중 (처음 10건)", ""])
     append_rows_or_none(
         lines,
         report_context["ioc_hits"][:10],
@@ -393,7 +413,7 @@ def append_hit_sections(lines: list[str], report_context: Mapping[str, object]) 
             f" (규칙 `{hit.get('rule_id')}`, {hit.get('count', 1)}건)"
         ),
     )
-    lines.extend(["", "## 추출한 지표 / Indicators (처음 15건)", ""])
+    lines.extend(["", "## 지표 후보 (처음 15건)", ""])
     append_rows_or_none(lines, report_context["indicator_summary"], indicator_line)
 
 
@@ -402,23 +422,6 @@ def indicator_line(item: Mapping[str, object]) -> str:
     return f"- `{item.get('type')}` `{item.get('value')}` {item.get('count', 0)}건" + (f" (규칙 {rules})" if rules else "")
 
 
-REPORT_WARNING_LIMIT = 20
-NO_ROWS_NOTICE = "수집된 행 없음"
-RUN_MODE_LABELS = {"fraud": "문서·부정 조사", "hacking": "침해사고", "recovery": "복구", "seizure": "전체 처리"}
-LEVEL_LABELS = {"notice": "알림", "warning": "경고", "failed": "실패"}
-STATUS_LABELS = {
-    "completed": "완료",
-    "completed_with_warnings": "완료(경고 있음)",
-    "reused": "이전 결과 사용",
-    "skipped": "건너뜀",
-    "cancelled": "취소",
-    "partial": "일부 완료",
-    "failed": "실패",
-    "failed_isolated": "일부 읽기 실패",
-    "warning": "확인 필요",
-    "notice": "알림",
-    "pass": "이상 없음",
-}
 STEP_COUNT_KEYS = (
     "artifact_count",
     "match_count",
@@ -442,10 +445,10 @@ def report_decision_lines(decisions: object, limit: int = REPORT_DECISION_LIMIT)
     omitted rows are counted, never dropped silently.
     """
     rows = [str(item) for item in decisions] if isinstance(decisions, list) else []
-    shown = sorted(rows, key=lambda item: " [알림]: " in item)[:limit]
+    shown = sorted(rows, key=lambda item: f" [{LEVEL_LABELS['notice']}]: " in item)[:limit]
     lines = [f"- {item}" for item in shown]
     if len(rows) > len(shown):
-        lines.append(f"- … {len(rows) - len(shown)} 건 더 있음: rapidtriage-run-summary.json의 `steps`를 보세요.")
+        lines.append(f"- 나머지 {len(rows) - len(shown)}건은 표시하지 않음. `rapidtriage-run-summary.json`의 `steps`에 모두 있음")
     return lines
 
 
@@ -453,41 +456,39 @@ def build_processing_decision_rows(steps: object, processing: Mapping[str, objec
     rows: list[str] = []
     caps = processing.get("caps", {}) if isinstance(processing.get("caps"), Mapping) else {}
     if processing.get("read_only"):
-        rows.append("읽기 전용으로 처리해 추출 단계를 건너뛰었을 수 있습니다.")
+        rows.append("읽기 전용으로 실행해 추출 단계를 건너뛰었을 수 있음")
     if processing.get("dry_run"):
-        rows.append("미리보기만 실행해 추출 파일을 저장하지 않았습니다.")
+        rows.append("시험 실행이라 증거를 추출해 쓰지 않고 대상만 미리 확인함")
     max_extract = int(caps.get("max_extract_size_bytes") or 0)
     max_files = int(caps.get("max_file_count") or 0)
     if max_extract:
-        rows.append(f"추출 크기를 {max_extract:,}바이트로 제한했습니다.")
+        rows.append(f"추출 크기 상한 {max_extract:,}바이트를 적용함")
     if max_files:
-        rows.append(f"추출 파일 수를 {max_files:,}개로 제한했습니다.")
+        rows.append(f"추출 파일 수 상한 {max_files:,}개를 적용함")
     if processing.get("reused_outputs"):
-        reused = ", ".join(str(item) for item in processing.get("reused_outputs", []))
-        rows.append(f"이전 처리의 결과를 다시 썼습니다: {reused}. 처리 시각을 비교할 때 주의하세요.")
+        reused = ", ".join(step_label(item) for item in processing.get("reused_outputs", []))
+        rows.append(f"이전 산출물을 재사용함: {reused}. 실행 결과끼리 비교할 때는 시각을 확인해야 함")
 
     if not isinstance(steps, list):
         return rows
     for step in steps:
         if not isinstance(step, Mapping):
             continue
-        name = str(step.get("name") or "step")
+        name = step_label(step.get("name") or "step")
         status = str(step.get("status") or "")
         if status in {"skipped", "reused"}:
-            rows.append(f"{step_label(name)}: {STATUS_LABELS[status]}")
+            reason = message_text(step.get("disabled_reason") or step.get("plan_reason"))
+            rows.append(f"{name}: {label(STATUS_LABELS, status)}{f' ({reason})' if reason else ''}")
         skip_reasons = step.get("skip_reasons")
         if isinstance(skip_reasons, Mapping) and skip_reasons:
-            reasons = ", ".join(f"{key}={value}" for key, value in skip_reasons.items())
-            rows.append(f"{step_label(name)} 건너뛴 사유: {reasons}")
+            rows.append(f"{name} 건너뛴 사유: {counts_text(skip_reasons, SKIP_REASON_LABELS)}")
         warning_messages = step.get("warning_messages")
         if isinstance(warning_messages, list):
-            # The step's own level word (notice/warning/failed), not "warning" for all.
+            # WHY: the step's own level word, so a notice (no evidence rows found) is not read as a parser failure.
             level = str(step.get("warning_level") or "none")
-            level = "notice" if level == "none" else level
-            for message in warning_messages[:3]:
-                if str(message).endswith(NO_ROWS_NOTICE):
-                    continue
-                rows.append(f"{step_label(name)} [{LEVEL_LABELS.get(level, level)}]: {message}")
+            level = label(LEVEL_LABELS, "notice" if level == "none" else level)
+            shown = (message_text(message, step=step.get("name")) for message in warning_messages[:3])
+            rows.extend(f"{name} [{level}]: {message}" for message in shown if message != NO_ROWS_NOTICE)
     return list(dict.fromkeys(rows))
 
 
@@ -528,26 +529,24 @@ def build_key_hit_rows(
             if not isinstance(hit, dict):
                 continue
             rows.append(
-                f"침해지표 `{hit.get('value')}` (`{hit.get('type')}`, 규칙 `{hit.get('rule_id')}`)"
+                f"IOC `{hit.get('value')}` (`{hit.get('type')}`, 규칙 `{hit.get('rule_id')}`)"
             )
 
     for item in docs_payload.get("results", [])[:3]:
         if not isinstance(item, dict):
             continue
         keywords = ", ".join(str(keyword) for keyword in item.get("matched_keywords", []))
-        rows.append(f"문서 `{item.get('path')}` 키워드 {keywords or '없음'}")
+        rows.append(f"문서 `{item.get('path')}`: 키워드 {keywords or '없음'}")
 
     for item in files_payload.get("candidates", [])[:2]:
         if not isinstance(item, dict):
             continue
-        rows.append(
-            f"파일 `{item.get('path')}` 분류 {', '.join(str(value) for value in item.get('categories', []))}"
-        )
+        rows.append(f"파일 후보 `{item.get('path')}`: 범주 {labels(CATEGORY_LABELS, item.get('categories', []))}")
 
     for kind, payload in artifact_payloads.items():
         artifact_count = int(payload.get("summary", {}).get("artifact_count", 0))
         if artifact_count:
-            rows.append(f"{step_label(kind)} {artifact_count:,}건")
+            rows.append(f"{step_label(kind)}: 아티팩트 {artifact_count:,}건")
 
     events = timeline_payload.get("events", [])
     if isinstance(events, list):
@@ -555,7 +554,7 @@ def build_key_hit_rows(
             if not isinstance(event, dict):
                 continue
             rows.append(
-                f"타임라인 `{event.get('timestamp')}` `{event.get('event_type')}` `{event.get('path')}`"
+                f"타임라인 `{event.get('timestamp')}` `{event.get('event_type')}`: `{event.get('path')}`"
             )
     return rows[:12]
 
@@ -593,9 +592,9 @@ def artifact_reading_label(details: object) -> str:
             bits.append(f"시각: {details.get('timestamp')}")
     body = str(details.get("recycle_body_status") or "")
     if body:
-        label = RECYCLE_BODY_LABELS.get(body, body)
+        text = RECYCLE_BODY_LABELS.get(body, body)
         payload = str(details.get("paired_payload_path") or "")
-        bits.append(f"{label}: {Path(payload).name}" if body == "present" and payload else label)
+        bits.append(f"{text}: {Path(payload).name}" if body == "present" and payload else text)
     return ", ".join(bits)
 
 
@@ -647,7 +646,7 @@ def append_related_document_rows(lines: list[str], rows: object) -> None:
             if not isinstance(item, dict):
                 continue
             lines.append(
-                f"- `{item['path']}` ({item['kind']}) 키워드 {', '.join(item['matched_keywords']) or '없음'}"
+                f"- `{item['path']}` 형식 {item['kind']}, 키워드 {', '.join(item['matched_keywords']) or '없음'}"
             )
             lines.append(f"  - 미리보기: {item['preview']}")
     else:
@@ -659,11 +658,11 @@ def candidate_modified_text(item: Mapping[str, object]) -> str:
     mtime is never printed as "modified"."""
     fs_modified = item.get("fs_modified_at")
     if fs_modified:
-        return f"수정 시각: {fs_modified}"
+        return f"수정 시각 {fs_modified}"
     origin = str(item.get("modified_at_origin") or "")
     if origin == "acquisition-copy" or "fs_modified_at" in item:
         return "수정 시각: 취득 사본(원본 아님)"
-    return f"수정 시각: {item.get('modified_at')}"
+    return f"수정 시각 {item.get('modified_at')}"
 
 
 def append_candidate_rows(lines: list[str], rows: object) -> None:
@@ -672,7 +671,8 @@ def append_candidate_rows(lines: list[str], rows: object) -> None:
             if not isinstance(item, dict):
                 continue
             lines.append(
-                f"- `{item['path']}` 분류 {', '.join(item['categories'])}, {item['size']:,}바이트, {candidate_modified_text(item)}"
+                f"- `{item['path']}` 범주 {labels(CATEGORY_LABELS, item['categories'])}, 크기 {item['size']:,}바이트,"
+                f" {candidate_modified_text(item)}"
             )
     else:
         lines.append("- 없음")
@@ -683,7 +683,7 @@ def append_artifact_rows(lines: list[str], rows: object) -> None:
         for item in rows:
             if not isinstance(item, dict):
                 continue
-            reading = "" if item["supported"] is not False else " (읽기를 지원하지 않음)"
+            reading = "" if item["supported"] is not False else " — 지원하지 않는 항목"
             reading += f" — {item['reading']}" if item.get("reading") else ""
             lines.append(
                 f"- [{step_label(item['kind'])}] `{item['artifact_type']}` `{item['path']}`{reading}"
@@ -699,7 +699,7 @@ def append_timeline_section_rows(lines: list[str], rows: object) -> None:
                 continue
             zone = " (시간대 미확정: 오프셋 없는 현지 시각 원문)" if item.get("timezone") in LOCAL_TIMEZONE_LABELS else ""
             lines.append(
-                f"- `{item['timestamp']}`{zone} `{item['source']}` `{item['event_type']}` `{item['path']}` — {item['summary']}"
+                f"- `{item['timestamp']}`{zone} `{item['source']}` `{item['event_type']}` `{item['path']}` — {event_text(item['summary'])}"
             )
     else:
         lines.append("- 없음")
@@ -710,26 +710,26 @@ def append_extract_section(lines: list[str], section: Mapping[str, object]) -> N
         [
             section["title"],
             "",
-            f"- 폴더: `{section['output_dir']}`",
+            f"- 추출 폴더: `{section['output_dir']}`",
             f"- 선택 {section['selected_count']}, 추출 {section['extracted_count']}, 건너뜀 {section['skipped_count']}",
         ]
     )
 
     entries = section.get("entries", [])
     if isinstance(entries, list) and entries:
-        lines.append("- 추출한 파일(처음 10개):")
+        lines.append("- 추출한 항목(처음 10건):")
         for item in entries[:10]:
             if not isinstance(item, dict):
                 continue
             lines.append(
-                f"  - `{item.get('original_path')}` -> `{item.get('extracted_path')}` sha256=`{item.get('sha256')}`"
+                f"  - `{item.get('original_path')}` → `{item.get('extracted_path')}` SHA-256 `{item.get('sha256')}`"
             )
 
     skipped = section.get("skipped", [])
     if isinstance(skipped, list) and skipped:
-        lines.append("- 건너뛴 파일(처음 10개):")
+        lines.append("- 건너뛴 항목(처음 10건):")
         for item in skipped[:10]:
             if not isinstance(item, dict):
                 continue
-            lines.append(f"  - `{item.get('original_path')}` 사유 {item.get('reason')}")
+            lines.append(f"  - `{item.get('original_path')}`: {label(SKIP_REASON_LABELS, item.get('reason'))}")
     lines.append("")

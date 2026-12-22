@@ -406,7 +406,7 @@ When you use `rapidtriage run`, the Windows collectors are wired into the case w
 - Extracts are staged per source, verified against their size and SHA-256, and published after the input identity check. Resume also checks previously published extracts. Preserve the checkpoint and its adjacent `rapidtriage-carve.checkpoint.jsonl` progress file together when moving an interrupted run. The journal records individual file results and is folded into the checkpoint when a run finishes.
 - `rapidtriage run --carve` attaches the same bounded stage to a triage run and records it in run checkpoints and the summary JSON.
 
-Carving here is a bounded triage aid: it does not know whether bytes came from unallocated space, and `validated` means signature/length consistency — not file-content verification.
+Carving here is a bounded triage aid: it does not know whether bytes came from unallocated space, and `partial` means only the signature or declared length was checked — not the file content.
 
 ## macOS System Artifacts
 
@@ -572,10 +572,12 @@ The report citation manager also emits `report_citation_report_grade_validation_
 
 The console's 보고서 내보내기… always writes the `legal-handoff` template. Other templates are available through the API (`template` of `POST /api/runs/{run_id}/case-report`):
 
-- `legal-handoff`: balanced narrative plus hashes.
-- `executive-summary`: shorter decision-maker framing with evidence details.
-- `technical-appendix`: includes processing warning context.
-- `hash-only`: focuses on submission evidence hashes.
+- `legal-handoff` (법률 검토용): balanced narrative plus hashes.
+- `executive-summary` (요약 보고서): shorter decision-maker framing with evidence details.
+- `technical-appendix` (기술 부록 포함): includes processing warning context.
+- `hash-only` (해시 목록): focuses on submission evidence hashes.
+
+The reports are written in Korean. The code of a step or output stands in parentheses after its Korean name, so its row can be found in the JSON outputs, which keep the codes.
 
 ### Undoing a verdict (`Z`)
 
@@ -714,7 +716,7 @@ rapidtriage report-numbers ./rapidtriage-case-report.md --case ./rapidtriage-cas
   --manifest ./rapidtriage-submission-manifest.json --run-summary ./rapidtriage-run-summary.json
 ```
 
-Count and size lines the generator writes from records (`검토 항목 수`, `보고서 포함 후보 수`, `해시 산출 항목 수`, `해시 산출 제외 항목 수`, the Korean template's equivalents, `Processing warning count`, and each evidence item's `크기: N bytes`) must equal their record; any difference prints the line, the record path and the recorded value and exits 1. A record a line needs but that was not given makes the verdict `incomplete`. Every other number in the prose (scope, conclusion, analyst notes) is listed as `typed` when no value of the given records shows as that number, for a person to check by hand; `recorded` only means some record value matches and can be a coincidence. Code spans (paths, hashes, IDs), dates and times, heading numbers, bare years and bare single digits are not listed. `--json` prints the full result.
+Count and size lines the generator writes from records (`검토 항목 수`, `보고서 포함 후보 수`, `해시 산출 항목 수`, `해시 산출 제외 항목 수`, the Korean template's equivalents, `처리 경고 수`, and each evidence item's `크기: N바이트`) must equal their record; any difference prints the line, the record path and the recorded value and exits 1. A record a line needs but that was not given makes the verdict `incomplete`. Every other number in the prose (scope, conclusion, analyst notes) is listed as `typed` when no value of the given records shows as that number, for a person to check by hand; `recorded` only means some record value matches and can be a coincidence. Code spans (paths, hashes, IDs), dates and times, heading numbers, bare years and bare single digits are not listed. `--json` prints the full result.
 
 ## Security Notes
 

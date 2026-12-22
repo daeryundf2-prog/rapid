@@ -22,6 +22,20 @@ from .report_markdown import (
 )
 from .report_pdf import render_report_pdf
 from .report_run_record import run_record_sections
+from .report_text import (
+    LEVEL_LABELS,
+    MODE_LABELS,
+    PROFILE_LABELS,
+    REVIEW_LABELS,
+    SOURCE_KIND_LABELS,
+    STATUS_LABELS,
+    event_text,
+    label,
+    step_text,
+    yes_no,
+)
+from .reporting import cap_text, processing_warning_lines
+from .submission import SKIP_REASON_LABELS
 
 CASE_REPORT_EXPORTS = {
     "md": "rapidtriage-case-report.md",
@@ -36,6 +50,7 @@ RUN_FOLDER_FILES = (
     ("rapidtriage-submission-manifest.audit.json", "제출 해시 매니페스트 생성 감사 기록"),
     ("rapidtriage-run-report.md", "자동 분석 요약 보고서"),
 )
+DEFAULT_REPORT_TITLE = "디지털 증거 분석 보고서"
 RUN_FOLDER_NOTE = "아래 파일은 처리 작업 폴더에 있으며 이 보고서에 포함되지 않음. 함께 제출하려면 따로 첨부해야 함."
 
 
@@ -55,7 +70,7 @@ def build_case_report_markdown(
     engines and source hashes; what neither it nor ``run_summary`` records is printed as unknown.
     ``attachments`` lists the files delivered or kept beside the report, ``attachments_note`` where."""
     metadata = metadata or {}
-    case_title = str(metadata.get("title") or case_payload.get("title") or "rapidtriage case report")
+    case_title = str(metadata.get("title") or case_payload.get("title") or DEFAULT_REPORT_TITLE)
     case_id = str(metadata.get("case_number") or case_payload.get("case_id") or "")
     template = str(metadata.get("template") or "legal-handoff")
     if template == KOREAN_EXPERT_TEMPLATE_ID:
@@ -69,14 +84,14 @@ def build_case_report_markdown(
     investigator = str(metadata.get("investigator") or "")
     organization = str(metadata.get("organization") or "")
     requester = str(metadata.get("requester") or "")
-    scope = str(metadata.get("scope") or "검토 대상으로 지정된 증거 파일과 rapidtriage 분석 산출물을 기준으로 작성함.")
-    conclusion = str(metadata.get("conclusion") or "검토 결과 및 증거 해시는 아래 항목과 같음.")
+    scope = str(metadata.get("scope") or "검토 대상으로 지정된 증거 파일과 Rapid 분석 산출물을 기준으로 작성함.")
+    conclusion = str(metadata.get("conclusion") or "검토 결과와 증거 해시는 제4장과 제5장에 적음.")
 
     lines = [
         "# 디지털 포렌식 분석 보고서",
         "",
-        f"> Report template: {markdown_code(template)}",
-        f"> Noise policy: {template_noise_policy(template)}",
+        f"> 보고서 양식: {template_name(template)}",
+        f"> 담긴 내용: {template_scope(template)}",
         "",
         "## 1. 사건 정보",
         "",
@@ -100,9 +115,9 @@ def build_case_report_markdown(
     if template == "executive-summary":
         lines.extend(
             [
-                "## Executive summary",
+                "## 요약",
                 "",
-                "This report highlights reviewed evidence selected for decision-makers. Technical hash details remain attached to each evidence item.",
+                "검토를 거쳐 보고서에 넣기로 한 증거를 중심으로 정리함. 증거별 해시는 제5장에 있음.",
                 "",
             ]
         )
@@ -111,7 +126,7 @@ def build_case_report_markdown(
         [
             "## 2. 분석 대상 및 범위",
             "",
-            f"- 분석 모드: {markdown_code(run_summary.get('mode', ''))}",
+            f"- 분석 모드: {coded(MODE_LABELS, run_summary.get('mode', ''))}",
             f"- 원본/분석 루트: {markdown_code(run_summary.get('root', ''))}",
             f"- 분석 범위 루트: {markdown_code(run_summary.get('scan_scope_root', ''))}",
             f"- 산출물 디렉터리: {markdown_code(run_summary.get('output_dir', ''))}",
@@ -124,7 +139,7 @@ def build_case_report_markdown(
     )
 
     if template == "executive-summary":
-        lines.append("- 상세 parser/output 경로는 executive summary에서 생략함. 필요 시 technical appendix 템플릿을 생성해 검증한다.")
+        lines.append("- 단계별 산출물 경로는 요약 보고서에서 생략함. 필요하면 기술 부록 양식으로 보고서를 만들어 확인해야 함.")
     else:
         _append_step_lines(lines, run_summary)
     lines.extend(run_record_sections(run_summary, run_audit, number="3"))
@@ -146,10 +161,10 @@ def build_case_report_markdown(
             "",
         ]
     )
-    lines.extend(["### IOC/Indicator review pivots", ""])
-    lines.extend(_review_pivot_lines(build_case_indicator_rows(case_payload), "- 저장된 indicator 리뷰 항목 없음."))
-    lines.extend(["### A/B compare review pivots", ""])
-    lines.extend(_review_pivot_lines(build_case_compare_rows(case_payload), "- 저장된 compare 리뷰 항목 없음."))
+    lines.extend(["### 검토한 지표(IOC)", ""])
+    lines.extend(_review_pivot_lines(build_case_indicator_rows(case_payload), "- 검토한 지표 없음"))
+    lines.extend(["### 검토한 파일 비교(A/B)", ""])
+    lines.extend(_review_pivot_lines(build_case_compare_rows(case_payload), "- 검토한 파일 비교 없음"))
 
     lines.extend(["## 5. 제출 증거 및 해시값", ""])
     items = submission_manifest.get("items")
@@ -192,21 +207,22 @@ def _append_step_lines(lines: list[str], run_summary: Mapping[str, object]) -> N
         # WHY: evidence (N4) of each step's own duration is its plan-derived duration_ms, reused as-is.
         duration_ms = step.get("duration_ms")
         duration_suffix = (
-            f", 소요={int(duration_ms) / 1000:.1f}s" if isinstance(duration_ms, int) else ""
+            f", 소요 {int(duration_ms) / 1000:.1f}초" if isinstance(duration_ms, int) else ""
         )
+        output_suffix = f", 산출물 {markdown_code(step['output'])}" if step.get("output") else ""
         lines.append(
-            f"- {markdown_code(step.get('name'))}: {markdown_text(step.get('status'))} "
-            f"(output={markdown_code(step.get('output', ''))}{duration_suffix})"
+            f"- {step_text(step.get('name'))}: {markdown_text(label(STATUS_LABELS, step.get('status')))}"
+            f"{output_suffix}{duration_suffix}"
         )
-    if not any(line.startswith("- `") for line in lines[-20:]):
+    if not any(isinstance(step, Mapping) for step in run_summary.get("steps", [])):
         lines.append("- 절차 정보 없음")
 
 
 def _review_pivot_lines(rows: list[dict[str, object]], empty: str) -> list[str]:
     lines = [
-        f"- {markdown_code(item.get('summary'))} status={markdown_code(item.get('status'))}"
-        f" report={item.get('include_in_report')} tags={markdown_text(item.get('tags') or '없음')}"
-        f" note={markdown_text(item.get('note') or '없음')}"
+        f"- {markdown_code(item.get('summary'))}: {markdown_text(label(REVIEW_LABELS, item.get('status')))},"
+        f" 보고서 포함 {yes_no(item.get('include_in_report'))}, 태그 {markdown_text(item.get('tags') or '없음')},"
+        f" 메모 {markdown_text(item.get('note') or '없음')}"
         for item in rows
     ]
     return [*(lines or [empty]), ""]
@@ -218,14 +234,14 @@ def _evidence_item_lines(index: int, item: Mapping[str, object]) -> list[str]:
     review = item.get("review") if isinstance(item.get("review"), Mapping) else {}
     source_hits = extract_source_hit_notes(str(item.get("note") or ""))
     lines = [
-        f"### 5.{index}. {markdown_text(item.get('summary') or evidence.get('name') or 'Evidence')}",
+        f"### 5.{index}. {markdown_text(event_text(item.get('summary') or evidence.get('name') or '증거'))}",
         "",
         f"- 북마크 ID: {markdown_code(item.get('bookmark_id', ''))}",
         f"- 파일명: {markdown_code(evidence.get('name', ''))}",
         f"- 경로: {markdown_code(evidence.get('path', ''))}",
-        f"- 크기: {evidence.get('size', 0)} bytes",
+        f"- 크기: {evidence.get('size', 0)}바이트",
         *modified_time_lines(evidence),
-        f"- 검토 상태: {markdown_code(review.get('status', ''))}",
+        f"- 검토 상태: {markdown_text(label(REVIEW_LABELS, review.get('status') or 'unreviewed'))}",
         f"- 태그: {markdown_text(', '.join(str(tag) for tag in item.get('tags', [])) or '없음')}",
         f"- 분석자 메모: {markdown_text(item.get('note') or '없음')}",
     ]
@@ -233,23 +249,23 @@ def _evidence_item_lines(index: int, item: Mapping[str, object]) -> list[str]:
     if record_time_line:
         lines.append(record_time_line)
     if source_hits:
-        lines.append("- Source-search cited hits:")
+        lines.append("- 원문 검색에서 인용한 결과:")
         for hit in source_hits:
-            lines.append(f"  - Citation: {markdown_text(hit.get('citation', ''))}")
+            lines.append(f"  - 인용: {markdown_text(hit.get('citation', ''))}")
             if hit.get("source_type"):
-                lines.append(f"    - Source type: {markdown_code(hit.get('source_type'))}")
+                lines.append(f"    - 검색 위치: {label(HIT_SOURCE_LABELS, hit.get('source_type'))}")
             if hit.get("structured_citation"):
-                lines.append(f"    - Structured citation: {markdown_text(hit.get('structured_citation'))}")
+                lines.append(f"    - 상세 인용: {markdown_text(hit.get('structured_citation'))}")
             if hit.get("source_locator"):
-                lines.append(f"    - Source locator: {markdown_code(hit.get('source_locator'))}")
+                lines.append(f"    - 원본 위치: {markdown_code(hit.get('source_locator'))}")
             if hit.get("matched_terms"):
-                lines.append(f"    - Matched terms: {markdown_text(hit.get('matched_terms'))}")
+                lines.append(f"    - 일치한 검색어: {markdown_text(hit.get('matched_terms'))}")
             if hit.get("result_hash"):
-                lines.append(f"    - Result hash: {markdown_code(hit.get('result_hash'))}")
+                lines.append(f"    - 결과 해시: {markdown_code(hit.get('result_hash'))}")
             if hit.get("snippet"):
-                lines.append(f"    - Snippet: {markdown_text(hit.get('snippet'))}")
+                lines.append(f"    - 원문 일부: {markdown_text(hit.get('snippet'))}")
             if hit.get("review_hint"):
-                lines.append(f"    - Review hint: {markdown_text(hit.get('review_hint'))}")
+                lines.append(f"    - 확인할 점: {markdown_text(hit.get('review_hint'))}")
     lines.extend(
         [
             f"- MD5: {markdown_code(hashes.get('md5', ''))}",
@@ -266,7 +282,7 @@ def _skipped_item_lines(submission_manifest: Mapping[str, object]) -> list[str]:
     if not isinstance(skipped, list) or not skipped:
         return ["- 없음"]
     return [
-        f"- {markdown_code(item.get('path', ''))}: {markdown_text(item.get('reason', ''))}"
+        f"- {markdown_code(item.get('path', ''))}: {markdown_text(label(SKIP_REASON_LABELS, item.get('reason', '')))}"
         for item in skipped
         if isinstance(item, Mapping)
     ]
@@ -278,27 +294,20 @@ def _technical_appendix_lines(run_summary: Mapping[str, object]) -> list[str]:
     warnings = processing.get("warnings") if isinstance(processing.get("warnings"), list) else []
     caps = processing.get("caps") if isinstance(processing.get("caps"), Mapping) else {}
     lines = [
-        "## 9. Technical appendix",
+        "## 9. 기술 부록",
         "",
-        f"- Processing profile: {markdown_code(processing.get('profile_label', ''))}",
-        f"- Processing warning count: {processing.get('warning_count', 0)}",
-        f"- Highest warning level: {markdown_code(processing.get('highest_warning_level', 'none'))}",
-        f"- Max extract bytes: {markdown_code(caps.get('max_extract_size_bytes', 0))}",
-        f"- Max extract files: {markdown_code(caps.get('max_file_count', 0))}",
-        f"- Source kind: {markdown_code(source.get('kind', ''))}",
-        f"- Source path: {markdown_code(source.get('source_path', ''))}",
-        f"- Scan scope root: {markdown_code(run_summary.get('scan_scope_root', ''))}",
+        f"- 처리 방식: {markdown_text(label(PROFILE_LABELS, processing.get('profile_label') or 'unknown'))}",
+        f"- 처리 경고 수: {processing.get('warning_count', 0)}",
+        f"- 가장 높은 경고 수준: {markdown_text(label(LEVEL_LABELS, processing.get('highest_warning_level', 'none')))}",
+        f"- 추출 크기 상한: {cap_text(caps.get('max_extract_size_bytes'), '바이트')}",
+        f"- 추출 파일 수 상한: {cap_text(caps.get('max_file_count'), '개')}",
+        f"- 입력 종류: {markdown_text(label(SOURCE_KIND_LABELS, source.get('type') or '미기재'))}",
+        f"- 입력 경로: {markdown_code(source.get('source_path', ''))}",
+        f"- 분석 범위 루트: {markdown_code(run_summary.get('scan_scope_root', ''))}",
         "",
     ]
     if warnings:
-        lines.extend(["### 9.1 Processing warnings", ""])
-        for item in warnings[:20]:
-            if isinstance(item, Mapping):
-                lines.append(
-                    f"- {markdown_code(item.get('step', ''))} [{markdown_text(item.get('level', ''))}]: "
-                    f"{markdown_text(item.get('message', ''))}"
-                )
-        lines.append("")
+        lines.extend(["### 9.1 처리 경고", "", *processing_warning_lines(warnings), ""])
     return lines
 
 
@@ -334,15 +343,27 @@ def modified_time_lines(evidence: Mapping[str, object]) -> list[str]:
     return lines
 
 
-def template_noise_policy(template: str) -> str:
-    policies = {
-        "executive-summary": "decision-maker view; parser paths and low-level step output are intentionally summarized.",
-        "legal-handoff": "balanced handoff; includes procedure and evidence hashes while avoiding raw JSON dumps.",
-        "technical-appendix": "fuller technical appendix; includes processing caps, warnings, source path, and parser context.",
-        "hash-only": "hash appendix only; omits narrative analysis and most metadata.",
-        "korean-expert": "court-submission draft; 감정서 structure with CoC, tool validation, legal checklist, and limitations.",
-    }
-    return policies.get(template, policies["legal-handoff"])
+HIT_SOURCE_LABELS = {"docs-index": "문서 색인", "source-search": "원본 파일"}
+TEMPLATES = {
+    "executive-summary": ("요약 보고서", "검토를 마친 증거 중심. 단계별 산출물 경로는 생략함"),
+    "legal-handoff": ("법률 검토용", "분석 절차와 증거 해시를 함께 담음. 원시 JSON은 싣지 않음"),
+    "technical-appendix": ("기술 부록 포함", "법률 검토용 내용에 처리 상한, 경고, 입력 경로를 더함"),
+    "hash-only": ("해시 목록", "제출 증거의 해시와 처리 기록만 담음. 분석 내용은 싣지 않음"),
+}
+
+
+def template_name(template: str) -> str:
+    return TEMPLATES[template][0] if template in TEMPLATES else markdown_code(template)
+
+
+def template_scope(template: str) -> str:
+    return TEMPLATES.get(template, TEMPLATES["legal-handoff"])[1]
+
+
+def coded(table: Mapping[str, str], code: object) -> str:
+    """The Korean label and the code; the code alone when it has no label."""
+    shown = label(table, code)
+    return markdown_code(code) if shown == str(code) else f"{shown} ({markdown_code(code)})"
 
 
 _SOURCE_HIT_FIELDS = (
@@ -444,7 +465,7 @@ def build_hash_only_report(
             hashes = evidence.get("hashes") if isinstance(evidence.get("hashes"), Mapping) else {}
             lines.extend(
                 [
-                    f"### 2.{index}. {markdown_text(item.get('summary') or evidence.get('name') or 'Evidence')}",
+                    f"### 2.{index}. {markdown_text(event_text(item.get('summary') or evidence.get('name') or '증거'))}",
                     "",
                     f"- 경로: {markdown_code(evidence.get('path', ''))}",
                     f"- MD5: {markdown_code(hashes.get('md5', ''))}",
@@ -528,7 +549,7 @@ def build_case_report_export_manifest(paths: Mapping[str, Path]) -> dict[str, ob
 
 
 def render_case_report_html(markdown: str) -> str:
-    title = "Rapid Case Report"
+    title = DEFAULT_REPORT_TITLE
     body: list[str] = []
     in_list = False
     in_code = False
@@ -602,7 +623,7 @@ def render_case_report_html(markdown: str) -> str:
             "</style>",
             "</head>",
             "<body><main>",
-            '<p class="meta">Generated by Rapid. Verify source evidence and hashes before legal submission.</p>',
+            '<p class="meta">Rapid로 만든 보고서입니다. 법원·수사기관에 제출하기 전에 원본 증거와 해시를 대조하십시오.</p>',
             *body,
             "</main></body></html>",
             "",
@@ -760,9 +781,9 @@ def docx_core_properties() -> str:
         'xmlns:dcterms="http://purl.org/dc/terms/" '
         'xmlns:dcmitype="http://purl.org/dc/dcmitype/" '
         'xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">'
-        "<dc:title>RapidTriage Case Report</dc:title>"
-        "<dc:creator>RapidTriage</dc:creator>"
-        "<cp:lastModifiedBy>RapidTriage</cp:lastModifiedBy>"
+        "<dc:title>디지털 포렌식 분석 보고서</dc:title>"
+        "<dc:creator>Rapid</dc:creator>"
+        "<cp:lastModifiedBy>Rapid</cp:lastModifiedBy>"
         "</cp:coreProperties>"
     )
 
@@ -789,6 +810,6 @@ DOCX_RELS = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 
 DOCX_APP_PROPERTIES = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/extended-properties" xmlns:vt="http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes">
-  <Application>RapidTriage</Application>
+  <Application>Rapid</Application>
 </Properties>
 """
