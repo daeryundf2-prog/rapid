@@ -21,7 +21,7 @@ CONVERSATION_CHILD_KEYS = ("mapping", "messages", "chat_messages", "turns", "ite
 def parse_ai_export_payloads(text: str, *, suffix: str) -> list[Any]:
     if suffix == ".jsonl":
         payloads: list[Any] = []
-        for line in text.splitlines()[:MAX_AI_CONVERSATION_ROWS]:
+        for line in re.split(r"\r\n|\r|\n", text)[:MAX_AI_CONVERSATION_ROWS]:
             line = line.strip()
             if not line:
                 continue

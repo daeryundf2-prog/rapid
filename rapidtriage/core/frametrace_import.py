@@ -193,7 +193,7 @@ def read_video_index(package_dir: Path) -> list[dict[str, object]]:
     if jsonl_path.is_file():
         if jsonl_path.stat().st_size > VIDEO_INDEX_LIMIT_BYTES:
             raise FrametraceImportError(f"{VIDEO_JSONL_NAME} exceeds bounded-read limit")
-        for line in jsonl_path.read_text(encoding="utf-8").splitlines():
+        for line in jsonl_path.read_text(encoding="utf-8").split("\n"):
             if not line.strip():
                 continue
             try:

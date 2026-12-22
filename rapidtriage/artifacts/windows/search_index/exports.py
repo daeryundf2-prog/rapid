@@ -5,6 +5,7 @@ from __future__ import annotations
 import csv
 import io
 import json
+import re
 from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import BinaryIO
@@ -156,7 +157,7 @@ def iter_json_rows(data: bytes, *, json_lines: bool) -> Iterable[Mapping[str, ob
     except UnicodeError:
         return
     if json_lines:
-        for line in text.splitlines():
+        for line in re.split(r"[\r\n]", text):
             line = line.strip()
             if not line:
                 continue

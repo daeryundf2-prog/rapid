@@ -5,6 +5,7 @@ from __future__ import annotations
 import io
 import ipaddress
 import json
+import re
 from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import BinaryIO
@@ -67,7 +68,7 @@ def load_rows(path: Path, handle: BinaryIO) -> list[Mapping[str, object]]:
         try:
             # WHY: UTF-8 never encodes byte 0x0A inside a multi-byte sequence, so decoding each
             # "\n"-terminated byte line accepts exactly the files a whole-file decode accepts.
-            lines = (text for raw in handle for text in raw.decode("utf-8").splitlines())
+            lines = (text for raw in handle for text in re.split(r"[\r\n]", raw.decode("utf-8")))
             for line in lines:
                 if not line.strip():
                     continue
