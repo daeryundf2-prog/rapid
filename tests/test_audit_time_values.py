@@ -10,6 +10,7 @@ import zipfile
 from collections.abc import Iterable
 from contextlib import closing
 from pathlib import Path
+from typing import ClassVar
 
 from rapidtriage.artifacts.cloud.activity import normalize_google_location
 from rapidtriage.artifacts.generic.sticky_notes import collect_sticky_notes_sqlite
@@ -29,6 +30,7 @@ from rapidtriage.artifacts.windows.phone_link import decode_phone_time
 from rapidtriage.artifacts.windows.system.sqlite_inventory import (
     normalize_sqlite_time_value,
 )
+from rapidtriage.core.analysis.correlated_timeline import build_correlated_timeline
 from rapidtriage.core.archive_entry import list_archive_entries
 from rapidtriage.core.source_reader.previews import build_archived_source_preview
 from rapidtriage.core.timeline.detail_events import iter_artifact_detail_events
@@ -226,6 +228,24 @@ class ZipEntryTimeTests(TempCase):
         (row,) = collect_ai_service_export_artifacts(self.root)
         self.assertEqual((row.details["timestamp"], row.details["timestamp_timezone"]), wall)
         self.assertEqual((row.details["archive_entry_modified_at"], row.details["archive_entry_modified_at_timezone"]), wall)
+
+
+class ZoneClaimTests(TempCase):
+    """ISO 8601-1 4.3.13: a local time without a UTC offset designates no instant."""
+
+    WALL: ClassVar = {"timestamp": "2024-05-06T07:08:10", "timezone": "local-unknown"}
+
+    def test_search_timeline_does_not_call_a_wall_clock_utc(self) -> None:
+        matches = [
+            {"source": "timeline", "path": "a.jpg", "metadata": self.WALL},
+            {"source": "timeline", "path": "b", "metadata": {"timestamp": "2024-05-06T08:00:00+09:00"}},
+            {"source": "artifacts", "path": "c", "metadata": {"timestamp": "2024-05-06T09:00:00", "timestamp_timezone": "UTC"}},
+        ]
+        timeline = build_correlated_timeline(matches, max_events=10)
+        times = ["2024-05-05T23:00:00+00:00", "2024-05-06T09:00:00+00:00", "2024-05-06T07:08:10"]
+        self.assertEqual([event["timestamp"] for event in timeline["events"]], times)
+        summary = timeline["summary"]
+        self.assertEqual((summary["earliest_event_at"], summary["latest_event_at"], summary["missing_timezone_count"]), (*times[:2], 1))
 
 
 if __name__ == "__main__":
