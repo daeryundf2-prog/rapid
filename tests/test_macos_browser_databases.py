@@ -101,6 +101,55 @@ class BrowserEpochTests(_Temp):
         self.assertEqual((row.details["browser"], row.details["profile"], row.details["user"]), ("edge", "Profile 3", "sample"))
 
 
+class DamagedDatabaseTests(_Temp):
+    WRECKED = b"SQLite format 3\0" + b"\xff" * 4000
+
+    def damaged(self, relative: str) -> Path:
+        path = self.home / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(self.WRECKED)
+        return path
+
+    def test_unreadable_history_is_reported_and_the_profile_stays(self) -> None:
+        """sqlite.org/fileformat2: the 16-byte magic is no proof of a readable database. The storage of the profile is
+        still listed, the damaged file is named, and the next profile and browser are read."""
+        wrecked = [self.damaged(f"{SUPPORT}/{name}") for name in ("Google/Chrome/Default/History", "Firefox/Profiles/ab12.default/places.sqlite")]
+        wrecked.append(self.damaged("Library/Safari/History.db"))
+        self.sqlite(f"{SUPPORT}/Google/Chrome/Default/Cookies", "CREATE TABLE cookies (host_key TEXT)")
+        self.sqlite(
+            f"{SUPPORT}/Google/Chrome/Profile 1/History",
+            f"""
+            CREATE TABLE urls (id INTEGER PRIMARY KEY, url TEXT, title TEXT, visit_count INTEGER, last_visit_time INTEGER);
+            INSERT INTO urls VALUES (1, 'https://kept.example/', 'Kept', 1, {WEBKIT_US});
+            """,
+        )
+        rows = list(macos.collect_macos_browsers(self.home))
+        self.assertEqual(
+            [(r.artifact_type, r.details["browser"], r.details["profile"], r.details["user"]) for r in rows],
+            [
+                ("macos-browser-storage-inventory", "chrome", "Default", "sample"),
+                ("browser-parse-error", "chrome", "Default", "sample"),
+                ("macos-browser-history-downloads", "chrome", "Profile 1", "sample"),
+                ("browser-parse-error", "firefox", "ab12.default", "sample"),
+                ("browser-parse-error", "safari", "Default", "sample"),
+            ],
+        )
+        errors = [r for r in rows if r.artifact_type == "browser-parse-error"]
+        self.assertEqual([Path(r.path) for r in errors], [path.resolve() for path in wrecked])
+        self.assertEqual({(r.provider, r.details["error_type"], r.details["parser_error"]) for r in errors}, {("macos-system-artifacts", "DatabaseError", True)})
+
+    def test_empty_history_keeps_the_storage_of_the_profile(self) -> None:
+        self.sqlite(f"{SUPPORT}/Google/Chrome/Default/History", "CREATE TABLE urls (id INTEGER PRIMARY KEY, url TEXT, title TEXT, visit_count INTEGER, last_visit_time INTEGER)")
+        self.sqlite(f"{SUPPORT}/Google/Chrome/Default/Cookies", "CREATE TABLE cookies (host_key TEXT)")
+        self.assertEqual([r.artifact_type for r in macos.collect_macos_browsers(self.home)], ["macos-browser-storage-inventory"])
+
+    def test_unreadable_quarantine_and_tcc_databases_are_reported(self) -> None:
+        wrecked = [self.damaged("Library/Preferences/com.apple.LaunchServices.QuarantineEventsV2"), self.damaged(f"{SUPPORT}/com.apple.TCC/TCC.db")]
+        rows = [r for r in macos.MacOsSystemArtifactsProvider().collect(self.home.parent.parent) if r.artifact_type == "collection-error"]
+        self.assertEqual([Path(r.path) for r in rows], [path.resolve() for path in wrecked])
+        self.assertEqual({(r.details["error_type"], r.details["parser_error"], r.details["collection_status"]) for r in rows}, {("DatabaseError", True, "unreadable-partial")})
+
+
 class SafariTests(_Temp):
     def test_items_without_visits_and_a_wrecked_database(self) -> None:
         path = self.sqlite(
