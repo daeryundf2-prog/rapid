@@ -105,6 +105,22 @@ class DamagedEntryTests(unittest.TestCase):
         [row] = self.rows(WIN10_HEADERS["win10"] + first)
         self.assertEqual((row["cache_decode_status"], row["cache_stopped_at_offset"]), ("decoded", ""))
 
+    def test_the_zero_filled_end_of_the_value_is_not_damage(self) -> None:
+        """``Win80.bin`` and ``Win10.bin`` of AppCompatCacheParser end with 6,886 and 11,350 zero bytes."""
+        for value in (WIN8_HEADER + win8_entry("C:\\a.exe", flags=2), WIN10_HEADERS["win10"] + win10_entry("C:\\a.exe")):
+            [row] = self.rows(value + bytes(4096))
+            self.assertEqual((row["cache_decode_status"], row["cache_stopped_at_offset"]), ("decoded", ""))
+
+    def test_fewer_entries_than_the_windows_10_header_counts(self) -> None:
+        for name, count_offset in (("win10", 0x24), ("win10-creators-update", 0x28)):
+            with self.subTest(name=name):
+                header = bytearray(WIN10_HEADERS[name])
+                struct.pack_into("<I", header, count_offset, 2)
+                body = win10_entry("C:\\a.exe")
+                [row] = self.rows(bytes(header) + body + bytes(64))
+                self.assertEqual((row["cache_decode_status"], row["cache_stopped_at_offset"]), ("fewer-entries-than-header", len(header) + len(body)))
+                self.assertEqual({row["cache_decode_status"] for row in self.rows(bytes(header) + body * 2)}, {"decoded"})
+
 
 if __name__ == "__main__":
     unittest.main()

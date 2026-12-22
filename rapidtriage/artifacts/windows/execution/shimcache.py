@@ -278,6 +278,8 @@ SHIMCACHE_LAYOUTS = (
     (SHIMCACHE_WIN10_STATS_SIZE, b"10ts", "win10"),
     (SHIMCACHE_WIN10_STATS_SIZE + 4, b"10ts", "win10-creators-update"),
 )
+# WHY: header format: only the Windows 10 and 11 headers count their entries (winreg-kb; AppCompatCacheParser ``ExpectedEntries``).
+WIN10_ENTRY_COUNT_OFFSETS = {"win10": 0x24, "win10-creators-update": 0x28}
 
 
 class EntryTableLayout(NamedTuple):
@@ -436,6 +438,9 @@ def decode_shimcache_value_data(data: bytes) -> tuple[list[dict[str, object]], d
     while position + SHIMCACHE_ENTRY_META_LEN <= len(data) and order < SHIMCACHE_MAX_ENTRIES:
         entry_magic = data[position : position + 4]
         if entry_magic not in {b"00ts", b"10ts"}:
+            # WHY: format rule: Windows leaves the unused end of the value zero; that is the end of the cache, not damage.
+            if not any(data[position:]):
+                break
             profile["decode_status"] = "entry-magic-mismatch"
             profile["stopped_at_offset"] = position
             return entries, profile
@@ -484,6 +489,12 @@ def decode_shimcache_value_data(data: bytes) -> tuple[list[dict[str, object]], d
         order += 1
         position = entry_start + entry_len
     profile["decode_status"] = "decoded" if entries else "no-entries"
+    count_offset = WIN10_ENTRY_COUNT_OFFSETS.get(str(profile["format"]))
+    if count_offset is not None:
+        profile["expected_entry_count"] = read_u32(data, count_offset)
+        if order < profile["expected_entry_count"]:
+            profile["decode_status"] = "fewer-entries-than-header"
+            profile["stopped_at_offset"] = position
     profile["entry_count"] = len(entries)
     profile["truncated_by_cap"] = order >= SHIMCACHE_MAX_ENTRIES and position < len(data)
     return entries, profile
