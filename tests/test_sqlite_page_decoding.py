@@ -70,6 +70,8 @@ class RecordDecodingTests(DatabaseCase):
     """SQLite file format 1.6 (B-tree pages), 2.1 (record format, serial types)."""
 
     ROWS: tuple[tuple[int, tuple[object, ...]], ...] = (
+        (-(1 << 63), (1, 2, 3, 4, 5)),
+        (-1, (5, 4, 3, 2, 1)),
         (1, (None, 0, 1, -2, 127)),
         (127, (-128, 128, -32768, 32767, 300)),
         (128, (-32769, 8388607, -8388608, 70000, -70000)),
@@ -232,6 +234,19 @@ class FreeblockTests(DatabaseCase):
         candidates = after["deleted_record_candidate_profile"]["candidates"]
         self.assertEqual([(c["rowid"], c["cell_offset"], c["cell_end_offset"]) for c in candidates], [(2, offsets[2], offsets[1])])
         self.assertEqual(values_of(candidates[0]["record_profile"]), [None, "https://example.test/2", 1002])
+
+    def test_candidate_rowid_is_signed(self) -> None:
+        page = self.page_with_freeblock_body(bytes([10]) + b"\xff" * 9 + bytes([4, 0, 23, 1]) + b"ghost\x03")
+        candidates = sqlite_page_profile(page_number=2, page=page, page_size=PAGE)["deleted_record_candidate_profile"]["candidates"]
+        self.assertEqual([c["rowid"] for c in candidates], [-1])
+
+    def page_with_freeblock_body(self, body: bytes) -> bytes:
+        page = bytearray(PAGE)
+        page[0] = 0x0D
+        struct.pack_into(">HHHB", page, 1, 100, 0, 900, 0)
+        struct.pack_into(">HH", page, 100, 0, 48)
+        page[104 : 104 + len(body)] = body
+        return bytes(page)
 
     def test_separate_freeblocks_are_chained_in_page_order(self) -> None:
         before, after = self.delete_and_profile(2, 5)
