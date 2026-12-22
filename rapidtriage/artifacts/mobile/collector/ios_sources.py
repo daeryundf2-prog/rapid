@@ -18,6 +18,7 @@ from ..helpers import (
     sqlite_table_names,
 )
 from ..ios import (
+    PLIST_READ_ERRORS,
     build_ios_backup_deep_parser_manifest,
     build_ios_backup_report_grade_validation_plan,
     build_ios_backup_root_profile,
@@ -138,9 +139,9 @@ def collect_ios_plist_metadata(path: Path) -> ArtifactRecord:
     try:
         payload = plistlib.loads(path.read_bytes())
         if isinstance(payload, Mapping):
-            validation["plist_parseable"] = True
             metadata = sanitize_ios_plist(payload)
-    except (OSError, plistlib.InvalidFileException, ValueError):
+            validation["plist_parseable"] = True
+    except PLIST_READ_ERRORS:
         metadata = {}
     return build_record(
         path,

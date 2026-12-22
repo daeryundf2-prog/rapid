@@ -10,21 +10,34 @@ import zipfile
 from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 
+from .._json_prefix import json_until_break
 from .._shared import CSV_EXTRA_FIELDS_KEY, mapping_field, normalize_key, optional_text
 
 
-def load_json(path: Path) -> object | None:
+def load_json(path: Path, *, errors: list[str] | None = None) -> object | None:
+    """The document of a JSON file; a damaged one gives None, or with ``errors`` what stands before the break."""
     try:
-        return json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        data = path.read_bytes()
+    except OSError as exc:
+        if errors is not None:
+            errors.append(f"json: {exc}")
         return None
+    return load_json_bytes(data, errors=errors)
 
 
-def load_json_bytes(data: bytes) -> object | None:
+def load_json_bytes(data: bytes, *, errors: list[str] | None = None) -> object | None:
+    """``load_json`` for bytes already read."""
+    problems: list[str] = []
     try:
-        return json.loads(data.decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError):
-        return None
+        text = data.decode("utf-8-sig")
+    except UnicodeDecodeError as exc:
+        problems.append(f"json: {exc}")
+        text = data.decode("utf-8-sig", errors="replace")
+    payload = json_until_break(text, problems)
+    if errors is None:
+        return None if problems else payload
+    errors.extend(problems)
+    return payload
 
 
 def load_csv_rows(path: Path, *, limit: int, errors: list[str] | None = None) -> list[Mapping[str, object]]:

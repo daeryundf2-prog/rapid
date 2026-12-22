@@ -7,7 +7,9 @@ AES-256 user salt, checksum salt, PBKDF2 rounds, user IV, master-key blob; one l
 
 from __future__ import annotations
 
+import csv
 import datetime as dt
+import hashlib
 import io
 import json
 import plistlib
@@ -15,6 +17,11 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from rapidtriage.artifacts.android.app_data_profile import (
+    build_android_app_data_profile,
+)
+from rapidtriage.artifacts.email.sources import emlx_trailer_metadata
+from rapidtriage.artifacts.macos import parse_launch_agent_plist
 from rapidtriage.artifacts.mobile import adb_backup, detect, helpers, loaders, roots
 from rapidtriage.artifacts.mobile.collector.exports import collect_mobile_export
 from rapidtriage.artifacts.mobile.collector.ios_sources import (
@@ -70,6 +77,15 @@ class MediaLinkTests(unittest.TestCase):
         self.assertEqual(self.link(media_reference="gone.jpg"), [("", "", ["unresolved-message-reference"], "unresolved-candidate")])
         self.assertEqual(self.link(text="IMG_0001.jpg"), [])
 
+    def test_a_name_inside_another_name_is_another_file(self) -> None:
+        """``1.jpg`` is not ``11.jpg``: a path or a name is matched at its ``/`` or ``\\`` borders."""
+        media = [{"media_path": "/DCIM/11.jpg"}, {"media_path": "C:\\export\\DCIM\\IMG_1.jpg.thumb"}]
+        for reference in ("1.jpg", "/DCIM/1.jpg", "IMG_1.jpg", "CIM/11.jpg.bak", "/"):
+            with self.subTest(reference=reference):
+                self.assertEqual([r["validation_status"] for r in build_message_media_links([{"media_reference": reference}], media)], ["unresolved-candidate"])
+        rows = build_message_media_links([{"media_reference": "dcim\\11.jpg"}], media)
+        self.assertEqual([(r["media_path"], r["matched_by"]) for r in rows], [("/DCIM/11.jpg", ["path-reference"])])
+
     def test_limit_counts_resolved_and_unresolved_links(self) -> None:
         messages = [{"message_id": str(n), "media_reference": ref} for n, ref in enumerate(("holiday.png", "gone.jpg", "voice.m4a"))]
         self.assertEqual([r["message_id"] for r in build_message_media_links(messages, self.MEDIA, limit=2)], ["0", "1"])
@@ -86,6 +102,34 @@ class NormalizerTests(unittest.TestCase):
         self.assertEqual(helpers.normalize_timestamp("2023-11-15T07:13:20+09:00"), "2023-11-15T07:13:20+09:00")
         self.assertEqual(helpers.normalize_timestamp("yesterday"), "yesterday")
         self.assertEqual(helpers.normalize_timestamp(None), "")
+
+    def test_microseconds_since_1601(self) -> None:
+        """Chromium ``base::Time`` (History ``urls.last_visit_time``, also on Android): microseconds since
+        1601-01-01 UTC, 11644473600 s before 1970. Larger counts (FILETIME 100 ns, Cocoa ns) stay verbatim."""
+        self.assertEqual(helpers.normalize_timestamp(13_344_473_600_000_000), INSTANT)
+        self.assertEqual(helpers.normalize_timestamp("13344473600123456"), "2023-11-14T22:13:20.123456+00:00")
+        for raw in ("133444736000000000", "721692800000000000"):
+            with self.subTest(raw=raw):
+                self.assertEqual(helpers.normalize_timestamp(raw), raw)
+
+    def test_compact_dates_are_no_epoch(self) -> None:
+        self.assertEqual(helpers.normalize_timestamp("20231114"), "2023-11-14T00:00:00")
+        self.assertEqual(helpers.normalize_timestamp("2023-11-14"), "2023-11-14T00:00:00")
+        self.assertEqual(helpers.normalize_timestamp("20231114221320"), "2023-11-14T22:13:20")
+        for raw in ("20231314", "20230230", "20231114256199"):
+            with self.subTest(raw=raw):
+                self.assertEqual(helpers.normalize_timestamp(raw), raw)
+        self.assertEqual(helpers.normalize_timestamp("12345678"), "1970-05-23T21:21:18+00:00")
+
+    def test_app_names_that_contain_tor(self) -> None:
+        for name, package, expected in (
+            ("Tor Browser", "org.torproject.torbrowser", ["privacy-or-evasion-app"]),
+            ("Orbot", "org.torproject.android", ["privacy-or-evasion-app"]),
+            ("Play Store", "com.android.vending", []),
+            ("Photo Editor", "com.example.storage", []),
+        ):
+            with self.subTest(name=name):
+                self.assertEqual(helpers.app_risk_flags(name, package), expected)
 
     def test_compact_calendar_time_is_checked_as_a_date(self) -> None:
         good = helpers.csv_message_timestamp("20231114221320")
@@ -146,12 +190,115 @@ class ExportLoadingTests(_Temp):
         payload = {"export": {"messages": [{"id": 1, "from": {"name": "가"}, "text": "hi", "tags": ["x", "y"]}, "noise", {"id": 2, "text": "yo"}]}}
         rows = loaders.load_rows(self.write("chat.json", json.dumps(payload)))
         self.assertEqual(rows, [{"id": 1, "from.name": "가", "text": "hi", "tags": '["x", "y"]'}, {"id": 2, "text": "yo"}])
-        self.assertEqual(loaders.load_rows(self.write("cut.json", json.dumps(payload)[:-4])), [])
+        self.assertEqual(loaders.load_rows(self.write("cut.json", json.dumps(payload)[:-4])), rows[:1])
+
+    def test_a_json_export_cut_anywhere_gives_whole_records_and_the_reason(self) -> None:
+        """At every length the rows are the first rows of the whole export, never a record with missing fields."""
+        message = lambda n: {"id": n, "from": "Kim", "text": 'a "}],{[" \\ 가', "date": "2023-11-14T22:13:20", "text_entities": [{"type": "plain", "text": "x"}], "reply": {"id": 1}}
+        chats = {"chats": {"list": [{"name": "A", "type": "personal_chat", "id": 7, "messages": [message(1), message(2)]}, {"name": "B", "type": "bot_chat", "id": 8, "messages": [message(1)]}]}}
+        single = {"name": "A", "type": "personal_chat", "id": 7, "messages": [message(1), message(2)]}
+        flat = {"sender": "Kim", "text": "hi", "date": 1, "attachments": [{"filename": "a.jpg"}]}
+        for name, payload in (("full", chats), ("single", single), ("list", [message(1), message(2)]), ("row", flat)):
+            text = json.dumps(payload, ensure_ascii=False)
+            whole = [row for row in loaders.load_rows(self.write("a.json", text)) if "messages" not in row]
+            previous = 0
+            for length in range(1, len(text)):
+                errors: list[str] = []
+                rows = loaders.load_rows(Path("a.json"), stream=io.StringIO(text[:length]), errors=errors)
+                kept = [row for row in rows if "messages" not in row]
+                self.assertEqual((kept, len(errors)), (whole[: len(kept)] if name != "row" else whole[1 : 1 + len(kept)], 1), (name, length))
+                self.assertGreaterEqual(len(kept), previous)
+                previous = len(kept)
+            self.assertEqual(previous, len(whole) - (name == "row"), name)
+
+    def test_a_json_export_damaged_inside_a_string(self) -> None:
+        errors: list[str] = []
+        rows = loaders.load_rows(self.write("a.json", '[{"text": "one"}, {"text": "}, {\\q"}, {"text": "three"}]'), errors=errors)
+        self.assertEqual((rows, len(errors)), ([{"text": "one"}], 1))
+
+    def test_a_cut_export_is_always_reported(self) -> None:
+        def collect(name: str, data: str) -> tuple[int, dict]:
+            path = self.write(name, data)
+            records = list(collect_mobile_export(path))
+            (report,) = [r for r in records if r.artifact_type in ("mobile-export-source", "collection-error")]
+            digest = hashlib.sha256(path.read_bytes()).hexdigest()
+            self.assertTrue(all(r.details["source_hashes"]["sha256"] == digest for r in records), name)
+            return sum(r.artifact_type == "mobile-message" for r in records), report.details
+
+        row = '{"sender": "Kim", "text": "hi", "date": 1700000000}'
+        limit = csv.field_size_limit(1_000)
+        self.addCleanup(csv.field_size_limit, limit)
+        for name, data, count in (
+            ("a.json", f"[{row}, {row[:-9]}", 1),
+            ("a.jsonl", f"{row}\n{row[:-9]}\n{row}", 2),
+            ("a.csv", "sender,text\nKim,hi\nLee," + "x" * 2_000 + "\n" + "Kim,later\n" * 200_000, 1),
+        ):
+            with self.subTest(name):
+                messages, report = collect(name, data)
+                self.assertEqual((messages, report["coverage_status"], len(report["source_read_errors"])), (count, "partial", 1))
+        for name, data in (("b.json", f"[{row[:-9]}"), ("b.jsonl", row[:-9]), ("zero.json", "\0" * 600), ("b.csv", "sender,text\nLee," + "x" * 2_000)):
+            with self.subTest(name):
+                messages, report = collect(name, data)
+                self.assertEqual((messages, report["collection_status"], len(report["source_read_errors"])), (0, "unreadable-partial", 1))
+        self.assertEqual(list(collect_mobile_export(self.write("empty.json", ""))), [])
+
+    def test_single_chat_telegram_export_names_its_chat(self) -> None:
+        """"Export chat history" writes one chat object as the document; saved messages have no name."""
+        messages = [{"id": 1, "type": "message", "date": "2023-11-14T22:13:20", "from": "Kim", "text": "hi"}]
+        for chat, expected in (
+            ({"name": "Lee", "type": "personal_chat", "id": 7, "messages": messages}, ("7", "Lee")),
+            ({"type": "saved_messages", "id": 9, "messages": messages}, ("9", "")),
+            ({"name": "Case 12", "type": "ufed", "id": 3, "messages": messages}, ("", "")),
+        ):
+            with self.subTest(chat=chat["type"]):
+                rows = [r.details for r in collect_mobile_export(self.write("result.json", json.dumps(chat))) if r.artifact_type == "mobile-message"]
+                self.assertEqual([(r["conversation_id"], r["conversation_title"], r["message_text"]) for r in rows], [(*expected, "hi")])
 
     def test_csv_quoting_bom_and_blank_rows(self) -> None:
         """RFC 4180: quoted fields may hold commas, quotes and line breaks. Excel writes a UTF-8 BOM first."""
         path = self.write("sms.csv", "\ufeffsender,text\r\na,\"one, \"\"two\"\"\r\nthree\"\r\n ,\r\nb,last\r\n")
         self.assertEqual(loaders.load_rows(path), [{"sender": "a", "text": 'one, "two"\r\nthree'}, {"sender": "b", "text": "last"}])
+
+    def test_cells_beyond_the_csv_header_are_kept(self) -> None:
+        """Python ``csv.DictReader`` hands surplus cells over as a list; a row of blank cells before one raised
+        AttributeError and ended the export."""
+        path = self.write("sms.csv", "sender,text,date\na,hi,1700000000,more\n,,,tail\n , ,, \nb,yo,1700000000\n")
+        self.assertEqual(loaders.load_rows(path), [
+            {"sender": "a", "text": "hi", "date": "1700000000", "csv_extra_fields": ["more"]},
+            {"sender": "", "text": "", "date": "", "csv_extra_fields": ["tail"]},
+            {"sender": "b", "text": "yo", "date": "1700000000"},
+        ])
+        rows = [r.details for r in collect_mobile_export(path) if r.artifact_type == "mobile-message"]
+        self.assertEqual([r["message_text"] for r in rows], ["hi", "", "yo"])
+        self.assertEqual(rows[0]["raw"]["csvextrafields"], ["more"])
+
+    def test_a_long_csv_field_does_not_lose_the_file(self) -> None:
+        """RFC 4180 sets no field length; Python's csv module stops at 131,072 characters by default."""
+        path = self.write("sms.csv", "sender,text\na,hi\nb," + "x" * 140_000 + "\nc,yo\n")
+        self.assertEqual([(r["sender"], len(r["text"])) for r in loaders.load_rows(path)], [("a", 2), ("b", 140_000), ("c", 2)])
+
+    def test_a_csv_that_breaks_keeps_the_rows_before_it(self) -> None:
+        path = self.write("sms.csv", "sender,text,date\na,hi,1700000000\nb," + "x" * 2_000 + ",1700000000\n")
+        previous = csv.field_size_limit(1_000)
+        self.addCleanup(csv.field_size_limit, previous)
+        rows = list(collect_mobile_export(path))
+        self.assertEqual([r.details["message_text"] for r in rows if r.artifact_type == "mobile-message"], ["hi"])
+        (source,) = (r.details for r in rows if r.artifact_type == "mobile-export-source")
+        self.assertEqual(source["coverage_status"], "partial")
+        self.assertEqual(len(source["source_read_errors"]), 1)
+
+    def test_full_telegram_export_has_a_row_per_message(self) -> None:
+        """Telegram Desktop "Export Telegram data" (result.json): ``chats.list[]`` and ``left_chats.list[]`` are chats
+        with ``name``, ``type``, ``id`` and ``messages``. Message ids start at 1 in every chat."""
+        def chat(number: int, *texts: str) -> dict:
+            return {"name": f"Chat {number}", "type": "personal_chat", "id": number, "messages": [
+                {"id": n, "type": "message", "date": "2023-11-14T22:13:20", "from": "Kim", "text": text, "text_entities": [{"type": "plain", "text": text}]}
+                for n, text in enumerate(texts, 1)]}
+
+        payload = {"about": "x", "chats": {"about": "y", "list": [chat(7, "hi", "yo"), chat(8, "안녕")]}, "left_chats": {"list": [chat(9, "bye"), "noise"]}}
+        rows = [r.details for r in collect_mobile_export(self.write("result.json", json.dumps(payload))) if r.artifact_type == "mobile-message"]
+        self.assertEqual([(r["conversation_id"], r["conversation_title"], r["message_id"], r["message_text"]) for r in rows],
+                         [("7", "Chat 7", "1", "hi"), ("7", "Chat 7", "2", "yo"), ("8", "Chat 8", "1", "안녕"), ("9", "Chat 9", "1", "bye")])
 
     def test_call_rows_from_the_file_name(self) -> None:
         """A call log without a call column is recognised by its file name; the same row in any other file is not a call."""
@@ -218,9 +365,54 @@ class IosBackupTests(_Temp):
             ("CameraRollDomain", "Media/DCIM/100APPLE/IMG_0001.HEIC", "media"),
             ("HomeDomain", "Library/Accounts/Accounts3.sqlite", "credential-or-account-candidate"),
             ("HomeDomain", "Library/Preferences/com.example.plist", "other"),
+            ("CameraRollDomain", "Media/DCIM/100APPLE/Timeline.MOV", "media"),
+            ("AppDomain-com.example.news", "Documents/offline.db", "other"),
+            ("AppDomainGroup-group.com.linecorp.line", "Library/Application Support/Messages/Line.sqlite", "message-or-chat-store"),
+            ("AppDomain-jp.naver.line", "Documents/a.db", "message-or-chat-store"),
         ):
             with self.subTest(path=path):
                 self.assertEqual(ios_backup.build_ios_backup_file_profile(domain, path, "00" * 20, 1)["category"], expected)
+                self.assertEqual("message-store-candidate" in helpers.ios_backup_file_risk_flags(domain, path), expected == "message-or-chat-store")
+
+    def test_android_store_family(self) -> None:
+        for name, expected in (("com.example.news/databases/timeline.db", "other"), ("jp.naver.line.android/databases/naver_line", "communication")):
+            with self.subTest(name=name):
+                path = self.write(name, b"x")
+                self.assertEqual(build_android_app_data_profile(Path(name), "p", "database")["candidate_store_family"], expected, path)
+
+    def test_encryption_flag_is_in_the_manifest_plist(self) -> None:
+        """An iOS backup folder keeps ``IsEncrypted`` in Manifest.plist (libimobiledevice idevicebackup2.c reads it
+        there); Info.plist and Status.plist have no such key."""
+        manifest = self.write("Manifest.db", b"x")
+        self.write("Info.plist", plistlib.dumps({"Device Name": "x"}))
+        state = lambda: ios_backup.build_ios_backup_root_profile(manifest, [], {})["encrypted_backup_state"]
+        self.assertEqual(state(), "not-indicated")
+        for encrypted, expected in ((True, "encrypted-or-unknown"), (False, "not-indicated")):
+            with self.subTest(encrypted=encrypted):
+                self.write("Manifest.plist", plistlib.dumps({"IsEncrypted": encrypted, "Lockdown": {}}))
+                self.assertEqual(state(), expected)
+
+    def test_damaged_xml_plist_does_not_stop_the_collection(self) -> None:
+        """plistlib raises expat's own error for cut XML, AttributeError for a bad date and LookupError for an encoding
+        it does not know; a value nested thousands of levels deep exhausts the stack when it is shown."""
+        whole = plistlib.dumps({"Device Name": "x"})
+        document = b'<?xml version="1.0"?><plist version="1.0"><dict><key>a</key>%s</dict></plist>'
+        for name, data in {
+            "cut": whole[:-30],
+            "date": document % b"<date>yesterday</date>",
+            "encoding": whole.replace(b"UTF-8", b"KOI-9"),
+        }.items():
+            with self.subTest(name):
+                path = self.write("Info.plist", data)
+                self.assertEqual(ios_backup.load_ios_plist_metadata(path), {})
+                self.assertFalse(collect_ios_plist_metadata(path).details["validation_checks"]["plist_parseable"])
+                self.assertEqual(parse_launch_agent_plist(data), {})
+                self.assertEqual(emlx_trailer_metadata(data)["trailer_format"], "unparsed")
+        deep = whole.replace(b"<string>x</string>", b"<array>" * 5_000 + b"</array>" * 5_000)
+        path = self.write("Info.plist", deep)
+        self.assertIsInstance(ios_backup.load_ios_plist_metadata(path), dict)
+        self.assertEqual(collect_ios_plist_metadata(path).artifact_type, "ios-backup-metadata")
+        self.assertIn(emlx_trailer_metadata(deep)["trailer_format"], ("unparsed", "apple-property-list"))
 
     def test_plist_metadata_in_both_encodings_and_damaged(self) -> None:
         """Info.plist keys written by iTunes / Finder; Status.plist holds the snapshot state. A binary plist cut
@@ -289,6 +481,24 @@ class AdbBackupTests(_Temp):
                 self.assertEqual((summary.details["status"], summary.details["member_count"]), ("partial", 1))
                 self.assertEqual([(m.details["package"], m.details["sha256"]) for m in members],
                                  [("com.example.a", "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")])
+
+    def test_backup_without_its_end_marker_is_partial(self) -> None:
+        """AOSP PerformAdbBackupTask.finalizeBackup writes two zero blocks ("Standard 'tar' EOF sequence") last. A
+        stream that ends at a member border, inside a header or in damaged bytes lost everything behind it."""
+        payload = tar_bytes([("apps/com.example.a/f/1", b"hello"), ("apps/com.example.b/f/2", b"hello")])
+        for name, data, status, count in (
+            ("whole", payload, "completed", 2),
+            ("one zero block", payload[: 2048 + 512], "completed", 2),
+            ("member border", payload[:1024], "partial", 1),
+            ("inside a header", payload[: 1024 + 100], "partial", 1),
+            ("damaged header", payload[:1024] + b"\xff" * 512 + payload[1536:], "partial", 1),
+        ):
+            for compressed in (False, True):
+                with self.subTest(name, compressed=compressed):
+                    summary, *members = adb_backup.collect_adb_backup(self.write("a.ab", ab(data, compressed=compressed)))
+                    self.assertEqual((summary.details["status"], summary.details["coverage_status"], len(members)),
+                                     (status, "parsed" if status == "completed" else status, count))
+                    self.assertEqual(bool(summary.details["status_reason"]), status == "partial")
 
 
 if __name__ == "__main__":

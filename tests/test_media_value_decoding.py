@@ -122,6 +122,13 @@ class ExifMeaningTests(unittest.TestCase):
         self.assertEqual(exif_profile.gps_altitude_to_meters((255, 10), 1), -25.5)
         self.assertEqual(exif_profile.gps_altitude_to_meters((255, 10), 0), 25.5)
 
+    def test_altitude_reference_is_a_byte(self) -> None:
+        """GPSAltitudeRef (tag 5) is one BYTE; Pillow returns it as ``bytes``. Exif 3.0 (CIPA DC-008-2023): 0 and 2
+        are at or above, 1 and 3 below the reference surface."""
+        for ref, expected in ((b"\x00", 25.0), (b"\x01", -25.0), (b"\x02", 25.0), (b"\x03", -25.0), (3, -25.0), (b"", 25.0), (None, 25.0)):
+            with self.subTest(ref=ref):
+                self.assertEqual(exif_profile.gps_altitude_to_meters(25.0, ref), expected)
+
     def test_half_a_position_is_not_a_map_marker(self) -> None:
         data = build_tiff("<", [], None, [(1, 2, "N"), (2, 5, [(37, 1), (0, 1), (0, 1)])])
         profile = exif_profile.build_native_exif_profile({"exif": tiff.parse_tiff_exif(data, 0, len(data))}, label="x")
@@ -175,6 +182,18 @@ class BaseMediaBoxTests(unittest.TestCase):
         self.assertEqual(bmff.parse_mvhd_payload(b"\x00", box_offset=0, box_size=0)["status"], "truncated-or-invalid")
         still = bmff.parse_mvhd_payload(struct.pack(">B3x4I", 0, 0, 0, 0, 5), box_offset=0, box_size=0)
         self.assertEqual((still["status"], still["creation_time"], still["estimated_duration_seconds"]), ("timescale-zero", "", None))
+
+    def test_movie_duration_of_all_ones_is_unknown(self) -> None:
+        """8.2.2.3: "If the duration of the longest track cannot be determined then duration is set to all 1s"."""
+        for payload, expected in (
+            (struct.pack(">B3x4I", 0, 0, 0, 1000, 0xFFFFFFFF), None),
+            (struct.pack(">B3xQQIQ", 1, 0, 0, 1000, 0xFFFFFFFFFFFFFFFF), None),
+            (struct.pack(">B3xQQIQ", 1, 0, 0, 1000, 0xFFFFFFFF), 4294967.295),
+        ):
+            with self.subTest(payload=payload):
+                parsed = bmff.parse_mvhd_payload(payload, box_offset=0, box_size=0)
+                self.assertEqual((parsed["status"], parsed["estimated_duration_seconds"]), ("parsed", expected))
+                self.assertEqual("duration_seconds" in av_container.media_container_timestamp_fields({"mvhd_profile": parsed}), expected is not None)
 
     def test_unset_and_future_creation_times_are_not_dates(self) -> None:
         future = dt.datetime.now(dt.timezone.utc) + dt.timedelta(days=400)
@@ -235,10 +254,16 @@ class PixelTests(unittest.TestCase):
                     self.assertEqual((used, error), (decoder, ""))
                     self.assertEqual(pixels.color_signature(image), "c86432" * 4)
 
-    @unittest.skipUnless(HAS_OPENCV, "OpenCV is not installed")
     def test_quadrants_are_top_left_top_right_bottom_left_bottom_right(self) -> None:
-        image, _used, _error = pixels.decode_image_bytes(self.RGB, "png")
-        self.assertEqual(pixels.color_signature(image), "ff0000" "00ff00" "0000ff" "202020")
+        """OpenCV INTER_AREA averages the pixels under each of the 8x8 cells; no colour crosses a quadrant, and
+        the alpha of a pixel does not change its colour."""
+        colours = ((255, 0, 0), (0, 255, 0), (0, 0, 255), (32, 32, 32))
+        rgba = png(16, 16, 8, 6, quadrants(*((*colour, alpha) for colour, alpha in zip(colours, (0, 80, 255, 1)))))
+        for name, context, _decoder in self.decoders():
+            for label, blob in (("rgb", self.RGB), ("rgba", rgba)):
+                with self.subTest(decoder=name, image=label), context:
+                    image, _used, _error = pixels.decode_image_bytes(blob, "png")
+                    self.assertEqual(pixels.color_signature(image), "ff0000" "00ff00" "0000ff" "202020")
 
     def test_sixteen_bit_grey_is_scaled_not_clipped(self) -> None:
         """PNG 16-bit samples are 0..65535: 0x8080 is mid grey (0x80), not white."""

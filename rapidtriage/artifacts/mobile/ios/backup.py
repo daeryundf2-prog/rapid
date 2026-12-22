@@ -6,6 +6,7 @@ import datetime as dt
 import plistlib
 from collections.abc import Mapping, Sequence
 from pathlib import Path
+from xml.parsers.expat import ExpatError
 
 from ....core.report_grade import as_mapping
 from ..._shared import optional_text
@@ -25,12 +26,17 @@ from ..helpers import (
     compute_file_sha256,
     first_truthy,
     ios_backup_file_risk_flags,
+    is_message_store_name,
     looks_like_ios_backup_path,
     normalize_timestamp,
     sha256_text,
     source_record_id,
 )
 from ..validation_plans import report_slot_ids, seal_manifest
+
+# WHY: plistlib raises all of these for a damaged property list (ExpatError for cut XML, AttributeError for a bad
+# <date>, LookupError for an unknown encoding), and one damaged evidence file must not end the collection.
+PLIST_READ_ERRORS = (OSError, ValueError, LookupError, AttributeError, RecursionError, ExpatError)
 
 
 def build_ios_backup_scope_profile(
@@ -74,11 +80,13 @@ def build_ios_backup_root_profile(
     keychain_profile = ios_backup_root_file_profile(backup_root / "keychain-2.db")
     info_metadata = load_ios_plist_metadata(backup_root / "Info.plist")
     status_metadata = load_ios_plist_metadata(backup_root / "Status.plist")
+    # WHY: the iOS backup format records IsEncrypted in Manifest.plist, not in Info.plist or Status.plist.
     encrypted_hint = first_truthy(
-        info_metadata.get("encrypted"),
-        info_metadata.get("isencrypted"),
-        status_metadata.get("encrypted"),
-        status_metadata.get("isencrypted"),
+        *(
+            metadata.get(key)
+            for metadata in (load_ios_plist_metadata(backup_root / "Manifest.plist"), info_metadata, status_metadata)
+            for key in ("is_encrypted", "encrypted")
+        )
     )
     domain_counts: dict[str, int] = {}
     category_counts: dict[str, int] = {}
@@ -475,9 +483,9 @@ def load_ios_plist_metadata(path: Path) -> dict[str, object]:
         return {}
     try:
         payload = plistlib.loads(path.read_bytes())
-    except (OSError, plistlib.InvalidFileException, ValueError):
+        return sanitize_ios_plist(payload) if isinstance(payload, Mapping) else {}
+    except PLIST_READ_ERRORS:
         return {}
-    return sanitize_ios_plist(payload) if isinstance(payload, Mapping) else {}
 
 
 def build_ios_backup_file_profile(
@@ -488,7 +496,7 @@ def build_ios_backup_file_profile(
 ) -> dict[str, object]:
     lowered = f"{domain}/{relative_path}".lower()
     category = "other"
-    if any(token in lowered for token in ("sms", "message", "chat", "whatsapp", "telegram", "line", "kakao")):
+    if is_message_store_name(lowered):
         category = "message-or-chat-store"
     elif any(token in lowered for token in ("photo", "camera", "dcim", ".jpg", ".mov", ".mp4")):
         category = "media"

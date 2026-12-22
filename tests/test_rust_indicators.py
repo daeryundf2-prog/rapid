@@ -39,6 +39,7 @@ def generated_rows():
         bytes.fromhex("c7d1b1db").decode("cp949") + " http://한글.example/경로",
         f"\ud800 {url} \udfff",
         f"httpſ://fold.example/a\u00a0{url} １９２.０.２.１７",
+        f"see <{url}|label>, <{url}|한글>, <HTTPS://CASE.EXAMPLE/B|https://label.example/> and {url}?a=1|2 < {url}|bare",
     ]
     for length in (MAX_SCALAR_LENGTH - 1, MAX_SCALAR_LENGTH, MAX_SCALAR_LENGTH + 1, 65536):
         prefix = f"https://size{length}.example/ "
@@ -117,6 +118,8 @@ class RustIndicatorDifferentialTests(unittest.TestCase):
             "1.2.3.4.5 1000.2.3.4 1.2.3.4444.5.6.7 1.2.3..4 1..2.3.4",
             "http:// https://() http://https://x.example/ httpthttp://a",
             f"https://192.0.2.17/{_DIGEST}?next=https://192.0.2.18",
+            "<https://h/x|label> < https://h/x|y> <<hTTps://h|a|b> x<http://h|http://i|j> <https://|x> <http://http://a|b>",
+            *(f"{before}https://h/a{char}b|c>" for before in ("<", "|", "<|", "") for char in map(chr, range(128))),
             "",
         ]
         expected = {}
@@ -539,7 +542,7 @@ class RustJsonlProtocolTests(unittest.TestCase):
         self.assertEqual(
             PROVENANCE_LEAF_RE.pattern, r"(_sha256|_sha1|_md5|_hash|_hashes|_fingerprint|_digest|_row_hash|_id_hash)$",
         )
-        self.assertTrue(NATIVE_FIELD_POLICY.encode().startswith(b"RINDJ1\n"))
+        self.assertTrue(NATIVE_FIELD_POLICY.encode().startswith(b"RINDJ2\n"))
 
 
 class RustCandidateFuzzTests(unittest.TestCase):

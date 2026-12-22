@@ -198,7 +198,10 @@ class PillowMatrix:
         return PillowMatrix(self.image.convert("L"))
 
     def resized(self, size: tuple[int, int]) -> PillowMatrix:
-        return PillowMatrix(self.image.resize(size))
+        # WHY: a digest of the same evidence image must not depend on the installed decoder. BOX averages the covered
+        # pixels like OpenCV's INTER_AREA; Pillow would first multiply whole RGBA pixels with their alpha, OpenCV does not.
+        bands = [band.resize(size, Image.BOX) for band in self.image.split()]
+        return PillowMatrix(Image.merge(self.image.mode, bands))
 
     def png_bytes(self) -> bytes:
         buffer = io.BytesIO()

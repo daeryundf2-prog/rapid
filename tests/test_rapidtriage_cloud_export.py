@@ -6,6 +6,7 @@ import tempfile
 import unittest
 import zipfile
 from pathlib import Path
+from unittest.mock import patch
 
 from rapidtriage.artifacts.cloud import (
     CloudExportProvider,
@@ -13,6 +14,8 @@ from rapidtriage.artifacts.cloud import (
     cloud_core_accuracy_gates,
     normalize_cloud_audit,
 )
+from rapidtriage.artifacts.cloud.collection import collect_cloud_json
+from rapidtriage.artifacts.cloud.scope import CloudExportScope
 from rapidtriage.artifacts.cloud.values import load_csv_rows, load_csv_rows_bytes
 from rapidtriage.cli import build_parser, main
 
@@ -434,6 +437,99 @@ class RapidTriageCloudExportTests(unittest.TestCase):
                     self.assertEqual(len(errors), 1)
                     self.assertTrue(errors[0].startswith("csv: field larger than field limit"), errors)
                     self.assertEqual(load(), [])
+
+    def test_broken_csv_is_reported_beside_the_rows_before_the_break(self) -> None:
+        """A cell over the csv module's limit ends the reading; the report cites the file or the ZIP member."""
+        previous = csv.field_size_limit(1_000)
+        self.addCleanup(csv.field_size_limit, previous)
+        head = "CreationDate,UserIds,Operations,AuditData\n"
+        row = "2026-05-01T03:00:00Z,analyst@example.test,FileDeleted,{}\n"
+        long = "x" * 2_000 + "\n"
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            (root / "audit.csv").write_text(head + row + long + row, encoding="utf-8")
+            takeout = root / "Takeout"
+            takeout.mkdir()
+            (takeout / "archive_browser.html").write_text("<html>Takeout</html>", encoding="utf-8")
+            (takeout / "lost.csv").write_text(head + long, encoding="utf-8")
+            with zipfile.ZipFile(root / "takeout-archive.zip", "w") as archive:
+                archive.writestr("Takeout/archive_browser.html", "<html>Takeout</html>")
+                archive.writestr("Takeout/Mail/cut.csv", "subject,from,date\nhello,a@example.test,2026-05-01T00:00:00Z\n" + long)
+            records = list(CloudExportProvider().collect(root))
+        reports = {(Path(r.path).name, r.details.get("archive_entry_name")): r.details for r in records if r.artifact_type == "collection-error"}
+        self.assertEqual({key: details["rows_before_break"] for key, details in reports.items()},
+                         {("audit.csv", None): 1, ("lost.csv", None): 0, ("takeout-archive.zip", "Takeout/Mail/cut.csv"): 1})
+        for key, details in reports.items():
+            with self.subTest(key):
+                self.assertIn("field larger than field limit", details["source_read_errors"][0])
+                self.assertTrue(details["parser_error"] and details["source_hashes"]["sha256"] and details["cloud_export_root_signature"])
+        self.assertEqual(sorted(r.artifact_type for r in records if r.artifact_type in ("cloud-audit", "cloud-mail")), ["cloud-audit", "cloud-mail"])
+
+    def test_cut_json_keeps_the_whole_records_and_is_reported(self) -> None:
+        """At every length only whole records become rows; a cut file inside an export root is always reported."""
+        mail = [{"subject": f"mail {n}", "from": "a@example.test", "to": ["b@example.test"], "date": "2026-05-01T00:00:00Z", "messageId": str(n)} for n in (1, 2, 3)]
+        locations = [{"timestampMs": "1738407600123", "latitudeE7": 375665350, "longitudeE7": n} for n in (1, 2)]
+        account = {"email": "alice@example.com", "name": "Alice", "files": None}
+        for name, payload, kind, total in (("list", mail, "cloud-mail", 3), ("object", {"next": "x", "messages": mail}, "cloud-mail", 3),
+                                           ("locations", {"locations": locations}, "cloud-location", 2), ("single", account, "cloud-account", 0)):
+            text = json.dumps(payload).encode()
+            most = 0
+            with tempfile.TemporaryDirectory() as tmp_dir:
+                path = Path(tmp_dir) / "data.json"
+                scope = CloudExportScope(Path(tmp_dir), "google", "google-takeout", "test")
+                path.write_bytes(text)
+                whole = [r.details["raw"] for r in collect_cloud_json(path, scope=scope)]
+                self.assertEqual({r.artifact_type for r in collect_cloud_json(path, scope=scope)}, {kind})
+                for length in (*range(1, len(text), 3), len(text) - 1):
+                    path.write_bytes(text[:length])
+                    report, *rows = collect_cloud_json(path, scope=scope)
+                    self.assertEqual((report.artifact_type, report.details["rows_before_break"]), ("collection-error", len(rows)), (name, length))
+                    self.assertEqual([r.details["raw"] for r in rows], whole[: len(rows)], (name, length))
+                    most = max(most, len(rows))
+            self.assertEqual(most, total, name)
+
+    def test_damaged_json_in_and_beside_an_archive(self) -> None:
+        """Invalid bytes, a broken document, a byte order mark, a ZIP member with a wrong CRC and an unrelated file."""
+        row = b'{"subject": "hello", "from": "a@example.test", "date": "2026-05-01T00:00:00Z", "messageId": "1"}'
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            (root / "loose.json").write_bytes(b"[" + row + b", {")
+            mail = root / "Takeout" / "Mail"
+            mail.mkdir(parents=True)
+            (root / "Takeout" / "archive_browser.html").write_text("<html>Takeout</html>", encoding="utf-8")
+            (mail / "bom.json").write_bytes(b"\xef\xbb\xbf[" + row + b"]")
+            (mail / "bytes.json").write_bytes(b"[" + row.replace(b"hello", b"h\xff") + b"]")
+            (mail / "zero.json").write_bytes(bytes(100))
+            with zipfile.ZipFile(root / "takeout-archive.zip", "w") as archive:
+                archive.writestr("Takeout/archive_browser.html", "<html>Takeout</html>")
+                archive.writestr("Takeout/Mail/crc.json", b"[" + row.replace(b"hello", b"CRCBAD") + b"]")
+                archive.writestr("Takeout/Mail/cut.json", b"[" + row + b", " + row[:-9])
+            data = (root / "takeout-archive.zip").read_bytes()
+            (root / "takeout-archive.zip").write_bytes(data.replace(b"CRCBAD", b"CRCBED"))
+            records = list(CloudExportProvider().collect(root))
+        reports = {(Path(r.path).name, r.details.get("archive_entry_name")): (r.details["rows_before_break"], len(r.details["source_read_errors"])) for r in records if r.artifact_type == "collection-error"}
+        self.assertEqual(reports, {("bytes.json", None): (1, 1), ("zero.json", None): (0, 1),
+                                   ("takeout-archive.zip", "Takeout/Mail/crc.json"): (0, 1), ("takeout-archive.zip", "Takeout/Mail/cut.json"): (1, 1)})
+        self.assertEqual(sorted(Path(r.path).name for r in records if r.artifact_type == "cloud-mail"), ["bom.json", "bytes.json", "takeout-archive.zip"])
+
+    def test_unreadable_csv_of_an_export_is_reported_and_the_next_file_is_read(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            takeout = Path(tmp_dir) / "Takeout"
+            (takeout / "Mail").mkdir(parents=True)
+            (takeout / "archive_browser.html").write_text("<html>Takeout</html>", encoding="utf-8")
+            for name in ("a.csv", "b.csv"):
+                (takeout / "Mail" / name).write_text("subject,from,date\nhello,a@example.test,2026-05-01T00:00:00Z\n", encoding="utf-8")
+            read = Path.open
+
+            def refuse(path: Path, *args, **kwargs):
+                if path.name == "a.csv":
+                    raise PermissionError(13, "Permission denied")
+                return read(path, *args, **kwargs)
+
+            with patch.object(Path, "open", refuse):
+                records = list(CloudExportProvider().collect(Path(tmp_dir)))
+        self.assertEqual([(Path(r.path).name, r.artifact_type) for r in records], [("a.csv", "collection-error"), ("b.csv", "cloud-mail")])
+        self.assertIn("Permission denied", records[0].details["reason"])
 
     def test_m365_unified_audit_csv_preserves_actor_operation_and_time_in_citation(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:

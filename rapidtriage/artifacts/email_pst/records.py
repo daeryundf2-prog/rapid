@@ -10,6 +10,7 @@ from pathlib import Path
 
 from ...core.models import ArtifactRecord
 from ...core.submission import compute_hashes
+from .._markup import strip_html_tags
 from .constants import (
     ATTACHMENT_HASH_LIMIT,
     BODY_PREVIEW_CHARS,
@@ -138,8 +139,8 @@ def message_records(message: Mapping[str, object], *, base: Mapping[str, object]
     return records
 
 
-def body_fields(text: str) -> dict[str, object]:
-    clean = " ".join(re.sub(r"<[^>]+>", " ", text).split())
+def body_fields(text: str, *, html: bool) -> dict[str, object]:
+    clean = " ".join((strip_html_tags(text) if html else text).split())
     return {"body_preview": clean[:BODY_PREVIEW_CHARS], "body_sha256": sha256_text(text) if text else ""}
 
 

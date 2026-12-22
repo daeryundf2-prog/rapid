@@ -14,7 +14,8 @@ from .policy import ANALYSIS_TRUSTED_DIFF_BLOCKERS, component_report_grade_asses
 
 ENTITY_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("email", re.compile(r"\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b", re.IGNORECASE)),
-    ("url", re.compile(r"\bhttps?://[^\s\"'<>),]+", re.IGNORECASE)),
+    # WHY: chat evidence writes a link as "<https://host|label>", so "|" ends a URL directly after "<"; elsewhere it is part of the URL.
+    ("url", re.compile(r"\bhttps?://(?:(?:(?<=<http://)|(?<=<https://))[^\s\"'<>),|]+|(?<!<http://)(?<!<https://)[^\s\"'<>),]+)", re.IGNORECASE)),
     ("ipv4", re.compile(r"\b(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)\b")),
     ("hash", re.compile(r"\b(?:[a-fA-F0-9]{32}|[a-fA-F0-9]{40}|[a-fA-F0-9]{64})\b")),
     ("phone", re.compile(r"(?<!\w)(?:\+?\d[\d .()\-]{7,}\d)(?!\w)")),

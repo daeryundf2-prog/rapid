@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import zipfile
+import zlib
 from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 
@@ -25,6 +26,7 @@ from .classification import (
     detect_row_export_type,
     extract_google_location_rows,
     extract_list_or_single_rows,
+    whole_cloud_records,
 )
 from .constants import (
     CLOUD_ARCHIVE_CSV_ROW_LIMIT,
@@ -33,6 +35,7 @@ from .constants import (
     CLOUD_ARCHIVE_PARSE_ENTRY_LIMIT,
     CLOUD_ARCHIVE_PARSE_ENTRY_MAX_BYTES,
     CLOUD_CSV_ROW_LIMIT,
+    PROVIDER_NAME,
 )
 from .files import normalize_cloud_file
 from .mail import extract_mbox_message_rows, normalize_cloud_mail
@@ -119,7 +122,8 @@ def collect_cloud_archive_embedded_rows(
                     continue
                 try:
                     data = archive.read(info)
-                except (RuntimeError, OSError, zipfile.BadZipFile):
+                except (RuntimeError, OSError, EOFError, zipfile.BadZipFile, zlib.error) as exc:
+                    yield broken_export_record(path, [f"zip: {exc}"], 0, source_hashes=source_hashes, entry_name=info.filename)
                     continue
                 entry_hint = scope.hint_for(info.filename)
                 if product == "gmail" and suffix == ".mbox" and scope.family == "google":
@@ -135,7 +139,10 @@ def collect_cloud_archive_embedded_rows(
                     )
                     continue
                 if suffix == ".csv":
-                    rows = load_csv_rows_bytes(data, limit=CLOUD_ARCHIVE_CSV_ROW_LIMIT)
+                    errors: list[str] = []
+                    rows = load_csv_rows_bytes(data, limit=CLOUD_ARCHIVE_CSV_ROW_LIMIT, errors=errors)
+                    if errors:
+                        yield broken_export_record(path, errors, len(rows), source_hashes=source_hashes, entry_name=info.filename)
                     if not rows:
                         continue
                     parsed_entries += 1
@@ -155,7 +162,12 @@ def collect_cloud_archive_embedded_rows(
                         ),
                     )
                     continue
-                payload = load_json_bytes(data)
+                errors = []
+                payload = whole_cloud_records(load_json_bytes(data, errors=errors))
+                if errors:
+                    yield broken_export_record(
+                        path, errors, cloud_json_row_count(payload), source_hashes=source_hashes, entry_name=info.filename
+                    )
                 if payload is None:
                     continue
                 parsed_entries += 1
@@ -356,8 +368,9 @@ def collect_cloud_json(
     scope: CloudExportScope | None = None,
     walk_root: Path | None = None,
 ) -> Iterable[ArtifactRecord]:
-    payload = load_json(path)
-    if payload is None:
+    errors: list[str] = []
+    payload = whole_cloud_records(load_json(path, errors=errors))
+    if payload is None and (not errors or scope is None):
         return
     if scope is None:
         # Outside an export root only self-describing audit-log schemas count.
@@ -370,11 +383,51 @@ def collect_cloud_json(
         source_path = hint
     else:
         source_path = scope.hint_for(path)
-    source_hashes = compute_hashes(path)
+    try:
+        source_hashes = compute_hashes(path)
+    except OSError:
+        if payload is not None:
+            raise
+        source_hashes = {}
+    if errors:
+        report = broken_export_record(path, errors, cloud_json_row_count(payload), source_hashes=source_hashes)
+        yield with_cloud_scope(report, scope, walk_root)
     for record in collect_cloud_json_payload(
         path, payload, source_hashes=source_hashes, source_path=source_path, scope=scope
     ):
         yield with_cloud_scope(record, scope, walk_root)
+
+
+def cloud_json_row_count(payload: object) -> int:
+    return len(extract_google_location_rows(payload) or extract_list_or_single_rows(payload))
+
+
+def broken_export_record(
+    path: Path,
+    errors: Sequence[str],
+    row_count: int,
+    *,
+    source_hashes: Mapping[str, str],
+    entry_name: str = "",
+) -> ArtifactRecord:
+    """The report that an export stopped being readable after ``row_count`` rows, which are kept."""
+    name = str(path.absolute())
+    return ArtifactRecord(
+        provider=PROVIDER_NAME,
+        artifact_type="collection-error",
+        path=name,
+        supported=True,
+        details={
+            "source_path": name,
+            **({"archive_entry_name": entry_name} if entry_name else {}),
+            "source_hashes": dict(source_hashes),
+            "parser_error": True,
+            "reason": "unreadable export: " + "; ".join(errors),
+            "source_read_errors": list(errors),
+            "rows_before_break": row_count,
+            "collection_status": "unreadable-partial",
+        },
+    )
 
 
 def collect_cloud_csv(
@@ -383,8 +436,9 @@ def collect_cloud_csv(
     scope: CloudExportScope | None = None,
     walk_root: Path | None = None,
 ) -> Iterable[ArtifactRecord]:
-    rows = load_csv_rows(path, limit=CLOUD_CSV_ROW_LIMIT)
-    if not rows:
+    errors: list[str] = []
+    rows = load_csv_rows(path, limit=CLOUD_CSV_ROW_LIMIT, errors=errors)
+    if not rows and (not errors or scope is None):
         return
     if scope is None:
         hint = _relative_hint(path, walk_root)
@@ -395,7 +449,14 @@ def collect_cloud_csv(
         source_path = hint
     else:
         source_path = scope.hint_for(path)
-    source_hashes = compute_hashes(path)
+    try:
+        source_hashes = compute_hashes(path)
+    except OSError:
+        if rows:
+            raise
+        source_hashes = {}
+    if errors:
+        yield with_cloud_scope(broken_export_record(path, errors, len(rows), source_hashes=source_hashes), scope, walk_root)
     for record in collect_cloud_tabular_rows(
         path,
         rows,

@@ -29,7 +29,8 @@ def build_message_media_links(
         reference_hash = optional_text(message.get("media_reference_sha256"))
         if not reference and not reference_hash:
             continue
-        reference_name = Path(reference).name.lower() if reference else ""
+        reference_path = "/" + reference.replace("\\", "/").lower().strip("/")
+        reference_name = reference_path.rsplit("/", 1)[-1]
         matched = False
         for media in media_rows:
             media_path = optional_text(media.get("media_path"))
@@ -40,10 +41,10 @@ def build_message_media_links(
                 optional_text(media.get("sha256")).lower(),
             }
             matched_by: list[str] = []
-            haystack = f"{media_path} {media_name}".lower()
-            if reference and reference.lower() in haystack:
+            paths = ["/" + value.replace("\\", "/").lower().strip("/") for value in (media_path, media_name) if value]
+            if reference_name and any(value.endswith(reference_path) for value in paths):
                 matched_by.append("path-reference")
-            elif reference_name and reference_name in haystack:
+            elif reference_name and any(value.endswith("/" + reference_name) for value in paths):
                 matched_by.append("filename-reference")
             if reference_hash and reference_hash.lower() in media_hashes:
                 matched_by.append("hash-reference")

@@ -162,6 +162,32 @@ class DumpScanOffsetTests(unittest.TestCase):
         self.assertEqual({(p["value"], p["offset"]) for p in pivots if p["type"] == "ip"}, {("203.0.113.77", 102 + 18), ("192.0.2.9", 2_009)})
         self.assertEqual([p["offset"] for p in pivots if p["type"] == "email"], [3_000])
 
+    def test_a_value_on_a_chunk_seam_is_read_once_and_whole(self) -> None:
+        """Every position around the seam at 4096, in both encodings, gives the pivots of the same bytes far from it."""
+        key = "-".join(["000011"] * 8)
+        for text in ("connect 203.0.113.77 port", "https://files.example.test/plan.pdf", "alice.smith@example.test", key,
+                     "\0USERNAME=analyst\0", "\0ComSpec=C:\\Windows\\cmd.exe\0", "run powershell.exe -enc AAAA"):
+            for encoding in ("latin-1", "utf-16-le"):
+                raw = text.encode(encoding)
+                expected = None
+                for start in (6_000, *range(4096 - len(raw) - 2, 4098, 2), 4096 - 520, 4096 - 2_050):
+                    data = bytearray(8_192)
+                    data[start : start + len(raw)] = raw
+                    found = [{**p, "offset": p["offset"] - start} for p in self.scan(bytes(data), [(0, 8_192)])]
+                    expected = found if expected is None else expected
+                    with self.subTest(text=text, encoding=encoding, start=start):
+                        self.assertEqual(found, expected)
+        self.assertTrue(expected)
+
+    def test_a_value_cut_by_the_start_or_end_of_a_window(self) -> None:
+        """A large dump is read in windows. An address belongs to the window with its first byte, whole."""
+        data = bytearray(12_000)
+        data[4_990:5_015] = b"connect 203.0.113.77 port"
+        data[8_990:9_013] = b"connect 192.0.2.99 port"[:23]
+        for window, expected in (((5_005, 9_003), ["192.0.2.99"]), ((4_990, 5_005), ["203.0.113.77"]), ((5_015, 8_990), [])):
+            with self.subTest(window=window):
+                self.assertEqual([p["value"] for p in self.scan(bytes(data), [window]) if p["type"] == "ip"], expected)
+
 
 if __name__ == "__main__":
     unittest.main()

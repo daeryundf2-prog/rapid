@@ -22,8 +22,8 @@ from pathlib import Path
 
 from .json_stream import iter_jsonl_lines, parse_jsonl_line
 
-_MAGIC = b"RIND2\n"
-_JSONL_MAGIC = b"RINDJ1\n"
+_MAGIC = b"RIND3\n"
+_JSONL_MAGIC = b"RINDJ2\n"
 _U32 = struct.Struct("<I")
 _HIT = struct.Struct("<IIII")
 _MAX_SCALAR = 4096

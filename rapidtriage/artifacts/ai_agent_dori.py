@@ -175,7 +175,7 @@ def dori(src, path: Path, mode: str, line_records):
             doc = raw.decode("ascii").strip()
         else:
             doc = json.loads(raw.decode("utf-8-sig"))
-    except (ValueError, LookupError, RecursionError, ExpatError):
+    except (ValueError, LookupError, AttributeError, RecursionError, ExpatError):
         # plistlib raises LookupError for an unknown XML encoding and IndexError for an unbalanced key.
         yield src.note("invalid-document")
         return

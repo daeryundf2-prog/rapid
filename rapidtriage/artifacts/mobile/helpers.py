@@ -3,12 +3,19 @@ from __future__ import annotations
 import datetime as dt
 import hashlib
 import json
+import re
 import shlex
 import sqlite3
 from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 
-from .._shared import normalize_key, optional_text, sha256_text
+from .._shared import (
+    LINE_APP_NAME_RE,
+    normalize_key,
+    optional_text,
+    portable_iso_text,
+    sha256_text,
+)
 from .constants import (
     CHAT_APP_GAP_IDS,
 )
@@ -326,14 +333,31 @@ def first_truthy(*values: object) -> object:
     return None
 
 
+WEBKIT_UNIX_EPOCH = 11_644_473_600_000_000
+UNIX_2100_MICROSECONDS = 4_102_444_800_000_000
+
+
 def normalize_timestamp(value: object) -> str:
     text = optional_text(value)
     if not text:
         return ""
+    if len(text) in {8, 14} and text.isascii() and text.isdigit() and text.startswith(("19", "20")):
+        # WHY: read as epoch seconds or microseconds, a compact calendar timestamp always becomes a day in August 1970.
+        clock = f"T{text[8:10]}:{text[10:12]}:{text[12:]}" if len(text) == 14 else ""
+        try:
+            return dt.datetime.fromisoformat(f"{text[:4]}-{text[4:6]}-{text[6:8]}{clock}").isoformat()
+        except ValueError:
+            return text
     if text.isdigit():
         try:
             timestamp = int(text)
-            if timestamp > 10_000_000_000_000:
+            if timestamp >= WEBKIT_UNIX_EPOCH:
+                # WHY: Chromium's base::Time counts microseconds since 1601; as a Unix timestamp the value is after 2338.
+                timestamp -= WEBKIT_UNIX_EPOCH
+                if timestamp >= UNIX_2100_MICROSECONDS:
+                    return text
+                elapsed = dt.timedelta(microseconds=timestamp)
+            elif timestamp > 10_000_000_000_000:
                 elapsed = dt.timedelta(microseconds=timestamp)
             elif timestamp > 10_000_000_000:
                 elapsed = dt.timedelta(milliseconds=timestamp)
@@ -345,7 +369,7 @@ def normalize_timestamp(value: object) -> str:
             # evidence row and the rest of the export; it stays verbatim like an unparsed date string.
             return text
     try:
-        return dt.datetime.fromisoformat(text.replace("Z", "+00:00")).isoformat()
+        return dt.datetime.fromisoformat(portable_iso_text(text.replace("Z", "+00:00"))).isoformat()
     except ValueError:
         return text
 
@@ -384,10 +408,14 @@ def source_format_for(path: Path) -> str:
     return "json"
 
 
+# WHY: evidence names Tor Browser "org.torproject.torbrowser"; "store", "editor" and "storage" only contain the letters.
+TOR_APP_NAME_RE = re.compile(r"(?<![a-z])tor(?:browser|project)?(?![a-z])")
+
+
 def app_risk_flags(app_name: str, package: str) -> list[str]:
     lowered = f"{app_name} {package}".lower()
     flags: list[str] = []
-    if any(token in lowered for token in ("vpn", "proxy", "tor", "secure", "vault", "signal", "telegram")):
+    if any(token in lowered for token in ("vpn", "proxy", "secure", "vault", "signal", "telegram")) or TOR_APP_NAME_RE.search(lowered):
         flags.append("privacy-or-evasion-app")
     if any(token in lowered for token in ("chatgpt", "claude", "gemini", "perplexity", "copilot")):
         flags.append("ai-service-app")
@@ -426,10 +454,17 @@ def browser_risk_flags(url: str, title: str) -> list[str]:
     return flags
 
 
+def is_message_store_name(lowered: str) -> bool:
+    """Whether a lower-case ``domain/path`` of an iOS backup names a message or messenger store."""
+    return any(
+        token in lowered for token in ("sms", "message", "chat", "whatsapp", "telegram", "kakao")
+    ) or bool(LINE_APP_NAME_RE.search(lowered))
+
+
 def ios_backup_file_risk_flags(domain: str, relative_path: str) -> list[str]:
     lowered = f"{domain}/{relative_path}".lower()
     flags = ["ios-backup-file"]
-    if any(token in lowered for token in ("sms", "message", "chat", "whatsapp", "telegram", "line", "kakao")):
+    if is_message_store_name(lowered):
         flags.append("message-store-candidate")
     if any(token in lowered for token in ("camera", "dcim", "photo", "media", ".jpg", ".mov", ".mp4")):
         flags.append("media-candidate")

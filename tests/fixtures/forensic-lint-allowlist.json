@@ -67,11 +67,11 @@
     2,
     "The native extraction result supplies the active label after the extractor returns."
   ],
-  "split-open|rapidtriage/artifacts/cloud/collection.py|collect_cloud_csv|0f5b4bcdab751815f079": [
+  "split-open|rapidtriage/artifacts/cloud/collection.py|collect_cloud_csv|5eb6172fadb80e467a0c": [
     1,
     "Legacy incremental reader needs a shared descriptor while retaining row caps and per-file errors."
   ],
-  "split-open|rapidtriage/artifacts/cloud/collection.py|collect_cloud_json|0b464f30e84c5e460f0d": [
+  "split-open|rapidtriage/artifacts/cloud/collection.py|collect_cloud_json|fbdeefb57aa86cefe8b0": [
     1,
     "Path-based parser and digest helper have separate reader contracts; migrate this caller with a format-specific parity case."
   ],

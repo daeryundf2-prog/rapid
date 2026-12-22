@@ -30,7 +30,7 @@ mod walk;
 
 use policy::Policy;
 
-pub const MAGIC: &[u8; 7] = b"RINDJ1\n";
+pub const MAGIC: &[u8; 7] = b"RINDJ2\n";
 const FRAME_BYTES: usize = 1 << 20;
 const FRAME_LINES: u64 = 4096;
 
@@ -422,7 +422,7 @@ mod tests {
         let mut config = policy_bytes();
         config.push(0);
         assert!(Policy::read(config.as_slice()).is_err());
-        assert!(Policy::read(&b"RINDJ1\n"[..]).is_err());
+        assert!(Policy::read(&b"RINDJ2\n"[..]).is_err());
         assert!(Policy::read(&b"BADHDR!"[..]).is_err());
     }
 

@@ -6,14 +6,17 @@ import unittest
 from pathlib import Path
 
 from rapidtriage.cli import build_parser, main
+from rapidtriage.core.analysis.entities import ENTITY_PATTERNS
 from rapidtriage.core.case_db import open_case_database
 from rapidtriage.core.indicators import (
     build_indicator_summary,
     build_indicator_ti_enrichment_package,
     build_ioc_ti_trusted_diff,
     ioc_ti_core_accuracy_gates,
+    tokens,
 )
-from rapidtriage.core.rules import annotate_artifacts_payload, parse_rule_set
+from rapidtriage.core.rules import annotate_artifacts_payload, parse_rule_set, values
+from rapidtriage.core.triage_rules import messenger
 from tests.test_rapidtriage_rule_engine import sha256_hex
 from tests.test_rapidtriage_run import build_run_fixture
 
@@ -34,6 +37,19 @@ class RapidTriageIndicatorsTests(unittest.TestCase):
             self.assertEqual(result["summary"]["rejected_token_counts"]["url:malformed-netloc"], 1)
             self.assertIndicatorPresent(result, "domain", "second.example")
             self.assertIndicatorPresent(result, "url", "https://second.example/invoice")
+
+    def test_a_link_label_is_no_part_of_the_url(self) -> None:
+        """Slack writes a link as ``<https://host|label>``. A bare ``|``, as in a font list, is part of the URL."""
+        for text, expected in (
+            ("see <https://evil.example/x|the plan>, ok", ["https://evil.example/x"]),
+            ("<HTTPS://evil.example/x|https://bank.example/>", ["HTTPS://evil.example/x", "https://bank.example/"]),
+            ("https://fonts.example/css?family=A|B", ["https://fonts.example/css?family=A|B"]),
+            ("< https://a.example/1|2>", ["https://a.example/1|2"]),
+            ("<https://|x>", []),
+        ):
+            for name, pattern in (("indicators", tokens.URL_RE), ("rules", values.URL_RE), ("entities", dict(ENTITY_PATTERNS)["url"]), ("messenger", messenger._URL)):
+                with self.subTest(text=text, reader=name):
+                    self.assertEqual(pattern.findall(text), expected)
 
     def test_parser_exposes_indicators_command(self) -> None:
         parser = build_parser()
