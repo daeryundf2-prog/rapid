@@ -242,6 +242,18 @@ class ExportLoadingTests(_Temp):
                 self.assertEqual((messages, report["collection_status"], len(report["source_read_errors"])), (0, "unreadable-partial", 1))
         self.assertEqual(list(collect_mobile_export(self.write("empty.json", ""))), [])
 
+    def test_single_chat_telegram_export_names_its_chat(self) -> None:
+        """"Export chat history" writes one chat object as the document; saved messages have no name."""
+        messages = [{"id": 1, "type": "message", "date": "2023-11-14T22:13:20", "from": "Kim", "text": "hi"}]
+        for chat, expected in (
+            ({"name": "Lee", "type": "personal_chat", "id": 7, "messages": messages}, ("7", "Lee")),
+            ({"type": "saved_messages", "id": 9, "messages": messages}, ("9", "")),
+            ({"name": "Case 12", "type": "ufed", "id": 3, "messages": messages}, ("", "")),
+        ):
+            with self.subTest(chat=chat["type"]):
+                rows = [r.details for r in collect_mobile_export(self.write("result.json", json.dumps(chat))) if r.artifact_type == "mobile-message"]
+                self.assertEqual([(r["conversation_id"], r["conversation_title"], r["message_text"]) for r in rows], [(*expected, "hi")])
+
     def test_csv_quoting_bom_and_blank_rows(self) -> None:
         """RFC 4180: quoted fields may hold commas, quotes and line breaks. Excel writes a UTF-8 BOM first."""
         path = self.write("sms.csv", "\ufeffsender,text\r\na,\"one, \"\"two\"\"\r\nthree\"\r\n ,\r\nb,last\r\n")

@@ -16,6 +16,13 @@ from .helpers import (
     normalize_keys,
 )
 
+# WHY: the export format of Telegram Desktop (export_output_json.cpp, TypeString) gives a single exported chat one of these types.
+TELEGRAM_CHAT_TYPES = (
+    "saved_messages", "replies", "verification_codes", "personal_chat", "bot_chat", "private_group",
+    "private_supergroup", "public_supergroup", "private_channel", "public_channel",
+)
+
+
 def load_rows(path: Path, *, stream: TextIO | None = None, errors: list[str] | None = None) -> list[Mapping[str, object]]:
     """Rows of an export; one that breaks keeps the whole records before the break, and the reason goes to ``errors``."""
     errors = [] if errors is None else errors
@@ -102,8 +109,11 @@ def extract_mapping_rows(value: object) -> Iterable[Mapping[str, object]]:
     if isinstance(value, Mapping):
         if _CUT not in value and looks_like_row(value):
             yield flatten_mapping(value)
-        for child in value.values():
-            if isinstance(child, (list, tuple)):
+        one_chat = value.get("type") in TELEGRAM_CHAT_TYPES
+        for key, child in value.items():
+            if one_chat and key == "messages" and isinstance(child, list):
+                yield from _message_rows(value)
+            elif isinstance(child, (list, tuple)):
                 yield from _listed_rows(child)
             elif isinstance(child, Mapping):
                 yield from extract_mapping_rows(child)
