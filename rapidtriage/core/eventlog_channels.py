@@ -35,7 +35,6 @@ CHANNEL_OVERFLOW_KEY = "channel_overflow_group_counts"
 CHANNEL_TRUNCATED_KEY = "channel_counts_truncated"
 MAX_CHANNEL_NAMES = 1_000
 MAX_CHANNEL_NAME_CHARS = 256
-NO_CHANNEL = ""
 SCM_PROVIDERS = frozenset({"service control manager", "microsoft-windows-service control manager"})
 SCM_GROUP = "services"
 OTHER_GROUP = "other"

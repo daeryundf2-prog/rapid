@@ -27,7 +27,6 @@ from .base import (
 PERSISTENCE = select(types={"registry-persistence-entry", "registry-run-key"})
 SERVICE = select(types={"windows-service-config"})
 USB_DEVICE = select(types={"windows-usb-device", "registry-usb"})
-MOUNTED = select(types={"windows-mounted-device"})
 
 
 def normalize_serial(value: object) -> str:

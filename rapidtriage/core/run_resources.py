@@ -15,9 +15,6 @@ from pathlib import Path
 
 UNKNOWN = "unknown"
 
-CPU_BUCKETS = ("1-4", "5-8", "9-16", "17+")
-RAM_BUCKETS = ("<16G", "16-32G", "32-64G", "64G+")
-
 
 def cpu_bucket(count: int | None) -> str:
     n = count if count and count > 0 else 1

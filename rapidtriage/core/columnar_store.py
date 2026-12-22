@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import datetime as dt
-import hashlib
 import importlib.util
 import json
 import platform
@@ -16,6 +15,7 @@ from .artifact_store import (
     ARTIFACT_RECORD_SCHEMA,
     JsonlArtifactStreamWriter,
     read_jsonl_artifacts,
+    sha256_file,
     validate_artifact_record,
 )
 
@@ -240,7 +240,7 @@ def convert_jsonl_to_parquet(
         "generated_at": dt.datetime.now(dt.timezone.utc).isoformat(),
         "input_jsonl": str(input_jsonl),
         "input_jsonl_size_bytes": input_jsonl.stat().st_size,
-        "input_jsonl_sha256": hash_file(input_jsonl),
+        "input_jsonl_sha256": sha256_file(input_jsonl),
         "output_parquet": result.path,
         "output_parquet_size_bytes": output_parquet.stat().st_size if output_parquet.exists() else 0,
         "seconds": seconds,
@@ -360,14 +360,6 @@ def percentile(samples: list[dict[str, object]], key: str, percentile_value: int
         return round(float(statistics.median(values)), 6)
     index = min(len(values) - 1, max(0, int(round((percentile_value / 100) * (len(values) - 1)))))
     return round(values[index], 6)
-
-
-def hash_file(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as handle:
-        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
 
 
 def current_resource_usage() -> dict[str, object]:
