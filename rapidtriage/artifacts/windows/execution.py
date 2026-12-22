@@ -29,6 +29,7 @@ from .registry_engine import with_registry_engine_fields
 from .srum_ese import analyze_srudb_native, iter_srudb_schema_rows
 
 PARSER_VERSION = "windows-execution-v15"
+PROVIDER_NAME = "windows-execution"
 STRING_CANDIDATE_LIMIT = 100
 REGISTRY_EXPORT_EXT = ".reg"
 SRUM_IMPORT_SUFFIXES = {".csv", ".json", ".jsonl", ".ndjson"}
@@ -296,7 +297,7 @@ EXECUTION_ANALYST_REVIEW_CATALOG = {
 
 
 class WindowsExecutionProvider:
-    name = "windows-execution"
+    name = PROVIDER_NAME
     collector_kind = "windows-execution"
     description = "Windows execution artifacts from registry exports and PowerShell history"
     target_platform = "windows"
@@ -554,7 +555,7 @@ def build_execution_registry_record(path: Path, key: str, values: Mapping[str, s
         },
     )
     return ArtifactRecord(
-        provider=WindowsExecutionProvider.name,
+        provider=PROVIDER_NAME,
         artifact_type=artifact_type,
         path=str(path.resolve()),
         supported=True,
@@ -878,7 +879,7 @@ def build_native_shimcache_records(path: Path, *, hive: object = None) -> Iterab
             report_grade=row_report_grade,
         )
         yield ArtifactRecord(
-            provider=WindowsExecutionProvider.name,
+            provider=PROVIDER_NAME,
             artifact_type="shimcache-string-candidate",
             path=str(path.resolve()),
             supported=True,
@@ -1098,7 +1099,7 @@ def build_shimcache_schema_entry_record(
         else "SYSTEM\\ControlSet*\\Control\\Session Manager\\AppCompatCache"
     )
     return ArtifactRecord(
-        provider=WindowsExecutionProvider.name,
+        provider=PROVIDER_NAME,
         artifact_type="shimcache-schema-entry",
         path=str(path.resolve()),
         supported=True,
@@ -1272,7 +1273,7 @@ def build_native_bam_dam_records(path: Path, *, hive: object = None) -> Iterable
             report_grade=row_report_grade,
         )
         yield ArtifactRecord(
-            provider=WindowsExecutionProvider.name,
+            provider=PROVIDER_NAME,
             artifact_type="bam-string-candidate",
             path=str(path.resolve()),
             supported=True,
@@ -1410,7 +1411,7 @@ def build_bam_dam_schema_entry_record(
         else f"SYSTEM\\ControlSet*\\Services\\{service}\\*\\UserSettings\\{user_sid}"
     )
     return ArtifactRecord(
-        provider=WindowsExecutionProvider.name,
+        provider=PROVIDER_NAME,
         artifact_type="bam-schema-entry",
         path=str(path.resolve()),
         supported=True,
@@ -1531,7 +1532,7 @@ def build_userassist_schema_entry_record(
         extra_blockers=["userassist-field-semantics-validation-required"],
     )
     return ArtifactRecord(
-        provider=WindowsExecutionProvider.name,
+        provider=PROVIDER_NAME,
         artifact_type="userassist-schema-entry",
         path=str(path.resolve()),
         supported=True,
@@ -1654,7 +1655,7 @@ def build_amcache_schema_row_record(
         extra_blockers=["amcache-schema-row-field-semantics-validation-required"],
     )
     return ArtifactRecord(
-        provider=WindowsExecutionProvider.name,
+        provider=PROVIDER_NAME,
         artifact_type="amcache-schema-row",
         path=str(path.resolve()),
         supported=True,
@@ -1838,7 +1839,7 @@ def build_amcache_inventory_record(
     }
     key_path = f"Root\\{section}" + (f"\\{key_name}" if key_name else "")
     return ArtifactRecord(
-        provider=WindowsExecutionProvider.name,
+        provider=PROVIDER_NAME,
         artifact_type=artifact_type,
         path=str(path.resolve()),
         supported=True,
@@ -1981,7 +1982,7 @@ def build_native_amcache_records(path: Path, *, hive: object = None) -> Iterable
         report_grade=hive_report_grade,
     )
     yield ArtifactRecord(
-        provider=WindowsExecutionProvider.name,
+        provider=PROVIDER_NAME,
         artifact_type="amcache-hive",
         path=str(path.resolve()),
         supported=True,
@@ -2147,7 +2148,7 @@ def build_native_amcache_records(path: Path, *, hive: object = None) -> Iterable
             report_grade=entry_report_grade,
         )
         yield ArtifactRecord(
-            provider=WindowsExecutionProvider.name,
+            provider=PROVIDER_NAME,
             artifact_type="amcache-string-candidate",
             path=str(path.resolve()),
             supported=True,
@@ -2309,7 +2310,7 @@ def collect_powershell_history(root: Path) -> Iterable[ArtifactRecord]:
                 continue
             risk_flags = [f"suspicious-command:{term}" for term in SUSPICIOUS_COMMAND_TERMS if term in command.lower()]
             yield ArtifactRecord(
-                provider=WindowsExecutionProvider.name,
+                provider=PROVIDER_NAME,
                 artifact_type="powershell-history-command",
                 path=str(path.resolve()),
                 supported=True,
@@ -2487,7 +2488,7 @@ def build_srum_database_inventory_record(path: Path) -> ArtifactRecord:
         },
     )
     return ArtifactRecord(
-        provider=WindowsExecutionProvider.name,
+        provider=PROVIDER_NAME,
         artifact_type="srum-database-file",
         path=str(path.resolve()),
         supported=False,
@@ -2671,7 +2672,7 @@ def build_srum_database_pivot_records(path: Path, inventory_details: Mapping[str
             },
         )
         yield ArtifactRecord(
-            provider=WindowsExecutionProvider.name,
+            provider=PROVIDER_NAME,
             artifact_type="srum-database-pivot",
             path=str(path.resolve()),
             supported=True,
@@ -2826,7 +2827,7 @@ def build_srum_schema_row_record(
         ],
     )
     return ArtifactRecord(
-        provider=WindowsExecutionProvider.name,
+        provider=PROVIDER_NAME,
         artifact_type="srum-schema-row",
         path=str(path.resolve()),
         supported=record_decoded,
@@ -3036,7 +3037,7 @@ def build_srum_database_table_candidate_records(path: Path, inventory_details: M
             },
         )
         yield ArtifactRecord(
-            provider=WindowsExecutionProvider.name,
+            provider=PROVIDER_NAME,
             artifact_type="srum-table-candidate",
             path=str(path.resolve()),
             supported=True,
@@ -3199,7 +3200,7 @@ def build_srum_database_row_candidate_records(path: Path, inventory_details: Map
             },
         )
         yield ArtifactRecord(
-            provider=WindowsExecutionProvider.name,
+            provider=PROVIDER_NAME,
             artifact_type="srum-row-candidate",
             path=str(path.resolve()),
             supported=True,
@@ -3511,7 +3512,7 @@ def build_srum_record(path: Path, row: Mapping[str, object], index: int) -> Arti
         "raw_preview": json.dumps(row, ensure_ascii=False, sort_keys=True)[:2000],
     }
     return ArtifactRecord(
-        provider=WindowsExecutionProvider.name,
+        provider=PROVIDER_NAME,
         artifact_type=artifact_type,
         path=str(path.resolve()),
         supported=True,
@@ -3910,7 +3911,7 @@ def build_execution_summary(root: Path, records: Iterable[ArtifactRecord]) -> Ar
     normalized_groups.sort(key=lambda item: (-int(item["signal_count"]), str(item["display_name"]).lower()))
     correlation_profile = execution_summary_correlation_profile(normalized_groups)
     return ArtifactRecord(
-        provider=WindowsExecutionProvider.name,
+        provider=PROVIDER_NAME,
         artifact_type="windows-execution-summary",
         path=str(root.resolve()),
         supported=True,
