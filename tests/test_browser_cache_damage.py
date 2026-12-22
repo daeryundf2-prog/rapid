@@ -319,6 +319,41 @@ class WebCacheRowTests(_Temp):
         self.assertEqual((first["host"], first["path"], first["session_cookie"], first["kind"]), ("a.example", "/p", True, "created"))
         self.assertEqual((second["host"], second["session_cookie"], second["expires_at"], second["kind"]), ("b.example", False, INSTANT, "last-accessed"))
 
+    def test_user_name_with_spaces(self) -> None:
+        """libmsiecf, MSIE cache file format: ``Visited: <username>@<URI>``, ``:<date range>: <username>@<URI>`` and
+        ``Cookie:<username>@<URI>``. Account names may hold spaces; ``/`` is not allowed in them (lmaccess.h, USER_INFO_1)."""
+        for raw, expected in (
+            ("Visited: John Doe@https://a.example/", ("John Doe", "https://a.example/")),
+            (":2023111320231120: 홍 길동@:Host: a.example", ("홍 길동", ":Host: a.example")),
+            ("Cookie:john doe@a.example/p", ("john doe", "a.example/p")),
+            ("Visited: alice@mailto:bob@b.example", ("alice", "mailto:bob@b.example")),
+            ("https://a.example/x y@z", ("", "https://a.example/x y@z")),
+            ("mailto:big bob@b.example", ("", "mailto:big bob@b.example")),
+        ):
+            with self.subTest(raw=raw):
+                self.assertEqual(webcache.split_user_url(raw), expected)
+
+    def test_download_strings_beyond_ascii(self) -> None:
+        """Windows paths are UTF-16LE and end with a NUL. A name is kept whole or, when no terminator follows, up to
+        the last ASCII character, so bytes of the next field never become part of a path. The last case takes
+        minutes when a text without a terminator is read again from each of its parts."""
+        source, target = "https://f.example/자료?q=1", "C:\\Users\\kim\\Downloads\\보고서 😀.pdf"
+        for blob, expected in (
+            (b"\x07" * 9 + cfx.utf16z(source) + b"\x01\x02" + cfx.utf16z(target), [source, target]),
+            (b"\x05" + cfx.utf16z("C:\\보고서.pdf") + cfx.utf16z("\\\\서버\\가.pdf") + cfx.utf16z("C:\\a"), ["C:\\보고서.pdf", "\\\\서버\\가.pdf"]),
+            (target.encode("utf-16-le"), [target]),
+            ("C:\\a dir\\".encode("utf-16-le") + b"\x34\x12\x05\x00\x00\x00" + cfx.utf16z(source), ["C:\\a dir\\", source]),
+            ("C:\\a dir\\".encode("utf-16-le") + b"\x00\xd8\x41\x00\x00\x00", ["C:\\a dir\\"]),
+        ):
+            with self.subTest(expected=expected):
+                self.assertEqual(webcache.utf16_strings(blob), expected)
+        row = webcache.map_container_row(
+            Path("a/b/c"), "browser-download", "iedownload", {"Url": "iedownload:x", "ResponseHeaders": cfx.utf16z(source) + cfx.utf16z(target)}, secure_dirs=""
+        )
+        self.assertEqual((row[3]["source_url"], row[3]["target_path"]), (source, target))
+        blob = ("abcdef가" * 200_000).encode("utf-16-le") + b"\x05\x00"
+        self.assertEqual(webcache.utf16_strings(blob, limit=10**9), ["abcdef"] * 200_000)
+
     def test_unusable_databases_say_why(self) -> None:
         path = self.database([{"ContainerId": 1, "Name": "History"}], {1: []})
         image = path.read_bytes().replace(b"Containers", b"Kontainers", 1)
