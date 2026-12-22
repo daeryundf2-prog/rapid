@@ -1,0 +1,208 @@
+"""Term, timestamp and hash normalization shared by rule parsing and matching."""
+
+from __future__ import annotations
+
+import datetime as dt
+import hashlib
+import re
+from collections.abc import Iterable, Sequence
+from pathlib import Path
+from urllib.parse import urlparse
+
+from ..textnorm import normalize_search_term
+from .model import Rule, RuleConfigError
+
+# Rule IOC hashes: MD5, SHA-1 or SHA-256 (indicator rows carry all three;
+# file content matching compares SHA-256 only).
+HASH_RE = re.compile(r"\b(?:[a-fA-F0-9]{32}|[a-fA-F0-9]{40}|[a-fA-F0-9]{64})\b")
+URL_RE = re.compile(r"https?://[^\s\]\[\)\(\}\{\"'<>]+", re.IGNORECASE)
+DOMAIN_LITERAL_RE = re.compile(
+    r"^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$",
+    re.IGNORECASE,
+)
+
+
+def is_domain_literal(value: str) -> bool:
+    return bool(DOMAIN_LITERAL_RE.fullmatch(value)) and " " not in value and "/" not in value
+
+
+def rule_has_terms(rule: Rule) -> bool:
+    return any((rule.keywords, rule.hashes, rule.domains, rule.urls))
+
+
+def dedupe_rules(rules: Sequence[Rule]) -> list[Rule]:
+    deduped: list[Rule] = []
+    seen: set[tuple[object, ...]] = set()
+    for rule in rules:
+        key = (rule.id, rule.keywords, rule.hashes, rule.domains, rule.urls)
+        if key in seen:
+            continue
+        seen.add(key)
+        deduped.append(rule)
+    return deduped
+
+
+def match_urls(needles: Sequence[str], urls: Sequence[str], texts: Sequence[str]) -> list[str]:
+    matched: list[str] = []
+    for needle in needles:
+        folded = normalize_search_term(needle)
+        if any(folded in url for url in urls):
+            matched.append(needle)
+            continue
+        if any(folded in text for text in texts):
+            matched.append(needle)
+    return matched
+
+
+def matches_timestamp(timestamp: str | None, rule: Rule) -> bool:
+    if not any((rule.date_after, rule.date_before, rule.date_on)):
+        return True
+    if not timestamp:
+        return False
+    parsed = parse_timestamp(timestamp)
+    if parsed is None:
+        return False
+    if rule.date_after:
+        after_value = parse_timestamp(rule.date_after)
+        if after_value is None or parsed < after_value:
+            return False
+    if rule.date_before:
+        before_value = parse_timestamp(rule.date_before)
+        if before_value is None or parsed > before_value:
+            return False
+    if rule.date_on:
+        on_value = parse_timestamp(rule.date_on)
+        if on_value is None or parsed.date() != on_value.date():
+            return False
+    return True
+
+
+def parse_timestamp(value: str | None) -> dt.datetime | None:
+    if not value:
+        return None
+    try:
+        parsed = dt.datetime.fromisoformat(value)
+    except ValueError:
+        try:
+            parsed = dt.datetime.fromisoformat(f"{value}T00:00:00")
+        except ValueError:
+            return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=dt.timezone.utc)
+    return parsed.astimezone(dt.timezone.utc)
+
+
+def compute_sha256(path: str) -> str | None:
+    try:
+        digest = hashlib.sha256()
+        with Path(path).open("rb") as handle:
+            for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+                digest.update(chunk)
+        return digest.hexdigest()
+    except (FileNotFoundError, PermissionError, OSError):
+        return None
+
+
+def normalize_extensions(value: object) -> list[str]:
+    normalized: list[str] = []
+    for item in ensure_list(value):
+        text = str(item).strip().lower()
+        if not text:
+            continue
+        normalized.append(text if text.startswith(".") else f".{text}")
+    return normalized
+
+
+def normalize_hashes(value: object) -> list[str]:
+    hashes: list[str] = []
+    for item in ensure_list(value):
+        text = str(item).strip().lower()
+        if not text:
+            continue
+        if not HASH_RE.fullmatch(text):
+            raise RuleConfigError(f"invalid MD5/SHA1/SHA256 IOC value: {item!r}")
+        hashes.append(text)
+    return hashes
+
+
+def normalize_text_list(value: object) -> list[str]:
+    normalized: list[str] = []
+    for item in ensure_list(value):
+        text = str(item).strip().lower()
+        if text:
+            normalized.append(text)
+    return normalized
+
+
+def normalize_optional_text(value: object) -> str | None:
+    text = str(value).strip() if value is not None else ""
+    return text or None
+
+
+def ensure_list(value: object) -> list[object]:
+    if value is None:
+        return []
+    if isinstance(value, list):
+        return list(value)
+    if isinstance(value, tuple):
+        return list(value)
+    return [value]
+
+
+def iter_scalar_strings(value: object) -> Iterable[str]:
+    if isinstance(value, dict):
+        for key, item in value.items():
+            if key:
+                yield str(key)
+            yield from iter_scalar_strings(item)
+        return
+    if isinstance(value, list):
+        for item in value:
+            yield from iter_scalar_strings(item)
+        return
+    if value is None:
+        return
+    yield str(value)
+
+
+def find_primary_timestamp(details: object) -> str | None:
+    if isinstance(details, dict):
+        for key in ("modified_at", "last_visited_at", "started_at", "ended_at", "timestamp"):
+            value = details.get(key)
+            if isinstance(value, str) and value:
+                return value
+        for item in details.values():
+            nested = find_primary_timestamp(item)
+            if nested:
+                return nested
+        return None
+    if isinstance(details, list):
+        for item in details:
+            nested = find_primary_timestamp(item)
+            if nested:
+                return nested
+    return None
+
+
+def extract_urls(text_values: Sequence[str]) -> list[str]:
+    urls: set[str] = set()
+    for value in text_values:
+        for match in URL_RE.findall(value):
+            urls.add(match.strip())
+    return sorted(urls)
+
+
+def extract_domains(text_values: Sequence[str], urls: Sequence[str]) -> list[str]:
+    domains: set[str] = set()
+    for url in set(urls).union(extract_urls(text_values)):
+        try:
+            host = urlparse(url).hostname
+        except ValueError:
+            continue
+        if host:
+            domains.add(host.lower())
+    return sorted(domains)
+
+
+def string_or_none(value: object) -> str | None:
+    return str(value) if isinstance(value, str) and value else None

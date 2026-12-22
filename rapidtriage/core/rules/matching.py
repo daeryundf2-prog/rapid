@@ -1,0 +1,188 @@
+"""Rule evaluation against one record."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping, MutableMapping, Sequence
+from dataclasses import dataclass
+
+from ..textnorm import normalize_search_term, normalize_search_text
+from .model import RecordContext, Rule, RuleSet
+from .summaries import summarize_annotated_items
+from .values import (
+    compute_sha256,
+    extract_domains,
+    extract_urls,
+    match_urls,
+    matches_timestamp,
+)
+
+
+class _RuleEvaluator:
+    def __init__(self, rule_set: RuleSet) -> None:
+        self.rule_set = rule_set
+        self._hash_cache: dict[str, str | None] = {}
+
+    def annotate_items(self, items: Sequence[MutableMapping[str, object]], contexts: Sequence[RecordContext]) -> dict[str, object]:
+        for item, context in zip(items, contexts):
+            matched_rules, ioc_hits = self.evaluate_context(context)
+            if matched_rules:
+                item["matched_rules"] = matched_rules
+            if ioc_hits:
+                item["ioc_hits"] = ioc_hits
+        return summarize_annotated_items(items)
+
+    def evaluate_context(self, context: RecordContext) -> tuple[list[str], list[dict[str, object]]]:
+        matched_rules: list[str] = []
+        ioc_hits: list[dict[str, object]] = []
+        # Normalize the record once (NFC + casefold), not once per rule.
+        folded = _FoldedContext(
+            path=normalize_search_text(context.path),
+            text=tuple(normalize_search_text(value) for value in context.text_values if value),
+            urls=tuple(normalize_search_text(value) for value in context.url_values if value),
+            domains=tuple(normalize_search_text(value) for value in context.domain_values if value),
+        )
+        for rule in self.rule_set.rules:
+            rule_hits = self._evaluate_rule(rule, context, folded)
+            if rule_hits is None:
+                continue
+            matched_rules.append(rule.id)
+            ioc_hits.extend(rule_hits)
+        return matched_rules, dedupe_ioc_hits(ioc_hits)
+
+    def _evaluate_rule(
+        self,
+        rule: Rule,
+        context: RecordContext,
+        folded: _FoldedContext,
+    ) -> list[dict[str, object]] | None:
+        path_lower = folded.path
+        extension = context.extension.lower()
+        artifact_type = context.artifact_type.lower()
+        normalized_text = folded.text
+        normalized_urls = folded.urls
+        normalized_domains = folded.domains
+
+        if rule.ext and extension not in rule.ext:
+            return None
+        if rule.path_terms and not any(normalize_search_term(term) in path_lower for term in rule.path_terms):
+            return None
+        if rule.artifact_types and artifact_type not in rule.artifact_types:
+            return None
+        if not matches_timestamp(context.timestamp, rule):
+            return None
+
+        rule_hits: list[dict[str, object]] = []
+
+        keyword_hits = match_substrings(rule.keywords, normalized_text)
+        if rule.keywords and not keyword_hits:
+            return None
+        rule_hits.extend(build_ioc_hits(rule.id, "keyword", keyword_hits))
+
+        hash_hits = match_hashes(rule.hashes, self._resolve_hash(context.hash_path))
+        if rule.hashes and not hash_hits:
+            return None
+        rule_hits.extend(build_ioc_hits(rule.id, "hash", hash_hits))
+
+        domain_hits = match_domains(rule.domains, normalized_domains, normalized_urls, normalized_text)
+        if rule.domains and not domain_hits:
+            return None
+        rule_hits.extend(build_ioc_hits(rule.id, "domain", domain_hits))
+
+        url_hits = match_urls(rule.urls, normalized_urls, normalized_text)
+        if rule.urls and not url_hits:
+            return None
+        rule_hits.extend(build_ioc_hits(rule.id, "url", url_hits))
+
+        return rule_hits
+
+    def _resolve_hash(self, path: str | None) -> str | None:
+        if not path:
+            return None
+        if path not in self._hash_cache:
+            self._hash_cache[path] = compute_sha256(path)
+        return self._hash_cache[path]
+
+
+@dataclass(frozen=True)
+class _FoldedContext:
+    """RecordContext values after ``normalize_search_text`` (matching only)."""
+
+    path: str
+    text: tuple[str, ...]
+    urls: tuple[str, ...]
+    domains: tuple[str, ...]
+
+
+def build_context(
+    *,
+    path: str,
+    extension: str,
+    artifact_type: str = "",
+    timestamp: str | None = None,
+    text_values: Sequence[str] = (),
+    hash_path: str | None = None,
+) -> RecordContext:
+    normalized_text_values = tuple(value for value in text_values if value)
+    urls = extract_urls(normalized_text_values)
+    domains = extract_domains(normalized_text_values, urls)
+    return RecordContext(
+        path=path,
+        extension=extension.lower(),
+        artifact_type=artifact_type,
+        timestamp=timestamp,
+        text_values=normalized_text_values,
+        url_values=tuple(urls),
+        domain_values=tuple(domains),
+        hash_path=hash_path,
+    )
+
+
+def build_ioc_hits(rule_id: str, hit_type: str, values: Sequence[str]) -> list[dict[str, object]]:
+    return [{"rule_id": rule_id, "type": hit_type, "value": value} for value in values]
+
+
+def dedupe_ioc_hits(hits: Sequence[Mapping[str, object]]) -> list[dict[str, object]]:
+    seen: set[tuple[str, str, str]] = set()
+    deduped: list[dict[str, object]] = []
+    for hit in hits:
+        key = (str(hit.get("rule_id", "")), str(hit.get("type", "")), str(hit.get("value", "")))
+        if not all(key) or key in seen:
+            continue
+        seen.add(key)
+        deduped.append({"rule_id": key[0], "type": key[1], "value": key[2]})
+    return deduped
+
+
+def match_substrings(needles: Sequence[str], haystacks: Sequence[str]) -> list[str]:
+    """Return ``needles`` found in ``haystacks``.
+
+    Haystacks must already be ``normalize_search_text`` output; needles are
+    normalized here and reported in their original (rule) form.
+    """
+    matched = []
+    for needle in needles:
+        folded = normalize_search_term(needle)
+        if any(folded in haystack for haystack in haystacks):
+            matched.append(needle)
+    return matched
+
+
+def match_hashes(needles: Sequence[str], file_hash: str | None) -> list[str]:
+    if not file_hash:
+        return []
+    return [needle for needle in needles if needle == file_hash]
+
+
+def match_domains(needles: Sequence[str], domains: Sequence[str], urls: Sequence[str], texts: Sequence[str]) -> list[str]:
+    matched: list[str] = []
+    for needle in needles:
+        folded = normalize_search_term(needle)
+        if any(domain == folded or domain.endswith(f".{folded}") for domain in domains):
+            matched.append(needle)
+            continue
+        if any(folded in url for url in urls):
+            matched.append(needle)
+            continue
+        if any(folded in text for text in texts):
+            matched.append(needle)
+    return matched
