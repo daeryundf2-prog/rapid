@@ -101,6 +101,7 @@ class CaseDatabase(RunImports):
         self._resolved_path_keys: dict[str, str] = {}
         self._artifact_ids: dict[tuple[str, int], int] = {}
         self._hash_record_count = 0
+        self._unread_outputs: set[str] = set()
         self._import_progress: ImportProgress | None = None
         self._import_connection: sqlite3.Connection | None = None
 
