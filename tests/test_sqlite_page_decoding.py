@@ -240,6 +240,12 @@ class FreeblockTests(DatabaseCase):
         candidates = sqlite_page_profile(page_number=2, page=page, page_size=PAGE)["deleted_record_candidate_profile"]["candidates"]
         self.assertEqual([c["rowid"] for c in candidates], [-1])
 
+    def test_a_payload_longer_than_its_record_is_not_a_candidate(self) -> None:
+        """2.1: a record is a header and one value per serial type, so the lengths must add up to the payload length."""
+        page = self.page_with_freeblock_body(bytes([16, 1, 2, 0]) + bytes([10, 77, 4, 0, 23, 1]) + b"ghost\x03")
+        candidates = sqlite_page_profile(page_number=2, page=page, page_size=PAGE)["deleted_record_candidate_profile"]["candidates"]
+        self.assertEqual([(c["rowid"], values_of(c["record_profile"])) for c in candidates], [(77, [None, "ghost", 3])])
+
     def page_with_freeblock_body(self, body: bytes) -> bytes:
         page = bytearray(PAGE)
         page[0] = 0x0D
@@ -493,9 +499,19 @@ class TrustedRowMatchTests(unittest.TestCase):
             ({"table": "downloads", "rowid": "77", "url": "https://a.test/", "visits": "3"}, False),
             ({"table": "urls", "rowid": "77", "url": "https://b.test/", "visits": "4"}, False),
             ({"table": "urls", "rowid": "78", "url": "https://b.test/", "visits": "3"}, False),
+            ({"table": "urls", "rowid": "78", "url": "https://a.test/", "visits": "3"}, False),
+            ({"table": "urls", "rowid": "", "url": "https://a.test/", "visits": "3"}, True),
+            ({"table": "urls", "id": "5", "url": "https://a.test/", "visits": "3"}, True),
         ):
             with self.subTest(row=row):
                 self.assertIs(sqlite_candidate_matches_trusted_row(self.CANDIDATE, row)["matched"], expected)
+
+    def test_a_column_named_like_a_rowid_is_the_rowid_only_as_its_alias(self) -> None:
+        for column, own, exported, expected in (("id", "77", "12", False), ("id", "12", "12", True), ("oid", "5", "5", True)):
+            with self.subTest(column=column, own=own):
+                candidate = {"table_name": "u", "rowid": "77", "column_values": {column: own, "a": "x", "b": "3"}}
+                row = {"table": "u", column: exported, "a": "x", "b": "3"}
+                self.assertIs(sqlite_candidate_matches_trusted_row(candidate, row)["matched"], expected)
 
 
 if __name__ == "__main__":
