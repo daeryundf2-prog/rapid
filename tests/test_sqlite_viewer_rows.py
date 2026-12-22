@@ -37,6 +37,8 @@ try:
         search_sqlite_source,
     )
 
+    from rapidtriage.core.sqlite_wal.wal_frames import parse_sqlite_wal_file
+
     HAS_FASTAPI = True
 except ModuleNotFoundError:  # pragma: no cover - optional dependency
     HAS_FASTAPI = False
@@ -312,6 +314,36 @@ class WalSidecarTests(_DatabaseCase):
                     ("parsed", 3007000, page_size, frames),
                 )
                 self.assertEqual((header["salt1"], header["salt2"]), salts)
+
+    def test_magic_names_the_byte_order_the_checksum_was_computed_in(self) -> None:
+        """Format section 4.2: the header checksum over its first 24 bytes verifies in the named order only."""
+
+        def checksum(words: tuple[int, ...]) -> tuple[int, int]:
+            first = second = 0
+            for even, odd in zip(words[::2], words[1::2]):
+                first = (first + even + second) & 0xFFFFFFFF
+                second = (second + odd + first) & 0xFFFFFFFF
+            return first, second
+
+        with closing(sqlite3.connect(self.path)) as connection:
+            connection.execute("PRAGMA journal_mode = WAL")
+            connection.execute("CREATE TABLE t (v)")
+            connection.commit()
+            wal = Path(f"{self.path}-wal")
+            real = wal.read_bytes()
+        orders = {"little-endian": "<6I", "big-endian": ">6I"}
+        stored = struct.unpack(">2I", real[24:32])
+        (actual,) = [name for name, words in orders.items() if checksum(struct.unpack(words, real[:24])) == stored]
+        for name, words in orders.items():
+            # The other order: the same header with the other magic and the checksum recomputed in that order.
+            start = struct.pack(">I", {"little-endian": 0x377F0682, "big-endian": 0x377F0683}[name]) + real[4:24]
+            header = start + struct.pack(">2I", *checksum(struct.unpack(words, start)))
+            self.assertEqual(header == real[:32], name == actual)
+            wal = self.path.with_name(f"{name}.db-wal")
+            wal.write_bytes(header + real[32:])
+            with self.subTest(name):
+                self.assertEqual(sqlite_wal_sidecar_info(wal)["header"]["endian"], name)
+                self.assertEqual(parse_sqlite_wal_file(wal, max_frames=1)["header"]["endianness"], name)
 
     def test_cut_or_foreign_header_is_not_reported_as_parsed(self) -> None:
         wal = self.path.with_name("x.db-wal")
