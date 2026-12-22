@@ -8,11 +8,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CaseDetail, CaseEvidence } from "../../api/cases";
 import { buildCitation } from "../viewer/citation";
 import { AddRunDialog, CaseEditDialog, changedCaseFields, LinkCaseDialog } from "./CaseDialogs";
-import { adoptableEvidence, CaseWizard } from "./CaseWizard";
+import { CaseWizard } from "./CaseWizard";
 import { CASE_LINK_LOADING_REASON, citationDisabledReason, resolveCaseLink, useCaseLinks } from "./caseLink";
 import { EvidenceHashButton } from "./IntegritySeal";
 import { summarizeRunRequest } from "./runSummary";
 import { mockFetch, type RecordedCall, renderWithQuery } from "./testUtils";
+import { adoptableEvidence } from "./useCaseWizard";
 import { newEvidenceDraft, outputDirReason, samePathText } from "./wizardModel";
 
 configure({ asyncUtilTimeout: 5000 });

@@ -18,18 +18,17 @@ import {
   listCases,
   patchCase,
 } from "../../api/cases";
-import { ApiError } from "../../api/client";
 import { pushToast } from "../../components/toastStore";
 import { navigate } from "../tree/adapter";
-import { caseRunBody, caseRunFormReason } from "./CaseWizard";
 import { snapshotQueryKey } from "./caseLink";
 import { ErrorText } from "./ErrorText";
 import { EvidenceFields } from "./EvidenceFields";
 import { caseQueryKey, useCaseDetail } from "./integrity";
 import { Modal } from "./Modal";
+import { messageOf } from "./messageOf";
 import { ReasonButton } from "./ReasonButton";
 import { RunOptionsFields } from "./RunOptionsFields";
-import { DEFAULT_RUN_FORM, type RunForm, validateRunForm } from "./runForm";
+import { caseRunBody, caseRunFormReason, DEFAULT_RUN_FORM, type RunForm, validateRunForm } from "./runForm";
 import { summarizeRunRequest } from "./runSummary";
 import {
   CASE_TYPE_SUGGESTIONS,
@@ -43,10 +42,6 @@ import {
   validateCaseInfo,
   validateEvidenceDraft,
 } from "./wizardModel";
-
-function messageOf(error: unknown): string {
-  return error instanceof ApiError || error instanceof Error ? error.message : "알 수 없는 오류";
-}
 
 /** Reason shown while a request is in flight (no double submit). */
 const PENDING = "처리 중입니다";

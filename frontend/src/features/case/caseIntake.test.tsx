@@ -5,10 +5,10 @@ import { cleanup, configure, fireEvent, screen, waitFor, within } from "@testing
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { buildCitation } from "../viewer/citation";
 import { CasePicker } from "./CasePicker";
-import { CaseWizard, caseRunBody } from "./CaseWizard";
+import { CaseWizard } from "./CaseWizard";
 import { caseCitationParts, linkFromSnapshot, useCaseLinks } from "./caseLink";
 import { buildCaseCommands } from "./commands";
-import { DEFAULT_RUN_FORM } from "./runForm";
+import { caseRunBody, DEFAULT_RUN_FORM } from "./runForm";
 import { summarizeRunRequest } from "./runSummary";
 import { mockFetch, type RecordedCall, renderWithQuery } from "./testUtils";
 import {
