@@ -16,7 +16,7 @@ canonical case DB, see ``run_locator.canonical_run_case``) or an explicit
 ``database`` path (checked like every other case-DB route). An explicit ``database``
 must name an existing file (404 otherwise): these routes never create a case DB. Tag batches with
 hash propagation extend ``POST /api/case-db/review-batch`` (``tag_ids``,
-``remove_tag_ids``, ``propagate_by_hash``; routes_case_db.py).
+``remove_tag_ids``, ``propagate_by_hash``; routes_case_db).
 """
 
 from __future__ import annotations
