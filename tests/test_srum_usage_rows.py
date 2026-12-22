@@ -125,7 +125,6 @@ class SrumUsageRowTests(unittest.TestCase):
         with mock.patch.object(srum_schema_rows, "MAX_NATIVE_SRUM_SCHEMA_ROWS", 3):
             inventory, rows = collect(tables)
         self.assertEqual((inventory["schema_row_total"], inventory["schema_row_limit"]), (8, 3))
-        # The three id map rows take no place of a usage row.
         usage = [row for row in rows if row["table_name"] == NETWORK_USAGE]
         self.assertEqual((len(rows), len(usage)), (6, 3))
         self.assertTrue(inventory["schema_rows_truncated"])

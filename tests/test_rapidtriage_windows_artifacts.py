@@ -3465,7 +3465,7 @@ class RapidTriageWindowsArtifactsTests(unittest.TestCase):
             )
             self.assertTrue(bam_uplift["large_data_controls"]["native_binary_layout_required_for_commercial_claims"])
             self.assertTrue(native_bam["details"]["executable_path"].endswith("evil.exe"))
-            # A string of the whole hive names no key, user or time; what lies near it is listed apart.
+            # WHY: evidence attribution: a string of the whole hive names no key, user or time; what lies near it is listed apart.
             self.assertFalse({"user_sid", "timestamp", "timestamp_candidate"} & set(native_bam["details"]))
             self.assertEqual((native_bam["details"]["source_key"], native_bam["details"]["evidence_strength"]), ("", "string-in-hive-not-evidence"))
             self.assertEqual(native_bam["details"]["nearby_sid_candidates"], ["S-1-5-21-1000"])
