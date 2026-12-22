@@ -11,6 +11,7 @@ import { getRunTree } from "../../api/runs";
 import { WaitPanel } from "../../components/WaitPanel";
 import type { CollectionRef, GridRow } from "../../contracts/collection";
 import type { CommandContext } from "../../contracts/command";
+import type { ViewerMode } from "../../contracts/viewer";
 import { Icon } from "../../icons";
 import { useRoute as useShellRoute, useTimezone } from "../../state/hooks";
 import { headerZone, zoneName } from "../../utils/time";
@@ -35,14 +36,7 @@ import { GridHeader } from "./GridHeader";
 import { GridNotices } from "./GridNotices";
 import { GridSkeletonRows, RowView } from "./GridRowView";
 import { ColumnMenu, DocsMatchedToggle, GridFooter, GridToolbar } from "./GridToolbar";
-import {
-  buildViewerTarget,
-  type GridCommandHost,
-  rowFocusTarget,
-  runBatch,
-  runNote,
-  useGridCommands,
-} from "./gridCommands";
+import { type GridCommandHost, rowFocusTarget, runBatch, runNote, useGridCommands } from "./gridCommands";
 import {
   type ColumnSizingState,
   HEADER_HEIGHT,
@@ -404,7 +398,7 @@ export function DataGrid(props: DataGridProps = {}) {
   const rowsByKey = useMemo(() => new Map(cq.loadedRows.map((r) => [r.rowKey, r])), [cq.loadedRows]);
 
   const { setFocused } = selection;
-  const { publish, publishFocusedRow } = viewer;
+  const { publishFocusedRow, requestFocus } = viewer;
   const { setRow } = route;
   const publishNow = useFocusedRowPublishing({
     cq,
@@ -466,13 +460,12 @@ export function DataGrid(props: DataGridProps = {}) {
   });
 
   const openRow = useCallback(
-    (row: GridRow, mode?: import("../../contracts/viewer").ViewerMode) => {
+    (row: GridRow, mode?: ViewerMode) => {
       if (!runId) return;
-      publish(buildViewerTarget(runId, row, mode));
-      setRow(row.ref);
-      viewer.requestFocus();
+      publishNow(row, mode);
+      requestFocus();
     },
-    [runId, publish, setRow, viewer],
+    [runId, publishNow, requestFocus],
   );
 
   const pageRows = Math.max(1, virtualItems.length > 4 ? lastVisible - firstVisible - 12 : 10);

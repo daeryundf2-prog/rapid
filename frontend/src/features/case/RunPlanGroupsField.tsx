@@ -10,7 +10,7 @@
  */
 
 import { useQuery } from "@tanstack/react-query";
-import { useEffect, useId, useRef } from "react";
+import { type RefObject, useEffect, useId, useRef } from "react";
 import { type PreviewGroup, previewRunPlan, type RunPlanPreview } from "../../api/runPlan";
 import type { RunForm } from "./runForm";
 
@@ -41,15 +41,27 @@ export function defaultSkipGroups(preview: RunPlanPreview, form: GateForm = { ex
 export const runPlanPreviewKey = (form: Pick<RunForm, "mode" | "extract" | "inputKind">) =>
   ["run-plan-preview", form.mode, form.extract, form.inputKind] as const;
 
+/** The preview whose defaults the form already took: later previews keep the examiner's choice. */
+export interface AppliedRunPlan {
+  mode: string | null;
+  /** `default_on` per group: a group whose default changes takes the new one. */
+  defaults: ReadonlyMap<string, boolean>;
+}
+
+export const NO_APPLIED_RUN_PLAN: AppliedRunPlan = { mode: null, defaults: new Map() };
+
 export function RunPlanGroupsField({
   form,
   onChange,
   onMemoryResidueChange,
+  applied,
   idPrefix = "run",
 }: {
   form: RunForm;
   onChange: (skipGroups: string[]) => void;
   onMemoryResidueChange?: (enabled: boolean) => void;
+  /** Held by a parent that unmounts this field and shows it again with the same form (the wizard). */
+  applied?: RefObject<AppliedRunPlan>;
   idPrefix?: string;
 }) {
   const reasonId = useId();
@@ -67,9 +79,8 @@ export function RunPlanGroupsField({
     staleTime: 60_000,
   });
   const data = preview.data;
-  const appliedMode = useRef<string | null>(null);
-  /** `default_on` per group of the last applied preview: a change re-applies that group's default. */
-  const appliedDefaults = useRef(new Map<string, boolean>());
+  const ownApplied = useRef(NO_APPLIED_RUN_PLAN);
+  const appliedPlan = applied ?? ownApplied;
   const skipRef = useRef(form.skipGroups);
   skipRef.current = form.skipGroups;
   const onChangeRef = useRef(onChange);
@@ -79,12 +90,13 @@ export function RunPlanGroupsField({
   useEffect(() => {
     if (!data) return;
     const gate = { extract };
-    const defaults = new Map(data.groups.map((group) => [group.id, group.default_on]));
-    const previous = appliedDefaults.current;
-    appliedDefaults.current = defaults;
-    if (appliedMode.current !== data.mode) {
+    const previous = appliedPlan.current;
+    appliedPlan.current = {
+      mode: data.mode,
+      defaults: new Map(data.groups.map((group) => [group.id, group.default_on])),
+    };
+    if (previous.mode !== data.mode) {
       // A new mode (or the first preview): its defaults replace any earlier choice.
-      appliedMode.current = data.mode;
       onChangeRef.current(defaultSkipGroups(data, gate));
       return;
     }
@@ -93,7 +105,7 @@ export function RunPlanGroupsField({
     const next: string[] = [];
     for (const group of data.groups) {
       if (!group.skippable || gatedGroupReason(group.id, gate)) continue;
-      const before = previous.get(group.id);
+      const before = previous.defaults.get(group.id);
       const skip =
         before !== undefined && before !== group.default_on
           ? !group.default_on
@@ -103,7 +115,7 @@ export function RunPlanGroupsField({
     const current = skipRef.current;
     const same = next.length === current.length && next.every((value) => current.includes(value));
     if (!same) onChangeRef.current(next);
-  }, [data, extract]);
+  }, [data, extract, appliedPlan]);
 
   const groups = data?.groups ?? [];
   const skipped = new Set(form.skipGroups);

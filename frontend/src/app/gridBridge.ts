@@ -121,10 +121,16 @@ export function connectGridToShell(): () => void {
   const offApp = useAppStore.subscribe((state, prev) => {
     // Another run: the previous run's search draft must not reach this run's request (D30-6).
     if (state.route.runId !== prev.route.runId) useSearchState.getState().enterRun(state.route.runId);
+    // WHY: the viewer's history (Alt+←) routes to another source record; the grid's next refresh
+    // must not put its own row identity back in its place.
+    const routedOutsideGrid =
+      rowKey(state.route.row) !== rowKey(prev.route.row) &&
+      rowKey(state.route.row) !== rowKey(useGridLocalStore.getState().target?.ref);
     // A new collection, server order or filter re-resolves the focused row from `row=`:
     // until the analyst moves again, automatic focus must not rewrite the URL row.
     if (
       collectionChanged(prev.route, state.route) ||
+      routedOutsideGrid ||
       JSON.stringify(prev.route.sort ?? null) !== JSON.stringify(state.route.sort ?? null) ||
       (prev.route.q ?? "") !== (state.route.q ?? "") ||
       (prev.route.path ?? "") !== (state.route.path ?? "")

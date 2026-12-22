@@ -1,7 +1,7 @@
 import { type RefObject, useCallback, useEffect, useRef } from "react";
 import type { GridRow } from "../../contracts/collection";
 import type { RowRef } from "../../contracts/rowRef";
-import type { ViewerTarget } from "../../contracts/viewer";
+import type { ViewerMode, ViewerTarget } from "../../contracts/viewer";
 import { useGridLocalStore } from "./adapter";
 import { buildViewerTarget } from "./gridCommands";
 import type { CollectionQueryResult } from "./useCollectionQuery";
@@ -28,15 +28,15 @@ export function useFocusedRowPublishing({
   setFocused: (key: string | null) => void;
   publishFocusedRow: (row: GridRow | null, target: ViewerTarget | null) => void;
   setRow: (ref: RowRef | null) => void;
-}): (row: GridRow) => void {
+}): (row: GridRow, mode?: ViewerMode) => void {
   // Focused row -> store and viewer. Identity is published SYNCHRONOUSLY (never debounced) so a
   // mark pressed right after J/K applies to the new row; only the viewer's load may be debounced.
   const lastPublished = useRef<GridRow | null>(null);
   const publishNow = useCallback(
-    (row: GridRow) => {
+    (row: GridRow, mode?: ViewerMode) => {
       if (!runId) return;
       lastPublished.current = row;
-      publishFocusedRow(row, buildViewerTarget(runId, row));
+      publishFocusedRow(row, buildViewerTarget(runId, row, mode));
       setRow(row.ref);
     },
     [runId, publishFocusedRow, setRow],

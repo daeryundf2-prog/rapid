@@ -2,6 +2,7 @@ import type { Virtualizer } from "@tanstack/react-virtual";
 import { type Dispatch, type RefObject, type SetStateAction, useEffect, useState } from "react";
 import type { CollectionRef, ServerSort } from "../../contracts/collection";
 import type { RowRef } from "../../contracts/rowRef";
+import { rowKeyOf } from "../../state/slices/selection";
 import { indexFromRef } from "./gridUtils";
 import type { CollectionDef } from "./types";
 import { type CollectionQueryResult, SORT_POLL_MS } from "./useCollectionQuery";
@@ -38,7 +39,8 @@ export function useRowRestore({
   setFocusIdx: Dispatch<SetStateAction<number>>;
   virtualizer: Virtualizer<HTMLDivElement, Element>;
 }): void {
-  const { ensureRange } = cq;
+  const { ensureRange, isLoading, artifactKindStarts, loadedRows } = cq;
+  const allKinds = ref.id === "artifacts" && !ref.kind;
   // Server-sorted deep link: the locator is the JSONL record_index, not the display position;
   // ask the server where that record sits in the sorted order (`locate=` → `sort.position`).
   const sortReady = cq.sortState?.status === "ready";
@@ -90,12 +92,23 @@ export function useRowRestore({
       restoredRow.current = true;
       return;
     }
+    const targetKey = rowKeyOf(target);
     let idx: number | null;
     if (locateKey) {
       if (located?.key !== locateKey) return; // waiting for the sorted position
       idx = located.position;
     } else {
       idx = indexFromRef(target);
+      if (idx !== null && allKinds) {
+        // WHY: an artifact locator counts records inside its own kind; here the kinds are concatenated.
+        if (isLoading) return;
+        const start = target.kind ? artifactKindStarts?.get(target.kind) : undefined;
+        if (start !== undefined) idx += start;
+        else {
+          const loaded = loadedRows.findIndex((row) => row.rowKey === targetKey);
+          idx = loaded < 0 ? null : loaded;
+        }
+      }
     }
     if (idx === null) {
       restoredRow.current = true;
@@ -103,7 +116,7 @@ export function useRowRestore({
     }
     ensureRange(idx, idx);
     const row = cq.getRow(idx);
-    if (row && row.ref.locator !== target.locator) {
+    if (row && rowKeyOf(row.ref) !== targetKey) {
       // Path-filtered (unsorted) pages: the locator index is not the display position; leave focus alone.
       restoredRow.current = true;
       return;
@@ -116,6 +129,10 @@ export function useRowRestore({
   }, [
     rowRef,
     compactMode,
+    allKinds,
+    isLoading,
+    artifactKindStarts,
+    loadedRows,
     ensureRange,
     cq.getRow,
     virtualizer,

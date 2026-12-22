@@ -32,6 +32,8 @@ export interface RawPage {
   scanned?: number;
   /** Artifact kinds the page was drawn from when a category restricted them (category nodes). */
   kinds?: string[];
+  /** All-kinds listing: the list position of each kind's first record (kinds are concatenated). */
+  artifactKindStarts?: ReadonlyMap<string, number>;
   /** Server sort state of a sorted artifacts page (building pages have no rows yet). */
   sort?: ServerSortState;
   /** Page-level facts beyond paging (files: `ntfs_join`, plan analysis-workbench-p1 §3.3). */

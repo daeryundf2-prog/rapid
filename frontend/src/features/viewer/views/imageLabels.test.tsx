@@ -145,6 +145,7 @@ describe("⑤ the file-system time names its kind and zone", () => {
         row={row}
         sessionMarks={[]}
         onComputeHash={() => {}}
+        onOpenHex={() => undefined}
       />,
     );
     const text = document.body.textContent ?? "";

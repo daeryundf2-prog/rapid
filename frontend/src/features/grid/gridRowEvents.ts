@@ -72,7 +72,12 @@ export function gridRowEvents({
     }
     if (key === "Enter") {
       const row = getDisplayRow(index);
-      if (row) handled(() => openRow(row));
+      if (row)
+        handled(() => {
+          userNavigated.current = true;
+          setFocusIdx(index);
+          openRow(row);
+        });
       return;
     }
     if (mod && lower === "a") {

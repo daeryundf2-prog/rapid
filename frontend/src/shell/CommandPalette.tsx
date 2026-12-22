@@ -1,4 +1,5 @@
 import { type KeyboardEvent, useId, useMemo, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { announce, useEscape, useFocusTrap } from "../a11y";
 import { fuzzyMatchIndexes } from "../commands/fuzzy";
 import { focusGridWhenReady } from "../commands/paneFocus";
@@ -105,7 +106,9 @@ function PaletteDialog() {
       announce(`${item.label}: ${item.disabledReason}`);
       return;
     }
-    close();
+    // WHY: the focus trap is still mounted until this renders, and would pull focus back from the
+    // evidence row or panel the command moves it to.
+    flushSync(close);
     item.perform();
   };
 

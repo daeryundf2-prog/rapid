@@ -24,6 +24,7 @@ import { useAppStore } from "../../../state/store";
 import { useFamilyCatalogLoader } from "../../flags/catalog";
 import {
   getViewerRouteMode,
+  getViewerRow,
   getViewerTarget,
   setViewerRouteMode,
   setViewerTarget,
@@ -248,8 +249,9 @@ export function PopoutApp() {
       const key = viewerTargetKeyOf(target);
       if (key !== lastTargetKey) {
         lastTargetKey = key;
-        post({ type: "history", target: target ? cloneable(target) : null, row: null });
-        setTitle(popoutTitle(target, null));
+        const row = getViewerRow();
+        post({ type: "history", target, row });
+        setTitle(popoutTitle(target, row));
         setLocator(target?.ref.locator ?? "");
       }
       const mode = getViewerRouteMode();

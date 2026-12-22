@@ -32,6 +32,7 @@ function showHex(body: SourcePreview, overrides: Partial<ViewerBodyProps> = {}) 
       sessionMarks={[]}
       terms={[]}
       onComputeHash={() => undefined}
+      onOpenHex={() => undefined}
       onOpenPath={() => undefined}
       onCopy={() => undefined}
       onOpenOriginal={onOpenOriginal}
