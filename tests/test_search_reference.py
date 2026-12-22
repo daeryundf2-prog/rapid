@@ -1,0 +1,74 @@
+"""Search results against a brute-force reference over generated Korean and English rows.
+
+The reference is ``normalize("NFC", value).casefold()`` and ``in``, the comparison
+docs/rapidtriage-known-limitations.md (Search And OCR) promises for unified search.
+"""
+
+from __future__ import annotations
+
+import json
+import random
+import tempfile
+import unicodedata
+import unittest
+from pathlib import Path
+
+from rapidtriage.core.case_db import open_case_database
+from rapidtriage.core.run.persist import CASE_DB_FILE_NAME
+from rapidtriage.core.search import run_unified_search
+
+WORDS = (
+    "급여대장", "급여대장을", "2024급여", "홍길동이송금했다", "진정서(배○현)", "ㅋㅋㅋ", "가각간", "漢字検索",
+    "PowerShell", "powershell.exe", "KIM.LEE+tag@Example.com", "010-1234-5678", "+82-10-1234-5678",
+    "C:\\Users\\kim\\문서\\급여.xlsx", "\\\\server\\공유$\\a_b%c.txt", "https://ex.com/a?b=c&d=%EA%B0%80",
+    "straße", "STRASSE", "ﬁle", "İstanbul", "Ångström", "ИП", "Иванов", "ΟΔΟΣ", "ｶﾅ", "ＡＢＣ",
+    "₿0.5", "송금₿0.5", "오케이🥲좋아", "don't", '"인용"', "tab\tkim", "line\nkim", "1,234,567원", "Ი",
+)
+JOINERS = (" ", "", " / ", "을 ")
+
+
+def reference(value: str) -> str:
+    return unicodedata.normalize("NFC", value).casefold()
+
+
+def generated_text(source: random.Random, words: int = 5) -> str:
+    chosen = [source.choice(WORDS) for _ in range(source.randint(1, words))]
+    return source.choice(JOINERS).join(unicodedata.normalize("NFD", word) if source.random() < 0.3 else word for word in chosen)
+
+
+def generated_keyword(source: random.Random, texts: list[str]) -> str:
+    text = unicodedata.normalize("NFC", source.choice(texts))
+    start = source.randrange(len(text))
+    keyword = text[start : start + source.randint(1, 9)].strip()
+    return source.choice((str, str, str.upper, str.lower, lambda value: unicodedata.normalize("NFD", value)))(keyword)
+
+
+class UnifiedSearchReferenceTests(unittest.TestCase):
+    def indexed_run(self, texts: list[str]) -> dict[str, object]:
+        """A run whose artifact rows hold ``texts``, imported into its case DB."""
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        root = Path(temp.name)
+        rows = [{"artifact_type": "sample-row", "path": f"{index}.dat", "details": {"message": text}} for index, text in enumerate(texts)]
+        output = root / "rows.json"
+        output.write_text(json.dumps({"artifacts": rows}, ensure_ascii=False), encoding="utf-8")
+        db_path = root / CASE_DB_FILE_NAME
+        summary = {"root": str(root), "output_dir": str(root), "outputs": {"artifacts_sample": str(output), "case_db": str(db_path)}}
+        open_case_database(db_path).import_run_output(summary, case_id="reference", hash_files=False)
+        return summary
+
+    def found(self, summary: dict[str, object], keyword: str) -> set[int]:
+        result = run_unified_search(summary, [keyword], sources=["artifacts"], limit=0, include_ocr=False, include_analysis=False, scan_budget_seconds=0)
+        self.assertEqual(result["backend"], "fts", result.get("index_error"))
+        return {int(match["pointer"].rsplit("/", 1)[1]) for match in result["matches"]}
+
+    def test_a_symbol_newer_than_the_sqlite_unicode_tables_is_found_inside_a_word(self) -> None:
+        texts = ["송금₿0.5", "오케이🥲좋아", "무관"]
+        summary = self.indexed_run(texts)
+        for keyword, expected in (("₿0.5", {0}), ("🥲좋아", {1}), ("🥲", {1})):
+            with self.subTest(keyword=keyword):
+                self.assertEqual(self.found(summary, keyword), expected)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -29,7 +29,6 @@ import json
 import re
 import sqlite3
 import threading
-import unicodedata
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from pathlib import Path
 
@@ -208,11 +207,9 @@ def _fts_string(term: str) -> str:
     return '"' + term.replace('"', '""') + '"'
 
 
-def _starts_inside_token(text: str) -> bool:
-    """False when ``text`` opens with a character unicode61 separates on
-    (punctuation, symbol, space, control); unsure characters count as token."""
-    category = unicodedata.category(text[0]) if text else "Zs"
-    return category == "Co" or category[0] not in "PSZC"
+def _edge_probe(needle: str) -> str:
+    """Text the tokenizer keeps in one token when the first character of ``needle`` can sit inside a word."""
+    return f"q{needle[:1]}q"
 
 
 def table_vocabulary(connection: sqlite3.Connection, db_path: Path, fts_table: str) -> str | None:
@@ -302,7 +299,7 @@ def build_candidate_query(
         # WHY: artifact_fts indexes JSON text, where a tab before "kim" is the two characters \\t and the token is "tkim".
         if not tokens or any(char < " " for char in needle):
             return None
-        anchored = tokens if not _starts_inside_token(needle) else tokens[1:]
+        anchored = tokens[1:] if len(needle_tokens.get(_edge_probe(needle)) or []) == 1 else tokens
         if anchored:
             expressions.append('"' + " ".join(token.replace('"', '""') for token in anchored) + '"*')
             continue
@@ -568,7 +565,8 @@ class _SearchContext:
             return None
         if fts_table not in self.queries:
             if self.needle_tokens is None:
-                self.needle_tokens = fts_tokenize(connection, [needle for needles in self.needles for needle in needles])
+                needles = [needle for keyword_needle_list in self.needles for needle in keyword_needle_list]
+                self.needle_tokens = fts_tokenize(connection, [*needles, *map(_edge_probe, needles)])
             self.queries[fts_table] = build_candidate_query(
                 connection, self.db_path, fts_table, self.needles, self.needle_tokens
             )
