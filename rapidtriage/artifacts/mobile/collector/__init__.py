@@ -25,12 +25,6 @@ from ..vendor import (
 )
 from .chat_database import collect_chat_app_database_inventory
 from .exports import collect_mobile_export
-from .ios_sources import (
-    collect_ios_backup_metadata,
-    collect_ios_keychain_inventory,
-    collect_ios_manifest_db,
-    collect_ios_plist_metadata,
-)
 from .provider import MobileExportProvider
 from .records import build_record
 from .snapshot import _SourcePath
@@ -47,10 +41,6 @@ __all__ = [
     "build_record",
     "build_vendor_export_manifest_profile",
     "collect_chat_app_database_inventory",
-    "collect_ios_backup_metadata",
-    "collect_ios_keychain_inventory",
-    "collect_ios_manifest_db",
-    "collect_ios_plist_metadata",
     "collect_mobile_export",
     "compute_hashes",
     "detect_artifact_type",

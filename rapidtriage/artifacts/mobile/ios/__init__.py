@@ -11,7 +11,6 @@ from .backup import (
     build_ios_backup_scope_profile,
     ios_backup_root_file_profile,
     is_ios_backup_metadata_file,
-    load_ios_plist_metadata,
     sanitize_ios_plist,
 )
 from .keychain import (
@@ -38,6 +37,5 @@ __all__ = [
     "ios_backup_root_file_profile",
     "is_ios_backup_metadata_file",
     "is_ios_keychain_candidate",
-    "load_ios_plist_metadata",
     "sanitize_ios_plist",
 ]
