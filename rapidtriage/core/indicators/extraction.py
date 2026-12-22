@@ -200,10 +200,9 @@ def collect_indicators_from_text(
                 rejections["hash:empty-or-placeholder"] += 1
             continue
         labeled = (
-            not name_like_field
-            and "/" not in field_key
+            "/" not in field_key
             and "\\" not in field_key
-            and bool(HASH_LABEL_RE.search(text[max(0, start - 8) : start]))
+            and bool(HASH_LABEL_RE.search(text[max(0, start - 16) : start]))
         )
         standalone = stripped == lowered and not name_like_field
         if standalone and not hash_field:

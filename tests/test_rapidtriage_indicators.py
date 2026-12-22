@@ -525,6 +525,29 @@ class IndicatorPayloadHeadTests(unittest.TestCase):
             with self.subTest(mode=mode):
                 self.assertEqual({value for kind, value in found if kind == "url"}, {f"https://{index}.example/a" for index in range(3)})
 
+    def test_a_labelled_hash_in_evidence_text_is_an_indicator_in_every_text_field(self) -> None:
+        """The same document: hash tokens count "when labelled (``SHA1=``)", so also in a mail body or document preview."""
+        sha1, sha256 = "0123456789abcdef0123456789abcdef01234567", "89abcdef" * 8
+        text = f"drop SHA1={sha1.upper()} and SHA-256 : {sha256}"
+        payloads = {
+            "docs": {"results": [{"preview": text}]},
+            "artifacts_email": {"artifacts": [{"details": {field: text}} for field in ("body_preview", "raw_preview", "title", "message")]},
+        }
+        for name, payload in payloads.items():
+            for mode, found in self.collect(name, payload).items():
+                with self.subTest(output=name, mode=mode):
+                    self.assertEqual(set(found), {("sha1", sha1), ("sha256", sha256)})
+                    self.assertTrue(all(len(pointers) == len(next(iter(payload.values()))) for pointers in found.values()))
+
+    def test_an_unlabelled_hash_in_a_name_field_is_no_indicator(self) -> None:
+        """A cache file named after a hash, or a hash the tool computed over a source file, is not a hash found in evidence."""
+        digest = "89abcdef" * 8
+        details = {"file_name": digest, "cache_key": digest, "body_preview": f"see {digest}", "row_hash": f"sha256={digest}",
+                   "source_hashes": {"sha256": digest}, "source_hashes_by_file": {"/ev/a": f"sha256={digest}"}}
+        for mode, found in self.collect("artifacts_x", {"artifacts": [{"details": details}]}).items():
+            with self.subTest(mode=mode):
+                self.assertEqual(found, {})
+
     def test_the_rows_of_a_manifest_are_read_without_the_head_of_each_provider(self) -> None:
         """``rapidtriage/schemas/manifest.schema.json``: ``providers`` holds one payload with its own rows per provider."""
         provider = {"provider": {"note": "https://tool.example/a"}, "stage_reuse": {"options": "89abcdef" * 8},
