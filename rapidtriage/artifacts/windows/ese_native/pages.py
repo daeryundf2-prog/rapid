@@ -22,10 +22,6 @@ def read_u32(buf: bytes | memoryview, offset: int) -> int:
     return int.from_bytes(buf[offset : offset + 4], "little")
 
 
-def read_i32(buf: bytes | memoryview, offset: int) -> int:
-    return int.from_bytes(buf[offset : offset + 4], "little", signed=True)
-
-
 class EseColumn:
     __slots__ = (
         "catalog_record_offset",
@@ -63,10 +59,6 @@ class EseColumn:
     @property
     def is_variable(self) -> bool:
         return 127 < self.identifier <= 255
-
-    @property
-    def is_tagged(self) -> bool:
-        return self.identifier > 255
 
     @property
     def is_text(self) -> bool:

@@ -29,6 +29,42 @@ from .records import EseRecordData
 from .tables import EseRow, EseTable, _off_every_longest_increasing_run
 from .values import decompress_ese_value
 
+CatalogEntry = tuple[EseNode, "dict[int, Any] | None", str]
+
+
+def _catalog_objid(row: dict[int, Any]) -> int:
+    # A table record's ObjidTable equals its own Id.
+    if row.get(2) == SYSOBJ_TABLE:
+        return int(row.get(1) or row.get(3) or 0)
+    return int(row.get(1) or 0)
+
+
+def _catalog_key(row: dict[int, Any]) -> tuple[int, int, int]:
+    # MSysObjects primary index "Id": +ObjidTable +Type +Id (unique).
+    return _catalog_objid(row), int(row.get(2) or 0), int(row.get(3) or 0)
+
+
+def _mark_tables_beside_lost_records(entries: list[CatalogEntry], tables_by_objid: dict[int, EseTable]) -> None:
+    # A record not applied (undecodable, out of order, orphaned) may have
+    # belonged to the tables around it, or to the one it names.
+    for index, (node, row, reason) in enumerate(entries):
+        if not reason:
+            continue
+        objids = set()
+        if row is not None:
+            objids.add(_catalog_objid(row))
+        for step in (-1, 1):
+            cursor = index + step
+            while 0 <= cursor < len(entries) and (entries[cursor][1] is None or entries[cursor][2]):
+                cursor += step
+            if 0 <= cursor < len(entries):
+                objids.add(_catalog_objid(entries[cursor][1]))  # type: ignore[arg-type]
+        mark = f"{reason}:page={node.page_num}:tag={node.tag_num}:offset={node.record_file_offset}"
+        for objid in sorted(objids):
+            table = tables_by_objid.get(objid)
+            if table is not None:
+                table.catalog_incomplete.append(mark)
+
 
 class EseDatabase:
     """Bounded ESE reader: catalog bootstrap + leaf-page row iteration."""
@@ -191,9 +227,20 @@ class EseDatabase:
         if root is None:
             self.errors.append("catalog-root-page-unreadable")
             return
+        entries = self._read_catalog_entries(root, catalog_columns)
+        self._reject_misplaced_catalog_entries(entries)
+        tables_by_objid = self._add_catalog_tables(entries)
+        self._add_catalog_columns(entries, tables_by_objid)
+        _mark_tables_beside_lost_records(entries, tables_by_objid)
+        for table in self.tables:
+            table.resolve_fixed_offsets()
+        if not self.tables:
+            self.errors.append("catalog-decoded-no-tables")
+
+    def _read_catalog_entries(self, root: EsePage, catalog_columns: list[EseColumn]) -> list[CatalogEntry]:
         # Pass 1: decode every catalog record; a failure keeps its slot so its
         # neighbours name the table(s) it may have belonged to.
-        entries: list[tuple[EseNode, dict[int, Any] | None, str]] = []
+        entries: list[CatalogEntry] = []
         for node in self.iter_leaf_nodes(root):
             try:
                 entries.append((node, self._decode_catalog_record(node, catalog_columns), ""))
@@ -204,33 +251,23 @@ class EseDatabase:
                     f":{failure['reason']}:offset={failure['record_file_offset']}"
                 )
                 entries.append((node, None, "catalog-record-undecodable"))
+        return entries
 
-        def objid_of(row: dict[int, Any]) -> int:
-            # A table record's ObjidTable equals its own Id.
-            if row.get(2) == SYSOBJ_TABLE:
-                return int(row.get(1) or row.get(3) or 0)
-            return int(row.get(1) or 0)
+    def _reject_catalog_entry(self, entries: list[CatalogEntry], index: int, reason: str) -> None:
+        node, row, _ = entries[index]
+        entries[index] = (node, row, reason)
+        self.catalog_anomalies.append(
+            {
+                "reason": reason,
+                "page_number": node.page_num,
+                "tag_number": node.tag_num,
+                "record_file_offset": node.record_file_offset,
+                "claimed_objid": _catalog_objid(row) if row is not None else None,
+            }
+        )
+        self.errors.append(f"{reason}:page={node.page_num}:tag={node.tag_num}:offset={node.record_file_offset}")
 
-        def key_of(row: dict[int, Any]) -> tuple[int, int, int]:
-            # MSysObjects primary index "Id": +ObjidTable +Type +Id (unique).
-            return objid_of(row), int(row.get(2) or 0), int(row.get(3) or 0)
-
-        def reject(index: int, reason: str) -> None:
-            node, row, _ = entries[index]
-            entries[index] = (node, row, reason)
-            self.catalog_anomalies.append(
-                {
-                    "reason": reason,
-                    "page_number": node.page_num,
-                    "tag_number": node.tag_num,
-                    "record_file_offset": node.record_file_offset,
-                    "claimed_objid": objid_of(row) if row is not None else None,
-                }
-            )
-            self.errors.append(
-                f"{reason}:page={node.page_num}:tag={node.tag_num}:offset={node.record_file_offset}"
-            )
-
+    def _reject_misplaced_catalog_entries(self, entries: list[CatalogEntry]) -> None:
         # Pass 2: a catalog type outside sysobjTable..sysobjSLVOwnerMap (1..7)
         # is a corrupt record. Records are stored in primary-key order, so a
         # decodable record off that order carries a wrong key byte (ObjidTable,
@@ -239,18 +276,19 @@ class EseDatabase:
         # rejected.
         for index, (_node, row, _reason) in enumerate(entries):
             if row is not None and not 1 <= int(row.get(2) or 0) <= 7:
-                reject(index, "catalog-record-unknown-type")
+                self._reject_catalog_entry(entries, index, "catalog-record-unknown-type")
         usable = [index for index, (_node, row, reason) in enumerate(entries) if row is not None and not reason]
-        keys = [key_of(entries[index][1]) for index in usable]  # type: ignore[arg-type]
+        keys = [_catalog_key(entries[index][1]) for index in usable]  # type: ignore[arg-type]
         for position in sorted(_off_every_longest_increasing_run(keys)):
-            reject(usable[position], "catalog-record-out-of-key-order")
+            self._reject_catalog_entry(entries, usable[position], "catalog-record-out-of-key-order")
 
+    def _add_catalog_tables(self, entries: list[CatalogEntry]) -> dict[int, EseTable]:
         # Pass 3: tables, then columns / long-value trees attached by
         # ObjidTable (never by catalog position, which a lost record shifts).
         tables_by_objid: dict[int, EseTable] = {}
         for _node, row, reason in entries:
             if row is not None and not reason and row.get(2) == SYSOBJ_TABLE:
-                objid = objid_of(row)
+                objid = _catalog_objid(row)
                 table = EseTable(str(row.get(128) or ""), int(row.get(4) or 0), objid=objid)
                 self.tables.append(table)
                 if objid in tables_by_objid:
@@ -259,13 +297,16 @@ class EseDatabase:
                     table.catalog_incomplete.append(f"catalog-duplicate-table-objid:{objid}")
                     continue
                 tables_by_objid[objid] = table
+        return tables_by_objid
+
+    def _add_catalog_columns(self, entries: list[CatalogEntry], tables_by_objid: dict[int, EseTable]) -> None:
         for index, (_node, row, reason) in enumerate(entries):
             if row is None or reason or row.get(2) not in (SYSOBJ_COLUMN, SYSOBJ_LONG_VALUE):
                 continue
-            table = tables_by_objid.get(objid_of(row))
+            table = tables_by_objid.get(_catalog_objid(row))
             if table is None:
                 # Its table record was lost, or its ObjidTable is wrong.
-                reject(index, "catalog-columns-without-table")
+                self._reject_catalog_entry(entries, index, "catalog-columns-without-table")
                 continue
             if row.get(2) == SYSOBJ_LONG_VALUE:
                 table.lv_root_page = int(row.get(4) or 0)
@@ -287,30 +328,6 @@ class EseDatabase:
             if isinstance(default_raw, bytes) and default_raw:
                 column.default = default_raw
             table.add_column(column)
-
-        # A record not applied (undecodable, out of order, orphaned) may have
-        # belonged to the tables around it, or to the one it names.
-        for index, (node, row, reason) in enumerate(entries):
-            if not reason:
-                continue
-            objids = set()
-            if row is not None:
-                objids.add(objid_of(row))
-            for step in (-1, 1):
-                cursor = index + step
-                while 0 <= cursor < len(entries) and (entries[cursor][1] is None or entries[cursor][2]):
-                    cursor += step
-                if 0 <= cursor < len(entries):
-                    objids.add(objid_of(entries[cursor][1]))  # type: ignore[arg-type]
-            mark = f"{reason}:page={node.page_num}:tag={node.tag_num}:offset={node.record_file_offset}"
-            for objid in sorted(objids):
-                table = tables_by_objid.get(objid)
-                if table is not None:
-                    table.catalog_incomplete.append(mark)
-        for table in self.tables:
-            table.resolve_fixed_offsets()
-        if not self.tables:
-            self.errors.append("catalog-decoded-no-tables")
 
     def _find_node(self, page: EsePage, key: bytes) -> EseNode | None:
         """Binary-search a page's nodes for ``key`` (dissect.esedb semantics)."""
