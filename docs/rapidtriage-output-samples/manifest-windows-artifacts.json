@@ -16113,6 +16113,8 @@
             "key_tree_node_counts_by_hive": {},
             "deleted_cell_candidate_count": 0,
             "key_recovery_candidate_count": 0,
+            "deleted_cell_found_count": 0,
+            "deleted_cell_row_limits": [],
             "value_recovery_candidate_count": 0,
             "user_activity_count": 2,
             "source_files": [
@@ -16304,7 +16306,7 @@
             ],
             "summary_notes": [
               "Registry hives are walked natively from the root cell (nk/vk/lf/lh/li/ri/db, no read or cell cap); key paths use the logical mount (HKLM\\SYSTEM, HKU\\<SID>, HKU\\<SID>_Classes) and never repeat the root key name.",
-              "Free (deleted) nk/vk cells are listed as recovery candidates over the whole hive; transaction logs are detected and disclosed, never replayed.",
+              "Free (deleted) nk/vk cells are listed as recovery candidates over the whole hive; a COMPONENTS hive lists at most 10,000 cells and deleted_cell_row_limits has the number found; transaction logs are detected and disclosed, never replayed.",
               "Run-key command hints are triage pivots, not proof that a program executed."
             ]
           }
