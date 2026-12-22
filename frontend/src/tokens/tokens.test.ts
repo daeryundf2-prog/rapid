@@ -264,9 +264,11 @@ describe("type scale (F4) and surfaces (F5)", () => {
 
 describe("verdict is a glyph, never a tint (F2) and the cursor is its own mark (F3)", () => {
   it("no review-status background tints on rows, cards, thumbnails or chat bubbles", () => {
-    const grid = read("../features/grid/grid.css");
-    expect(grid).not.toMatch(/data-mark=/);
-    expect(grid).not.toMatch(/--row-bg/);
+    for (const file of ["grid.css", "gridStates.css", "gridColumns.css"]) {
+      const grid = read(`../features/grid/${file}`);
+      expect(grid, file).not.toMatch(/data-mark=/);
+      expect(grid, file).not.toMatch(/--row-bg/);
+    }
     for (const file of ["../features/views/cardMap.css", "../features/views/views.css"]) {
       const css = read(file);
       expect(css, file).not.toMatch(/\[data-review=/);
