@@ -78,27 +78,45 @@ _RTF_CHARSET_CODE_PAGES = {
     177: 1255, 178: 1256, 186: 1257, 204: 1251, 222: 874, 238: 1250, 254: 437,
 }  # fmt: skip
 _RTF_CHARACTER_SET_CODE_PAGES = {b"mac": 10000, b"pc": 437, b"pca": 850}
+# WHY: RTF specification, Special Characters: the control words that stand for text or end a line, cell or paragraph.
+_RTF_CHARACTER_WORDS = {
+    **dict.fromkeys((b"par", b"line", b"sect", b"page", b"column", b"tab", b"cell", b"nestcell", b"row", b"nestrow"), " "),
+    **dict.fromkeys((b"emspace", b"enspace", b"qmspace"), " "),
+    b"emdash": "\u2014", b"endash": "\u2013", b"bullet": "\u2022",
+    b"lquote": "\u2018", b"rquote": "\u2019", b"ldblquote": "\u201c", b"rdblquote": "\u201d",
+}  # fmt: skip
+# WHY: RTF specification, destinations: groups whose text is not part of the line they stand in. The first set holds
+# running text of its own, the second tables, properties and data whose parts are separate items.
+_RTF_TEXT_DESTINATIONS = frozenset({
+    b"footnote", b"annotation", b"shptxt", b"header", b"headerl", b"headerr", b"headerf", b"footer", b"footerl", b"footerr", b"footerf",
+})  # fmt: skip
+_RTF_DATA_DESTINATIONS = frozenset({
+    b"fonttbl", b"colortbl", b"stylesheet", b"filetbl", b"revtbl", b"info", b"pict", b"nonshppict", b"fldinst", b"objdata",
+    b"listtable", b"listoverridetable", b"shp", b"shpgrp", b"bkmkstart", b"bkmkend", b"xe", b"tc", b"atnid", b"atnauthor",
+})  # fmt: skip
 
 
 class _RtfGroup(NamedTuple):
-    """The properties a closing brace restores: characters to skip after ``\\u``, the font, the font table."""
+    """What a closing brace restores: where text goes, whether its parts are items, the ``\\uc`` count and the font."""
 
+    out: list[str]
+    items: bool = False
     skip_count: int = 1
     font: int | None = None
     font_table: bool = False
 
 
 class _RtfReader:
-    """Text of an RTF document; control words and groups separate words as white space does."""
+    """Text of an RTF document: the body, then each destination that stands outside it."""
 
     def __init__(self, data: bytes) -> None:
         self.data = data
-        self.out: list[str] = []
+        self.destinations: list[list[str]] = [[]]
         self.pending = bytearray()
         self.codec = "cp1252"
         self.font_codecs: dict[int | None, str] = {}
         self.default_font: int | None = None
-        self.group = _RtfGroup()
+        self.group = _RtfGroup(self.destinations[0])
         self.stack: list[_RtfGroup] = []
         self.skip = 0
         try:
@@ -109,79 +127,82 @@ class _RtfReader:
 
     def flush(self) -> None:
         if self.pending:
-            self.out.append(self.pending.decode(self.font_codecs.get(self.group.font, self.codec), errors="replace"))
+            self.group.out.append(self.pending.decode(self.font_codecs.get(self.group.font, self.codec), errors="replace"))
             self.pending.clear()
 
     def text(self) -> str:
         position = 0
-        after_escape = False
+        opened = False
         while match := _RTF_TOKEN_RE.search(self.data, position):
             position = match.end()
             word, number, hex_byte, symbol, brace, line_end, raw = match.groups()
             if line_end:
-                # WHY: line ends are no text by the RTF specification; one between two encoded characters must not separate them.
-                if not after_escape and not self.skip:
+                # WHY: a line end without a backslash is no text by the RTF specification; writers put it anywhere, also inside words.
+                if self.group.items:
                     self.pending += b" "
-            elif brace:
+                continue
+            at_start, opened = opened, brace == b"{" or symbol == b"*"
+            if brace:
                 self.flush()
-                self.out.append(" ")
                 self.skip = 0
-                after_escape = False
+                if self.group.items:
+                    self.group.out.append(" ")
                 if brace == b"{":
                     self.stack.append(self.group)
                 elif self.stack:
                     self.group = self.stack.pop()
             elif raw:
-                after_escape = self._raw(raw) and after_escape
+                self._raw(raw)
             elif word == b"u":
                 self._unicode(int((number or b"0")[:12]))
-                after_escape = True
             elif word == b"bin":
                 length = int((number or b"0")[:12])
                 # WHY: a damaged \bin count that points behind the last byte would hide the rest of the document.
                 position += length if 0 < length <= len(self.data) - position else 0
-                if self.skip:
-                    self.skip -= 1
-                else:
-                    self.pending += b" "
+                self.skip = max(0, self.skip - 1)
             elif self.skip:
                 self.skip -= 1
             elif hex_byte:
                 self.pending.append(int(hex_byte, 16))
-                after_escape = True
+            elif symbol == b"*" and at_start:
+                self._destination(items=True)
             elif symbol:
                 self._symbol(symbol)
-                after_escape = False
             elif word == b"uc":
                 self.group = self.group._replace(skip_count=max(0, int((number or b"1")[:12])))
             else:
                 self.flush()
-                self.out.append(" ")
+                if at_start and (word in _RTF_TEXT_DESTINATIONS or word in _RTF_DATA_DESTINATIONS):
+                    self._destination(items=word in _RTF_DATA_DESTINATIONS)
+                self.group.out.append(_RTF_CHARACTER_WORDS.get(word, " " if self.group.items else ""))
                 self._property(word, int((number or b"-1")[:12]))
-                after_escape = False
         self.flush()
-        text = "".join(self.out)
+        text = " ".join("".join(out) for out in self.destinations)
         # WHY: \uN is a signed 16-bit value (RTF specification, Unicode RTF), so a character above U+FFFF comes as two of them.
         return text.encode("utf-16-le", "surrogatepass").decode("utf-16-le", "replace")
 
-    def _raw(self, raw: bytes) -> bool:
-        """Add plain text after the skipped fallback characters; whether nothing was left to add."""
+    def _destination(self, *, items: bool) -> None:
+        self.flush()
+        self.destinations.append([])
+        self.group = self.group._replace(out=self.destinations[-1], items=items)
+
+    def _raw(self, raw: bytes) -> None:
+        """Add plain text after the skipped fallback characters."""
         text: bytes | str = raw.decode("utf-8") if self.raw_utf8 and not raw.isascii() else raw
         skipped = min(self.skip, len(text))
         self.skip -= skipped
         text = text[skipped:]
         if isinstance(text, str):
             self.flush()
-            self.out.append(text)
+            self.group.out.append(text)
         else:
             self.pending += text
-        return not text
 
     def _unicode(self, value: int) -> None:
         self.flush()
         if -0x8000 <= value < 0:
             value += 0x10000
-        self.out.append(chr(value) if 0 <= value <= 0x10FFFF else "\ufffd")
+        self.group.out.append(chr(value) if 0 <= value <= 0x10FFFF else "\ufffd")
         self.skip = self.group.skip_count
 
     def _symbol(self, symbol: bytes) -> None:
@@ -193,7 +214,7 @@ class _RtfReader:
             self.pending += b" "
         elif symbol == b"'":
             self.flush()
-            self.out.append("\ufffd")
+            self.group.out.append("\ufffd")
 
     def _property(self, word: bytes, value: int) -> None:
         if word == b"ansicpg" and value > 0:

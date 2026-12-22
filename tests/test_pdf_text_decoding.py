@@ -476,8 +476,8 @@ class RichTextTests(unittest.TestCase):
             (b"\\uc1\\li-360 \\'b0\\'e8\\'be\\'e0 \\u44228?\\u50557? \\u-21308?", "\uacc4\uc57d \uacc4\uc57d \uacc4"),
             (b" Lab\\u915Gvalue", "Lab\u0393value"),
             (b"\\uc2\\u44228\\'b0\\'e8\\u50557\\'be\\'e0.", "\uacc4\uc57d."),
-            (b"{\\uc0\\u44228 x}\\u50557?y", "\uacc4x \uc57dy"),
-            (b"\\uc3 {\\u44228 a}bcd", "\uacc4 bcd"),
+            (b"{\\uc0\\u44228 x}\\u50557?y", "\uacc4x\uc57dy"),
+            (b"\\uc3 {\\u44228 a}bcd", "\uacc4bcd"),
             (b"\\u-10179?\\u-8704?!", "\U0001f600!"),
             (b"\\u-10179?!", "\ufffd!"),
             (b"\\u44228\\u50557?", "\uacc4\uc57d"),
@@ -490,15 +490,33 @@ class RichTextTests(unittest.TestCase):
         """A document written on an English system keeps Korean runs in a font with \\fcharset129."""
         fonts = b"{\\fonttbl{\\f0\\fcharset0 Arial;}{\\f1\\fcharset129 Batang;}{\\f2\\fcharset2 Symbol;}}"
         head = b"\\ansi\\ansicpg1252\\deff0" + fonts
-        self.assertEqual(self.rtf(b"\\f0 \\'e9{\\f1 \\'b0\\'e8}\\'e9\\f1 \\'b0\\'e8\\plain \\'e9\\f2 \\'b7", head).split()[3:], ["\u00e9", "\uacc4", "\u00e9", "\uacc4", "\u00e9", "\ufffd"])
+        self.assertEqual(self.rtf(b"\\f0 \\'e9{\\f1 \\'b0\\'e8}\\'e9\\f1 \\'b0\\'e8\\plain \\'e9\\f2 \\'b7", head).split(), ["\u00e9\uacc4\u00e9\uacc4\u00e9\ufffd", "Arial;", "Batang;", "Symbol;"])
 
     def test_control_symbols_line_ends_and_binary_data(self) -> None:
         for body, expected in (
             (rb" C:\\Users \{x\} a\~b\_c d\-e", "C:\\Users {x} a b-c de"),
             (b" \\'b0\r\n\\'e8\r\n\\u50557?\r\n\\'bc\\'ad", "\uacc4\uc57d\uc11c"),
-            (b" one\r\ntwo\\par three\\li-360 four", "one two three four"),
-            (b" a\\bin4 {{\\\\b\\bin999999 c", "a b c"),
+            (b" one \r\ntwo\\par three\\li-360 fo\r\nur", "one two threefour"),
+            (b" a\\bin4 {{\\\\b\\bin999999 c", "abc"),
             (b" a\\'zz b", "a\ufffdzz b"),
+        ):
+            with self.subTest(body=body):
+                self.assertEqual(self.rtf(body), expected)
+
+    def test_formatting_inside_a_word_does_not_divide_it(self) -> None:
+        """"Conventions of an RTF reader": control words and groups change properties; only a destination, a special
+        character such as \\par or \\cell, or a space in the text separates words. Bookmarks lie in the middle of words."""
+        word = "\uacc4\uc57d\uc11c"
+        first, last = (f"\\'{code[0]:02x}\\'{code[1]:02x}".encode() for code in (word[0].encode("cp949"), word[2].encode("cp949")))
+        middle = b"\\u50557?"
+        for body, expected in (
+            (b"\\pard " + first + b"\\b " + middle + b"\\b0 " + last + b"\\par x", f"{word} x"),
+            (b"{\\f1 " + first + b"}{\\rtlch\\fcs1 \\af0\r\n\\ltrch\\fcs0 " + middle + b"}\r\n{" + last + b"}", word),
+            (first + b"{\\*\\bkmkstart _GoBack}{\\*\\bkmkend _GoBack}" + middle + last, f"{word} _GoBack _GoBack"),
+            (first + b"{\\footnote {\\b no}te}" + middle + last, f"{word} note"),
+            (b"a{\\field{\\*\\fldinst HYPERLINK x}{\\fldrslt \\ul b}}c", "abc HYPERLINK x"),
+            (b" a\\cell b\\tab c\\emdash d\\ldblquote e\\rdblquote\\trowd", "a b c\u2014d\u201ce\u201d"),
+            (b"{\\info{\\author Kim}{\\operator Lee}}{\\header top}{\\*\\shpinst{\\sp{\\sn a}{\\sv b}}{\\shptxt b{\\b o}x}}text", "text Kim Lee top a b box"),
         ):
             with self.subTest(body=body):
                 self.assertEqual(self.rtf(body), expected)
