@@ -3,17 +3,24 @@
 from __future__ import annotations
 
 import builtins
+import datetime as dt
+import functools
 import hashlib
 import json
 import logging
 import os
+import shutil
 import threading
+import time
 import uuid
 from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import replace
 from pathlib import Path
 
+from .. import app_log
+from ..audit import write_text_atomic
+from ..failures import explain_failure
 from ..files import DEFAULT_KNOWN_GOOD_MAX_HASH_BYTES
 from ..run.plan import (
     MESSAGE_REPORT_STARTED,
@@ -70,6 +77,9 @@ from .steps import append_job_transition, now_iso, update_step
 #: Runs executed at once by the served store; more runs wait ``queued`` (``wait: true`` included).
 RUN_WORKERS_ENV = "RAPIDTRIAGE_RUN_WORKERS"
 DEFAULT_RUN_WORKERS = 2
+STATE_READ_ATTEMPTS = 5
+STATE_READ_RETRY_SECONDS = 0.2
+_LOG = logging.getLogger("rapidtriage.core.jobs")
 #: Append-only removal records beside ``runs.json`` (one JSON object per line).
 REMOVED_RUNS_LOG_NAME = "runs-removed.jsonl"
 #: Append-only log of imported run summaries a changed re-import replaced (one JSON object per line).
@@ -136,12 +146,19 @@ class RunJobStore:
         self._state_path = state_path.expanduser().resolve() if state_path is not None else None
         # name -> hook(store, job) called after a run is written ``completed`` (best effort).
         self._completion_hooks: dict[str, Callable[[RunJobStore, RunJob], None]] = {}
+        self._state_notices: list[str] = []
+        self._state_read_only = False
         self._load_state()
 
     @property
     def state_path(self) -> Path | None:
         """The ``runs.json`` this store persists to (``None`` = in-memory store)."""
         return self._state_path
+
+    @property
+    def state_notices(self) -> tuple[str, ...]:
+        """What the user must know about the run list file (Korean; empty when it was read normally)."""
+        return tuple(self._state_notices)
 
     @property
     def removed_runs_log_path(self) -> Path | None:
@@ -163,7 +180,7 @@ class RunJobStore:
             try:
                 hook(self, job)
             except Exception:  # a hook never changes the run outcome
-                logging.getLogger("rapidtriage.core.jobs").exception("run completion hook failed for %s", job.run_id)
+                _LOG.exception("run completion hook failed for %s", job.run_id)
 
     def submit(
         self,
@@ -191,7 +208,11 @@ class RunJobStore:
         with self._lock:
             self._raise_if_output_dir_busy_locked(job)
             self._jobs[run_id] = job
-            self._write_state_locked()
+            try:
+                self._write_state_locked()
+            except BaseException:
+                self._jobs.pop(run_id)
+                raise
         future = self._executor.submit(self._execute, run_id)
         with self._lock:
             self._futures[run_id] = future
@@ -766,7 +787,7 @@ class RunJobStore:
             if resume:
                 previous.superseded_by = job.run_id
             previous.updated_at = now_iso()
-            self._write_state_locked()
+            self._save_settled_locked(previous)
         return job
 
     def _execute(self, run_id: str) -> dict[str, object]:
@@ -778,14 +799,19 @@ class RunJobStore:
             job.started_at = now_iso()
             job.updated_at = job.started_at
             append_job_transition(job, event_type="job-running", status="running", message="Worker started")
-            self._write_state_locked()
+            try:
+                self._write_state_locked()
+            except Exception as exc:
+                self._fail_locked(job, exc, step="prepare")
+                raise
+            _LOG.info("run %s started: mode=%s resume=%s", run_id, job.request.mode, job.request.resume)
             if job.cancellation_requested:
                 job.status = "cancelled"
                 job.completed_at = now_iso()
                 job.updated_at = job.completed_at
                 job.steps = update_step(job.steps, "prepare", "cancelled", message="Canceled before execution")
                 append_job_transition(job, event_type="job-cancelled", status="cancelled", step="prepare", message="Canceled before execution")
-                self._write_state_locked()
+                self._save_settled_locked(job)
                 return {}
         try:
             self._mark_step(run_id, "prepare", "completed", message="Run request accepted")
@@ -794,15 +820,7 @@ class RunJobStore:
             summary = execute_run_request(job.request, run_id=run_id, control_since=job.created_at)
         except Exception as exc:
             with self._lock:
-                job.status = "failed"
-                job.error = str(exc)
-                job.error_type = type(exc).__name__
-                job.completed_at = now_iso()
-                job.updated_at = job.completed_at
-                job.steps = update_step(job.steps, "triage", "failed", message=str(exc))
-                job.steps = update_step(job.steps, "finalize", "skipped", message="Run failed before finalize")
-                append_job_transition(job, event_type="job-failed", status="failed", step="triage", message=str(exc))
-                self._write_state_locked()
+                self._fail_locked(job, exc, step="triage")
             raise
         plan = summary.get("plan") if isinstance(summary, Mapping) else None
         cancelled = isinstance(plan, Mapping) and plan.get("outcome") == "cancelled"
@@ -826,13 +844,42 @@ class RunJobStore:
                 step="finalize",
                 message="Run cancelled (cancel_all) with summary" if cancelled else "Run completed",
             )
-            self._write_state_locked()
+            self._save_settled_locked(job)
+        _LOG.info("run %s ended: %s", run_id, job.status)
         # Outputs were just (re)written by run_triage_mode — drop any stale
         # cached payloads for this run, e.g. a retry over the same output_dir.
         _invalidate_summary_outputs(summary)
         if not cancelled:
             self._run_completion_hooks(job)
         return summary
+
+    def _fail_locked(self, job: RunJob, exc: Exception, *, step: str) -> None:
+        """End ``job`` as failed because of ``exc``, also when the run list cannot be saved."""
+        app_log.log_failure(exc, f"run {job.run_id} failed")
+        job.status = "failed"
+        job.error = str(exc)
+        job.error_type = type(exc).__name__
+        job.failure = explain_failure(exc)
+        job.completed_at = now_iso()
+        job.updated_at = job.completed_at
+        job.steps = update_step(job.steps, step, "failed", message=str(exc))
+        job.steps = update_step(job.steps, "finalize", "skipped", message="Run failed before finalize")
+        append_job_transition(job, event_type="job-failed", status="failed", step=step, message=str(exc))
+        self._save_settled_locked(job)
+
+    def _save_settled_locked(self, job: RunJob) -> None:
+        """Save a state that has already happened: a failed write is recorded on ``job``, never raised."""
+        try:
+            self._write_state_locked()
+        except Exception as exc:
+            app_log.log_failure(exc, f"run list could not be saved after run {job.run_id} became {job.status}")
+            failure = explain_failure(exc)
+            append_job_transition(
+                job,
+                event_type="job-state-save-failed",
+                status=job.status,
+                message=f"처리 작업 목록을 저장하지 못했습니다. {failure['cause']} {failure['action']}",
+            )
 
     def _mark_step(self, run_id: str, name: str, status: str, *, message: str = "") -> None:
         with self._lock:
@@ -843,15 +890,41 @@ class RunJobStore:
             self._write_state_locked()
 
     def _load_state(self) -> None:
-        if self._state_path is None or not self._state_path.is_file():
+        if self._state_path is None:
             return
         try:
-            payload = json.loads(self._state_path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
+            data = self._read_state_bytes(self._state_path)
+        except FileNotFoundError:
             return
-        if not isinstance(payload, Mapping):
+        except OSError as exc:
+            self._state_read_only = True
+            app_log.log_failure(exc, f"run list {self._state_path} could not be read")
+            failure = explain_failure(exc)
+            self._report_state_problem(
+                f"처리 작업 목록 파일을 읽지 못했습니다: {self._state_path}. {failure['cause']} "
+                "원본 파일을 지키기 위해 이번 실행에서는 목록을 저장하지 않습니다. "
+                "파일을 쓰는 프로그램을 닫거나 접근 권한을 확인한 뒤 RapidTriage를 다시 시작하세요."
+            )
             return
-        removed = payload.get("removed_runs")
+        jobs: builtins.list[RunJob] = []
+        problems: builtins.list[str] = []
+        payload: object = None
+        try:
+            payload = json.loads(data.decode("utf-8"))
+        except (ValueError, RecursionError) as exc:
+            problems.append(str(exc))
+        records = payload.get("runs") if isinstance(payload, Mapping) else None
+        if not isinstance(records, list):
+            problems.append("the run list has no usable 'runs'")
+            records = []
+        for index, record in enumerate(records):
+            try:
+                jobs.append(RunJob.from_record(record))
+            except (AttributeError, TypeError, ValueError) as exc:
+                problems.append(f"record {index}: {type(exc).__name__}: {exc}")
+        if problems and not self._set_damaged_state_aside(self._state_path, problems, kept=len(jobs)):
+            return
+        removed = payload.get("removed_runs") if isinstance(payload, Mapping) else None
         legacy_removed = [dict(record) for record in removed if isinstance(record, Mapping)] if isinstance(removed, list) else []
         # runs.json written before the removal log: move its records to the log (once; the
         # rewrite below drops them from runs.json).
@@ -859,11 +932,7 @@ class RunJobStore:
         if legacy_removed:
             with self._lock:
                 self._append_jsonl_locked(self.removed_runs_log_path, self._removed, legacy_removed)
-        records = payload.get("runs")
-        for record in records if isinstance(records, list) else []:
-            if not isinstance(record, Mapping):
-                continue
-            job = RunJob.from_record(record)
+        for job in jobs:
             if job.status in ACTIVE_JOB_STATUSES:
                 # Plan P2 §3.2: a run the server was executing when it stopped
                 # is "중단됨"; "이어서 실행" (retry resume) reuses its completed tasks.
@@ -876,11 +945,65 @@ class RunJobStore:
                 changed = True
             self._jobs[job.run_id] = job
         if changed:
-            with self._lock:
-                self._write_state_locked()
+            try:
+                with self._lock:
+                    self._write_state_locked()
+            except OSError as exc:
+                app_log.log_failure(exc, f"run list {self._state_path} could not be saved at start")
+                failure = explain_failure(exc)
+                self._report_state_problem(
+                    f"처리 작업 목록을 저장하지 못했습니다: {self._state_path}. {failure['cause']} {failure['action']}"
+                )
+
+    @staticmethod
+    def _read_state_bytes(path: Path) -> bytes:
+        """The file's bytes; a refused read is tried again because an antivirus scan may hold it briefly."""
+        for _attempt in range(STATE_READ_ATTEMPTS - 1):
+            try:
+                return path.read_bytes()
+            except PermissionError:
+                time.sleep(STATE_READ_RETRY_SECONDS)
+        return path.read_bytes()
+
+    def _report_state_problem(self, message: str) -> None:
+        self._state_notices.append(message)
+        _LOG.warning("%s", message)
+
+    def _set_damaged_state_aside(self, path: Path, problems: builtins.list[str], *, kept: int) -> bool:
+        """Keep the damaged ``runs.json`` as ``runs.json.corrupt-<time>``; ``False`` when that failed.
+
+        With usable records left (``kept``) the file is copied, since they stay in the list.
+        """
+        stamp = dt.datetime.now(dt.timezone.utc).astimezone().strftime("%Y%m%d-%H%M%S")
+        target = path.with_name(f"{path.name}.corrupt-{stamp}")
+        number = 1
+        while target.exists():
+            number += 1
+            target = path.with_name(f"{path.name}.corrupt-{stamp}-{number}")
+        _LOG.info("run list %s is damaged: %s", path, "; ".join(problems[:20]))
+        try:
+            if kept:
+                shutil.copy2(path, target)
+            else:
+                path.rename(target)
+        except OSError as exc:
+            self._state_read_only = True
+            app_log.log_failure(exc, f"damaged run list {path} could not be kept as {target.name}")
+            self._report_state_problem(
+                f"처리 작업 목록 파일이 손상되었습니다: {path}. 이 파일을 따로 보관하지 못해 "
+                f"이번 실행에서는 목록을 저장하지 않습니다. {explain_failure(exc)['cause']} "
+                "파일을 다른 폴더로 옮긴 뒤 RapidTriage를 다시 시작하세요."
+            )
+            return False
+        state = f"읽을 수 있는 처리 작업 {kept}건만 목록에 남겼습니다" if kept else "처리 작업 목록을 새로 시작합니다"
+        self._report_state_problem(
+            f"처리 작업 목록 파일이 손상되어 {state}. 손상된 파일은 {target}에 보관했습니다. "
+            "분석 결과 폴더는 그대로 있으니 빠진 처리 작업은 출력 폴더를 가져오기로 다시 등록하세요."
+        )
+        return True
 
     def _write_state_locked(self) -> None:
-        if self._state_path is None:
+        if self._state_path is None or self._state_read_only:
             return
         payload = {
             "version": 1,
@@ -888,9 +1011,7 @@ class RunJobStore:
             "runs": [job.to_record() for job in self.list_locked()],
         }
         self._state_path.parent.mkdir(parents=True, exist_ok=True)
-        temporary_path = self._state_path.with_name(f"{self._state_path.name}.tmp")
-        temporary_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-        temporary_path.replace(self._state_path)
+        write_text_atomic(self._state_path, json.dumps(payload, ensure_ascii=False, indent=2) + "\n")
 
     def list_locked(self) -> builtins.list[RunJob]:
         return sorted(self._jobs.values(), key=lambda item: item.created_at, reverse=True)
@@ -907,4 +1028,11 @@ def default_state_path() -> Path:
     return base / "rapidtriage" / "runs.json"
 
 
-default_job_store = RunJobStore(max_workers=run_workers_from_env(), state_path=default_state_path())
+@functools.lru_cache(maxsize=1)
+def default_job_store() -> RunJobStore:
+    """The server's run store, opened on first use.
+
+    Opening it marks runs still listed as active ``interrupted``, so only the server may do it: a CLI
+    command or a second start that merely imports this module must leave a running server's list alone.
+    """
+    return RunJobStore(max_workers=run_workers_from_env(), state_path=default_state_path())

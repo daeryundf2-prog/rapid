@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef } from "react";
 import { registerCommand } from "./adapter";
-import { buildViewerCommands, NO_TARGET_REASON, type ViewerController } from "./commands";
+import { buildViewerCommands, type ViewerController } from "./commands";
 
 export function useViewerCommands(controller: ViewerController) {
   const latest = useRef(controller);
@@ -14,7 +14,7 @@ export function useViewerCommands(controller: ViewerController) {
         copyPath: () => latest.current.copyPath(),
         copyCitation: () => latest.current.copyCitation(),
         copyRecordJson: () => latest.current.copyRecordJson(),
-        recordJsonReason: () => latest.current.recordJsonReason() ?? NO_TARGET_REASON,
+        recordJsonReason: () => latest.current.recordJsonReason(),
         mark: (action) => latest.current.mark(action),
         back: () => latest.current.back(),
         forward: () => latest.current.forward(),

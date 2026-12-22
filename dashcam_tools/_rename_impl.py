@@ -609,7 +609,8 @@ def rename_videos(
 def main(argv: Sequence[str]) -> int:
     args = build_arg_parser().parse_args(argv)
 
-    profile = dataclasses.replace(VENDOR_PROFILES[args.profile])
+    vendor_profile = VENDOR_PROFILES[args.profile]
+    profile = dataclasses.replace(vendor_profile, rois=list(vendor_profile.rois))
     for roi_str in args.roi:
         try:
             x, y, w, h = map(float, roi_str.split(","))

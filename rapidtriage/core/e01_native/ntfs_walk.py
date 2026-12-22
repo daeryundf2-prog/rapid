@@ -344,20 +344,3 @@ def _sweep_deleted_mft_records(
         elif stats["errors"] != before_errors:
             stats["deleted_read_errors"] += 1
         _notify_progress(on_progress, stats)
-
-
-def _dump_ntfs_system_record(rec: Any, out_path: Path, stats: dict[str, int]) -> int:
-    """Dump a raw NTFS record stream (e.g. $MFT) for reference-diff tooling, with the record's times."""
-    size = int(rec.size())
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-    src = rec.open()
-    remaining = size
-    with out_path.open("wb") as dst:
-        while remaining > 0:
-            chunk = src.read(min(8 << 20, remaining))
-            if not chunk:
-                break
-            dst.write(chunk)
-            remaining -= len(chunk)
-    _restore_record_times(rec, out_path, stats)
-    return size - max(remaining, 0)
