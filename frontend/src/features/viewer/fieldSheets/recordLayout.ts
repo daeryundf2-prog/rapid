@@ -85,14 +85,10 @@ const GRID_ALIASES: Array<[string, readonly string[]]> = [
   ["confidence", ["parser_confidence"]],
 ];
 
-export function recordLayout(row: GridRow | null): RecordLayout {
-  const sheet = sheetForRow(row);
-  const fields = layoutFields(row);
-  const details = row && isRecord(row.fields.details) ? row.fields.details : {};
-  const used = new Set<string>();
-  const suppressed = new Map<string, string>(); // alias key → shown key
-  const core: SheetEntry[] = [];
+type Fields = Record<string, unknown>;
 
+function restatedKeys(fields: Fields, details: Fields): Map<string, string> {
+  const suppressed = new Map<string, string>();
   // Grid summary fields restating a record key are aliases of it.
   for (const [gridKey, recordKeys] of GRID_ALIASES) {
     if (!present(fields[gridKey]) || Object.hasOwn(details, gridKey)) continue;
@@ -108,73 +104,98 @@ export function recordLayout(row: GridRow | null): RecordLayout {
   ) {
     suppressed.set("sha256", "source_hashes");
   }
+  return suppressed;
+}
 
+function coreEntry(
+  def: FieldDef,
+  fields: Fields,
+  details: Fields,
+  used: Set<string>,
+  suppressed: Map<string, string>,
+): SheetEntry | null {
+  const keys = keysOf(def);
+  const format = def.format ?? "text";
+  const timeKind = def.timeKind ? { timeKind: def.timeKind } : {};
+  const hit = keys.find((key) => !used.has(key) && !suppressed.has(key) && present(fields[key]));
+  if (hit) {
+    const aliases = keys.filter(
+      (key) => key !== hit && present(fields[key]) && sameText(fields[key], fields[hit]),
+    );
+    for (const key of [hit, ...aliases]) used.add(key);
+    for (const key of aliases) suppressed.set(key, hit);
+    return {
+      key: hit,
+      label: def.label,
+      raw: fields[hit],
+      format,
+      aliases,
+      ...timeKind,
+      fromDetails: Object.hasOwn(details, hit),
+    };
+  }
+  const derived = def.derive?.(fields);
+  if (derived && present(derived.value)) {
+    return {
+      key: derived.from,
+      label: def.label,
+      raw: derived.value,
+      format,
+      aliases: [],
+      ...timeKind,
+      fromDetails: false,
+      derived: true,
+    };
+  }
+  if (!def.expectWhen?.(fields)) return null;
+  return {
+    key: keys[0] as string,
+    label: def.label,
+    raw: null,
+    format,
+    aliases: [],
+    fromDetails: false,
+    missing: true,
+  };
+}
+
+function sheetTable(sheet: FieldSheet, fields: Fields): RecordLayout["table"] {
+  if (!sheet.table) return null;
+  for (const key of sheet.table.key) {
+    const rows = tableRows(fields[key]);
+    if (rows) return { key, label: sheet.table.label, rows };
+  }
+  return null;
+}
+
+function tellApart(all: readonly SheetEntry[], renamed: readonly SheetEntry[]): void {
+  const uses = new Map<string, number>();
+  for (const entry of all) uses.set(entry.label, (uses.get(entry.label) ?? 0) + 1);
+  for (const entry of renamed) {
+    if ((uses.get(entry.label) ?? 0) > 1) entry.label = `${entry.label} (${entry.key})`;
+  }
+}
+
+export function recordLayout(row: GridRow | null): RecordLayout {
+  const sheet = sheetForRow(row);
+  const fields = layoutFields(row);
+  const details = row && isRecord(row.fields.details) ? row.fields.details : {};
+  const used = new Set<string>();
+  const suppressed = restatedKeys(fields, details);
+  const core: SheetEntry[] = [];
   for (const def of sheet.core) {
-    const keys = keysOf(def);
-    const hit = keys.find((key) => !used.has(key) && !suppressed.has(key) && present(fields[key]));
-    if (hit) {
-      const aliases = keys.filter(
-        (key) => key !== hit && present(fields[key]) && sameText(fields[key], fields[hit]),
-      );
-      for (const key of [hit, ...aliases]) used.add(key);
-      for (const key of aliases) suppressed.set(key, hit);
-      core.push({
-        key: hit,
-        label: def.label,
-        raw: fields[hit],
-        format: def.format ?? "text",
-        aliases,
-        ...(def.timeKind ? { timeKind: def.timeKind } : {}),
-        fromDetails: Object.hasOwn(details, hit),
-      });
-      continue;
-    }
-    const derived = def.derive?.(fields);
-    if (derived && present(derived.value)) {
-      core.push({
-        key: derived.from,
-        label: def.label,
-        raw: derived.value,
-        format: def.format ?? "text",
-        aliases: [],
-        ...(def.timeKind ? { timeKind: def.timeKind } : {}),
-        fromDetails: false,
-        derived: true,
-      });
-      continue;
-    }
-    if (def.expectWhen?.(fields)) {
-      core.push({
-        key: keys[0] as string,
-        label: def.label,
-        raw: null,
-        format: def.format ?? "text",
-        aliases: [],
-        fromDetails: false,
-        missing: true,
-      });
-    }
+    const entry = coreEntry(def, fields, details, used, suppressed);
+    if (entry) core.push(entry);
   }
 
-  let table: RecordLayout["table"] = null;
-  if (sheet.table) {
-    for (const key of sheet.table.key) {
-      const value = fields[key];
-      const rows = tableRows(value);
-      if (rows) {
-        table = { key, label: sheet.table.label, rows };
-        used.add(key);
-        break;
-      }
-    }
-  }
-
+  const table = sheetTable(sheet, fields);
   // Native EVTX rows also copy System/EventData names to the top level (TargetUserName …):
   // a top-level key restating a table row is that row, shown once (in the table).
   if (table) {
+    used.add(table.key);
     const byName = new Map(table.rows.map((r) => [r.name.toLowerCase(), r.value] as const));
     for (const [key, value] of Object.entries(fields)) {
-      if (used.has(key) || suppressed.has(key) || key === table.key) continue;
+      if (used.has(key) || suppressed.has(key)) continue;
       const twin = byName.get(key.toLowerCase());
       if (twin !== undefined && sameText(twin, value)) suppressed.set(key, table.key);
     }
@@ -199,23 +220,20 @@ export function recordLayout(row: GridRow | null): RecordLayout {
     else other.push(entry);
   }
   // Aliases are named on the shown entry (tooltip), so nothing is silently dropped.
+  const evidence = [...core, ...provenance, ...other];
   for (const [alias, shown] of suppressed) {
-    const target = [...core, ...provenance, ...other].find((entry) => entry.key === shown);
+    const target = evidence.find((entry) => entry.key === shown);
     if (target && !target.aliases.includes(alias)) target.aliases.push(alias);
   }
   provenance.sort((a, b) => provenanceRank(a.key) - provenanceRank(b.key));
-  // Two keys outside the sheet that read the same label ("앱 이름" for application_name and
-  // app_name) carry their raw key in the visible text (review B2-8).
-  const all = [...core, ...provenance, ...other, ...governance];
+  const all = [...evidence, ...governance];
   for (const entry of all) {
     const reading = valueReading(row?.artifactType, entry.key, entry.raw);
     if (reading) entry.valueLabel = reading;
   }
-  const uses = new Map<string, number>();
-  for (const entry of all) uses.set(entry.label, (uses.get(entry.label) ?? 0) + 1);
-  for (const entry of [...provenance, ...other, ...governance]) {
-    if ((uses.get(entry.label) ?? 0) > 1) entry.label = `${entry.label} (${entry.key})`;
-  }
+  // Two keys outside the sheet that read the same label ("앱 이름" for application_name and
+  // app_name) carry their raw key in the visible text (review B2-8).
+  tellApart(all, [...provenance, ...other, ...governance]);
   return { sheet, core, table, provenance, other, governance };
 }
 
