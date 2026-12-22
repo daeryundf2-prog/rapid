@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import mmap
 import os
 import re
 import stat
@@ -18,7 +19,9 @@ FORMAT_REFERENCE = "https://github.com/mandiant/macos-UnifiedLogs/blob/main/ARCH
 MAX_FILES = 1024
 MAX_FILE_BYTES = 64 << 20
 MAX_BYTES = 128 << 20
-MAX_ROWS = 5000
+# WHY: evidence size: a shared cache string file of macOS 11 to 26 has 80 to 190 MB; it is mapped, not read.
+MAX_CACHE_FILE_BYTES = 1 << 30
+MAX_ROWS = 50_000
 MAX_DIRECTORY_ENTRIES = 65536
 RAW_TREE = ("private", "var", "db", "diagnostics")
 HEX_UUID = re.compile(r"[0-9a-fA-F]{32}")
@@ -76,6 +79,16 @@ class _Budget:
                 raise _Issue("short-read", path)
             return data
 
+    def map(self, path: Path) -> mmap.mmap | bytes:
+        if self.files == 0:
+            raise _Issue("file-count-limit", path)
+        self.files -= 1
+        with path.open("rb") as handle:
+            size = os.fstat(handle.fileno()).st_size
+            if size > MAX_CACHE_FILE_BYTES:
+                raise _Issue("file-size-limit", path)
+            return mmap.mmap(handle.fileno(), 0, access=mmap.ACCESS_READ) if size else b""
+
 
 def _is_store(path: Path) -> bool:
     return path.suffix.lower() == ".logarchive" or path.parts[-4:] == RAW_TREE
@@ -120,6 +133,12 @@ def _read_error(path: Path, exc: Exception) -> ArtifactRecord:
     return _record(path, {"diagnostic": reason, "offset": getattr(exc, "offset", 0)})
 
 
+def _newest_first(path: Path) -> tuple[bool, int, bool, str]:
+    """logd numbers its files upwards, and ``logdata.LiveData`` holds what no numbered file has yet."""
+    number = re.fullmatch(r"[0-9a-fA-F]{16}", path.stem)
+    return bool(number), -int(path.stem, 16) if number else 0, path.parent.name != "Persist", str(path)
+
+
 class _Archive:
     def __init__(self, store: Path, evidence: Path, budget: _Budget):
         self.store = store
@@ -128,6 +147,8 @@ class _Archive:
         self.attempted: set[tuple[str, str]] = set()
         self.issues: list[ArtifactRecord] = []
         self.string_paths: dict[tuple[str, str], str] = {}
+        self.maps: list[mmap.mmap] = []
+        self.traces_left = 0
         if store.parts[-4:] == RAW_TREE:
             sibling = store.with_name("uuidtext")
             self.string_roots = [sibling] if sibling.is_relative_to(evidence) else []
@@ -156,7 +177,10 @@ class _Archive:
                     if path.is_symlink() or not path.is_file():
                         continue
                     try:
-                        self.sidecars.add_strings(kind, uuid, self.budget.read(path))
+                        data = self.budget.map(path) if kind == "dsc" else self.budget.read(path)
+                        if isinstance(data, mmap.mmap):
+                            self.maps.append(data)
+                        self.sidecars.add_strings(kind, uuid, data)
                         self.string_paths[kind, uuid] = str(path)
                     except (OSError, _Issue, SidecarError) as exc:
                         self.issues.append(_read_error(path, exc))
@@ -190,7 +214,8 @@ class _Archive:
         except (OSError, _Issue) as exc:
             yield _read_error(self.store, exc)
 
-        for path in traces:
+        traces.sort(key=_newest_first)
+        for self.traces_left, path in zip(range(len(traces) - 1, -1, -1), traces, strict=True):
             try:
                 data = self.budget.read(path)
             except (OSError, _Issue) as exc:
@@ -237,14 +262,24 @@ class UnifiedLogProvider:
                     return
         budget = _Budget()
         count = 0
+        first = last = ""
         try:
             for store in _stores(root, budget):
-                for row in _Archive(store, root, budget).records():
-                    if count == MAX_ROWS:
-                        yield _record(Path(row.path), {"diagnostic": "row-limit",
-                                                      "offset": row.details["source_offset"]})
-                        return
-                    yield row
-                    count += 1
+                archive = _Archive(store, root, budget)
+                try:
+                    for row in archive.records():
+                        if count == MAX_ROWS:
+                            # WHY: evidence completeness: the reader must know which part of the log the rows cover.
+                            yield _record(Path(row.path), {"diagnostic": "row-limit", "offset": row.details["source_offset"],
+                                                           "row_limit": MAX_ROWS, "unread_trace_files": archive.traces_left,
+                                                           "earliest_event_read": first, "latest_event_read": last})
+                            return
+                        if stamp := row.details.get("timestamp"):
+                            first, last = min(first or stamp, stamp), max(last, stamp)
+                        yield row
+                        count += 1
+                finally:
+                    for mapped in archive.maps:
+                        mapped.close()
         except (OSError, _Issue) as exc:
             yield _read_error(root, exc)

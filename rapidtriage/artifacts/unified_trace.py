@@ -1,16 +1,23 @@
-"""Offline tracev3 decoder. All reported offsets refer to physical input bytes."""
+"""Offline tracev3 decoder. ``offset`` is a physical input byte; a record inside a compressed chunkset cites the
+chunkset there and its own place in the unpacked bytes as ``unpacked_offset``."""
 from __future__ import annotations
 
+import base64
 import re
 import struct
+import uuid
 from dataclasses import dataclass, field
 from io import StringIO
 
+from ._lz4 import WINDOW_BYTES, decode_lz4_block
+
 MAX_TRACE_BYTES = 64 * 1024 * 1024
 MAX_CHUNKS = 8192
-MAX_ROWS = 10_000
+MAX_ROWS = 50_000
+MAX_CHUNKSET_BYTES = 8 * 1024 * 1024
 MAX_TEXT = 4096
 KINDS = {2: 'activity', 3: 'trace', 4: 'log', 6: 'signpost'}
+LOG_LEVELS = {0: 'default', 1: 'info', 2: 'debug', 0x10: 'error', 0x11: 'fault'}
 
 
 def _damaged(reason, offset, *, chunk_offset=None):
@@ -43,6 +50,12 @@ class _Process:
     cache: str = ''
     pid: int | None = None
     labels: dict = field(default_factory=dict)
+    # WHY: format of a catalog image entry: load address, size and UUID of each image of the process.
+    images: list = field(default_factory=list)
+
+    def image(self, address):
+        """UUID of the image that holds an absolute address."""
+        return next((name for start, size, name in self.images if start <= address < start + size), '')
 
 
 def _catalog(data):
@@ -66,7 +79,8 @@ def _catalog(data):
     for _ in range(count):
         _, _, main, cache, proc1, proc2, pid, _, _, libraries, _ = struct.unpack(
             '<4HQ6I', reader.take(40))
-        reader.take(16 * libraries)
+        images = [(low | high << 32, size, uuids[index] if index < len(uuids) else '')
+                  for size, index, low, high in struct.iter_unpack('<I4xHIH', reader.take(16 * libraries))]
         num_labels = reader.integer(4)
         reader.take(4)
         mappings = {}
@@ -74,7 +88,7 @@ def _catalog(data):
             mappings[ident] = (label(sub), label(cat))
         reader.take((-6 * num_labels) % 8)
         result[proc1, proc2] = _Process(uuids[main] if main < len(uuids) else '',
-                                        uuids[cache] if cache < len(uuids) else '', pid, mappings)
+                                        uuids[cache] if cache < len(uuids) else '', pid, mappings, images)
     # Validate the trailing descriptors without retaining their index arrays.
     descriptors = struct.unpack_from('<H', data, 8)[0]
     reader = _Cursor(data[24 + subchunks:])
@@ -112,8 +126,9 @@ def _boot_uuid(data):
 
 
 def _items(data, trace):
+    """``(kind, value)`` of the arguments, and whether the writer cut the last text or data argument."""
     if not len(data):
-        return []
+        return [], False
     if trace:
         count = data[-1]
         if len(data) < 1 + count:
@@ -122,7 +137,7 @@ def _items(data, trace):
         sizes = data[len(reader.data):-1]
         if len(reader.data) != sum(sizes) or any(n not in (1, 2, 4, 8) for n in sizes):
             raise ValueError('trace-argument-size')
-        return [('int', reader.take(n)) for n in sizes]
+        return [('int', reader.take(n)) for n in sizes], False
 
     reader = _Cursor(data)
     reader.take(1)  # aggregate argument flags
@@ -132,32 +147,45 @@ def _items(data, trace):
         kind, size = reader.take(2)
         if kind in (0x00, 0x02) and size in (1, 2, 4, 8):
             values.append(('int', reader.take(size)))
+        elif kind in (0x10, 0x12) and size == 4:
+            values.append(('count', int.from_bytes(reader.take(4), 'little', signed=True)))
         elif kind in (0x20, 0x22, 0x40, 0x42) and size == 4:
-            values.append(('range', struct.unpack('<HH', reader.take(4))))
-        elif kind in (0x01, 0x21, 0x31, 0x41, 0x81) and size == 4:
-            # Private descriptors address another area. Never dereference them.
+            values.append(('text', struct.unpack('<HH', reader.take(4))))
+        elif kind in (0x30, 0x32) and size == 4:
+            values.append(('data', struct.unpack('<HH', reader.take(4))))
+        elif kind == 0xF2 and size == 4:
+            values.append(('hash', struct.unpack('<HH', reader.take(4))))
+        elif kind & 0x0F in (0x01, 0x05) and size == 4:
+            # WHY: evidence privacy: these descriptors address another area. Never dereference them.
             reader.take(4)
             values.append(('private', None))
         else:
             raise NotImplementedError('argument-type')
     pool = data[reader.pos:]
+    cut = False
     for index, (kind, value) in enumerate(values):
-        if kind == 'range':
+        if kind in ('text', 'data', 'hash'):
             offset, size = value
-            if offset + size > len(pool):
+            if offset > len(pool):
                 raise ValueError('argument-range')
-            values[index] = ('text', pool[offset:offset + size])
-    return values
+            # WHY: format rule: an entry holds what fits into its Firehose chunk; the descriptor keeps the full size.
+            cut = cut or offset + size > len(pool)
+            values[index] = (kind, pool[offset:offset + size])
+    return values, cut
 
 
-# Only consume conversions we can interpret. Guessing the argument position
+# WHY: evidence privacy: only consume conversions we can interpret. Guessing the argument position
 # after an unknown conversion could disclose an argument marked private.
-_CONVERSION = re.compile(r'%(?:%|(?:\{([^}]{1,64})\})?(?:hh|ll|[hlztj])?([diuoxXps@c]))')
+_CONVERSION = re.compile(r'%(?:%|(?:\{([^}]{1,256})\})?([-+ #0]*)(\*|\d{1,4})?(\.(?:\*|\d{1,4})?)?'
+                         r'(hh|ll|[hlqLztj])?([diuoxXpsPc@eEfFgG]))')
+_PRIVACY = frozenset({'public', 'private', 'sensitive'})
 
 
 def _render(template, args):
+    """The message, and the value annotations (``errno``, ``signpost...``) that are shown as the plain value."""
     output = StringIO()
     cursor, arg = 0, 0
+    plain = []
 
     def append(text):
         if output.tell() + len(text) > MAX_TEXT:
@@ -172,33 +200,78 @@ def _render(template, args):
         if match[0] == '%%':
             append('%')
             continue
-        annotation, conv = match.groups()
-        if annotation not in (None, 'public', 'private', 'sensitive'):
-            raise NotImplementedError('format-annotation')
+        annotation, flags, width, precision, modifier, conv = match.groups()
+        words = [word.strip() for word in (annotation or '').split(',') if word.strip()]
+        hidden = 'private' in words or 'sensitive' in words
+        types = [word for word in words if word not in _PRIVACY]
+        if width == '*':
+            if arg >= len(args) or args[arg][0] != 'int':
+                raise NotImplementedError('format-conversion')
+            width = str(int.from_bytes(args[arg][1], 'little', signed=True))
+            arg += 1
+        if arg < len(args) and args[arg][0] == 'count':
+            precision = f'.{max(args[arg][1], 0)}' if precision else ''
+            arg += 1
+        elif precision == '.*':
+            if arg >= len(args) or args[arg][0] != 'int':
+                raise NotImplementedError('format-conversion')
+            precision = f".{max(int.from_bytes(args[arg][1], 'little', signed=True), 0)}"
+            arg += 1
+        if any(len(part or '') > 5 for part in (width, precision)):
+            raise NotImplementedError('message-length')
         if arg >= len(args):
-            if annotation in ('private', 'sensitive'):
+            if hidden:
                 append('<private>')
                 arg += 1
                 continue
-            raise ValueError('missing-argument')
+            raise LookupError('missing-argument')
         kind, value = args[arg]
         arg += 1
-        if annotation in ('private', 'sensitive') or kind == 'private':
+        if hidden or kind == 'private':
             append('<private>')
-        elif kind == 'text' and conv in ('s', '@'):
-            append(bytes(value[:MAX_TEXT + 1]).partition(b'\0')[0].decode('utf-8', 'replace'))
-        elif kind == 'int' and conv in 'diuoxXpc':
-            number = int.from_bytes(value, 'little', signed=conv in 'di')
-            if conv == 'c':
-                append(chr(number & 0xff))
-            elif conv == 'p':
-                append(hex(number))
-            else:
-                append(format(number, conv if conv in 'oxX' else 'd'))
-        else:
-            raise NotImplementedError('argument-conversion')
+            continue
+        if kind == 'hash':
+            digest = base64.b64encode(value).decode('ascii')
+            append(f"<mask.hash: '{digest}'>" if digest else '<mask.hash: (null)>')
+            continue
+        if any(word.startswith('mask') for word in words):
+            raise NotImplementedError('format-annotation')
+        text, known = _argument(kind, bytes(value) if kind != 'count' else b'', conv, modifier or '', types,
+                                f"%{flags}{width or ''}{precision or ''}")
+        append(text)
+        plain.extend(types if not known else ())
     append(template[cursor:])
-    return output.getvalue()
+    return output.getvalue(), plain
+
+
+def _argument(kind, value, conv, modifier, types, layout):
+    """One public argument as text, and whether its annotation is applied."""
+    if kind == 'text' and conv in 's@':
+        text = value.partition(b'\0')[0].decode('utf-8', 'replace')
+        return (layout + 's') % text, not types
+    if kind == 'data' and conv == 'P':
+        if 'uuid_t' in types and len(value) == 16:
+            return str(uuid.UUID(bytes=value)).upper(), True
+        return value.hex(), not types
+    if kind != 'int' or conv in 's@P':
+        raise NotImplementedError('argument-conversion')
+    if conv in 'eEfFgG':
+        if len(value) != 8 or modifier == 'L':
+            raise NotImplementedError('argument-conversion')
+        return (layout + conv) % struct.unpack('<d', value)[0], not types
+    width = {'hh': 1, 'h': 2}.get(modifier, len(value))
+    number = int.from_bytes(value[:width], 'little', signed=conv in 'di')
+    if types == ['BOOL']:
+        return ('YES' if number else 'NO'), True
+    if types == ['bool']:
+        return ('true' if number else 'false'), True
+    if conv == 'c':
+        return chr(number & 0xFF), not types
+    if conv == 'p':
+        return hex(number), not types
+    if conv == 'o' and '#' in layout:
+        raise NotImplementedError('format-conversion')
+    return (layout + conv) % number, not types
 
 
 def _message(row, proc, kind, level, flags, address, body, resolve):
@@ -224,13 +297,16 @@ def _message(row, proc, kind, level, flags, address, body, resolve):
         reader.take(4)
     if kind in (4, 6) and flags & 0x100:
         reader.take(4)
-    reader.take(4)  # code location
+    code = reader.integer(4)
     mode = flags & 0xE
-    source, uuid = 'uuidtext', proc.main
+    source, image = 'uuidtext', proc.main
     if mode == 0xA and kind != 3:
-        uuid = reader.take(16).hex()
+        image = reader.take(16).hex()
     elif mode == 4 and not flags & 0x20 and kind != 3:
-        source, uuid = 'dsc', proc.cache
+        source, image = 'dsc', proc.cache
+    elif mode == 8 and not flags & 0x20 and kind != 3:
+        # WHY: format rule: the code address finds the image; the format string keeps its offset in that image.
+        image = proc.image(code | reader.integer(2) << 32)
     elif mode != 2:
         raise NotImplementedError('formatter-mode')
 
@@ -250,15 +326,20 @@ def _message(row, proc, kind, level, flags, address, body, resolve):
     if address & 0x80000000:
         raise NotImplementedError('dynamic-format')
     row['format_source'] = source
-    row['format_uuid'] = uuid
-    template, _ = resolve(source, uuid, address) if uuid else ('', '')
+    row['format_uuid'] = image
+    template, library = resolve(source, image, address) if image else ('', '')
+    if library:
+        row['library'] = library
     if not template:
         row['message_status'] = 'missing-format'
         return
     if len(template) > MAX_TEXT:
         raise NotImplementedError('message-length')
-    row['message'] = _render(template, _items(body[reader.pos:], kind == 3))
-    row['message_status'] = 'rendered'
+    values, cut = _items(body[reader.pos:], kind == 3)
+    row['message'], plain = _render(template, values)
+    if plain:
+        row['uninterpreted_annotations'] = list(dict.fromkeys(plain))
+    row['message_status'] = 'rendered-truncated' if cut else 'rendered'
 
 
 def _firehose(data, offset, processes, boot, resolve, wall_time):
@@ -298,12 +379,17 @@ def _firehose(data, offset, processes, boot, resolve, wall_time):
                'continuous_time': ticks, 'boot_uuid': boot, 'pid': proc.pid,
                'process': process, 'process_uuid': proc.main,
                'subsystem': '', 'category': '', 'format_offset': address, 'message': ''}
+        if kind == 4:
+            row['log_level'] = LOG_LEVELS.get(level, f'unknown:{level}')
         if boot and (timestamp := wall_time(boot, ticks)):
             row['timestamp'] = timestamp
         try:
             _message(row, proc, kind, level, flags, address, public[start + 24:end], resolve)
         except NotImplementedError as exc:
             row['message_status'] = f'unsupported-{exc}'
+        except LookupError:
+            # WHY: evidence state: the writer stored fewer arguments than the format names; the entry itself is whole.
+            row['message_status'] = 'missing-argument'
         except (ValueError, struct.error):
             row['message_status'] = 'damaged-entry'
             yield _damaged('damaged-entry', offset + start, chunk_offset=offset - 16)
@@ -340,6 +426,53 @@ def _chunks(data, base, budget):
             return
 
 
+def _chunkset(body):
+    """The bytes of a chunkset's blocks, and their place in ``body`` when they are stored as they are.
+
+    libcompression's LZ4 stream: ``bv41`` (unpacked size, stored size) and ``bv4-`` (size) blocks up to ``bv4$``.
+    A block may repeat bytes of the blocks before it."""
+    pos, output, first, blocks = 0, bytearray(), None, 0
+    while bytes(body[pos:pos + 4]) != b'bv4$':
+        magic = bytes(body[pos:pos + 4])
+        size, = struct.unpack_from('<I', body, pos + 4)
+        if len(output) + size > MAX_CHUNKSET_BYTES:
+            raise NotImplementedError('chunkset-size-limit')
+        if magic == b'bv4-':
+            first, stored = pos + 8, size
+            block = body[first:first + stored]
+        elif magic == b'bv41':
+            first, stored = pos + 12, struct.unpack_from('<I', body, pos + 8)[0]
+            block = body[first:first + stored]
+            if len(block) == stored:
+                block = decode_lz4_block(block, size, bytes(output[-WINDOW_BYTES:]))
+        else:
+            raise ValueError('block-marker')
+        if len(block) != size:
+            raise ValueError('block-size')
+        output += block
+        pos, blocks = first + stored, blocks + 1
+    if pos + 4 != len(body) or not blocks:
+        raise ValueError('chunkset-footer')
+    if blocks == 1 and body[:4] == b'bv4-':
+        return body[first:first + size], first
+    return memoryview(bytes(output)), None
+
+
+def _inner_chunks(data, base, budget, processes, boot, resolve, wall_time):
+    skipped = {}
+    for inner, payload, location, error in _chunks(data, base, budget):
+        if error:
+            yield error
+        elif inner == 0x6001:
+            yield from _firehose(payload, location + 16, processes, boot, resolve, wall_time)
+        elif inner in skipped:
+            skipped[inner]['chunk_count'] += 1
+        else:
+            skipped[inner] = {'diagnostic': 'unsupported-inner-chunk', 'offset': location, 'chunk_tag': inner,
+                              'chunk_count': 1}
+    yield from skipped.values()
+
+
 def _decode(data, resolve, wall_time):
     processes, boot = {}, ''
     budget = [MAX_CHUNKS]
@@ -359,34 +492,28 @@ def _decode(data, resolve, wall_time):
             except (ValueError, struct.error):
                 yield _damaged('damaged-catalog', offset)
         elif tag == 0x600d:
-            if len(body) < 8:
-                yield _damaged('damaged-chunkset', offset)
-                continue
             magic = bytes(body[:4])
-            size = struct.unpack_from('<I', body, 4)[0]
-            if magic == b'bv41':
-                if (len(body) < 16 or struct.unpack_from('<I', body, 8)[0] != len(body) - 16
-                        or body[-4:] != b'bv4$'):
-                    yield _damaged('damaged-chunkset', offset)
-                else:
-                    yield {'diagnostic': 'compressed-unsupported', 'codec': 'lz4', 'offset': offset}
+            if len(magic) == 4 and magic[:3] != b'bv4':
+                yield {'diagnostic': 'unsupported-chunkset', 'offset': offset, 'codec': magic.hex()}
                 continue
-            if magic != b'bv4-':
-                yield {'diagnostic': 'unsupported-chunkset', 'offset': offset}
+            try:
+                unpacked, first = _chunkset(body)
+            except NotImplementedError as exc:
+                yield {'diagnostic': str(exc), 'offset': offset}
                 continue
-            trailer = body[8 + size:]
-            if size != len(body) - 12 or trailer != b'bv4$':
+            except (ValueError, struct.error):
                 yield _damaged('damaged-chunkset', offset)
                 continue
-            for inner, payload, location, error in _chunks(body[8:8 + size], offset + 24, budget):
-                if error:
-                    yield error
-                    if error['diagnostic'] == 'chunk-limit':
-                        return
-                elif inner == 0x6001:
-                    yield from _firehose(payload, location + 16, processes, boot, resolve, wall_time)
-                else:
-                    yield {'diagnostic': 'unsupported-inner-chunk', 'offset': location, 'chunk_tag': inner}
+            rows = _inner_chunks(unpacked, 0 if first is None else offset + 16 + first,
+                                 budget, processes, boot, resolve, wall_time)
+            for row in rows:
+                if first is None:
+                    row['unpacked_offset'], row['offset'] = row['offset'], offset
+                    if 'chunk_offset' in row:
+                        row['unpacked_chunk_offset'], row['chunk_offset'] = row['chunk_offset'], offset
+                yield row
+            if budget[0] == 0:
+                return
         else:
             yield {'diagnostic': 'unsupported-chunk', 'offset': offset, 'chunk_tag': tag}
 
@@ -405,7 +532,8 @@ def parse_trace(data: bytes, resolve, wall_time):
             yield {'diagnostic': 'trace-row-limit', 'offset': row['offset']}
             return
         if 'damaged_chunk_count' in row:
-            origin = row.get('chunk_offset', row['offset'])
+            origin = (row.get('chunk_offset', row['offset']),
+                      row.get('unpacked_chunk_offset', row.get('unpacked_offset')))
             row['damaged_chunk_count'] = int(origin not in damaged_chunks)
             damaged_chunks.add(origin)
         yield row

@@ -17,6 +17,12 @@ from ._shared import (
 )
 from ._walk import iter_evidence_paths, sorted_evidence_files
 from .fsevents import decode_fsevents
+from .macos_history import (
+    collect_install_history,
+    collect_shell_histories,
+    root_home,
+)
+from .macos_login_items import collect_login_items
 from .windows.browser import (
     build_browser_artifacts,
     build_browser_storage_only_artifacts,
@@ -132,12 +138,16 @@ class MacOsSystemArtifactsProvider:
                 ("quarantine", collect_quarantine_events(user_root)),
                 ("tcc", user_tcc),
                 ("launch-agents", collect_launch_agents(user_root)),
+                ("shell-history", collect_shell_histories(user_root, self.name)),
             ):
                 yield from guarded_records(self.name, user_root, records, collector=collector)
         exports = collect_ai_service_export_artifacts(root, provider=self.name, parser_version=PARSER_VERSION)
         for collector, records in (
             ("tcc", collect_tcc_permissions(root.joinpath(*SYSTEM_TCC_DB), owner="system", scope="system")),
             ("launch-agents", collect_system_launch_agents(root)),
+            ("shell-history", (row for home in root_home(root) for row in collect_shell_histories(home, self.name))),
+            ("install-history", collect_install_history(root, self.name)),
+            ("login-items", collect_login_items(root, self.name, list(iter_macos_user_homes(root)))),
             ("native-inventory", collect_macos_native_inventory(root)),
             ("ai-service-exports", exports),
         ):

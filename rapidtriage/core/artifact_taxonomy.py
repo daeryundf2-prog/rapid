@@ -80,6 +80,9 @@ KNOWN_DYNAMIC_ARTIFACT_TYPES = {
     "linux-btmp",
     "linux-lastlog",
     "linux-login-accounting-summary",
+    "macos-install-history",
+    "macos-login-item",
+    "macos-shell-history",
     # Parser-quality r1: types built from expressions (conditional/derived).
     "media-image-unreadable",
     "prefetch-invalid-content",
