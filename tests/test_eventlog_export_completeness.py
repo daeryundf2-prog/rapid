@@ -93,14 +93,14 @@ class EventlogExportCompletenessTests(unittest.TestCase):
             unreadable, readable = logs / "events0.xml", logs / "events1.xml"
             unreadable.write_text(f"<Events>{xml_event(1)}</Events>", encoding="ascii")
             readable.write_text(f"<Events>{xml_event(2)}</Events>", encoding="ascii")
-            parse = eventlog.safe_xml_parse
+            parse = eventlog.exports.safe_xml_parse
 
             def sharing_violation(path):
                 if Path(path).name == unreadable.name:
                     raise PermissionError("synthetic sharing violation")
                 return parse(path)
 
-            with mock.patch.object(eventlog, "safe_xml_parse", side_effect=sharing_violation):
+            with mock.patch.object(eventlog.exports, "safe_xml_parse", side_effect=sharing_violation):
                 payload = run_artifact_collection(root, kind="eventlog", use_cache=False)
 
         events = [row for row in payload["artifacts"] if row["artifact_type"] == "eventlog-event"]

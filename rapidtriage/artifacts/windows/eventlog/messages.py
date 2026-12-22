@@ -1,0 +1,464 @@
+"""Rendered event messages, their templates and provenance."""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Mapping
+
+from .message_catalog import event_message_catalog_entry, normalize_manifest_map_value
+from .provider_identity import PROVIDER_MESSAGE_FAMILIES, resolved_event_provider
+from .values import first_data_text, normalize_key, unique_texts
+
+# Built-in message templates keyed by EventID, each bound to the category that
+# EVENT_CATEGORY_TABLE assigns from (provider, EventID). An EventID alone never
+# selects a template: a third-party provider's 104 is not "event log cleared".
+EVENT_MESSAGE_TEMPLATES: dict[str, tuple[str, str]] = {
+    "4624": ("logon-success", "An account successfully logged on. User={TargetUserName|SubjectUserName}; logon_type={LogonType}; source={IpAddress|SourceAddress|SourceIp|SourceNetworkAddress}."),
+    "4625": ("logon-failure", "An account failed to log on. User={TargetUserName|SubjectUserName}; status={Status|SubStatus|ErrorCode}; source={IpAddress|SourceAddress|SourceIp|SourceNetworkAddress}."),
+    "4648": ("explicit-credential-logon", "A logon used explicit credentials. Account={SubjectUserName|TargetUserName}; target={TargetServerName|TargetInfo}; process={ProcessName}."),
+    "4688": ("process-created", "A process was created. Process={NewProcessName|ProcessName|Image}; command={CommandLine|ProcessCommandLine}; parent={ParentProcessName|CreatorProcessName}."),
+    "4697": ("service-installed", "A service was installed. Service={ServiceName}; image={ServiceFileName|ImagePath}."),
+    "4698": ("scheduled-task-created", "A scheduled task was created. Task={TaskName}; content={TaskContent|CommandLine}."),
+    "4720": ("user-created", "A user account was created. User={TargetUserName|AccountName}; actor={SubjectUserName}."),
+    "4726": ("user-deleted", "A user account was deleted. User={TargetUserName|AccountName}; actor={SubjectUserName}."),
+    "4732": ("local-group-member-added", "A member was added to a local group. Member={MemberName|TargetUserName}; group={TargetUserName|GroupName}; actor={SubjectUserName}."),
+    "4738": ("user-changed", "A user account was changed. User={TargetUserName|AccountName}; actor={SubjectUserName}."),
+    "4103": ("powershell-module", "PowerShell module logging recorded command activity. Command={CommandLine|Payload|ScriptBlockText}."),
+    "4104": ("powershell-script-block", "PowerShell script block was recorded. Script={ScriptBlockText|CommandLine|Payload}."),
+    "7045": ("service-installed", "A service was installed. Service={ServiceName}; image={ServiceFileName|ImagePath}; account={AccountName|User}."),
+    "1149": ("rdp-authentication-succeeded", "An RDP authentication succeeded. User={User|TargetUserName}; source={SourceNetworkAddress|IpAddress|SourceIp}."),
+    "1102": ("audit-log-cleared", "The Security audit log was cleared. Subject={SubjectUserName|User}."),
+    "104": ("system-log-cleared", "An event log was cleared. Channel={Channel}; user={SubjectUserName|User}."),
+}
+
+PROVIDER_EVENT_MESSAGE_TEMPLATES = {
+    "sysmon": {
+        "1": "Sysmon process creation. Image={Image|ProcessName}; command={CommandLine}; parent={ParentImage|ParentProcessName}.",
+        "3": "Sysmon network connection. Image={Image|ProcessName}; destination={DestinationIp|DestinationHostname}:{DestinationPort}.",
+        "7": "Sysmon image loaded. Image={Image|ProcessName}; loaded={ImageLoaded}.",
+        "11": "Sysmon file created. Image={Image|ProcessName}; target={TargetFilename|FileName}.",
+        "13": "Sysmon registry value set. Image={Image|ProcessName}; target={TargetObject|ObjectName}.",
+        "22": "Sysmon DNS query. Image={Image|ProcessName}; query={QueryName|Query}.",
+    },
+    "defender": {
+        "1116": "Microsoft Defender detected malware. Threat={ThreatName}; path={Path|FileName}; action={ActionName}.",
+        "5007": "Microsoft Defender configuration changed. Setting={NewValue|OldValue|SettingName}; actor={User|SubjectUserName}.",
+    },
+    "wmi": {
+        "5857": "WMI provider activity was recorded. Provider={ProviderName}; operation={Operation|Query}.",
+        "5861": "WMI permanent event consumer activity was recorded. Consumer={Consumer|ConsumerName}; command={CommandLine|ExecutablePath}.",
+    },
+    "firewall": {
+        "2004": "Windows Firewall rule was added. Rule={RuleName|Name}; application={ApplicationPath|AppPath}; action={Action}.",
+        "2005": "Windows Firewall rule was modified. Rule={RuleName|Name}; application={ApplicationPath|AppPath}; action={Action}.",
+        "2006": "Windows Firewall rule was deleted. Rule={RuleName|Name}; application={ApplicationPath|AppPath}; action={Action}.",
+    },
+    "kernelpnp": {
+        "410": "Kernel-PnP recorded device activity. Device={DeviceInstanceId|DeviceInstanceID|DeviceId|DeviceID}; status={Status|ProblemCode}.",
+        "400": "Kernel-PnP recorded device configuration. Device={DeviceInstanceId|DeviceInstanceID|DeviceId|DeviceID}; driver={DriverName|ServiceName}.",
+    },
+    # The events that say a device was plugged in and pulled out. DriverFrameworks-UserMode
+    # 2003/2100/2102 carry the device instance id (USBSTOR\…\<serial>), which is what ties the
+    # row to the registry's USB device and to SetupAPI's install.
+    "driverframeworksusermode": {
+        "2003": "UMDF host started for a device (연결). Device={InstanceId|instance|DeviceInstanceId}; lifetime={lifetime}.",
+        "2004": "UMDF host stopped for a device. Device={InstanceId|instance|DeviceInstanceId}; lifetime={lifetime}.",
+        "2100": "UMDF device started (연결). Device={InstanceId|instance|DeviceInstanceId}; lifetime={lifetime}.",
+        "2101": "UMDF device stopped. Device={InstanceId|instance|DeviceInstanceId}; lifetime={lifetime}.",
+        "2102": "UMDF device was removed (분리). Device={InstanceId|instance|DeviceInstanceId}; lifetime={lifetime}.",
+        "2105": "UMDF device removal completed (분리). Device={InstanceId|instance|DeviceInstanceId}; lifetime={lifetime}.",
+    },
+    "partition": {
+        "1006": "A storage device was attached or detached. Device={DeviceGuid|Guid}; serial={SerialNumber|Serial}; capacity={Capacity|DiskSize}; vendor={VendorId|Vendor}; product={ProductId|Product}.",
+    },
+    "wlanautoconfig": {
+        "8001": "WLAN AutoConfig recorded wireless activity. SSID={SSID|Ssid|ProfileName}; interface={InterfaceGuid|InterfaceGUID}; reason={Reason|FailureReason|ReasonCode}.",
+        "8002": "WLAN AutoConfig recorded wireless activity. SSID={SSID|Ssid|ProfileName}; interface={InterfaceGuid|InterfaceGUID}; reason={Reason|FailureReason|ReasonCode}.",
+        "8003": "WLAN AutoConfig recorded wireless activity. SSID={SSID|Ssid|ProfileName}; interface={InterfaceGuid|InterfaceGUID}; reason={Reason|FailureReason|ReasonCode}.",
+    },
+    "printservice": {
+        "307": "PrintService recorded document activity. Document={DocumentName|Param1}; printer={PrinterName|Param2}; user={UserName|Param3}; pages={Pages|Param4}.",
+        "805": "PrintService recorded queue or render activity. Document={DocumentName|Param1}; printer={PrinterName|Param2}; user={UserName|Param3}; status={Status|ErrorCode}.",
+    },
+    "bitsclient": {
+        "59": "BITS Client recorded transfer activity. Job={JobId|JobID|DisplayName}; URL={RemoteName|Url|URL}; owner={Owner|UserName}; state={State|JobState}.",
+        "60": "BITS Client recorded transfer activity. Job={JobId|JobID|DisplayName}; URL={RemoteName|Url|URL}; owner={Owner|UserName}; state={State|JobState}.",
+    },
+}
+
+
+def render_event_message(
+    *,
+    provider_name: str,
+    provider_guid: str = "",
+    event_id: str,
+    category: str,
+    data: Mapping[str, object],
+    raw_preview: str,
+    is_native_evtx: bool,
+    message_catalog: Mapping[str, Mapping[str, Mapping[str, object]]] | None = None,
+    rendered_message: str = "",
+) -> dict[str, object]:
+    # An exported XML event's RenderingInfo/Message is the sentence the exporting
+    # system rendered; it outranks any payload item that only shares the name.
+    if rendered_message:
+        external_message = rendered_message
+        message_source = "xml-renderinginfo-message"
+        renderer = "xml-renderinginfo"
+    else:
+        external_message = first_data_text(data, "RenderedMessage", "Message", "MapDescription", "EventMessage")
+        message_source = "imported-export-field"
+        renderer = "external-export-field"
+    template_ids = native_evtx_template_ids(data)
+    if external_message:
+        rendering: dict[str, object] = {
+            "status": "external-message",
+            "message": external_message[:4000],
+            "message_source": message_source,
+            "rendering_confidence": 0.98,
+            "provider_resource_required": False,
+            "provider_name": provider_name,
+            "event_id": event_id,
+            "event_category": category,
+            "template_ids": template_ids,
+            "validation_required": False,
+            "rendering_limitations": [],
+            "warnings": [],
+            "provenance": event_message_provenance(
+                data=data,
+                is_native_evtx=is_native_evtx,
+                message_source=message_source,
+                renderer=renderer,
+                validation_required=False,
+            ),
+        }
+        if rendered_message:
+            rendering["source_xml_path"] = "Event/RenderingInfo/Message"
+        return rendering
+
+    provider = resolved_event_provider(provider_name, provider_guid)
+    catalog_entry = event_message_catalog_entry(message_catalog or {}, provider_name, event_id, provider_guid=provider_guid)
+    if catalog_entry:
+        message, missing_fields, used_fields = render_message_template(
+            str(catalog_entry["message"]),
+            data,
+            field_value_maps=catalog_entry.get("manifest_field_value_maps")
+            if isinstance(catalog_entry.get("manifest_field_value_maps"), Mapping)
+            else {},
+        )
+        validation_required = bool(catalog_entry.get("validation_required", False))
+        message_source = "provider-message-catalog"
+        return {
+            "status": "rendered-provider-catalog-template",
+            "message": message[:4000],
+            "message_source": message_source,
+            "rendering_confidence": 0.91 if is_native_evtx else 0.94,
+            "provider_resource_required": False,
+            "provider_name": provider_name,
+            "event_id": event_id,
+            "event_category": category,
+            "template_ids": template_ids,
+            "used_fields": used_fields,
+            "missing_fields": missing_fields,
+            "available_field_summary": event_message_field_summary(data),
+            "validation_required": validation_required,
+            "rendering_limitations": [],
+            "warnings": [str(item) for item in catalog_entry.get("warnings", []) if str(item)]
+            if isinstance(catalog_entry.get("warnings"), list)
+            else [],
+            "provenance": event_message_provenance(
+                data=data,
+                is_native_evtx=is_native_evtx,
+                message_source=message_source,
+                renderer="provider-message-catalog",
+                validation_required=validation_required,
+                provider_message_resource_resolved=True,
+                provider_message_resource_source={
+                    "catalog_path": str(catalog_entry.get("catalog_path") or ""),
+                    "source": str(catalog_entry.get("source") or catalog_entry.get("version") or ""),
+                    "source_type": str(catalog_entry.get("source_type") or ""),
+                    "locale": str(catalog_entry.get("locale") or ""),
+                    "message_id": str(catalog_entry.get("message_id") or catalog_entry.get("resource_id") or ""),
+                    "manifest_template_id": str(catalog_entry.get("manifest_template_id") or ""),
+                    "manifest_template_fields": list(catalog_entry.get("manifest_template_fields") or [])
+                    if isinstance(catalog_entry.get("manifest_template_fields"), list)
+                    else [],
+                    "manifest_template_field_specs": list(catalog_entry.get("manifest_template_field_specs") or [])
+                    if isinstance(catalog_entry.get("manifest_template_field_specs"), list)
+                    else [],
+                    "manifest_value_map_fields": sorted(
+                        str(key)
+                        for key in (catalog_entry.get("manifest_field_value_maps") or {})
+                        if isinstance(catalog_entry.get("manifest_field_value_maps"), Mapping)
+                        and str(key)
+                        and normalize_key(str(key)) != str(key)
+                    )[:100],
+                    "extraction_tool": str(catalog_entry.get("extraction_tool") or ""),
+                    "template_sha256": str(catalog_entry.get("template_sha256") or ""),
+                },
+            ),
+        }
+
+    template = event_message_template(provider, event_id, category)
+    if template:
+        message, missing_fields, used_fields = render_message_template(template, data)
+        message_source = "rapidtriage-builtin-event-template"
+        return {
+            "status": "rendered-builtin-template",
+            "message": message[:4000],
+            "message_source": message_source,
+            "rendering_confidence": 0.72 if is_native_evtx else 0.84,
+            "provider_resource_required": is_native_evtx,
+            "provider_name": provider_name,
+            "event_id": event_id,
+            "event_category": category,
+            "template_ids": template_ids,
+            "used_fields": used_fields,
+            "missing_fields": missing_fields,
+            "available_field_summary": event_message_field_summary(data),
+            "validation_required": is_native_evtx,
+            "rendering_limitations": ["provider-resource-not-used"] if is_native_evtx else [],
+            "warnings": ["validate-against-provider-message-resource"] if is_native_evtx else [],
+            "provenance": event_message_provenance(
+                data=data,
+                is_native_evtx=is_native_evtx,
+                message_source=message_source,
+                renderer="rapidtriage-builtin-template",
+                validation_required=is_native_evtx,
+            ),
+        }
+
+    preview = str(data.get("native_message_preview") or raw_preview or "")
+    warnings = ["provider-message-resource-not-resolved"] if is_native_evtx else []
+    if template_ids and is_native_evtx:
+        warnings.append("native-template-id-preserved")
+    message_source = "binxml-rendered-preview" if preview else "unavailable"
+    return {
+        "status": "unresolved-provider-template" if is_native_evtx else "no-template-available",
+        "message": preview[:4000],
+        "message_source": message_source,
+        "rendering_confidence": 0.42 if is_native_evtx and preview else 0.2,
+        "provider_resource_required": is_native_evtx,
+        "provider_name": provider_name,
+        "event_id": event_id,
+        "event_category": category,
+        "template_ids": template_ids,
+        "available_field_summary": event_message_field_summary(data),
+        "validation_required": is_native_evtx,
+        "rendering_limitations": ["provider-message-resource-not-resolved"] if is_native_evtx else [],
+        "warnings": warnings,
+        "provenance": event_message_provenance(
+            data=data,
+            is_native_evtx=is_native_evtx,
+            message_source=message_source,
+            renderer="native-binxml-preview" if is_native_evtx and preview else "unresolved",
+            validation_required=is_native_evtx,
+        ),
+    }
+
+
+def event_message_provenance(
+    *,
+    data: Mapping[str, object],
+    is_native_evtx: bool,
+    message_source: str,
+    renderer: str,
+    validation_required: bool,
+    provider_message_resource_resolved: bool = False,
+    provider_message_resource_source: Mapping[str, object] | None = None,
+) -> dict[str, object]:
+    provenance: dict[str, object] = {
+        "message_source": message_source,
+        "renderer": renderer,
+        "provider_message_resource_resolved": provider_message_resource_resolved,
+        "validation_required": validation_required,
+    }
+    if provider_message_resource_source:
+        provenance["provider_message_resource_source"] = dict(provider_message_resource_source)
+    if not is_native_evtx:
+        provenance["provider_message_resource_resolved"] = (
+            provider_message_resource_resolved
+            or message_source in {"imported-export-field", "xml-renderinginfo-message"}
+        )
+        return provenance
+
+    binxml = data.get("evtx_binxml") if isinstance(data.get("evtx_binxml"), Mapping) else {}
+    provenance.update(
+        {
+            "native_binxml_status": str(data.get("evtx_binxml_status") or ""),
+            "native_field_fidelity": str(data.get("evtx_field_fidelity") or ""),
+            "native_recovery_status": str(data.get("evtx_recovery_status") or ""),
+            "native_allocation_status": str(data.get("evtx_allocation_status") or ""),
+            "template_ids": native_evtx_template_ids(data),
+            "template_value_count": int(binxml.get("template_value_count") or 0) if isinstance(binxml, Mapping) else 0,
+        }
+    )
+    return provenance
+
+
+def event_message_field_summary(data: Mapping[str, object]) -> dict[str, object]:
+    binxml = data.get("evtx_binxml") if isinstance(data.get("evtx_binxml"), Mapping) else {}
+    system_fields = data.get("binxml_system_fields") if isinstance(data.get("binxml_system_fields"), Mapping) else {}
+    event_data_fields = data.get("binxml_event_data_fields") if isinstance(data.get("binxml_event_data_fields"), Mapping) else {}
+    user_data_fields = data.get("binxml_user_data_fields") if isinstance(data.get("binxml_user_data_fields"), Mapping) else {}
+    event_data_sequence = data.get("binxml_event_data_sequence") if isinstance(data.get("binxml_event_data_sequence"), list) else []
+    value_field_map = binxml.get("value_field_map") if isinstance(binxml.get("value_field_map"), Mapping) else {}
+    return {
+        "system_field_names": sorted(str(key) for key in system_fields),
+        "event_data_field_names": sorted(str(key) for key in event_data_fields),
+        "user_data_field_names": sorted(str(key) for key in user_data_fields),
+        "event_data_sequence_count": len(event_data_sequence),
+        "binxml_value_field_paths": sorted(str(key) for key in value_field_map)[:100],
+        "template_substitution_count": int(binxml.get("template_substitution_count") or 0) if isinstance(binxml, Mapping) else 0,
+    }
+
+
+def render_message_template(
+    template: str,
+    data: Mapping[str, object],
+    *,
+    field_value_maps: Mapping[str, object] | None = None,
+) -> tuple[str, list[str], list[dict[str, str]]]:
+    missing_fields: list[str] = []
+    used_fields: list[dict[str, str]] = []
+    positional_values = event_message_positional_values(data)
+    value_maps = field_value_maps if isinstance(field_value_maps, Mapping) else {}
+
+    def replace(match: re.Match[str]) -> str:
+        expression = match.group(1)
+        keys = [key.strip() for key in expression.split("|") if key.strip()]
+        for key in keys:
+            value = first_data_text(data, key)
+            if value:
+                rendered_value, mapping = render_manifest_mapped_value(key, value, value_maps)
+                used_field = {"expression": expression, "field": key}
+                if mapping:
+                    used_field.update(mapping)
+                used_fields.append(used_field)
+                return rendered_value
+        missing_fields.append(expression)
+        return ""
+
+    def replace_position(match: re.Match[str]) -> str:
+        expression = match.group(0)
+        index = int(match.group(1)) - 1
+        if 0 <= index < len(positional_values) and positional_values[index]:
+            used_fields.append({"expression": expression, "field": f"positional[{index + 1}]"})
+            return positional_values[index]
+        missing_fields.append(expression)
+        return ""
+
+    rendered = re.sub(r"\{([^{}]+)\}", replace, template)
+    rendered = re.sub(r"(?<!%)%([1-9]\d*)", replace_position, rendered)
+    rendered = rendered.replace("%%", "%")
+    return re.sub(r"\s+", " ", rendered).strip(), missing_fields, used_fields
+
+
+def render_manifest_mapped_value(
+    field_name: str,
+    raw_value: str,
+    field_value_maps: Mapping[str, object],
+) -> tuple[str, dict[str, str]]:
+    field_map = field_value_maps.get(field_name) or field_value_maps.get(normalize_key(field_name))
+    if not isinstance(field_map, Mapping):
+        return raw_value, {}
+    entries = field_map.get("entries")
+    if not isinstance(entries, Mapping):
+        return raw_value, {}
+    kind = str(field_map.get("kind") or "valuemap").lower()
+    normalized_value = normalize_manifest_map_value(raw_value)
+    if kind == "bitmap":
+        labels = manifest_bitmap_labels(raw_value, entries)
+        if labels:
+            return ", ".join(labels), {
+                "raw_value": raw_value,
+                "mapped_value": ", ".join(labels),
+                "manifest_map": str(field_map.get("map") or ""),
+                "manifest_map_kind": kind,
+            }
+    entry = entries.get(normalized_value)
+    if isinstance(entry, Mapping) and entry.get("label"):
+        label = str(entry.get("label") or "")
+        return label, {
+            "raw_value": raw_value,
+            "mapped_value": label,
+            "manifest_map": str(field_map.get("map") or ""),
+            "manifest_map_kind": kind,
+        }
+    return raw_value, {}
+
+
+def manifest_bitmap_labels(raw_value: str, entries: Mapping[str, object]) -> list[str]:
+    value = parse_manifest_int(raw_value)
+    if value is None:
+        return []
+    labels: list[str] = []
+    exact_entry = entries.get(str(value))
+    if isinstance(exact_entry, Mapping) and exact_entry.get("label"):
+        labels.append(str(exact_entry.get("label") or ""))
+    for key, entry in entries.items():
+        bit = parse_manifest_int(key)
+        if bit is None or bit == value or bit == 0:
+            continue
+        if value & bit and isinstance(entry, Mapping) and entry.get("label"):
+            labels.append(str(entry.get("label") or ""))
+    return unique_texts(labels)
+
+
+def parse_manifest_int(value: object) -> int | None:
+    text = str(value or "").strip().lower()
+    if not text:
+        return None
+    try:
+        return int(text, 16) if text.startswith("0x") else int(text, 10)
+    except ValueError:
+        return None
+
+
+def event_message_positional_values(data: Mapping[str, object]) -> list[str]:
+    values: list[str] = []
+    event_data_sequence = data.get("binxml_event_data_sequence")
+    if isinstance(event_data_sequence, list):
+        for item in event_data_sequence:
+            if not isinstance(item, Mapping):
+                continue
+            text = str(item.get("value") or item.get("text") or "").strip()
+            if text:
+                values.append(text)
+    if values:
+        return values
+
+    binxml = data.get("evtx_binxml") if isinstance(data.get("evtx_binxml"), Mapping) else {}
+    template_values = binxml.get("template_values") if isinstance(binxml.get("template_values"), list) else []
+    for item in template_values:
+        if not isinstance(item, Mapping):
+            continue
+        text = str(item.get("text") or item.get("value") or "").strip()
+        if text:
+            values.append(text)
+    return values
+
+
+def event_message_template(provider_name: str, event_id: str, category: str) -> str:
+    family = PROVIDER_MESSAGE_FAMILIES.get(provider_name.strip().casefold(), "")
+    family_template = PROVIDER_EVENT_MESSAGE_TEMPLATES.get(family, {}).get(event_id)
+    if family_template:
+        return family_template
+    template_category, template = EVENT_MESSAGE_TEMPLATES.get(event_id, ("", ""))
+    return template if template_category and template_category == category else ""
+
+
+def native_evtx_template_ids(data: Mapping[str, object]) -> list[str]:
+    binxml = data.get("evtx_binxml") if isinstance(data, Mapping) else {}
+    if not isinstance(binxml, Mapping):
+        return []
+    candidates: list[str] = []
+    if isinstance(binxml.get("template_ids"), list):
+        candidates.extend(str(item) for item in binxml.get("template_ids", []) if str(item))
+    template_id = str(binxml.get("template_id") or "")
+    if template_id:
+        candidates.append(template_id)
+    for item in binxml.get("value_fields", []) if isinstance(binxml.get("value_fields"), list) else []:
+        if isinstance(item, Mapping) and item.get("template_id"):
+            candidates.append(str(item.get("template_id")))
+    return sorted(set(candidates))
