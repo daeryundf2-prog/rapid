@@ -12,6 +12,7 @@ from ..doc_text import decode_text_bytes, read_document_bytes
 from ..mail_decoding import MAIL_POLICY, part_content
 
 BOUNDED_MAIL_CONTAINER_SCAN_LIMIT = 2 * 1024 * 1024
+MBOX_TEXT_MESSAGE_LIMIT = 25
 
 
 def _extract_eml_text(path: Path) -> str:
@@ -19,7 +20,8 @@ def _extract_eml_text(path: Path) -> str:
     return _email_message_to_text(message)
 
 
-def _extract_mbox_text(path: Path, *, message_limit: int = 25) -> str:
+def _extract_mbox_text(path: Path, *, message_limit: int = MBOX_TEXT_MESSAGE_LIMIT) -> tuple[str, int]:
+    """Text of the first ``message_limit`` messages, and the number of messages after them that were not read."""
     data = read_document_bytes(path)
     chunks = re.split(rb"\n(?=From [^\n]+\n)", data)
     texts: list[str] = []
@@ -30,7 +32,7 @@ def _extract_mbox_text(path: Path, *, message_limit: int = 25) -> str:
             continue
         message = email.message_from_bytes(chunk, policy=MAIL_POLICY)
         texts.append(_email_message_to_text(message))
-    return "\n\n".join(text for text in texts if text)
+    return "\n\n".join(text for text in texts if text), len(chunks[message_limit:])
 
 
 def _extract_bounded_container_text(path: Path, *, scan_limit: int = BOUNDED_MAIL_CONTAINER_SCAN_LIMIT) -> str:

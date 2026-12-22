@@ -31,6 +31,7 @@ from .formats import (
     TextExtractionTooLarge,
 )
 from .mail_text import (
+    MBOX_TEXT_MESSAGE_LIMIT,
     _extract_bounded_container_text,
     _extract_eml_text,
     _extract_mbox_text,
@@ -84,6 +85,13 @@ def _extract_document_text(path: Path, kind: str, *, max_input_bytes: int) -> Do
         effective = HANCOM_OOXML_KINDS.get(kind, kind)
         text = extract_text(path, effective, max_input_bytes=max_input_bytes)
         return finalize_document_text(text, method=f"{effective}-xml")
+    if kind == "mbox":
+        text, unread = _extract_mbox_text(path)
+        result = finalize_document_text(text, method="mbox-text")
+        if not unread:
+            return result
+        notice = f"메일함의 처음 {MBOX_TEXT_MESSAGE_LIMIT}통만 본문을 추출함: 나머지 {unread:,}통은 문서 검색에 없음"
+        return replace(result, reason=f"{result.reason}; {notice}" if result.reason else notice, warnings=[*result.warnings, notice])
     text = extract_text(path, kind, max_input_bytes=max_input_bytes)
     return finalize_document_text(text, method=f"{kind}-text")
 
@@ -162,7 +170,7 @@ def _extract_text(
     if kind == "eml":
         return _extract_eml_text(path), False
     if kind == "mbox":
-        return _extract_mbox_text(path), False
+        return _extract_mbox_text(path)[0], False
     if kind in {"msg", "ost", "pst"}:
         return _extract_bounded_container_text(path), False
     if kind in HTML_EXTS:

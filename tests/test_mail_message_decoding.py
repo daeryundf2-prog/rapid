@@ -31,7 +31,11 @@ from rapidtriage.artifacts.email.message_parts import (
 from rapidtriage.artifacts.email.sources import collect_emlx, split_emlx
 from rapidtriage.artifacts.email.trusted_diff import build_email_trusted_diff
 from rapidtriage.artifacts.email_pst import normalize_readpst_tree, pffexport_message
-from rapidtriage.core.docs import extract_text
+from rapidtriage.core.docs import (
+    extract_document_text,
+    extract_text,
+    run_docs_search,
+)
 from rapidtriage.core.mail_decoding import MAIL_POLICY
 from tests.email_pst_fixtures import write_item
 
@@ -240,6 +244,21 @@ class MailboxTests(unittest.TestCase):
         self.assertEqual(b"\n".join(chunk for _offset, chunk in chunks), data)
         with mock.patch.object(sources, "MAX_MBOX_MESSAGES", 2):
             self.assertEqual(list(sources.iter_mbox_chunks(io.BytesIO(data))), chunks[:2])
+
+    def test_document_text_of_a_large_mailbox_names_the_messages_it_left_out(self) -> None:
+        for count, unread in ((25, 0), (28, 3)):
+            with self.subTest(count=count), tempfile.TemporaryDirectory() as tmp:
+                path = Path(tmp) / "a.mbox"
+                path.write_text("\n".join(f"From a\nSubject: mail-{index}\n\nx\n" for index in range(1, count + 1)), encoding="utf-8")
+                result = extract_document_text(path, "mbox")
+                row = run_docs_search(Path(tmp), ["mail-25"])["candidates"][0]
+                self.assertEqual((result.status, "mail-25" in result.text, "mail-26" in result.text), ("ok", True, False))
+                self.assertEqual((row["text_status"], row["matched"], row["text_reason"]), ("ok", True, result.reason))
+                if unread:
+                    self.assertIn(f"{unread}통", result.reason)
+                    self.assertEqual(result.warnings, [result.reason])
+                else:
+                    self.assertEqual((result.reason, result.warnings), ("", []))
 
     def test_takeout_mailbox_rows(self) -> None:
         data = (
