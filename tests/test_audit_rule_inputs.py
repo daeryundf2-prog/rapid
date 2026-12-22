@@ -222,3 +222,47 @@ class NotEvaluatedTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class MobileExportScopeTests(unittest.TestCase):
+    """Two acquisitions in one run are two devices: their lists and timelines are not one (catalogue: "한 추출물")."""
+
+    @staticmethod
+    def row(export: str, kind: str, index: int, **details: object) -> dict[str, object]:
+        return {
+            "artifact_type": kind,
+            "path": f"C:/e/{export}/{kind}-{index}.json",
+            "details": {"mobile_acquisition_root": export, **details},
+        }
+
+    def flagged(self, rule: str, rows: list[dict[str, object]]) -> set[str]:
+        flags, _ = run_rows({"mobile-export": rows})
+        return {str(rows[int(flag["index"])]["details"]["mobile_acquisition_root"]) for flag in flags.get(rule, [])}  # type: ignore[index]
+
+    def test_contacts_of_one_phone_do_not_answer_for_another(self) -> None:
+        def calls(export: str, number: str) -> list[dict[str, object]]:
+            return [self.row(export, "mobile-call", i, phone_number=number, timestamp=f"2024-01-0{i + 1}T00:00:00Z") for i in range(5)]
+
+        contact = self.row("a", "mobile-contact", 0, phone_number="010-1111-2222")
+        rule = "mobile.call_to_unsaved_number"
+        self.assertEqual(self.flagged(rule, [contact, *calls("a", "010-1111-2222"), *calls("b", "010-1111-2222")]), set())
+        other = self.row("b", "mobile-contact", 0, phone_number="010-9999-8888")
+        self.assertEqual(self.flagged(rule, [contact, other, *calls("a", "010-1111-2222"), *calls("b", "010-1111-2222")]), {"b"})
+
+    def test_bursts_and_gaps_are_those_of_one_phone(self) -> None:
+        calls = [
+            self.row("ab"[i % 2], "mobile-call", i, phone_number="010-1111-2222", timestamp=f"2024-01-01T00:{i:02d}:00Z")
+            for i in range(24)
+        ]
+        self.assertEqual(self.flagged("mobile.call_burst_event", calls), set())
+        old = [self.row("old", "mobile-message", i, timestamp=f"2020-01-0{i + 1}T00:00:00Z") for i in range(3)]
+        new = [self.row("new", "mobile-message", i, timestamp=f"2024-01-0{i + 1}T00:00:00Z") for i in range(3)]
+        self.assertEqual(self.flagged("mobile.factory_reset_gap", old + new), set())
+        late = self.row("old", "mobile-message", 9, timestamp="2024-01-01T12:00:00Z")
+        self.assertEqual(self.flagged("mobile.factory_reset_gap", [*old, *new, late]), {"old"})
+
+    def test_a_second_phone_does_not_move_the_centre_of_the_first(self) -> None:
+        seoul = [self.row("a", "mobile-location", i, latitude=37.5, longitude=127.0) for i in range(20)]
+        busan = [self.row("b", "mobile-location", i, latitude=35.1, longitude=129.0) for i in range(25)]
+        self.assertEqual(self.flagged("mobile.location_outlier", seoul + busan), set())
+        self.assertEqual(self.flagged("mobile.location_outlier", [*seoul, busan[0] | {"details": {**seoul[0]["details"], "latitude": 35.1, "longitude": 129.0}}]), {"a"})  # type: ignore[dict-item]

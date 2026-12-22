@@ -7,6 +7,7 @@ from collections.abc import Mapping, Sequence
 
 from ...evidence_text import json_text
 from ...forensic_accuracy import build_accuracy_gate
+from ...validation_state import move_unrecorded_slots
 from ..constants import (
     EVIDENCE_SELECTION_REPORT_GRADE_BLOCKERS,
     EVIDENCE_SELECTION_REPORT_GRADE_VALIDATION_PLAN_VERSION,
@@ -321,6 +322,7 @@ def build_evidence_selection_history_report_grade_validation_plan(
             "known-answer replay corpus for report inclusion, status, tags, notes, assignee, and priority changes",
         ),
     ]
+    move_unrecorded_slots(ready_slots, blocking_slots)
     plan_core: dict[str, object] = {
         "profile_version": EVIDENCE_SELECTION_REPORT_GRADE_VALIDATION_PLAN_VERSION,
         "item_number": 65,

@@ -221,10 +221,10 @@ rules:
   family: mobile
   grade: C
   label_ko: 연락처에 없는 반복 상대
-  rationale_ko: '연락처에 없는 번호와 통화·문자가 임계값 이상: 은닉 연락.'
+  rationale_ko: '같은 추출물의 연락처에 없는 번호와 통화·문자가 임계값 이상: 은닉 연락.'
   false_positive_ko: 일반 사업자 번호.
   sources: *id001
-  version: 1
+  version: 2
   status: verified
   params:
     min_calls: 5
@@ -232,10 +232,10 @@ rules:
   family: mobile
   grade: C
   label_ko: 통화·문자 급증
-  rationale_ko: '짧은 시간에 통화·문자가 임계값 이상(사건 시간대 지정 시 그 안): 연관 정황.'
+  rationale_ko: '한 추출물에서 짧은 시간에 통화·문자가 임계값 이상(사건 시간대 지정 시 그 안): 연관 정황.'
   false_positive_ko: 우연.
   sources: *id001
-  version: 2
+  version: 3
   status: verified
   params:
     window_minutes: 30
@@ -267,10 +267,10 @@ rules:
   family: mobile
   grade: C
   label_ko: 평소 반경 밖 위치
-  rationale_ko: '위치가 전체 중앙 위치에서 임계 반경 밖: 동선 단서.'
+  rationale_ko: '위치가 그 추출물의 중앙 위치에서 임계 반경 밖: 동선 단서.'
   false_positive_ko: 위치 오차, 여행.
   sources: *id001
-  version: 1
+  version: 2
   status: provisional
   params:
     min_points: 20
@@ -292,7 +292,7 @@ rules:
   rationale_ko: '한 내보내기의 데이터가 긴 공백 뒤부터만 있음: 초기화·마이그레이션.'
   false_positive_ko: 새 기기 복원.
   sources: *id001
-  version: 1
+  version: 2
   status: provisional
   params:
     gap_days: 180

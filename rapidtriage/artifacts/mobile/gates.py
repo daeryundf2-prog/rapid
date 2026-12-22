@@ -369,6 +369,7 @@ def mobile_commercial_uplift_evidence(
         artifact_type=artifact_type,
         source_tool=source_tool,
         validation_checks=validation_checks,
+        source_hashes=source_hashes,
     )
     item_numbers = sorted(
         {
@@ -774,11 +775,13 @@ def mobile_report_grade_assessment(
     source_tool: str,
     gap_ids: list[str],
     validation_checks: Mapping[str, object],
+    source_hashes: Mapping[str, object],
 ) -> dict[str, object]:
     matrix = mobile_validation_matrix(
         artifact_type=artifact_type,
         source_tool=source_tool,
         validation_checks=validation_checks,
+        source_hashes=source_hashes,
     )
     failed = [item for item in matrix if not item["passed"]]
     return {

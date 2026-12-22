@@ -12,6 +12,7 @@ from collections.abc import (
 )
 
 from ..forensic_accuracy import build_accuracy_gate
+from ..validation_state import move_unrecorded_slots
 from .constants import (
     MEMORY_CAP_ENV,
     MEMORY_CAP_GAP_ID,
@@ -437,7 +438,7 @@ def memory_cap_report_grade_validation_plan(
     }
     rss_context_hash = hashlib.sha256(json.dumps(rss_context, sort_keys=True).encode("utf-8", "backslashreplace")).hexdigest()
     stage_telemetry_hash = str(stage_telemetry.get("manifest_hash") or "")
-    stage_row_head_hash = str(stage_telemetry.get("row_head_hash") or "")
+    stage_row_head_hash = str(stage_telemetry.get("row_head_hash") or "") if stage_telemetry.get("stage_check_count") else ""
     ready_slots: list[dict[str, object]] = [
         {
             "slot_id": "rss-snapshot",
@@ -520,6 +521,7 @@ def memory_cap_report_grade_validation_plan(
             "required_evidence": "allocation-level or parser-subprocess enforcement proof instead of stage-boundary-only checks",
         },
     ]
+    move_unrecorded_slots(ready_slots, blocking_slots)
     plan_core = {
         "profile_version": MEMORY_CAP_REPORT_GRADE_VALIDATION_PLAN_VERSION,
         "item_number": 72,
@@ -594,7 +596,7 @@ def build_memory_cap_trusted_diff(
                         "trusted": trusted_policy.get(field),
                     }
                 )
-    status = "pass" if not mismatched else "fail"
+    status = "pass" if trusted_assessment and not mismatched else "fail"
     return {
         "profile": "memory-cap-trusted-rss-diff-v1",
         "item_number": 72,

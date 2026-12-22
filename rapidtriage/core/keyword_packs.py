@@ -699,7 +699,7 @@ def build_keyword_pack_trusted_diff(
     trusted = normalize_keyword_set(trusted_keywords)
     missing = sorted(trusted - rapid)
     unexpected = sorted(rapid - trusted)
-    status = "pass" if not missing and not unexpected else "fail"
+    status = "pass" if trusted_keywords and not missing and not unexpected else "fail"
     return {
         "profile": "keyword-pack-trusted-expansion-diff-v1",
         "item_number": 62,

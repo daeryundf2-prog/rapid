@@ -94,7 +94,13 @@ function decodedText(value: RegistryValue): ReactNode {
 
 function ValueTable({ data }: { data: RegistryValues }) {
   if (data.values.length === 0) {
-    return <p className="explorer-note">이 키에는 값이 없습니다.</p>;
+    return (
+      <p className="explorer-note">
+        {data.values_status === "names-only"
+          ? "값을 읽지 못했습니다. 이 키에 값이 있는지 알 수 없습니다."
+          : "이 키에는 값이 없습니다."}
+      </p>
+    );
   }
   return (
     <div className="explorer-table-wrap">

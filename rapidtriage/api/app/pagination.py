@@ -8,6 +8,7 @@ from pathlib import Path
 from fastapi import HTTPException
 
 from ...core.artifact_profiles import payload_record_count
+from ...core.validation_state import move_unrecorded_slots
 from .constants import (
     PAGINATION_CURSOR_REPORT_GRADE_VALIDATION_PLAN_VERSION,
     PAGINATION_TRUSTED_DIFF_BLOCKER_78,
@@ -323,6 +324,7 @@ def build_pagination_cursor_report_grade_validation_plan(
             "required_evidence": "CLI, API, and browser E2E cursor compatibility proof using the same page-window manifests.",
         },
     ]
+    move_unrecorded_slots(ready_slots, blocking_slots)
     blockers = [
         str(slot["blocker"])
         for slot in blocking_slots
@@ -454,7 +456,7 @@ def build_pagination_trusted_diff(
         for field in compared_fields
         if rapid_pagination.get(field) != trusted_pagination.get(field)
     ]
-    status = "pass" if not mismatches and trusted_tool in PAGINATION_TRUSTED_TOOLS else "fail"
+    status = "pass" if trusted_page and not mismatches and trusted_tool in PAGINATION_TRUSTED_TOOLS else "fail"
     return {
         "status": status,
         "trusted_tool": trusted_tool,

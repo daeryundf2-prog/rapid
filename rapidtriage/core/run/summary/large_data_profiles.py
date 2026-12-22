@@ -7,6 +7,7 @@ import json
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
+from ...validation_state import not_validated
 from ..constants import (
     FUNCTIONAL_LARGE_DATA_BATCH_ID,
     INCREMENTAL_INDEXING_REPORT_GRADE_BLOCKERS,
@@ -237,7 +238,7 @@ def build_runtime_defensibility_profile(
         "status": status,
         "implemented": True,
         "usable": True,
-        "validated": True,
+        **not_validated(),
         "ready_for_commercial_claim": False,
         "controls": dict(controls),
         "blockers": list(blockers),
@@ -478,7 +479,7 @@ def build_functional_large_data_profile(
         "status": status,
         "implemented": True,
         "usable": True,
-        "validated": True,
+        **not_validated(),
         "ready_for_commercial_claim": False,
         "controls": dict(controls),
         "blockers": list(blockers),

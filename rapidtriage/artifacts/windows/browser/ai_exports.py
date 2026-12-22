@@ -309,7 +309,7 @@ def build_ai_service_export_record(
         "has_text_hashes": all(bool(row.get("text_sha256")) for row in conversation_rows),
         "has_export_schema_profiles": all(bool(row.get("export_schema_id")) for row in conversation_rows),
         "service_side_export_parsed": True,
-        "service_side_export_validated": True,
+        "service_side_export_validated": False,
         "trusted_export_diff_attached": False,
         "schema_validation_manifest_present": True,
     }

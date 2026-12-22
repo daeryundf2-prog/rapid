@@ -1,4 +1,5 @@
 import { DOCS_MATCHED, DOCS_UNMATCHED, fetchDocsPage } from "../../../api/collections";
+import type { GridRow } from "../../../contracts/collection";
 import type { CollectionDef } from "../types";
 import { baseName, col, fieldStr, formatBytes, joinList, makeRef, makeRow, str, strOrNull } from "./common";
 
@@ -14,6 +15,15 @@ export const TEXT_STATUS_LABELS: Readonly<Record<string, string>> = {
   "too-large": "크기 초과",
   error: "추출 오류",
 };
+
+/** WHY: a document without a keyword match is evidence of absence only when read: its text was searched, or it was never read. */
+function unmatchedText(row: GridRow): string {
+  const status = fieldStr(row, "textStatus");
+  if (status === "ok" || (!status && row.fields.encrypted !== true)) return "키워드 일치 없음";
+  if (status === "no-text" && !unreadContent(fieldStr(row, "textReason")))
+    return "키워드 일치 없음 (본문 없음)";
+  return `본문을 읽지 못해 키워드를 찾지 못한 문서 (${textStatusLabel(status || "encrypted", fieldStr(row, "textReason"))})`;
+}
 
 /**
  * Korean text state of a docs row. A `no-text` document whose reason says its content was not
@@ -105,7 +115,7 @@ export const docsCollection: CollectionDef = {
     col.field("matched", "일치", 70, ["analysis", "compact"], (r) => r.fields.matched === true, {
       format: (r) => (r.fields.matched === true ? "일치" : "—"),
       tooltip: (r) =>
-        r.fields.matched === true ? `키워드 일치: ${fieldStr(r, "keywords")}` : "키워드 일치 없음",
+        r.fields.matched === true ? `키워드 일치: ${fieldStr(r, "keywords")}` : unmatchedText(r),
     }),
     col.field("textStatus", "본문", 100, ["analysis", "source"], (r) => fieldStr(r, "textStatus") || null, {
       format: (r) =>

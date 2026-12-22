@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping, Sequence
 
 from ..forensic_accuracy import build_accuracy_gate
+from ..validation_state import not_validated
 from .contract import DIRECT_IMAGE_HASH_LIMIT_BYTES, mapping_or_empty
 from .trusted_diff import IMAGE_WORKFLOW_TRUSTED_DIFF_BLOCKERS
 
@@ -195,7 +196,7 @@ def image_commercial_uplift_evidence(number: int, details: Mapping[str, object])
         "implementation_track": "evidence-image-workflow",
         "implemented": True,
         "usable": True,
-        "validated": True,
+        **not_validated(),
         "commercial_grade_ready": False,
         "objective": objectives.get(number, "Expose evidence-image validation evidence without overclaiming commercial-grade readiness."),
         "reportability_decision": reportability_decision,

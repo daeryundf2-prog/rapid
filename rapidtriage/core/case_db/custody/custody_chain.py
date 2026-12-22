@@ -8,6 +8,7 @@ import sqlite3
 from collections.abc import Mapping, Sequence
 
 from ...trusted_diff import missing_trusted_diff
+from ...validation_state import move_unrecorded_slots
 from ..constants import (
     AUDIT_HEAD_ACTION,
     CHAIN_OF_CUSTODY_GAP_ID,
@@ -420,6 +421,7 @@ def build_custody_report_grade_validation_plan(
             ),
         ]
     )
+    move_unrecorded_slots(ready_slots, blocking_slots)
     plan_core: dict[str, object] = {
         "profile_version": CUSTODY_REPORT_GRADE_VALIDATION_PLAN_VERSION,
         "item_number": 86,

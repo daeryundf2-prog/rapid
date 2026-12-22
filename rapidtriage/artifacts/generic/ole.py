@@ -190,6 +190,41 @@ def ole_object_storages(stream_names: Sequence[str]) -> set[str]:
     return {match.group(0) for match in found if match}
 
 
+# WHY: the format lists fields per text part, [MS-DOC] 2.5.6 FibRgFcLcb97 (at 0x9A, fc and lcb pairs): the Plcfld of
+# WHY: the main text, headers, footnotes, comments, endnotes, text boxes and header text boxes (byte offsets).
+WORD_FIELD_TABLES = (16, 17, 18, 19, 48, 57, 59)
+WORD_DDE_FIELD_TYPES = (0x2D, 0x2E)  # WHY: flt values of the format for DDE and DDEAUTO
+
+
+def word_dde_fields(compound: CompoundFile) -> bool | None:
+    """Whether a DOC file holds a DDE or DDEAUTO field; ``None`` when its field tables cannot be read.
+
+    [MS-DOC] 2.8.25 Plcfld: n+1 character positions, then n ``Fld`` of 2 bytes; the byte after a
+    field begin mark (0x13) is the field type of the last parse.
+    """
+    word = compound.read_stream("WordDocument") or b""
+    if len(word) < 0x9A or struct.unpack_from("<H", word, 0)[0] != 0xA5EC:
+        return None
+    pair_count = struct.unpack_from("<H", word, 0x98)[0]
+    flags = struct.unpack_from("<H", word, 0x0A)[0]
+    table = compound.read_stream("1Table" if flags & 0x0200 else "0Table")
+    if flags & 0x0100 or table is None:
+        return None
+    for index in WORD_FIELD_TABLES:
+        at = 0x9A + index * 8
+        if index >= pair_count or at + 8 > len(word):
+            continue
+        offset, size = struct.unpack_from("<II", word, at)
+        if size < 10:
+            continue
+        if offset + size > len(table):
+            return None
+        marks = table[offset + 4 * ((size - 4) // 6 + 1) : offset + size]
+        if any(mark & 0x1F == 0x13 and kind in WORD_DDE_FIELD_TYPES for mark, kind in zip(marks[::2], marks[1::2], strict=False)):
+            return True
+    return False
+
+
 def ole_profile_from_compound(compound: CompoundFile, family: str) -> dict[str, object]:
     stream_names = sorted(name for name, index in compound.paths.items() if compound.entries[index]["type"] == 2)
     metadata: dict[str, object] = {}
@@ -283,6 +318,9 @@ def ole_profile_from_compound(compound: CompoundFile, family: str) -> dict[str, 
     }
     if hwp_header:
         profile["hwp_file_header"] = hwp_header
+    dde = word_dde_fields(compound) if compound.has_stream("WordDocument") else None
+    if dde is not None:
+        profile["dde_present"] = dde
     return profile
 
 

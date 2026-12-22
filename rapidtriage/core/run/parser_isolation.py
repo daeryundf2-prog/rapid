@@ -17,6 +17,7 @@ from ..collector_errors import (
 )
 from ..forensic_accuracy import build_accuracy_gate
 from ..input_root import InputRoot
+from ..validation_state import move_unrecorded_slots
 from .constants import (
     PARSER_CRASH_ISOLATION_GAP_ID,
     PARSER_CRASH_REPORT_GRADE_BLOCKERS,
@@ -255,7 +256,8 @@ def build_parser_crash_isolation_ledger(
         "parser_crash_report_grade_validation_plan_hash": validation_plan["validation_plan_hash"],
         "report_grade_ready_slot_count": validation_plan["ready_slot_count"],
         "report_grade_blocking_slot_count": validation_plan["blocking_slot_count"],
-        "run_continuation_verified": True,
+        # WHY: a run without a failed parser gives no evidence that a run continues after one.
+        "run_continuation_verified": any(row["parser_error_count"] == 0 for row in parser_statuses) if errors else None,
         "isolation_policy": {
             "one_parser_error_does_not_abort_case_run": True,
             "failed_parser_output_is_quarantined_as_non_reportable": True,
@@ -351,7 +353,9 @@ def parser_crash_report_grade_validation_plan(
     ledger_head_hash: str = "",
 ) -> dict[str, object]:
     clean_error_hashes = sorted(str(value) for value in error_hashes if str(value))
-    error_hash_head = hashlib.sha256("\n".join(clean_error_hashes).encode("ascii")).hexdigest()
+    error_hash_head = (
+        hashlib.sha256("\n".join(clean_error_hashes).encode("ascii")).hexdigest() if clean_error_hashes else ""
+    )
     parser_rows = [
         {
             "kind": str(status.get("kind") or ""),
@@ -364,9 +368,9 @@ def parser_crash_report_grade_validation_plan(
         for status in parser_statuses
         if isinstance(status, Mapping)
     ]
-    parser_status_head_hash = hashlib.sha256(
-        json.dumps(parser_rows, sort_keys=True).encode("utf-8", "backslashreplace")
-    ).hexdigest()
+    parser_status_head_hash = (
+        hashlib.sha256(json.dumps(parser_rows, sort_keys=True).encode("utf-8", "backslashreplace")).hexdigest() if parser_rows else ""
+    )
     crash_manifest_hash = str((crash_manifest or {}).get("manifest_hash") or "")
     continuation_hash = str((continuation_manifest or {}).get("manifest_hash") or "")
     scheduler_hash = str((scheduler_manifest or {}).get("manifest_hash") or "")
@@ -458,6 +462,7 @@ def parser_crash_report_grade_validation_plan(
             "required_evidence": "Windows, macOS, and Linux parser-isolation run logs with matching manifest semantics",
         },
     ]
+    move_unrecorded_slots(ready_slots, blocking_slots)
     plan_core = {
         "profile_version": PARSER_CRASH_REPORT_GRADE_VALIDATION_PLAN_VERSION,
         "item_number": 71,
@@ -511,7 +516,7 @@ def build_parser_crash_trusted_diff(
     trusted_errors = parser_crash_diff_errors(trusted_payload)
     missing = sorted(key for key in trusted_errors if key not in rapid_errors)
     unexpected = sorted(key for key in rapid_errors if key not in trusted_errors)
-    status = "pass" if not missing and not unexpected else "fail"
+    status = "pass" if trusted_payload and not missing and not unexpected else "fail"
     return {
         "profile": "parser-crash-trusted-corpus-diff-v1",
         "item_number": 71,
@@ -548,13 +553,15 @@ def parser_crash_isolation_assessment(
     validation_plan: Mapping[str, object] | None = None,
     trusted_diff: Mapping[str, object] | None = None,
 ) -> dict[str, object]:
-    satisfied = [
-        "per-parser exception capture",
-        "failed parser JSON output",
-        "run continuation after parser error",
-        "summary warning surfaced",
-        "native sandbox/fuzzing limitation warning",
-    ]
+    satisfied = ["native sandbox/fuzzing limitation warning"]
+    if error_count:
+        satisfied = [
+            "per-parser exception capture",
+            "failed parser JSON output",
+            "run continuation after parser error",
+            "summary warning surfaced",
+            *satisfied,
+        ]
     if error_hashes:
         satisfied.append("parser error hash emitted")
     if crash_manifest and crash_manifest.get("manifest_hash"):
@@ -601,7 +608,7 @@ def parser_crash_isolation_assessment(
         "parser_crash_report_grade_validation_plan_hash": validation_plan_hash,
         "report_grade_ready_slot_count": ready_slot_count,
         "report_grade_blocking_slot_count": blocking_slot_count,
-        "ready_for_court_report": error_count == 0,
+        "ready_for_court_report": False,
         "core_accuracy_gates": [
             build_accuracy_gate(
                 71,

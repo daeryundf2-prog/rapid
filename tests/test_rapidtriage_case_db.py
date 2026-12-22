@@ -298,7 +298,7 @@ class RapidTriageCaseDatabaseTests(unittest.TestCase):
             )
             self.assertGreaterEqual(
                 export["acquisition_metadata"]["acquisition_metadata_report_grade_ready_slot_count"],
-                7,
+                6,
             )
             self.assertIn(
                 "signed-acquisition-handoff",
@@ -2936,7 +2936,7 @@ class RapidTriageCaseDatabaseTests(unittest.TestCase):
             )
             self.assertGreaterEqual(
                 export["acquisition_metadata"]["acquisition_metadata_report_grade_ready_slot_count"],
-                7,
+                6,
             )
             self.assertGreaterEqual(
                 export["acquisition_metadata"]["acquisition_metadata_report_grade_blocking_slot_count"],

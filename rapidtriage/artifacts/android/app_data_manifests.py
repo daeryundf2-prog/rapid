@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from ...core.report_grade import as_list
+from ...core.validation_state import not_validated
 from .._shared import dict_or_empty
 from .constants import (
     ANDROID_APP_DATA_REPORT_GRADE_BLOCKERS,
@@ -104,7 +105,7 @@ def build_android_app_data_deep_parser_manifest(details: dict[str, object]) -> d
         "validation": {
             "implemented": True,
             "usable": True,
-            "internal_fixture_validated": True,
+            **not_validated("internal_fixture_validated"),
             "package_inferred_from_path": bool(
                 details.get("validation_checks", {}).get("package_inferred_from_path")
                 if isinstance(details.get("validation_checks"), dict)

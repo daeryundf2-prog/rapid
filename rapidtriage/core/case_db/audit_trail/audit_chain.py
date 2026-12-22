@@ -9,6 +9,7 @@ from collections.abc import Mapping, Sequence
 
 from ...evidence_text import json_text
 from ...trusted_diff import missing_trusted_diff
+from ...validation_state import move_unrecorded_slots
 from ..audit_events import insert_audit_event
 from ..base import now_iso
 from ..citations import next_citation_id_for_connection
@@ -258,6 +259,7 @@ def build_immutable_audit_report_grade_validation_plan(
             ),
         ]
     )
+    move_unrecorded_slots(ready_slots, blocking_slots)
     plan_core: dict[str, object] = {
         "profile_version": IMMUTABLE_AUDIT_REPORT_GRADE_VALIDATION_PLAN_VERSION,
         "item_number": 88,

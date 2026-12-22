@@ -231,8 +231,8 @@ def build_completed_e01_workflow_status(image_result: E01ExtractionResult) -> di
         (
             "artifact-analysis",
             "Artifact analysis",
-            "complete",
-            f"analysis_root={image_result.extract_dir}",
+            "see-run-steps",
+            f"analysis_root={image_result.extract_dir}; the state of each collector is in steps of this run summary",
         ),
         (
             "search-review-report",

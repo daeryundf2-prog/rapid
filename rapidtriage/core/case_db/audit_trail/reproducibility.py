@@ -7,6 +7,7 @@ import json
 from collections.abc import Mapping, Sequence
 
 from ...trusted_diff import missing_trusted_diff
+from ...validation_state import move_unrecorded_slots
 from ..constants import (
     REPORT_REPRODUCIBILITY_GAP_ID,
     REPORT_REPRODUCIBILITY_REPORT_GRADE_VALIDATION_PLAN_VERSION,
@@ -250,6 +251,7 @@ def build_report_reproducibility_report_grade_validation_plan(
             ),
         ]
     )
+    move_unrecorded_slots(ready_slots, blocking_slots)
     plan_core: dict[str, object] = {
         "profile_version": REPORT_REPRODUCIBILITY_REPORT_GRADE_VALIDATION_PLAN_VERSION,
         "item_number": 89,

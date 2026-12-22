@@ -171,7 +171,7 @@ def run_sqlite_fts_benchmark(
             "truncated_by_result_window": total_hit_count > result_window_count,
             "expected_counts_match": total_hit_count == expected_hits,
             "commercial_gap_ids": ["#53", "#74"],
-            "commercial_grade_ready": record_count >= 1_000_000,
+            "commercial_grade_ready": total_hit_count == expected_hits and not sqlite_fts_commercial_blockers(record_count),
         },
         "commercial_grade_blockers": sqlite_fts_commercial_blockers(record_count),
         "outputs": {"json": str(json_path), "markdown": str(markdown_path), "database": str(db_path)},

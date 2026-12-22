@@ -812,7 +812,7 @@ class RapidTriageOpsTests(unittest.TestCase):
             self.assertEqual(uplift["item_numbers"], [66])
             self.assertTrue(uplift["implemented"])
             self.assertTrue(uplift["usable"])
-            self.assertTrue(uplift["validated"])
+            self.assertIsNone(uplift["validated"])
             self.assertFalse(uplift["commercial_grade_ready"])
             self.assertIn("p50/p95 search latency", " ".join(uplift["large_data_controls"]))
             self.assertIn("report-grade validation plan", " ".join(uplift["large_data_controls"]))
@@ -1038,8 +1038,8 @@ class RapidTriageOpsTests(unittest.TestCase):
                 payload["validation_package_assessment"]["validation_package_report_grade_validation_plan_hash"],
                 payload["validation_package_assessment"]["validation_package_report_grade_validation_plan"]["validation_plan_hash"],
             )
-            self.assertEqual(payload["validation_package_assessment"]["report_grade_ready_slot_count"], 6)
-            self.assertEqual(payload["validation_package_assessment"]["report_grade_blocking_slot_count"], 4)
+            self.assertEqual(payload["validation_package_assessment"]["report_grade_ready_slot_count"], 5)
+            self.assertEqual(payload["validation_package_assessment"]["report_grade_blocking_slot_count"], 5)
             self.assertIn("#81", payload["known_answer_validation"]["commercial_gap_ids"])
             self.assertEqual(payload["known_answer_validation"]["functional_priority_profile"]["item_number"], 36)
             self.assertEqual(
@@ -1061,8 +1061,8 @@ class RapidTriageOpsTests(unittest.TestCase):
                 payload["known_answer_validation"]["known_answer_report_grade_validation_plan_hash"],
                 payload["known_answer_validation"]["known_answer_report_grade_validation_plan"]["validation_plan_hash"],
             )
-            self.assertEqual(payload["known_answer_validation"]["report_grade_ready_slot_count"], 6)
-            self.assertEqual(payload["known_answer_validation"]["report_grade_blocking_slot_count"], 6)
+            self.assertEqual(payload["known_answer_validation"]["report_grade_ready_slot_count"], 5)
+            self.assertEqual(payload["known_answer_validation"]["report_grade_blocking_slot_count"], 7)
             self.assertEqual(
                 payload["known_answer_validation"]["functional_priority_profile"]["implemented_controls"][
                     "report_grade_validation_plan_hash"

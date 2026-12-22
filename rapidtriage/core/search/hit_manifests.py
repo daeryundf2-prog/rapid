@@ -262,7 +262,7 @@ def build_advanced_search_trusted_diff(
         for key in sorted(set(rapid_index).intersection(trusted_index))
         if rapid_index[key] != trusted_index[key]
     ]
-    status = "pass" if not missing and not unexpected and not mismatched else "fail"
+    status = "pass" if trusted_rows and not missing and not unexpected and not mismatched else "fail"
     return {
         "profile": "advanced-search-trusted-query-hit-diff-v1",
         "item_number": 61,

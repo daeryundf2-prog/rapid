@@ -39,18 +39,18 @@ def _gap_numbers(gap_ids: Iterable[str]) -> list[int]:
     return numbers
 
 
-def cloud_validation_matrix(checks: Mapping[str, object]) -> list[dict[str, object]]:
+def cloud_validation_matrix(checks: Mapping[str, object], source_hashes: Mapping[str, object]) -> list[dict[str, object]]:
     return [
         {
             "id": "source-hash-present",
             "label": "Cloud export source is hashed",
-            "passed": True,
+            "passed": bool(source_hashes.get("sha256")),
             "severity": "critical",
         },
         {
             "id": "core-fields-normalized",
             "label": "Core timestamp/account/content fields are normalized",
-            "passed": bool(checks.get("has_required_field_candidate", True)),
+            "passed": bool(checks.get("has_required_field_candidate")),
             "severity": "high",
         },
         {

@@ -402,7 +402,7 @@ def case_search_reportability_decision(
         "decision": "case-search-results-are-review-leads-not-standalone-proof",
         "allowed_use": "triage-search-pivot-and-review-queue",
         "match_count": len(returned_matches),
-        "ready_for_review_queue": True,
+        "ready_for_review_queue": bool(returned_matches),
         "ready_for_absence_claim": ready_for_absence_claim,
         "ready_for_court_report": False,
         "source_plan_status": str(large_case_search_plan.get("status") or ""),

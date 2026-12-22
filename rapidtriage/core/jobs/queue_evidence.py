@@ -7,6 +7,7 @@ from collections.abc import Mapping, Sequence
 from typing import TYPE_CHECKING
 
 from ..forensic_accuracy import build_accuracy_gate
+from ..validation_state import move_unrecorded_slots, not_validated
 from .profiles import (
     JOB_QUEUE_TRUSTED_DIFF_BLOCKER_69,
     job_persistence_manifest,
@@ -130,6 +131,7 @@ def job_queue_report_grade_validation_plan(
             "required_evidence": "multi-worker retry/idempotency replay that proves failed or canceled jobs do not duplicate outputs",
         },
     ]
+    move_unrecorded_slots(ready_slots, blocking_slots)
     plan_core = {
         "profile_version": JOB_QUEUE_REPORT_GRADE_VALIDATION_PLAN_VERSION,
         "item_number": 69,
@@ -261,7 +263,7 @@ def job_queue_functional_priority_profile(
         "status": "implemented-local-persistence-validation-required",
         "implemented": True,
         "usable": True,
-        "validated": True,
+        **not_validated(),
         "ready_for_commercial_claim": False,
         "controls": {
             "job_status": job.status,
@@ -311,7 +313,7 @@ def build_job_queue_trusted_diff(
         for key in sorted(set(rapid_value).union(trusted_value))
         if rapid_value.get(key) != trusted_value.get(key)
     ]
-    status = "pass" if not mismatched else "fail"
+    status = "pass" if trusted_job and not mismatched else "fail"
     return {
         "profile": "job-queue-trusted-transition-diff-v1",
         "item_number": 69,
@@ -416,7 +418,7 @@ def job_queue_commercial_uplift_evidence(
         "item_numbers": [69],
         "implemented": True,
         "usable": True,
-        "validated": True,
+        **not_validated(),
         "commercial_grade_ready": False,
         "reportability_decision": job_queue_reportability_decision(
             validation_ids=validation_ids,

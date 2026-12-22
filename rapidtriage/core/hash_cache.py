@@ -10,6 +10,7 @@ from pathlib import Path
 
 from . import collection_index
 from .forensic_accuracy import build_accuracy_gate
+from .validation_state import move_unrecorded_slots
 
 HASH_ALGORITHMS = ("md5", "sha1", "sha256")
 HASH_CACHE_GAP_ID = "#76"
@@ -645,9 +646,9 @@ def hash_cache_report_grade_validation_plan(
             "slot_id": "same-path-invalidation-proof",
             "status": "ready",
             "evidence_ref": "invalidation_proof_hash",
-            "evidence_hash": hashlib.sha256(
-                json.dumps(invalidation_proof, sort_keys=True).encode("utf-8", "backslashreplace")
-            ).hexdigest(),
+            "evidence_hash": hashlib.sha256(json.dumps(invalidation_proof, sort_keys=True).encode("utf-8", "backslashreplace")).hexdigest()
+            if counter_profile["same_path_invalidation_events"]
+            else "",
             "description": "Same-path stale entry invalidation evidence is hashed for regression review.",
         },
     ]
@@ -689,6 +690,7 @@ def hash_cache_report_grade_validation_plan(
             "required_evidence": "multi-run corpus proving stale entries are invalidated without false cache hits",
         },
     ]
+    move_unrecorded_slots(ready_slots, blocking_slots)
     trusted_status = str((trusted_diff or {}).get("status") or "missing")
     plan_core = {
         "profile_version": HASH_CACHE_REPORT_GRADE_VALIDATION_PLAN_VERSION,
@@ -781,7 +783,7 @@ def build_hash_cache_trusted_diff(
                         "trusted": trusted_manifest.get(field),
                     }
                 )
-    status = "pass" if not mismatches and trusted_tool in HASH_CACHE_TRUSTED_TOOLS else "fail"
+    status = "pass" if trusted_assessment and not mismatches and trusted_tool in HASH_CACHE_TRUSTED_TOOLS else "fail"
     return {
         "status": status,
         "trusted_tool": trusted_tool,

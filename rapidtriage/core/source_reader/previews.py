@@ -72,6 +72,8 @@ def build_archived_source_preview(
                 blob = handle.read(info.file_size if whole else hex_bytes)
     except ZIP_DIRECTORY_ERRORS as exc:
         raise SourceReadError(f"invalid zip archive: {archive_path}") from exc
+    except NotImplementedError as exc:
+        raise SourceReadError(f"unsupported zip feature ({exc}): {archive_path}") from exc
     except KeyError as exc:
         raise SourceReadError(f"archive entry not found: {entry_name}") from exc
     except RuntimeError as exc:

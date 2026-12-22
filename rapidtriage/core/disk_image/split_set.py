@@ -81,7 +81,7 @@ def build_split_set_profile(
         "segment_numbers": numbers,
         "missing_segment_numbers": missing,
         "contiguous": not missing,
-        "starts_at_expected_segment": min(numbers) in {0, 1} if numbers else True,
+        "starts_at_expected_segment": min(numbers) in {0, 1} if numbers else None,
         "total_size_bytes": sum(path.stat().st_size for path in parts if path.is_file()),
         "parts": [
             {

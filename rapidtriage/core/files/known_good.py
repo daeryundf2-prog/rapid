@@ -405,7 +405,7 @@ def parse_known_good_zip_feed(path: Path, stream: BinaryIO | None = None) -> dic
                         "nsrl_rds_header_detected": parsed.get("nsrl_rds_header_detected", False),
                     }
                 )
-    except zipfile.BadZipFile as exc:
+    except (NotImplementedError, UnicodeDecodeError, zipfile.BadZipFile) as exc:
         raise FileScanError(f"known-good ZIP feed is not readable: {path}: {exc}") from exc
 
     return {

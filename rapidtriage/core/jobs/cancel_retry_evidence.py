@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING
 
 from ..forensic_accuracy import build_accuracy_gate
 from ..trusted_diff import exact_mismatches, trusted_diff_result
+from ..validation_state import move_unrecorded_slots
 from .profiles import (
     job_partial_output_policy,
     job_retry_lineage_profile,
@@ -220,6 +221,7 @@ def cancellation_retry_report_grade_validation_plan(
             "required_evidence": "Windows, macOS, and Linux cancellation/retry run logs with matching manifests",
         },
     ]
+    move_unrecorded_slots(ready_slots, blocking_slots)
     plan_core = {
         "profile_version": CANCELLATION_RETRY_REPORT_GRADE_VALIDATION_PLAN_VERSION,
         "item_number": 80,

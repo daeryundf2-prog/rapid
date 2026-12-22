@@ -8,6 +8,7 @@ from collections.abc import Mapping, Sequence
 
 from ...forensic_accuracy import build_accuracy_gate
 from ...trusted_diff import missing_trusted_diff, trusted_diff_result
+from ...validation_state import move_unrecorded_slots
 from ..constants import (
     FORENSIC_INTEGRITY_TRUSTED_TOOLS,
     SOURCE_PROVENANCE_GAP_ID,
@@ -244,6 +245,7 @@ def build_source_provenance_report_grade_validation_plan(
             ),
         ]
     )
+    move_unrecorded_slots(ready_slots, blocking_slots)
     plan_core: dict[str, object] = {
         "profile_version": SOURCE_PROVENANCE_REPORT_GRADE_VALIDATION_PLAN_VERSION,
         "item_number": 90,

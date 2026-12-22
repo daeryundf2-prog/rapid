@@ -8,6 +8,7 @@ from collections.abc import Mapping, Sequence
 
 from ....core.forensic_accuracy import build_accuracy_gate
 from ....core.source_reader.sqlite_tables import is_sqlite_text_type
+from ....core.validation_state import move_unrecorded_slots, not_validated
 from ..constants import (
     FUNCTIONAL_SCALE_BATCH_ID,
     LARGE_SQLITE_FTS_REPORT_GRADE_BLOCKERS,
@@ -201,6 +202,7 @@ def build_large_sqlite_fts_report_grade_validation_plan(
             "required_evidence": "index maintenance, PRAGMA optimize, vacuum, and rebuild regression logs",
         },
     ]
+    move_unrecorded_slots(ready_slots, blocking_slots)
     plan_core = {
         "profile_version": LARGE_SQLITE_FTS_REPORT_GRADE_VALIDATION_PLAN_VERSION,
         "item_number": 74,
@@ -333,7 +335,7 @@ def sqlite_fts_functional_profile(
         "status": "implemented-source-viewer-bounded-preview-validation-required",
         "implemented": True,
         "usable": True,
-        "validated": True,
+        **not_validated(),
         "ready_for_commercial_claim": False,
         "controls": {
             "page_size": database_metadata.get("page_size"),
@@ -436,7 +438,7 @@ def build_large_sqlite_fts_trusted_diff(
         for key in sorted(set(rapid).union(trusted))
         if rapid.get(key) != trusted.get(key)
     ]
-    status = "pass" if not mismatched else "fail"
+    status = "pass" if trusted_metadata and not mismatched else "fail"
     return {
         "profile": "large-sqlite-fts-trusted-query-plan-diff-v1",
         "item_number": 74,

@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 
 from ...forensic_accuracy import build_accuracy_gate
+from ...validation_state import move_unrecorded_slots
 from ..constants import (
     REPORT_CITATION_REPORT_GRADE_BLOCKERS,
     REPORT_CITATION_REPORT_GRADE_VALIDATION_PLAN_VERSION,
@@ -182,9 +183,9 @@ def build_report_citation_coverage_profile(citation_index: Sequence[Mapping[str,
         "citation_row_hash_count": sum(1 for item in citation_index if item.get("citation_row_hash")),
         "source_viewer_locator_count": sum(1 for item in citation_index if item.get("source_viewer_locator")),
         "incomplete_source_record_citation_ids": incomplete[:50],
-        "source_reference_complete": source_reference_count == len(source_records) if source_records else True,
-        "source_hash_complete": source_hash_count == len(source_records) if source_records else True,
-        "parser_version_complete": parser_version_count == len(source_records) if source_records else True,
+        "source_reference_complete": source_reference_count == len(source_records) if source_records else None,
+        "source_hash_complete": source_hash_count == len(source_records) if source_records else None,
+        "parser_version_complete": parser_version_count == len(source_records) if source_records else None,
         "report_use_warning": "Incomplete source hashes or parser versions must be resolved before final report/court exhibit use.",
     }
 
@@ -349,6 +350,7 @@ def build_report_citation_report_grade_validation_plan(
             "reviewer signoff corpus proving citation text, source locators, hashes, and limitations are reproducible",
         ),
     ]
+    move_unrecorded_slots(ready_slots, blocking_slots)
     plan_core: dict[str, object] = {
         "profile_version": REPORT_CITATION_REPORT_GRADE_VALIDATION_PLAN_VERSION,
         "item_number": 64,

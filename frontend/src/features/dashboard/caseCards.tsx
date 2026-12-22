@@ -318,7 +318,9 @@ export function SnapshotCard({ snapshot }: { snapshot: ProcessingSnapshot }) {
 export function ProblemsCard({ runId, problems }: { runId: string; problems: RunProblems }) {
   const openDialog = useCaseDialogs((s) => s.openDialog);
   if (problems.total === 0) {
-    return <CardEmpty title="처리 문제 없음">경고·파서 오류·실패 단계가 기록되지 않았습니다.</CardEmpty>;
+    return (
+      <CardEmpty title="기록된 처리 문제 없음">경고·파서 오류·실패 단계가 기록되지 않았습니다.</CardEmpty>
+    );
   }
   return (
     <ul className="dash-problems" aria-label="처리 문제 사유별" data-testid="problems">
@@ -365,7 +367,9 @@ export function ProblemsCard({ runId, problems }: { runId: string; problems: Run
 // WHY: mirrors the run_problems.py unanalyzed schema (reason_id, label_ko, count, missing_ko) as-is.
 export function UnanalyzedCard({ unanalyzed }: { unanalyzed: UnanalyzedSummary }) {
   if (unanalyzed.total === 0) {
-    return <CardEmpty title="분석 못 한 데이터 없음">읽지 못한 데이터가 기록되지 않았습니다.</CardEmpty>;
+    return (
+      <CardEmpty title="읽지 못했다고 기록된 데이터 없음">읽지 못한 데이터가 기록되지 않았습니다.</CardEmpty>
+    );
   }
   return (
     <ul className="dash-unanalyzed" aria-label="분석 못 한 데이터 사유별" data-testid="unanalyzed">

@@ -5,6 +5,7 @@ from __future__ import annotations
 import sqlite3
 from collections.abc import Mapping, Sequence
 
+from ...validation_state import move_unrecorded_slots
 from ..constants import (
     ACQUISITION_METADATA_REPORT_GRADE_BLOCKERS,
     ACQUISITION_METADATA_REPORT_GRADE_VALIDATION_PLAN_VERSION,
@@ -273,6 +274,7 @@ def build_acquisition_metadata_report_grade_validation_plan(
             ),
         ]
     )
+    move_unrecorded_slots(ready_slots, blocking_slots)
     plan_core: dict[str, object] = {
         "profile_version": ACQUISITION_METADATA_REPORT_GRADE_VALIDATION_PLAN_VERSION,
         "item_number": 96,

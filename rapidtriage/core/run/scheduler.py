@@ -13,6 +13,7 @@ from pathlib import Path
 
 from ..docs import MANIFEST_COLLECT_MAX_WORKERS, manifest_collect_workers
 from ..forensic_accuracy import build_accuracy_gate
+from ..validation_state import move_unrecorded_slots
 from .constants import (
     PARALLEL_PARSER_SCHEDULER_GAP_ID,
     SCHEDULER_REPORT_GRADE_BLOCKERS,
@@ -167,9 +168,11 @@ def parser_scheduler_report_grade_validation_plan(
         for row in event_rows
         if isinstance(row, Mapping)
     ]
-    event_status_head_hash = hashlib.sha256(
-        json.dumps(event_status_rows, sort_keys=True).encode("utf-8", "backslashreplace")
-    ).hexdigest()
+    event_status_head_hash = (
+        hashlib.sha256(json.dumps(event_status_rows, sort_keys=True).encode("utf-8", "backslashreplace")).hexdigest()
+        if event_status_rows
+        else ""
+    )
     local_threadpool_contract = {
         "max_workers": int(manifest.get("max_workers") or artifact_scheduler_workers(clean_kinds)),
         "cpu_worker_limit": int(resource_policy.get("cpu_worker_limit") or 0),
@@ -262,6 +265,7 @@ def parser_scheduler_report_grade_validation_plan(
             "required_evidence": "regression corpus proving long parsers do not starve short/high-priority artifact parsers",
         },
     ]
+    move_unrecorded_slots(ready_slots, blocking_slots)
     trusted_status = str((trusted_diff or {}).get("status") or "missing")
     plan_core = {
         "profile_version": SCHEDULER_REPORT_GRADE_VALIDATION_PLAN_VERSION,
@@ -436,7 +440,7 @@ def build_scheduler_trusted_diff(
                         "trusted": trusted_manifest.get(field),
                     }
                 )
-    status = "pass" if not mismatched else "fail"
+    status = "pass" if trusted_assessment and not mismatched else "fail"
     return {
         "profile": "parser-scheduler-trusted-manifest-diff-v1",
         "item_number": 75,
