@@ -341,7 +341,7 @@ class AnalysisApiTests(unittest.TestCase):
                 outputs["logfile"] = {"path": str(log_path), "size_bytes": len(logfile), "sha256": "z"}
             return {"outputs": outputs, "extraction_status": "complete", "partition": {"start_sector": 2048}, "skipped": []}
 
-        with patch.object(analysis_kinds, "NTFS_EXTRACTOR", fake_extract):
+        with patch.object(analysis_kinds.ntfs_meta, "NTFS_EXTRACTOR", fake_extract):
             created = self.submit("ntfs-meta", options)
             return self.wait(str(created["analysis_id"]))
 
@@ -398,7 +398,7 @@ class AnalysisApiTests(unittest.TestCase):
         # blob1.bin is scanned, blob2.bin is held: the cancel lands inside blob2's scan
         # (per-chunk check), so blob1's row is kept and blob2 yields none.
         slow_scan, entered, gate = self._blocking_scan(block_on_call=2)
-        with patch.object(analysis_kinds, "_scan_source", slow_scan):
+        with patch.object(analysis_kinds.carve, "_scan_source", slow_scan):
             created = self.submit("carve", {"ext": [".bin"]})
             self.assertTrue(entered.wait(10))
             conflict = self.submit("carve", {}, expect=409)
@@ -629,7 +629,7 @@ class AnalysisApiTests(unittest.TestCase):
         def missing():
             raise TesseractNotFoundError("tesseract is not installed or it's not in your PATH. See README file for more information.")
 
-        with patch.object(analysis_kinds, "OCR_ENGINE_LOADER", missing):
+        with patch.object(analysis_kinds.ocr, "OCR_ENGINE_LOADER", missing):
             state = self.wait(str(self.submit("ocr-batch", {"target": {"kind": "media-image"}})["analysis_id"]))
         self.assertEqual(state["status"], "failed", state)
         self.assertEqual(state["error"], "OCR 엔진(tesseract)을 찾을 수 없습니다. tesseract를 설치하고 PATH에 추가하세요.")
@@ -637,7 +637,7 @@ class AnalysisApiTests(unittest.TestCase):
         self.assertEqual(state["row_count"], 0)  # no row per image for an engine that never ran
         self.assertEqual((state["summary"]["failed_count"], state["summary"]["succeeded_count"]), (0, 0))
         self.assertIn("TesseractNotFoundError", state["summary"]["engine_error_detail"])
-        with patch.object(analysis_kinds, "OCR_ENGINE_LOADER", lambda: (_ for _ in ()).throw(ModuleNotFoundError("x", name="pytesseract"))):
+        with patch.object(analysis_kinds.ocr, "OCR_ENGINE_LOADER", lambda: (_ for _ in ()).throw(ModuleNotFoundError("x", name="pytesseract"))):
             module = self.wait(str(self.submit("ocr-batch")["analysis_id"]))
         self.assertEqual(module["status"], "failed", module)
         self.assertIn("pytesseract", module["error"])
@@ -654,7 +654,7 @@ class AnalysisApiTests(unittest.TestCase):
             ),
         )
         options = {"target": {"locators": [str(self.evidence / "photo.png"), str(broken)]}}
-        with patch.object(analysis_kinds, "OCR_ENGINE_LOADER", lambda: engine):
+        with patch.object(analysis_kinds.ocr, "OCR_ENGINE_LOADER", lambda: engine):
             state = self.wait(str(self.submit("ocr-batch", options)["analysis_id"]))
         self.assertEqual(state["status"], "completed", state)
         self.assertEqual((state["summary"]["succeeded_count"], state["summary"]["failed_count"]), (1, 1))
@@ -680,7 +680,7 @@ class AnalysisApiTests(unittest.TestCase):
             ),
         )
         options = {"target": {"locators": [str(path) for path in (self.evidence / "photo.png", huge, radiance, pnm)]}}
-        with patch.object(analysis_kinds, "OCR_ENGINE_LOADER", lambda: engine):
+        with patch.object(analysis_kinds.ocr, "OCR_ENGINE_LOADER", lambda: engine):
             state = self.wait(str(self.submit("ocr-batch", options)["analysis_id"]))
         self.assertEqual(state["status"], "completed", state)
         self.assertEqual(decoded, ["photo.png"])
@@ -725,7 +725,7 @@ class AnalysisApiTests(unittest.TestCase):
                 "line_num": [1, 1, 2],
             },
         )
-        with patch.object(analysis_kinds, "OCR_ENGINE_LOADER", lambda: (fake_cv2, fake_tess)):
+        with patch.object(analysis_kinds.ocr, "OCR_ENGINE_LOADER", lambda: (fake_cv2, fake_tess)):
             state = self.wait(str(self.submit("ocr-batch", {"target": {"locators": ["/artifacts/0"]}, "languages": ["kor"]})["analysis_id"]))
             self.assertEqual(state["status"], "completed", state)
             details = self.rows(state["analysis_id"])["rows"][0]["details"]
@@ -1065,7 +1065,7 @@ class AnalysisApiTests(unittest.TestCase):
         for index, record in enumerate(records):
             expected_offsets.append(cursor)
             cursor += len(record) + (24 if index == 1 else 0)
-        with patch.object(analysis_kinds, "USN_WINDOW_BYTES", 128), patch.object(analysis_kinds, "USN_WINDOW_OVERLAP", 128):
+        with patch.object(analysis_kinds.ntfs_parse, "USN_WINDOW_BYTES", 128), patch.object(analysis_kinds.ntfs_parse, "USN_WINDOW_OVERLAP", 128):
             state = self.run_ntfs(usn=journal)
         self.assertEqual(state["status"], "completed", state)
         usn = [row["details"] for row in self.rows(state["analysis_id"], limit=100)["rows"] if row["details"]["source"] == "usn"]
@@ -1382,12 +1382,12 @@ class AnalysisApiTests(unittest.TestCase):
                 image_to_data=lambda image, **_kwargs: {"text": ["late"], "conf": ["80"], "block_num": [1], "par_num": [1], "line_num": [1]},
             ),
         )
-        with patch.object(analysis_kinds, "OCR_ENGINE_LOADER", undecodable):
+        with patch.object(analysis_kinds.ocr, "OCR_ENGINE_LOADER", undecodable):
             failed = self.wait(str(self.submit("ocr-batch")["analysis_id"]))
         self.assertEqual((failed["status"], failed["summary"]["failed_count"]), ("completed", 1), failed)
         preview = self.client.get(f"/api/runs/{self.run_id}/source-preview", params={"path": str(self.evidence / "photo.png")}).json()
         self.assertFalse((preview["image"]["ocr_sidecar"] or {}).get("text"))  # failures are never shown as OCR text
-        with patch.object(analysis_kinds, "OCR_ENGINE_LOADER", lambda: engine):
+        with patch.object(analysis_kinds.ocr, "OCR_ENGINE_LOADER", lambda: engine):
             copied = self.wait(str(self.submit("ocr-batch")["analysis_id"]))
             reused = self.rows(copied["analysis_id"])["rows"][0]["details"]
             self.assertEqual((reused["status"], reused["reused_from"]), ("failed", failed["analysis_id"]))
@@ -1429,7 +1429,7 @@ class AnalysisApiTests(unittest.TestCase):
         self.assertEqual(preview.status_code, 200, preview.text)
         self.assertEqual((preview.json()["image"]["ocr_sidecar"] or {}).get("text"), "retained")
         self.assertIsNone(analysis_kinds.find_ocr_result(self.run_dir, tail))
-        with patch.object(analysis_kinds, "OCR_ENGINE_LOADER", side_effect=RuntimeError("unexpected OCR rerun")):
+        with patch.object(analysis_kinds.ocr, "OCR_ENGINE_LOADER", side_effect=RuntimeError("unexpected OCR rerun")):
             retried = self.wait(str(self.submit("ocr-batch")["analysis_id"]))
         self.assertEqual(retried["status"], "completed", retried)
         row, = self.rows(retried["analysis_id"])["rows"]
@@ -1455,8 +1455,8 @@ class AnalysisApiTests(unittest.TestCase):
             yield from iterate(path, *args, **kwargs)
 
         with (
-            patch.object(analysis_kinds, "iter_jsonl_records", read_rows),
-            patch.object(analysis_kinds, "OCR_ENGINE_LOADER", side_effect=RuntimeError("unexpected OCR rerun")),
+            patch.object(analysis_kinds.ocr, "iter_jsonl_records", read_rows),
+            patch.object(analysis_kinds.ocr, "OCR_ENGINE_LOADER", side_effect=RuntimeError("unexpected OCR rerun")),
         ):
             preview = self.client.get(f"/api/runs/{self.run_id}/source-preview", params={"path": str(photo)})
             retried = self.wait(str(self.submit("ocr-batch")["analysis_id"]))
@@ -1502,7 +1502,7 @@ class AnalysisApiTests(unittest.TestCase):
 
         journal = b"".join(usn_record(f"f{n}.txt", parent=64, entry=65, usn=n) for n in range(8))
         with patch.object(analyses.AnalysisContext, "write_state", recording), patch.object(analyses, "PROGRESS_WRITE_INTERVAL_SECONDS", 0):
-            with patch.object(analysis_kinds, "USN_WINDOW_BYTES", 160), patch.object(analysis_kinds, "USN_WINDOW_OVERLAP", 160):
+            with patch.object(analysis_kinds.ntfs_parse, "USN_WINDOW_BYTES", 160), patch.object(analysis_kinds.ntfs_parse, "USN_WINDOW_OVERLAP", 160):
                 state = self.run_ntfs(usn=journal)
         self.assertEqual(state["status"], "completed")
         dones = [int(item.get("done") or 0) for item in snapshots]
@@ -1534,7 +1534,7 @@ class AnalysisApiTests(unittest.TestCase):
             return real_scan(*args, **kwargs)
 
         app = create_app(self.store, auth_token=TOKEN)
-        with patch.object(analysis_kinds, "_scan_source", slow_scan):
+        with patch.object(analysis_kinds.carve, "_scan_source", slow_scan):
             with TestClient(app, headers={"X-RapidTriage-Token": TOKEN}) as client:
                 created = client.post(f"/api/runs/{self.run_id}/analyses", json={"kind": "carve", "options": {"ext": ".bin"}}).json()
                 self.assertTrue(entered.wait(10))
@@ -1658,7 +1658,7 @@ class AnalysisApiTests(unittest.TestCase):
         app_a = create_app(self.store, auth_token=TOKEN)
         app_b = create_app(self.store, auth_token=TOKEN)
         headers = {"X-RapidTriage-Token": TOKEN}
-        with patch.object(analysis_kinds, "_scan_source", slow_scan):
+        with patch.object(analysis_kinds.carve, "_scan_source", slow_scan):
             with TestClient(app_b, headers=headers) as client_b:
                 created = client_b.post(f"/api/runs/{self.run_id}/analyses", json={"kind": "carve", "options": {"ext": ".bin"}}).json()
                 self.assertTrue(entered.wait(10))
@@ -1694,7 +1694,7 @@ class AnalysisApiTests(unittest.TestCase):
                     return state
                 time.sleep(0.02)
 
-        with patch.object(analysis_kinds, "_scan_source", slow_scan):
+        with patch.object(analysis_kinds.carve, "_scan_source", slow_scan):
             running = runner.submit(scope, "carve", {"ext": ".bin"}, owner=owner_b)
             self.assertTrue(entered.wait(10))
             queued = runner.submit(scope, "memory-import", {"volatility_output_dir": str(volatility)}, owner=owner_a)
@@ -1708,7 +1708,7 @@ class AnalysisApiTests(unittest.TestCase):
             self.assertEqual(state_of(str(running["analysis_id"]))["status"], "completed")
         # Full shutdown (no owner): the running one is cancelled, every queued one dropped as cancelled.
         slow_scan, entered, gate = self._blocking_scan()
-        with patch.object(analysis_kinds, "_scan_source", slow_scan):
+        with patch.object(analysis_kinds.carve, "_scan_source", slow_scan):
             running = runner.submit(scope, "carve", {"ext": ".bin"}, owner=owner_b)
             self.assertTrue(entered.wait(10))
             queued = runner.submit(scope, "memory-import", {"volatility_output_dir": str(volatility)}, owner=owner_a)
@@ -1730,7 +1730,7 @@ class AnalysisApiTests(unittest.TestCase):
             return False
 
         with (
-            patch.object(analysis_kinds, "_scan_source", slow_scan),
+            patch.object(analysis_kinds.carve, "_scan_source", slow_scan),
             patch.object(analyses, "PROGRESS_WRITE_INTERVAL_SECONDS", 3600),
             patch.object(analyses.AnalysisContext, "write_state", write_state_except_heartbeat),
         ):
@@ -1840,7 +1840,7 @@ class AnalysisApiTests(unittest.TestCase):
                 gate.wait(10)
             return real_check(context)
 
-        with patch.object(analysis_kinds, "CANCEL_CHECK_EVERY", 1), patch.object(analyses.AnalysisContext, "check_cancel", check_cancel):
+        with patch.object(analysis_kinds.base, "CANCEL_CHECK_EVERY", 1), patch.object(analyses.AnalysisContext, "check_cancel", check_cancel):
             created = self.submit("carve", {"ext": ".bin"})
             self.assertTrue(entered.wait(10))
             self.client.post(f"/api/runs/{self.run_id}/analyses/{created['analysis_id']}/cancel")
@@ -1976,7 +1976,7 @@ class AnalysisApiTests(unittest.TestCase):
         parsed = self.run_ntfs()
         unparsed = self.run_ntfs(options={"parse": False})
         self.assertEqual(unparsed["status"], "completed", unparsed)
-        with patch.object(analysis_kinds, "MFT_MAX_PARSE_RECORDS", 2):
+        with patch.object(analysis_kinds.ntfs_meta, "MFT_MAX_PARSE_RECORDS", 2):
             too_large = self.run_ntfs()
         self.assertEqual(too_large["status"], "completed", too_large)
         self.assertEqual(too_large["summary"]["parse_status"], "too_large")
@@ -2037,7 +2037,7 @@ class AnalysisApiTests(unittest.TestCase):
         slow_scan, entered, gate = self._blocking_scan()
         runner = analyses.AnalysisRunner(max_workers=1)
         self.addCleanup(runner.shutdown)
-        patcher = patch.object(analysis_kinds, "_scan_source", slow_scan)
+        patcher = patch.object(analysis_kinds.carve, "_scan_source", slow_scan)
         patcher.start()
         self.addCleanup(patcher.stop)
         return runner, entered, gate
@@ -2560,7 +2560,7 @@ class AnalysisApiTests(unittest.TestCase):
         def no_extract(*_args, **_kwargs):
             raise AssertionError("an extracted $MFT must not go through Sleuth Kit")
 
-        with patch.object(analysis_kinds, "NTFS_EXTRACTOR", no_extract):
+        with patch.object(analysis_kinds.ntfs_meta, "NTFS_EXTRACTOR", no_extract):
             created = self.submit("ntfs-meta", {"image_path": str(mft)})
             self.assertEqual(created["analysis"]["options"]["source"], "mft")  # detected
             state = self.wait(str(created["analysis_id"]))
@@ -2857,7 +2857,7 @@ class AnalysisApiTests(unittest.TestCase):
             raise RuntimeError(english)
 
         engine = (SimpleNamespace(imread=lambda path, *args: object()), SimpleNamespace(Output=SimpleNamespace(DICT="dict"), image_to_data=failing))
-        with patch.object(analysis_kinds, "OCR_ENGINE_LOADER", lambda: engine):
+        with patch.object(analysis_kinds.ocr, "OCR_ENGINE_LOADER", lambda: engine):
             state = self.wait(str(self.submit("ocr-batch")["analysis_id"]))
         self.assertEqual(state["status"], "completed", state)
         details = self.rows(state["analysis_id"])["rows"][0]["details"]
@@ -2872,7 +2872,7 @@ class AnalysisApiTests(unittest.TestCase):
             raise RuntimeError(missing_text)
 
         engine = (SimpleNamespace(imread=lambda path, *args: object()), SimpleNamespace(Output=SimpleNamespace(DICT="dict"), image_to_data=missing))
-        with patch.object(analysis_kinds, "OCR_ENGINE_LOADER", lambda: engine):
+        with patch.object(analysis_kinds.ocr, "OCR_ENGINE_LOADER", lambda: engine):
             failed = self.wait(str(self.submit("ocr-batch", {"retry_failures": True})["analysis_id"]))
         self.assertEqual(failed["status"], "failed", failed)
         self.assertEqual(failed["error"], analysis_kinds.OCR_ENGINE_MISSING_MESSAGE)
@@ -2890,7 +2890,7 @@ class AnalysisApiTests(unittest.TestCase):
         def never():
             raise AssertionError("copied rows never run OCR")
 
-        with patch.object(analysis_kinds, "OCR_ENGINE_LOADER", never):
+        with patch.object(analysis_kinds.ocr, "OCR_ENGINE_LOADER", never):
             copied = self.wait(str(self.submit("ocr-batch")["analysis_id"]))
         copied_row = json.loads((Path(copied["output_dir"]) / "rows.jsonl").read_text(encoding="utf-8").splitlines()[0])["details"]
         self.assertEqual(copied_row["reused_from"], legacy.name)
