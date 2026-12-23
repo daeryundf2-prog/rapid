@@ -41,6 +41,7 @@ from .plan import (
     build_run_plan,
     find_task,
     iter_tasks,
+    recorded_plan_outcome,
     utc_now,
 )
 from .profiles import RUN_PROFILES, RunModeError, RunProfile, resolve_scan_root
@@ -185,7 +186,7 @@ def run_triage_mode(
     # one by one.
     previous_progress = read_run_progress(output_dir) if resume else None
     previous_plan = previous_progress.get("plan") if isinstance(previous_progress, Mapping) else None
-    stage_reuse_blocked = isinstance(previous_plan, Mapping) and previous_plan.get("outcome") != "complete"
+    stage_reuse_blocked = isinstance(previous_plan, Mapping) and recorded_plan_outcome(previous_plan) != "complete"
     if isinstance(previous_plan, Mapping):
         # The new progress file replaces the old one: keep the earlier run's
         # cancel/skip requests and how it ended as evidence in this plan.

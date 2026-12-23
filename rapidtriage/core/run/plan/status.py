@@ -5,12 +5,14 @@ from __future__ import annotations
 import copy
 from collections.abc import Iterator, Mapping, Sequence
 
+from ...task_labels import TASK_LABELS
 from .catalog import (
     REASON_INTERRUPTED,
     REASON_OPTION_OFF,
     REASON_PRE_RUN,
     TASK_STATUSES,
     TERMINAL_TASK_STATUSES,
+    UNFINISHED_TASK_STATUSES,
 )
 from .clock import parse_utc, utc_now
 
@@ -132,17 +134,69 @@ def plan_counts_brief(plan: Mapping[str, object] | None) -> dict[str, int] | Non
 
 
 def plan_outcome(plan: Mapping[str, object]) -> str:
-    """``complete`` when nothing was cancelled/partial/runtime-skipped, else ``partial``."""
+    """``complete`` when every task that was to run ended completely, else ``partial`` (``cancelled`` for a cancelled run)."""
     control = plan.get("control") if isinstance(plan.get("control"), Mapping) else {}
     if control.get("cancel_all_at"):
         return "cancelled"
     for task in iter_tasks(plan):
         status = task.get("status")
-        if status in {"partial", "cancelled"}:
-            return "partial"
-        if status == "skipped" and task.get("requested_by") is not None and task.get("reason") not in (REASON_PRE_RUN, REASON_OPTION_OFF):
+        if status in UNFINISHED_TASK_STATUSES or skipped_at_run_time(task):
             return "partial"
     return "complete"
+
+
+def skipped_at_run_time(task: Mapping[str, object]) -> bool:
+    """A task the examiner left out while the run was going (one left out before the start was never asked for)."""
+    return (
+        task.get("status") == "skipped"
+        and task.get("requested_by") is not None
+        and task.get("reason") not in (REASON_PRE_RUN, REASON_OPTION_OFF)
+    )
+
+
+def unfinished_tasks(plan: Mapping[str, object]) -> list[dict[str, object]]:
+    """The tasks that make a finished run partial, in plan order."""
+    return [task for task in iter_tasks(plan) if task.get("status") in UNFINISHED_TASK_STATUSES or skipped_at_run_time(task)]
+
+
+def recorded_plan_outcome(plan: Mapping[str, object]) -> str | None:
+    """The outcome of a stored plan: ``complete`` only when its own tasks agree."""
+    outcome = plan.get("outcome")
+    # WHY: runs up to schema run-plan-v1 of 2026-12 recorded "complete" although a task had failed.
+    return plan_outcome(plan) if outcome == "complete" else str(outcome) if outcome else None
+
+
+def settled_run_plan(summary: Mapping[str, object]) -> dict[str, object] | None:
+    """The plan of a finished run's ``summary`` with the outcome its stages support.
+
+    A run from before run plans gets one that holds its failed steps only; ``None`` when it has neither.
+    """
+    plan = summary.get("plan")
+    steps = summary.get("steps")
+    failed = {
+        str(step.get("name")).removeprefix("artifacts-")
+        for step in (steps if isinstance(steps, list) else [])
+        if isinstance(step, Mapping)
+        and (step.get("status") == "failed" or (step.get("status") == "failed_isolated" and not step.get("artifact_count")))
+    }
+    if not isinstance(plan, Mapping):
+        tasks = [{"id": name, "label": TASK_LABELS.get(name, name), "status": "failed"} for name in sorted(failed)]
+        return {"outcome": "partial", "groups": [{"label": "처리 단계", "tasks": tasks}]} if tasks else None
+    settled = dict(plan)
+    # WHY: earlier runs wrote a failed analysis stage as a completed task; only its step row says it failed.
+    lost = [
+        task
+        for task in iter_tasks(plan)
+        if task.get("type") == "stage" and task.get("status") == "completed" and task.get("id") in failed
+    ]
+    if lost:
+        settled = copy.deepcopy(settled)
+        for task in lost:
+            (find_task(settled, str(task["id"])) or {})["status"] = "failed"
+        refresh_plan(settled)
+        settled["updated_at"] = plan.get("updated_at")
+    settled["outcome"] = recorded_plan_outcome(settled)
+    return settled
 
 
 def interrupted_plan_view(plan: Mapping[str, object], *, at: str | None = None) -> dict[str, object]:

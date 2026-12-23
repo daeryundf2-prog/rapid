@@ -51,6 +51,7 @@ from ...core.jobs import (
 )
 from ...core.local_paths import CASE_DB_ROOTS_ENV, configured_root_entries
 from ...core.run.approved_image import approved_image, check_approved_root
+from ...core.report_text import shown_run_messages
 from ...core.run.plan import plan_counts_brief
 from ...core.run.summary import derive_counts
 from ...core.source_paths import (
@@ -373,7 +374,7 @@ def enrich_summary_counts(summary: Mapping[str, object], case_path: Path | None 
     formulas used at write time; ``review_items`` is refreshed from the case
     file because review state changes after a run completes.
     """
-    payload = dict(summary)
+    payload = shown_run_messages(summary)
     inner = payload.get("summary")
     inner = dict(inner) if isinstance(inner, Mapping) else {}
     raw_counts = inner.get("counts")

@@ -10,7 +10,7 @@ from __future__ import annotations
 import errno
 import os
 import sqlite3
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from pathlib import Path
 from typing import TypedDict, TypeVar
 
@@ -124,6 +124,16 @@ _SQLITE_CODES = {7: OUT_OF_MEMORY, 8: ACCESS_DENIED, 10: DEVICE_ERROR, 11: DATAB
 _REASON_CODES = {REASON_LOCKED: FILE_LOCKED, REASON_BUSY: FILE_LOCKED, REASON_PERMISSION: ACCESS_DENIED}
 _WINDOWS_MAX_PATH = 260
 _PARTIAL_NAMES_MAX = 3
+_LOST_RESULTS = {
+    "persist": "검색이 색인 없이 제한된 범위만 찾습니다",
+    "timeline": "타임라인에 빠진 사건이 있습니다",
+    "indicators": "지표 목록이 없거나 일부만 있습니다",
+    "docs": "문서 본문 검색 결과가 없거나 일부만 있습니다",
+    "files": "파일 목록이 없거나 일부만 있습니다",
+    "carve": "복구 후보가 없거나 일부만 있습니다",
+    "triage-flags": "특이사항 표시가 없거나 일부만 있습니다",
+    "derived": "통합 보기가 비어 있거나 일부만 있습니다",
+}
 _CONTEXT_CODES = frozenset({DISK_FULL, WRITE_PROTECTED, DRIVE_MISSING, DEVICE_ERROR, OUT_OF_MEMORY, MEMORY_CAP})
 
 ErrorT = TypeVar("ErrorT", bound=BaseException)
@@ -205,20 +215,26 @@ def known_failure(code: str) -> Failure:
     return Failure(code=code, cause=cause, action=action)
 
 
-def partial_result_failure(plan: Mapping[str, object]) -> Failure:
-    """Which steps of a finished run's ``plan`` did not run to their end, and what to do."""
-    groups = plan.get("groups")
-    tasks = [
-        task
-        for group in (groups if isinstance(groups, list) else [])
-        for task in group.get("tasks") or []
-        if task.get("status") in {"partial", "failed", "cancelled"}
-        or (task.get("status") == "skipped" and task.get("requested_by"))
-    ]
-    names = ", ".join(str(task.get("label") or task.get("id")) for task in tasks[:_PARTIAL_NAMES_MAX])
+def _lost_result(task: Mapping[str, object]) -> str:
+    """What the results lack because ``task`` did not run to its end."""
+    known = _LOST_RESULTS.get(str(task.get("id")))
+    if known is not None:
+        return known
+    return "이 단계의 흔적이 일부만 있습니다" if task.get("status") == "partial" else "이 단계의 흔적이 결과에 없습니다"
+
+
+def partial_result_failure(tasks: Sequence[Mapping[str, object]]) -> Failure:
+    """Which ``tasks`` of a finished run did not run to their end, what the results lack, and what to do."""
+    names = ", ".join(f"‘{task.get('label') or task.get('id')}’" for task in tasks[:_PARTIAL_NAMES_MAX])
     if len(tasks) > _PARTIAL_NAMES_MAX:
         names += f" 외 {len(tasks) - _PARTIAL_NAMES_MAX}개"
-    cause = f"끝까지 처리하지 못한 단계가 {len(tasks)}개 있습니다: {names}." if tasks else "일부 단계를 끝까지 처리하지 못했습니다."
+    lost = {_lost_result(task) for task in tasks}
+    ended = "가 실패해" if tasks and all(task.get("status") == "failed" for task in tasks) else "를 끝까지 처리하지 못해"
+    cause = (
+        f"{names} 단계{ended} {lost.pop() if len(lost) == 1 else '이 단계들의 결과가 없거나 일부만 있습니다'}."
+        if tasks
+        else "일부 단계를 끝까지 처리하지 못해 결과가 일부만 있습니다."
+    )
     if tasks and all(task.get("requested_by") for task in tasks):
         action = "검사관이 멈춘 단계입니다. 그 결과가 필요하면 같은 증거로 처리 작업을 추가하세요."
     else:

@@ -20,6 +20,7 @@ from ...recovery import (
     is_recovered_candidate_kind,
     recovery_record_from_payload,
 )
+from ...run_summary_file import recorded_outputs
 from ...search import load_run_summary
 from ...textnorm import normalize_nfc
 from ..audit_events import insert_audit_event
@@ -219,14 +220,14 @@ class RunImports:
         counts.update(getattr(self, "_indicator_disclosure", {}) or {})
         counts["artifact_table_row_count"] = int(counts["artifact_count"]) + int(counts["indicator_count"])
         counts.update(self._link_counts(evidence_source_id))
-        attribution = run_import_attribution(evidence_source_id, outputs)
+        attribution = run_import_attribution(evidence_source_id, recorded_outputs(summary))
         if api_run_id is not None:
             attribution["api_run_id"] = api_run_id
         audit_id = self.add_audit_event(
             case_id=case_id,
             action=RUN_IMPORTED_ACTION,
             target_type="run-summary",
-            target_id=str(summary.get("outputs", {}).get("summary") or ""),
+            target_id=recorded_outputs(summary).get("summary", ""),
             actor=actor,
             params_json=json.dumps(
                 {
