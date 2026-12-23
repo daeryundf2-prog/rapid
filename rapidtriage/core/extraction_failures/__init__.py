@@ -31,6 +31,7 @@ from .fat_listing import (
     CONTENT_LOST_STATUSES,
     FAT_ENTRY_SOURCE_ID,
     STATUS_ALLOCATED,
+    STATUS_EARLIER_STATE,
     fat_entry_times,
     has_wall_clock,
     iter_fat_entries,

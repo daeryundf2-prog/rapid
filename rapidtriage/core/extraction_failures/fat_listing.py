@@ -1,4 +1,4 @@
-"""The entry log of the built-in FAT/exFAT reader, as the files stage uses it.
+"""The entry log of the built-in FAT, exFAT and UDF reader, as the files stage uses it.
 
 ``e01_native.fat_extraction`` writes one JSON line per directory entry next to the extraction root. The
 extracted copies alone do not say which files were deleted, and carry their times only as read in this
@@ -22,6 +22,8 @@ SYSTEM_DIR_NAME = "_system"
 FAT_ENTRY_LOG_NAME = "fat_entries.jsonl"
 STATUS_ALLOCATED = "allocated"
 STATUS_RECOVERED = "deleted-assumed"
+STATUS_EARLIER_STATE = "deleted-earlier-state"
+"""Recovered from an older state a write-once disc records: neither content nor place is assumed."""
 STATUS_OVERWRITTEN = "deleted-overwritten"
 STATUS_LOCATION_LOST = "deleted-location-lost"
 STATUS_FOREIGN = "deleted-earlier-format"

@@ -8,8 +8,9 @@ from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
-from .fat_extraction import FAT_FILESYSTEMS, fat_family_filesystem
+from .fat_extraction import WALKED_FILESYSTEMS, fat_family_filesystem
 from .media import EwfSectorReader, NativeImageError, ewf_sector_size, open_image_media
+from .udf_volume import UDF_RECOGNITION_BYTES, UDF_RECOGNITION_OFFSET, is_udf
 
 GPT_HEADER_SIGNATURE = b"EFI PART"
 MBR_BOOT_SIGNATURE = 0xAA55  # bytes 55 AA read as little-endian u16
@@ -68,8 +69,13 @@ def _boot_sector_filesystem(boot: bytes) -> str:
 
 def _partition_filesystem(reader: EwfSectorReader, row: Mapping[str, Any]) -> str:
     try:
-        reader.seek(int(row["byte_offset"]))
-        return _boot_sector_filesystem(reader.read(512))
+        start = int(row["byte_offset"])
+        reader.seek(start)
+        filesystem = _boot_sector_filesystem(reader.read(512))
+        if not filesystem:
+            reader.seek(start + UDF_RECOGNITION_OFFSET)
+            filesystem = "udf" if is_udf(reader.read(UDF_RECOGNITION_BYTES)) else ""
+        return filesystem
     except OSError:
         return ""
 
@@ -81,7 +87,7 @@ def identify_partition_filesystems(handle: Any, partitions: Iterable[dict[str, o
         filesystem = _partition_filesystem(reader, row)
         if filesystem:
             row.update(filesystem_guess=filesystem, filesystem_verified=True)
-        if filesystem in FAT_FILESYSTEMS:
+        if filesystem in WALKED_FILESYSTEMS:
             row["supported_filesystem_hint"] = True
 
 
@@ -277,6 +283,7 @@ def native_partition_table(handle: Any) -> tuple[list[dict[str, object]], int]:
             filesystem = ""
         whole_media = bool(filesystem)
     else:
+        filesystem = _partition_filesystem(reader, {"byte_offset": 0})
         whole_media = True
     if whole_media:
         media_sectors = int(handle.get_media_size()) // sector_size
@@ -298,7 +305,7 @@ def native_partition_table(handle: Any) -> tuple[list[dict[str, object]], int]:
 
 
 def _is_supported_partition(row: Mapping[str, Any]) -> bool:
-    if row.get("filesystem_verified") and row.get("filesystem_guess") in FAT_FILESYSTEMS:
+    if row.get("filesystem_verified") and row.get("filesystem_guess") in WALKED_FILESYSTEMS:
         return True
     description = str(row.get("description") or "").lower()
     if any(token in description for token in SWAP_DESCRIPTIONS):
@@ -318,7 +325,7 @@ def partition_at(partitions: Iterable[Mapping[str, Any]], start_sector: int) -> 
 
 def default_native_partition(partitions: Sequence[Mapping[str, Any]]) -> int | None:
     """Start sector extracted when the examiner names none: the largest supported partition, but an
-    NTFS one before any FAT or exFAT one (``identify_partition_filesystems``)."""
+    NTFS one before any FAT, exFAT or UDF one (``identify_partition_filesystems``)."""
     supported = [row for row in partitions if _is_supported_partition(row)]
     if not supported:
         return None
@@ -327,7 +334,7 @@ def default_native_partition(partitions: Sequence[Mapping[str, Any]]) -> int | N
         return int(row.get("sector_count") or 0)
 
     largest = max(supported, key=size)
-    if largest.get("filesystem_guess") in FAT_FILESYSTEMS:
+    if largest.get("filesystem_guess") in WALKED_FILESYSTEMS:
         largest = max((row for row in supported if row.get("filesystem_guess") == "ntfs"), key=size, default=largest)
     return int(largest.get("start_sector") or 0)
 

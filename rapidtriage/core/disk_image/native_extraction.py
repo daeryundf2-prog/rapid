@@ -21,8 +21,7 @@ from ..e01_extract_engine import (
     E01_RUST_EXTRACT_ENGINE_LABEL,
 )
 from ..e01_native import (
-    FAT_FILESYSTEMS,
-    FAT_READER_TOOL,
+    WALKED_FILESYSTEMS,
     ExtractProgress,
     default_native_partition,
     identify_partition_filesystems,
@@ -54,13 +53,13 @@ def native_raw_filesystems(image_paths: Sequence[Path]) -> list[str]:
     except OSError:
         return []
     found = [str(row["filesystem_guess"]) for row in partitions if row.get("filesystem_verified")]
-    return [name for name in found if name in FAT_FILESYSTEMS or ntfs_engine_choice()[0] is not None]
+    return [name for name in found if name in WALKED_FILESYSTEMS or ntfs_engine_choice()[0] is not None]
 
 
 def _reader_label(result: Mapping[str, Any]) -> str:
     """What read the files of an ``extract_e01_native`` result, named as for E01 images."""
     if result.get("fat_extraction"):
-        return f"raw+{FAT_READER_TOOL}"
+        return f"raw+{result['reader_tool']}"
     active = dict(result.get("extract_engine") or {}).get("active")
     label = E01_RUST_EXTRACT_ENGINE_LABEL if active == "rust" else E01_PYTHON_EXTRACT_ENGINE_LABEL
     return label.replace("pyewf+", "raw+", 1)

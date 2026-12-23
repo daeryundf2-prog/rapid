@@ -14,8 +14,13 @@ trusted-tool extraction (ewfmount/tsk_recover) and native decode.
 
 from __future__ import annotations
 
-from .extraction import FAT_READER_TOOL, NATIVE_MOUNT_STRATEGY, extract_e01_native
-from .fat_extraction import FAT_FILESYSTEMS, fat_extraction_notes
+from .extraction import (
+    DISC_READER_TOOL,
+    FAT_READER_TOOL,
+    NATIVE_MOUNT_STRATEGY,
+    extract_e01_native,
+)
+from .fat_extraction import WALKED_FILESYSTEMS, fat_extraction_notes
 from .limits import (
     MAX_NATIVE_EXTRACT_FILES,
     NATIVE_EXTRACT_FILES_CEILING,
@@ -65,7 +70,7 @@ from .partitions import (
 
 __all__ = [
     "DELETED_SWEEP_DIR",
-    "FAT_FILESYSTEMS",
+    "DISC_READER_TOOL",
     "FAT_READER_TOOL",
     "GPT_HEADER_SIGNATURE",
     "MAX_NATIVE_EXTRACT_FILES",
@@ -74,6 +79,7 @@ __all__ = [
     "NATIVE_MIN_FREE_GB_ENV",
     "NATIVE_MOUNT_STRATEGY",
     "NTFS",
+    "WALKED_FILESYSTEMS",
     "EwfSectorReader",
     "ExtractProgress",
     "ExtractSpaceGuard",

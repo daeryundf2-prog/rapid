@@ -16,6 +16,7 @@ from ..extraction_failures import (
     LONG_PATH_SOURCE_ID,
     NATIVE_ADS_SOURCE_ID,
     STATUS_ALLOCATED,
+    STATUS_EARLIER_STATE,
     ZERO_BYTE_SOURCE_ID,
     SidecarFile,
     extraction_stage_for_root,
@@ -341,6 +342,10 @@ def apply_listing_times(candidate: FileCandidate, listing: Mapping[str, object])
 _FAT_DELETED_LIMITATION = (
     "삭제된 파일입니다. 내용은 남은 시작 위치부터 비어 있는 자리에 차례로 저장됐다고 가정하고 복구한 것이며 확인되지 않았습니다."
 )
+_EARLIER_STATE_LIMITATION = (
+    "디스크에 남은 이전 상태의 기록에서 복구한 파일입니다. 지금 상태에는 없거나 내용이 바뀌었습니다. "
+    "경로, 시각, 내용은 그때 기록된 그대로입니다."
+)
 _FAT_CONTENT_LOST_LIMITATION = (
     "삭제된 파일입니다. 저장 위치를 다른 파일이 쓰고 있거나 위치 기록이 없어 내용은 복구하지 못했고 이름, 크기, 시각만 있습니다."
 )
@@ -357,7 +362,7 @@ def apply_fat_entry(candidate: FileCandidate, row: Mapping[str, object]) -> None
         candidate.fs_timezone = UNDECLARED_WALL_CLOCK_TIMEZONE
     if not deleted:
         return
-    lost = row["status"] in CONTENT_LOST_STATUSES
+    lost, recorded = row["status"] in CONTENT_LOST_STATUSES, row["status"] == STATUS_EARLIER_STATE
     candidate.recovery = build_recovery_record(
         CANDIDATE_KIND_PARTIAL_CORRUPT
         if lost
@@ -365,13 +370,17 @@ def apply_fat_entry(candidate: FileCandidate, row: Mapping[str, object]) -> None
         if row.get("orphan")
         else CANDIDATE_KIND_DELETED_ENTRY,
         subtype=row["status"],
-        confidence="low" if lost or row["start_cluster_doubtful"] or row["checksum_failed"] else "medium",
+        confidence="high"
+        if recorded
+        else "low"
+        if lost or row["start_cluster_doubtful"] or row["checksum_failed"]
+        else "medium",
         deletion_state=deletion_state_for(deleted),
         source_id=FAT_ENTRY_SOURCE_ID,
         source_path=candidate.path,
         source_offset=row["directory_entry_offset"],
         boundary_method=row.get("method"),
-        limitation=_FAT_CONTENT_LOST_LIMITATION if lost else _FAT_DELETED_LIMITATION,
+        limitation=_FAT_CONTENT_LOST_LIMITATION if lost else _EARLIER_STATE_LIMITATION if recorded else _FAT_DELETED_LIMITATION,
         extra={
             "original_relative_path": row["source_path"],
             "original_size": row["size"],
