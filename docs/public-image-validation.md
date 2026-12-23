@@ -532,6 +532,20 @@ UDF 1.02, 1.50, 2.00, 2.01, 2.50 and ISO 9660 with Joliet names were also read f
 
 Not covered by a public image: a multisession ISO 9660 disc, a quick-formatted exFAT stick, DVD-RAM and packet-written CD-RW, and cards larger than 4 GB. The first two are covered by synthetic tests only.
 
+## Existing NTFS files and the change journal (NIST data leakage PC)
+
+The same partition, extracted on 2026-12-23 with the built-in engine, against the `fls -m` body file (allocated names, times in whole seconds). Names are paired by path and MFT record.
+
+| Compared | Equal | Differences |
+| --- | ---: | --- |
+| Files and folders in the log | 97,728 of 97,728 | `fls` also has 15 named streams and its own `$OrphanFiles`; the log also has 5 system files without an unnamed stream |
+| Four record times | 97,379 of 97,728 | In all 349, the change time in the record is in 1601, which `fls` prints as zero; Rapid keeps it |
+| Sizes of files | 80,097 of 80,097 | |
+| File rows of the file stage, by exact path | 80,081 of 80,081 | The 349 above count as equal; 8 more rows differ from `fls` in the case of the path only |
+| `$UsnJrnl:$J`, stored part | 36,737,024 bytes | Same SHA-256 as the reference copy |
+
+Reading the names and times took 7.0 s and copying the journal 0.6 s of an extraction of 210 s; peak memory (560 MB) was reached before, while the files were copied. The first 5,000 of the 317,137 journal records cover less than one second. The search of the rest finds 995 renames of user files, among them all 48 records of the answer key.
+
 ## Deleted NTFS files (NIST data leakage PC)
 
 `cfreds_2015_data_leakage_pc.E01`, partition at sector 206848, extracted with the built-in engine and compared with `fls -r -p -l` of Sleuth Kit 4.15.0. The denominator is regular files with a FILE record of their own that `fls` marks deleted and not `realloc`.
