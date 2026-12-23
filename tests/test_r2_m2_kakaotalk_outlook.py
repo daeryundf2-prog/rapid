@@ -51,6 +51,7 @@ from tests.kakaotalk_message_fixtures import (
     write_kakaotalk_pc_profile,
     write_registry_export,
 )
+from tests.pst_builder import PstBuilder
 from tests.test_rapidtriage_kakaotalk_windows import write_kakaotalk_windows_fixture
 
 NEW_KAKAO_TYPES = {"kakaotalk-message", "kakaotalk-app-inventory", "kakaotalk-shared-picture"}
@@ -506,24 +507,23 @@ class OutlookAndIcsTests(unittest.TestCase):
         self.assertEqual(parse_tool_time("Not set"), "")
         self.assertEqual(parse_tool_time("Mon, 04 Mar 2024 10:02:03 +0900"), "2024-03-04T01:02:03Z")
 
-    def test_provider_without_tool_emits_container_inventory_and_ics_rows(self) -> None:
+    def test_provider_emits_container_inventory_and_ics_rows(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / "alice.pst").write_bytes(PST_HEADER)
             (root / "meetings.ics").write_text(ICS_THREE_EVENTS, encoding="utf-8")
             (root / "broken.ics").write_bytes(b"\x00\xff" * 512)
-            with mock.patch("rapidtriage.artifacts.email_pst.containers.shutil.which", no_tools):
+            with mock.patch.dict(os.environ, {"RAPIDTRIAGE_EMAIL_EXTERNAL_TOOLS": ""}):
                 rows = [record.to_dict() for record in EmailArtifactsProvider().collect(root)]
         inventory = of_type(rows, "email-container-inventory")
         self.assertEqual(len(inventory), 1)
-        self.assertEqual(inventory[0]["details"]["status"], "tool-missing")
-        self.assertTrue(inventory[0]["details"]["reason"].startswith("외부 도구 없음 — "))
-        self.assertIn("tools:email-pst", inventory[0]["details"]["reason"])
+        self.assertEqual((inventory[0]["details"]["status"], inventory[0]["details"]["reader"]), ("blocked", "builtin"))
+        self.assertIn("alice.pst", inventory[0]["details"]["reason"])
         events = of_type(rows, "calendar-event")
         self.assertEqual(len(events), 3)
         self.assertTrue(all(row["path"].endswith("meetings.ics") for row in events))
         self.assertEqual(events[0]["details"]["source_format"], "ics")
-        self.assertEqual(len(of_type(rows, "email-mailbox")), 1)  # the existing string inventory stays
+        self.assertEqual(len(of_type(rows, "email-mailbox")), 1)
 
     def test_fake_pffexport_run_is_normalised(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -567,23 +567,29 @@ class OutlookAndIcsTests(unittest.TestCase):
         self.assertEqual(inventory["item_error_count"], 1)  # the damaged Message00002 is skipped, not fatal
         self.assertEqual(leftovers, [])  # the temporary export is removed
 
-    def test_failed_tool_and_disabled_tool(self) -> None:
+    def test_builtin_reader_takes_over_when_the_tool_fails_or_is_off(self) -> None:
         def failing(command: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
             return subprocess.CompletedProcess(command, 1, "", "libpff: unable to open file")
 
         with tempfile.TemporaryDirectory() as tmp:
             pst = Path(tmp) / "broken.ost"
             pst.write_bytes(PST_HEADER)
-            failed = collect_outlook_container(pst, tool_resolver=fake_tool_resolver, command_runner=failing, environ={"RAPIDTRIAGE_EMAIL_EXTERNAL_TOOLS": "1"})
-            disabled = collect_outlook_container(pst, tool_resolver=fake_tool_resolver, environ={})  # default: off
+            failed = list(collect_outlook_container(pst, tool_resolver=fake_tool_resolver, command_runner=failing, environ={"RAPIDTRIAGE_EMAIL_EXTERNAL_TOOLS": "1"}))
+            pst.write_bytes(PstBuilder().build())
+            good = list(collect_outlook_container(pst, tool_resolver=fake_tool_resolver, command_runner=failing, environ={"RAPIDTRIAGE_EMAIL_EXTERNAL_TOOLS": "1"}))
+            disabled = list(collect_outlook_container(pst, tool_resolver=fake_tool_resolver, command_runner=fake_pffexport_runner, environ={}))
+            missing = list(collect_outlook_container(pst, tool_resolver=no_tools, environ={"RAPIDTRIAGE_EMAIL_EXTERNAL_TOOLS": "1"}))
             wrong_header = Path(tmp) / "fake.pst"
             wrong_header.write_bytes(b"not a pst")
-            blocked = collect_outlook_container(wrong_header, tool_resolver=fake_tool_resolver, command_runner=fake_pffexport_runner, environ={"RAPIDTRIAGE_EMAIL_EXTERNAL_TOOLS": "1"})
-        self.assertEqual([record.details["status"] for record in failed], ["failed"])
+            blocked = list(collect_outlook_container(wrong_header, tool_resolver=fake_tool_resolver, command_runner=fake_pffexport_runner, environ={"RAPIDTRIAGE_EMAIL_EXTERNAL_TOOLS": "1"}))
+        self.assertEqual([record.details["status"] for record in failed], ["blocked"])
         self.assertIn("unable to open", failed[0].details["reason"])
-        self.assertEqual([record.details["status"] for record in disabled], ["disabled"])
+        for records, tool_text in ((good, "unable to open"), (disabled, ""), (missing, "PATH에 없음")):
+            self.assertEqual([(record.details["status"], record.details["reader"]) for record in records], [("normalized", "builtin")])
+            self.assertIn(tool_text, records[0].details["reason"])
+        self.assertNotIn("외부 도구", disabled[0].details["reason"])
         self.assertEqual([record.details["status"] for record in blocked], ["blocked"])
-        self.assertTrue(blocked[0].details["reason"].startswith("헤더 불일치"))
+        self.assertIn("헤더 불일치", blocked[0].details["reason"])
 
     def test_readpst_tree_is_normalised(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -616,10 +622,7 @@ class RunPipelineTests(unittest.TestCase):
             (root / "Users" / "alice" / "meetings.ics").write_text(ICS_THREE_EVENTS, encoding="utf-8")
             (root / "Users" / "alice" / "alice.pst").write_bytes(PST_HEADER)
             output_dir = Path(tmp) / "out"
-            with (
-                mock.patch.dict(os.environ, NO_OPERATOR_ENV),
-                mock.patch("rapidtriage.artifacts.email_pst.containers.shutil.which", no_tools),
-            ):
+            with mock.patch.dict(os.environ, {**NO_OPERATOR_ENV, "RAPIDTRIAGE_EMAIL_EXTERNAL_TOOLS": ""}):
                 self.assertEqual(main(["run", str(root), "--mode", "hacking", "--output-dir", str(output_dir), "--read-only"]), 0)
             types: dict[str, int] = {}
             for name in ("kakaotalk-windows", "email"):
@@ -642,7 +645,7 @@ class RunPipelineTests(unittest.TestCase):
         self.assertEqual(types.get("kakaotalk-shared-picture"), 2)
         self.assertEqual(types.get("calendar-event"), 3)
         self.assertEqual(types.get("email-container-inventory"), 1)
-        # The triage stage flags the decrypted KakaoTalk rows (the PST has no tool, so no mail rows to flag).
+        # WHY: the PST holds only a header, so the evidence for the triage flags is the decrypted KakaoTalk rows.
         expected = {"messenger.id_gap", "messenger.external_share_link", "messenger.attachment_missing"}
         self.assertLessEqual(expected, set(flagged))
         self.assertTrue(all(flagged[rule_id] == {"kakaotalk-windows"} for rule_id in expected))
@@ -730,17 +733,18 @@ class R2FixEmailTests(unittest.TestCase):
                 mock.patch.object(email_pst.containers, "compute_hashes", counting),
                 mock.patch.object(email_pst.records, "compute_hashes", counting),
                 mock.patch.object(email_external, "compute_hashes", counting),
-                mock.patch.object(email_pst.containers.shutil, "which", no_tools),
             ):
                 rows = [record.to_dict() for record in EmailArtifactsProvider().collect(root)]
                 hashes = compute_hashes_fresh(root / "alice.pst")
                 hashed.clear()
-                exported = collect_outlook_container(
-                    root / "alice.pst",
-                    tool_resolver=fake_tool_resolver,
-                    command_runner=fake_pffexport_runner,
-                    environ={"RAPIDTRIAGE_EMAIL_EXTERNAL_TOOLS": "1"},
-                    source_hashes=hashes,
+                exported = list(
+                    collect_outlook_container(
+                        root / "alice.pst",
+                        tool_resolver=fake_tool_resolver,
+                        command_runner=fake_pffexport_runner,
+                        environ={"RAPIDTRIAGE_EMAIL_EXTERNAL_TOOLS": "1"},
+                        source_hashes=hashes,
+                    )
                 )
         self.assertEqual(len(of_type(rows, "email-container-inventory")), 1)
         self.assertEqual(hashed.count("alice.pst"), 0)
@@ -875,7 +879,7 @@ class R2FixEmailTests(unittest.TestCase):
             tree = write_pffexport_tree(Path(tmp) / "export")
             with (
                 mock.patch.object(email_pst.pffexport, "EXPORT_ITEM_LIMIT", 2),
-                mock.patch.object(email_pst.containers, "EXPORT_ITEM_LIMIT", 2),
+                mock.patch.object(email_pst.inventory, "EXPORT_ITEM_LIMIT", 2),
             ):
                 _records, counts = normalize_pffexport_tree(tree, base={"source_path": "x.pst"})
                 pst = Path(tmp) / "alice.pst"

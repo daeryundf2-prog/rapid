@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any, BinaryIO
 from xml.parsers.expat import ExpatError
 
+from ...core.collection_index import ChangedDuringCollectionError
 from ...core.mail_decoding import MAIL_POLICY
 from ...core.models import ArtifactRecord
 from .._coverage import failed_source_record, truncated_source_record
@@ -53,20 +54,24 @@ def plausible_mbox_name(path: Path, root: Path | None = None) -> bool:
     return not any(part.lower() in CACHE_LIKE_DIRS for part in parts)
 
 
-def collect_outlook_rows(path: Path, *, source_hashes: Mapping[str, str] | None = None) -> list[ArtifactRecord]:
-    """r2 M2: PST/OST rows through pffexport/readpst, else one ``email-container-inventory`` row."""
+def collect_outlook_rows(path: Path, *, source_hashes: Mapping[str, str] | None = None) -> Iterable[ArtifactRecord]:
+    """PST/OST rows with the ``email-container-inventory`` row last; a failure keeps the rows read before it."""
+    read = 0
     try:
-        return collect_outlook_container(path, source_hashes=source_hashes)
+        for record in collect_outlook_container(path, source_hashes=source_hashes):
+            yield record
+            read += 1
+    except ChangedDuringCollectionError:
+        raise
     except (OSError, ValueError, UnicodeError, LookupError) as exc:
-        return [
-            failed_source_record(
-                PROVIDER_NAME,
-                path,
-                f"{path.name}의 메일을 풀다가 멈춰 메일·일정 행을 만들지 못했습니다({type(exc).__name__}: {exc}). "
-                "Outlook이나 전용 도구로 메일을 내보낸 뒤 그 폴더를 다시 분석하세요.",
-                error_type=type(exc).__name__,
-            )
-        ]
+        yield failed_source_record(
+            PROVIDER_NAME,
+            path,
+            f"{path.name}을(를) 읽다가 멈춰 메일·일정 행 {read:,}개까지만 만들었습니다({type(exc).__name__}: {exc}). "
+            "Outlook이나 전용 도구로 메일을 내보낸 뒤 그 폴더를 다시 분석하세요.",
+            error_type=type(exc).__name__,
+            rows_read=read,
+        )
 
 
 def collect_email_path(path: Path) -> Iterable[ArtifactRecord]:
