@@ -313,6 +313,22 @@ class BookmarkAndExtensionTests(_Temp):
         self.assertEqual([Path(e.path).parent.parent.name for e in errors], [bad])
 
     def test_newest_installed_extension_version_wins(self) -> None:
+    def test_opera_extensions_are_read_and_its_block_list_is_not(self) -> None:
+        """Opera Stable profile of the dissect.target test data: ``extensions.opsettings`` holds 426 entries, 393 of them only
+        ``blacklist_state``; test_opera.py expects the other 33."""
+        self.write("Secure Preferences", json.dumps({"extensions": {"opsettings": {
+            "aaaheibinlhdehphhplbjalhlcilbama": {"blacklist_state": 1},
+            "pookachmhghnpgjhebhilcidgdphdlhi": {
+                "blacklist_state": 1, "first_install_time": str(WEBKIT_US), "location": 1,
+                "manifest": {"name": "NewTab. Search", "version": "2.0.0.0"},
+            },
+        }}}))
+        row, = chromium_profile.chromium_extension_rows(CONTEXT, self.root, [])
+        self.assertEqual(
+            (row.details["extension_id"], row.details["name"], row.details["version"], row.details["timestamp"], row.details["source_table"]),
+            ("pookachmhghnpgjhebhilcidgdphdlhi", "NewTab. Search", "2.0.0.0", INSTANT, "extensions.opsettings"),
+        )
+
         """Extensions/<id>/<version>_<n>: Chrome manifest ``version`` is one to four dot-separated integers compared
         number by number, so 10.0 is newer than 9.0 and 1.2.1 than 1.2, whatever the text order says."""
         for versions, newest in ((("9.0_0", "10.0_0"), "10.0_0"), (("1.2_5", "1.2.1_0"), "1.2.1_0"), (("2.0_9", "2.0_10"), "2.0_10"), (("3.0_0", "damaged"), "3.0_0")):
