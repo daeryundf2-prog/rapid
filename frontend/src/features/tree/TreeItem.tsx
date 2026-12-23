@@ -6,7 +6,6 @@ import { CHECKED_EMPTY_LABEL } from "./model/domainNodes";
 import { flagCountsText } from "./model/flags";
 import type { TreeModelNode } from "./model/types";
 
-/** A question without an answer whose files are there but cannot be read. */
 const DAMAGED_ONLY = "손상된 기록만 있음";
 
 function treeItemLabel(node: TreeModelNode): string {

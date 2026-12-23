@@ -91,7 +91,7 @@ def _count(counts: TypeCounts, types: Iterable[str]) -> int:
 def _artifact_rows(counts: TypeCounts, types: tuple[str, ...]) -> dict[str, object]:
     held = {name for by_type in counts.values() for name, number in by_type.items() if number} & set(types)
     kinds = [kind for kind, by_type in counts.items() if held.intersection(name for name, number in by_type.items() if number)]
-    # WHY: the server sorts a whole list and the console shows a type's own columns only within one kind.
+    # WHY: the server sorts a whole list and the console shows the columns of an artifact type only within one kind.
     return {
         "collection": "artifacts",
         **({"kind": kinds[0]} if len(kinds) == 1 else {}),

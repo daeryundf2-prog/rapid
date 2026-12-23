@@ -85,7 +85,7 @@ export function ExportHistory({ runId }: { runId: string }) {
           <tr
             key={`${entry.type}:${entry.name}`}
             {...(entry === made
-              ? { className: "selected", ref: (row) => row?.scrollIntoView?.({ block: "nearest" }) }
+              ? { className: "selected", ref: (row) => row?.scrollIntoView?.({ block: "center" }) }
               : {})}
           >
             <td>{entry.label || entry.type}</td>

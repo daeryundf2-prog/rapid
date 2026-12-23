@@ -1,7 +1,6 @@
 /**
- * How a stored path is shown: the evidence, then the path inside it ("kim.dd › \Users\kim\a.docx"),
- * a recovered file under the name and folder it had. The same rule as core/evidence_display.py, on
- * what `GET /api/runs/{id}/evidence-paths` answers. Requests, row ids and downloads keep the stored path.
+ * WHY: requests, row ids and downloads keep the stored path; only what a person reads names the evidence and the place
+ * inside it, by the same rule as core/evidence_display.py.
  */
 
 export const EVIDENCE_SEPARATOR = " › ";
@@ -9,11 +8,9 @@ export const UNKNOWN_FOLDER = "(삭제 전 위치 기록 없음)";
 const DELETED_DIR = "_deleted_mft/";
 const MEMBER = "::";
 
-/** `recovered`: by original folder, each extracted copy (`<record>-<name>`), or `[copy, name]` when its name differs. */
 export interface EvidencePaths {
   evidence: string;
   roots: string[];
-  /** The files were copied out of an image; false = the evidence is a folder read in place. */
   extracted: boolean;
   recovered: Record<string, Array<string | [string, string]>>;
 }
@@ -21,16 +18,12 @@ export interface EvidencePaths {
 export interface EvidenceView {
   evidence: string;
   extracted: boolean;
-  /** "/"-separated, lower-cased, without a final separator. */
   roots: string[];
-  /** Copy name (lower-cased) → original path below the evidence root. */
   originals: ReadonlyMap<string, string>;
 }
 
 export interface EvidencePlace {
-  /** From the root of the evidence; "" is the root itself. */
   path: string;
-  /** The entry inside an archive or mailbox. */
   member: string;
   recovered: boolean;
 }
@@ -71,10 +64,6 @@ function beforeDeletion(leaf: string, view: EvidenceView): string {
   return known ?? `${UNKNOWN_FOLDER}/${/^\d+-./.test(leaf) ? leaf.slice(leaf.indexOf("-") + 1) : leaf}`;
 }
 
-/**
- * Where a stored path is in the evidence; null outside it. `location` = `stored` is where a row was read
- * from, not a value found in the evidence: only that may leave its root out.
- */
 export function locateInEvidence(
   stored: string,
   view: EvidenceView | undefined,
@@ -100,27 +89,24 @@ export function locateInEvidence(
   };
 }
 
-/** A stored path as a person reads it; a path outside the evidence stays as it is. */
 export function evidencePath(stored: string, view: EvidenceView | undefined, location = true): string {
   const place = locateInEvidence(stored, view, location);
   return place ? [view?.evidence, place.path, place.member].filter(Boolean).join(EVIDENCE_SEPARATOR) : stored;
 }
 
-/** The name a recovered file had, without the record number of its copy; null for any other path. */
 export function recoveredName(stored: string, view: EvidenceView | undefined): string | null {
   const place = locateInEvidence(stored, view);
   if (!place?.recovered || place.member) return null;
   return slashed(place.path).split("/").pop() || null;
 }
 
-/** Text typed or pasted as it is shown → what a stored path can contain. */
 export function storedPathText(shown: string, view: EvidenceView | undefined): string {
   if (!view || !shown.startsWith(view.evidence + EVIDENCE_SEPARATOR)) return shown;
   const [path = "", ...member] = shown
     .slice((view.evidence + EVIDENCE_SEPARATOR).length)
     .split(EVIDENCE_SEPARATOR);
   const inside = slashed(path).replace(/^\/+/, "");
-  // WHY: a recovered copy is stored under another folder, so only its name can be found in the stored path.
+  // WHY: a recovered evidence copy is stored under another folder, so only its name can be found in the stored path.
   const recovered = [...view.originals.values()].includes(inside);
   return [recovered ? (inside.split("/").pop() ?? inside) : path, ...member].join(MEMBER);
 }

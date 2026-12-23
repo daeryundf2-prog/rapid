@@ -361,7 +361,7 @@ def _files_summary(
             inventory_categories.update(record.get("categories") or [OTHER_CATEGORY])
             yield record
 
-    # WHY: the rows of a large scan are parsed from their spool file again on every pass, so both counts share one.
+    # WHY: the rows of a large scan are parsed from their spool file again (every byte) on every pass, so both counts share one.
     deleted = deleted_positions({"candidates": candidate_payloads, "inventory": counted_inventory()})
     # Only filesystem times describe the evidence; acquisition-copy host
     # times are summarized separately (source_file_mtime range).

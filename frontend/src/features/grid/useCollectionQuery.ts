@@ -255,7 +255,7 @@ export function useCollectionQuery(
         const started = performance.now();
         const [page] = await Promise.all([
           def.fetch(runId as string, { ...query, offset: p * pageSize, limit: pageSize }, signal),
-          // WHY: rows are named once per page, so the original names of recovered files come with the first one.
+          // WHY: rows are named once per page, so the original names of recovered evidence files come with the first one.
           loadEvidenceView(runId as string),
         ]);
         if (p === 0 && !passive && runId && markReportedLoad(keyString)) {

@@ -131,7 +131,7 @@ def test_every_question_counts_the_rows_it_opens(name: str, request: pytest.Fixt
     assert set(questions) == QUESTIONS
     for question in questions.values():
         if question["rows"].get("kind") == "browser" and not question["count"]:
-            continue  # a run without the browser collector has no such list to open
+            continue
         total, listed = run.opened(question["rows"])
         assert (question["id"], question["count"]) == (question["id"], total)
         assert len(listed) == total

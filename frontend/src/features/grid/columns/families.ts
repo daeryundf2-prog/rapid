@@ -453,8 +453,8 @@ export function catalogColumn(def: CatalogColumn, aux = false): ColumnSpec {
   return {
     id: familyColumnId(def.key),
     header: def.label,
-    width: def.width ?? (def.format === "time" ? 170 : 150),
-    minWidth: 60,
+    width: def.width ?? (def.format === "time" ? 170 : def.format === "path" ? 260 : 150),
+    minWidth: def.format === "path" ? 110 : 60,
     presets: aux ? [] : ["analysis", "axiom"],
     ...(MONO_FORMATS.has(def.format ?? "") ? { mono: true } : {}),
     ...(numeric ? { align: "right" as const, filterKind: "number" as const } : {}),

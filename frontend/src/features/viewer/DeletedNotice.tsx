@@ -21,7 +21,6 @@ export function deletedFacts(row: GridRow | null, target: ViewerTarget | null): 
     recovery && typeof recovery === "object" ? (recovery as Record<string, unknown>).limitations : null;
   const reused = row.fields.contentState === "reused" || row.fields.contentState === "partly-reused";
   return {
-    // The path line already says where a recovered file was.
     originalPath: !recovered && typeof row.fields.originalPath === "string" ? row.fields.originalPath : "",
     limits: Array.isArray(limits)
       ? limits.filter((item): item is string => typeof item === "string")

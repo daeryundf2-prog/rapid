@@ -15,7 +15,6 @@ export function rowExtension(row: GridRow): string {
   return match?.[1] ? match[1].toLowerCase() : "";
 }
 
-/** The path as stored or as shown holds the text: both are written in the address bar and the filter. */
 function pathHolds(path: string, text: string): boolean {
   const wanted = text.toLowerCase();
   return path.toLowerCase().includes(wanted) || shownPath(path).toLowerCase().includes(wanted);

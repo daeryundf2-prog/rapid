@@ -448,6 +448,9 @@ Run summaries written before this block existed are backfilled by the API with t
 The React workbench (`/v2`) reads the same run outputs through one additional browse endpoint:
 
 - `GET /api/runs/{run_id}/tree` — returns `{"run_id", "root", "nodes"}` where `nodes` is the evidence-tree hierarchy with per-node `id`, `label`, `count`, optional `collection` (`files`, `artifacts`, `docs`, `timeline`, `indicators`, `review`, `issues`), optional `kind`/`artifact_type`/`category` filters, and nested `children`. Artifact nodes are grouped into analyst-facing categories (OS 계정, 이벤트 로그, 레지스트리, 실행 흔적, 파일 사용, 원격 접속, 브라우저, 메신저·메일, 클라우드 내보내기, 모바일, 미디어, 문서, 메모리, 파일시스템·시스템) and per-node counts come from each output's `summary` block via a bounded head scan, so the endpoint does not fully parse multi-MB artifact payloads. Node counts follow `summary.counts` semantics.
+- `/tree` also returns `questions`: for each examiner question (`exec`, `usb`, `logon`, `hidden`, `photo`, `docs`, `mail`, `browser`, `download`, `time`) its `count`, the list that holds exactly those rows (`rows`: `collection` with `kind` or `category`) and an optional Korean `remark` about damaged or separately listed records.
+- `GET /api/runs/{run_id}/files?scope=deleted` — each deleted file once, recovered or only listed. The files output counts them in `summary.deleted_file_count`.
+- `GET /api/runs/{run_id}/evidence-paths` — what the console needs to show a stored path as `evidence name › \path inside`: evidence names, extraction roots and the original locations of recovered files. Stored paths are not changed.
 
 `highlights` currently contains:
 

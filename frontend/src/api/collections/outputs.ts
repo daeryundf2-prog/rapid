@@ -153,7 +153,6 @@ export function filesInventoryCategory(category?: string): string {
   return category ? `${FILES_INVENTORY}:${category}` : FILES_INVENTORY;
 }
 
-/** The deleted files of the evidence, candidates and inventory alike (`scope=deleted`). */
 export const FILES_DELETED = "deleted";
 
 export interface FilesRouteCategory {

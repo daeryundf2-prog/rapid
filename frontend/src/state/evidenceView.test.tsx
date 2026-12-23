@@ -6,7 +6,7 @@ import { evidencePath, evidenceView, recoveredName, storedPathText } from "../ut
 import { shownName, shownPath, shownValue, storedText, useEvidenceViews } from "./evidenceView";
 import { resetAppStore } from "./store";
 
-// The same cases as tests/test_evidence_display.py: the server's reports and the console read alike.
+// WHY: the cases of tests/test_evidence_display.py, so that reports and the console name the same evidence alike.
 const ROOT = "D:\\out\\_disk_image\\filesystem";
 const image = evidenceView({
   evidence: "kim.dd",

@@ -55,7 +55,6 @@ export function ReportDialog({
     retry: false,
   });
   const [typed, setInvestigator] = useState<string | null>(null);
-  // Whoever the case names, else whoever the marks of this console are recorded under.
   const investigator = typed ?? (caseLinkOf(runId)?.examiner || names.data || reviewer);
   const [organization, setOrganization] = useState(() => caseLinkOf(runId)?.organization ?? "");
   const [requester, setRequester] = useState(() => caseLinkOf(runId)?.requester ?? "");

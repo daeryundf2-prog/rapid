@@ -199,7 +199,7 @@ export interface QuestionCard {
   gap?: "unprocessed" | "partial";
 }
 
-// WHY: Each card shows the count and list of its tree node (first one found), so the card and the list never disagree.
+// WHY: Each card shows the evidence count and list of its tree node (first one found), so the card and the list never disagree.
 const QUESTION_CARDS: ReadonlyArray<{
   id: string;
   nodes: ReadonlyArray<[id: string, label: string, caption?: string]>;

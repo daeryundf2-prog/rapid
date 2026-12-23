@@ -334,13 +334,10 @@ export interface RunTreeLive {
   message?: string;
 }
 
-/** The answer to one question of the tree (api/app/questions.py): `count` rows, the ones `rows` lists. */
 export interface TreeQuestion {
   id: string;
-  /** null = the run has not got to it yet. */
   count: number | null;
   rows: { collection: CollectionId; kind?: string; category?: string; types?: string[] };
-  /** What the list leaves out, or what is damaged. */
   remark?: string;
 }
 

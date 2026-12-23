@@ -529,6 +529,16 @@
 - 실행 중인 단계가 최근 1분의 속도와 그 단계의 남은 시간을 보여 줍니다. 전체 수를 모르거나 진행이 멈추면
   남은 시간을 적지 않습니다. `rapidtriage run`은 콘솔에서 이 내용을 한 줄로 보여 주고, 진행 파일은
   실행 중인 작업의 `phase`에 수치를 적습니다.
+- 콘솔의 질문 항목(실행, 삭제·은닉, 문서, 다운로드 등)과 접수 화면의 타일은 숫자만큼의 행을 그대로 엽니다. 삭제·은닉은
+  삭제된 파일을 하나씩 한 번만 세어 먼저 보여 주고, 휴지통과 숨은 스트림은 그 아래에 둡니다. 다운로드 항목은 브라우저
+  다운로드와 인터넷에서 받은 표시(Zone.Identifier)를 함께 엽니다. 손상된 기록만 있으면 0건 옆에 그렇다고 적습니다.
+  API는 `/tree`의 `questions`와 `/files?scope=deleted`, 파일 출력은 `summary.deleted_file_count`를 더했습니다.
+- 콘솔의 모든 경로는 `증거 이름 › \증거 안의 위치`로 나오고, 삭제된 파일은 삭제되기 전의 이름과 위치로 적습니다. 경로 복사,
+  인용, 목록 CSV, 보고서 초안도 같은 경로를 씁니다. 추출한 파일이 이 PC의 어디에 있는지는 메타 탭의 추출 사본 위치에서 봅니다.
+  결과 파일에 저장되는 경로와 번호는 그대로입니다. 파일 목록의 삭제 전 경로 열은 경로 열과 같아져 없앴습니다.
+- 보고서 내보내기 창은 분석관 이름을 미리 채우고, 끝나면 닫힙니다. 만든 파일은 내보내기 이력에 표시됩니다.
+- 문서 검색과 문서 목록에 DOCM, DOTX, DOT, XLSM, XLT, PPTM, PPSX, PPS, HWT가 들어갑니다. XLSB와 NXL은 본문을 읽지 않는다는
+  표시와 함께 목록에 나옵니다.
 - A run writes `rapidtriage-docs-index.json` only with `rapidtriage run --docs-index`
   (API `docs_index: true`). It was built in memory on every run although only
   `docs-index-search` reads it; console and unified search use the case DB. Scripts that

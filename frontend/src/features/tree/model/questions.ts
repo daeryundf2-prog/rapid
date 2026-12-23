@@ -6,14 +6,12 @@ import { NO_DATA_REASON } from "./domainCounts";
 import type { DomainRoute, TreeModelNode } from "./types";
 
 /**
- * The questions examiners ask of every evidence set. How many rows answer one and which list holds them
- * is the server's (`/tree` `questions`, api/app/questions.py); `source` names the domain node whose state
- * says why there is no answer, `members` the related lists shown under it (a domain = its children).
+ * WHY: counts and lists of a question come from the server (api/app/questions.py) so that they cannot differ. `source` is
+ * the evidence node whose state says why there is no answer, `members` the related lists under the question.
  */
 export const TREE_QUESTIONS: ReadonlyArray<{
   id: string;
   label: string;
-  /** What the opened list holds. */
   caption: string;
   icon: IconName;
   source: string;
@@ -58,7 +56,7 @@ export const TREE_QUESTIONS: ReadonlyArray<{
   {
     id: "hidden",
     label: "삭제·은닉",
-    caption: "삭제·은닉 흔적",
+    caption: "휴지통, 숨은 스트림, 지워진 기록의 흔적",
     icon: "trash",
     source: "domain:filesystem:fs-recycle",
     members: [
@@ -72,7 +70,10 @@ export const TREE_QUESTIONS: ReadonlyArray<{
       "flags:rule:browser.history_cleared",
       "flags:rule:ntfs.mass_change",
       "domain:filesystem:fs-vss-shadow-copy",
-      "domain:anti-forensics",
+      "domain:anti-forensics:af-ads",
+      "domain:anti-forensics:af-vm",
+      "domain:anti-forensics:af-crypto-wallets",
+      "domain:anti-forensics:af-bitlocker-keys",
     ],
   },
   {
@@ -119,7 +120,12 @@ export const TREE_QUESTIONS: ReadonlyArray<{
     caption: "인터넷에서 받은 파일",
     icon: "download",
     source: "domain:web:web-downloads",
-    members: ["domain:web:web-downloads", "domain:web:web-downloads-macos", "domain:os:os-macos-quarantine"],
+    members: [
+      "domain:web:web-downloads",
+      "domain:web:web-downloads-macos",
+      "domain:anti-forensics:af-zone",
+      "domain:os:os-macos-quarantine",
+    ],
   },
   {
     id: "time",
@@ -143,7 +149,7 @@ export function findTreeNode(nodes: readonly TreeModelNode[], id: string): TreeM
 }
 
 function cloneShown(node: TreeModelNode, prefix: string): TreeModelNode | undefined {
-  if (node.hiddenReason || node.note === NON_EVIDENCE_NOTE) return undefined;
+  if (node.hiddenReason || node.checkedEmpty || node.note === NON_EVIDENCE_NOTE) return undefined;
   const children = node.children?.flatMap((child) => cloneShown(child, prefix) ?? []);
   return {
     ...node,
@@ -154,7 +160,7 @@ function cloneShown(node: TreeModelNode, prefix: string): TreeModelNode | undefi
 
 function memberNodes(pool: readonly TreeModelNode[], id: string): TreeModelNode[] {
   const node = findTreeNode(pool, id);
-  if (!node || (id.startsWith("flags:") && !node.count)) return [];
+  if (!node) return [];
   return node.toggleOnly ? (node.children ?? []) : [node];
 }
 
@@ -172,7 +178,7 @@ export function questionNodes(tree: RunTree | undefined, pool: readonly TreeMode
       .flatMap((node) => cloneShown(node, prefix) ?? []);
     const caption = target.collection === "files" ? DELETED_FILES_CAPTION : question.caption;
     const remark = answer?.remark;
-    // WHY: while its collector is still to run, no rows yet is not an answer.
+    // WHY: while its artifact collector is still to run, no rows yet is not an answer.
     const waiting = !answer?.count && source?.count === undefined && Boolean(source?.disabledReason);
     const count = waiting ? undefined : (answer?.count ?? undefined);
     const empty = count === 0;

@@ -1,4 +1,5 @@
-import { useId } from "react";
+import { useEffect, useId } from "react";
+import { announce } from "../../../a11y/announcer";
 import type { SourceMetadata, SourcePreview } from "../../../api/viewer";
 import type { GridRow } from "../../../contracts/collection";
 import type { ViewerTarget } from "../../../contracts/viewer";
@@ -54,6 +55,9 @@ export function MetaView({
   };
   const directory = isDirectoryTarget(target, preview) || metadata?.is_directory === true;
   const sourceMissing = !directory && Boolean(target.sourcePath) && isSourceMissing(metadataError);
+  useEffect(() => {
+    if (sourceMissing) announce("원본 파일이 이 PC에 없습니다", { politeness: "assertive" });
+  }, [sourceMissing]);
   const hashes = metadata?.hashes;
   const ntfs = ntfsProvenance(row, formatTime);
   const ntfsHintId = useId();
@@ -67,7 +71,7 @@ export function MetaView({
     <div className="meta-view">
       <RecordBanners row={row} />
       {sourceMissing ? (
-        <p className="meta-notice" role="alert" data-testid="source-missing">
+        <p className="meta-notice" data-testid="source-missing">
           원본 파일이 이 PC의 다음 위치에 없습니다:{" "}
           <span className="mono viewer-break">{target.sourcePath}</span>
         </p>

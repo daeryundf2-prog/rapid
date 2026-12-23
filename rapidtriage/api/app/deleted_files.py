@@ -37,7 +37,7 @@ def deleted_file_count(store: RunJobStore, run_id: str, files_summary: Mapping[s
     recorded = files_summary.get("deleted_file_count")
     if isinstance(recorded, int):
         return recorded
-    # WHY: a run made before deleted_file_count was written names its deleted files only in the rows.
+    # WHY: an evidence run older than deleted_file_count names its deleted files only in the rows.
     return sum(len(found) for found in _positions(store, run_id, _file_lists(store, run_id)).values())
 
 

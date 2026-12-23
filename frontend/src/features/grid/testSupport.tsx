@@ -73,7 +73,6 @@ export function installFetch(routes: Record<string, Handler>): FetchCall[] {
       ) {
         return jsonResponse({ marks: [], exists: false, truncated: false });
       }
-      // Ambient too: every grid asks how the run's paths are shown.
       if (url.pathname.endsWith("/evidence-paths") && !("/evidence-paths" in routes)) {
         return jsonResponse({ evidence: "", roots: [], extracted: false, recovered: {}, final: true });
       }

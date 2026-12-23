@@ -61,7 +61,6 @@ export interface TreeModelNode {
    * run). Groups and domains are hidden when every child is.
    */
   hiddenReason?: string;
-  /** Question nodes: what the opened list holds, in plain words; `remark` = what it leaves out or cannot read. */
   caption?: string;
   remark?: string;
   checkedEmpty?: boolean;
