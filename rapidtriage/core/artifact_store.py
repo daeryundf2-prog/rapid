@@ -521,12 +521,11 @@ def adapt_artifact_row(
         index=index,
         case_id=case_id,
         source_id=kind,
+        include_fields=include_fields,
         id_allocator=id_allocator,
     )
-    errors = validate_artifact_record(artifact_record)
-    if not include_fields:
-        artifact_record.pop("fields", None)
-        artifact_record["fields_source"] = ARTIFACT_RECORD_FIELDS_SOURCE
+    # An envelope lacks only ``fields``, which its readers rebuild from the row and which is always an object.
+    errors = validate_artifact_record(artifact_record if include_fields else {**artifact_record, "fields": {}})
     adapted = dict(row)
     adapted["artifact_record"] = artifact_record
     if errors:

@@ -13,6 +13,11 @@ IP_RE = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b")
 HASH_RE = re.compile(r"\b(?:[a-fA-F0-9]{32}|[a-fA-F0-9]{40}|[a-fA-F0-9]{64})\b")
 
 
+def may_hold_indicator(text: str) -> bool:
+    """False when none of the three patterns above can match ``text``."""
+    return "://" in text or text.count(".") >= 3 or (len(text) >= 32 and HASH_RE.search(text) is not None)
+
+
 # Hex blobs that are not hashes: SOCKADDR (ClientAddress/RemoteAddress),
 # transport/device descriptors, WER DynamicSig/bucket ids, raw Binary/Data.
 HASH_BLOB_FIELD_RE = re.compile(

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import functools
 import re
 
 # --- evidence field policy (parser-quality r1, finding C5) ------------------
@@ -122,6 +123,7 @@ INDICATOR_EXCLUDED_ARTIFACT_TYPES: frozenset[str] = frozenset(
 INDICATOR_SCANNED_OUTPUTS = ("docs", "files")
 
 
+@functools.lru_cache(maxsize=4096)
 def is_provenance_subtree(key: str) -> bool:
     return (
         key in PROVENANCE_SUBTREE_KEYS
@@ -130,6 +132,7 @@ def is_provenance_subtree(key: str) -> bool:
     )
 
 
+@functools.lru_cache(maxsize=4096)
 def is_provenance_leaf(key: str) -> bool:
     if key in PROVENANCE_LEAF_KEYS:
         return True
