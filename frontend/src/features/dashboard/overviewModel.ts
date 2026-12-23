@@ -211,6 +211,7 @@ const QUESTION_CARDS: ReadonlyArray<{ id: string; nodes: ReadonlyArray<[id: stri
     ],
   },
   { id: "docs", nodes: [["question:docs", "문서"]] },
+  { id: "mail", nodes: [["question:mail", "메일"]] },
   { id: "download", nodes: [["domain:web:web-downloads", "다운로드"]] },
 ];
 

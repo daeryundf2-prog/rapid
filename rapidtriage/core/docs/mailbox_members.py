@@ -16,6 +16,7 @@ from ..provider_progress import stage_cancelled
 from ..pst.errors import PstError
 from ..pst.items import (
     PR_DELIVERY_TIME,
+    PR_DISPLAY_NAME,
     PR_MESSAGE_SIZE,
     PR_MODIFICATION_TIME,
     Attachment,
@@ -24,6 +25,7 @@ from ..pst.items import (
 from ..pst.mail import item_text
 from ..pst.mailbox import MAIL_KINDS, MailboxItems, entry_name, item_kind
 from ..zip_members import ARCHIVED_SOURCE_SEPARATOR
+from .mail_text import attachment_heading
 
 MAILBOX_ITEM_TIME_ORIGIN = "outlook-item-time"
 MAX_MAILBOX_DOCUMENTS = 100_000
@@ -94,7 +96,10 @@ def extract_item_text(item: PstItem, read_file: ReadFile, *, max_bytes: int, max
     """The text of an item followed by the text of its attached documents and embedded messages."""
     texts, entries = _item_texts(item, read_file, max_bytes, max_depth)
     text = "\n\n".join(part for part in texts if part)
-    return replace(finalize_document_text(text, method="outlook-item"), attachments=entries)
+    title = " ".join((item.subject or item.values.text(PR_DISPLAY_NAME)).split())
+    return replace(
+        finalize_document_text(text, method="outlook-item"), attachments=entries, title=title, item_kind=item_kind(item.message_class)
+    )
 
 
 def _item_texts(item: PstItem, read_file: ReadFile, max_bytes: int, depth: int) -> tuple[list[str], list[dict[str, object]]]:
@@ -115,10 +120,11 @@ def _item_texts(item: PstItem, read_file: ReadFile, max_bytes: int, depth: int) 
                 result, kind, size, nested = _file_text(attachment, read_file, max_bytes)
         except PstError as exc:
             result, kind, size, nested = DocumentText("", status="error", reason=str(exc)), "", 0, []
-        entries.append({"name": name, "kind": kind, "size": size, "status": result.status, "reason": result.reason})
-        entries.extend(nested)
+        entry: dict[str, object] = {"name": name, "kind": kind, "size": size, "status": result.status, "reason": result.reason}
+        entries.extend((entry, *nested))
         if result.text:
-            texts.append(f"[첨부: {name}]\n{result.text}")
+            entry["has_text"] = True
+            texts.append(f"{attachment_heading(name)}\n{result.text}")
     return texts, entries
 
 

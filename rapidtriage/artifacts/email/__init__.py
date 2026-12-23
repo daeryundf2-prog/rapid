@@ -8,7 +8,12 @@ from .constants import (
     EMAIL_REQUIRED_TOOLS_BY_FORMAT,
     EMAIL_TRUSTED_DIFF_TOOLS,
 )
-from .message_parts import attachment_payloads, attachment_summaries, message_body_parts
+from .message_parts import (
+    attachment_payloads,
+    attachment_summaries,
+    email_date_to_utc,
+    message_body_parts,
+)
 from .provider import EmailArtifactsProvider
 from .reportability import email_core_accuracy_gates
 from .sources import collect_mbox, is_maildir_message, plausible_mbox_name
@@ -24,6 +29,7 @@ __all__ = [
     "build_email_trusted_diff",
     "collect_mbox",
     "email_core_accuracy_gates",
+    "email_date_to_utc",
     "is_maildir_message",
     "message_body_parts",
     "plausible_mbox_name",

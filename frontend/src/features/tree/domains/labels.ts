@@ -56,7 +56,7 @@ export const KAKAOTALK_WINDOWS_TYPE_LABELS: Readonly<Record<string, string>> = {
 
 /** Outlook PST/OST · .eml/.msg · ICS row types (email.py / email_pst.py) → Korean. */
 export const EMAIL_TYPE_LABELS: Readonly<Record<string, string>> = {
-  "email-message": "메일(메시지)",
+  "email-message": "메일",
   "email-attachment": "메일 첨부",
   contact: "메일 연락처(Outlook)",
   "calendar-event": "일정(Outlook·ICS)",

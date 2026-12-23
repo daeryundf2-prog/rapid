@@ -5,6 +5,7 @@ import { domainNodeCount, NO_DATA_REASON, NO_REGISTRY_TREE_REASON } from "./mode
 import { domainNodes } from "./model/domainNodes";
 import { evidenceNode } from "./model/evidence";
 import { flagsSectionNode } from "./model/flags";
+import { mailNode } from "./model/mail";
 import { questionNodes } from "./model/questions";
 import { docsCount, indicatorsLabel } from "./model/serverTree";
 import type { DomainRoute, TreeModelInput, TreeModelNode } from "./model/types";
@@ -114,7 +115,7 @@ export function buildTreeModel(input: TreeModelInput): TreeModelNode[] {
       "이 처리 작업에는 타임라인 산출물이 없습니다",
       loaded,
     ),
-    dataNode("docs", "문서/메일", docsCount(input), "이 처리 작업에는 문서 목록이 없습니다", loaded),
+    dataNode("docs", "문서(메일 포함)", docsCount(input), "이 처리 작업에는 문서 목록이 없습니다", loaded),
     dataNode(
       "indicators",
       indicatorsLabel(input.tree, "IOC/위험"),
@@ -172,7 +173,7 @@ export function buildTreeModel(input: TreeModelInput): TreeModelNode[] {
   };
   return [
     evidenceNode(input.evidence, counts),
-    ...questionNodes([...viewChildren, ...domains]),
+    ...questionNodes([...viewChildren, mailNode(input), ...domains]),
     flagsSectionNode(input.tree),
     views,
     sources,

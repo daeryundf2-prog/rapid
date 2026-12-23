@@ -1,4 +1,5 @@
 import { str } from "../common";
+import { isMailMessage, UNTITLED_MAIL } from "../mail";
 import { type ArtifactSummary, clip, count, type Details, dot, firstStr } from "./values";
 
 export function mailSummary(type: string, details: Details, name: string): ArtifactSummary | undefined {
@@ -18,15 +19,21 @@ export function mailSummary(type: string, details: Details, name: string): Artif
 
   // 메일 한 통 — email_pst.py L536-547 (message_records) + L844-864 (헤더 키): 제목은 subject 이고
   // generic 이 찾는 키 중 어느 것도 없어, 한 mbox 에서 나온 수천 통이 전부 폴더 파일 이름이었다.
-  if (type === "email-message") {
+  if (isMailMessage(type)) {
     return {
-      title: clip(firstStr(details, ["subject"]) ?? name),
+      title: clip(firstStr(details, ["subject"]) ?? UNTITLED_MAIL),
       detail: dot(
         str(details.from),
         str(details.to),
         str(details.folder),
         count(details.attachment_count, "첨부"),
       ),
+    };
+  }
+  if (type === "email-attachment") {
+    return {
+      title: clip(firstStr(details, ["filename"]) ?? name),
+      detail: dot(str(details.message_subject), str(details.from), str(details.to)),
     };
   }
   // 주소록 한 건 — email_pst.py L489-508 (contact_record): title 은 직함이라 generic 이 그걸

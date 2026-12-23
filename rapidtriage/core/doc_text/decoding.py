@@ -19,6 +19,10 @@ class DocumentText:
     warnings: list[str] = field(default_factory=list)
     attachments: list[dict[str, object]] = field(default_factory=list)
     """Mail only: ``{name, kind, size, status, reason}`` of every attachment; ``ok`` ones are part of ``text``."""
+    title: str = ""
+    """Mail and Outlook items only: the subject, else the name the item was stored under."""
+    item_kind: str = ""
+    """Mail and Outlook items only: ``message``, ``mailbox`` (an mbox file) or a kind of ``pst.mailbox.item_kind``."""
 
     def as_metadata(self) -> dict[str, object]:
         meta: dict[str, object] = {

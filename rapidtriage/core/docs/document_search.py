@@ -249,6 +249,7 @@ def run_docs_search(
         candidate.encrypted = result.encrypted
         candidate.text_reason = result.reason
         candidate.attachments = result.attachments
+        candidate.title, candidate.item_kind = result.title, result.item_kind
         status_counts[result.status] += 1
         if result.method:
             method_counts[result.method] += 1
@@ -275,6 +276,8 @@ def run_docs_search(
                 preview=build_preview(text, matched[0]),
                 size=candidate.size,
                 noise_hint=keyword_noise_hint(haystack, matched),
+                title=candidate.title,
+                item_kind=candidate.item_kind,
             )
         )
     archives.close()

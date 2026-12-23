@@ -7,7 +7,7 @@ import lzma
 import zipfile
 import zlib
 from collections import Counter
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
 from ...core import collection_index
@@ -31,11 +31,14 @@ _READ_CHUNK = 1024 * 1024
 MEMBER_READ_ERRORS = (zipfile.BadZipFile, EOFError, zlib.error, lzma.LZMAError, RuntimeError, ValueError, OSError)
 
 
-def collect_zip_mail(path: Path) -> Iterator[ArtifactRecord]:
-    """The rows of every EML, EMLX and mbox member; what stays unread gets a row that says why."""
+def collect_zip_mail(path: Path, *, in_cloud_export: Callable[[Path], bool] = lambda _path: False) -> Iterator[ArtifactRecord]:
+    """The rows of every EML, EMLX and mbox member; what stays unread gets a row that says why.
+
+    ``in_cloud_export`` tells whether the ZIP lies in a cloud export folder: the cloud provider reads its mailboxes.
+    """
     try:
         with open_zip_archive(path) as archive:
-            yield from _archive_rows(path, archive)
+            yield from _archive_rows(path, archive, in_cloud_export)
     except ArchiveEntryError as exc:
         yield _unread_row(
             path,
@@ -50,7 +53,7 @@ def _unread_row(path: Path, reason_ko: str, **details: object) -> ArtifactRecord
     return failed_source_record(PROVIDER_NAME, path, reason_ko, collection_status="source-unreadable", **details)
 
 
-def _archive_rows(path: Path, archive: zipfile.ZipFile) -> Iterator[ArtifactRecord]:
+def _archive_rows(path: Path, archive: zipfile.ZipFile, in_cloud_export: Callable[[Path], bool]) -> Iterator[ArtifactRecord]:
     members: list[tuple[zipfile.ZipInfo, str, str]] = []
     containers: Counter[str] = Counter()
     encrypted = nested = 0
@@ -67,7 +70,9 @@ def _archive_rows(path: Path, archive: zipfile.ZipFile) -> Iterator[ArtifactReco
             encrypted += 1
         else:
             members.append((info, name, suffix))
-    if any(suffix == ".mbox" for _, _, suffix in members) and _read_by_cloud_provider(path, archive):
+    if any(suffix == ".mbox" for _, _, suffix in members) and (
+        _read_by_cloud_provider(path, archive) or in_cloud_export(path)
+    ):
         members = [member for member in members if member[2] != ".mbox"]
     if members:
         archive_sha256 = _sha256(path)

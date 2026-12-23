@@ -25,6 +25,10 @@ from rapidtriage.core.pst.encoding import crc32, decode, encode
 from rapidtriage.core.pst.errors import ProblemLog
 from rapidtriage.core.pst.ndb import NodeDatabase
 from rapidtriage.core.pst.rtf import decompress, rtf_content
+from rapidtriage.core.search import run_unified_search
+from rapidtriage.core.search_index.build import build_search_index, index_meta
+from rapidtriage.core.search_index.engine import Budget, QueryRequest, run_query
+from rapidtriage.core.search_index.schema import INDEX_FILE_NAME
 from tests.pst_builder import (
     ADDRESS,
     ANSI,
@@ -431,6 +435,31 @@ class IntegrationTests(PstCase):
         self.assertEqual((summary["mailboxes"]["mailbox_count"], summary["mailboxes"]["item_count"]), (1, 2))
         self.assertEqual((summary["attachments"]["count"], summary["attachments"]["indexed_count"]), (4, 3))
         self.assertEqual(payload["candidates"][0]["modified_at"], "2026-01-05T00:30:00+00:00")
+
+    def test_search_hits_are_named_by_subject_and_attachment(self) -> None:
+        body = "아래 파일을 봐 주세요\n[첨부: 계약.docx]\n단가표 문의"
+        builder = PstBuilder()
+        builder.message(builder.folder(TOP), mail("견적 송부", body, attachments=[attached("계약.docx", docx("비밀유지 조항"))]))
+        self.write(builder.build())
+        run_dir = self.root.parent / "out"
+        self.assertEqual(main(["run", str(self.root), "--mode", "fraud", "--output-dir", str(run_dir)]), 0)
+        summary = json.loads((run_dir / "rapidtriage-run-summary.json").read_text(encoding="utf-8"))
+        build_search_index(run_dir, summary, run_id="r")
+        index = run_dir / INDEX_FILE_NAME
+
+        def document_hits(keyword: str) -> list[tuple[str, str | None]]:
+            """The first document of the output scan, of the case database and of the search index."""
+            stored = [
+                run_unified_search(summary, [keyword], sources=["documents"], use_case_db=use_case_db)["matches"][0]
+                for use_case_db in (False, True)
+            ]
+            query = QueryRequest(q=keyword)
+            rows = run_query(index, index_meta(index) or {}, query, budget=Budget(15))["rows"]
+            row = next(row for row in rows if row["collection"] == "docs")
+            return [*((hit["title"], hit["metadata"].get("matched_attachment")) for hit in stored), (row["title"], row["matched_attachment"])]
+
+        for keyword, attachment in (("비밀유지", "계약.docx"), ("단가표", None)):
+            self.assertEqual(document_hits(keyword), [("견적 송부", attachment)] * 3)
 
     def test_an_unreadable_mailbox_is_still_a_document_and_a_warning(self) -> None:
         self.write(b"!BDN" + b"\0" * 600 + b"leftover words")

@@ -18,7 +18,7 @@ import {
 } from "../filters/filterModel";
 import { useFilterStore } from "../filters/filterStore";
 import { useSearchTotal } from "../search/counts";
-import { categoryInfo, isArtifactCategoryId } from "../tree/categories";
+import { categoryLabel } from "../tree/categories";
 import { useRoute } from "./adapter";
 import { collectionQueryKey, serverSortOf } from "./collectionQueryKey";
 import { collectionDef } from "./columns";
@@ -436,7 +436,7 @@ export function useCollectionQuery(
       categoryId
         ? {
             id: categoryId,
-            label: isArtifactCategoryId(categoryId) ? categoryInfo(categoryId).label : categoryId,
+            label: categoryLabel(categoryId),
             kindCount: categoryKinds,
           }
         : null,

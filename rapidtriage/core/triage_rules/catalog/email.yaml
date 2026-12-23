@@ -8,24 +8,28 @@ families:
   - cloud-mail
   kinds:
   - email
-  # 시각: Outlook PST/OST rows carry the MAPI submit (else delivery) time; .eml/.msg rows the
-  # Date header (the sender's claim, also as its own auxiliary column below).
+  # WHY: every mail collector writes sent_at as ISO 8601 (the MAPI submit, else delivery time of Outlook items, the
+  # Date header of EML/mbox), so the whole list sorts on it; submit_time is missing outside Outlook rows.
   core_columns:
-  - key: submit_time
-    label: 시각(제출·배달·Date)
+  - key: sent_at
+    label: 시각
     aliases:
+    - submit_time
     - delivery_time
     - date
     - date_header
+    - timestamp
     format: time
     ts_kind: sent
     width: 170
   - key: from
     semantic: person_sender
     label: 보낸 사람
+    width: 190
   - key: to
     semantic: person_recipient
     label: 받는 사람
+    width: 190
     aliases:
     - cc
     - bcc
@@ -42,10 +46,15 @@ families:
     label: 폴더
     aliases:
     - mailbox_folder
+  aux_columns:
   - key: read_state
     label: 읽음
     width: 80
-  aux_columns:
+  - key: submit_time
+    label: 보낸 시각(제출)
+    format: time
+    ts_kind: sent
+    width: 170
   - key: date
     label: Date 헤더(발신 주장)
     aliases:
