@@ -11,17 +11,15 @@ import mimetypes
 import re
 from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import replace
-from pathlib import Path
 
 from ....core.models import ArtifactRecord
 from ....core.pst.mailbox import item_kind
 from ....core.triage_rules.email import folder_is_deleted
-from ...email_pst.constants import BODY_PREVIEW_CHARS, EXPORT_ITEM_LIMIT
-from ...email_pst.records import attachment_record, base_details, message_records
+from ...email_pst.constants import BODY_PREVIEW_CHARS
+from ...email_pst.records import attachment_record, message_records
 from .constants import PROVIDER_NAME
-from .property_store import IndexItem, IndexReadStatus, read_db_items, read_edb_items
+from .property_store import IndexItem
 
-MAIL_PARSER_VERSION = "windows-search-index-mail-v1"
 RECOVERY_METHOD = "search-index"
 STATE_INDEX_COPY = "index-copy"
 INDEX_NOTE_KO = (
@@ -52,10 +50,14 @@ def _is_outlook_folder(item: IndexItem) -> bool:
     return "folder" in item.texts("System_Kind") or item.text("System_MIMEType").lower() == "mapi/ipm.folder"
 
 
-def _is_mail_item(item: IndexItem) -> bool:
+def is_outlook_url(url: str) -> bool:
+    return bool(_OUTLOOK_URL.match(url))
+
+
+def is_mail_item(item: IndexItem) -> bool:
     if "email" in item.texts("System_Kind"):
         return True
-    return bool(_OUTLOOK_URL.match(item.text("System_ItemUrl"))) and not _is_outlook_folder(item)
+    return is_outlook_url(item.text("System_ItemUrl")) and not _is_outlook_folder(item)
 
 
 def _message_class(item: IndexItem) -> str:
@@ -63,38 +65,27 @@ def _message_class(item: IndexItem) -> str:
     return name[5:] if name.upper().startswith("MAPI/") else name
 
 
-def index_mail_records(path: Path, inventory_hashes: Mapping[str, object]) -> tuple[list[ArtifactRecord], dict[str, object]]:
-    """``(mail rows, what was read)`` of one ``Windows.edb`` or ``Windows.db``."""
-    status = IndexReadStatus()
-    reader = read_db_items if path.suffix.lower() == ".db" else read_edb_items
-    messages: list[IndexItem] = []
+def mail_index_rows(messages: Iterable[IndexItem], base: Mapping[str, object]) -> tuple[list[ArtifactRecord], dict[str, int]]:
+    """``(mail rows, counts)`` of the items :func:`is_mail_item` accepted."""
+    mails: list[IndexItem] = []
     attachments: dict[str, list[IndexItem]] = {}
     other_items: set[str] = set()
-    accepted = 0
-    for item in reader(path, MAIL_PROPERTIES, _is_mail_item, status):
-        if accepted >= EXPORT_ITEM_LIMIT:
-            status.limitations.append(f"메일 항목 상한 {EXPORT_ITEM_LIMIT:,}개까지만 행으로 만듦")
-            break
-        accepted += 1
+    for item in messages:
         url = item.text("System_ItemUrl")
-        outlook = bool(_OUTLOOK_URL.match(url))
+        outlook = is_outlook_url(url)
         if outlook and _ATTACHMENT_URL.search(url):
             attachments.setdefault(_ATTACHMENT_URL.sub("", url), []).append(item)
         elif outlook and item_kind(_message_class(item)) not in ("message", "meeting"):
             other_items.add(url)
         else:
-            messages.append(item)
-    base = base_details(
-        source_path=path.resolve(),
-        source_sha256=str((status.hashes or inventory_hashes).get("sha256") or ""),
-        source_format="windows-search-db" if reader is read_db_items else "windows-search-edb",
-        recovery_method=RECOVERY_METHOD,
-        parser_version=MAIL_PARSER_VERSION,
-    )
-    base.update(status.citation)
-    records = list(_rows(messages, attachments, other_items, base))
+            mails.append(item)
+    records = list(_rows(mails, attachments, other_items, base))
     mail_rows = sum(record.artifact_type == "email-message" for record in records)
-    return records, _read_summary(status, mail_rows, len(records) - mail_rows, len(other_items))
+    return records, {
+        "mail_rows": mail_rows,
+        "attachment_rows": len(records) - mail_rows,
+        "other_outlook_items": len(other_items),
+    }
 
 
 def _rows(
@@ -151,7 +142,7 @@ def _mail_item_fields(item: IndexItem, url: str) -> dict[str, object]:
 def _url_account(url: str) -> str:
     """The store name of an Outlook item: ``mapi15://{SID}/alice@example.com($e966451d)/0/Inbox/...``."""
     parts = url.split("/")
-    return re.sub(r"\(\$[0-9a-f]+\)$", "", parts[3]) if _OUTLOOK_URL.match(url) and len(parts) > 4 else ""
+    return re.sub(r"\(\$[0-9a-f]+\)$", "", parts[3]) if is_outlook_url(url) and len(parts) > 4 else ""
 
 
 def _message_fields(item: IndexItem) -> dict[str, object]:
@@ -204,48 +195,3 @@ def _attachment_fields(item: IndexItem) -> dict[str, object]:
 
 def _named_attachment(name: str) -> dict[str, object]:
     return {"filename": name, "size": None, "sha256": "", "content_type": mimetypes.guess_type(name)[0] or ""}
-
-
-def _read_summary(status: IndexReadStatus, mail_rows: int, attachment_rows: int, other_items: int) -> dict[str, object]:
-    return {
-        "status": "error" if status.error else "partial" if _losses(status) else "read",
-        "table": status.table,
-        "indexed_items": status.items,
-        "mail_rows": mail_rows,
-        "attachment_rows": attachment_rows,
-        "other_outlook_items": other_items,
-        "unreadable_items": status.unreadable_items,
-        "unreadable_pages": status.unreadable_pages,
-        "unreadable_values": dict(status.unreadable_values),
-        "limitations": status.limitations,
-        "error": status.error,
-        "parser_version": MAIL_PARSER_VERSION,
-    }
-
-
-def _losses(status: IndexReadStatus) -> bool:
-    return bool(status.unreadable_items or status.unreadable_pages or status.unreadable_values or status.limitations)
-
-
-def index_mail_notes(path: Path, summary: Mapping[str, object]) -> list[str]:
-    """Korean notes for the run: mails found in the index, and what could not be read of it."""
-    notes: list[str] = []
-    if summary["mail_rows"]:
-        notes.append(
-            f"{path.name}: 검색 색인에서 메일 {summary['mail_rows']:,}건, 첨부 {summary['attachment_rows']:,}건을 읽음"
-            "(본문은 앞부분만, 메일함에는 이미 없을 수 있음)"
-        )
-    if summary["other_outlook_items"]:
-        notes.append(f"{path.name}: 일정·연락처 등 메일이 아닌 Outlook 항목 {summary['other_outlook_items']:,}건은 행으로 만들지 않음")
-    lost = [
-        (summary["unreadable_items"], "항목"),
-        (summary["unreadable_pages"], "페이지"),
-        (sum(summary["unreadable_values"].values()), "값"),
-    ]
-    if any(count for count, _noun in lost):
-        notes.append(f"{path.name}: 읽지 못한 색인 " + ", ".join(f"{noun} {count:,}개" for count, noun in lost if count))
-    if summary["limitations"]:
-        notes.append(f"{path.name}: " + "; ".join(str(item) for item in summary["limitations"]))
-    if summary["error"]:
-        notes.append(f"{path.name}: 색인의 메일을 읽지 못함({summary['error']})")
-    return notes

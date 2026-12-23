@@ -143,7 +143,14 @@ const EVIDENCE: Record<string, string[]> = {
     "phone-link-parse-error",
   ],
   "media-player": ["media-player-recent", "media-player-inventory", "media-player-parse-error"],
-  "windows-search-index": ["email-message", "email-attachment"],
+  "windows-search-index": [
+    "email-message",
+    "email-attachment",
+    "windows-search-missing-file",
+    "windows-search-indexed-file",
+    "windows-search-indexed-page",
+    "windows-search-indexed-note",
+  ],
   "email-clients": [
     "email-message",
     "email-attachment",

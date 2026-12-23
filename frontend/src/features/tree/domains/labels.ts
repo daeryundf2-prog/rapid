@@ -90,6 +90,13 @@ export const SEARCH_INDEX_MAIL_LABELS: Readonly<Record<string, string>> = {
   "email-message": "메일 사본(검색 색인)",
   "email-attachment": "메일 첨부 사본(검색 색인)",
 };
+/** Decoded items of the Windows Search index (artifacts/windows/search_index/file_items.py) → Korean. */
+export const SEARCH_INDEX_ITEM_LABELS: Readonly<Record<string, string>> = {
+  "windows-search-missing-file": "지금 증거에 없는 파일(검색 색인)",
+  "windows-search-indexed-file": "검색 색인의 파일·폴더",
+  "windows-search-indexed-page": "검색 색인의 웹 페이지",
+  "windows-search-indexed-note": "검색 색인의 메모",
+};
 /** Phone Link / Your Phone (artifacts/windows/phone_link.py) → Korean. */
 export const PHONE_LINK_TYPE_LABELS: Readonly<Record<string, string>> = {
   "phone-link-message": "휴대폰과 연결 문자",

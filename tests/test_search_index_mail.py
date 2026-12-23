@@ -41,6 +41,7 @@ TAGGED = {
             "System_Message_DateSent": BINARY, "System_Message_DateReceived": BINARY, "System_Size": BINARY,
             "System_Message_AttachmentNames": LONG_TEXT, "System_Message_ConversationID": LONG_TEXT,
             "System_Message_Flags": LONG, "System_Search_AutoSummary": LONG_BINARY,
+            "System_Link_TargetUrl": LONG_TEXT, "System_Link_DateVisited": BINARY,
         }.items()
     )
 }  # fmt: skip
@@ -96,9 +97,9 @@ def collect(name: str, data: bytes) -> tuple[list, dict[str, object], list[str]]
         (Path(tmp) / name).write_bytes(data)
         provider = WindowsSearchIndexProvider()
         rows = list(provider.collect(Path(tmp)))
-    inventory = next(row for row in rows if "index_mail" in row.details)
+    inventory = next(row for row in rows if "index_read" in row.details)
     found = [row for row in rows if row.artifact_type in ("email-message", "email-attachment")]
-    return found, inventory.details["index_mail"], provider.collection_notes
+    return found, inventory.details["index_read"], provider.collection_notes
 
 
 class PackedTextTests(unittest.TestCase):

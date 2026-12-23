@@ -185,6 +185,8 @@ def build_artifact_summary(artifact_type: str, artifact_path: str, context: Mapp
     if artifact_type == "cloud-sync-event" and context.get("operation_label"):
         what = context.get("item_path") or context.get("account") or ""
         return f"{context.get('client_label') or '클라우드 동기화'} {context['operation_label']}: {what}".rstrip(": ")
+    if artifact_type == "windows-search-missing-file":
+        return f"지금 증거에 없는 파일(Windows 검색 색인 기록): {context.get('item_path') or ''}"
     if artifact_type == "linux-journald-entry":
         return f"journald #{context.get('sequence_number', '')}"
     if artifact_type in EVENTLOG_TYPES:
