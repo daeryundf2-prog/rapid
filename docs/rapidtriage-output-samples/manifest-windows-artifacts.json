@@ -34,7 +34,7 @@
     },
     {
       "name": "email-artifacts",
-      "description": "Email EML/MBOX parsing and PST/OST/MSG bounded mailbox inventory",
+      "description": "Email EML/MBOX parsing (also inside ZIP files) and PST/OST/MSG bounded mailbox inventory",
       "target_platform": "any",
       "supported": true,
       "artifacts": []
@@ -6003,7 +6003,7 @@
                   "structure": "ShellLinkHeader",
                   "offset": 4,
                   "size": 16,
-                  "value": "validated"
+                  "value": "expected-clsid"
                 },
                 {
                   "field": "link_flags",
@@ -6176,9 +6176,9 @@
                   "LECmd or known-answer corpus attached for critical shortcuts"
                 ]
               },
-              "profile_sha256": "2841dd2cfa8bfc4248476698baee3825a02a47f517d2378fb46692bc1daa9a20"
+              "profile_sha256": "b98ce907a9beea5add9b1107bc0f19e1e6821f804ff99d76c282329ac5065405"
             },
-            "lnk_target_context_citation_profile_hash": "2841dd2cfa8bfc4248476698baee3825a02a47f517d2378fb46692bc1daa9a20",
+            "lnk_target_context_citation_profile_hash": "b98ce907a9beea5add9b1107bc0f19e1e6821f804ff99d76c282329ac5065405",
             "commercial_uplift_evidence": {
               "batch_id": "commercial-uplift-016-020",
               "item_numbers": [
@@ -6213,11 +6213,11 @@
                 "source_sha256:9acc17da47c5d23d5d4c6307982fe7726fa5714d1fb26f5ae429d06b0a463f8d",
                 "target_path:C:\\Users\\alice\\Documents\\Case Notes.docx",
                 "artifact_type:recent-shortcut",
-                "target_context_profile_sha256:2841dd2cfa8bfc4248476698baee3825a02a47f517d2378fb46692bc1daa9a20"
+                "target_context_profile_sha256:b98ce907a9beea5add9b1107bc0f19e1e6821f804ff99d76c282329ac5065405"
               ],
               "implemented_controls": {
                 "target_context_citation_profile_present": true,
-                "target_context_citation_profile_hash": "2841dd2cfa8bfc4248476698baee3825a02a47f517d2378fb46692bc1daa9a20",
+                "target_context_citation_profile_hash": "b98ce907a9beea5add9b1107bc0f19e1e6821f804ff99d76c282329ac5065405",
                 "field_source_count": 14,
                 "extra_data_bound_count": 1
               },
@@ -6294,7 +6294,7 @@
                 "max_extra_data_blocks": 64,
                 "max_shell_items": 128,
                 "target_context_citation_profile_present": true,
-                "target_context_citation_profile_hash": "2841dd2cfa8bfc4248476698baee3825a02a47f517d2378fb46692bc1daa9a20",
+                "target_context_citation_profile_hash": "b98ce907a9beea5add9b1107bc0f19e1e6821f804ff99d76c282329ac5065405",
                 "property_store_decode_required_for_commercial_claims": true
               },
               "next_internal_step": "Finish Shell Item property store semantics and tracker/LinkInfo known-answer corpus validation.",
@@ -6327,7 +6327,7 @@
                 "target_modified_at",
                 "target_accessed_at"
               ],
-              "target_context_citation_profile_hash": "2841dd2cfa8bfc4248476698baee3825a02a47f517d2378fb46692bc1daa9a20",
+              "target_context_citation_profile_hash": "b98ce907a9beea5add9b1107bc0f19e1e6821f804ff99d76c282329ac5065405",
               "source_field_values": {
                 "target_path": "C:\\Users\\alice\\Documents\\Case Notes.docx",
                 "working_dir": "C:\\Users\\alice\\Documents",
@@ -6463,7 +6463,7 @@
               },
               "target_context_citation_profile": {
                 "profile_version": "lnk-target-context-citation-profile-v1",
-                "profile_sha256": "2841dd2cfa8bfc4248476698baee3825a02a47f517d2378fb46692bc1daa9a20",
+                "profile_sha256": "b98ce907a9beea5add9b1107bc0f19e1e6821f804ff99d76c282329ac5065405",
                 "field_source_count": 14,
                 "extra_data_bound_count": 1,
                 "viewer": "lnk-shell-link"
@@ -6503,7 +6503,7 @@
                 },
                 {
                   "kind": "lnk-target-context-profile",
-                  "profile_sha256": "2841dd2cfa8bfc4248476698baee3825a02a47f517d2378fb46692bc1daa9a20",
+                  "profile_sha256": "b98ce907a9beea5add9b1107bc0f19e1e6821f804ff99d76c282329ac5065405",
                   "target_identity_hash": "77fc2b6f245a33fef9db6f91bb2056cb01e033595ad499cb4a1c8b49b099932d"
                 }
               ],
@@ -6627,8 +6627,8 @@
             "profile_path": "<ROOT>/Users/alice",
             "profile_modified_at": "2024-03-05T06:06:06+00:00",
             "ntuser_dat_present": false,
-            "usrclass_dat_present": false,
             "ntuser_dat_hashes": {},
+            "usrclass_dat_present": false,
             "usrclass_dat_hashes": {},
             "account_type_hint": "user-profile"
           }
@@ -6879,7 +6879,7 @@
               ]
             },
             "schema_row_total": 0,
-            "schema_row_limit": 20000,
+            "schema_row_limit": 1000000,
             "schema_rows_truncated": false,
             "schema_row_tables_cut": [],
             "srum_database_evidence": {

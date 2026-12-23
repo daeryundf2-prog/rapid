@@ -7,6 +7,7 @@ from collections.abc import Mapping, Sequence
 from typing import TYPE_CHECKING
 
 from ..forensic_accuracy import build_accuracy_gate
+from ..independent_reference import not_validated
 from .profiles import (
     JOB_QUEUE_TRUSTED_DIFF_BLOCKER_69,
     job_persistence_manifest,
@@ -261,7 +262,7 @@ def job_queue_functional_priority_profile(
         "status": "implemented-local-persistence-validation-required",
         "implemented": True,
         "usable": True,
-        "validated": True,
+        **not_validated(),
         "ready_for_commercial_claim": False,
         "controls": {
             "job_status": job.status,
@@ -416,7 +417,7 @@ def job_queue_commercial_uplift_evidence(
         "item_numbers": [69],
         "implemented": True,
         "usable": True,
-        "validated": True,
+        **not_validated(),
         "commercial_grade_ready": False,
         "reportability_decision": job_queue_reportability_decision(
             validation_ids=validation_ids,

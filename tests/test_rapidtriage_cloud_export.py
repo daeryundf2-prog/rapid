@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import csv
+import io
 import json
 import tempfile
 import unittest
@@ -13,10 +14,11 @@ from rapidtriage.artifacts.cloud import (
     build_cloud_export_trusted_diff,
     cloud_core_accuracy_gates,
     normalize_cloud_audit,
+    values,
 )
-from rapidtriage.artifacts.cloud.collection import collect_cloud_json
+from rapidtriage.artifacts.cloud.collection import CloudSkips, collect_cloud_json
 from rapidtriage.artifacts.cloud.scope import CloudExportScope
-from rapidtriage.artifacts.cloud.values import load_csv_rows, load_csv_rows_bytes
+from rapidtriage.artifacts.cloud.values import CsvExportRows
 from rapidtriage.cli import build_parser, main
 
 
@@ -426,17 +428,15 @@ class RapidTriageCloudExportTests(unittest.TestCase):
             self.assertEqual((row["actor"], row["raw"]["csv_extra_fields"]), ("bob@example.com", ["extra", "more"]))
 
     def test_csv_that_breaks_half_way_names_the_error_and_keeps_the_rows_before_it(self) -> None:
-        data = b"Operation,UserId\nFileAccessed,bob\n" + b"x" * (csv.field_size_limit() + 1) + b",eve\n"
-        with tempfile.TemporaryDirectory() as tmp_dir:
-            path = Path(tmp_dir) / "audit.csv"
-            path.write_bytes(data)
-            for name, load in (("path", lambda **kw: load_csv_rows(path, limit=10, **kw)), ("bytes", lambda **kw: load_csv_rows_bytes(data, limit=10, **kw))):
-                with self.subTest(reader=name):
-                    errors: list[str] = []
-                    self.assertEqual(load(errors=errors), [{"Operation": "FileAccessed", "UserId": "bob"}])
-                    self.assertEqual(len(errors), 1)
-                    self.assertTrue(errors[0].startswith("csv: field larger than field limit"), errors)
-                    self.assertEqual(load(), [])
+        previous = csv.field_size_limit(1_000)
+        self.addCleanup(csv.field_size_limit, previous)
+        head = b"Operation,UserId\nFileAccessed,bob\n"
+        for tail, line_limit, reason in ((b"x" * 1_001 + b",eve\n", 8_000, "field larger than field limit"), (b"x,eve," * 500 + b"\n", 100, "line longer than 100 characters")):
+            with self.subTest(reason=reason), patch.object(values, "CSV_LINE_MAX_CHARS", line_limit):
+                rows = CsvExportRows(lambda data=head + tail: io.BytesIO(data), limit=10)
+                self.assertEqual(list(rows), [{"Operation": "FileAccessed", "UserId": "bob"}])
+                self.assertEqual((rows.read, rows.total), (1, 1))
+                self.assertIn(reason, rows.error)
 
     def test_broken_csv_is_reported_beside_the_rows_before_the_break(self) -> None:
         """A cell over the csv module's limit ends the reading; the report cites the file or the ZIP member."""
@@ -457,11 +457,11 @@ class RapidTriageCloudExportTests(unittest.TestCase):
                 archive.writestr("Takeout/Mail/cut.csv", "subject,from,date\nhello,a@example.test,2026-05-01T00:00:00Z\n" + long)
             records = list(CloudExportProvider().collect(root))
         reports = {(Path(r.path).name, r.details.get("archive_entry_name")): r.details for r in records if r.artifact_type == "collection-error"}
-        self.assertEqual({key: details["rows_before_break"] for key, details in reports.items()},
+        self.assertEqual({key: details["rows_read"] for key, details in reports.items()},
                          {("audit.csv", None): 1, ("lost.csv", None): 0, ("takeout-archive.zip", "Takeout/Mail/cut.csv"): 1})
         for key, details in reports.items():
             with self.subTest(key):
-                self.assertIn("field larger than field limit", details["source_read_errors"][0])
+                self.assertIn("field larger than field limit", details["reason_ko"])
                 self.assertTrue(details["parser_error"] and details["source_hashes"]["sha256"] and details["cloud_export_root_signature"])
         self.assertEqual(sorted(r.artifact_type for r in records if r.artifact_type in ("cloud-audit", "cloud-mail")), ["cloud-audit", "cloud-mail"])
 
@@ -478,12 +478,13 @@ class RapidTriageCloudExportTests(unittest.TestCase):
                 path = Path(tmp_dir) / "data.json"
                 scope = CloudExportScope(Path(tmp_dir), "google", "google-takeout", "test")
                 path.write_bytes(text)
-                whole = [r.details["raw"] for r in collect_cloud_json(path, scope=scope)]
-                self.assertEqual({r.artifact_type for r in collect_cloud_json(path, scope=scope)}, {kind})
+                complete = list(collect_cloud_json(path, scope=scope, skips=CloudSkips()))
+                whole = [r.details["raw"] for r in complete]
+                self.assertEqual({r.artifact_type for r in complete}, {kind})
                 for length in (*range(1, len(text), 3), len(text) - 1):
                     path.write_bytes(text[:length])
-                    report, *rows = collect_cloud_json(path, scope=scope)
-                    self.assertEqual((report.artifact_type, report.details["rows_before_break"]), ("collection-error", len(rows)), (name, length))
+                    *rows, report = collect_cloud_json(path, scope=scope, skips=CloudSkips())
+                    self.assertEqual((report.artifact_type, report.details["rows_read"]), ("collection-error", len(rows)), (name, length))
                     self.assertEqual([r.details["raw"] for r in rows], whole[: len(rows)], (name, length))
                     most = max(most, len(rows))
             self.assertEqual(most, total, name)
@@ -507,9 +508,11 @@ class RapidTriageCloudExportTests(unittest.TestCase):
             data = (root / "takeout-archive.zip").read_bytes()
             (root / "takeout-archive.zip").write_bytes(data.replace(b"CRCBAD", b"CRCBED"))
             records = list(CloudExportProvider().collect(root))
-        reports = {(Path(r.path).name, r.details.get("archive_entry_name")): (r.details["rows_before_break"], len(r.details["source_read_errors"])) for r in records if r.artifact_type == "collection-error"}
-        self.assertEqual(reports, {("bytes.json", None): (1, 1), ("zero.json", None): (0, 1),
-                                   ("takeout-archive.zip", "Takeout/Mail/crc.json"): (0, 1), ("takeout-archive.zip", "Takeout/Mail/cut.json"): (1, 1)})
+        errors = [r.details for r in records if r.artifact_type == "collection-error"]
+        self.assertTrue(all(details["parser_error"] and details["source_hashes"]["sha256"] for details in errors))
+        reports = sorted((Path(details["source_path"]).name, details.get("archive_entry_name", ""), details.get("rows_read")) for details in errors)
+        self.assertEqual(reports, [("bytes.json", "", None), ("takeout-archive.zip", "Takeout/Mail/crc.json", None),
+                                   ("takeout-archive.zip", "Takeout/Mail/cut.json", 1), ("zero.json", "", 0)])
         self.assertEqual(sorted(Path(r.path).name for r in records if r.artifact_type == "cloud-mail"), ["bom.json", "bytes.json", "takeout-archive.zip"])
 
     def test_unreadable_csv_of_an_export_is_reported_and_the_next_file_is_read(self) -> None:
@@ -529,7 +532,7 @@ class RapidTriageCloudExportTests(unittest.TestCase):
             with patch.object(Path, "open", refuse):
                 records = list(CloudExportProvider().collect(Path(tmp_dir)))
         self.assertEqual([(Path(r.path).name, r.artifact_type) for r in records], [("a.csv", "collection-error"), ("b.csv", "cloud-mail")])
-        self.assertIn("Permission denied", records[0].details["reason"])
+        self.assertEqual((records[0].details["reason"], records[0].details["error"]), ("unreadable", "Permission denied"))
 
     def test_m365_unified_audit_csv_preserves_actor_operation_and_time_in_citation(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:

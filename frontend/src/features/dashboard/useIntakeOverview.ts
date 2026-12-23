@@ -7,14 +7,13 @@ import { runSeal } from "../case/integrity";
 import { reviewMapKey } from "../grid/reviewMap";
 import { useTreeState } from "../tree/useTreeModel";
 import { useCaseIntakeData } from "./caseCards";
-import { emptyFamilies } from "./familyModel";
-import { categoryBars, keywordRows, reviewSummary } from "./model";
+import { keywordRows } from "./model";
 import { questionCards, todoItems } from "./overviewModel";
 import { useDashboardData } from "./useDashboardData";
 
 export function useIntakeOverview(runId: string) {
   const data = useDashboardData(runId);
-  const { detail, completed, summary, tree, review, saved, dashboard } = data;
+  const { detail, completed, summary, saved, dashboard } = data;
   const snapshot = useRunCaseLink(runId);
   const runFinished = Boolean(detail.data) && !isRunActive(detail.data);
   const intake = useCaseIntakeData(runId, snapshot.data, runFinished);
@@ -31,16 +30,9 @@ export function useIntakeOverview(runId: string) {
     enabled: completed,
     retry: false,
   });
-  // WHY: The dashboard's empty family count must agree with the evidence tree's own model.
   const treeState = useTreeState(runId);
-  const empty = useMemo(
-    () => (treeState.treeSettled ? emptyFamilies(treeState.model) : undefined),
-    [treeState.treeSettled, treeState.model],
-  );
 
   const counts = summary.data?.summary?.counts;
-  const categories = useMemo(() => categoryBars(tree.data), [tree.data]);
-  const reviewRows = useMemo(() => reviewSummary(review.data), [review.data]);
   const keywords = useMemo(
     () => keywordRows(dashboard.data?.profile.keywords ?? [], saved.data ?? []),
     [dashboard.data, saved.data],
@@ -80,11 +72,7 @@ export function useIntakeOverview(runId: string) {
     runFinished,
     intake,
     caseDetail,
-    marks,
-    empty,
     counts,
-    categories,
-    reviewRows,
     keywords,
     seal,
     todo,

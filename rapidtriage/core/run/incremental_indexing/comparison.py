@@ -123,6 +123,8 @@ def compare_replay_input_fingerprint(
         return {**result, "reasons": ["Original file contains no valid fingerprint digest."]}
 
     result["original"] = digest
+    if current.get("plan_status"):
+        return {**result, "status": "inconclusive", "reasons": ["입력 지문 계산이 취소되어 원본과 비교하지 못했습니다. 재생을 다시 실행하세요."]}
     if not _valid_fingerprint_coverage(previous):
         return {**result, "status": "inconclusive", "reasons": ["Original fingerprint coverage is incomplete."]}
     reasons = fingerprint_reuse_blockers(previous, current)

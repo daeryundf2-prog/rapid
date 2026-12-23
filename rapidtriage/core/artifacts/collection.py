@@ -26,6 +26,7 @@ from ..rules import RuleSet, annotate_artifacts_payload
 from .payload import ARTIFACT_PREVIEW_LIMIT, finalize_artifact_payload
 from .row_checks import (
     UNREADABLE_PARTIAL_STATUS,
+    CoverageNotes,
     _provider_header,
     checked_artifact_row,
     collector_disclosure,
@@ -107,18 +108,19 @@ def run_artifact_collection(
         # binding record the selected digest profile separately.
         options = {}
     if records_path is not None:
-        return stream_artifact_collection(
-            collector,
-            input_root,
-            kind=kind,
-            options=options,
-            rule_set=rule_set,
-            records_path=records_path,
-            preview_limit=preview_limit,
-            check_cancel=check_cancel,
-            on_rows=on_rows,
-            on_message=on_message,
-        )
+        with collection_index.scratch_outside(input_root.root_path, records_path.parent):
+            return stream_artifact_collection(
+                collector,
+                input_root,
+                kind=kind,
+                options=options,
+                rule_set=rule_set,
+                records_path=records_path,
+                preview_limit=preview_limit,
+                check_cancel=check_cancel,
+                on_rows=on_rows,
+                on_message=on_message,
+            )
 
     parser_errors: list[dict[str, str]] = []
     collection_status = "completed"
@@ -132,10 +134,11 @@ def run_artifact_collection(
 
     try:
         root = guarded_evidence_root(input_root.root_path)
-        items = collect_cached(collector, root) if use_cache else collector.collect(root)
-        for item in items:
-            append_item(item)
-        del items
+        with collection_index.scratch_outside(input_root.root_path):
+            items = collect_cached(collector, root) if use_cache else collector.collect(root)
+            for item in items:
+                append_item(item)
+            del items
     except Exception as exc:
         if not artifacts:
             kept = getattr(exc, PARTIAL_ROWS_ATTR, None)
@@ -152,6 +155,7 @@ def run_artifact_collection(
         artifacts = [checked_artifact_row(row, indexed=True) for row in artifacts]
     artifact_type_counts = Counter()
     skip_reasons: Counter[str] = Counter()
+    coverage = CoverageNotes()
     collector_kind = str(getattr(collector, "collector_kind", kind))
     channels = ChannelCounter() if collector_kind == EVENTLOG_KIND else None
     for artifact in artifacts:
@@ -161,6 +165,7 @@ def run_artifact_collection(
         if channels is not None:
             channels.observe(artifact if isinstance(artifact, dict) else {})
         observe_skipped_row(artifact, skip_reasons)
+        coverage.observe(artifact)
         if observe_parser_error_row(artifact, parser_errors, kind=kind) and collection_status == "completed":
             collection_status = UNREADABLE_PARTIAL_STATUS
     if collection_status == "completed" and artifacts and sum(skip_reasons.values()) == len(artifacts):
@@ -178,7 +183,7 @@ def run_artifact_collection(
             "parser_error_count": count_parser_errors(parser_errors),
             **parser_error_reason_summary(parser_errors),
             "collection_status": collection_status,
-            **collector_disclosure(collector),
+            **collector_disclosure(collector, coverage),
             **skipped_row_summary(skip_reasons),
             **(channels.summary() if channels is not None else {}),
         },

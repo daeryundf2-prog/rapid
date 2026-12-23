@@ -13,6 +13,7 @@ from pathlib import Path
 
 from rapidtriage.artifacts.generic import desktop_ai, local_llm, sticky_notes
 from rapidtriage.artifacts.windows.system.bits import bits_qmgr_sqlite_profile
+from rapidtriage.core.sqlite_snapshot import DatabaseCopy
 
 
 def read_database(name: str, statements: tuple[str, ...], reader: Callable[[Path], object]) -> object:
@@ -42,7 +43,7 @@ class IntegerPrimaryKeyTests(unittest.TestCase):
         profile = {"message_table_candidates": [{"name": "messages", "columns": ["id", "role", "content"]}]}
 
         def read(path: Path) -> list:
-            rows = desktop_ai.collect_desktop_ai_conversation_candidates(path=path, product="", sqlite_profile=profile, source_hashes={})
+            rows = desktop_ai.collect_desktop_ai_conversation_candidates(path=path, product="", sqlite_profile=profile)
             return [(row.details["rowid"], row.details["content_preview"]) for row in rows]
 
         self.assertEqual(read_database("chat.db", MESSAGES, read), [(7, "hello"), (9, "hi")])
@@ -60,7 +61,7 @@ class IntegerPrimaryKeyTests(unittest.TestCase):
             "CREATE TABLE Jobs (JobId INTEGER PRIMARY KEY, RemoteUrl TEXT)",
             "INSERT INTO Jobs VALUES (7, 'https://example.com/a.bin')",
         )
-        profile = read_database("qmgr.db", statements, bits_qmgr_sqlite_profile)
+        profile, _ = read_database("qmgr.db", statements, lambda path: bits_qmgr_sqlite_profile(path, DatabaseCopy()))
         self.assertEqual((profile["open_status"], profile["row_candidate_count"]), ("opened", 1))
         row = profile["row_candidates"][0]
         self.assertEqual((row["rowid"], row["source_locator"]["rowid"], row["values"]["JobId"]), (7, 7, "7"))

@@ -35,7 +35,6 @@ __all__ = [
     "memory_cap_source",
     "memory_cap_stage_check_row",
     "memory_cap_stage_telemetry_manifest",
-    "peak_memory_rss_bytes",
     "physical_memory_bytes",
     "resolve_memory_cap_bytes",
 ]
@@ -178,16 +177,6 @@ def current_memory_rss_bytes() -> int:
     if sys.platform == "darwin":
         return rss
     return rss * 1024
-
-
-def peak_memory_rss_bytes() -> int:
-    """High-water resident set size of this process (0 when unavailable)."""
-    if sys.platform == "win32":
-        try:
-            return _windows_process_memory()[1]
-        except Exception:
-            return 0
-    return current_memory_rss_bytes()
 
 
 def enforce_memory_cap(stage: str, memory_cap_bytes: int, *, sequence: int = 0) -> dict[str, object]:

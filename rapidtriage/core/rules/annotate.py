@@ -18,7 +18,7 @@ from .values import find_primary_timestamp, iter_scalar_strings, string_or_none
 def annotate_files_payload(payload: MutableMapping[str, object], rule_set: RuleSet) -> MutableMapping[str, object]:
     candidates = [item for item in payload.get("candidates", []) if isinstance(item, dict)]
     evaluator = _RuleEvaluator(rule_set)
-    contexts = [context_from_file_candidate(item) for item in candidates]
+    contexts = (context_from_file_candidate(item) for item in candidates)
     apply_annotation_summary(payload, evaluator.annotate_items(candidates, contexts), rule_set)
     return payload
 
@@ -36,10 +36,10 @@ def annotate_docs_payload(
         if isinstance(item, dict) and item.get("path")
     }
     evaluator = _RuleEvaluator(rule_set)
-    contexts = [
+    contexts = (
         context_from_doc_result(item, candidates_by_path.get(str(item.get("path")), {}), text_by_path=text_by_path)
         for item in results
-    ]
+    )
     apply_annotation_summary(payload, evaluator.annotate_items(results, contexts), rule_set)
     return payload
 
@@ -91,7 +91,7 @@ class StreamingArtifactAnnotator:
 def annotate_timeline_payload(payload: MutableMapping[str, object], rule_set: RuleSet) -> MutableMapping[str, object]:
     events = [item for item in payload.get("events", []) if isinstance(item, dict)]
     evaluator = _RuleEvaluator(rule_set)
-    contexts = [context_from_timeline_event(item) for item in events]
+    contexts = (context_from_timeline_event(item) for item in events)
     apply_annotation_summary(payload, evaluator.annotate_items(events, contexts), rule_set)
     return payload
 

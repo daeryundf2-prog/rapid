@@ -96,6 +96,7 @@ def build_usn_journal_inventory_record(
             "size": stat_result.st_size,
             "modified_at": dt.datetime.fromtimestamp(stat_result.st_mtime, dt.timezone.utc).isoformat(),
             "scan_bytes": len(blob),
+            "scan_truncated": bool(scan_metadata["scan_truncated"] or scan_metadata["record_limit_reached"]),
             "scan_start_offset": scan_metadata["scan_start_offset"],
             "scan_end_offset": scan_metadata["scan_end_offset"],
             "scan_metadata": scan_metadata,

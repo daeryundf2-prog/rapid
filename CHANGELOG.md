@@ -4,6 +4,30 @@
 
 ### Added
 
+- The viewer finds a word in a whole text file, not only in the 2 MB it shows
+  (파일 전체에서 찾기), with progress, cancel and resume; a hit opens in hex at its
+  byte offset. `GET /source-search` decodes text files over 2 MB as the viewer
+  does (UTF-8, CP949, UTF-16/32), returns byte offsets in the source and masked
+  snippets, and names guessed encodings and undecodable bytes. The same release
+  fixes console navigation: byte offsets open in hex, mixed artifact rows are
+  restored by identity, viewer history survives a grid refresh, deleting a case
+  no longer reports an error, the case wizard keeps processing groups, detections
+  open their event, and stopped runs show what they finished.
+- FAT12, FAT16, FAT32 and exFAT partitions of E01 and raw images (USB sticks, SD cards, dashcam
+  cards) are extracted without Sleuth Kit, also when the media has no partition table or the raw
+  image is split into parts. Raw images with an NTFS partition no longer need Sleuth Kit either.
+  Korean long names, 8.3 names (read as code page 949), volume label and file times are kept.
+  Deleted files are recovered on the assumption that their content was stored contiguously and are
+  marked as such. FAT times carry no time zone: `_system/fat_entries.jsonl` lists them as stored, and
+  the report says which zone the copies' file times were read in. Damaged entries (looping or shared
+  cluster chains, sizes past the volume, unreadable sectors) are skipped, counted and named in the
+  warnings. A BitLocker To Go stick is named as encrypted: only its unencrypted reader files are there.
+- The run report names the partitions of an image that were not extracted. An image with NTFS and
+  FAT partitions still extracts the NTFS one unless a start sector is given.
+- Alternate data streams of NTFS images are recovered without Sleuth Kit, up to 1 MB each and
+  50,000 per partition. `Zone.Identifier` rows (where a file was downloaded from) now also appear
+  for E01 and raw images read by the built-in reader. Streams of deleted files are not recovered,
+  and streams over a limit or that cannot be read are counted in the warnings.
 - `rapidtriage report-numbers REPORT.md --case … --manifest … --run-summary …`
   checks a case report's numbers against the records it was made from
   (`rapidtriage/core/report_number_check.py`). The count and size lines the
@@ -33,6 +57,10 @@
   `docs/architecture/textdup-rust-engine.md`, `tests/test_textdup_rust_parity.py`
   (20,000 fuzzed pairs bit-identical to `difflib`) and
   `scripts/textdup-benchmark.py`.
+- `rapidtriage verify <bundle.zip | output folder | audit.json>` recomputes the recorded file
+  hashes and the audit hash chain offline and prints a Korean line per item. It checks integrity,
+  not who made the deliverable. Reviewer bundles record `member_hashes`; the archive's SHA-256 is
+  in `<bundle>.zip.sha256` and the `X-RapidTriage-SHA256` download header.
 - The artifact viewer uses `rapidcore_native` to build JSONL sort indexes and
   scan eligible whole-kind path and time filters. Set
   `RAPIDTRIAGE_VIEWER_SCAN_ENGINE=python` to use the reference scanner. Ready
@@ -64,6 +92,19 @@
   with no evidence content or evidence file names.
 - Prefetch uses the staged rapid-memscan XPRESS Huffman decoder for bounded MAM streams. The Python decoder remains available through `RAPIDTRIAGE_MEMSCAN_ENGINE=python`. The run audit's `memscan` entry reports `segment_scan` and `prefetch_xpress` separately; a residue pass the Rust engine fails partway is recorded only as its Python redo, with the failure as fallback reason, as its rows say.
 - The streaming Prefetch, registry, recent-files and shellbags collectors can use rapidcore for JSONL encoding and profile folding. Select the Python writer with `RAPIDTRIAGE_ROW_ENGINE=python`. A kernel that fails at run time hands the rest of the collection to the Python writer; the artifact summary (`row_kernel_fallback_reason`) and the run audit's `row-pipeline` entry (`executed`, fallback counts) record it. A value a kernel declines (outside the exact JSON shapes it reproduces) is written by the Python reference within the Rust writer and is not counted as a fallback.
+- Self-contained Windows bundle `rapidtriage-<version>-windows-x64.zip`
+  (`scripts/build-windows-bundle.py`): unpack it and start `start-rapidtriage.bat`; no Python,
+  internet or administrator rights needed. `check-rapidtriage.bat` checks the files and runs
+  doctor. `installer.iss` builds a per-user installer from it.
+- `rapidtriage --version`; `/api/health` and doctor show the version too.
+- Mails (EML, EMLX, mbox) and documents inside ZIP files are read without unpacking them: mail
+  rows, search text, timeline events and the viewer use the path `archive.zip::member`. What a ZIP
+  keeps unread (encrypted, damaged, Outlook or nested archives) is reported.
+- The text of mail attachments is searchable, including documents in attached ZIP files. The report
+  counts the attachments and says why the others were not read.
+- `ntfs-meta` works without Sleuth Kit: a built-in reader extracts `$MFT`, `$UsnJrnl:$J` and
+  `$LogFile` from raw and E01 images. Before, only the boot sector was read.
+  A run that read only the start of a large `$MFT` or USN journal now warns and names this analysis.
 - The `herdr-sessions` collector reads terminal layouts, named sessions and recovery
   copies. Each pane identifies its workspace, tab, working directory, worktree and
   detected agent from `session.json`, its `session-snapshots/` and `session-backups/`
@@ -77,6 +118,11 @@
   last 8,192 characters. It also reports pane starts and exits, workspace, tab, save
   and API events, warnings, plugins, storage settings and the last detection-rule
   check. See `docs/ai-agent-artifacts.md` (#87).
+- Mail and rows inside Takeout and other export ZIPs are read up to 200,000 messages per mbox
+  (was 50; 200 for a loose mbox) and 200,000 CSV or JSON rows; CP949 and UTF-16 files are read,
+  with the encoding on each row. SRUM is read up to 1,000,000 rows (was 20,000).
+- A file that could not be read, or was cut at a limit, appears with its Korean reason and next
+  step as a `collection-error` row, in the run summary and in the report.
 - The `orca-bots` collector reads `profiles/<id>/profile-state.db`, legacy
   `orca-data.json` and bot homes in `.orca/bots`. Records cover bot identity, agent,
   model, permission mode, request channels, chat session and member count.
@@ -97,6 +143,8 @@
   accepts `auto` (default), `python` or `rust`. Doctor reports the build, and the run
   receipt records which backend processed the images. See the
   [media scan engine notes](docs/architecture/media-scan-rust-engine.md).
+- `POST /api/run-output-check` names the output folder a run would use, whether it can be written
+  and how much space is free. A run start refuses an unwritable folder the same way.
 - Collection can share one file index among a run's stages and providers. Set
   `RAPIDTRIAGE_COLLECTION_INDEX=1` to opt in. Its default scanner is Python,
   and `RAPIDTRIAGE_COLLECT_ENGINE=rust` selects the optional native scanner.
@@ -105,6 +153,10 @@
   before reading, retain partial directory results and report changed inputs. Reads
   and full-file hashes are deferred until needed. Resume can discover delta scopes
   added since the previous run (#130).
+- Korean user manual (`docs/rapidtriage-user-guide-ko.md`), served at `/manual` while Rapid runs,
+  without a token or internet. `scripts/build-user-manual.py` builds the page.
+- `GET` and `PUT /api/telemetry/settings` show and change local usage recording. An environment
+  variable that decides it locks the setting.
 - Console 계열 개요 (craft-study S1) on the 접수 dashboard, under 날짜별 활동: one small multiple
   per artifact family (browser, EVTX …; files and documents as themselves) — name, timeline event
   count, one mini bar per day (month / bucket past that) on the case's common axis (display zone;
@@ -366,6 +418,29 @@
 
 ### Changed
 
+- A run writes `rapidtriage-docs-index.json` only with `rapidtriage run --docs-index`
+  (API `docs_index: true`). It was built in memory on every run although only
+  `docs-index-search` reads it; console and unified search use the case DB. Scripts that
+  read this file must add the option. The fingerprint, docs, files and timeline stages can
+  now be cancelled while they run: they keep what they had (`plan_status: partial`),
+  `--resume` rebuilds them, and progress shows file counts. Binary checks, SQLite header and
+  freelist reads, browser AI storage and large JSON/JSONL event log exports no longer load
+  the whole file.
+- The run report, timeline report, case report (Markdown, HTML, DOCX, PDF), 감정서 draft and reviewer
+  bundle page are written in Korean and use the console's words for modes, warning levels and steps
+  (`전체 처리`, `알림`, `누락 위험 점검`). Processing warnings left out of a report are counted. JSON
+  and CSV keep their field names and codes.
+  "Validated" now needs a comparison with another tool: its name, its version and the SHA-256 of its
+  output file, which is hashed again. Rapid's own fixtures, benchmarks and outputs no longer count,
+  and a carved file whose signature or length matched is `partial`. `validated_missing` says in
+  Korean what is absent.
+- The console shows less at once. 접수 leads with 먼저 할 일, 브리핑 and 사건 개요, then the
+  case cards (공개 사항, 증거 소스, 케이스 요약 노트 and 키워드 일치 start folded), and its header
+  links the number of processing warnings to 처리. 처리 lists what went wrong before the plan and
+  folds a plan whose every task finished; a failed, partial or cancelled task keeps it open.
+  보고 is one page without a left panel, and 내보내기 이력 lists every file in the run's output
+  folder, 전체 아티팩트 included, not only this session's. 보고서용 열로 보기 is in 열 설정, and
+  the case picker starts, imports, switches and deletes cases.
 - `near:(a, b, n)` search walks the two phrases' hits in text order and stops at the first
   pair within `n` words, instead of indexing every word of each candidate row. Results are
   unchanged (`tests/test_search_query.py` compares it with the word-index definition);
@@ -381,12 +456,21 @@
   `RAPIDTRIAGE_ALLOWED_HOSTS`. A 500 response gives the `crash_id` only; the crash
   report's local path is no longer sent to the client (read it through
   `/api/crash-reports/{crash_id}`).
+- Case reports state the tool version and source digest, the engines that ran, the source hash,
+  time zones, caps and truncations, and failed, partial and skipped steps. A value with no record
+  is written as "알 수 없음(기록 없음)". The 감정서 draft states only recorded facts and says when a
+  list is cut to 50 items. The reviewer bundle uses the real run summary and says that it holds no
+  evidence files.
+- PDF reports wrap by measured width, so hashes and long Korean lines no longer run off the page.
+  Tables are drawn as tables in HTML, DOCX and PDF.
 - `qc-runs/` (May 2026 macOS QC records) and `SPEED-REPORT2.md` are removed; they held
   local machine paths. `PROJECT_STATUS.md` now describes the current state only.
 - Starting Rapid twice on one port ends the second start with a message before it opens the run
   list. The browser opens once the server answers.
 - Image arrays read pixels through Pillow's `get_flattened_data` when it exists
   (`getdata` is deprecated for removal in Pillow 14).
+- The source launcher uses pip and the internet only when the installed version or a dependency
+  does not match.
 - Several Python parsers avoid repeated work; output is byte-identical (old-vs-new
   parity tests `tests/test_perf_parity_*.py`). ESE string scans stop at their cap
   instead of decoding the whole 8 MiB window (1.19 s → 0.002 s per scan). MFTECmd
@@ -398,12 +482,18 @@
   each row and own editable copies of the cached schema matrix. APK string pivots
   lowercase each entry once.
 
+- A run no longer writes its output inside the evidence folder. `--allow-output-in-evidence`
+  (`allow_output_in_evidence`) overrides this for a run that is not read-only.
+- Case DBs have schema version 2. An older DB is backed up beside itself (`.schema-v1-<time>.bak`)
+  and upgraded in one transaction; a DB from a newer version is refused and left unchanged.
 - The gallery supports adjustable tile sizes, keyboard navigation and verdicts,
   including clearing a judged selection before advancing. It pages automatically up to
   a bound, identifies the last loaded tile and loads further pages on request. Videos
   use first-frame posters in a separate queue. The server limits frame size, decode
   time and simultaneous decodes and caches posters under the run output. An unavailable
   poster leaves a placeholder without downloading the full video (#149, #151).
+- README starts with a Korean section for analysts. The English guide no longer describes screens
+  that were removed.
 - Common row and viewer actions, including citation copying, remain on the first menu
   level. Advanced actions open a submenu that retains the same target. The search
   field, tree filter, help and run controls identify their scope (#148). Artifact
@@ -685,6 +775,34 @@
 
 ### Removed
 
+- `rapidtriage-portable.zip`: it held no program. The Windows bundle replaces it.
+- Everything that only described or graded the product itself: 27 commands
+  (`commercial-readiness`, `forensic-validation-*`, `confidence-dashboard`,
+  `parser-explainability`, `validation-diff-runners`, `final-qc-report`,
+  `rearchitecture-status`, `enterprise-policy`, `taxonomy-audit`,
+  `large-case-readiness`, `stress-plan`, `sqlite-fts-benchmark`,
+  `browser-stress`, `macos-live-smoke`, `columnar-benchmark`,
+  `columnar-convert`, `normalize`, `plugins`, `e01-smoke`, `e01-known-answer`,
+  `usn-state-replay-template`), 7 API routes that returned fixed readiness
+  text, the readiness manifests of a release, and 173 finished plans, trackers
+  and screenshots under `docs/`. Collection, parsing, hashes, audit records,
+  warnings and stored cases are unchanged. `rapidtriage --help` now lists the
+  commands in Korean in the order of an examination and leaves out release
+  checks, which still run. The run and timeline reports are in Korean, name
+  collectors without rows on one line and put warnings first; the summary and
+  timeline JSON keep their fields, while step warning messages are Korean.
+
+- Console parts an examination does not need: 먼저 볼 것, 계열별 원시 집계 and 날짜별 활동 on
+  접수, the cards 아티팩트 범주 · 계열별 행 수 · 케이스 처리 세부 · 태그 및 리뷰 상태 · 시작할 곳 and
+  the card menu (숨기기), 행(카드) 보기 (Alt+Shift+5), 클래식 분할 (`), 기준선 저장·비교 in the
+  histogram, 환경 점검, 화면 설정 (the colour mode menu stays), 수집 계획 미리보기, the
+  AI에게 맡기기 text, the list footer's 진단 and the key hints on the landing and status bar. A
+  saved link with `view=cards` opens the column view. `rapidtriage doctor` and
+  `rapidtriage collect-plan` are unchanged.
+- API routes only those parts called: `GET /api/runs/{run_id}/artifact-family-counts`,
+  `GET /api/runs/{run_id}/histogram`, `GET /api/runs/{run_id}/issues` (use `/problems`),
+  `GET|POST /api/cases/{case_id}/histogram-baselines`, `GET /api/collect/profiles` and
+  `POST /api/collect/plan`. Baselines already saved in a case database stay in it.
 - Root-level legacy scripts outside the package: the old dashcam renamer and
   ingester (`dashcam-rename` and `dashcam-ingest` replace them), `hash_videos.py`,
   `requirements-rename-dashcam.txt` (the `[dashcam]` extra replaces it) and the
@@ -707,10 +825,17 @@
 
 ### Fixed
 
+- Rapid starts from a folder with Korean characters in its path on Python 3.11.
+- One user folder that cannot be read no longer ends a collector: the next user is collected and
+  the folder is reported.
+- Mails appear in the timeline. Mail headers and bodies stored as Korean bytes without a charset
+  label are readable, and named or inline parts without `Content-Disposition` count as attachments.
 - Event logs no longer crash the program on Python 3.11.0–3.11.4. `mmap.find` in those releases
   reads one byte past the searched range (CPython gh-105235), which killed the process on an
   undamaged EVTX whose last 64 KiB chunk was preallocated and empty, on records whose declared
   size runs past the file, and on some `.evt`, PDF, JPEG and HEIC files.
+- One damaged NTFS record that asks for an absurdly large read no longer stops the extraction of a
+  whole E01 image. The record is skipped, counted (`refused_reads`) and named in the run's warnings.
 - EVTX records decoded without the Rust engine's object model no longer take a template from the
   previous chunk. Records of different chunks whose templates sit at the same offset showed the
   first chunk's channel and other template fields.
@@ -742,6 +867,8 @@
   silently a non-match; it is now counted as partly checked: `search/query` reports
   `truncated` with a warning and `search/count` sets `count_exact: false`.
 
+- `case-backup` includes verdicts that were still in the WAL, and `case-restore` checks the content
+  it restored. Case DBs open from folders with `#`, `%` or `?` in their name.
 - PDF text of composite (Type0) fonts without a `/ToUnicode` CMap is recovered where a
   standard or the embedded font defines it (`rapidtriage/core/pdf_cid.py`), instead of
   being dropped: predefined CJK CMaps (`UniKS-UCS2-H` and the other `Uni*-UCS2/UTF16/UTF8/UTF32`,
@@ -756,6 +883,16 @@
   document says so: `text_reason`/warning `glyph-only: … 글리프 N개 …` on `ok` and `no-text`
   rows. RapidTriage's own case report PDF (`UniKS-UCS2-H`) is now searchable in docs.
 
+- `enterprise-policy` reported telemetry as disabled while local usage recording was on. It now
+  reports the real state and that nothing is uploaded; the control `telemetry_disabled` is now
+  `telemetry_uploads_disabled`.
+- Rows read from SQLite cite the hash of the copy they were read from, and name the WAL when it was
+  read too. A registry hive, cloud-sync database or iOS `Manifest.db` that cannot be read gives an
+  error row instead of being dropped or listed as encrypted.
+- Private SQLite copies stay off the evidence volume: with no other temporary folder they go to a
+  folder inside the run output that is removed afterwards.
+- The server's search index does not open documents outside the allowed roots and counts those it
+  left out. Case DB import records encrypted and unsupported documents as not indexed.
 - Private snapshot copies of evidence (large MBOX, Volatility, APK and archive inputs, synthetic
   media, MFT/USN exports) go outside the run's evidence root also when the run builds no
   collection index, which is the default. Before, only the file's own folder was avoided, so a

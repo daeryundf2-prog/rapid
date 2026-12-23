@@ -3,16 +3,15 @@
 from __future__ import annotations
 
 import contextlib
-import datetime as dt
 import re
 import struct
 import zipfile
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Iterable, Mapping
 from pathlib import Path
 from zipfile import ZipInfo
 
 from ...core.models import ArtifactRecord
-from ...core.zip_names import ZIP_DIRECTORY_ERRORS, zip_entry_name
+from ...core.zip_names import ZIP_DIRECTORY_ERRORS, zip_datetime_iso, zip_entry_name
 from .._shared import HashedSnapshot, hashed_snapshot, read_prefix
 from .._walk import sorted_evidence_files
 from .constants import (
@@ -303,7 +302,7 @@ def zip_entry_profile(info: ZipInfo, index: int) -> dict[str, object]:
         "path_traversal_risk": traversal,
         "executable_or_script": executable,
         "nested_archive": nested,
-        "last_modified": zip_datetime_to_iso(info.date_time),
+        "last_modified": zip_datetime_iso(info),
         # ZIP DOS date/time has no zone: it is the writer's local wall clock.
         "timezone": "local-unknown",
         "crc32": f"{info.CRC:08x}",
@@ -390,11 +389,3 @@ def archive_format_hint(path: Path) -> str:
     if suffix in EXTENDED_ARCHIVE_FORMATS:
         return EXTENDED_ARCHIVE_FORMATS[suffix]
     return suffix.lstrip(".")
-
-
-def zip_datetime_to_iso(value: Sequence[int]) -> str:
-    try:
-        year, month, day, hour, minute, second = [int(part) for part in value[:6]]
-        return dt.datetime(year, month, day, hour, minute, second).isoformat()
-    except (TypeError, ValueError):
-        return ""

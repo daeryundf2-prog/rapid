@@ -5,7 +5,6 @@ export type CaseDialogName =
   | "run"
   | "import"
   | "picker"
-  | "doctor"
   | "report"
   | "delete"
   // Case intake (AXIOM adoption E1).

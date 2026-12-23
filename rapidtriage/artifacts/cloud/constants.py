@@ -11,12 +11,14 @@ CLOUD_JSON_SUFFIXES = {".json"}
 CLOUD_CSV_SUFFIXES = {".csv"}
 CLOUD_ARCHIVE_SUFFIXES = {".zip"}
 CLOUD_ARCHIVE_ENTRY_LIMIT = 1000
-CLOUD_ARCHIVE_PARSE_ENTRY_LIMIT = 25
-CLOUD_ARCHIVE_PARSE_ENTRY_MAX_BYTES = 8 * 1024 * 1024
-CLOUD_ARCHIVE_JSON_ROW_LIMIT = 100
-CLOUD_ARCHIVE_CSV_ROW_LIMIT = 100
-CLOUD_CSV_ROW_LIMIT = 1000
-CLOUD_ARCHIVE_MBOX_MESSAGE_LIMIT = 50
+CLOUD_ARCHIVE_PARSE_ENTRY_LIMIT = 50_000
+CLOUD_ARCHIVE_JSON_MAX_BYTES = 64 * 1024 * 1024
+CLOUD_ROW_LIMIT = 200_000
+CLOUD_ARCHIVE_RATIO_FREE_BYTES = 64 * 1024 * 1024
+CLOUD_ARCHIVE_MAX_RATIO = 200
+CLOUD_ARCHIVE_TOTAL_FREE_BYTES = 1024 * 1024 * 1024
+CLOUD_ARCHIVE_PARSED_SUFFIXES = {".mbox", ".json", ".csv"}
+CLOUD_ARCHIVE_UNPARSED_MAIL_SUFFIXES = {".pst", ".ost", ".msg", ".ics"}
 CloudGap = tuple[list[str], str]
 CLOUD_NATIVE_CAPABILITIES = {
     "google_takeout_location_activity_import": True,
@@ -240,7 +242,6 @@ CLOUD_NO_EXPORT_ROOT_NOTICE = "클라우드 내보내기 루트 없음"
 # Browser profiles, extension trees and application caches are never a
 # provider export, whatever their JSON keys look like.
 CLOUD_EXCLUDED_SEGMENTS = {"appdata", "user data"}
-CLOUD_ZIP_DOS_TIMEZONE = "local-unknown"
 CLOUD_SIGNATURE_HEAD_BYTES = 64 * 1024
 CLOUD_DIRECTORY_SIGNATURE_NAMES = {"archive_browser.html", "manifest.xml", "users.json", "channels.json"}
 TAKEOUT_SPLIT_ARCHIVE_RE = re.compile(r"^takeout-\d{8}t\d{6}z-\d+\.zip$", re.IGNORECASE)

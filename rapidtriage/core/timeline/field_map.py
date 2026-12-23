@@ -58,6 +58,9 @@ _BROWSER_FIELDS: tuple[TimelineField, ...] = (
 # artifact_type -> fields that are evidence timestamps. Types not listed emit
 # no events (their unmapped timestamp-like fields are counted in the summary).
 TIMELINE_FIELD_MAP: dict[str, tuple[TimelineField, ...]] = {
+    # WHY: RFC 5322 3.6.1 lets the sender write Date; one without an offset (-0000) is a wall clock of unknown zone.
+    "email-message": (F("sent_at", "sent", timezone=""),),
+    "cloud-mail": (F("timestamp", "sent", timezone=""),),
     "macos-knowledgec-event": (F("start_at", "started"), F("end_at", "ended")),
     "linux-journald-entry": (F("timestamp", "logged"),),
     # WHY: evidence time: auth.log rows carry one only when syslog wrote RFC 3339; a BSD syslog time has no year.

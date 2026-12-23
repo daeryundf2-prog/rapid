@@ -7,8 +7,6 @@ output/
 rapidtriage-windows-smoke/
 rapidtriage-macos-linux-smoke/
 qc-runs/
-rapidtriage-taxonomy-audit.json
-commercial-readiness/
 rapidtriage-validation/
 rapidtriage-benchmark/
 rapidtriage-sample/

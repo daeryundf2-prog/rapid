@@ -13,16 +13,16 @@ from datetime import datetime
 from email import policy
 from email.message import EmailMessage
 from pathlib import Path
-from unittest import mock
 
 from rapidtriage.api.app.email.messages import (
     read_email_messages_with_diagnostics,
     summarize_email_message,
 )
 from rapidtriage.api.app.runops.source_search import build_source_search
+from rapidtriage.artifacts._mbox import MboxReader
 from rapidtriage.artifacts.cloud.mail import (
     extract_email_text_body,
-    extract_mbox_message_rows,
+    mbox_message_row,
     normalize_cloud_mail,
 )
 from rapidtriage.artifacts.email import attachment_summaries, sources
@@ -46,6 +46,10 @@ from tests.email_pst_fixtures import write_item
 
 def parse(raw: bytes) -> EmailMessage:
     return email.message_from_bytes(raw, policy=policy.default)  # type: ignore[return-value]
+
+
+def cloud_mbox_rows(data: bytes) -> list[dict[str, object]]:
+    return [mbox_message_row(message.raw) for message in MboxReader(io.BytesIO(data), message_limit=10)]
 
 
 KOREAN_BODIES = {
@@ -96,7 +100,7 @@ class BodyTests(unittest.TestCase):
                 row = next(iter(sources.collect_mbox(path))).details
                 self.assertEqual((row["subject"], row["body_preview"]), (text, text))
                 self.assertEqual([entry["filename"] for entry in row["attachments"]], ["똠.zip"])
-                cloud = extract_mbox_message_rows(raw)[0]
+                cloud = cloud_mbox_rows(raw)[0]
                 self.assertEqual((cloud["subject"], cloud["body"].strip()), (text, text))
                 pst = normalize_readpst_tree(Path(tmp), base={"source_path": "m.pst"})[0][0].details
                 self.assertEqual((pst["subject"], pst["body_preview"], pst["attachments"][0]["filename"]), (text, text, "똠.zip"))
@@ -167,7 +171,7 @@ class BodyTests(unittest.TestCase):
                     next(iter(sources.collect_mbox(path))).details,
                     normalize_readpst_tree(Path(tmp), base={"source_path": "m.pst"})[0][0].details,
                     summarize_email_message(viewer, 1, source_path=path),
-                    normalize_cloud_mail(extract_mbox_message_rows(raw)[0], source_path="a.mbox"),
+                    normalize_cloud_mail(cloud_mbox_rows(raw)[0], source_path="a.mbox"),
                 )
                 for row in rows:
                     self.assertEqual(row["body_unknown_charsets"], [reported])
@@ -205,7 +209,7 @@ class AttachmentTests(unittest.TestCase):
         entries = attachment_summaries(parse(raw), raw=raw)
         self.assertEqual([(entry["filename"], entry["content_type"], entry["inline"]) for entry in entries], [("", "application/pdf", False), ("", "image/png", True)])
         self.assertEqual(entries[0]["sha256"], hashlib.sha256(b"%PDF").hexdigest())
-        self.assertEqual(extract_mbox_message_rows(b"From a\n" + raw)[0]["attachmentCount"], 2)
+        self.assertEqual(cloud_mbox_rows(b"From a\n" + raw)[0]["attachmentCount"], 2)
 
     def test_a_mail_that_is_one_file_lists_that_file(self) -> None:
         for head, expected in (
@@ -283,7 +287,7 @@ class DateTests(unittest.TestCase):
                 if not suffix:
                     stored = f"Mon, 04 Mar 2024 01:02:03 {zone}".strip()
                     self.assertEqual((row["date"], row["email_thread_profile"]["date_raw"]), (stored, stored))
-                    self.assertEqual(extract_mbox_message_rows(raw)[0]["date"], stored)
+                    self.assertEqual(cloud_mbox_rows(raw)[0]["date"], stored)
                 self.assertEqual(normalize_readpst_tree(Path(tmp), base={"source_path": "m.pst"})[0][0].details["date"], "2024-03-04T01:02:03" + suffix)
                 item = write_item(Path(tmp) / "Message00001", {"InternetHeaders.txt": raw.split(b"\n", 1)[1]})
                 self.assertEqual(pffexport_message(item, folder="", deleted="")["date"], "2024-03-04T01:02:03" + suffix)
@@ -291,33 +295,35 @@ class DateTests(unittest.TestCase):
 
 class MailboxTests(unittest.TestCase):
     def test_message_limit_keeps_offsets_of_the_first_messages(self) -> None:
-        """RFC 4155: each chunk starts at its ``From `` line; the offset is the byte position in the file."""
+        """RFC 4155: a message starts after its ``From `` line; the offset is the byte position in the file."""
         data = "From a\nSubject: 한글\n\nx\n>From y\n\nFrom b\nSubject: two\n\ny\n\nFrom c\nSubject: three\n\nz\n".encode()
-        chunks = list(sources.iter_mbox_chunks(io.BytesIO(data)))
-        self.assertEqual([offset for offset, _chunk in chunks], [0, data.index(b"From b"), data.index(b"From c")])
-        self.assertEqual(b"\n".join(chunk for _offset, chunk in chunks), data)
-        with mock.patch.object(sources, "MAX_MBOX_MESSAGES", 2):
-            self.assertEqual(list(sources.iter_mbox_chunks(io.BytesIO(data))), chunks[:2])
+        messages = list(MboxReader(io.BytesIO(data), message_limit=10))
+        self.assertEqual([message.offset for message in messages], [data.index(line) + 7 for line in (b"From a", b"From b", b"From c")])
+        self.assertIn(b"\n>From y\n", messages[0].raw)
+        cut = MboxReader(io.BytesIO(data), message_limit=2)
+        self.assertEqual((list(cut), cut.read, cut.total), (messages[:2], 2, 3))
 
-    def test_document_text_of_a_large_mailbox_names_the_messages_it_left_out(self) -> None:
-        for count, unread in ((25, 0), (28, 3)):
-            with self.subTest(count=count), tempfile.TemporaryDirectory() as tmp:
-                path = Path(tmp) / "a.mbox"
-                path.write_text("\n".join(f"From a\nSubject: mail-{index}\n\nx\n" for index in range(1, count + 1)), encoding="utf-8")
-                result = extract_document_text(path, "mbox")
-                row = run_docs_search(Path(tmp), ["mail-25"])["candidates"][0]
-                self.assertEqual((result.status, "mail-25" in result.text, "mail-26" in result.text), ("ok", True, False))
-                self.assertEqual((row["text_status"], row["matched"], row["text_reason"]), ("ok", True, result.reason))
-                preview = build_source_read_preview(path, max_chars=20_000, hex_bytes=16)
-                search = build_source_search(path, ["mail-28"])
-                self.assertEqual((preview["truncated"], search["truncated"]), (bool(unread), bool(unread)))
-                self.assertEqual(search["matches"], [])
-                if unread:
-                    self.assertEqual((preview["message"], search["message"]), (result.reason, result.reason))
-                    self.assertIn(f"{unread}통", result.reason)
-                    self.assertEqual(result.warnings, [result.reason])
-                else:
-                    self.assertEqual((result.reason, result.warnings), ("", []))
+    def test_every_message_of_a_large_mailbox_is_searchable(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "a.mbox"
+            path.write_text("\n".join(f"From a\nSubject: mail-{index}\n\nx\n" for index in range(1, 61)), encoding="utf-8")
+            result = extract_document_text(path, "mbox")
+            self.assertEqual((result.status, result.text.count("Subject: mail-"), result.reason), ("ok", 60, ""))
+            self.assertTrue(run_docs_search(Path(tmp), ["mail-60"])["candidates"][0]["matched"])
+            self.assertIn("mail-60", build_source_read_preview(path, max_chars=20_000, hex_bytes=16)["text"])
+            self.assertEqual(len(build_source_search(path, ["mail-60"])["matches"]), 1)
+
+    def test_text_of_a_mail_that_is_one_file_is_searchable(self) -> None:
+        """RFC 2045 5: a message without a multipart body can be one file."""
+        body = base64.b64encode("계약 조항".encode())
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "a.eml"
+            path.write_bytes(
+                b"Subject: x\nMIME-Version: 1.0\nContent-Type: application/octet-stream; name=a.txt\nContent-Transfer-Encoding: base64\n\n" + body
+            )
+            result = extract_document_text(path, "eml")
+        self.assertIn("계약 조항", result.text)
+        self.assertEqual([(entry["name"], entry["status"]) for entry in result.attachments], [("a.txt", "ok")])
 
     def test_takeout_mailbox_rows(self) -> None:
         data = (
@@ -326,7 +332,7 @@ class MailboxTests(unittest.TestCase):
             b"--M\r\nContent-Type: application/pdf; name=a.pdf\r\n\r\n%PDF\r\n--M--\r\n\r\n"
             b"From 2@xxx Tue Mar 05 01:02:03 +0000 2024\r\nSubject: Re: two\r\nIn-Reply-To: <1@example.com>\r\nReferences: <0@example.com>\r\n <1@example.com>\r\n\r\ntwo\r\n"
         )
-        first, second = extract_mbox_message_rows(data)
+        first, second = cloud_mbox_rows(data)
         self.assertEqual((first["subject"], first["body"].strip(), first["attachmentCount"]), ("한글", "one", 1))
         self.assertEqual((second["body"].strip(), second["attachmentCount"]), ("two", 0))
         self.assertEqual(second["gmailThreadProfile"]["thread_root_id"], "<0@example.com>")

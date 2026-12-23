@@ -25,10 +25,6 @@ It does not contain evidence images, recovered files, external tool exports, or 
 
 ## Current Evidence Boundary
 
-- Existing internal fixture evidence: `docs/validation/rapidtriage-core-forensics-021-025-known-answer.json`
-- Existing hard blocker: `docs/validation/release-hard-blockers-2026-05-31.md`
-- Existing design authority: `docs/plans/rapidforensic-recovery-engine-prd.md`
-- Existing test authority: `docs/plans/rapidforensic-recovery-engine-test-spec.md`
 - This directory adds corpus design only.
 
 The internal `core-forensics-022-e01-fixture` dataset is useful for smoke and contract checks, but it is not a replacement for real or approved lab E01/Ex01 known-answer evidence.
@@ -157,7 +153,7 @@ This directory currently satisfies `Designed` for external T1 E01/Ex01 execution
 1. Create one minimal synthetic E01 and one minimal synthetic Ex01 lab image outside Git.
 2. Populate a `truth-manifest-schema-v1` JSON manifest for each image.
 3. Run `python scripts/known-answer-qc.py --manifest <manifest.json>` before executing tool comparisons.
-4. Run `rapidtriage e01-smoke` and `rapidtriage e01-hash` against each image.
+4. Run `rapidtriage run` and `rapidtriage e01-hash` against each image.
 5. Export trusted reference rows using libewf, Sleuth Kit, and at least one independent reviewer or vendor workflow.
 6. Run `rapidtriage image-workflow-validate`, `rapidtriage cross-tool-validate`, and `rapidtriage known-answer-qc`.
 7. Attach pass/fail outputs and review signoffs before changing any release blocker status.

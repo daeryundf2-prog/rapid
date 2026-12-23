@@ -6,7 +6,7 @@ import {
   type SourceMetadata,
   type SourcePreview,
 } from "../../api/viewer";
-import { CLASSIC_COLLAPSE_REASON, collapseViewerPane } from "../../commands/builtin";
+import { collapseViewerPane } from "../../commands/builtin";
 import { runCommand as runShellCommand } from "../../commands/registry";
 import { MiddlePath } from "../../components/MiddlePath";
 import type { Command } from "../../contracts/command";
@@ -14,11 +14,11 @@ import { Icon } from "../../icons";
 import { useAppStore } from "../../state/store";
 import { FlagBanner } from "../flags/FlagCell";
 import { currentTimezone } from "../grid/columns/common";
-import { useViewPrefs } from "../review/viewPrefs";
 import {
   acknowledgeViewerFocus,
   dispatchCommand,
   getCommand,
+  requestViewerFocus,
   setViewerTarget,
   useCommandContext,
   useCommandsVersion,
@@ -55,8 +55,6 @@ export const AUTO_HASH_MAX_BYTES = 32 * 1024 * 1024;
 
 export function Viewer({ drawer = false }: { drawer?: boolean } = {}) {
   const target = useViewerTarget();
-  // 클래식 분할 always shows the viewer: 뷰어 접기 says why instead of hiding it unseen.
-  const classicSplit = useViewPrefs((s) => s.classicSplit);
   const row = useViewerRowContext();
   const focusSeq = useViewerFocusRequest();
   // What the row still lacks (the 레코드 JSON 복사 command refuses a partial record).
@@ -318,18 +316,16 @@ export function Viewer({ drawer = false }: { drawer?: boolean } = {}) {
           </button>
         )}
         {drawer ? null : (
-          <DisabledReason reason={classicSplit ? CLASSIC_COLLAPSE_REASON : undefined}>
-            <button
-              type="button"
-              className="viewer-icon-button"
-              aria-label="뷰어 접기"
-              title={classicSplit ? undefined : "뷰어 접기"}
-              data-testid="viewer-collapse"
-              onClick={collapseViewerPane}
-            >
-              <Icon name="chevron-right" />
-            </button>
-          </DisabledReason>
+          <button
+            type="button"
+            className="viewer-icon-button"
+            aria-label="뷰어 접기"
+            title="뷰어 접기"
+            data-testid="viewer-collapse"
+            onClick={collapseViewerPane}
+          >
+            <Icon name="chevron-right" />
+          </button>
         )}
       </div>
       {target && row ? <DetailContext row={row} runId={target.runId} /> : null}
@@ -392,6 +388,10 @@ export function Viewer({ drawer = false }: { drawer?: boolean } = {}) {
             terms={terms}
             onComputeHash={() => {
               ensureSha256().catch((error: unknown) => announce(`해시 계산 실패: ${errorText(error)}`));
+            }}
+            onOpenHex={(offset, length = 1) => {
+              openRecordLocation({ kind: "hex", offset, length });
+              requestViewerFocus();
             }}
             onOpenPath={openGalleryPath}
             onCopy={copyAndAnnounce}

@@ -7,6 +7,7 @@ import json
 from pathlib import Path
 
 from ..core.audit import audit_path_for, write_audit_record
+from ..core.collection_index import scratch_outside
 from ..core.docs import write_result
 from ..core.evidence import identify_evidence
 from ..core.indicators import IndicatorSummaryError, build_indicator_summary
@@ -42,14 +43,15 @@ def handle_timeline(args: argparse.Namespace, parser: argparse.ArgumentParser, r
             else output.with_name(f"{output.stem}-report.md")
         )
         try:
-            payload = run_timeline(
-                root=root,
-                input_kind=args.input_kind,
-                files_inputs=[Path(value) for value in (args.files or [])],
-                docs_inputs=[Path(value) for value in (args.docs or [])],
-                artifacts_inputs=[Path(value) for value in (args.artifacts or [])],
-                rule_set=rule_set,
-            )
+            with scratch_outside(root, output.parent):
+                payload = run_timeline(
+                    root=root,
+                    input_kind=args.input_kind,
+                    files_inputs=[Path(value) for value in (args.files or [])],
+                    docs_inputs=[Path(value) for value in (args.docs or [])],
+                    artifacts_inputs=[Path(value) for value in (args.artifacts or [])],
+                    rule_set=rule_set,
+                )
         except TimelineError as exc:
             parser.error(str(exc))
         write_result(payload, output)
@@ -76,10 +78,10 @@ def handle_timeline(args: argparse.Namespace, parser: argparse.ArgumentParser, r
             ],
             output_files=[("timeline-json", output), ("timeline-report", report_output)],
         )
-        print(f"Saved timeline JSON: {output}")
-        print(f"Saved timeline report: {report_output}")
-        print(f"Saved audit JSON: {audit_output}")
-        print(f"Events: {payload['summary']['event_count']}")
+        print(f"타임라인(JSON): {output}")
+        print(f"타임라인 보고서: {report_output}")
+        print(f"감사 기록(JSON): {audit_output}")
+        print(f"이벤트 수: {payload['summary']['event_count']}")
         return 0
 
 

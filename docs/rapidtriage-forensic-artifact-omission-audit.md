@@ -6,7 +6,7 @@ single-case forensic workbench expectation and marks items that are absent, shal
 ## Current Implementation Evidence
 
 - Artifact collectors discovered from `rapidtriage.artifacts.artifact_collectors()`: 21.
-- Static and registry-declared `artifact_type` values discovered by `taxonomy-audit`: 130.
+- Static and registry-declared `artifact_type` values found by that audit: 130.
 - Main collector families:
   - `android-apk`
   - `browser`
@@ -117,28 +117,3 @@ the following exist:
 3. A report citation records source path, hash, parser version, offset or stable row locator, and limitation text.
 4. Tests cover normal, corrupt, deleted/slack, and large-case behavior where applicable.
 5. At least one known-answer or trusted-tool diff validates the parser output.
-
-Rapid now includes a machine-readable taxonomy guardrail:
-
-```bash
-rapidtriage taxonomy-audit --output rapidtriage-taxonomy-audit.json
-rapidtriage taxonomy-audit --strict
-```
-
-The audit compares target forensic artifact families against actual collectors, static `artifact_type` rows, viewer
-markers, tests, documentation markers, and external blockers. The default mode writes a report; `--strict` returns a
-non-zero exit code while any taxonomy target remains incomplete.
-
-Current guardrail status after the first closure pass:
-
-- Taxonomy targets: 51.
-- Covered bindings: 51.
-- Partial bindings: 0.
-- Missing bindings: 0.
-- Collector families: 21.
-- Static and registry-declared artifact types: 130.
-
-## Recommended Next Implementation Step
-
-Use `taxonomy-audit` as the queue generator. Pick the highest-priority `missing` or `partial` target, add the real
-collector/parser/viewer/test/documentation bindings, rerun the audit, and only then promote the target's status.

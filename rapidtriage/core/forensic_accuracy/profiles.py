@@ -2,41 +2,11 @@
 
 from __future__ import annotations
 
-import datetime as dt
 from collections.abc import Mapping
 
 from .items import CORE_FORENSIC_ACCURACY_ITEMS
 
 CORE_FORENSIC_ACCURACY_VERSION = "core-forensics-accuracy-v1"
-
-
-def build_core_forensics_accuracy_profiles() -> dict[str, object]:
-    profiles = [build_accuracy_profile(item) for item in CORE_FORENSIC_ACCURACY_ITEMS]
-    return {
-        "version": CORE_FORENSIC_ACCURACY_VERSION,
-        "generated_at": dt.datetime.now(dt.timezone.utc).isoformat(),
-        "scope": "#1-#120 validation and accuracy reinforcement",
-        "profile_count": len(profiles),
-        "commercial_gap_ids": [f"#{item['number']}" for item in profiles],
-        "status": "accuracy-profiles-ready",
-        "release_gate": "Each #1-#120 parser/legal/operations claim must attach pass/fail evidence against its profile before report-grade wording.",
-        "profiles": profiles,
-    }
-
-
-def build_core_forensics_known_answer_template() -> dict[str, object]:
-    profiles = [build_accuracy_profile(item) for item in CORE_FORENSIC_ACCURACY_ITEMS]
-    return {
-        "version": CORE_FORENSIC_ACCURACY_VERSION,
-        "status": "template-not-run",
-        "item_count": len(profiles),
-        "instructions": [
-            "Replace source/evidence_paths with real corpora before using this as validation evidence.",
-            "Keep status as not-run/open/fail until every required check has observed evidence.",
-            "Only status=pass datasets with present evidence paths can satisfy commercial-readiness validation gates.",
-        ],
-        "datasets": [known_answer_dataset_for_profile(profile) for profile in profiles],
-    }
 
 
 def build_accuracy_profile(item: Mapping[str, object]) -> dict[str, object]:
@@ -80,26 +50,6 @@ def build_accuracy_profile(item: Mapping[str, object]) -> dict[str, object]:
         ],
         "default_reportability": "validation-required",
         "commercial_grade_ready": False,
-    }
-
-
-def known_answer_dataset_for_profile(profile: Mapping[str, object]) -> dict[str, object]:
-    number = int(profile["number"])
-    return {
-        "id": f"core-forensics-{number:02d}",
-        "name": f"#{number} {profile['title']} known-answer validation",
-        "source": str(profile["known_answer_corpus_requirement"]),
-        "corpus_family": "core-forensics",
-        "status": "not-run",
-        "backlog_items": [str(number)],
-        "evidence_paths": [],
-        "expected": {
-            "oracle": profile["oracle"],
-            "required_checks": list(profile["required_checks"]),
-            "minimum_evidence": list(profile["minimum_evidence"]),
-            "pass_fail_rules": list(profile["pass_fail_rules"]),
-        },
-        "notes": "Attach source hashes, RapidTriage output, oracle output, diff, and reviewer sign-off.",
     }
 
 

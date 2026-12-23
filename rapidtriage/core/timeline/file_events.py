@@ -5,6 +5,8 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
+from ..provider_progress import stage_tick
+from .builder import STAGE_CHECK_EVENTS
 from .stats import TimelineStats
 from .times import normalize_event_timestamp
 
@@ -34,7 +36,9 @@ def extract_file_events(
     ``modified_at`` event flagged ``time_origin: unknown-legacy``.
     """
     events: list[dict[str, object]] = []
-    for candidate in payload.get("candidates", []):
+    for index, candidate in enumerate(payload.get("candidates", [])):
+        if index % STAGE_CHECK_EVENTS == 0 and stage_tick("타임라인 만드는 중 · 파일", index):
+            break
         if not isinstance(candidate, dict):
             continue
         path = str(candidate.get("path", ""))

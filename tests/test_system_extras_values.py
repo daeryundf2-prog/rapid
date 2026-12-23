@@ -14,6 +14,7 @@ from rapidtriage.artifacts.windows.system_extras.values import (
     iter_lines,
     user_of,
 )
+from rapidtriage.core.provider_progress import StageCancelled
 from tests.test_export_row_readers import TemporaryRoot
 
 KEY_BLOB = b"\0\0\0\x0bssh-ed25519\0\0\0\x20" + bytes(range(32))
@@ -40,10 +41,26 @@ class SharedValueTests(TemporaryRoot):
 
         with mock.patch.object(extras, "collect_wallpaper_files", stopped), mock.patch.object(extras, "MAX_ROWS_PER_TYPE", 1):
             records = list(collect_system_extras(self.root, "p"))
-        errors = {record.details["reason"]: record.details for record in records if record.artifact_type == "collection-error"}
+        errors = [record.details for record in records if record.artifact_type == "collection-error"]
+        [cut] = [error for error in errors if error.get("truncated")]
+        [failed] = [error for error in errors if error.get("parser_error")]
         self.assertEqual(sum(record.artifact_type == "ssh-known-host" for record in records), 1)
-        self.assertEqual((errors["row-limit-reached"]["limited_artifact_type"], errors["row-limit-reached"]["omitted_row_count"]), ("ssh-known-host", 2))
-        self.assertEqual((errors["collector-stopped"]["collector"], errors["collector-stopped"]["parser_error"]), ("stopped", True))
+        self.assertEqual((cut["row_type"], cut["rows_total"], cut["truncated_rows"]), ("ssh-known-host", 3, 2))
+        self.assertEqual((failed["collector"], failed["error_type"]), ("stopped", "PermissionError"))
+
+    def test_an_unexpected_error_is_a_row_but_a_cancelled_stage_ends_the_run(self) -> None:
+        def failing(error: Exception):
+            def collect(root: Path, provider: str):
+                yield from ()
+                raise error
+
+            return collect
+
+        with mock.patch.object(extras, "collect_ssh_files", failing(IndexError("short"))):
+            [failed] = [record.details for record in collect_system_extras(self.root, "p")]
+        self.assertEqual((failed["reason"], failed["error_type"], failed["parser_error"]), ("collector-stopped", "IndexError", True))
+        with mock.patch.object(extras, "collect_ssh_files", failing(StageCancelled())), self.assertRaises(StageCancelled):
+            list(collect_system_extras(self.root, "p"))
 
     def test_a_denied_home_does_not_stop_the_other_users(self) -> None:
         for user in ("a", "b", "c"):

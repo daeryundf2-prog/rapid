@@ -2234,7 +2234,7 @@ class RapidTriageWindowsArtifactsTests(unittest.TestCase):
             self.assertFalse(native_evtx["details"]["evtx_report_grade_assessment"]["report_grade_ready"])
             self.assertEqual(
                 native_evtx["details"]["evtx_report_grade_assessment"]["status"],
-                "triage-validated-report-grade-blocked",
+                "triage-checks-passed-report-grade-blocked",
             )
             self.assertIn(
                 "provider-message-resource-rendering-required",
@@ -2381,7 +2381,7 @@ class RapidTriageWindowsArtifactsTests(unittest.TestCase):
             self.assertIn({"value": "basic-rendered", "count": 1}, summary["native_binxml_status_counts"])
             self.assertIn({"value": "no-valid-chunk-header", "count": 1}, summary["native_boundary_status_counts"])
             self.assertIn(
-                {"value": "triage-validated-report-grade-blocked", "count": 1},
+                {"value": "triage-checks-passed-report-grade-blocked", "count": 1},
                 summary["native_report_grade_status_counts"],
             )
             self.assertFalse(summary["native_capabilities"]["provider_resource_message_rendering"])

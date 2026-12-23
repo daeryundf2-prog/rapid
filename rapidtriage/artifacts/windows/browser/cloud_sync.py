@@ -10,6 +10,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 
 from ....core.models import ArtifactRecord
+from ....core.sqlite_snapshot import DatabaseCopy
 from ..._shared import normalize_key, quote_sqlite_identifier
 from ..._walk import sorted_evidence_files
 from ..common import (
@@ -29,8 +30,8 @@ from .constants import (
 from .values import (
     SQLITE_HEADER,
     WEBKIT_UNIX_OFFSET_SECONDS,
+    browser_database_citation,
     browser_unique_preserve_order,
-    safe_browser_file_hashes,
     sqlite_table_columns,
     windows_browser_user_profile,
 )
@@ -41,9 +42,9 @@ def collect_desktop_cloud_sync_db_artifacts(root: Path) -> Iterable[ArtifactReco
         if not is_cloud_sync_db_candidate(path):
             continue
         stat_result = path.stat()
-        schema_inventory = sqlite_sync_schema_inventory(path)
+        database_copy = DatabaseCopy()
+        schema_inventory = sqlite_sync_schema_inventory(path, database_copy=database_copy)
         profile = windows_browser_user_profile(path, root=root)
-        source_hashes = safe_browser_file_hashes(path)
         sync_provider = infer_cloud_sync_provider(path)
         yield ArtifactRecord(
             provider=PROVIDER_NAME,
@@ -55,7 +56,7 @@ def collect_desktop_cloud_sync_db_artifacts(root: Path) -> Iterable[ArtifactReco
                 "parser_version": PARSER_VERSION,
                 "source_path": str(path.resolve()),
                 "source_format": "sqlite-or-sync-db",
-                "source_hashes": source_hashes,
+                **browser_database_citation(path, database_copy),
                 "source_profile": profile,
                 "sync_provider": sync_provider,
                 "sync_db_name": path.name,
@@ -86,7 +87,6 @@ def collect_desktop_cloud_sync_db_artifacts(root: Path) -> Iterable[ArtifactReco
         yield from collect_desktop_cloud_sync_row_candidates(
             path=path,
             schema_inventory=schema_inventory,
-            source_hashes=source_hashes,
             profile=profile,
             sync_provider=sync_provider,
         )
@@ -96,7 +96,6 @@ def collect_desktop_cloud_sync_row_candidates(
     *,
     path: Path,
     schema_inventory: Mapping[str, object],
-    source_hashes: Mapping[str, str],
     profile: Mapping[str, object],
     sync_provider: str,
 ) -> Iterable[ArtifactRecord]:
@@ -104,8 +103,10 @@ def collect_desktop_cloud_sync_row_candidates(
     if not schema_inventory.get("opened_readonly") or not isinstance(tables, list):
         return
     emitted = 0
+    database_copy = DatabaseCopy()
     try:
-        with open_sqlite_snapshot(path) as connection:
+        with open_sqlite_snapshot(path, database_copy=database_copy) as connection:
+            citation = browser_database_citation(path, database_copy)
             for table_profile in tables[:DESKTOP_CLOUD_SYNC_TABLE_LIMIT]:
                 if emitted >= DESKTOP_CLOUD_SYNC_ROW_LIMIT or not isinstance(table_profile, Mapping):
                     break
@@ -139,7 +140,7 @@ def collect_desktop_cloud_sync_row_candidates(
                             "parser": "desktop-cloud-sync-db-inventory",
                             "parser_version": PARSER_VERSION,
                             "source_path": str(path.resolve()),
-                            "source_hashes": dict(source_hashes),
+                            **citation,
                             "source_profile": dict(profile),
                             "sync_provider": sync_provider,
                             "sync_db_name": path.name,
@@ -228,7 +229,9 @@ def cloud_sync_risk_flags(path: Path, schema_inventory: Mapping[str, object]) ->
     return flags
 
 
-def sqlite_sync_schema_inventory(path: Path, *, max_tables: int = 30, max_columns: int = 80) -> dict[str, object]:
+def sqlite_sync_schema_inventory(
+    path: Path, *, database_copy: DatabaseCopy, max_tables: int = 30, max_columns: int = 80
+) -> dict[str, object]:
     inventory: dict[str, object] = {
         "profile_version": "desktop-cloud-sync-schema-inventory-v1",
         "opened_readonly": False,
@@ -246,7 +249,7 @@ def sqlite_sync_schema_inventory(path: Path, *, max_tables: int = 30, max_column
         inventory["open_status"] = "read-failed"
         return inventory
     try:
-        with open_sqlite_snapshot(path) as connection:
+        with open_sqlite_snapshot(path, database_copy=database_copy) as connection:
             table_names = [
                 str(row[0])
                 for row in connection.execute(

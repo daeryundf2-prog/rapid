@@ -79,10 +79,10 @@ export function NoCaseLink() {
     <div className="dash-empty" data-testid="no-case">
       <p className="dash-empty-title">케이스 없음</p>
       <p className="dash-empty-text">
-        이 처리 작업은 케이스 없이 실행되었습니다. 케이스에 연결하면 사건 번호·증거 번호가 인용과 보고서에
-        붙습니다.
+        케이스 없이 실행한 처리 작업입니다. 케이스에 연결하면 증거 목록과 케이스 메모를 쓸 수 있고, 사건
+        번호·증거 번호가 인용과 보고서에 붙습니다.
       </p>
-      <CommandButton command="case.link" label="케이스에 연결" variant="primary" showReason />
+      <CommandButton command="case.link" label="케이스에 연결" showReason />
     </div>
   );
 }

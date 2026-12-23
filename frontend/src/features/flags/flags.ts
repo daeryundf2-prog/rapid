@@ -22,12 +22,6 @@ export interface RowFlag {
   status?: "verified" | "provisional";
 }
 
-export const GRADE_NAME: Record<Grade, string> = {
-  A: "A (단독으로 강함)",
-  B: "B (조합 필요)",
-  C: "C (약함)",
-};
-
 const GRADE_RANK: Record<Grade, number> = { A: 0, B: 1, C: 2 };
 
 function isRecord(value: unknown): value is Record<string, unknown> {

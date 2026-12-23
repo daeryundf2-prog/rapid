@@ -69,7 +69,7 @@ def lnk_target_context_citation_profile(details: Mapping[str, object]) -> dict[s
     }
     header_fields = [
         {"field": "header_size", "structure": "ShellLinkHeader", "offset": 0x00, "size": 4, "value": int(details.get("lnk_header_size") or 0)},
-        {"field": "link_clsid", "structure": "ShellLinkHeader", "offset": 0x04, "size": 16, "value": "validated"},
+        {"field": "link_clsid", "structure": "ShellLinkHeader", "offset": 0x04, "size": 16, "value": "expected-clsid"},
         {"field": "link_flags", "structure": "ShellLinkHeader", "offset": 0x14, "size": 4, "value": int(details.get("link_flags") or 0)},
         {"field": "file_attributes", "structure": "ShellLinkHeader", "offset": 0x18, "size": 4, "value": int(details.get("file_attributes") or 0)},
         {"field": "target_created_at", "structure": "ShellLinkHeader", "offset": 0x1C, "size": 8, "value": target_context["target_created_at"]},

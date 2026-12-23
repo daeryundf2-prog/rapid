@@ -322,13 +322,13 @@ describe("result announcements (review item 8)", () => {
     );
     await waitFor(() => expect(dataRows()).toHaveLength(1));
     await waitFor(() =>
-      expect(announceMock.mock.calls.filter(([t]) => /건 ·/.test(String(t)))).toHaveLength(1),
+      expect(announceMock.mock.calls.filter(([t]) => /^\d+건$/.test(String(t)))).toHaveLength(1),
     );
     count = 3;
     await act(async () => {
       await client.invalidateQueries({ queryKey: ["collection", RUN, "analysis"] });
     });
     await waitFor(() => expect(dataRows()).toHaveLength(3));
-    expect(announceMock.mock.calls.filter(([t]) => /건 ·/.test(String(t)))).toHaveLength(1);
+    expect(announceMock.mock.calls.filter(([t]) => /^\d+건$/.test(String(t)))).toHaveLength(1);
   });
 });

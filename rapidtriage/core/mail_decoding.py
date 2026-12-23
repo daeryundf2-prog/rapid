@@ -4,10 +4,13 @@ from __future__ import annotations
 
 import datetime as dt
 import re
+from collections.abc import Iterable, Iterator
 from email import errors, policy
 from email.headerregistry import DateHeader, HeaderRegistry, UniqueDateHeader
 from email.message import EmailMessage
 from email.utils import parsedate_to_datetime
+
+from .doc_text import decode_text_bytes
 
 # WHY: every label of the WHATWG Encoding "EUC-KR" format is Windows code page 949. Python reads most of them as
 # KS X 1001 alone, which loses 8,822 Hangul syllables, and does not know the others.
@@ -66,21 +69,46 @@ MAIL_HEADER_FACTORY.map_to_type("orig-date", _MailDateHeader)
 
 
 class MailPolicy(policy.EmailPolicy):
-    """``policy.default`` for reading: Korean header charsets are CP949; stored header text is not changed."""
+    """``policy.default`` for reading: Korean header charsets are CP949; stored header text is not changed.
+
+    A header stored as raw bytes without an encoded word reads as UTF-8 (RFC 6532), else as CP949.
+    """
 
     def header_fetch_parse(self, name, value):  # type: ignore[no-untyped-def]
         if not hasattr(value, "name"):
-            value = _KOREAN_HEADER_LABEL.sub(r"\1cp949", value)
+            value = _KOREAN_HEADER_LABEL.sub(r"\1cp949", _unlabelled_header_text(value))
         return super().header_fetch_parse(name, value)
+
+
+def _unlabelled_header_text(value: str) -> str:
+    if value.isascii():
+        return value
+    try:
+        raw = value.encode("ascii", errors="surrogateescape")
+    except UnicodeEncodeError:
+        return value
+    for codec in ("utf-8", "cp949"):
+        try:
+            return raw.decode(codec)
+        except UnicodeDecodeError:
+            continue
+    return value
 
 
 MAIL_POLICY = MailPolicy(header_factory=MAIL_HEADER_FACTORY)
 
 
 def part_content(part: EmailMessage) -> object:
-    """``part.get_content()``, with text under a Korean charset label decoded as CP949."""
-    if part.get_content_maintype() == "text" and str(part.get_param("charset", "")).strip().lower() in KOREAN_CHARSET_LABELS:
-        return part.get_payload(decode=True).decode("cp949", errors="replace")
+    """``part.get_content()``, with text under a Korean charset label decoded as CP949 and 8-bit text
+    without a charset label decoded by its bytes (UTF-8, CP949)."""
+    if part.get_content_maintype() == "text":
+        charset = str(part.get_param("charset", "")).strip().lower()
+        if charset in KOREAN_CHARSET_LABELS:
+            return part.get_payload(decode=True).decode("cp949", errors="replace")
+        if charset in {"", "us-ascii"}:
+            raw = part.get_payload(decode=True) or b""
+            if not raw.isascii():
+                return decode_text_bytes(raw)
     return part.get_content()
 
 
@@ -104,6 +132,36 @@ def part_text(part: EmailMessage) -> object:
     if unknown_charset(part):
         return (part.get_payload(decode=True) or b"").decode("utf-8", errors="replace")
     return part_content(part)
+
+
+def is_enclosed_message(part: EmailMessage) -> bool:
+    """A message as one attachment (RFC 2046 5.2.1); "message/global" is its UTF-8 form (RFC 6532)."""
+    return part.get_content_type() in {"message/rfc822", "message/global"} and part.is_multipart()
+
+
+def iter_attachment_parts(message: EmailMessage, parts: Iterable[EmailMessage]) -> Iterator[EmailMessage]:
+    """The files and enclosed messages among ``parts``, a top-down walk of ``message``.
+
+    RFC 2183 2: Content-Disposition is optional, so a part without ``attachment`` counts when it has a file
+    name or is no text. Not listed: unnamed alternatives of the body (RFC 2046 5.1.4) and unnamed text.
+    A message that is itself one file (not multipart, no text) is that file.
+    """
+    alternatives: set[int] = set()
+    for part in parts:
+        if part.get_content_type() == "multipart/alternative" and part.is_multipart():
+            alternatives.update(id(child) for child in part.iter_parts())
+        if part is message and part.is_multipart():
+            continue
+        maintype = part.get_content_maintype()
+        if part.get_content_disposition() == "attachment" or is_enclosed_message(part):
+            yield part
+        elif part.is_multipart() or maintype == "multipart":
+            continue
+        elif maintype == "text":
+            if part is not message and part.get_filename():
+                yield part
+        elif id(part) not in alternatives or part.get_filename():
+            yield part
 
 
 def parse_mail_date(value: str) -> dt.datetime | None:

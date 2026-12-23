@@ -30,6 +30,7 @@ from rapidtriage.artifacts.kakaotalk_macos import (
 from rapidtriage.artifacts.kakaotalk_windows import inspect_sqlite_database
 from rapidtriage.artifacts.macos import MacOsSystemArtifactsProvider, browser_records
 from rapidtriage.cli import main
+from rapidtriage.core.sqlite_snapshot import DatabaseCopy
 from rapidtriage.core.triage_rules.catalog import load_catalog
 
 
@@ -614,6 +615,7 @@ class MacOsCatalogColumnTests(unittest.TestCase):
                 "chrome",
                 "Default",
                 history,
+                DatabaseCopy(),
                 [
                     {
                         "url": "https://chatgpt.com/c/mac-triage",

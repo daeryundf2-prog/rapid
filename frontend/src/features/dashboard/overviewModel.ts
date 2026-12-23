@@ -55,10 +55,14 @@ export interface TodoInput {
 
 // WHY: processing warnings and notices are not evidence questions; only error groups (as the 처리 문제 list labels them) reach the first screen.
 export function processingErrors(problems: RunProblems | undefined): number {
+  return problemCount(problems, "error");
+}
+
+export function problemCount(problems: RunProblems | undefined, level: string): number {
   if (!problems) return 0;
   if (problems.groups.length)
-    return problems.groups.reduce((sum, group) => (group.level === "error" ? sum + group.count : sum), 0);
-  return problems.by_level.error ?? 0;
+    return problems.groups.reduce((sum, group) => (group.level === level ? sum + group.count : sum), 0);
+  return problems.by_level[level] ?? 0;
 }
 
 // WHY: briefing lines routed to 처리 repeat the processing state that 먼저 할 일 already reports once; evidence lines stay.
@@ -399,20 +403,4 @@ export function activityBars(payload: TimelineHistogramPayload | undefined, tz: 
     }
   }
   return { unit, bars, total: events.reduce((sum, event) => sum + event.count, 0), busiest, busiestHour };
-}
-
-export interface ActivityList {
-  bars: ActivityBar[];
-  foldedEmpty: number;
-  emptyTotal: number;
-}
-
-// WHY: Sparse timestamps drew 113 empty weeks of 124 with the busiest 74th; folded keeps busy bars busiest first, unfolded restores date order.
-export function activityList(activity: Activity, unfolded: boolean): ActivityList {
-  const emptyTotal = activity.bars.filter((bar) => bar.count === 0).length;
-  if (unfolded) return { bars: activity.bars, foldedEmpty: 0, emptyTotal };
-  const bars = activity.bars
-    .filter((bar) => bar.count > 0)
-    .sort((a, b) => b.count - a.count || a.startMs - b.startMs);
-  return { bars, foldedEmpty: emptyTotal, emptyTotal };
 }

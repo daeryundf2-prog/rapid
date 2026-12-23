@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import email
 import re
+from collections.abc import Iterator
 from email.message import EmailMessage
 from pathlib import Path
 
@@ -12,43 +13,20 @@ from ..doc_text import decode_text_bytes, read_document_bytes
 from ..mail_decoding import MAIL_POLICY, part_content, unknown_charset
 
 BOUNDED_MAIL_CONTAINER_SCAN_LIMIT = 2 * 1024 * 1024
-MBOX_TEXT_MESSAGE_LIMIT = 25
-MBOX_SEPARATOR = re.compile(rb"\n(?=From [^\n]+\n)")
 
 
-def _extract_eml_text(path: Path) -> str:
-    message = email.message_from_bytes(read_document_bytes(path), policy=MAIL_POLICY)
-    return _email_message_to_text(message)
-
-
-def _extract_mbox_text(path: Path, *, message_limit: int = MBOX_TEXT_MESSAGE_LIMIT) -> tuple[str, int]:
-    """Text of the first ``message_limit`` messages, and the number of messages after them that were not read."""
+def iter_mail_messages(path: Path, kind: str) -> Iterator[EmailMessage]:
+    """The message of an ``eml`` or every message of an ``mbox`` file."""
     data = read_document_bytes(path)
-    chunks = MBOX_SEPARATOR.split(data)
-    texts: list[str] = []
-    for chunk in chunks[:message_limit]:
+    if kind == "eml":
+        yield email.message_from_bytes(data, policy=MAIL_POLICY)
+        return
+    for chunk in re.split(rb"\n(?=From [^\n]+\n)", data):
         if chunk.startswith(b"From "):
             chunk = chunk.split(b"\n", 1)[1] if b"\n" in chunk else b""
         if not chunk.strip():
             continue
-        message = email.message_from_bytes(chunk, policy=MAIL_POLICY)
-        texts.append(_email_message_to_text(message))
-    return "\n\n".join(text for text in texts if text), len(chunks[message_limit:])
-
-
-def mbox_text_notice(unread: int) -> str:
-    """Korean notice that the mailbox text leaves out ``unread`` messages; ``""`` when it leaves out none."""
-    if not unread:
-        return ""
-    return f"메일함의 처음 {MBOX_TEXT_MESSAGE_LIMIT}통만 본문을 추출함: 나머지 {unread:,}통은 문서 검색에 없음"
-
-
-def document_text_notice(path: Path, kind: str) -> str:
-    """What the text of ``extract_text`` leaves out of a readable document, for a caller that shows or searches it."""
-    if kind.lower() != "mbox":
-        return ""
-    separators = sum(1 for _match in MBOX_SEPARATOR.finditer(read_document_bytes(path)))
-    return mbox_text_notice(max(0, separators + 1 - MBOX_TEXT_MESSAGE_LIMIT))
+        yield email.message_from_bytes(chunk, policy=MAIL_POLICY)
 
 
 def _extract_bounded_container_text(path: Path, *, scan_limit: int = BOUNDED_MAIL_CONTAINER_SCAN_LIMIT) -> str:
@@ -62,7 +40,7 @@ def _read_prefix(path: Path, limit: int) -> bytes:
         return handle.read(limit)
 
 
-def _email_message_to_text(message: EmailMessage) -> str:
+def email_message_to_text(message: EmailMessage) -> str:
     header_names = ("From", "To", "Cc", "Bcc", "Subject", "Date", "Message-ID", "In-Reply-To")
     sections: list[str] = []
     for name in header_names:

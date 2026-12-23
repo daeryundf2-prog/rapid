@@ -8,9 +8,8 @@ from collections.abc import Iterable, Iterator, Mapping
 from pathlib import Path
 
 from ....core.models import ArtifactRecord
-from ..._shared import guarded_records
 from ..._walk import iter_evidence_paths
-from ..common import iter_windows_user_homes
+from ..common import collect_user_homes
 from .values import (
     APPDATA_LOCAL,
     MAX_JSON_BYTES,
@@ -30,20 +29,20 @@ BACKSTAGE_MODIFIED_BY_KEYS = ("lastmodifiedby", "modifiedby", "editor", "author"
 
 
 def collect_office_backstage(root: Path, provider: str) -> Iterable[ArtifactRecord]:
-    for home in iter_windows_user_homes(root):
-        yield from guarded_records(provider, home, _home_backstage(home, provider))
+    return collect_user_homes(provider, root, lambda home: _user_backstage_items(home, provider))
 
 
-def _home_backstage(home: Path, provider: str) -> Iterable[ArtifactRecord]:
+def _user_backstage_items(home: Path, provider: str) -> Iterable[ArtifactRecord]:
     office = home.joinpath(*APPDATA_LOCAL, "Microsoft", "Office")
-    if office.is_dir():
-        for version in sorted(office.iterdir(), key=lambda item: item.name):
-            cache = version / "BackstageInAppNavCache"
-            if not cache.is_dir():
-                continue
-            files = sorted((item for item in iter_evidence_paths(cache, "*.json") if item.is_file()), key=lambda item: str(item).lower())
-            for path in files:
-                yield from parse_backstage_json(path, provider, user=home.name, office_version=version.name)
+    if not office.is_dir():
+        return
+    for version in sorted(office.iterdir(), key=lambda item: item.name):
+        cache = version / "BackstageInAppNavCache"
+        if not cache.is_dir():
+            continue
+        files = sorted((item for item in iter_evidence_paths(cache, "*.json") if item.is_file()), key=lambda item: str(item).lower())
+        for path in files:
+            yield from parse_backstage_json(path, provider, user=home.name, office_version=version.name)
 
 
 def _first(mapping: Mapping[str, object], keys: tuple[str, ...]) -> str:

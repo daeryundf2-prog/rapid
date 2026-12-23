@@ -39,6 +39,7 @@ from rapidtriage.core.extraction_failures.sidecars import (
     load_extraction_inode_index,
 )
 from rapidtriage.core.extraction_failures.stage_files import (
+    ADS_MAP_NAME,
     EXTRACTION_FAILURES_NAME,
     EXTRACTION_INODE_MAP_NAME,
     GAP_RECOVERY_SUMMARY_NAME,
@@ -224,6 +225,7 @@ class GapRecoverySidecarTests(TempCase):
         self.run_recovery()
         (self.stage / E01_STAGE_STATUS_NAME).unlink()
         (self.stage / GAP_RECOVERY_SUMMARY_NAME).unlink()
+        (self.stage / ADS_MAP_NAME).unlink()
         self.assertEqual(list(iter_extraction_sidecar_files(self.root)), [])
 
 

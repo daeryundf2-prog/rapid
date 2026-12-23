@@ -12,8 +12,9 @@ from pathlib import Path
 from urllib.parse import unquote_to_bytes
 
 from ....core.models import ArtifactRecord
-from ..._shared import guarded_records, read_prefix
-from ..common import iter_windows_user_homes
+from ..._coverage import isolated_rows
+from ..._shared import read_prefix
+from ..common import collect_user_homes
 from .values import (
     APPDATA_ROAMING,
     MAX_KEY_FILE_BYTES,
@@ -133,18 +134,21 @@ def parse_public_key_line(line: str) -> dict[str, object]:
 
 
 def collect_ssh_files(root: Path, provider: str) -> Iterable[ArtifactRecord]:
-    for home in iter_windows_user_homes(root):
-        ssh_dir = home / ".ssh"
-        yield from guarded_records(provider, ssh_dir, _ssh_directory(ssh_dir, provider, user=home.name, scope="user"))
-        ini = home.joinpath(*APPDATA_ROAMING, "WinSCP.ini")
-        yield from guarded_records(provider, ini, _home_winscp(ini, provider, user=home.name))
+    yield from collect_user_homes(provider, root, lambda home: _user_ssh_files(home, provider))
     program_ssh = root / "ProgramData" / "ssh"
-    yield from guarded_records(provider, program_ssh, _ssh_directory(program_ssh, provider, user="", scope="machine"))
+    yield from isolated_rows(
+        provider, program_ssh, lambda: _ssh_directory(program_ssh, provider, user="", scope="machine"), subject_ko="SSH 폴더를"
+    )
 
 
-def _home_winscp(ini: Path, provider: str, *, user: str) -> Iterable[ArtifactRecord]:
+def _user_ssh_files(home: Path, provider: str) -> Iterable[ArtifactRecord]:
+    ssh_dir = home / ".ssh"
+    yield from isolated_rows(
+        provider, ssh_dir, lambda: _ssh_directory(ssh_dir, provider, user=home.name, scope="user"), subject_ko="SSH 폴더를"
+    )
+    ini = home.joinpath(*APPDATA_ROAMING, "WinSCP.ini")
     if ini.is_file():
-        yield from parse_winscp_ini(ini, provider, user=user)
+        yield from parse_winscp_ini(ini, provider, user=home.name)
 
 
 def _ssh_directory(directory: Path, provider: str, *, user: str, scope: str) -> Iterable[ArtifactRecord]:

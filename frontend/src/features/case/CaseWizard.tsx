@@ -160,6 +160,7 @@ export function CaseWizard({
               form={runForm}
               onChange={(skipGroups) => setRun("skipGroups", skipGroups)}
               onMemoryResidueChange={(enabled) => setRun("memoryResidue", enabled)}
+              applied={wizard.appliedRunPlan}
               idPrefix={`${baseId}-run`}
             />
             {outputDirProblem ? (

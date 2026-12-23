@@ -44,7 +44,8 @@ pub trait VolRead {
 /// Largest single stream read this engine serves. dissect reads whatever size corrupt metadata
 /// asks for (a sparse 4 TiB `$STANDARD_INFORMATION`, a 2^44-byte compression unit) and turns the
 /// allocation failure into a `MemoryError` it counts; Rust would abort the process instead. A
-/// larger read is refused and fails the whole run over to the Python engine, so it decides.
+/// larger read is refused. It fails the whole run over to the Python engine, so that one decides,
+/// unless the caller has none ([`crate::extract::Options::count_refused_reads`]).
 /// File data is copied in 8 MiB reads and never comes near this.
 pub const MAX_READ: i128 = 256 << 20;
 /// Prefix of the error of a refused read.
@@ -233,6 +234,11 @@ impl<M: Media> Ntfs<M> {
         let map = Rc::new(self.parse_attributes(record, true)?);
         let _ = record.attributes.set(map.clone());
         Ok(map)
+    }
+
+    /// Reads refused so far on this volume.
+    pub fn refused_count(&self) -> u64 {
+        self.vol.try_borrow().map_or(0, |vol| vol.refused_count())
     }
 
     /// `MftRecord.filenames()[0]`: names sorted (stably) by namespace flags.

@@ -16,16 +16,21 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import BinaryIO
 
+from . import collection_index
 from .image_io import PILLOW_HEADER_ONLY_FORMATS, webp_size_from_prefix
-from .source_reader import (
+from .zip_members import (
     AMBIGUOUS_ENTRY_MESSAGE,
     ARCHIVED_SOURCE_SEPARATOR,
-    ZIP_DOS_TIMEZONE,
     SourceReadError,
+    entry_names,
     find_zip_entry,
-    zip_info_modified_at,
 )
-from .zip_names import ZIP_DIRECTORY_ERRORS, zip_entry_name
+from .zip_names import (
+    ZIP_DIRECTORY_ERRORS,
+    ZIP_DOS_TIMEZONE,
+    zip_datetime_iso,
+    zip_entry_name,
+)
 
 # Largest member served as bytes (the console renders PDFs up to the same size inline).
 ARCHIVE_ENTRY_MAX_BYTES = 256 * 1024 * 1024
@@ -166,9 +171,10 @@ class _ZipMetadataReader:
 
 
 @contextlib.contextmanager
-def _open_zip(archive_path: Path) -> Iterator[zipfile.ZipFile]:
+def open_zip_archive(archive_path: Path) -> Iterator[zipfile.ZipFile]:
+    """``archive_path`` opened for reading, with its member list bounded."""
     try:
-        with archive_path.open("rb") as handle:
+        with collection_index.open_content(archive_path) as handle:
             source = _ZipMetadataReader(handle)
             with zipfile.ZipFile(source, "r") as archive:
                 source.remaining = None
@@ -183,7 +189,7 @@ def resolve_archive_entry(archive_path: Path, entry_name: str) -> ArchiveEntry:
         raise ArchiveEntryError(NESTED_ENTRY_MESSAGE, status=422)
     if is_unsafe_entry_name(entry_name):
         raise ArchiveEntryError(UNSAFE_NAME_MESSAGE, status=400)
-    with _open_zip(archive_path) as archive:
+    with open_zip_archive(archive_path) as archive:
         try:
             _, info = find_zip_entry(archive, entry_name, exact_only=True)
         except KeyError as exc:
@@ -198,7 +204,7 @@ def resolve_archive_entry(archive_path: Path, entry_name: str) -> ArchiveEntry:
         entry_name=info.filename,
         size=info.file_size,
         compressed_size=info.compress_size,
-        modified_at=zip_info_modified_at(info),
+        modified_at=zip_datetime_iso(info),
     )
 
 
@@ -214,7 +220,7 @@ def open_source(source: SourceFile) -> Iterator[BinaryIO]:
     than the size the guards approved.
     """
     if isinstance(source, ArchiveEntry):
-        with _open_zip(source.archive_path) as archive, archive.open(source.entry_name, "r") as handle:
+        with open_zip_archive(source.archive_path) as archive, archive.open(source.entry_name, "r") as handle:
             yield handle
     else:
         with source.open("rb") as handle:
@@ -276,13 +282,13 @@ def list_archive_entries(
 ) -> dict[str, object]:
     """A page of the archive's members as the console lists them (central directory only).
 
-    ``name`` is the decoded member name; ``path`` keeps the name :mod:`zipfile` gives, which the
-    entry routes look up. ``name_contains`` (case-insensitive) and ``kind`` filter the **whole** central directory before
+    ``name`` is the decoded member name, and ``path`` addresses the member by it, as document and mail
+    rows do. ``name_contains`` (case-insensitive) and ``kind`` filter the **whole** central directory before
     the page is cut, so a name in a 10,000-member archive is found without paging through it.
     ``kind_counts`` always counts the whole archive, filter or not: that is the "안에 뭐가 있나".
     """
     limit = max(1, min(limit, ARCHIVE_LIST_MAX_ENTRIES))
-    with _open_zip(archive_path) as archive:
+    with open_zip_archive(archive_path) as archive:
         infos = archive.infolist()
     kind_counts: dict[str, int] = {}
     needle = name_contains.strip().lower()
@@ -308,12 +314,12 @@ def list_archive_entries(
             {
                 "name": name,
                 "name_encoding": name_encoding,
-                "path": f"{archive_path}{ARCHIVED_SOURCE_SEPARATOR}{info.filename}",
+                "path": f"{archive_path}{ARCHIVED_SOURCE_SEPARATOR}{name}",
                 "is_directory": info.is_dir(),
                 "kind": own,
                 "size": info.file_size,
                 "compressed_size": info.compress_size,
-                "modified_at": zip_info_modified_at(info),
+                "modified_at": zip_datetime_iso(info),
                 "modified_at_timezone": ZIP_DOS_TIMEZONE,
                 "encrypted": bool(info.flag_bits & 0x1),
                 "nested_archive": own == "archive",
@@ -322,14 +328,14 @@ def list_archive_entries(
             }
         )
     # WHY: a ZIP name may repeat on another page. Count only this page's names to bound memory.
-    counts = {entry["path"]: 0 for entry in entries if entry["openable"]}
+    counts = {entry["name"]: 0 for entry in entries if entry["openable"]}
     if counts:
         for info in infos:
-            path = f"{archive_path}{ARCHIVED_SOURCE_SEPARATOR}{info.filename}"
-            if path in counts:
-                counts[path] += 1
+            for name in entry_names(info):
+                if name in counts:
+                    counts[name] += 1
         for entry in entries:
-            if counts.get(entry["path"], 0) > 1:
+            if counts.get(entry["name"], 0) > 1:
                 entry.update(openable=False, refusal_reason=AMBIGUOUS_ENTRY_MESSAGE)
     return {
         "path": str(archive_path),

@@ -30,7 +30,6 @@ _ATTR_ATTRIBUTE_LIST = 0x20
 _ATTR_FILE_NAME = 0x30
 _ATTR_DATA = 0x80
 _ATTR_END = 0xFFFFFFFF
-_RECORD_FLAGS_OFFSET = 0x16
 _COPY_BYTES = 8 << 20
 _MAX_RECORD_BYTES = 1 << 20
 _MAX_ATTRIBUTE_LIST_BYTES = 1 << 20
@@ -162,45 +161,6 @@ class NtfsVolumeFacts:
             for attribute in _record_attributes(extension):
                 if attribute.type_code == _ATTR_DATA and not attribute.named and not attribute.resident:
                     self._runs = [*self._runs, *attribute.runs()]
-
-    @property
-    def record_size(self) -> int:
-        return self._record_size
-
-    def _allocated_attributes(self, number: int) -> list[_Attribute]:
-        """The attributes of an allocated base record; empty for any other record."""
-        record = apply_fixups(self.read_mft(number * self._record_size, self._record_size))
-        if record is None or not record[_RECORD_FLAGS_OFFSET] & 1 or any(record[0x20:0x28]):
-            return []
-        return list(_record_attributes(record))
-
-    def allocated_file_names(self, number: int) -> list[str]:
-        """The ``$FILE_NAME`` names of an allocated file, 8.3 names included."""
-        values = [a.value() for a in self._allocated_attributes(number) if a.type_code == _ATTR_FILE_NAME and a.resident]
-        return [v[66 : 66 + 2 * v[64]].decode("utf-16-le", "replace") for v in values if len(v) > 66]
-
-    def read_file_clusters(self, number: int, limit: int) -> bytes:
-        """The first ``limit`` bytes a file's clusters hold, also behind its valid data length; empty when its
-        ``$DATA`` is resident or its cluster list is damaged."""
-        attributes = self._allocated_attributes(number)
-        try:
-            listing = next((a for a in attributes if a.type_code == _ATTR_ATTRIBUTE_LIST), None)
-            if listing is not None:
-                content = (
-                    listing.value()
-                    if listing.resident
-                    else self._read_runs(listing.runs(), 0, min(listing.data_size(), _MAX_ATTRIBUTE_LIST_BYTES))
-                )
-                for extension in _attribute_list_data_records(content):
-                    if extension != number:
-                        record = apply_fixups(self.read_mft(extension * self._record_size, self._record_size))
-                        attributes += _record_attributes(record or b"")
-            parts = [a for a in attributes if a.type_code == _ATTR_DATA and not a.named and not a.resident]
-            if not parts:
-                return b""
-            return self._read_runs([run for part in parts for run in part.runs()], 0, min(parts[0].data_size(), limit))
-        except (NativeImageError, NtfsUnallocError):
-            return b""
 
     @property
     def mft_record_count(self) -> int:

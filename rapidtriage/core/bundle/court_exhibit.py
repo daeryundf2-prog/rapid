@@ -119,7 +119,7 @@ def build_court_exhibit_index(
             report_grade_validation_plan=court_exhibit_report_grade_validation_plan,
         ),
         "blockers": blockers,
-        "custody_note": "This index documents selected report exhibits and generated bundle outputs. It does not include original evidence images.",
+        "custody_note": "This index documents selected report exhibits and generated bundle outputs. No evidence file is inside this bundle.",
         "verification_steps": verification_steps,
     }
 

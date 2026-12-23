@@ -58,30 +58,8 @@ export function matchesFilter(row: GridRow, needle: string): boolean {
     .every((term) => haystack.includes(term));
 }
 
-export function backendLabel(backend: string): string {
-  switch (backend) {
-    case "index":
-      return "색인";
-    case "fts":
-      return "FTS";
-    case "scan":
-      return "스캔";
-    case "file":
-      return "파일";
-    case "case":
-      return "케이스";
-    default:
-      return backend;
-  }
-}
-
 export function formatCount(n: number): string {
   return n.toLocaleString("ko-KR");
-}
-
-/** The one aria-live sentence: "{n}건 · {backend} · {ms}ms". */
-export function resultSentence(count: number, backend: string, elapsedMs: number): string {
-  return `${formatCount(count)}건 · ${backendLabel(backend) || "-"} · ${Math.round(elapsedMs)}ms`;
 }
 
 /**

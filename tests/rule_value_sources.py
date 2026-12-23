@@ -166,7 +166,7 @@ def _returns(producer: Callable) -> set[str]:
 
 
 def _startup_kinds() -> set[str]:
-    producer = startup._startup_folder_items
+    producer = startup._startup_folder_rows
     kinds = literal_field_values(producer, "item_kind")
     # Non-shortcuts assign (kind, label) before writing item_kind=kind.
     for node in _nodes(producer):

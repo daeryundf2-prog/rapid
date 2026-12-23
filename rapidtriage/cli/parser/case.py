@@ -260,7 +260,7 @@ def register_case_catalog_command(sub: argparse._SubParsersAction) -> None:
 
 
 def register_case_report_commands(sub: argparse._SubParsersAction) -> None:
-    """timeline-export, normalize, bundle and report-numbers."""
+    """timeline-export, bundle, verify and report-numbers."""
     timeline_export = sub.add_parser(
         "timeline-export",
         help="Export an AXIOM-style normalized timeline from a completed run",
@@ -285,42 +285,55 @@ def register_case_report_commands(sub: argparse._SubParsersAction) -> None:
     timeline_export.add_argument("--output", default="rapidtriage-timeline-export.json", help="JSON output path")
     timeline_export.add_argument("--json", action="store_true", help="Print machine-readable JSON")
 
-    normalize = sub.add_parser(
-        "normalize",
-        help="Normalize completed run outputs into stable forensic model collections",
-        description="Normalize completed run outputs into stable forensic model collections",
-    )
-    normalize.add_argument("run_output", help="Completed run output directory or summary JSON")
-    normalize.add_argument("--case-id", help="Case ID to write into the normalized model")
-    normalize.add_argument("--output", default="rapidtriage-normalized-case.json", help="JSON output path")
-    normalize.add_argument("--json", action="store_true", help="Print machine-readable JSON")
-
     bundle = sub.add_parser(
         "bundle",
-        help="Build a submission bundle with report, selected evidence list, hashes, and audit",
-        description="Build a submission bundle with report, selected evidence list, hashes, and audit",
+        help="검토 번들 만들기: 보고서 초안, 선택한 증거 목록, 해시, 감사 기록(증거 파일은 넣지 않음)",
+        description=(
+            "보고서 초안, 선택한 증거 목록, 해시, 감사 기록을 담은 검토 번들을 만듭니다. "
+            "증거 파일은 넣지 않고 경로와 해시만 넣습니다."
+        ),
     )
-    bundle.add_argument("case_json", help="rapidtriage case JSON")
-    bundle.add_argument("--allowed-root", action="append", required=True, help="Allowed evidence root for hashing/copy checks")
-    bundle.add_argument("--output-dir", required=True, help="Bundle output directory")
-    bundle.add_argument("--include-all", action="store_true", help="Hash all bookmarks instead of only report candidates")
-    bundle.add_argument("--max-items", type=int, default=REPORT_MAX_ITEMS, help="Maximum evidence rows to include")
-    bundle.add_argument("--title", help="Report title")
-    bundle.add_argument("--json", action="store_true", help="Print machine-readable JSON")
+    bundle.add_argument("case_json", help="사건 JSON(rapidtriage-case.json)")
+    bundle.add_argument("--allowed-root", action="append", required=True, help="해시를 계산해도 되는 증거 폴더")
+    bundle.add_argument("--output-dir", required=True, help="번들을 만들 폴더")
+    bundle.add_argument("--include-all", action="store_true", help="보고서 포함으로 지정한 항목만이 아니라 모든 북마크를 해시")
+    bundle.add_argument("--max-items", type=int, default=REPORT_MAX_ITEMS, help="넣을 증거 항목의 최대 수")
+    bundle.add_argument("--title", help="보고서 제목")
+    bundle.add_argument(
+        "--run-summary",
+        help=(
+            "사건을 만든 처리 작업의 실행 요약 JSON. 도구 버전, 원본 해시, 처리 한계를 이 파일과 옆의 감사 기록에서 "
+            "읽습니다(기본값: CASE_JSON 옆의 rapidtriage-run-summary.json)"
+        ),
+    )
+    bundle.add_argument("--json", action="store_true", help="결과를 JSON으로 출력")
+
+    verify = sub.add_parser(
+        "verify",
+        help="받은 번들 ZIP·산출물 폴더·감사 JSON의 해시를 다시 계산해 기록과 비교",
+        description=(
+            "받은 번들 ZIP, 처리 작업 산출물 폴더 또는 감사 JSON에 기록된 해시와 해시 체인을 다시 계산해 비교합니다. "
+            "전달물만 있으면 되고 네트워크를 쓰지 않으며 전달물을 고치지 않습니다. 모두 일치하면 0, "
+            "없거나 바뀌거나 추가된 파일·끊긴 체인·확인하지 못한 항목이 있으면 1로 끝납니다. "
+            "서명이 없으므로 누가 만들었는지는 확인하지 않습니다."
+        ),
+    )
+    verify.add_argument("target", help="번들 ZIP, 처리 작업 산출물 폴더, 번들 폴더 또는 감사 JSON")
+    verify.add_argument("--json", action="store_true", help="결과를 JSON으로 출력")
 
     report_numbers = sub.add_parser(
         "report-numbers",
-        help="Check a case report's numbers against the case, manifest and run records it was made from",
+        help="보고서의 숫자를 사건·제출 목록·실행 기록과 대조",
         description=(
-            "Bound count/size lines must equal their records (mismatch exits 1). Every other number is listed "
-            "as recorded (some record value shows as it) or typed (no record carries it) for a person to check."
+            "건수와 크기 줄은 기록과 같아야 하며 다르면 1로 끝납니다. 나머지 숫자는 기록에 같은 값이 있는지 살펴 "
+            "어느 기록에도 없는 숫자를 사람이 확인하도록 보여 줍니다."
         ),
     )
-    report_numbers.add_argument("report", help="Case report markdown (rapidtriage-case-report.md)")
-    report_numbers.add_argument("--case", help="Case JSON the report was built from (rapidtriage-case.json)")
-    report_numbers.add_argument("--manifest", help="Submission manifest JSON (rapidtriage-submission-manifest.json)")
-    report_numbers.add_argument("--run-summary", help="Run summary JSON (rapidtriage-run-summary.json)")
-    report_numbers.add_argument("--json", action="store_true", help="Print machine-readable JSON")
+    report_numbers.add_argument("report", help="보고서 Markdown(rapidtriage-case-report.md)")
+    report_numbers.add_argument("--case", help="보고서를 만든 사건 JSON(rapidtriage-case.json)")
+    report_numbers.add_argument("--manifest", help="제출 해시 목록 JSON(rapidtriage-submission-manifest.json)")
+    report_numbers.add_argument("--run-summary", help="실행 요약 JSON(rapidtriage-run-summary.json)")
+    report_numbers.add_argument("--json", action="store_true", help="결과를 JSON으로 출력")
 
 
 def register_case_bookmark_command(sub: argparse._SubParsersAction) -> None:

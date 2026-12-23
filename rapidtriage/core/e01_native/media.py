@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import bisect
 import contextlib
 import importlib.metadata
 import io
@@ -188,57 +189,57 @@ def open_ewf_segments(segments: list[Path]) -> Any:
 
 
 class RawMediaHandle:
-    """pyewf-handle-shaped view of a raw/dd image file (stdlib), for ``native_partition_table``; the
-    files of ``more_parts`` (a split image) follow ``path``.
+    """pyewf-handle-shaped view of a raw/dd image (stdlib), its split parts read as one stream.
 
     ``bytes_per_sector`` is 512 unless the image is a 4Kn GPT disk (``EFI PART`` at byte 4096
     and not at byte 512), where it is 4096."""
 
     bytes_per_sector = 512
 
-    def __init__(self, path: Path, more_parts: Sequence[Path] = ()):
-        self._files: list[tuple[BinaryIO, int]] = []
-        self._size = 0
+    def __init__(self, *parts: Path):
+        self._files: list[BinaryIO] = []
+        self._ends: list[int] = []
         self._position = 0
         try:
-            for part in (path, *more_parts):
-                handle = Path(part).open("rb")
-                self._size += os.fstat(handle.fileno()).st_size
-                self._files.append((handle, self._size))
-        except OSError:
+            for part in parts:
+                self._files.append(Path(part).open("rb"))
+                self._ends.append(self.get_media_size() + os.fstat(self._files[-1].fileno()).st_size)
+            head = self.read(4096 + 8)
+        except BaseException:
             self.close()
             raise
-        head = self.read(4096 + 8)
-        self.seek(0)
+        self._position = 0
         if head[512:520] != GPT_SIGNATURE and head[4096:4104] == GPT_SIGNATURE:
             self.bytes_per_sector = 4096
 
     def get_media_size(self) -> int:
-        return self._size
+        return self._ends[-1] if self._ends else 0
 
     def seek(self, offset: int, whence: int = io.SEEK_SET) -> int:
-        base = {io.SEEK_SET: 0, io.SEEK_CUR: self._position, io.SEEK_END: self._size}[whence]
+        base = {io.SEEK_SET: 0, io.SEEK_CUR: self._position, io.SEEK_END: self.get_media_size()}[whence]
         self._position = max(0, base + offset)
         return self._position
 
     def read(self, size: int = -1) -> bytes:
-        end = self._size if size < 0 else min(self._size, self._position + size)
-        pieces: list[bytes] = []
-        start = 0
-        for handle, stop in self._files:
-            if start <= self._position < min(stop, end):
-                handle.seek(self._position - start)
-                piece = handle.read(min(stop, end) - self._position)
-                pieces.append(piece)
-                self._position += len(piece)
-                if self._position < min(stop, end):
-                    break
-            start = stop
+        left = self.get_media_size() - self._position
+        if size >= 0:
+            left = min(left, size)
+        pieces = []
+        while left > 0:
+            index = bisect.bisect_right(self._ends, self._position)
+            file, start = self._files[index], self._ends[index - 1] if index else 0
+            file.seek(self._position - start)
+            piece = file.read(min(left, self._ends[index] - self._position))
+            if not piece:
+                break
+            pieces.append(piece)
+            self._position += len(piece)
+            left -= len(piece)
         return pieces[0] if len(pieces) == 1 else b"".join(pieces)
 
     def close(self) -> None:
-        for handle, _end in self._files:
-            handle.close()
+        for file in self._files:
+            file.close()
 
 
 class NativeImageError(RuntimeError):
@@ -258,13 +259,10 @@ def is_ewf_file(path: Path) -> bool:
         return False
 
 
-def _contiguous_raw_parts(image: Path) -> list[Path]:
-    """The files of a raw image in media order; offsets after a missing split part are unknown, so it ends there."""
-    from ..disk_image import discover_split_image_parts
-
-    parts = discover_split_image_parts(image)
+def contiguous_raw_parts(parts: Sequence[Path]) -> list[Path]:
+    """``parts`` of a raw image (media order) up to the first missing one: offsets after it are unknown."""
     if len(parts) < 2:
-        return [image]
+        return list(parts)
     first = int(parts[0].suffix[1:])
     return [part for index, part in enumerate(parts) if int(part.suffix[1:]) == first + index]
 
@@ -274,6 +272,7 @@ def open_image_media(image: Path):
     """Yield ``(handle, media_kind)`` for an E01/Ex01 segment set (pyewf) or a raw image, split or not (stdlib).
 
     Raises ``NativeImageError`` (Korean) when an EWF image needs pyewf and it is missing."""
+    from ..disk_image import discover_split_image_parts
     from ..e01 import discover_e01_segments
 
     if is_ewf_file(image):
@@ -288,8 +287,7 @@ def open_image_media(image: Path):
         kind = "ewf"
     else:
         try:
-            first, *others = _contiguous_raw_parts(Path(image))
-            handle = RawMediaHandle(first, others)
+            handle = RawMediaHandle(*contiguous_raw_parts(discover_split_image_parts(Path(image))))
         except OSError as exc:
             raise NativeImageError(f"이미지를 열 수 없습니다: {exc}") from exc
         kind = "raw"

@@ -47,10 +47,12 @@ pub struct Stats {
     /// counted as an error): selective extraction's catalog-only files.
     pub skipped_files: i128,
     pub skipped_bytes: i128,
+    /// Reads refused for their size and counted ([`Options::count_refused_reads`]).
+    pub refused_reads: i128,
 }
 
 impl Stats {
-    pub fn pairs(&self) -> [(&'static str, i128); 16] {
+    pub fn pairs(&self) -> [(&'static str, i128); 17] {
         [
             ("files", self.files),
             ("bytes", self.bytes),
@@ -71,6 +73,7 @@ impl Stats {
             ("file_limit", self.file_limit),
             ("skipped_files", self.skipped_files),
             ("skipped_bytes", self.skipped_bytes),
+            ("refused_reads", self.refused_reads),
         ]
     }
 }
@@ -109,6 +112,9 @@ pub struct Options<'a> {
     /// every file, skipped or not, still comes from the separate catalog pass ([`crate::catalog]),
     /// whose own `Options` never sets this field.
     pub skip_extensions: HashSet<String>,
+    /// With no Python engine to redo the image: a read refused for its size (corrupt metadata, see
+    /// [`crate::ntfs::MAX_READ`]) costs that record only and is counted in `Stats::refused_reads`.
+    pub count_refused_reads: bool,
 }
 
 /// Runs `body`, turning a panic into `Err("rapid-extract panicked: ...")`. pyo3 would raise a panic
@@ -145,6 +151,7 @@ pub(crate) fn plan<'a, M: Media>(ntfs: &'a Ntfs<M>, options: &Options<'a>) -> Re
         options.space.as_ref(),
         names,
         options.skip_extensions.clone(),
+        options.count_refused_reads,
     );
     walker.check_paths = false;
     walk_all(&mut walker, ntfs, options)?;
@@ -184,6 +191,7 @@ pub fn extract<'a, M: Media>(
     let space = options.space.clone();
     let (extract_dir, include_deleted) = (options.extract_dir.clone(), options.include_deleted);
     let skip_extensions = options.skip_extensions.clone();
+    let count_refused = options.count_refused_reads;
     let fresh = |progress: ProgressFn<'a>, planning: bool, known: HashMap<JobKey, JobOutcome>| {
         let mut walker = new_walker(
             ntfs,
@@ -194,6 +202,7 @@ pub fn extract<'a, M: Media>(
             space.as_ref(),
             OutputNames::new(&extract_dir, include_deleted, planning),
             skip_extensions.clone(),
+            count_refused,
         );
         walker.known = known;
         walker
@@ -217,10 +226,11 @@ pub fn extract<'a, M: Media>(
             &mut planner.progress,
             space.as_ref(),
             &before,
+            options.count_refused_reads,
         )?;
         match executed {
             Err(collision) => rerun_reason = Some(collision),
-            Ok(outcomes) => {
+            Ok((outcomes, refused_copies)) => {
                 if let Some((bytes, time_restore_skips, short_files)) =
                     copied_totals(&jobs, &outcomes)
                 {
@@ -252,6 +262,7 @@ pub fn extract<'a, M: Media>(
                             && again.iter().zip(&jobs).all(|(a, b)| a.key == b.key)
                     });
                 if same_plan {
+                    replay.stats.refused_reads += refused_copies;
                     let copy_seconds = copying.elapsed().as_secs_f64();
                     return finish(replay, walk_seconds, copy_seconds, None);
                 }

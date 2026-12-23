@@ -33,7 +33,7 @@ class ReplayFingerprintTests(unittest.TestCase):
         output = self.base / name
         with redirect_stdout(io.StringIO()) as console:
             run_cli(self.source, output, "--replay-audit", str(self.audit))
-        self.assertIn(f"Replay input fingerprint (bounded): {status}", console.getvalue())
+        self.assertIn(f"재처리 입력 지문 비교(상한 안에서 비교): {status}", console.getvalue())
         comparison = read_json(output / self.audit.name)["provenance"]["options"]["replay_of"]["input_comparison"]
         self.assertEqual(comparison["status"], status)
         return comparison

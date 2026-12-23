@@ -13,6 +13,8 @@ from email.utils import getaddresses, parseaddr
 
 from ...core.mail_decoding import (
     MAIL_POLICY,
+    is_enclosed_message,
+    iter_attachment_parts,
     parse_mail_date,
     part_text,
     unknown_charset,
@@ -20,7 +22,6 @@ from ...core.mail_decoding import (
 from .._shared import sha256_text
 from .constants import (
     EMAIL_ATTACHMENT_PREVIEW_BYTES,
-    ENCLOSED_MESSAGE_TYPES,
     MAX_ENCLOSURE_DEPTH,
     MAX_MESSAGE_ATTACHMENTS,
 )
@@ -90,6 +91,19 @@ def attachment_payloads(
     return _attachment_payloads(message, raw, raw_offset, stored_enclosure_spans(message, raw))
 
 
+def attachment_parts(message: EmailMessage) -> Iterable[EmailMessage]:
+    """Attachments of ``message``'s own MIME tree: an enclosed message counts once, its own attachments belong to it."""
+    return iter_attachment_parts(message, own_message_parts(message))
+
+
+def attachment_limit_fields(message: EmailMessage, attachments: list[dict[str, object]]) -> dict[str, object]:
+    """``attachments_truncated`` and the real count, only for a message with more than the listed attachments."""
+    if len(attachments) < MAX_MESSAGE_ATTACHMENTS:
+        return {}
+    total = sum(1 for _ in attachment_parts(message))
+    return {"attachments_truncated": True, "attachment_total": total} if total > len(attachments) else {}
+
+
 def stored_enclosure_spans(message: EmailMessage, raw: bytes | None) -> dict[int, tuple[int, int]]:
     stored: dict[int, tuple[int, int]] = {}
     if raw is not None:
@@ -151,33 +165,6 @@ def _attachment_summaries(
             entry.update(enclosed_message_summary(part.get_payload(0), raw, raw_offset, stored, depth=depth))
         attachments.append(entry)
     return attachments
-
-
-def attachment_parts(message: EmailMessage) -> Iterable[EmailMessage]:
-    """Files and enclosed messages of ``message``'s own MIME tree (an enclosed message counts once; its own
-    attachments belong to it). RFC 2183 2: Content-Disposition is optional, so a part without ``attachment``
-    counts when it has a file name or is no text. Not listed: unnamed alternatives of the body (RFC 2046
-    5.1.4) and unnamed text. A message that is itself one file (not multipart, no text) is that file."""
-    alternatives: set[int] = set()
-    for part in own_message_parts(message):
-        if part.get_content_type() == "multipart/alternative" and part.is_multipart():
-            alternatives.update(id(child) for child in part.iter_parts())
-        if part is message and part.is_multipart():
-            continue
-        maintype = part.get_content_maintype()
-        if part.get_content_disposition() == "attachment" or is_enclosed_message(part):
-            yield part
-        elif part.is_multipart() or maintype == "multipart":
-            continue
-        elif maintype == "text":
-            if part is not message and part.get_filename():
-                yield part
-        elif id(part) not in alternatives or part.get_filename():
-            yield part
-
-
-def is_enclosed_message(part: EmailMessage) -> bool:
-    return part.get_content_type() in ENCLOSED_MESSAGE_TYPES and part.is_multipart()
 
 
 def enclosed_message_summary(

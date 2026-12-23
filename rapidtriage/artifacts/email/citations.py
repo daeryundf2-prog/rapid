@@ -62,7 +62,7 @@ def email_attachment_source_viewer_locator(
         "profile_version": "email-attachment-source-viewer-locator-v1",
         "qc_prep_item": 10,
         "viewer": "source-email-attachment",
-        "source_path": str(source_path.resolve()),
+        "source_path": str(source_path),
         "source_format": source_format,
         "source_sha256": source_hashes.get("sha256", ""),
         "message_index": message_index,
@@ -119,7 +119,7 @@ def email_attachment_locator_profile(
     payload: dict[str, object] = {
         "profile_version": "email-attachment-locator-profile-v1",
         "qc_prep_item": 10,
-        "source_path": str(source_path.resolve()),
+        "source_path": str(source_path),
         "source_format": source_format,
         "source_sha256": source_hashes.get("sha256", ""),
         "message_index": message_index,
@@ -153,7 +153,7 @@ def build_email_expansion_citation_manifest(
     if details.get("message_id") is not None or details.get("subject") is not None:
         message_payload = {
             "source_format": source_format,
-            "source_path": str(source_path.resolve()),
+            "source_path": str(source_path),
             "source_sha256": source_hashes.get("sha256", ""),
             "source_index": details.get("source_index"),
             "message_id": str(details.get("message_id") or ""),
@@ -171,7 +171,7 @@ def build_email_expansion_citation_manifest(
                 "row_hash": stable_json_sha256(message_payload),
                 "source_viewer_locator": {
                     "viewer": "email-message",
-                    "source_path": str(source_path.resolve()),
+                    "source_path": str(source_path),
                     "source_index": details.get("source_index"),
                     "message_id": str(details.get("message_id") or ""),
                 },
@@ -202,7 +202,7 @@ def build_email_expansion_citation_manifest(
         "gap_id": "#49",
         "commercial_gap_ids": ["#36", "#49"],
         "source_format": source_format,
-        "source_path": str(source_path.resolve()),
+        "source_path": str(source_path),
         "source_sha256": source_hashes.get("sha256", ""),
         "mailbox_name": str(details.get("mailbox_name") or source_path.name),
         "message_count": int(details.get("message_count") or len(message_citations)),
@@ -259,7 +259,7 @@ def email_attachment_citation(
         )
     )
     payload = {
-        "source_path": str(source_path.resolve()),
+        "source_path": str(source_path),
         "source_sha256": source_hashes.get("sha256", ""),
         "source_index": attachment_index - 1,
         "message_index": message_index,
@@ -299,7 +299,7 @@ def email_container_candidate_citations(
                 "candidate_index": index,
                 "preview": text[:240],
                 "value_sha256": sha256_text(text) if text else "",
-                "source_path": str(source_path.resolve()),
+                "source_path": str(source_path),
                 "source_sha256": source_hashes.get("sha256", ""),
                 "source_format": source_path.suffix.lower().lstrip("."),
             }
@@ -309,7 +309,7 @@ def email_container_candidate_citations(
                     "row_hash": stable_json_sha256(payload),
                     "source_viewer_locator": {
                         "viewer": "bounded-container-string",
-                        "source_path": str(source_path.resolve()),
+                        "source_path": str(source_path),
                         "candidate_type": candidate_type,
                         "candidate_index": index,
                         "offset_known": False,

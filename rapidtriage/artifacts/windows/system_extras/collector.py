@@ -7,7 +7,11 @@ from collections.abc import Callable, Iterable
 from pathlib import Path
 
 from ....core.models import ArtifactRecord
-from ..._shared import collection_error_record, guarded_records
+from ..._coverage import (
+    isolated_rows,
+    truncated_source_record,
+    without_repeated_refusals,
+)
 from ..._walk import iter_evidence_paths
 from .credential_stores import collect_credential_store_presence
 from .mcafee import MCAFEE_LOG_NAMES, mcafee_log_records
@@ -55,20 +59,23 @@ class _Counter:
     """Rows per type across one collector run (``MAX_ROWS_PER_TYPE``)."""
 
     def __init__(self) -> None:
-        self.counts: Counter[str] = Counter()
-        self.dropped: Counter[str] = Counter()
+        self.seen: Counter[str] = Counter()
 
     def allow(self, artifact_type: str) -> bool:
-        if self.counts[artifact_type] >= MAX_ROWS_PER_TYPE:
-            self.dropped[artifact_type] += 1
-            return False
-        self.counts[artifact_type] += 1
-        return True
+        self.seen[artifact_type] += 1
+        return self.seen[artifact_type] <= MAX_ROWS_PER_TYPE
+
+    def capped(self) -> dict[str, int]:
+        return {artifact_type: total for artifact_type, total in self.seen.items() if total > MAX_ROWS_PER_TYPE}
 
 
 
 def collect_system_extras(root: Path, provider: str) -> Iterable[ArtifactRecord]:
-    """All ``windows-system`` R5 L2 rows of an evidence root (each collector isolated)."""
+    """All ``windows-system`` R5 L2 rows of an evidence root (each collector isolated, each stop disclosed)."""
+    return without_repeated_refusals(_collect_system_extras(root, provider))
+
+
+def _collect_system_extras(root: Path, provider: str) -> Iterable[ArtifactRecord]:
     # R6 S2 lane A (lazy: av_ahnlab imports this module).
     from ..av_ahnlab import collect_ahnlab_v3
 
@@ -83,17 +90,24 @@ def collect_system_extras(root: Path, provider: str) -> Iterable[ArtifactRecord]
         collect_ahnlab_v3,
     )
     for collector in collectors:
-        for record in guarded_records(provider, root, collector(root, provider), collector=collector.__name__):
-            if counter.allow(record.artifact_type):
-                yield record
-    for artifact_type, dropped in sorted(counter.dropped.items()):
-        yield collection_error_record(
+        for record in isolated_rows(
             provider,
             root,
-            f"{artifact_type}: {dropped} rows above the limit of {MAX_ROWS_PER_TYPE} are not listed",
-            reason="row-limit-reached",
-            limited_artifact_type=artifact_type,
-            omitted_row_count=dropped,
+            lambda collector=collector: collector(root, provider),
+            subject_ko=f"시스템 항목({collector.__name__})을",
+            collector=collector.__name__,
+        ):
+            if counter.allow(record.artifact_type):
+                yield record
+    for artifact_type, total in counter.capped().items():
+        yield truncated_source_record(
+            provider,
+            root,
+            f"{artifact_type} 행이 상한 {MAX_ROWS_PER_TYPE:,}개를 넘어 {total:,}개 중 앞부분만 남겼습니다. "
+            "사용자 폴더 단위로 나누어 다시 수집하세요.",
+            rows_read=MAX_ROWS_PER_TYPE,
+            rows_total=total,
+            row_type=artifact_type,
         )
 
 

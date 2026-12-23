@@ -80,6 +80,14 @@ def vss_volume_bytes(*, header: bool = True) -> bytes:
     return bytes(volume)
 
 
+def partition_sector(sectors: int) -> bytes:
+    """An MBR with one NTFS partition."""
+    sector = bytearray(SECTOR)
+    struct.pack_into("<4xB3xII", sector, 0x1BE, 0x07, PARTITION_SECTOR, sectors)
+    sector[510:512] = b"\x55\xaa"
+    return bytes(sector)
+
+
 class VssOfAnImageTests(unittest.TestCase):
     def setUp(self) -> None:
         temp = tempfile.TemporaryDirectory()
@@ -195,6 +203,19 @@ class VssOfAnImageTests(unittest.TestCase):
 
         result = extract_raw_image_to_directory(image, self.temp / "stage", runner=runner, tool_resolver=lambda name: name)
         self.assert_both_shadow_copies(result.extract_dir)
+
+    def test_raw_image_without_sleuth_kit(self) -> None:
+        volume = vss_volume_bytes()
+        image = self.temp / "disk.dd"
+        image.write_bytes(partition_sector(len(volume) // SECTOR).ljust(PARTITION_SECTOR * SECTOR, b"\0") + volume)
+        for engine in self.engines():
+            with self.subTest(engine=engine), patch.dict(os.environ, {"RAPIDTRIAGE_E01_EXTRACT_ENGINE": engine}):
+                result = extract_raw_image_to_directory(image, self.temp / engine, tool_resolver=lambda _name: None)
+                self.assertFalse(any((result.extract_dir / "System Volume Information" / fx.CATALOG_FILE_NAME).read_bytes()))
+                self.assert_both_shadow_copies(result.extract_dir)
+                tails = result.recovered_root_manifest["native_uninitialized_tails"]
+                self.assertEqual({row["valid_data_length"] for row in tails}, {0})
+                self.assertEqual(len(tails), 3)
 
     def test_volume_read_through_blkcat(self) -> None:
         volume = vss_volume_bytes()

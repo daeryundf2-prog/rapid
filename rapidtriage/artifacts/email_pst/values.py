@@ -53,12 +53,17 @@ def read_text_bounded(path: Path, limit: int = EXPORT_TEXT_LIMIT) -> str:
             data = handle.read(limit)
     except OSError:
         return ""
+    return decode_text(data)[0]
+
+
+def decode_text(data: bytes) -> tuple[str, str]:
+    """``(text, encoding)`` in the first encoding that fits; Latin-1 fits any bytes but a UTF-16 file cut mid-pair."""
     for encoding in ("utf-8-sig", "utf-16") if data[:2] in (b"\xff\xfe", b"\xfe\xff") else ("utf-8-sig", "cp949", "latin-1"):
         try:
-            return data.decode(encoding)
+            return data.decode(encoding), encoding
         except UnicodeDecodeError:
             continue
-    return data.decode("utf-8", errors="replace")
+    return data.decode("utf-8", errors="replace"), "utf-8-replace"
 
 
 def normalise_label(label: str) -> str:

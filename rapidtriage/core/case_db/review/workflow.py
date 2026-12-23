@@ -293,7 +293,6 @@ def build_review_workflow_report_grade_validation_plan(
         "validation_commands": [
             "rapidtriage case-review --case-id <case> --target-type <type> --target-id <id> --json",
             "rapidtriage case-search --case-id <case> --query <keyword> --json",
-            "rapidtriage commercial-readiness --validation-package docs/validation/rapidtriage-core-forensics-051-060-known-answer.json --limit 51 --json",
         ],
         "report_guidance": {
             "allowed_use": "single-user-review-status-triage-pivot",

@@ -10,6 +10,7 @@ from pathlib import Path
 from urllib.parse import unquote
 
 from ....core.models import ArtifactRecord
+from ....core.sqlite_snapshot import DatabaseCopy
 from ..common import isoformat_from_unix_micros, open_sqlite_snapshot
 from .cookies import firefox_cookie_reader
 from .form_values import browser_pii_value
@@ -73,13 +74,13 @@ FIREFOX_BOOKMARK_MAX_DEPTH = 64
 
 
 def extract_firefox_history(
-    places_db: Path, *, errors: list[dict[str, object]] | None = None
+    places_db: Path, *, errors: list[Exception] | None = None, database_copy: DatabaseCopy | None = None
 ) -> list[dict[str, object]]:
     # The summary cites the same file set (places.sqlite + WAL) the visit rows
     # name, so a WAL-only visit resolves to the WAL bytes it came from.
     provenance: dict[str, object] = {}
     try:
-        with open_sqlite_snapshot(places_db, provenance=provenance) as connection:
+        with open_sqlite_snapshot(places_db, provenance=provenance, database_copy=database_copy) as connection:
             if not sqlite_table_exists(connection, "moz_places"):
                 return []
             history_rows = []
@@ -117,14 +118,7 @@ def extract_firefox_history(
             return history_rows
     except (sqlite3.DatabaseError, OSError) as exc:
         if errors is not None:
-            errors.append(
-                {
-                    "source_path": str(places_db),
-                    "reason": "SQLite 스냅숏/질의 실패",
-                    "error_type": type(exc).__name__,
-                    "error_message": str(exc),
-                }
-            )
+            errors.append(exc)
         return []
 
 

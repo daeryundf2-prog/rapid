@@ -61,6 +61,7 @@ def build_run_disclosures(
     indicators_payload: Mapping[str, object],
     artifact_payloads: Mapping[str, Mapping[str, object]],
     steps: Sequence[Mapping[str, object]],
+    image_extraction_notes: Sequence[str] = (),
 ) -> dict[str, object]:
     """Report-facing limits of this run (parser-quality r1, plan section 2)."""
     files_summary = files_payload.get("summary") if isinstance(files_payload.get("summary"), Mapping) else {}
@@ -82,6 +83,7 @@ def build_run_disclosures(
                     break
     timezone = timeline_summary.get("timezone") if isinstance(timeline_summary.get("timezone"), Mapping) else {}
     return {
+        "image_extraction_notes": [str(note) for note in image_extraction_notes],
         "time_origin": files_summary.get("time_origin"),
         "acquisition_copy_note": (
             "폴더(추출 사본) 입력: 파일의 호스트 수정·생성·접근 시각은 취득/복사 시각이므로 "
@@ -116,6 +118,8 @@ def build_run_disclosures(
             # Why the documents without text were not indexed, by text_status (D26 #6).
             "not_indexed_status_counts": not_indexed_document_status_counts(docs_payload),
             # Text-extraction byte caps (core/docs.py build_docs_size_cap_disclosure).
+            "attachments": dict(docs_summary.get("attachments") or {}),
+            "archives": dict(docs_summary.get("archives") or {}),
             "size_caps": dict(docs_summary["size_caps"]) if isinstance(docs_summary.get("size_caps"), Mapping) else None,
         },
         "indicators": {

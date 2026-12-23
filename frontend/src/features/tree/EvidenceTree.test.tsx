@@ -289,7 +289,7 @@ describe("EvidenceTree (탐색 domain tree)", () => {
     fireEvent.click(item("문서/메일"));
     expect(window.location.hash).toBe("#/case/r1/explore/files");
     expect(document.querySelector(".case-tree-reason")?.textContent).toBe(
-      "docs-index 산출물이 없는 처리 작업입니다",
+      "이 처리 작업에는 문서 목록이 없습니다",
     );
     fireEvent.click(item("파일시스템").querySelector(".case-tree-twisty") as Element);
     // Analysis result nodes always open their pane (never-ran state shown there).
@@ -414,7 +414,7 @@ describe("tree commands", () => {
       runIsActive: false,
     };
     expect(commands.find((c) => c.id === "tree.goto.docs")?.disabledReason?.(ctx)).toBe(
-      "docs-index 산출물이 없는 처리 작업입니다",
+      "이 처리 작업에는 문서 목록이 없습니다",
     );
     expect(commands.find((c) => c.id === "tree.goto.files")?.disabledReason?.({ ...ctx, runId: null })).toBe(
       "열린 케이스가 없습니다",

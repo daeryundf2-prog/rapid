@@ -1,10 +1,3 @@
-/**
- * Run options shared by the quick-run dialog and the case wizard / "런 추가" (AXIOM adoption E1):
- * mode, input kind, read-only and the advanced fieldset. `extra` is appended inside the
- * advanced fieldset (the quick-run dialog's collect-plan preview).
- */
-
-import type { ReactNode } from "react";
 import { INPUT_KINDS, RUN_MODES, type RunForm, type RunFormErrors } from "./runForm";
 
 export function RunOptionsFields({
@@ -14,7 +7,6 @@ export function RunOptionsFields({
   advanced,
   onAdvancedChange,
   idPrefix = "run",
-  extra,
 }: {
   form: RunForm;
   errors: RunFormErrors;
@@ -22,7 +14,6 @@ export function RunOptionsFields({
   advanced: boolean;
   onAdvancedChange: (open: boolean) => void;
   idPrefix?: string;
-  extra?: ReactNode;
 }) {
   const id = (name: string) => `${idPrefix}-${name}`;
   return (
@@ -153,7 +144,6 @@ export function RunOptionsFields({
             파일 추출
           </label>
           {errors.extract && <p className="case-error">{errors.extract}</p>}
-          {extra}
         </fieldset>
       )}
     </>

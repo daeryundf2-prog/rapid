@@ -7,8 +7,8 @@ from collections.abc import Iterable, Iterator
 from pathlib import Path
 
 from ....core.models import ArtifactRecord
-from ..._shared import guarded_records
-from ..common import iter_windows_user_homes
+from ..._coverage import isolated_rows
+from ..common import collect_user_homes
 from .values import (
     APPDATA_LOCAL,
     APPDATA_ROAMING,
@@ -80,15 +80,27 @@ CREDENTIAL_KIND_LABELS = {
 
 
 def collect_credential_store_presence(root: Path, provider: str) -> Iterable[ArtifactRecord]:
-    homes: list[tuple[Path, str, tuple[tuple[tuple[str, ...], str, str], ...]]] = [
-        (home, home.name, CREDENTIAL_ROOTS) for home in iter_windows_user_homes(root)
-    ]
-    homes.extend((root.joinpath(*parts), parts[-1], CREDENTIAL_ROOTS) for parts in SYSTEM_PROFILE_HOMES)
-    homes.append((root, "(시스템)", SYSTEM_CREDENTIAL_ROOTS))
-    for home, owner, roots in homes:
-        for parts, family, family_label in roots:
-            base = home.joinpath(*parts)
-            yield from guarded_records(provider, base, _credential_rows(base, provider, owner, family, family_label))
+    yield from collect_user_homes(
+        provider, root, lambda home: _credential_home_rows(home, home.name, CREDENTIAL_ROOTS, provider)
+    )
+    system_homes = [(root.joinpath(*parts), parts[-1], CREDENTIAL_ROOTS) for parts in SYSTEM_PROFILE_HOMES]
+    for home, owner, roots in (*system_homes, (root, "(시스템)", SYSTEM_CREDENTIAL_ROOTS)):
+        yield from _credential_home_rows(home, owner, roots, provider)
+
+
+def _credential_home_rows(
+    home: Path, owner: str, roots: tuple[tuple[tuple[str, ...], str, str], ...], provider: str
+) -> Iterable[ArtifactRecord]:
+    for parts, family, family_label in roots:
+        base = home.joinpath(*parts)
+        yield from isolated_rows(
+            provider,
+            base,
+            lambda base=base, family=family, family_label=family_label: _credential_rows(
+                base, provider, owner, family, family_label
+            ),
+            subject_ko="자격 증명 폴더를",
+        )
 
 
 def _credential_rows(base: Path, provider: str, owner: str, family: str, family_label: str) -> Iterable[ArtifactRecord]:

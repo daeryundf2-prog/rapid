@@ -1,7 +1,6 @@
 """CLI commands whose exit code or written file a script relies on.
 
-Exit codes: argparse uses 2 for a refused request; ``report-numbers`` exits 1 on a mismatch and
-``forensic-validation-batches-assess --strict-*`` non-zero unless every dataset is ready (``--help`` texts and
+Exit codes: argparse uses 2 for a refused request; ``report-numbers`` exits 1 on a mismatch (``--help`` texts and
 docs/rapidtriage-user-guide.md). NTFS metadata bytes come from the builders in ``tests.windows_artifact_fixtures``.
 """
 
@@ -112,7 +111,11 @@ class NtfsMetaCommandTests(_CliCase):
         fake = functools.partial(
             extract_ntfs_metadata, runner=runner, stream_runner=stream, tool_resolver=lambda name: f"/usr/bin/{name}" if tools else None
         )
-        with mock.patch("rapidtriage.cli.collect.extract_ntfs_metadata", fake):
+        missing = mock.Mock(return_value=[] if tools else ["mmls"])
+        with (
+            mock.patch("rapidtriage.cli.collect.extract_ntfs_metadata", fake),
+            mock.patch("rapidtriage.cli.collect.missing_ntfs_metadata_tools", missing),
+        ):
             return self.run_cli("ntfs-meta", self.image, "--output-dir", self.out, *args)
 
     def test_manifest_and_audit_describe_the_extracted_streams(self) -> None:
@@ -172,7 +175,7 @@ class ReportNumbersCommandTests(_CliCase):
         result = json.loads(out)
         self.assertEqual((code, result["verdict"], len(result["mismatches"])), (1, "failed", 1))
         self.assertIn("line 4", result["mismatches"][0])
-        self.assertIn("incomplete", self.run_cli("report-numbers", report)[1])
+        self.assertEqual(json.loads(self.run_cli("report-numbers", report, "--json")[1])["verdict"], "incomplete")
         for path, case in ((report, cut), (report, self.dir / "absent.json"), (self.dir / "absent.md", same)):
             with self.subTest(path=path.name, case=case.name):
                 self.assertEqual(self.run_cli("report-numbers", path, "--case", case)[0], 2)
@@ -236,11 +239,8 @@ class SearchIndexCommandTests(_CliCase):
             ("search", ("search", copy, "-k", "desk", "--output", out / "search.json")),
             ("indicators", ("indicators", copy, "--output", out / "indicators.json")),
             ("timeline-export", ("timeline-export", copy, "--output", out / "timeline.json")),
-            ("normalize", ("normalize", copy, "--output", out / "normalize.json")),
-            ("parser-explainability", ("parser-explainability", copy, "--output", out / "explain.json")),
             ("reproducibility-kit", ("reproducibility-kit", "--baseline-run", copy, "--candidate-run", copy, "--output-dir", out / "repro")),
             ("case-catalog", ("case-catalog", "--catalog", out / "catalog.json", "--add-run", copy, "--case-id", "C")),
-            ("confidence-dashboard", ("confidence-dashboard", copy, "--output", out / "confidence.json")),
         ):
             with self.subTest(name):
                 code, _, err = self.run_cli(*args)
@@ -249,7 +249,7 @@ class SearchIndexCommandTests(_CliCase):
                 text = "".join(written.values())
                 self.assertNotIn("AnyDesk", text)
                 self.assertNotIn(json.dumps(str(run) + os.sep)[1:-1], text)
-                if name in {"search", "timeline-export", "normalize"}:
+                if name in {"search", "timeline-export"}:
                     self.assertIn("CopyDesk", text)
                 for path in written:
                     path.unlink()
@@ -287,7 +287,7 @@ class SearchIndexCommandTests(_CliCase):
         recorded = json.loads(summary_path.read_text(encoding="utf-8"))
         for outside in (str(self.dir / "elsewhere.json"), str(run / ".." / "elsewhere.json")):
             summary_path.write_text(json.dumps({**recorded, "outputs": {**recorded["outputs"], "files": outside}}), encoding="utf-8")
-            for args in (("search-index", copy), ("search", copy, "-k", "x"), ("indicators", copy), ("confidence-dashboard", copy)):
+            for args in (("search-index", copy), ("search", copy, "-k", "x"), ("indicators", copy)):
                 with self.subTest(args[0], outside=outside):
                     code, _, err = self.run_cli(*args)
                     self.assertEqual(code, 2)
@@ -404,93 +404,6 @@ class TelemetryCommandTests(_CliCase):
         log.write_text(json.dumps(line) + "\n", encoding="utf-8")
         self.assertEqual(self.run_cli("telemetry", "export", "--out", self.dir / "second")[0], 2)
         self.assertFalse((self.dir / "second").exists())
-
-
-class ReadinessCommandTests(_CliCase):
-    EVIDENCE = ("source_evidence", "rapid_output", "trusted_reference_output", "row_level_diff_output", "reviewer_signoff")
-
-    def setUp(self) -> None:
-        super().setUp()
-        self.root = self.dir / "batches"
-        self.assertEqual(self.run_cli("forensic-validation-batches", "--items", "1-2", "--output-dir", self.root)[0], 0)
-
-    def assess(self, *args: str) -> int:
-        return self.run_cli("forensic-validation-batches-assess", "--root-dir", self.root, *args)[0]
-
-    def import_evidence(self, *items: int, **diff: object) -> dict:
-        """External evidence of ``items``; ``diff`` changes the row-level diff of the last one."""
-        datasets = []
-        for item in items:
-            paths = {}
-            for name in self.EVIDENCE:
-                content: object = {"note": f"{name} {item}"}
-                if name == "row_level_diff_output":
-                    content = {
-                        "status": "pass",
-                        "comparisons": [{"reference_name": "tool", "status": "pass", "record_field_comparison": {"mismatch_count": 0}}],
-                        "cross_tool_validation_assessment": {"ready_for_validated_gate": True, "ready_for_commercial_grade": False},
-                        **(diff if item == items[-1] else {}),
-                    }
-                paths[name] = str(self.write_json(f"external/{item}-{name}.json", content).relative_to(self.dir))
-            datasets.append({"item_number": item, "evidence_paths": paths})
-        manifest = self.write_json("external.json", {"datasets": datasets})
-        code, out, err = self.run_cli("forensic-validation-evidence-import", "--root-dir", self.root, "--manifest", manifest, "--json")
-        self.assertEqual(code, 0, err)
-        return json.loads(out)
-
-    def test_strict_external_passes_only_while_every_dataset_holds(self) -> None:
-        self.assertEqual((self.assess(), self.assess("--strict-external")), (0, 2))
-        imported = self.import_evidence(1)
-        self.assertEqual((imported["imported_dataset_count"], imported["missing_dataset_count"]), (1, 1))
-        self.assertEqual(self.assess("--strict-external"), 2)
-        self.import_evidence(1, 2)
-        self.assertEqual((self.assess("--strict-external"), self.assess("--strict-commercial")), (0, 2))
-        evidence = self.dir / "external" / "2-source_evidence.json"
-        original = evidence.read_bytes()
-        evidence.write_bytes(original + b" ")
-        self.assertEqual(self.assess("--strict-external"), 2)
-        evidence.write_bytes(original)
-        self.assertEqual(self.assess("--strict-external"), 0)
-        evidence.unlink()
-        self.assertEqual(self.assess("--strict-external"), 2)
-
-    def test_a_diff_that_disagrees_keeps_the_gate_closed(self) -> None:
-        clean = {"reference_name": "tool", "status": "pass"}
-        for name, diff in (
-            ("failed diff", {"status": "fail"}),
-            ("nothing compared", {"comparisons": []}),
-            ("one mismatch", {"comparisons": [clean, {**clean, "mft_field_comparison": {"mismatch_count": 1}}]}),
-            ("uncompared field", {"comparisons": [{**clean, "usn_field_comparison": {"missing_common_field_count": 1}}]}),
-            ("one failed tool", {"comparisons": [clean, {**clean, "status": "fail"}]}),
-            ("not assessed", {"cross_tool_validation_assessment": {}}),
-        ):
-            with self.subTest(name):
-                imported = self.import_evidence(1, 2, **diff)
-                gate = imported["assessment"]
-                self.assertEqual((gate["external_ready_dataset_count"], gate["ready_for_external_validated_gate"]), (1, False))
-
-    def test_an_assessment_without_packs_or_with_a_cut_pack_is_not_ready(self) -> None:
-        self.import_evidence(1, 2)
-        pack = next(self.root.glob("batch-*/rapidtriage-forensic-validation-pack.json"))
-        code, out, _ = self.run_cli("forensic-validation-pack-assess", "--pack", pack, "--json")
-        self.assertEqual((code, json.loads(out)["ready_for_validated_gate"]), (0, True))
-        pack.write_bytes(pack.read_bytes()[:-30])
-        self.assertEqual(self.run_cli("forensic-validation-pack-assess", "--pack", pack)[0], 2)
-        self.assertEqual(self.assess("--strict-external"), 2)
-        pack.unlink()
-        self.assertEqual(self.assess("--strict-external"), 2)
-
-    def test_a_pack_without_datasets_is_not_ready(self) -> None:
-        """User guide: batches are assessed "without silently skipping" one, alone or next to a ready batch."""
-        name = "rapidtriage-forensic-validation-pack.json"
-        self.write_json(f"empty/batch-001/{name}", {"datasets": []})
-        for flag in ("--strict-external", "--strict-commercial"):
-            with self.subTest(flag, batches="only an empty one"):
-                self.assertEqual(self.run_cli("forensic-validation-batches-assess", "--root-dir", self.dir / "empty", flag)[0], 2)
-        self.import_evidence(1, 2)
-        self.assertEqual(self.assess("--strict-external"), 0)
-        self.write_json(f"batches/batch-999/{name}", {"datasets": []})
-        self.assertEqual(self.assess("--strict-external"), 2)
 
 
 if __name__ == "__main__":

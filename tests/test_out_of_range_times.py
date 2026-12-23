@@ -10,7 +10,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from rapidtriage.artifacts.cloud.mail import extract_mbox_message_rows
+from rapidtriage.artifacts.cloud.mail import mbox_message_row
 from rapidtriage.artifacts.cloud_sync import epoch_to_iso
 from rapidtriage.artifacts.email.message_parts import email_date_to_utc
 from rapidtriage.artifacts.email.provider import EmailArtifactsProvider
@@ -70,7 +70,7 @@ class MailDateTests(unittest.TestCase):
             with self.subTest(date=date):
                 self.assertEqual((email_date_to_utc(date), parse_tool_time(date)), ("", ""))
                 message = f"From a\nSubject: edge\nDate: {date}\n\nkept body\n".encode()
-                self.assertEqual([row["subject"] for row in extract_mbox_message_rows(message)], ["edge"])
+                self.assertEqual(mbox_message_row(message.split(b"\n", 1)[1])["subject"], "edge")
                 with tempfile.TemporaryDirectory() as tmp:
                     path = Path(tmp) / "mbox"
                     path.write_bytes(message + b"\nFrom b\nSubject: next\nDate: Tue, 05 Mar 2024 10:00:00 +0900\n\nx\n")

@@ -53,20 +53,19 @@ def test_backup_of_an_open_case_restores_its_last_commits(tmp_path: Path) -> Non
 def test_backup_holds_one_moment_while_the_case_is_written(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     source, restored = tmp_path / "case.db", tmp_path / "restored.db"
     with _open_case(source) as connection:
-        copy = shutil.copy2
+        copy = backup.copy_database
 
-        def copy_then_write(src: object, dst: object) -> object:
-            result = copy(src, dst)
-            if Path(str(src)) == source:
-                _write(connection, "during-backup")
-                connection.execute("PRAGMA wal_checkpoint(TRUNCATE)")
-            return result
+        def copy_then_write(src: Path, dst: Path) -> None:
+            copy(src, dst)
+            _write(connection, "during-backup")
+            connection.execute("PRAGMA wal_checkpoint(TRUNCATE)")
 
-        monkeypatch.setattr(backup.shutil, "copy2", copy_then_write)
+        monkeypatch.setattr(backup, "copy_database", copy_then_write)
         backup.build_case_backup(database_path=source, output_dir=tmp_path / "b")
+        monkeypatch.undo()
         backup.restore_case_backup(manifest_path=tmp_path / "b" / backup.BACKUP_MANIFEST_NAME, output_path=restored)
 
-    assert _notes(restored)[:1] == ["first"]
+    assert _notes(restored) == ["first"]
 
 
 def test_backup_made_with_a_separate_wal_file_restores_it(tmp_path: Path) -> None:
@@ -104,7 +103,7 @@ def test_restore_over_a_case_drops_the_replaced_case_s_wal(tmp_path: Path) -> No
     assert _notes(target) == ["first"]
 
 
-def test_restore_hash_check_reads_the_restored_bytes(tmp_path: Path) -> None:
+def test_restore_hash_check_reads_the_stored_bytes(tmp_path: Path) -> None:
     source, target = tmp_path / "case.db", tmp_path / "target.db"
     with _open_case(source):
         payload = backup.build_case_backup(database_path=source, output_dir=tmp_path / "b")
@@ -118,4 +117,6 @@ def test_restore_hash_check_reads_the_restored_bytes(tmp_path: Path) -> None:
             handle.write(data)
         os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns))
 
-    assert backup.restore_case_backup(manifest_path=manifest, output_path=target, overwrite=True)["hash_verified"] is False
+    with pytest.raises(backup.BackupError, match="SHA-256"):
+        backup.restore_case_backup(manifest_path=manifest, output_path=target, overwrite=True)
+    assert target.read_bytes() == bytes(data)

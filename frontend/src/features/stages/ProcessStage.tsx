@@ -1,10 +1,3 @@
-/**
- * 처리 stage (console-ia §3): left panel = runs (status · elapsed · errors) + "추가 분석";
- * centre = the routed run's summary, the processing plan placeholder (existing step list;
- * the group/task table is P2) and one card per analysis (options dialog · run · progress ·
- * history · cancel · "결과 보기 →").
- */
-
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { getRunProblems } from "../../api/cases";
 import { ApiError } from "../../api/client";
@@ -20,9 +13,11 @@ import { isRunActive } from "../../state/slices/runs";
 import { formatTimestamp } from "../../utils/time";
 import { ANALYSIS_NODES } from "../analysis/kinds";
 import { useAnalyses } from "../analysis/store";
+import { LEVEL_LABEL } from "../case/CaseDialogs";
 import { useRunCaseLink } from "../case/caseLink";
 import { CardError, CardLoading } from "../dashboard/Card";
 import { PROBLEM_PREVIEW, ProblemsCard, SnapshotCard } from "../dashboard/caseCards";
+import { problemCount } from "../dashboard/overviewModel";
 import { formatCount } from "../grid/gridUtils";
 import { formatBytes } from "../tree/model/evidence";
 import { ErrorState } from "../views/ViewState";
@@ -40,50 +35,58 @@ export { disambiguatedRunNames, ProcessPanel, runNameParts } from "./ProcessPane
 export { stepNameLabel, stepStatusLabel } from "./stepLabels";
 
 // WHY: processing quality is not evidence; 처리 문제 and 처리 설정 스냅샷 moved here off the 접수 first screen.
-function ProcessingRecord({ runId, finished }: { runId: string; finished: boolean }) {
-  const snapshot = useRunCaseLink(runId);
+function RunProblemsSection({ runId }: { runId: string }) {
   const problems = useQuery({
     queryKey: ["run-problems", runId],
     queryFn: () => getRunProblems(runId, { limit: PROBLEM_PREVIEW }),
-    enabled: finished,
     retry: false,
   });
   return (
-    <>
-      <section
-        className="stage-section"
-        aria-labelledby="process-problems-title"
-        data-testid="process-problems"
-      >
-        <h3 id="process-problems-title">
-          처리 문제
-          {problems.data ? <span className="badge muted">{formatCount(problems.data.total)}건</span> : null}
-        </h3>
-        {!finished ? (
-          <p className="analysis-desc">처리 작업이 완료되면 표시됩니다.</p>
-        ) : problems.isPending ? (
-          <CardLoading />
-        ) : problems.isError || !problems.data ? (
-          <CardError error={problems.error} />
-        ) : (
-          <ProblemsCard runId={runId} problems={problems.data} />
-        )}
-      </section>
-      <section
-        className="stage-section"
-        aria-labelledby="process-snapshot-title"
-        data-testid="process-snapshot"
-      >
-        <h3 id="process-snapshot-title">처리 설정 스냅샷</h3>
-        {snapshot.isPending ? (
-          <CardLoading />
-        ) : snapshot.isError || !snapshot.data ? (
-          <CardError error={snapshot.error} />
-        ) : (
-          <SnapshotCard snapshot={snapshot.data} />
-        )}
-      </section>
-    </>
+    <section
+      className="stage-section"
+      aria-labelledby="process-problems-title"
+      data-testid="process-problems"
+    >
+      <h3 id="process-problems-title">
+        처리 문제
+        {problems.data?.total ? (
+          <span className="stage-section-meta">
+            {["error", "warning", "notice"]
+              .map((level) => [LEVEL_LABEL[level], problemCount(problems.data, level)] as const)
+              .filter(([, count]) => count > 0)
+              .map(([label, count]) => `${label} ${formatCount(count)}`)
+              .join(" · ")}
+          </span>
+        ) : null}
+      </h3>
+      {problems.isPending ? (
+        <CardLoading />
+      ) : problems.isError ? (
+        <CardError error={problems.error} />
+      ) : (
+        <ProblemsCard runId={runId} problems={problems.data} />
+      )}
+    </section>
+  );
+}
+
+function RunSettingsSection({ runId }: { runId: string }) {
+  const snapshot = useRunCaseLink(runId);
+  return (
+    <section
+      className="stage-section"
+      aria-labelledby="process-snapshot-title"
+      data-testid="process-snapshot"
+    >
+      <h3 id="process-snapshot-title">처리 설정 스냅샷</h3>
+      {snapshot.isPending ? (
+        <CardLoading />
+      ) : snapshot.isError || !snapshot.data ? (
+        <CardError error={snapshot.error} />
+      ) : (
+        <SnapshotCard snapshot={snapshot.data} />
+      )}
+    </section>
   );
 }
 
@@ -107,14 +110,15 @@ export function ProcessPage() {
   const plan = useRunPlan(runId ?? null, currentRun?.status);
   if (!runId) return <p className="pane-empty">케이스를 먼저 선택하세요.</p>;
   const run = currentRun;
+  const progress = run ? runProgressText(run) : "";
+  const elapsed = run ? elapsedOf(run, now) : "—";
   const runStatus = normalizeRunStatus(run?.status);
   const active = isRunActive(run);
   const retryable = RETRYABLE_RUN_STATUSES.has(runStatus);
   return (
-    <section className="stage-page" aria-labelledby="process-title" data-testid="process-page">
-      <h2 id="process-title">처리</h2>
-      <section className="stage-section" aria-labelledby="process-run-title">
-        <h3 id="process-run-title">처리 작업 {run ? runDisplayName(run) : runId.slice(0, 8)}</h3>
+    <section className="stage-page" aria-labelledby="process-run-title" data-testid="process-page">
+      <section className="stage-section is-lead" aria-labelledby="process-run-title">
+        <h2 id="process-run-title">처리 작업 {run ? runDisplayName(run) : runId.slice(0, 8)}</h2>
         {run ? (
           <dl className="stage-dl">
             <dt>상태</dt>
@@ -129,10 +133,18 @@ export function ProcessPage() {
             <dd>{RUN_MODE_LABEL[String(run.request?.mode ?? "")] ?? run.request?.mode ?? "—"}</dd>
             <dt>시작</dt>
             <dd>{run.created_at ? formatTimestamp(run.created_at, timezone) : "—"}</dd>
-            <dt>소요</dt>
-            <dd>{elapsedOf(run, now)}</dd>
-            <dt>진행</dt>
-            <dd>{runProgressText(run) || "—"}</dd>
+            {elapsed === "—" ? null : (
+              <>
+                <dt>소요</dt>
+                <dd>{elapsed}</dd>
+              </>
+            )}
+            {progress ? (
+              <>
+                <dt>진행</dt>
+                <dd>{progress}</dd>
+              </>
+            ) : null}
             <dt>오류</dt>
             <dd>{run.progress?.error_count ?? 0}</dd>
           </dl>
@@ -194,15 +206,15 @@ export function ProcessPage() {
           </div>
         ) : null}
       </section>
-      {plan.data ? <RunPlanTable key={runId} runId={runId} plan={plan.data} controls={false} /> : null}
+      {run && !active ? <RunProblemsSection runId={runId} /> : null}
+      {plan.data ? <RunPlanTable key={runId} runId={runId} plan={plan.data} /> : null}
       {!plan.data && plan.error && !(plan.error instanceof ApiError && plan.error.status === 404) ? (
         // A run written before R4 has no plan (404 → the step list alone); any other failure is said.
         <p className="run-plan-stale" role="status" data-testid="run-plan-error">
           처리 계획을 불러오지 못했습니다: {plan.error.message}
         </p>
       ) : null}
-      <StepList runId={runId} planned={Boolean(plan.data)} />
-      <ProcessingRecord runId={runId} finished={Boolean(run) && !active} />
+      <StepList runId={runId} planned={Boolean(plan.data) || plan.isLoading} />
       <section aria-labelledby="process-analyses-heading">
         <h3 id="process-analyses-heading">추가 분석</h3>
         {unavailable ? <p className="analysis-desc">이 서버는 분석 작업을 지원하지 않습니다.</p> : null}
@@ -218,6 +230,7 @@ export function ProcessPage() {
           ))}
         </div>
       </section>
+      <RunSettingsSection runId={runId} />
     </section>
   );
 }

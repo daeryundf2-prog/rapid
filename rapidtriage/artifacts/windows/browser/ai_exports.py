@@ -8,10 +8,9 @@ from collections.abc import Iterable, Mapping
 from pathlib import Path
 
 from ....core.models import ArtifactRecord
-from ....core.zip_names import ZIP_DIRECTORY_ERRORS
+from ....core.zip_names import ZIP_DIRECTORY_ERRORS, zip_datetime_iso
 from ..._shared import hashed_source_or_refusal, stable_json_sha256
 from ..._walk import sorted_evidence_files
-from ...cloud.values import zip_datetime_iso
 from ..common import isoformat_from_timestamp
 from .ai_export_rows import extract_ai_export_rows, parse_ai_export_payloads
 from .ai_storage import decode_storage_blob, deduplicate_conversation_rows

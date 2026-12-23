@@ -1,9 +1,10 @@
-"""Native E01/Ex01 decoding path (pyewf + the Rust rapid-extract engine, no external tools).
+"""Native E01/Ex01 and raw image extraction (no external tools).
 
 Used as a fallback when ewfmount/Sleuth Kit are unavailable. Reads EWF
-segment sets directly through pyewf, parses MBR/GPT partition tables
-natively, and recovers NTFS files with the ``rapid_extract_native``
-extension. dissect.ntfs (AGPL-3.0, the separate ``native-e01-reference``
+segment sets directly through pyewf and raw images as files, parses MBR/GPT
+partition tables natively, and recovers NTFS files with the
+``rapid_extract_native`` extension and FAT12/16/32 and exFAT files with
+``fat_extraction``. dissect.ntfs (AGPL-3.0, the separate ``native-e01-reference``
 extra) is an optional reference and fallback engine; nothing here needs it.
 
 This is an engineering-grade path: emitted provenance marks results
@@ -13,7 +14,8 @@ trusted-tool extraction (ewfmount/tsk_recover) and native decode.
 
 from __future__ import annotations
 
-from .extraction import NATIVE_MOUNT_STRATEGY, extract_e01_native
+from .extraction import FAT_READER_TOOL, NATIVE_MOUNT_STRATEGY, extract_e01_native
+from .fat_extraction import FAT_FILESYSTEMS, fat_extraction_notes
 from .limits import (
     MAX_NATIVE_EXTRACT_FILES,
     NATIVE_EXTRACT_FILES_CEILING,
@@ -53,13 +55,18 @@ from .partition_gaps import (
 )
 from .partitions import (
     GPT_HEADER_SIGNATURE,
+    default_native_partition,
     dump_boot_sector,
+    identify_partition_filesystems,
     locate_ntfs_partition,
     native_partition_table,
+    partition_at,
 )
 
 __all__ = [
     "DELETED_SWEEP_DIR",
+    "FAT_FILESYSTEMS",
+    "FAT_READER_TOOL",
     "GPT_HEADER_SIGNATURE",
     "MAX_NATIVE_EXTRACT_FILES",
     "NATIVE_EXTRACT_FILES_CEILING",
@@ -80,9 +87,12 @@ __all__ = [
     "_sweep_deleted_mft_records",
     "_walk_ntfs_dir",
     "compute_partition_gaps",
+    "default_native_partition",
     "dump_boot_sector",
     "extract_e01_native",
+    "fat_extraction_notes",
     "format_partition_gap_lines",
+    "identify_partition_filesystems",
     "locate_ntfs_partition",
     "native_e01_available",
     "native_e01_status",
@@ -93,6 +103,7 @@ __all__ = [
     "ntfs_engine_label",
     "open_ewf_segments",
     "open_image_media",
+    "partition_at",
     "partition_gap_facts",
     "pyewf",
     "reference_engine_problem",

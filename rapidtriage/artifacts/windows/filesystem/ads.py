@@ -15,6 +15,7 @@ from pathlib import Path
 from ....core.content_signatures import WINDOWS_PE_KIND
 from ....core.extraction_failures import (
     ADS_SOURCE_ID,
+    NATIVE_ADS_SOURCE_ID,
     extended_length_path,
     iter_recovered_ads_rows,
 )
@@ -212,7 +213,7 @@ def parse_zone_identifier(blob: bytes) -> dict[str, object]:
 
 
 def collect_recovered_ads_artifacts(root: Path) -> Iterable[ArtifactRecord]:
-    """Rows for ADS streams the E01 gap stage recovered with ``icat`` (ads-map.json).
+    """Rows for ADS streams the image extraction recovered next to the tree (ads-map.json).
 
     ``Zone.Identifier`` streams become ``zone-identifier`` rows (download
     provenance: ZoneId, HostUrl, ReferrerUrl); other streams become
@@ -225,6 +226,8 @@ def collect_recovered_ads_artifacts(root: Path) -> Iterable[ArtifactRecord]:
             blob = decoded_part(read_prefix(content_path, ADS_PREFIX_SCAN_LIMIT), stream_name)
         except OSError:
             continue
+        source_id = str(row.get("source_id") or ADS_SOURCE_ID)
+        reader = "native" if source_id == NATIVE_ADS_SOURCE_ID else "icat"
         host_relative = str(row.get("host_relative_path") or "")
         host_path = root.joinpath(*[part for part in host_relative.split("/") if part])
         stream_path = f"{host_path}:{stream_name}"
@@ -233,8 +236,8 @@ def collect_recovered_ads_artifacts(root: Path) -> Iterable[ArtifactRecord]:
             "parser_version": PARSER_VERSION,
             "reportability": "triage",
             "source_path": str(content_path),
-            "source_format": "icat-recovered-ads-stream",
-            "source_id": ADS_SOURCE_ID,
+            "source_format": f"{reader}-recovered-ads-stream",
+            "source_id": source_id,
             "source_hashes": {"sha256": str(row.get("sha256") or "")},
             "source_size": int(row.get("size") or 0),
             "mft_ref": row.get("inode"),
@@ -261,7 +264,7 @@ def collect_recovered_ads_artifacts(root: Path) -> Iterable[ArtifactRecord]:
             details = {
                 **common,
                 "parser": "windows-zone-identifier",
-                "coverage_status": "icat-recovered-zone-identifier",
+                "coverage_status": f"{reader}-recovered-zone-identifier",
                 **{key: value for key, value in zone.items() if key != "fields"},
                 "zone_identifier_fields": zone["fields"],
                 "bounded_preview": ads_text_preview(blob),
@@ -283,7 +286,7 @@ def collect_recovered_ads_artifacts(root: Path) -> Iterable[ArtifactRecord]:
         details = {
             **common,
             "parser": "windows-ads-stream-inventory",
-            "coverage_status": "icat-recovered-ads-stream",
+            "coverage_status": f"{reader}-recovered-ads-stream",
             "stream_type": "$DATA",
             "stream_family": ads_stream_family(stream_name, detected, {}),
             "detected_signature_kind": detected.get("kind", "") if detected else "",

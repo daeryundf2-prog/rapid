@@ -30,9 +30,9 @@ def _case(tmp_path: Path) -> Path:
 def test_reviewer_page_prints_zero_counts(count: int) -> None:
     page = render_reviewer_html({"case_id": "C-1", "summary": {"hashed_item_count": count, "skipped_count": count}}, {"items": []}, "")
 
-    assert f">Hashed items: {count}</span>" in page
-    assert f">Skipped: {count}</span>" in page
-    assert ">Relevant: 0</span>" in page
+    assert f">해시한 증거: {count}</span>" in page
+    assert f">제외: {count}</span>" in page
+    assert ">관련 있음: 0</span>" in page
 
 
 def test_bundle_folders_that_differ_after_a_dot_keep_their_own_archive(tmp_path: Path) -> None:

@@ -5,7 +5,6 @@ Every count in the fixtures is a different number, so a count printed under the 
 
 from __future__ import annotations
 
-import re
 import unittest
 from typing import ClassVar
 
@@ -60,36 +59,37 @@ def run_report(**changes: object) -> str:
 class RunReportCountTests(unittest.TestCase):
     def test_summary_counts(self) -> None:
         report = run_report()
-        self.assertEqual(section(report, "## Summary"), [
-            "- Document candidates: 101", "- 문서 키워드 일치(후보 중): 7", "- Scanned files: 1009", "- File candidates: 53",
-            "- Docs extracted: 5", "- Files extracted: 11", "- Preferred-location candidates: 13", "- Timeline events: 211",
+        self.assertEqual(section(report, "## 요약"), [
+            "- 문서 후보: 101", "- 문서 키워드 일치(후보 중): 7", "- 스캔 파일: 1009", "- 파일 후보: 53",
+            "- 추출한 문서: 5", "- 추출한 파일: 11", "- 우선 확인 위치의 파일 후보: 13", "- 타임라인 이벤트: 211",
         ])
-        self.assertEqual(section(report, "### Windows provider artifact counts"), ["- `prefetch`: 19", "- `registry`: 17"])
-        self.assertEqual(section(report, "### Dedicated artifact outputs"), ["- `eventlog`: count=307 output=`e.json`"])
-        self.assertEqual(section(report, "### Matched keyword counts"), ["- `wire`: 23", "- `mule`: 29"])
-        self.assertEqual(section(report, "### File category counts"), ["- `images`: 31"])
-        self.assertIn("- Artifact collector `eventlog` found 307 artifacts", section(report, "## 핵심 hit / Key hits"))
+        [collected] = section(report, "### 종류별 아티팩트 수")
+        self.assertTrue(collected.endswith(": 307"), collected)
+        self.assertEqual(section(report, "### 일치한 키워드 수"), ["- `wire`: 23", "- `mule`: 29"])
+        self.assertEqual(section(report, "### 파일 범주별 수"), ["- 이미지: 31"])
+        [hit] = section(report, "## 주요 적중 항목")
+        self.assertTrue(hit.endswith(": 아티팩트 307건"), hit)
 
     def test_overview_shows_what_was_not_indexed(self) -> None:
-        overview = section(run_report(), "## 사건 개요 / Case overview")
+        overview = section(run_report(), "## 사건 개요")
         self.assertIn("- 스캔 파일: 1009", overview)
-        self.assertIn("- 문서 후보: 101 (텍스트 색인 90, 미색인 11 [binary-rejected 8, encrypted 3], 암호화 3, 키워드 일치 7)", overview)
-        self.assertIn("- File candidates: 53", overview)
-        self.assertIn("- Timeline events: 211", overview)
+        self.assertIn("- 문서 후보: 101 (텍스트 색인 90, 미색인 11 [이진 본문 제외 8건, 암호화 3건], 암호화 3, 키워드 일치 7)", overview)
+        self.assertIn("- 파일 후보: 53", overview)
+        self.assertIn("- 타임라인 이벤트: 211", overview)
 
     def test_extract_counts_stay_with_their_step(self) -> None:
         report = run_report()
-        docs = section(report, "### Docs extract")
-        files = section(report, "### Files extract")
-        self.assertEqual([line for line in docs if re.search(r"\d", line)], ["- Selected: 37", "- Extracted: 5", "- Skipped: 32"])
-        self.assertEqual(files[2:5], ["- Selected: 41", "- Extracted: 11", "- Skipped: 30"])
-        self.assertIn("  - `/e/b` reason=too-large", files)
+        docs = section(report, "### 추출한 문서")
+        files = section(report, "### 추출한 파일")
+        self.assertIn("- 선택 37, 추출 5, 건너뜀 32", docs)
+        self.assertIn("- 선택 41, 추출 11, 건너뜀 30", files)
+        self.assertTrue(any(line.startswith("  - `/e/b`: ") for line in files), files)
 
     def test_skipped_carving_paths_are_listed_unambiguously(self) -> None:
-        path = '/e/한글 "x"\n## Summary'
+        path = '/e/한글 "x"\n## 요약'
         report = run_report(carving={"skipped": [{"path": path}, {"path": "/e/two"}]})
-        lines = section(report, "### 카빙에서 건너뛴 경로 / Skipped carving paths")
-        self.assertEqual(lines, ['    "/e/한글 \\"x\\"\\n## Summary"', '    "/e/two"'])
+        lines = section(report, "### 카빙에서 건너뛴 경로")
+        self.assertEqual(lines, ['    "/e/한글 \\"x\\"\\n## 요약"', '    "/e/two"'])
 
 
 class DocumentCountTests(unittest.TestCase):
@@ -99,9 +99,9 @@ class DocumentCountTests(unittest.TestCase):
                                   "not_indexed_status_counts": {"empty": 1, "encrypted": 4}, "match_count": 2})
 
     def test_unknown_counts_are_not_printed_as_zero(self) -> None:
-        text = apply_report_disclosures("- Document matches: 4\n\n## Mode profile\n", {})
+        text = apply_report_disclosures("- 문서 키워드 일치: 4\n\n## 처리 설정\n", {})
         self.assertIn("- 문서 후보: ? (텍스트 색인 ?, 미색인 ?, 암호화 ?, 키워드 일치 4)", text)
-        self.assertLess(text.index("Disclosures"), text.index("## Mode profile"))
+        self.assertLess(text.index("## 처리 한계"), text.index("## 처리 설정"))
 
 
 class PlanSectionTests(unittest.TestCase):
@@ -159,8 +159,8 @@ class DisclosureSectionTests(unittest.TestCase):
             missing_tools={"tshark": {"available": False, "note": "없음"}, "yara": {"available": True, "note": "ok"}},
         )
         for expected in (
-            "원문 일부만 보존 2건, 표시용 미리보기만 절단 9건 (`mail`, `web`)", "- 파일 후보 제외: 17건 (사유 {'system': 10, 'size': 7}, 범주 {'other': 17})",
-            "(상한 전 600건, 절단 True)", "  - `mail`: row-cap", "- 시간대 미확정 현지 벽시계 시각 4건", "`Korea Standard Time` (UTC 오프셋 +09:00",
+            "원문 일부만 보존 2건, 표시용 미리보기만 절단 9건 (`mail`, `web`)", "- 파일 후보 제외: 17건 (사유: system 10건, size 7건; 범주: 기타 17건)",
+            "(상한 전 600건, 절단 예)", "  - `mail`: `row-cap`", "- 시간대 미확정 현지 벽시계 시각 4건", "`Korea Standard Time` (UTC 오프셋 +09:00",
             "- 누락 도구: tshark — 없음\n",
         ):
             with self.subTest(expected=expected):
@@ -168,7 +168,10 @@ class DisclosureSectionTests(unittest.TestCase):
 
     def test_nothing_known_is_said_so(self) -> None:
         text = self.lines()
-        for expected in ("- 증거 시스템 시간대: 레지스트리에서 확인되지 않음", "- 누락 도구: 없음", "- 상한/절단 적용 단계: 없음"):
+        for expected in (
+            "- 증거 시스템 시간대: 레지스트리에서 확인되지 않음", "- 누락 도구: 알 수 없음(기록 없음)",
+            "- 상한/절단 적용 단계: 알 수 없음(기록 없음)",
+        ):
             self.assertIn(expected, text)
 
 

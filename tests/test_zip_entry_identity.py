@@ -5,7 +5,7 @@ import unittest
 import zipfile
 from pathlib import Path
 
-from rapidtriage.artifacts.cloud.collection import collect_cloud_archive
+from rapidtriage.artifacts.cloud.collection import CloudSkips, collect_cloud_archive
 from rapidtriage.artifacts.generic.archive import collect_archive_inventory
 from rapidtriage.artifacts.windows.browser.ai_exports import (
     collect_ai_service_export_archive_artifacts,
@@ -91,6 +91,23 @@ class ZipEntryIdentityTests(unittest.TestCase):
             everything = list_archive_entries(path, offset=0, limit=10)
             self.assertEqual([entry["name"] for entry in everything["entries"]], [name, "plain.txt"])
 
+    def test_a_decoded_name_equal_to_the_stored_name_of_another_member_is_ambiguous(self) -> None:
+        """APPNOTE appendix D: cp949 bytes without flag bit 11 and a cp437 reading stored as UTF-8 give one text for two members."""
+        stored = "가".encode("cp949").decode("cp437") + ".txt"
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "two.zip"
+            placeholder = "XY.txt"
+            with zipfile.ZipFile(path, "w") as archive:
+                archive.writestr(placeholder, "first")
+                archive.writestr(stored, "second")
+            path.write_bytes(path.read_bytes().replace(placeholder.encode(), "가.txt".encode("cp949")))
+            page = list_archive_entries(path, offset=0, limit=10)
+            self.assertEqual([entry["name"] for entry in page["entries"]], ["가.txt", stored])
+            self.assertEqual([entry["openable"] for entry in page["entries"]], [True, False])
+            self.assertEqual(resolve_archive_entry(path, "가.txt").size, 5)
+            with self.assertRaises(ArchiveEntryError):
+                resolve_archive_entry(path, stored)
+
     def test_a_directory_python_refuses_does_not_stop_the_inventory(self):
         """APPNOTE 4.4.3 and 4.4.4: a version-needed or UTF-8 flag that does not hold is damage of one archive."""
         with tempfile.TemporaryDirectory() as directory:
@@ -104,7 +121,7 @@ class ZipEntryIdentityTests(unittest.TestCase):
                 data[entry + offset] = value
                 (root / name).write_bytes(bytes(data))
                 with self.subTest(name):
-                    self.assertEqual(list(collect_cloud_archive(root / name)), [])
+                    self.assertEqual(list(collect_cloud_archive(root / name, skips=CloudSkips())), [])
                     self.assertEqual(list(collect_ai_service_export_archive_artifacts(root / name, root=root)), [])
                     self.assertEqual(extract_hwpx_text(root / name).status, "error")
                 with self.subTest(name), self.assertRaises(ArchiveEntryError):

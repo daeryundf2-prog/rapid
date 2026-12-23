@@ -28,7 +28,6 @@ from rapidtriage.artifacts.android import build_android_sqlite_schema_inventory
 from rapidtriage.artifacts.cloud import (
     CloudExportProvider,
     detect_export_type,
-    zip_datetime_iso,
 )
 from rapidtriage.artifacts.mobile import (
     MobileExportProvider,
@@ -36,6 +35,7 @@ from rapidtriage.artifacts.mobile import (
     detect_chat_service,
 )
 from rapidtriage.artifacts.mobile.roots import NO_MOBILE_ACQUISITION_NOTICE
+from rapidtriage.core.zip_names import zip_datetime_iso
 
 EDGE_EXTENSION = Path(
     "Users/user/AppData/Local/Microsoft/Edge/User Data/Default/Extensions/ghbmnnjooekpmoecnnnilnnbdlolhkhi/1.91.1_0"
@@ -199,7 +199,7 @@ class CloudExportRootGateTests(unittest.TestCase):
             entry = details["cloud_archive_manifest"]["entry_manifest"][0]
             self.assertEqual(entry["modified_at"], "2026-05-01T09:30:00")
             self.assertEqual(entry["modified_at_timezone"], "local-unknown")
-            self.assertEqual(details["archive_embedded_parse_entry_limit"], 25)
+            self.assertEqual(details["archive_embedded_parse_entry_limit"], 50_000)
             self.assertFalse(details["archive_embedded_parse_truncated"])
             self.assertEqual(mail_row.details["archive_entry_modified_at"], "2026-05-01T09:31:02")
             self.assertEqual(mail_row.details["archive_entry_modified_at_timezone"], "local-unknown")

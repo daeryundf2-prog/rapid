@@ -410,8 +410,10 @@ test("opening the same artifact index after re-import shows the replacement reco
     await dialog.getByLabel("완료된 처리 작업의 출력 폴더").fill(folder);
     await dialog.getByRole("button", { name: "불러오기" }).click();
     await expect(dialog).toBeHidden();
-    if (count === 1) await page.getByRole("button", { name: "아티팩트 계열별 행 수", exact: true }).click();
-    await page.getByRole("button", { name: `브라우저 방문 ${count}행 열기` }).click();
+    await expect(page).toHaveURL(/\/intake$/);
+    await page.evaluate(() => {
+      window.location.hash = window.location.hash.replace(/\/intake$/, "/explore/artifacts/browser");
+    });
 
     const row = page.locator('[data-row-key="artifacts:browser:/artifacts/0"]');
     await expect(row).toContainText(`visit-${count}-0`);
@@ -423,30 +425,31 @@ test("opening the same artifact index after re-import shows the replacement reco
   }
 });
 
-test("the view shortcut opens cards while their chunk is loading", async ({ page }) => {
-  const cardModule = /\/(?:assets\/CardView-[^/]+\.js|src\/features\/views\/CardView\.tsx)(?:\?.*)?$/;
+test("the view shortcut opens thumbnails while their chunk is loading", async ({ page }) => {
+  const viewModule =
+    /\/(?:assets\/ThumbnailView-[^/]+\.js|src\/features\/views\/ThumbnailView\.tsx)(?:\?.*)?$/;
   let release!: () => void;
   const waiting = new Promise<void>((resolve) => {
     release = resolve;
   });
-  await page.route(cardModule, async (route) => {
+  await page.route(viewModule, async (route) => {
     await waiting;
     await route.continue();
   });
   try {
     await openList(page, `#/case/${runId}/explore/files`);
-    await expect(page.getByRole("button", { name: "행(카드) 보기" })).toBeVisible();
-    const request = page.waitForRequest(cardModule);
-    await page.keyboard.press("Alt+Shift+5");
+    await expect(page.getByRole("button", { name: "썸네일 보기" })).toBeVisible();
+    const request = page.waitForRequest(viewModule);
+    await page.keyboard.press("Alt+Shift+2");
     await request;
-    await expect(page).toHaveURL(/view=cards/);
+    await expect(page).toHaveURL(/view=thumbnails/);
     await expect(page.locator(".view-switch-body .skeleton")).toBeVisible();
     // Another shortcut must still work before the module arrives.
     await page.keyboard.press("Alt+Shift+1");
     await expect(page.getByTestId("grid-region")).toBeVisible();
-    await page.keyboard.press("Alt+Shift+5");
+    await page.keyboard.press("Alt+Shift+2");
   } finally {
     release();
   }
-  await expect(page.getByTestId("card-list").getByRole("listitem").first()).toBeVisible();
+  await expect(page.locator(".thumb-view").getByRole("gridcell").first()).toBeVisible();
 });

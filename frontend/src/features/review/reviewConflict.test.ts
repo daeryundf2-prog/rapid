@@ -1,7 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type ReviewConflict, type ReviewMapMark, reviewConflictsOf } from "../../api/caseDb";
 import type { GridRow } from "../../contracts/collection";
-import { HINT_GROUPS } from "../../shell/ContextHint";
 import { KEY_DESCRIPTIONS } from "../../shortcuts";
 import { matchesColumnFilter } from "../filters/columnFilters";
 import { makeRef, makeRow } from "../grid/columns/common";
@@ -411,9 +410,6 @@ describe("board model (F12/F16, P2-1, P3-6)", () => {
     ).toBe("kim v1 취소 → 판정 없음으로 복원 (되돌린 사람 kim)");
     expect(KEY_DESCRIPTIONS.undoVerdict).toBe(
       "직전 판정을 되돌림 — 이전 판정을 다시 적용하고 작업자는 되돌린 사람으로 기록. 되돌리기 목록은 이 탭에만 있고 새로고침하면 사라짐",
-    );
-    expect(HINT_GROUPS.find((group) => group.ids.includes("review.undo"))?.title).toBe(
-      `Z: ${KEY_DESCRIPTIONS.undoVerdict}`,
     );
   });
 

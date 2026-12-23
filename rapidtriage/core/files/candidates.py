@@ -12,6 +12,7 @@ from ..extraction_failures import (
     ADS_SOURCE_ID,
     FLS_LISTING_NAME,
     LONG_PATH_SOURCE_ID,
+    NATIVE_ADS_SOURCE_ID,
     ZERO_BYTE_SOURCE_ID,
     SidecarFile,
     extraction_stage_for_root,
@@ -109,6 +110,9 @@ _SIDECAR_LIMITATIONS = {
     ADS_SOURCE_ID: (
         "Alternate data stream recovered by inode-attribute id with icat into recovery.content_path "
         "(size cap 1 MB). Path is host path + ':' + stream name."
+    ),
+    NATIVE_ADS_SOURCE_ID: (
+        "이미지의 NTFS에서 내장 엔진이 읽은 대체 스트림입니다(1 MB까지). 경로는 파일 경로 뒤에 ':'과 스트림 이름을 붙인 것입니다."
     ),
 }
 

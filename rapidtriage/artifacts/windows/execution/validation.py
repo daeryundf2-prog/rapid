@@ -205,7 +205,7 @@ def execution_report_grade_assessment(
         blockers.add("execution-artifact-validation-required")
     return {
         "report_grade_ready": False,
-        "status": "validation-required" if failed else "triage-validated-report-grade-blocked",
+        "status": "validation-required" if failed else "triage-checks-passed-report-grade-blocked",
         "blockers": sorted(blockers),
         "validated_strengths": [str(item.get("id")) for item in validation_matrix if item.get("passed")],
         "commercial_gap_ids": gap_ids,

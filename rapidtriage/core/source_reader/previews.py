@@ -7,19 +7,21 @@ import zipfile
 from collections.abc import Mapping
 from pathlib import Path
 
-from ..docs import SUPPORTED_DOC_EXTS, document_text_notice, extract_text
+from ..docs import SUPPORTED_DOC_EXTS, extract_text
 from ..source_paths import is_relative_to
-from ..zip_names import ZIP_DIRECTORY_ERRORS
+from ..zip_members import ARCHIVED_SOURCE_SEPARATOR, SourceReadError, find_zip_entry
+from ..zip_names import (
+    ZIP_DIRECTORY_ERRORS,
+    ZIP_DOS_TIMEZONE,
+    zip_datetime_iso,
+    zip_entry_name,
+)
 from .citation import build_source_locator
 from .constants import (
-    ARCHIVED_SOURCE_SEPARATOR,
     DEFAULT_MAX_TEXT_CHARS,
     MAX_ARCHIVED_SOURCE_ENTRY_BYTES,
     SOURCE_READ_PROFILE_VERSION,
-    ZIP_DOS_TIMEZONE,
-    SourceReadError,
 )
-from .locate import find_zip_entry, zip_info_modified_at
 from .values import is_probably_binary, is_probably_binary_bytes
 
 
@@ -28,9 +30,7 @@ def build_source_read_preview(source_path: Path, *, max_chars: int, hex_bytes: i
     if suffix in SUPPORTED_DOC_EXTS:
         try:
             text = extract_text(source_path, suffix.lstrip("."))
-            payload = text_preview_payload(text, max_chars=max_chars, strategy="document-text-extract")
-            notice = document_text_notice(source_path, suffix.lstrip("."))
-            return {**payload, "truncated": True, "message": notice} if notice else payload
+            return text_preview_payload(text, max_chars=max_chars, strategy="document-text-extract")
         except Exception as exc:
             return {
                 "preview_type": "error",
@@ -92,15 +92,15 @@ def build_archived_source_preview(
     entry_metadata = {
         "container_type": "zip",
         "archive_path": str(archive_path),
-        "archive_entry_name": info.filename,
+        "archive_entry_name": zip_entry_name(info)[0],
         "archive_entry_index": entry_index,
         "archive_entry_size": info.file_size,
         "archive_entry_compressed_size": info.compress_size,
         "archive_entry_crc32": f"{info.CRC:08x}",
-        "archive_entry_modified_at": zip_info_modified_at(info),
+        "archive_entry_modified_at": zip_datetime_iso(info),
         "archive_entry_modified_at_timezone": ZIP_DOS_TIMEZONE,
         "entry_hashes": entry_hashes,
-        "source_path": f"{archive_path}{ARCHIVED_SOURCE_SEPARATOR}{info.filename}",
+        "source_path": f"{archive_path}{ARCHIVED_SOURCE_SEPARATOR}{zip_entry_name(info)[0]}",
         "large_data_controls": {
             "max_entry_bytes": MAX_ARCHIVED_SOURCE_ENTRY_BYTES,
             "extraction_mode": "in-memory-bounded-single-entry",

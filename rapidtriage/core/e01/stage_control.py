@@ -131,7 +131,6 @@ def build_e01_operator_runbook(
         "blocked_reason": blocked_reason,
         "recommended_commands": {
             "preflight": f"rapidtriage evidence {json.dumps(source_text)} --json --output {output_dir_hint}/rapidtriage-evidence-preflight.json",
-            "plan_or_smoke": f"rapidtriage e01-smoke {json.dumps(source_text)} --output-dir {output_dir_hint}/e01-smoke --plan-only --json",
             "run": run_command,
             "review": f"rapidtriage web --root {output_dir_hint}",
         },

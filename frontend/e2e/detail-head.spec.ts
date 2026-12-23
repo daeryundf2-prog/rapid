@@ -1,6 +1,6 @@
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
 import { HEADERS, openList, removeScratch, runSampleCase } from "./helpers";
 
@@ -98,7 +98,7 @@ test("S3 history from another run cannot step the active grid at a matching row 
     }, second);
     expect((await secondGrid).ok()).toBe(true);
     await first.click();
-    await expect(title).toHaveAttribute("title", new RegExp(outputDir.split("/").at(-1) ?? ""));
+    await expect(title).toHaveAttribute("title", new RegExp(basename(outputDir)));
     await expect(nav).toContainText(/^1 \/ \d+/);
     await viewer.getByRole("button", { name: "이전 대상 (Alt+←)" }).click();
     await expect(title).toHaveAttribute("title", originalPath);

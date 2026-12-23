@@ -252,7 +252,6 @@ def build_advanced_search_report_grade_validation_plan(
         "validation_commands": [
             "rapidtriage search <case-db-or-output> --keyword <keyword> --search-mode fuzzy --fuzzy-distance 2 --output search-results.json",
             "rapidtriage cross-tool-validate --rapid-output search-results.json --reference-output <trusted-query-hit-manifest> --backlog-item 61 --json",
-            "rapidtriage commercial-readiness --validation-package docs/validation/rapidtriage-core-forensics-061-070-known-answer.json --limit 61 --json",
         ],
         "report_guidance": {
             "allowed_use": "advanced-search-triage-pivot",

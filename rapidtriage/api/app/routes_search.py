@@ -8,7 +8,7 @@ from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 
-from ...core.docs import query_docs_index
+from ...core.docs import DOCS_INDEX_HOW_TO_CREATE, query_docs_index
 from ...core.jobs import RunJobStore
 from ...core.keyword_packs import (
     KeywordPackError,
@@ -19,9 +19,11 @@ from ...core.search import SearchError, run_unified_search
 from .analyses import AnalysisRowRef, analysis_row_ref
 from .finished_runs import get_finished_job
 from .helpers import (
+    get_job,
     get_output_path,
     parse_source_preview_archive_request,
     resolve_allowed_source_file,
+    viewer_scratch,
 )
 from .query_filters import strict_query_filters
 from .runops import (
@@ -34,7 +36,13 @@ from .runops import (
 
 def docs_index_hits(store: RunJobStore, run_id: str, keyword: list[str], limit: int) -> dict[str, object]:
     """Docs-index hits with the links and review note the console needs for each."""
-    index_path = get_output_path(store, run_id, "docs_index")
+    get_job(store, run_id)
+    try:
+        index_path = get_output_path(store, run_id, "docs_index")
+    except HTTPException as exc:
+        if exc.status_code != 404:
+            raise
+        raise HTTPException(status_code=404, detail=f"이 처리 작업에는 문서 색인이 없습니다. {DOCS_INDEX_HOW_TO_CREATE}") from exc
     try:
         payload = query_docs_index(index_path, keyword, limit=limit)
     except (OSError, json.JSONDecodeError, ValueError) as exc:
@@ -136,14 +144,15 @@ def build_search_router(
                 file_resume_token=file_resume_token,
             )
         source_path = resolve_allowed_source_file(store, run_id, path, **row_ref)
-        return build_source_search(
-            source_path,
-            keyword,
-            limit=limit,
-            context=context,
-            sqlite_resume_token=sqlite_resume_token,
-            file_resume_token=file_resume_token,
-        )
+        with viewer_scratch(store, run_id):
+            return build_source_search(
+                source_path,
+                keyword,
+                limit=limit,
+                context=context,
+                sqlite_resume_token=sqlite_resume_token,
+                file_resume_token=file_resume_token,
+            )
 
 
     @router.get("/api/runs/{run_id}/docs-index-search")

@@ -251,7 +251,7 @@ def _image_stress_next_steps(number: int, *, large_input: bool, suspected_encryp
     next_steps = {
         22: [
             "Run E01 evidence preflight and source/full hash capture.",
-            "Run e01-smoke and image-workflow-validate against ewfverify/Sleuth Kit or vendor rows.",
+            "Run image-workflow-validate against ewfverify/Sleuth Kit or vendor rows.",
             "Attach malformed, missing-segment, encrypted/locked, and large E01 corpus results before commercial-grade claims.",
         ],
         23: [

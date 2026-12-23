@@ -44,7 +44,7 @@ class SqliteSnapshotTests(unittest.TestCase):
         self.original_temporary_directory = tempfile.TemporaryDirectory
         self.patch = mock.patch.object(
             sqlite_snapshot.tempfile, "TemporaryDirectory",
-            side_effect=lambda **kwargs: self.original_temporary_directory(dir=self.working, **kwargs),
+            side_effect=lambda **kwargs: self.original_temporary_directory(**{**kwargs, "dir": self.working}),
         )
         self.patch.start()
         self.addCleanup(self.patch.stop)

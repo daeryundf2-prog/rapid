@@ -647,7 +647,6 @@ def build_keyword_pack_report_grade_validation_plan(
         "validation_commands": [
             "rapidtriage keyword-packs --json",
             "rapidtriage search <case> --keyword-pack credentials --keyword-pack-file <case-pack.json> --json",
-            "rapidtriage commercial-readiness --validation-package docs/validation/rapidtriage-core-forensics-061-070-known-answer.json --limit 62 --json",
         ],
         "report_guidance": {
             "allowed_use": "keyword-pack-expansion-triage-pivot",

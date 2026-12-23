@@ -3,78 +3,99 @@
 from __future__ import annotations
 
 import csv
-import datetime as dt
 import io
 import json
-import zipfile
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from contextlib import AbstractContextManager
+from functools import lru_cache
 from pathlib import Path
+from typing import BinaryIO
 
 from .._json_prefix import json_until_break
 from .._shared import CSV_EXTRA_FIELDS_KEY, mapping_field, normalize_key, optional_text
+from .._text_encoding import (
+    codec_and_errors,
+    decode_export_text,
+    detect_text_encoding,
+)
+
+CSV_HEAD_BYTES = 64 * 1024
+CSV_LINE_MAX_CHARS = 8 * 1024 * 1024
+_normalized_key = lru_cache(maxsize=4096)(normalize_key)
 
 
-def load_json(path: Path, *, errors: list[str] | None = None) -> object | None:
-    """The document of a JSON file; a damaged one gives None, or with ``errors`` what stands before the break."""
+def parse_json_export(data: bytes) -> tuple[object | None, str, str]:
+    """``(payload, encoding, error)`` of an exported JSON document.
+
+    With an ``error`` the payload is what stands before the break (see :func:`json_until_break`): only
+    ``whole_cloud_records`` of it may become rows.
+    """
+    text, encoding = decode_export_text(data)
+    errors: list[str] = []
+    payload = json_until_break(text, errors)
+    return payload, encoding, "; ".join(errors)
+
+
+def load_json(path: Path) -> object | None:
     try:
-        data = path.read_bytes()
-    except OSError as exc:
-        if errors is not None:
-            errors.append(f"json: {exc}")
+        payload, _encoding, error = parse_json_export(path.read_bytes())
+    except OSError:
         return None
-    return load_json_bytes(data, errors=errors)
+    return None if error else payload
 
 
-def load_json_bytes(data: bytes, *, errors: list[str] | None = None) -> object | None:
-    """``load_json`` for bytes already read."""
-    problems: list[str] = []
+class CsvExportRows:
+    """Rows of an exported CSV, one at a time, in the encoding the whole file decodes in.
+
+    The first ``limit`` rows are handed out and the rest only counted: after the iteration ``read`` and
+    ``total`` are the two counts and ``error`` says why the reading stopped early, if it did.
+    """
+
+    def __init__(self, open_stream: Callable[[], AbstractContextManager[BinaryIO]], *, limit: int) -> None:
+        self._open_stream = open_stream
+        self._limit = limit
+        self.encoding = detect_text_encoding(open_stream)
+        self.read = 0
+        self.total = 0
+        self.error = ""
+
+    def __iter__(self) -> Iterator[Mapping[str, object]]:
+        with self._open_stream() as handle:
+            try:
+                for row in _csv_rows(handle, self.encoding):
+                    self.total += 1
+                    if self.read < self._limit:
+                        self.read += 1
+                        yield row
+            except (csv.Error, UnicodeError) as exc:
+                self.error = str(exc)
+
+
+def _csv_rows(handle: BinaryIO, encoding: str) -> Iterator[Mapping[str, object]]:
+    codec, errors = codec_and_errors(encoding)
+    text = io.TextIOWrapper(handle, encoding=codec, errors=errors, newline="")
+    for row in csv.DictReader(_csv_lines(text), restkey=CSV_EXTRA_FIELDS_KEY):
+        yield {str(key): value for key, value in row.items()}
+
+
+def _csv_lines(text: io.TextIOWrapper) -> Iterator[str]:
+    for line in iter(lambda: text.readline(CSV_LINE_MAX_CHARS), ""):
+        # WHY: csv ends a record where its input item ends, so a cut line would become rows that the evidence does not hold.
+        if len(line) == CSV_LINE_MAX_CHARS and not line.endswith(("\r", "\n")):
+            raise csv.Error(f"line longer than {CSV_LINE_MAX_CHARS:,} characters")
+        yield line
+
+
+def first_csv_row(path: Path) -> Mapping[str, object] | None:
+    """The first record of a CSV file, from its first 64 KiB, to tell whether it is a known export at all."""
     try:
-        text = data.decode("utf-8-sig")
-    except UnicodeDecodeError as exc:
-        problems.append(f"json: {exc}")
-        text = data.decode("utf-8-sig", errors="replace")
-    payload = json_until_break(text, problems)
-    if errors is None:
-        return None if problems else payload
-    errors.extend(problems)
-    return payload
-
-
-def load_csv_rows(path: Path, *, limit: int, errors: list[str] | None = None) -> list[Mapping[str, object]]:
-    """Rows of a CSV file; a read failure gives none, or with ``errors`` the rows before it and its reason."""
-    rows: list[Mapping[str, object]] = []
-    try:
-        with path.open("r", encoding="utf-8-sig", newline="") as handle:
-            reader = csv.DictReader(handle, restkey=CSV_EXTRA_FIELDS_KEY)
-            for index, row in enumerate(reader):
-                if index >= limit:
-                    break
-                rows.append({str(key): value for key, value in row.items()})
-    except (OSError, UnicodeDecodeError, csv.Error) as exc:
-        if errors is None:
-            return []
-        errors.append(f"csv: {exc}")
-    return rows
-
-
-def load_csv_rows_bytes(data: bytes, *, limit: int, errors: list[str] | None = None) -> list[Mapping[str, object]]:
-    """``load_csv_rows`` for bytes already read."""
-    try:
-        text = data.decode("utf-8-sig")
-    except UnicodeDecodeError:
-        text = data.decode("utf-8", errors="replace")
-    rows: list[Mapping[str, object]] = []
-    try:
-        reader = csv.DictReader(io.StringIO(text, newline=""), restkey=CSV_EXTRA_FIELDS_KEY)
-        for index, row in enumerate(reader):
-            if index >= limit:
-                break
-            rows.append({str(key): value for key, value in row.items()})
-    except csv.Error as exc:
-        if errors is None:
-            return []
-        errors.append(f"csv: {exc}")
-    return rows
+        encoding = detect_text_encoding(lambda: path.open("rb"), head_bytes=CSV_HEAD_BYTES)
+        with path.open("rb") as handle:
+            head = handle.read(CSV_HEAD_BYTES)
+        codec, _errors = codec_and_errors(encoding)
+        return next(_csv_rows(io.BytesIO(head.decode(codec, "ignore").encode("utf-8")), "utf-8-sig"), None)
+    except (OSError, UnicodeError, csv.Error):
+        return None
 
 
 def normalize_cloud_actor(value: object) -> str:
@@ -139,27 +160,14 @@ def preview_json(value: object, *, limit: int = 1000) -> str:
 
 
 def first_value(row: Mapping[str, object], keys: Iterable[str]) -> object:
-    normalized = {normalize_key(key): value for key, value in row.items()}
+    normalized = {_normalized_key(key): value for key, value in row.items()}
     for key in keys:
-        for candidate in (key, normalize_key(key)):
+        for candidate in (key, _normalized_key(key)):
             if candidate in row and row[candidate] not in (None, ""):
                 return row[candidate]
             if candidate in normalized and normalized[candidate] not in (None, ""):
                 return normalized[candidate]
     return ""
-
-
-def zip_datetime_iso(info: zipfile.ZipInfo) -> str:
-    """ZIP DOS times are writer-local wall-clock time: emit naive ISO only.
-
-    Callers publish ``*_timezone: "local-unknown"`` next to the value; the
-    value is never presented as UTC.
-    """
-
-    try:
-        return dt.datetime(*info.date_time).isoformat()
-    except (TypeError, ValueError):
-        return ""
 
 
 def e7_to_decimal(value: object) -> float | None:

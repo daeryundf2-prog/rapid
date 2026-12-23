@@ -24,6 +24,7 @@ REWRITTEN = {
     ("split-open", "collect_cloud_json", "fbdeefb57aa86cefe8b0"): "0b464f30e84c5e460f0d",
     ("engine-source", "_extract_e01_native_fallback", "436d2c8f4630bba66db9"): "86cba17dd8dc84afe5cb",
     ("engine-source", "_extract_e01_native_fallback", "7e37e970a78371f3c58c"): "86cba17dd8dc84afe5cb",
+    ("engine-source", "_extract_e01_native_fallback", "9a038e044c10b47d60a0"): "86cba17dd8dc84afe5cb",
 }
 
 

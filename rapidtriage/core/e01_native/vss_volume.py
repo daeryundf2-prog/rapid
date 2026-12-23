@@ -21,6 +21,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from ..ntfs_unalloc import NtfsUnallocError
 from ..vss_store import (
     BLOCK_BYTES,
     CATALOG_COPY_NAME,
@@ -40,13 +41,12 @@ from ..vss_store import (
     vss_copy_folder,
 )
 from .media import EwfSectorReader, NativeImageError, open_image_media
-from .ntfs_volume_facts import NtfsVolumeFacts
+from .ntfs_streams import NtfsMetadataStreams, _file_names
 
 METHOD_VOLUME_OFFSET = "volume-offset"
 METHOD_FILE_CLUSTERS = "file-clusters"
 
 _NAME_PATTERN = re.compile(re.escape(str(VSS_IDENTIFIER).encode("utf-16-le")), re.IGNORECASE)
-_MFT_READ_BYTES = 4 * 1024 * 1024
 
 ReadAt = Callable[[int, int], bytes]
 
@@ -104,29 +104,36 @@ def _by_volume_offsets(read: ReadAt) -> _VolumeMetadata:
     return found
 
 
-def _by_file_clusters(volume: NtfsVolumeFacts) -> _VolumeMetadata:
+def _by_file_clusters(volume: NtfsMetadataStreams) -> _VolumeMetadata:
     """The clusters the MFT records of the VSS files name, for a volume whose VSS header is damaged."""
     found = _VolumeMetadata(method=METHOD_FILE_CLUSTERS)
-    chunk = _MFT_READ_BYTES // volume.record_size * volume.record_size
-    for start in range(0, volume.mft_size, chunk):
-        block = volume.read_mft(start, chunk)
-        for number in sorted({(start + match.start()) // volume.record_size for match in _NAME_PATTERN.finditer(block)}):
-            for name in volume.allocated_file_names(number):
-                kind, identifier = classify_vss_file(Path(name))
-                if kind == "catalog" and not found.catalog:
-                    content = volume.read_file_clusters(number, MAX_CATALOG_BYTES)
-                    links = catalog_block_offsets(content)
-                    if links is not None:
-                        found.catalog, found.catalog_offset = content, links[0]
-                elif kind == "store" and identifier not in found.stores:
-                    content = volume.read_file_clusters(number, STORE_HEADER_SCAN_BLOCKS * BLOCK_BYTES)
-                    for position in range(0, len(content), BLOCK_BYTES):
-                        if is_store_header(content[position : position + BLOCK_BYTES]):
-                            found.stores[identifier] = content[position : position + BLOCK_BYTES]
-                            break
+    for number, record in volume.iter_records():
+        if any(record[0x20:0x28]) or not _NAME_PATTERN.search(record):
+            continue
+        for _parent, name in _file_names(volume.record(number)):
+            kind, identifier = classify_vss_file(Path(name))
+            if kind == "catalog" and not found.catalog:
+                content = _cluster_bytes(volume, number, MAX_CATALOG_BYTES)
+                links = catalog_block_offsets(content)
+                if links is not None:
+                    found.catalog, found.catalog_offset = content, links[0]
+            elif kind == "store" and identifier not in found.stores:
+                content = _cluster_bytes(volume, number, STORE_HEADER_SCAN_BLOCKS * BLOCK_BYTES)
+                for position in range(0, len(content), BLOCK_BYTES):
+                    if is_store_header(content[position : position + BLOCK_BYTES]):
+                        found.stores[identifier] = content[position : position + BLOCK_BYTES]
+                        break
     if not found.catalog:
         found.reason = "카탈로그 파일에 할당된 클러스터에서 VSS 카탈로그 블록을 찾지 못했습니다"
     return found
+
+
+def _cluster_bytes(volume: NtfsMetadataStreams, number: int, limit: int) -> bytes:
+    try:
+        stream = volume.open_stream(number)
+        return b"" if stream is None else volume.cluster_bytes(stream, limit)
+    except (NativeImageError, NtfsUnallocError):
+        return b""
 
 
 def _tree_has_catalog(tree: Path) -> bool:
@@ -190,7 +197,7 @@ def write_vss_volume_copy(extract_dir: Path, open_volume: Callable[[], AbstractC
         with open_volume() as reader:
             found = _by_volume_offsets(_read_at(reader))
             if not found.catalog and listed:
-                by_clusters = _by_file_clusters(NtfsVolumeFacts(reader))
+                by_clusters = _by_file_clusters(NtfsMetadataStreams(reader))
                 if by_clusters.catalog:
                     found = by_clusters
                 else:

@@ -10,12 +10,7 @@ from pathlib import Path
 
 from fastapi import HTTPException
 
-from ....core.docs import (
-    SUPPORTED_DOC_EXTS,
-    TEXT_EXTS,
-    document_text_notice,
-    extract_text,
-)
+from ....core.docs import SUPPORTED_DOC_EXTS, TEXT_EXTS, extract_text
 from ....core.large_case_controls import build_source_search_full_cursor_contract
 from ....core.source_reader import SourceReadError
 from ....core.source_reader import (
@@ -24,6 +19,7 @@ from ....core.source_reader import (
 from ..constants import (
     HEX_PREVIEW_MAX_BYTES,
     MAX_SOURCE_SEARCH_ARCHIVE_TEXT_CHARS,
+    SOURCE_TEXT_MAX_BYTES,
     SQLITE_SOURCE_SEARCH_ROW_SCAN_LIMIT,
 )
 from ..helpers import is_probably_binary, is_sqlite_candidate, optional_int_for_api
@@ -40,6 +36,7 @@ from .text_scan import (
     search_large_byte_window_file,
     search_plain_text_file,
     search_text_content,
+    text_encoding_diagnostics,
 )
 
 
@@ -121,6 +118,8 @@ def build_source_search(
         raise HTTPException(status_code=400, detail="at least one keyword is required")
 
     stat = source_path.stat()
+    # WHY: past what the console shows as text, a hit is useful only by its byte offset in the source.
+    whole_text_bytes = min(max_plain_text_bytes, SOURCE_TEXT_MAX_BYTES)
     suffix = source_path.suffix.lower()
     mime_type = mimetypes.guess_type(source_path.name)[0] or "application/octet-stream"
     matches: list[dict[str, object]] = []
@@ -149,7 +148,7 @@ def build_source_search(
     elif suffix in SUPPORTED_DOC_EXTS:
         try:
             kind = suffix.lstrip(".")
-            if file_resume_token or (stat.st_size > max_plain_text_bytes and kind in TEXT_EXTS):
+            if file_resume_token or (stat.st_size > whole_text_bytes and kind in TEXT_EXTS):
                 matches, truncated, search_diagnostics = _search_byte_window(
                     source_path,
                     normalized,
@@ -169,9 +168,8 @@ def build_source_search(
                     max_pdf_stream_decompressed_bytes=max_plain_text_bytes,
                 )
                 matches = search_text_content(text, normalized, limit=limit, context=context)
-                notice = document_text_notice(source_path, kind)
-                if notice:
-                    message, truncated = notice, True
+                if kind in TEXT_EXTS:
+                    search_diagnostics = text_encoding_diagnostics(source_path)
         except HTTPException:
             raise
         except Exception as exc:
@@ -184,9 +182,10 @@ def build_source_search(
         except OSError as exc:
             searchable = False
             message = f"Binary search failed: {exc}"
-    elif stat.st_size <= max_plain_text_bytes:
+    elif stat.st_size <= whole_text_bytes:
         try:
             matches, truncated = search_plain_text_file(source_path, normalized, limit=limit, context=context)
+            search_diagnostics = text_encoding_diagnostics(source_path)
         except UnicodeError as exc:
             searchable = False
             message = f"Text decoding failed: {exc}"

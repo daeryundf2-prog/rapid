@@ -8,7 +8,7 @@ listed for a person instead of being trusted. No autoresearcher code is copied.
 Two kinds of numbers:
 
 * **Bound fields** are the count and size lines the report generator writes from
-  the records (``- 검토 항목 수: N``, ``- 크기: N bytes`` of evidence ``5.i``...).
+  the records (``- 검토 항목 수: N``, ``- 크기: N바이트`` of evidence ``5.i``...).
   A bound field whose number differs from its record is a mismatch: the verdict
   is ``failed``. A record the field needs but that was not given makes the
   verdict ``incomplete``.
@@ -20,7 +20,7 @@ Two kinds of numbers:
 
 Skipped as record identifiers rather than claims: code spans (paths, hashes,
 times, IDs are written there verbatim from the records), dates and clock
-times, long hex runs, names with a number (``SHA-256``, ``CVE-2024-1``),
+times, long hex runs, names with a number (``SHA-256``, ``CVE-2024-1``, ``ISO 8601``),
 section references (``제5장``, ``제2조``), heading and list numbering, bare
 years, and bare single digits without a unit (``3건`` and ``7%`` are checked;
 ``3`` alone is not).
@@ -43,11 +43,12 @@ BOUND_FIELDS: dict[str, tuple[str, tuple[str, ...]]] = {
     "해시 산출 항목 수": ("manifest", ("summary", "hashed_item_count")),
     "인계 증거 항목 수": ("manifest", ("summary", "hashed_item_count")),
     "해시 산출 제외 항목 수": ("manifest", ("summary", "skipped_count")),
+    "처리 경고 수": ("run_summary", ("processing", "warning_count")),
     "Processing warning count": ("run_summary", ("processing", "warning_count")),
 }
 _BOUND_LINE = re.compile(r"^\s*-\s*(?P<label>[^:]+?)\s*:\s*(?P<value>-?[\d,]+(?:\.\d+)?)\s*$")
 _EVIDENCE_HEADING = re.compile(r"^###\s+5\.(?P<index>\d+)\.\s")
-_SIZE_LINE = re.compile(r"^\s*-\s*크기\s*:\s*(?P<value>[\d,]+)\s*bytes\s*$")
+_SIZE_LINE = re.compile(r"^\s*-\s*크기\s*:\s*(?P<value>[\d,]+)\s*(?:바이트|bytes)\s*$")
 
 _CODE_SPAN = re.compile(r"(`+).*?\1")
 _SKIPS = (
@@ -55,6 +56,7 @@ _SKIPS = (
     re.compile(r"\b\d{1,2}:\d{2}(?::\d{2})?\b"),
     re.compile(r"\b[0-9a-fA-F]{16,}\b"),
     re.compile(r"[A-Za-z]+-\d+(?:[.-]\d+)*"),
+    re.compile(r"\bISO \d+"),
     re.compile(r"제\s*\d+(?:\.\d+)*\s*(?:장|절|조|항|호|부)"),
 )
 _LINE_PREFIX = re.compile(r"^\s*(?:#{1,6}\s+(?:\d+\.)*\d*\.?\s*|\d+\.\s+|[-*+]\s+|>\s*)")

@@ -148,7 +148,6 @@ class RapidTriageAndroidApkTests(unittest.TestCase):
                     "source-apk-manifest",
                     "android-apk-inventory-import",
                     "trusted-apk-tool-diff",
-                    "apk-behavior-known-answer-run",
                 },
             )
             apk_plan_slots = {slot["id"]: slot for slot in apk_validation_plan["evidence_slots"]}
@@ -339,7 +338,6 @@ class RapidTriageAndroidApkTests(unittest.TestCase):
                     "source-app-data-manifest",
                     "android-app-data-inventory-import",
                     "trusted-android-app-data-export-diff",
-                    "app-schema-fixture-run",
                 },
             )
             plan_slots = {slot["id"]: slot for slot in app_data_validation_plan["evidence_slots"]}

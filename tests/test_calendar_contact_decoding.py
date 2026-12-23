@@ -229,7 +229,7 @@ class CalendarFileTests(unittest.TestCase):
             with self.subTest(codec=codec), tempfile.TemporaryDirectory() as tmp:
                 path = Path(tmp) / "meeting.ics"
                 path.write_bytes(text.encode(codec))
-                rows = collect_ics_file(path)
+                rows = list(collect_ics_file(path))
                 self.assertEqual([row.details["title"] for row in rows], ["똠방각하 계약 검토"])
                 self.assertEqual(rows[0].details["start"], "2024-03-05T01:00:00Z")
                 self.assertEqual(rows[0].details["source_sha256"], hashlib.sha256(path.read_bytes()).hexdigest())

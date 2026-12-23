@@ -19,18 +19,17 @@ from . import (
     case,
     collect,
     kakao,
-    readiness,
     runops,
     scan,
     support,
     telemetry,
+    verify,
 )
 from . import validation as _validation
 from .helpers import (
     add_rules_argument,
     add_web_arguments,
     build_source_read_review_note,
-    compact_commercial_readiness_payload,
     load_image_workflow_rows,
     load_source_read_review_package,
     parse_named_cli_values,
@@ -46,12 +45,12 @@ HANDLERS = {
     **case.HANDLERS,
     **collect.HANDLERS,
     **kakao.HANDLERS,
-    **readiness.HANDLERS,
     **runops.HANDLERS,
     **scan.HANDLERS,
     **support.HANDLERS,
     **telemetry.HANDLERS,
     **_validation.HANDLERS,
+    **verify.HANDLERS,
 }
 
 
@@ -119,7 +118,6 @@ __all__ = [
     "build_parser",
     "build_source_read_review_note",
     "build_web_parser",
-    "compact_commercial_readiness_payload",
     "load_image_workflow_rows",
     "load_source_read_review_package",
     "main",

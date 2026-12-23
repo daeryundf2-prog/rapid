@@ -116,7 +116,7 @@ class AuthLogTests(LinuxTests):
             {name: details["reason"] for name, details in errors.items()},
             {"auth.log": "read-limit-reached", "auth.log.3.gz": "damaged-compression", "auth.log.4.zst": "unsupported-compression"},
         )
-        self.assertEqual(errors["auth.log"]["read_line_count"], 3)
+        self.assertEqual(errors["auth.log"]["rows_read"], 3)
 
 
 class AuditTests(unittest.TestCase):

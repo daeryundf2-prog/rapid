@@ -146,7 +146,9 @@ class OutputDirGuardTests(unittest.TestCase):
         self.out = self.base / "out"
         self.store = BlockingExecuteStore()
         self.addCleanup(self.store.release.set)
-        request = RunRequest(root=str(self.base), mode="hacking", output_dir=str(self.out))
+        request = RunRequest(
+            root=str(self.base), mode="hacking", output_dir=str(self.out), allow_output_in_evidence=True
+        )
         self.store._jobs["old"] = RunJob(run_id="old", request=request, status="interrupted")
 
     def test_second_resume_and_same_folder_submit_are_rejected(self) -> None:
@@ -203,7 +205,10 @@ class OutputDirGuardTests(unittest.TestCase):
         again = client.post("/api/runs/old/retry", json={"resume": True})
         self.assertEqual(again.status_code, 409)
         self.assertIn("같은 출력 폴더", again.json()["detail"])
-        create = client.post("/api/runs", json={"root": str(self.base), "mode": "hacking", "output_dir": str(self.out)})
+        create = client.post(
+            "/api/runs",
+            json={"root": str(self.base), "mode": "hacking", "output_dir": str(self.out), "allow_output_in_evidence": True},
+        )
         self.assertEqual(create.status_code, 409)
         old_plan = client.get("/api/runs/old/plan").json()
         self.assertEqual(old_plan["superseded_by"], new_id)

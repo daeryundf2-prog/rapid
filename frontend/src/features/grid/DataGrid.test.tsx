@@ -146,9 +146,7 @@ describe("DataGrid ARIA", () => {
 
   it("announces one polite sentence through announce() and renders no live region of its own", async () => {
     const { container } = await renderFiles(600);
-    await waitFor(() =>
-      expect(announceMock).toHaveBeenCalledWith(expect.stringMatching(/^600건 · 파일 · \d+ms$/)),
-    );
+    await waitFor(() => expect(announceMock).toHaveBeenCalledWith("600건"));
     expect(container.querySelector("[aria-live]")).toBeNull();
     expect(container.querySelector("[role=status]:not([aria-label])")).toBeNull();
   });
@@ -876,8 +874,7 @@ describe("DataGrid scale", () => {
     await waitFor(() => expect(calls.length).toBeGreaterThanOrEqual(1));
     expect(calls.length).toBeLessThanOrEqual(2);
     expect(calls.every((c) => /offset=(0|250)&limit=250/.test(c.url))).toBe(true);
-    await waitFor(() => expect(screen.getByText(/페이지 1\/1,127/)).toBeTruthy());
-    expect(screen.getByText(/총 281,595건/)).toBeTruthy();
+    await waitFor(() => expect(screen.getByText(/총 281,595건/)).toBeTruthy());
   });
 });
 

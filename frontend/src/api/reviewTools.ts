@@ -1,9 +1,3 @@
-/**
- * Review tools API (AXIOM adoption E3, plan §3.3): case tags, tag batches with hash
- * propagation, histogram baselines, mark history, related media and the export context.
- * Server: rapidtriage/api/app/routes_review_tools.py.
- */
-
 import { getProcessingSnapshot } from "./cases";
 import { ApiError, api } from "./client";
 import type { CaseDbHandle, ReviewBatchTarget } from "./collections";
@@ -138,64 +132,6 @@ export function postTagBatch(
       targets,
       ...body,
     }),
-  });
-}
-
-// --- histogram ---------------------------------------------------------------
-
-export interface HistogramBar {
-  key: string;
-  label: string;
-  group: "collection" | "artifact";
-  count: number;
-  baseline_count?: number;
-  delta?: number;
-}
-
-export interface HistogramBaseline {
-  id: number;
-  case_id: string;
-  name: string;
-  run_id: string;
-  created_by: string;
-  created_at: string;
-  category_count: number;
-}
-
-export interface RunHistogramPayload {
-  run_id: string;
-  case_id: string;
-  bars: HistogramBar[];
-  total: number;
-  baseline?: HistogramBaseline;
-  baseline_total?: number;
-}
-
-export function getRunHistogram(
-  runId: string,
-  compare?: number | null,
-  signal?: AbortSignal,
-): Promise<RunHistogramPayload> {
-  const query = compare ? `?compare=${compare}` : "";
-  return api<RunHistogramPayload>(`/api/runs/${enc(runId)}/histogram${query}`, { signal });
-}
-
-export function listHistogramBaselines(
-  runId: string,
-  caseId: string,
-): Promise<{ exists: boolean; baselines: HistogramBaseline[] }> {
-  return api(caseUrl(caseId, runId, "histogram-baselines"));
-}
-
-export function createHistogramBaseline(
-  runId: string,
-  caseId: string,
-  name: string,
-  createdBy?: string,
-): Promise<{ baseline: HistogramBaseline }> {
-  return api(caseUrl(caseId, runId, "histogram-baselines"), {
-    method: "POST",
-    body: JSON.stringify({ name, run_id: runId, ...(createdBy ? { created_by: createdBy } : {}) }),
   });
 }
 

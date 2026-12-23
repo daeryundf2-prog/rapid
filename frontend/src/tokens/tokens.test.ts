@@ -269,7 +269,7 @@ describe("verdict is a glyph, never a tint (F2) and the cursor is its own mark (
       expect(grid, file).not.toMatch(/data-mark=/);
       expect(grid, file).not.toMatch(/--row-bg/);
     }
-    for (const file of ["../features/views/cardMap.css", "../features/views/views.css"]) {
+    for (const file of ["../features/views/mapView.css", "../features/views/views.css"]) {
       const css = read(file);
       expect(css, file).not.toMatch(/\[data-review=/);
       expect(css, file).not.toMatch(/color-mix\(in srgb, var\(--status-/);

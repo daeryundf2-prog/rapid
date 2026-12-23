@@ -10,6 +10,7 @@ from pathlib import Path
 from ..artifacts.windows.antiforensics import file_holds_recovery_secret
 from ..artifacts.windows.system_extras import file_holds_store_secret
 from .audit import compute_sha256
+from .docs.archive_members import split_member_path
 from .files import (
     ALL_FILE_CATEGORIES,
     normalize_extensions,
@@ -102,6 +103,9 @@ def run_extract(
     skipped_entries: list[dict[str, object]] = []
     copied_bytes = 0
     for item, source_path in selected_items:
+        if split_member_path(source_path) is not None:
+            skipped_entries.append({"original_path": str(source_path), "reason": "inside-archive"})
+            continue
         if not source_path.exists() or not source_path.is_file():
             skipped_entries.append(
                 {

@@ -7,7 +7,7 @@ import { buildTreeModel } from "./model";
 import { domainNodeCount, NO_DATA_REASON, NO_INVENTORY_REASON, zeroReason } from "./model/domainCounts";
 import { domainBadgeCount, domainTotal } from "./model/domainNodes";
 import { findTreeNode } from "./model/questions";
-import { artifactKindNodes, docsCount, mergedKindNode } from "./model/serverTree";
+import { docsCount, mergedKindNode } from "./model/serverTree";
 import type { TreeModelNode } from "./model/types";
 
 // Evidence types of the parser-quality r1 + r2 data model, per emitting kind (rapid-parsers branch:
@@ -715,7 +715,6 @@ describe("domain counts over the r1 tree (routed kind nodes, zero reasons)", () 
     const merged = mergedKindNode(routedTree, "windows-registry");
     expect(merged?.count).toBe(34);
     expect(merged?.artifact_type_counts?.["windows-usb-device"]).toBe(3);
-    expect(artifactKindNodes(routedTree).filter((n) => n.kind === "windows-registry")).toHaveLength(1);
     expect(node("domain:devices:dev-usb-registry")?.count).toBe(3);
     expect(node("domain:os:os-sysinfo")?.count).toBe(1);
     expect(node("domain:incident:ir-persistence")?.count).toBe(4);

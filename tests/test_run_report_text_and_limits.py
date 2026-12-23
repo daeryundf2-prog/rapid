@@ -48,8 +48,8 @@ def test_every_shortened_list_says_how_many_rows_it_leaves_out() -> None:
     markdown = _report(25)
 
     for heading, left_out in {
-        "## IOC hits": 15, "## Indicator pivots": 10, "## 관련 문서 / Related documents": 15, "## Artifact summary": 15,
-        "## Timeline": 5, "### Docs extract": 15,
+        "## IOC 적중 (처음 10건)": 15, "## 지표 후보 (처음 15건)": 10, "## 관련 문서 (처음 10건)": 15,
+        "## 아티팩트 요약 (종류마다 처음 10건)": 15, "## 타임라인 (처음 20건)": 5, "### 추출한 문서": 15,
     }.items():
         assert f"… 외 {left_out}건(전체 25건은" in _section(markdown, heading), heading
 

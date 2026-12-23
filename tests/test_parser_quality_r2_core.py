@@ -25,7 +25,6 @@ from rapidtriage.artifacts.windows.filesystem import (
 )
 from rapidtriage.cli import build_parser
 from rapidtriage.core import doc_text
-from rapidtriage.core.artifact_taxonomy import KNOWN_DYNAMIC_ARTIFACT_TYPES
 from rapidtriage.core.case_db import CaseDatabase
 from rapidtriage.core.case_db.schema import apply_schema
 from rapidtriage.core.case_db.search import search_indexed_documents
@@ -227,6 +226,18 @@ class TimelineDedupeTests(unittest.TestCase):
         )
         self.assertEqual(steps[0]["warning_level"], "notice")
         self.assertFalse(steps[0].get("truncated"))
+
+    def test_a_bounded_mft_scan_names_the_analysis_that_reads_all_of_it(self) -> None:
+        rows = [{"artifact_type": "mft-file", "path": "C:/e/$MFT", "details": {"scan_truncated": True}}]
+        stats = TimelineStats()
+        extract_artifact_events(artifacts_payload("windows-filesystem", rows), Path("f.json"), stats=stats)
+        steps = [{"name": "artifacts-windows-filesystem", "warning_level": "none", "warning_messages": []}]
+        apply_row_truncation_warnings(
+            steps, timeline_payload={"summary": {"input_row_truncation": stats.row_truncation_disclosure()}}, docs_payload={}
+        )
+        self.assertEqual(steps[0]["warning_level"], "warning")
+        self.assertEqual(len(steps[0]["warning_messages"]), 1)
+        self.assertIn("$MFT: 앞부분의 기록만 읽음", steps[0]["warning_messages"][0])
 
     def test_run_disclosures_copy_caps_and_aggregate_row_truncation(self) -> None:
         cap_policy = {"mode": "uncapped", "max_indicators": None, "kept": 3, "total_before_cap": 3, "note": "상한 없음"}
@@ -590,12 +601,10 @@ class CheckpointAndTreeTests(unittest.TestCase):
             self.assertNotIn("output path and size captured", missing)
         self.assertIn("persist", [item["stage"] for item in payload["checkpoints"]])
 
-    def test_tree_routes_network_interface_to_os_and_registers_amcache_types(self) -> None:
+    def test_tree_routes_network_interface_to_os_and_amcache_types(self) -> None:
         self.assertEqual(artifact_type_domain("windows-registry", "windows-network-interface"), "os")
         self.assertEqual(artifact_type_domain("windows-execution", "amcache-device-pnp"), "devices")
         self.assertEqual(artifact_type_domain("windows-execution", "amcache-driver-binary"), "execution")
-        for artifact_type in ("amcache-driver-binary", "amcache-device-pnp", "amcache-application-shortcut", "amcache-device-census"):
-            self.assertIn(artifact_type, KNOWN_DYNAMIC_ARTIFACT_TYPES)
 
 
 if __name__ == "__main__":

@@ -42,7 +42,7 @@ FIXED_REASONS = {
     "parser-error": "파서 오류",
     "step-failed": "실패한 단계",
     "step-skipped": "건너뛴 단계",
-    "silent-failure": "조용한 실패 위험",
+    "silent-failure": "누락 위험",
     "run-failed": "처리 작업 실패",
     "run-cancelled": "처리 작업 취소됨",
     "other-warning": "기타 경고",

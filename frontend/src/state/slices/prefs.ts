@@ -60,11 +60,6 @@ function isTreePanelPins(value: unknown): value is TreePanelPins {
 }
 
 export const DENSITIES: readonly Density[] = ["compact", "default", "comfortable"];
-export const DENSITY_LABEL: Record<Density, string> = {
-  compact: "좁게 (24px)",
-  default: "기본 (28px)",
-  comfortable: "넓게 (32px)",
-};
 export const THEMES: readonly Theme[] = ["dark", "light", "hc-dark", "hc-light", "cvd", "dim"];
 export const THEME_LABEL: Record<Theme, string> = {
   dark: "다크",
@@ -73,15 +68,6 @@ export const THEME_LABEL: Record<Theme, string> = {
   "hc-light": "고대비 라이트",
   cvd: "색약 안전",
   dim: "저조도 (야간)",
-};
-/** One line per mode for the settings dialog. */
-export const THEME_HINT: Record<Theme, string> = {
-  dark: "기본 어두운 화면",
-  light: "밝은 사무실, 보고서 검토",
-  "hc-dark": "검은 바탕, 글자 7:1 이상, 굵은 테두리",
-  "hc-light": "흰 바탕, 검은 글자 7:1 이상, 굵은 테두리",
-  cvd: "적록·청황 색약에서도 판정 색이 갈림",
-  dim: "어둡고 따뜻한 색, 파란빛을 줄인 긴 야간 작업용",
 };
 
 export function isTheme(value: unknown): value is Theme {
@@ -150,7 +136,6 @@ export interface PrefsSlice {
   /** OS preference changed: re-applies the attribute while no mode is chosen. */
   setSystemTheme: (theme: SystemTheme) => void;
   setDensity: (density: Density) => void;
-  cycleDensity: () => void;
   setPanelLayout: (layout: PanelLayout | null) => void;
   /** Wide stage panel folded / shown per collection kind, the analyst's pins (persisted). */
   treePanelPins: TreePanelPins;
@@ -192,10 +177,6 @@ export const createPrefsSlice: StateCreator<AppState, [], [], PrefsSlice> = (set
     writeStored(DENSITY_KEY, density);
     applyDensityAttribute(density);
     set({ density });
-  },
-  cycleDensity: () => {
-    const index = DENSITIES.indexOf(get().density);
-    get().setDensity(DENSITIES[(index + 1) % DENSITIES.length] ?? "default");
   },
   setPanelLayout: (layout) => {
     writeStored(PANELS_KEY, layout ? JSON.stringify(layout) : null);

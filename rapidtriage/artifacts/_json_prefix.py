@@ -24,9 +24,13 @@ def json_until_break(text: str, errors: list[str]) -> object | None:
     except RecursionError:
         errors.append("json: nested too deeply")
         return None
+    except ValueError as exc:
+        # WHY: the JSON format has no length limit for numbers; Python refuses one of more than 4,300 digits.
+        errors.append(f"json: {exc}")
+        return None
     try:
         return _closed_prefix(readable)
-    except RecursionError:
+    except (RecursionError, ValueError):
         return None
 
 

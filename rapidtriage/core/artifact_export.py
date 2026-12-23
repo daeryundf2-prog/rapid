@@ -31,7 +31,6 @@ if TYPE_CHECKING:
 
 __all__ = [
     "ARTIFACT_EXPORT_MANIFEST_NAME",
-    "ARTIFACT_EXPORT_VERSION",
     "CONTROL_CHARS_COVER_KEY",
     "COVER_SHEET_NAME",
     "CUT_TEXT_COVER_KEY",
@@ -45,7 +44,6 @@ __all__ = [
     "write_artifact_export_manifest",
 ]
 
-ARTIFACT_EXPORT_VERSION = "artifact-export-xlsx-v1"
 COVER_SHEET_NAME = "표지"
 ARTIFACT_EXPORT_MANIFEST_NAME = "생성된 전자정보.csv"
 # WHY: the .xlsx format's hard per-sheet row limit (openpyxl raises past it) minus the title and header rows this export always writes.

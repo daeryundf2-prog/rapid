@@ -22,15 +22,15 @@ export interface ExportAction {
   audience: string;
 }
 
-export const EXPORT_ACTIONS: ExportAction[] = [
-  {
-    kind: "case-report",
-    commandId: "export.case-report",
-    label: "보고서",
-    needsCandidates: true,
-    audience:
-      "보고 수신자(검사·수사관)용: 보고서에 포함한 항목과 근거를 문서 하나로 (HTML·Word·PDF·Markdown)",
-  },
+export const REPORT_ACTION: ExportAction = {
+  kind: "case-report",
+  commandId: "export.open",
+  label: "보고서",
+  needsCandidates: true,
+  audience: "보고 수신자(검사·수사관)용: 보고서에 포함한 항목과 근거를 문서 하나로 (HTML·Word·PDF·Markdown)",
+};
+
+export const OTHER_EXPORT_ACTIONS: ExportAction[] = [
   {
     kind: "reviewer-bundle",
     commandId: "export.reviewer-bundle",
@@ -88,23 +88,9 @@ export function exportDisabledReason(
   return undefined;
 }
 
-export interface ExportRecord {
-  runId: string;
-  kind: ExportKind;
-  label: string;
-  fileName: string;
-  at: string;
-}
+// WHY: 내보내기 이력 lists the deliverables with their source records on the server; a finished export makes it read them again.
+export const useExportCount = create<{ count: number }>(() => ({ count: 0 }));
 
-/** Exports made in this session, newest first (보고 stage "내보내기 이력"). */
-export const useExportHistory = create<{ records: ExportRecord[]; add: (record: ExportRecord) => void }>(
-  (set) => ({
-    records: [],
-    add: (record) => set((s) => ({ records: [record, ...s.records].slice(0, 50) })),
-  }),
-);
-
-/** Run one export and download its file; resolves with the saved file name (recorded in the history). */
 // WHY: this event's schema (approved-p0.json event:output.downloaded) takes format/source, not the ExportKind/file name this feature uses internally, so these two map one to the other.
 const OUTPUT_FORMAT_OF: Record<ExportKind, (format?: ReportFormat) => OutputFormat> = {
   "case-report": (format) => format ?? "html",
@@ -127,8 +113,7 @@ export async function performExport(
   options: { format?: ReportFormat; meta?: Partial<ReportMeta> } = {},
 ): Promise<string> {
   const fileName = await runExport(kind, runId, options);
-  const label = EXPORT_ACTIONS.find((action) => action.kind === kind)?.label ?? kind;
-  useExportHistory.getState().add({ runId, kind, label, fileName, at: new Date().toISOString() });
+  useExportCount.setState((s) => ({ count: s.count + 1 }));
   emit(outputDownloaded(OUTPUT_FORMAT_OF[kind](options.format), OUTPUT_SOURCE_OF[kind], runId));
   return fileName;
 }

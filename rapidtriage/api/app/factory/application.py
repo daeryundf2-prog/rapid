@@ -10,6 +10,7 @@ from pathlib import Path
 
 from fastapi import Depends, FastAPI
 
+from .... import __version__
 from ....core.case_access_policy import CASE_ACCESS_ENV
 from ....core.case_db import CaseDatabase, open_case_database
 from ....core.e01_lazy import ensure_lazy_trees_below
@@ -51,7 +52,7 @@ from ..search_index_service import (
     auto_incremental_after_analysis,
 )
 from .auth import _install_auth, _resolve_auth
-from .console import _mount_console
+from .console import _mount_console, _mount_manual
 from .middleware import (
     SecurityHeaders,
     _install_latency_telemetry,
@@ -164,7 +165,7 @@ def create_app(
     # and FASTAPI_OTEL_AUTO_CONFIGURE=true would add OTLP exporters; explicit off overrides both.
     api = FastAPI(
         title="rapidtriage local API",
-        version="0.2.0",
+        version=__version__,
         lifespan=_lifespan(store, analysis_owner, run_waits),
         telemetry={"tracing": False, "metrics": False, "logs": False, "operation_spans": False, "auto_configure": False},
     )
@@ -186,7 +187,6 @@ def create_app(
         raise RuntimeError(f"{CASE_ACCESS_ENV} requires per-user tokens")
     if case_access_path:
         api.router.dependencies.append(Depends(case_access_dependency(Path(case_access_path).expanduser(), case_workspace, store)))
-    api.state.auth_required = auth.required
     api.state.auth_token = auth.expected_token
     api.state.case_db_roots = frozenset(case_db_roots or ())
 
@@ -209,5 +209,6 @@ def create_app(
         case_db_roots=api.state.case_db_roots,
     )
     _register_whoami(api, per_user_tokens=auth.user_tokens is not None)
+    _mount_manual(api)
     _mount_console(api)
     return api

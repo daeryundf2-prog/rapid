@@ -11,12 +11,12 @@ from pathlib import Path
 
 from ..sqlite_snapshot import open_sqlite_snapshot
 from ..textnorm import lowered_offset_map
+from ..zip_members import SourceReadError
 from .constants import (
     DEFAULT_MAX_HEX_BYTES,
     DEFAULT_SOURCE_SEARCH_BYTES,
     MAX_SOURCE_READ_TEXT_CHARS,
     MAX_SOURCE_SEARCH_BYTES,
-    SourceReadError,
 )
 from .read import run_source_read
 from .sqlite_tables import (

@@ -58,7 +58,7 @@ def recent_report_grade_assessment(
         all_blockers.add("recent-files-validation-required")
     return {
         "report_grade_ready": False,
-        "status": "validation-required" if failed else "triage-validated-report-grade-blocked",
+        "status": "validation-required" if failed else "triage-checks-passed-report-grade-blocked",
         "blockers": sorted(all_blockers),
         "validated_strengths": [str(item.get("id")) for item in validation_matrix if item.get("passed")],
         "commercial_gap_ids": gap_ids,

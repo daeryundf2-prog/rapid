@@ -470,6 +470,40 @@ export function fetchSourceText(
   return api<SourceText>(`${runBase(runId)}/source-text?${params}`, { signal });
 }
 
+export interface SourceSearchMatch {
+  offset: number;
+  offset_hex?: string;
+  byte_length?: number;
+  line: number | string;
+  snippet: string;
+}
+
+export interface SourceSearchPage {
+  size: number;
+  searchable: boolean;
+  truncated: boolean;
+  message: string;
+  summary: {
+    file_resume_token?: string;
+    file_scan_end_offset?: number;
+    file_text_encodings?: string[];
+    file_text_encoding_guessed?: boolean;
+    file_undecodable_byte_count?: number;
+    file_first_undecodable_offset?: number | null;
+  };
+  matches: SourceSearchMatch[];
+}
+
+export function searchSourceFile(
+  runId: string,
+  path: string,
+  keyword: string,
+  options: { limit: number; resumeToken?: string; signal?: AbortSignal },
+): Promise<SourceSearchPage> {
+  const params = query({ path, keyword, limit: options.limit, file_resume_token: options.resumeToken });
+  return api<SourceSearchPage>(`${runBase(runId)}/source-search?${params}`, { signal: options.signal });
+}
+
 /** One member of `GET /source-archive-entries` (core/archive_entry.list_archive_entries). */
 export interface ArchiveEntryRow {
   name: string;

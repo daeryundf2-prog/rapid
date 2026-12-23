@@ -9,16 +9,17 @@ import json
 import lzma
 import re
 import shlex
-from collections.abc import Generator, Iterable
+from collections.abc import Callable, Generator, Iterable
 from pathlib import Path
 
 from ..core.models import ArtifactRecord
-from ._shared import (
-    collection_error_record,
-    guarded_records,
-    hashed_source_or_refusal,
-    unpacked_prefix,
+from ._coverage import (
+    collect_homes,
+    failed_source_record,
+    isolated_rows,
+    truncated_source_record,
 )
+from ._shared import hashed_source_or_refusal, unpacked_prefix
 from ._walk import sorted_evidence_files
 from .linux_login import collect_login_accounting
 from .windows.system_extras.ssh import b64_blob, parse_public_key_line
@@ -94,10 +95,10 @@ class LinuxSystemArtifactsProvider:
         yield from collect_login_accounting(root)
         if not looks_like_linux_evidence(root):
             return
-        yield from guarded_records(self.name, root / "etc" / "passwd", collect_linux_users(root))
-        for user_root in iter_linux_user_homes(root):
-            yield from guarded_records(self.name, user_root, collect_shell_history(user_root))
-            yield from guarded_records(self.name, user_root / ".ssh", collect_ssh_artifacts(user_root))
+        yield from isolated_rows(
+            self.name, root / "etc" / "passwd", lambda: collect_linux_users(root), subject_ko="계정 목록(passwd)을"
+        )
+        yield from collect_linux_homes(root, collect_home_artifacts)
         for collector in (
             collect_auth_logs,
             collect_auditd_logs,
@@ -106,7 +107,13 @@ class LinuxSystemArtifactsProvider:
             collect_cron,
             collect_systemd_units,
         ):
-            yield from guarded_records(self.name, root, collector(root), collector=collector.__name__)
+            yield from isolated_rows(
+                self.name,
+                root,
+                lambda collector=collector: collector(root),
+                subject_ko=f"Linux 항목({collector.__name__})을",
+                collector=collector.__name__,
+            )
 
 
 def looks_like_linux_evidence(root: Path) -> bool:
@@ -159,8 +166,9 @@ def line_locator(index: int) -> dict[str, object]:
 def collect_linux_users(root: Path) -> Iterable[ArtifactRecord]:
     passwd_path = root / "etc" / "passwd"
     if not passwd_path.is_file():
-        for user_root in iter_linux_user_homes(root):
-            yield linux_user_record(user_root.name, str(user_root), "", "", source_path=user_root)
+        yield from collect_linux_homes(
+            root, lambda home: [linux_user_record(home.name, str(home), "", "", source_path=home)]
+        )
         return
     source_hashes, lines = yield from hashed_text_lines(passwd_path)
     for index, line in enumerate(lines):
@@ -239,15 +247,23 @@ def is_login_shell(shell: str) -> bool:
     return bool(shell) and shell.rsplit("/", 1)[-1] not in {"nologin", "false", "true", "sync", "shutdown", "halt"}
 
 
-def iter_linux_user_homes(root: Path) -> Iterable[Path]:
+def collect_linux_homes(root: Path, collect_home: Callable[[Path], Iterable[ArtifactRecord]]) -> Iterable[ArtifactRecord]:
+    """``collect_home`` rows of ``/home/*`` and ``/root``; an unreadable home gives one row and the next user follows."""
     home_root = root / "home"
-    if home_root.is_dir():
-        for candidate in sorted(home_root.iterdir(), key=lambda item: item.name.lower()):
-            if candidate.is_dir():
-                yield candidate
-    root_home = root / "root"
-    if root_home.is_dir():
-        yield root_home
+    provider = LinuxSystemArtifactsProvider.name
+    yield from collect_homes(
+        provider,
+        home_root,
+        lambda: sorted(home_root.iterdir(), key=lambda item: item.name.lower()) if home_root.is_dir() else (),
+        collect_home,
+    )
+    yield from collect_homes(provider, root, lambda: (root / "root",), collect_home)
+
+
+def collect_home_artifacts(user_root: Path) -> Iterable[ArtifactRecord]:
+    provider = LinuxSystemArtifactsProvider.name
+    yield from isolated_rows(provider, user_root, lambda: collect_shell_history(user_root), subject_ko="셸 명령 기록을")
+    yield from isolated_rows(provider, user_root / ".ssh", lambda: collect_ssh_artifacts(user_root), subject_ko="SSH 파일을")
 
 
 def collect_shell_history(user_root: Path) -> Iterable[ArtifactRecord]:
@@ -958,11 +974,23 @@ def hashed_text_lines(
     if path.suffix in {".gz", ".bz2", ".xz", ".zst", ".lz4", ".Z"}:
         opener = DECOMPRESSORS.get(path.suffix)
         if opener is None:
-            yield collection_error_record(provider, path, f"{path.suffix} is not supported", reason="unsupported-compression", source_hashes=source.hashes)
+            yield failed_source_record(
+                provider,
+                path,
+                f"{path.name}의 압축 형식({path.suffix})을 지원하지 않아 내용을 읽지 않았습니다. 압축을 푼 파일을 넣어 다시 분석하세요.",
+                reason="unsupported-compression",
+                source_hashes=source.hashes,
+            )
             return source.hashes, []
         data, error = unpacked_prefix(opener(io.BytesIO(data)), MAX_TEXT_BYTES + 1)
         if error and not cut:
-            yield collection_error_record(provider, path, error, reason="damaged-compression", source_hashes=source.hashes)
+            yield failed_source_record(
+                provider,
+                path,
+                f"{path.name}의 압축이 손상되어 앞부분만 읽었습니다({error}). 원본 매체에서 파일을 다시 확인하세요.",
+                reason="damaged-compression",
+                source_hashes=source.hashes,
+            )
         cut = cut or len(data) > MAX_TEXT_BYTES
         data = data[:MAX_TEXT_BYTES]
     if metafied:
@@ -972,12 +1000,13 @@ def hashed_text_lines(
         lines.pop()
     omitted = max(0, len(lines) - max_lines) if max_lines is not None else 0
     if cut or omitted:
-        yield collection_error_record(
+        yield truncated_source_record(
             provider,
             path,
-            f"only the first {len(lines) - omitted} lines were read; later lines are not listed",
+            f"{path.name}의 앞 {len(lines) - omitted:,}줄만 읽었습니다. 그 뒤의 줄은 원본 파일에서 직접 확인하세요.",
+            rows_read=len(lines) - omitted,
+            rows_total=None if cut else len(lines),
             reason="read-limit-reached",
-            read_line_count=len(lines) - omitted,
             read_byte_limit=MAX_TEXT_BYTES,
             source_hashes=source.hashes,
         )

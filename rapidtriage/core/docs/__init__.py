@@ -20,13 +20,13 @@ from .formats import (
     TextExtractionTooLarge,
 )
 from .inverted_index import (
+    DOCS_INDEX_HOW_TO_CREATE,
     build_docs_index,
     normalize_index_query_terms,
     query_docs_index,
     search_docs_index_payload,
     tokenize_index_terms,
 )
-from .mail_text import document_text_notice
 from .manifest import (
     MANIFEST_COLLECT_MAX_WORKERS,
     build_manifest,
@@ -38,6 +38,7 @@ from .redaction import redact_document_text
 from .result_writer import write_result
 
 __all__ = [
+    "DOCS_INDEX_HOW_TO_CREATE",
     "MANIFEST_COLLECT_MAX_WORKERS",
     "MAX_EXTRACT_TEXT_BYTES",
     "MAX_ZIP_TEXT_MEMBER_COUNT",
@@ -51,7 +52,6 @@ __all__ = [
     "build_manifest",
     "build_manifest_summary",
     "build_preview",
-    "document_text_notice",
     "extract_document_text",
     "extract_redacted_text",
     "extract_text",

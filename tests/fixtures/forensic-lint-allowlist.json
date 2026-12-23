@@ -1,12 +1,4 @@
 {
-  "DTZ001|rapidtriage/artifacts/cloud/values.py|zip_datetime_iso|7a432f0e8e32151fadcc": [
-    1,
-    "Archive DOS timestamps have no zone field."
-  ],
-  "DTZ001|rapidtriage/artifacts/generic/archive.py|zip_datetime_to_iso|1e7515f35ccb954de896": [
-    1,
-    "Archive DOS timestamps have no zone field."
-  ],
   "DTZ001|rapidtriage/artifacts/media/exif_profile.py|exif_datetime_iso|4299c15cc3ba9eefffef": [
     1,
     "EXIF DateTime represents camera wall time; assigning the workstation zone invents evidence."
@@ -63,17 +55,9 @@
     1,
     "The caller passes the hive instance status after decoding, including fallback."
   ],
-  "engine-source|rapidtriage/core/e01/native_extraction.py|_extract_e01_native_fallback|7e37e970a78371f3c58c": [
+  "engine-source|rapidtriage/core/e01/native_extraction.py|_extract_e01_native_fallback|9a038e044c10b47d60a0": [
     2,
     "The native extraction result supplies the active label after the extractor returns."
-  ],
-  "split-open|rapidtriage/artifacts/cloud/collection.py|collect_cloud_csv|5eb6172fadb80e467a0c": [
-    1,
-    "Legacy incremental reader needs a shared descriptor while retaining row caps and per-file errors."
-  ],
-  "split-open|rapidtriage/artifacts/cloud/collection.py|collect_cloud_json|fbdeefb57aa86cefe8b0": [
-    1,
-    "Path-based parser and digest helper have separate reader contracts; migrate this caller with a format-specific parity case."
   ],
   "split-open|rapidtriage/artifacts/generic/documents.py|collect_document_metadata_risk|18001c59c433ba37c3fe": [
     1,
@@ -90,10 +74,6 @@
   "split-open|rapidtriage/artifacts/generic/local_llm.py|collect_local_llm_inventory|a8781011af2b25ca7573": [
     1,
     "Model format detection reads the magic bytes separately from the size-limited whole-file digest."
-  ],
-  "split-open|rapidtriage/artifacts/generic/sticky_notes.py|collect_sticky_notes_sqlite|7b7e53d95b0a10245c73": [
-    1,
-    "The recovery scan reads a capped prefix separately from the database digest recorded for its candidates."
   ],
   "split-open|rapidtriage/artifacts/media/av_sidecars.py|find_transcript_sidecars|6adfd71c4fa4923fddb3": [
     1,
@@ -155,10 +135,6 @@
     1,
     "Legacy incremental reader needs a shared descriptor while retaining row caps and per-file errors."
   ],
-  "split-open|rapidtriage/artifacts/windows/execution/powershell_history.py|collect_powershell_history|396ddce95447d54699c1": [
-    1,
-    "Legacy text sidecar decoding has its own error and newline semantics; migrate with parity cases."
-  ],
   "split-open|rapidtriage/artifacts/windows/execution/shimcache.py|build_native_shimcache_records|cbbeece60de47abc8502": [
     1,
     "Legacy incremental reader needs a shared descriptor while retaining row caps and per-file errors."
@@ -211,10 +187,6 @@
     1,
     "Legacy binary reader has distinct hash and parse failure paths; migration requires preserving its error evidence."
   ],
-  "split-open|rapidtriage/artifacts/windows/registry/provider.py|collect_registry_hive|cbbeece60de47abc8502": [
-    1,
-    "Legacy incremental reader needs a shared descriptor while retaining row caps and per-file errors."
-  ],
   "split-open|rapidtriage/artifacts/windows/registry/transaction_logs.py|registry_transaction_log_evidence|cda62d2a3c0f6d5f4426": [
     1,
     "Path-based parser and digest helper have separate reader contracts; migrate this caller with a format-specific parity case."
@@ -230,14 +202,6 @@
   "split-open|rapidtriage/artifacts/windows/system/app_activity.py|build_activity_style_record|37f8c8cb672e6f7d776e": [
     1,
     "The schema inventory probes the SQLite header separately from the whole-file digest."
-  ],
-  "split-open|rapidtriage/artifacts/windows/system/bits.py|collect_bits_qmgr_artifacts|14aef8f7bebfee179ea4": [
-    1,
-    "Transfer and SQLite row inventories hash the database separately from the header and bounded candidate scans."
-  ],
-  "split-open|rapidtriage/artifacts/windows/system/bits.py|collect_bits_qmgr_artifacts|834079455953b87115f3": [
-    1,
-    "Transfer and SQLite row inventories hash the database separately from the header and bounded candidate scans."
   ],
   "split-open|rapidtriage/artifacts/windows/system/explorer_cache.py|collect_explorer_cache_artifacts|b7bda9f0d85bbf0e241c": [
     1,

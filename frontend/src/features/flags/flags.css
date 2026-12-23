@@ -169,14 +169,6 @@
   margin-right: var(--space-1);
 }
 
-.policy-banner {
-  margin: 0;
-  padding: var(--space-1) var(--space-3);
-  border-left: 3px solid var(--info);
-  color: var(--text);
-  font-size: var(--fs-table-aux);
-}
-
 .flag-banner-summary::before {
   content: "▸";
   color: var(--text-muted);

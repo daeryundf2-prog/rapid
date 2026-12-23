@@ -1,5 +1,5 @@
-import { type FormEvent, useEffect, useId, useRef, useState } from "react";
-import { announce, useEscape, useFocusTrap } from "../a11y";
+import { type FormEvent, useEffect, useId, useState } from "react";
+import { announce } from "../a11y";
 import { COLLECTION_LABEL } from "../app/collections";
 import { NO_RUN_REASON } from "../commands/builtin";
 import { CommandButton } from "../commands/CommandButton";
@@ -17,15 +17,10 @@ import { Brand } from "./BrandMark";
 import { CasePickerCombobox } from "./CasePickerCombobox";
 import { Slot } from "./slots";
 
-/**
- * 색상 모드 menu (top bar): one radio item per mode plus "시스템 설정 따르기", then 화면 설정….
- * Keyboard: Tab to the trigger, Enter/↓ opens, ↑/↓ move, Enter picks, Esc closes.
- */
 function ThemeMenu() {
   const theme = useAppStore((s) => s.theme);
   const system = useAppStore((s) => s.systemTheme);
   const setTheme = useAppStore((s) => s.setTheme);
-  const setOverlay = useAppStore((s) => s.setOverlay);
   const choose = (value: Theme | null) => {
     setTheme(value);
     announce(themeAnnouncement(value, system));
@@ -37,7 +32,6 @@ function ThemeMenu() {
       radio: true,
       checked: theme === null,
       icon: "monitor",
-      command: "app.theme.system",
       onSelect: () => choose(null),
     },
     ...THEMES.map(
@@ -47,19 +41,10 @@ function ThemeMenu() {
         radio: true,
         checked: theme === value,
         icon: "contrast",
-        command: `app.theme.${value}`,
         separator: index === 0,
         onSelect: () => choose(value),
       }),
     ),
-    {
-      id: "settings",
-      label: "화면 설정…",
-      icon: "settings",
-      command: "app.settings",
-      separator: true,
-      onSelect: () => setOverlay("settings", true),
-    },
   ];
   const shown = THEME_LABEL[effectiveTheme(theme, system)];
   return (
@@ -163,27 +148,6 @@ function PaletteButton() {
   );
 }
 
-/** Shown only until S4 registers the "run-dialog" slot. */
-function RunDialogPlaceholder({ onClose }: { onClose: () => void }) {
-  const ref = useRef<HTMLDivElement>(null);
-  const titleId = useId();
-  useFocusTrap(ref, { active: true });
-  useEscape(onClose);
-  return (
-    <div className="overlay-scrim">
-      <div ref={ref} className="help-dialog" role="dialog" aria-modal="true" aria-labelledby={titleId}>
-        <div className="dialog-head">
-          <h2 id={titleId}>실행/불러오기</h2>
-        </div>
-        <p>실행 다이얼로그를 불러오지 못했습니다. 새로고침 후 다시 시도하세요.</p>
-        <button type="button" className="button" onClick={onClose}>
-          닫기
-        </button>
-      </div>
-    </div>
-  );
-}
-
 /**
  * The search-options dropdown (S4) is transient: it closes when the route changes (a press
  * outside is handled by the shared Popover), so it never lingers over the panes.
@@ -197,17 +161,10 @@ function useSearchOptionsDismissal(): void {
   // A press outside, Tab trapping and Esc are the shared Popover's (SearchOptionsPopover).
 }
 
-/**
- * Top bar (visual-polish S7): brand mark · case (+ run/import) · global search with its
- * options folded in · ⌘K — and only colour mode + help on the right. The review board and the
- * report are rail stages; density lives in the grid's column menu.
- */
 export function TopBar() {
-  const runDialogOpen = useAppStore((s) => s.runDialogOpen);
   // Landing (no case open): nothing to search yet, so the search field is not offered (review #14).
   const hasCase = useAppStore((s) => Boolean(s.route.runId));
   useSearchOptionsDismissal();
-  const setOverlay = useAppStore((s) => s.setOverlay);
   return (
     <header className="topbar" data-testid="topbar">
       <Brand />
@@ -215,12 +172,6 @@ export function TopBar() {
         <Slot name="case-picker" fallback={<CasePickerFallback />} />
         {/* Evidence integrity seal (F8): stays visible at every width, compact on phones. */}
         <Slot name="integrity-seal" />
-        <CommandButton
-          command="case.run-dialog"
-          variant="ghost"
-          label="새 처리 작업 시작…"
-          testId="run-dialog-button"
-        />
       </div>
       <div className="topbar-search">
         {hasCase ? <GlobalSearch /> : null}
@@ -230,14 +181,6 @@ export function TopBar() {
         <ThemeMenu />
         <CommandButton command="app.help" iconOnly variant="ghost" testId="help-button" />
       </div>
-      <Slot
-        name="run-dialog"
-        open={runDialogOpen}
-        onClose={() => setOverlay("runDialog", false)}
-        fallback={
-          runDialogOpen ? <RunDialogPlaceholder onClose={() => setOverlay("runDialog", false)} /> : null
-        }
-      />
     </header>
   );
 }

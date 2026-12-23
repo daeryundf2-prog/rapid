@@ -13,12 +13,12 @@ from ..artifact_store import ARTIFACT_ID_ENGINE_PROVENANCE_PREFIXES, evidence_de
 # file times of the acquisition copy (icat/copy writes new ones).
 DERIVED_DIGEST_KEY_RE = re.compile(r"^(artifact_id|source_row_hashes|source_rows_head_hash)$|manifest_(hash|sha256)$")
 COPY_TIME_KEYS = frozenset({"source_file_atime", "source_file_ctime", "source_file_mtime"})
-# WHY: older EVTX rows omit these diagnostics. When both runs record them they must agree.
+# WHY: older EVTX rows omit these diagnostics, and older SQLite rows the WAL identity (source_snapshot). When both runs record them they must agree.
 _LEGACY_EVTX_TIME = "evtx_legacy_display_timestamp"
 ADDED_PROVENANCE_DETAIL_KEYS = frozenset(
     {
         "timestamp_source", "evtx_binxml_status", "evtx_channel_hint_source", _LEGACY_EVTX_TIME,
-        "record_header_filetime", "timestamp_filetime",
+        "record_header_filetime", "timestamp_filetime", "source_snapshot",
     }
 )
 EVENT_ROW_TYPES = frozenset({"eventlog-event", "eventlog-detection"})

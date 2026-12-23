@@ -93,13 +93,13 @@ class TimelineCountTests(unittest.TestCase):
         """Chapter 2 lists the handed-over evidence; 60 items in the manifest are not 50."""
         items = [{"path": f"e{index}.bin", "sha256": "0" * 64} for index in range(60)]
         text = self._report("korean-expert", run_summary={"steps": []}, bookmarks=[], items=items)
-        self.assertIn("앞의 50건만 적었다. 전체 60건은 부록", text)
+        self.assertIn("전체 `60`건 중 앞의 `50`건만 표시한 것이다", text)
 
     def test_expert_report_states_the_validation_issues_of_the_run(self) -> None:
         """Run summaries store the number under summary.counts (core/run/summary/run_summary.py), not at the top level."""
         run_summary = {"steps": [], "summary": {"counts": {"validation_issues": 7}}}
         text = self._report("korean-expert", run_summary=run_summary, bookmarks=[], items=[])
-        self.assertIn("- 검증 상태: validation_issues=7", text)
+        self.assertIn("단계 경고와 파서 오류가 모두 7건 있음", text)
 
 class PeopleTests(unittest.TestCase):
     def test_every_recipient_counts_when_a_display_name_has_a_comma(self) -> None:

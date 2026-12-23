@@ -55,7 +55,7 @@ class RapidTriageSampleCaseTests(unittest.TestCase):
                 exit_code = main(["sample", "--output-dir", str(sample_root), "--run", "--read-only"])
 
             self.assertEqual(exit_code, 0)
-            self.assertIn("Saved sample run summary JSON", stdout.getvalue())
+            self.assertIn("예제 실행 요약(JSON)", stdout.getvalue())
 
             run_output = sample_root / "run-output"
             summary = json.loads((run_output / "rapidtriage-run-summary.json").read_text(encoding="utf-8"))

@@ -26,6 +26,7 @@ class RunCreateRequest(BaseModel):
     overwrite: bool = False
     resume: bool = False
     extract: bool = False
+    docs_index: bool = False
     known_good_hash_feeds: list[str] = Field(default_factory=list)
     media_hash_profile: Literal["evidence", "full"] | None = None
     hide_known_good: bool = False
@@ -35,6 +36,21 @@ class RunCreateRequest(BaseModel):
     skip_groups: list[str] = Field(default_factory=list, max_length=64)
     skip_tasks: list[str] = Field(default_factory=list, max_length=256)
     memory_residue: bool | None = None
+    allow_output_in_evidence: bool = Field(
+        False, description="Accept an output folder inside the evidence folder; ignored with read_only."
+    )
+
+
+class RunOutputCheckRequest(BaseModel):
+    """``output_dir`` empty = the default folder; its name ends in ``-<mode>-<run id>`` once a run starts."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    root: str = Field(..., min_length=1, max_length=4096)
+    output_dir: str | None = Field(None, max_length=4096)
+    read_only: bool = False
+    mode: str | None = Field(None, max_length=64)
+    allow_output_in_evidence: bool = False
 
 
 class RunRetryRequest(BaseModel):
@@ -236,12 +252,6 @@ class CaseCatalogAddRunRequest(BaseModel):
 
 class EvidenceIdentifyRequest(BaseModel):
     path: str = Field(..., min_length=1)
-
-
-class CollectPlanRequest(BaseModel):
-    root: str = Field(..., min_length=1)
-    profile: str = "intrusion"
-    input_kind: str | None = None
 
 
 class RunCaseNotesRequest(BaseModel):

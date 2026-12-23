@@ -8,9 +8,9 @@ from collections.abc import Iterable, Mapping
 from pathlib import Path
 
 from ....core.models import ArtifactRecord
-from ..._shared import guarded_records, read_prefix
+from ..._shared import read_prefix
 from ..._walk import iter_evidence_paths
-from ..common import isoformat_from_timestamp, iter_windows_user_homes
+from ..common import collect_user_homes, isoformat_from_timestamp
 from .values import (
     APPDATA_LOCAL,
     APPDATA_ROAMING,
@@ -192,11 +192,10 @@ def electrum_public_addresses(document: Mapping[str, object]) -> list[str]:
 
 
 def collect_wallets_in_homes(root: Path, provider: str, handled: set[str]) -> Iterable[ArtifactRecord]:
-    for home in iter_windows_user_homes(root):
-        yield from guarded_records(provider, home, _home_wallets(home, root, provider, handled))
+    return collect_user_homes(provider, root, lambda home: _user_wallets(home, root, provider, handled))
 
 
-def _home_wallets(home: Path, root: Path, provider: str, handled: set[str]) -> Iterable[ArtifactRecord]:
+def _user_wallets(home: Path, root: Path, provider: str, handled: set[str]) -> Iterable[ArtifactRecord]:
     roaming_bitcoin = home.joinpath(*APPDATA_ROAMING, "Bitcoin", "wallet.dat")
     if roaming_bitcoin.is_file():
         handled.add(str(roaming_bitcoin.resolve()).casefold())

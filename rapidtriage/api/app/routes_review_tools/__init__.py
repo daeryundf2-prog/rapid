@@ -2,10 +2,6 @@
 
 * ``GET/POST /api/cases/{case_id}/tags``, ``PATCH/DELETE /api/cases/{case_id}/tags/{tag_id}``
   -- user/system review tags (colour token, shortcut 1-9, description, author).
-* ``GET/POST /api/cases/{case_id}/histogram-baselines`` -- saved category counts.
-* ``GET /api/runs/{run_id}/histogram?compare=<baseline_id>`` -- the run's category
-  counts (files, documents, timeline, indicators, artifact kinds) with a baseline's
-  counts and deltas.
 * ``GET /api/runs/{run_id}/review-history`` -- a row's mark history (author, time,
   note/tags before and after).
 * ``GET /api/runs/{run_id}/related-media?path=`` -- other files with the same content

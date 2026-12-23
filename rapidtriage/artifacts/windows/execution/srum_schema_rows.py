@@ -3,14 +3,21 @@
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
+from functools import lru_cache
 from pathlib import Path
 
 from ....core.models import ArtifactRecord
+from ..._coverage import truncated_source_record
 from ..._shared import file_hashes
 from ..common import build_forensic_review
 from ..ese_native import RECORD_STRUCTURE_INVALID, TABLE_CATALOG_INCOMPLETE
 from ..os_account import decode_sid
-from ..srum_ese import is_srum_data_table, iter_srudb_schema_rows, srum_row_limits
+from ..srum_ese import (
+    SRUM_NATIVE_DECODE_MAX_BYTES,
+    is_srum_data_table,
+    iter_srudb_schema_rows,
+    srum_row_limits,
+)
 from .constants import MAX_NATIVE_SRUM_SCHEMA_ROWS, PARSER_VERSION, PROVIDER_NAME
 from .srum_evidence import srum_candidate_risk_flags
 from .validation import execution_report_grade_assessment, execution_validation_matrix
@@ -45,7 +52,18 @@ def _table_row_limits(catalog: Mapping[str, object]) -> dict[str, int]:
 
 def build_srum_schema_row_records(path: Path, inventory_details: Mapping[str, object]) -> Iterable[ArtifactRecord]:
     catalog = inventory_details.get("native_ese_catalog")
-    if not isinstance(catalog, Mapping) or catalog.get("decode_status") not in ("decoded", "partial"):
+    if not isinstance(catalog, Mapping):
+        return
+    if catalog.get("decode_status") == "size-bound-skipped":
+        yield truncated_source_record(
+            PROVIDER_NAME,
+            path,
+            f"{path.name}의 크기가 상한({SRUM_NATIVE_DECODE_MAX_BYTES // 1024**2} MiB)을 넘어 SRUM 행을 읽지 않았습니다. "
+            "SrumECmd 같은 전용 도구로 내보낸 CSV를 입력 폴더에 넣어 다시 분석하세요.",
+            rows_read=0,
+        )
+        return
+    if catalog.get("decode_status") not in ("decoded", "partial"):
         return
     # A partial decode still yields the rows of intact tables; each row
     # carries its table's walk state so a lost page is never read as "no rows".
@@ -55,9 +73,42 @@ def build_srum_schema_row_records(path: Path, inventory_details: Mapping[str, ob
         if isinstance(table, Mapping)
     }
     source_hashes = file_hashes(path)
-    for index, entry in enumerate(iter_srudb_schema_rows(path, row_limits=_table_row_limits(catalog))):
+    path = path.resolve()
+    emitted = 0
+    for entry in iter_srudb_schema_rows(path, row_limits=_table_row_limits(catalog)):
         entry = {**entry, "table_walk_status": walk_status.get(str(entry.get("table_name") or ""), "")}
-        yield build_srum_schema_row_record(path, source_hashes, entry, index)
+        yield build_srum_schema_row_record(path, source_hashes, entry, emitted)
+        emitted += 1
+    coverage = srum_schema_row_coverage(catalog)
+    if coverage["schema_rows_truncated"]:
+        total = coverage["schema_row_total"]
+        cut_tables = ", ".join(str(table["table_name"]) for table in coverage["schema_row_tables_cut"])
+        yield truncated_source_record(
+            PROVIDER_NAME,
+            path,
+            f"{path.name}의 SRUM {total:,}행 중 {emitted:,}행까지만 읽었습니다(상한 {MAX_NATIVE_SRUM_SCHEMA_ROWS:,}행, 잘린 표: {cut_tables}). "
+            "나머지는 SrumECmd 같은 전용 도구로 내보낸 CSV를 입력 폴더에 넣어 확인하세요.",
+            rows_read=emitted,
+            rows_total=total,
+            source_hashes=source_hashes,
+        )
+
+
+@lru_cache(maxsize=256)
+def _row_assessment(checks: tuple[tuple[str, bool], ...]) -> tuple[list[dict[str, object]], dict[str, object]]:
+    """Validation matrix and report grade of a set of check results, shared by the rows that have the same results."""
+    matrix = execution_validation_matrix(dict(checks))
+    grade = execution_report_grade_assessment(
+        matrix,
+        validation_required=True,
+        gap_ids=["#10"],
+        extra_blockers=[
+            "ese-transaction-log-replay-not-performed",
+            "srum-table-semantic-mapping-required",
+            "trusted-srum-parser-diff-required",
+        ],
+    )
+    return matrix, grade
 
 
 def build_srum_schema_row_record(
@@ -66,6 +117,7 @@ def build_srum_schema_row_record(
     entry: Mapping[str, object],
     index: int,
 ) -> ArtifactRecord:
+    source_path = str(path)
     row = dict(entry.get("row") or {})
     markers = [str(marker) for marker in entry.get("markers") or []]
     table_name = str(entry.get("table_name") or "")
@@ -103,18 +155,7 @@ def build_srum_schema_row_record(
         "requires_correlation": True,
         "requires_second_parser_validation": True,
     }
-    source_path = str(path.resolve())
-    validation_matrix = execution_validation_matrix(validation_checks)
-    report_grade = execution_report_grade_assessment(
-        validation_matrix,
-        validation_required=True,
-        gap_ids=["#10"],
-        extra_blockers=[
-            "ese-transaction-log-replay-not-performed",
-            "srum-table-semantic-mapping-required",
-            "trusted-srum-parser-diff-required",
-        ],
-    )
+    validation_matrix, report_grade = _row_assessment(tuple(validation_checks.items()))
     return ArtifactRecord(
         provider=PROVIDER_NAME,
         artifact_type="srum-schema-row",

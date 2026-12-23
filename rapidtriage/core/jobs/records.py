@@ -15,6 +15,7 @@ from .cancel_retry_evidence import cancellation_retry_assessment
 from .output_dirs import (
     default_run_output_dir,
     imported_summary_path,
+    nested_run_output_dir,
     run_output_dir,
     summary_evidence_root,
 )
@@ -71,12 +72,14 @@ class RunRequest:
     hide_known_good: bool = False
     known_good_max_hash_bytes: int = DEFAULT_KNOWN_GOOD_MAX_HASH_BYTES
     case_db: bool = True
+    docs_index: bool = False
     skip_groups: tuple[str, ...] = ()
     skip_tasks: tuple[str, ...] = ()
     approved_root: str | None = None
     approved_inputs: dict[str, FileIdentity] = field(default_factory=dict)
     memory_residue: bool | None = None
     media_hash_profile: str | None = None
+    allow_output_in_evidence: bool = False
 
     def to_dict(self) -> dict[str, object]:
         return {
@@ -100,10 +103,12 @@ class RunRequest:
             "hide_known_good": self.hide_known_good,
             "known_good_max_hash_bytes": self.known_good_max_hash_bytes,
             "case_db": self.case_db,
+            "docs_index": self.docs_index,
             "media_hash_profile": self.media_hash_profile,
             "skip_groups": list(self.skip_groups),
             "skip_tasks": list(self.skip_tasks),
             "memory_residue": self.memory_residue,
+            **({"allow_output_in_evidence": True} if self.allow_output_in_evidence else {}),
         }
 
     @classmethod
@@ -121,6 +126,7 @@ class RunRequest:
             rules=str(payload["rules"]) if payload.get("rules") else None,
             dry_run=bool(payload.get("dry_run", False)),
             read_only=bool(payload.get("read_only", False)),
+            allow_output_in_evidence=bool(payload.get("allow_output_in_evidence", False)),
             max_extract_size_bytes=int(payload.get("max_extract_size_bytes") or 0),
             max_file_count=int(payload.get("max_file_count") or 0),
             memory_cap_bytes=int(payload.get("memory_cap_bytes") or 0),
@@ -139,6 +145,7 @@ class RunRequest:
                 DEFAULT_KNOWN_GOOD_MAX_HASH_BYTES,
             ),
             case_db=bool(payload.get("case_db", True)),
+            docs_index=bool(payload.get("docs_index", False)),
             media_hash_profile=None if media_profile is None else str(media_profile),
             skip_groups=string_tuple(payload.get("skip_groups", [])),
             skip_tasks=string_tuple(payload.get("skip_tasks", [])),
@@ -241,11 +248,9 @@ class RunJob:
         if not self.request.root:
             return None
         try:
-            return default_run_output_dir(
-                Path(self.request.root).expanduser().resolve(),
-                self.request.mode,
-                run_id=self.run_id,
-                read_only=self.request.read_only,
+            root = Path(self.request.root).expanduser().resolve()
+            return nested_run_output_dir(root, self.request.mode, self.run_id) or default_run_output_dir(
+                root, self.request.mode, run_id=self.run_id
             )
         except OSError:
             return None

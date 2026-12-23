@@ -8,6 +8,7 @@ of the file, whatever the clusters held before.
 from __future__ import annotations
 
 import hashlib
+import io
 import json
 import os
 import struct
@@ -19,6 +20,9 @@ from unittest.mock import patch
 from rapidtriage.core import e01_native
 from rapidtriage.core.e01.native_extraction import _native_coverage_warnings
 from rapidtriage.core.e01_extract_engine import load_extract_extension
+from rapidtriage.core.e01_native.ntfs_named_streams import recover_named_streams
+from rapidtriage.core.e01_native.ntfs_streams import NtfsMetadataStreams
+from rapidtriage.core.ntfs_metadata import extract_ntfs_metadata_native
 from tests.ntfs_volume_gen import CLUSTER, RECORD, VolumeBuilder
 
 OLD = b"deleted mail of an earlier file "
@@ -109,6 +113,31 @@ class ValidDataLengthTests(unittest.TestCase):
             self.assertEqual(result["stats"]["uninitialized_tail_files"], 7)
             self.assertTrue(any("7 recovered files are longer than" in text for text in _native_coverage_warnings(result["stats"])))
         self.assertEqual(len({json.dumps(rows) for rows in tails.values()}), 1)
+
+    def test_single_streams_hold_zeros_too(self) -> None:
+        builder = VolumeBuilder()
+        written = (OLD * 400)[:9_001]
+        host = builder.add_file(builder.root, "host.txt", b"text", ads={"later": written, "whole": b"x" * 700})
+        volume = bytearray(builder.build_volume())
+        limit_valid_length(volume, len(written), 4_100)
+        reader = io.BytesIO(bytes(volume))
+        streams = NtfsMetadataStreams(reader)
+        payload = recover_named_streams(streams, self.temp / "stage")
+        rows = {row["stream_name"]: row for row in payload["streams"] if row["inode"] == host}
+        self.assertEqual(Path(rows["later"]["recovered_path"]).read_bytes(), written[:4_100] + bytes(4_901))
+        self.assertEqual(Path(rows["whole"]["recovered_path"]).read_bytes(), b"x" * 700)
+        stream = streams.open_stream(host, "later")
+        self.assertEqual(streams.cluster_bytes(stream, 6_000), written[:6_000])
+
+    def test_damaged_mft_length_keeps_the_table(self) -> None:
+        """$MFT whose own record states no valid data: both dumps of it hold its records."""
+        volume = bytearray(self.image.read_bytes())
+        limit = struct.pack("<qq", self.mft_size, self.earlier * RECORD)
+        self.assertEqual(volume.count(limit), 2)
+        volume[:] = volume.replace(limit, struct.pack("<qq", self.mft_size, 0))
+        self.image.write_bytes(bytes(volume))
+        manifest = extract_ntfs_metadata_native(self.image, self.temp / "meta")
+        self.assertEqual(Path(manifest["outputs"]["mft"]["path"]).read_bytes()[self.gone * RECORD :][:4], b"FILE")
 
     def test_catalog_hashes_and_reads_are_those_of_the_copies(self) -> None:
         module, problem = load_extract_extension()

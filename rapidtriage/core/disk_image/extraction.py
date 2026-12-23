@@ -33,7 +33,7 @@ from ..e01 import (
 from ..e01.checkpoint import load_e01_stage_checkpoint, write_e01_stage_checkpoint
 from ..e01.contract import CommandRunner, ToolResolver
 from ..e01.workflow_records import sector_offset_arguments
-from ..e01_native import partition_gap_facts
+from ..e01_native import ExtractProgress, partition_gap_facts
 from ..e01_native.vss_volume import image_volume, write_vss_volume_copy
 from ..failures import missing_tools_error
 from ..process_bounds import run_bounded_command
@@ -46,6 +46,7 @@ from .contract import (
     RAW_IMAGE_STAGE_CHECKPOINT_VERSION,
     DiskImageExtractionError,
 )
+from .native_extraction import native_raw_filesystems, recover_raw_image
 from .split_set import (
     build_split_set_profile,
     discover_split_image_parts,
@@ -308,7 +309,9 @@ def extract_raw_image_to_directory(
     runner: CommandRunner = default_runner,
     tool_resolver: ToolResolver = shutil.which,
     partition_start_sector: int | None = None,
+    on_progress: ExtractProgress | None = None,
 ) -> DiskImageExtractionResult:
+    """Recover one partition with Sleuth Kit, or with the built-in readers where it is not installed."""
     source_path = image_path.expanduser().resolve()
     if not source_path.is_file():
         raise DiskImageExtractionError(f"raw disk image not found: {source_path}")
@@ -317,16 +320,17 @@ def extract_raw_image_to_directory(
 
     missing = missing_raw_image_tools(tool_resolver)
     tool_preflight = collect_tool_preflight(RAW_IMAGE_REQUIRED_TOOLS, runner=runner, tool_resolver=tool_resolver)
-    if missing:
+    image_paths = tuple(discover_split_image_parts(source_path))
+    if missing and not native_raw_filesystems(image_paths):
         joined = ", ".join(missing)
         error = DiskImageExtractionError(
             f"Raw/split image direct input requires external tools: {joined}. "
+            "The built-in readers handle NTFS, FAT12/16/32 and exFAT partitions, and this image has none they can read. "
             "Install Sleuth Kit, run `rapidtriage evidence IMAGE.001 --json` for preflight, "
             "or mount/recover the image read-only with a trusted forensic tool and scan that folder."
         )
         raise missing_tools_error(error, missing)
 
-    image_paths = tuple(discover_split_image_parts(source_path))
     split_set_profile = build_split_set_profile(image_paths, selected_path=source_path)
     split_part_warnings = tuple(split_set_profile["warnings"])
     stage = stage_dir.expanduser().resolve()
@@ -363,6 +367,55 @@ def extract_raw_image_to_directory(
                 "Raw/split extraction resumed from a completed recovery checkpoint; verify checkpoint provenance before report use.",
             ),
             recovery_scope=build_tsk_recover_recovery_scope(),
+        )
+
+    if missing:
+        native = recover_raw_image(
+            source_path,
+            image_paths,
+            stage,
+            extract_dir,
+            partition_start_sector=partition_start_sector,
+            on_progress=on_progress,
+        )
+        recovery_mode = "whole-image" if native.whole_image else "partition-offset"
+        write_e01_stage_checkpoint(
+            checkpoint_path,
+            {
+                "profile_version": RAW_IMAGE_STAGE_CHECKPOINT_VERSION,
+                "source_signature": source_signature,
+                "partition_start_sector": native.start_sector,
+                "recovery_mode": recovery_mode,
+                "recovery_scope": native.recovery_scope,
+                "tool_inputs": {
+                    "partition_tool": "native-mbr-gpt",
+                    "recovery_tool": native.recovery_scope["tool"],
+                    "recovery_scope": native.recovery_scope,
+                },
+                "partition_table": native.partition_table,
+                "recovered_root_manifest": native.recovered_manifest,
+                "recovered_inventory_fingerprint": recovered_inventory_fingerprint(native.recovered_manifest),
+                "command_history": [native.history],
+                "completed": True,
+                "resume_ready": True,
+            },
+        )
+        return DiskImageExtractionResult(
+            source_path=source_path,
+            stage_dir=stage,
+            extract_dir=extract_dir,
+            image_paths=image_paths,
+            partition_start_sector=native.start_sector,
+            recovery_mode=recovery_mode,
+            source_integrity=tuple(describe_source_integrity(path) for path in image_paths),
+            tool_preflight=tuple(tool_preflight),
+            partition_table=tuple(native.partition_table),
+            split_part_warnings=split_part_warnings,
+            split_set_profile=split_set_profile,
+            recovered_root_manifest=native.recovered_manifest,
+            command_history=(native.history,),
+            warnings=native.warnings,
+            recovery_scope=native.recovery_scope,
         )
 
     image_arguments = [str(path) for path in image_paths]

@@ -5,7 +5,7 @@
 * evidence source — image name/size and the partition rows the image stage
   recorded (``rapidtriage-e01.json`` ``partition_selection.partition_browser_rows``);
 * export history — case report formats, reviewer bundle, submission manifest,
-  validation package and row extracts already written under the output dir.
+  validation package, artifact workbook and row extracts already written under the output dir.
 
 Nothing here parses evidence or changes recovery behaviour; it only reads
 files the run (or earlier console actions) already produced.
@@ -31,6 +31,7 @@ from ...core.run.profiles import RUN_PROFILES
 from ...core.triage_rules import load_catalog
 from ...core.triage_rules.catalog import Catalog
 from .helpers import (
+    default_artifact_export_path,
     default_case_report_path,
     default_reviewer_bundle_dir_path,
     default_run_validation_package_path,
@@ -347,6 +348,11 @@ def build_export_history(store: RunJobStore, run_id: str, job: RunJob) -> list[d
         if package.is_file():
             entries.append(
                 _file_entry(package, kind="validation-package", label="검증 패키지", download_url=f"{base}/validation-package/file")
+            )
+        workbook = default_artifact_export_path(store, run_id)
+        if workbook.is_file():
+            entries.append(
+                _file_entry(workbook, kind="artifact-export", label="전체 아티팩트", download_url=f"{base}/artifact-export/file")
             )
     except HTTPException:
         pass

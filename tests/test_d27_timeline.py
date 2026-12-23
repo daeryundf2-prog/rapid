@@ -200,12 +200,12 @@ class ReportTimeBasisTests(unittest.TestCase):
                 self.assertEqual(f"오프셋 없는 현지 벽시계 시각 {local}건" in header, bool(local), header)
                 self.assertEqual("UTC 아님" in disclosure["note"], bool(local))
                 self.assertIn(f"- 시간대 미확정 이벤트: {local}건", report)
-                timeline = report.split("## Timeline", 1)[1].splitlines()
+                timeline = report.split("## 타임라인\n", 1)[1].splitlines()
                 event_lines = [line for line in timeline if line.startswith("- `")]
                 self.assertEqual(len(event_lines), utc + local)
                 for line in event_lines:
                     offset_free = line.startswith(f"- `{STAMP}`")
-                    self.assertEqual("timezone=local-unknown (시간대 미확정" in line, offset_free, line)
+                    self.assertEqual("시간대 표기 `local-unknown` (시간대 미확정" in line, offset_free, line)
                     self.assertEqual(line.startswith(f"- `{STAMP}+00:00`"), not offset_free, line)
                 section = build_disclosure_section({"timezone": disclosure})
                 self.assertIn("오프셋이 확인된 시각은 UTC (ISO 8601, +00:00)", section)
@@ -326,7 +326,7 @@ class ZoneUndeterminedOrderTests(unittest.TestCase):
                     self.assertEqual(event["details"].get("timezone_declared"), False if undeclared else None)
             report = build_timeline_report(payload)
             line = next(line for line in report.splitlines() if line.startswith("- `2025-03-01T11:00:00`"))
-            self.assertIn("timezone=local-unknown (시간대 미확정", line)
+            self.assertIn("시간대 표기 `local-unknown` (시간대 미확정", line)
             self.assertIn("원문에 시간대 표기 없음", line)
             # WHY: the unified export carries the zone status, never a +00:00 offset the evidence did not write.
             timeline = folder / "timeline.json"

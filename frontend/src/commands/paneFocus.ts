@@ -1,7 +1,5 @@
 import { announce, isTextEntry } from "../a11y";
-import { useViewPrefs } from "../features/review/viewPrefs";
 import { STAGE_HEADING_ID } from "../features/stages/stages";
-import { stageHasViewer, stageOf } from "../router";
 import { viewerPaneCollapsed } from "../state/slices/overlays";
 import { treePanelHidden } from "../state/slices/prefs";
 import { useAppStore } from "../state/store";
@@ -51,25 +49,10 @@ export function expandViewerPane(): void {
   s.setViewerPane(s.route.row ? "auto" : "open");
 }
 
-export const CLASSIC_COLLAPSE_REASON = "클래식 분할에서는 뷰어를 접을 수 없습니다";
-
-/** Why 뷰어 접기 cannot run: the classic split always shows the viewer (no rail to fold into). */
-export function collapseViewerReason(): string | undefined {
-  const s = useAppStore.getState();
-  if (s.viewerIsDrawer || !stageHasViewer(stageOf(s.route))) return undefined;
-  return useViewPrefs.getState().classicSplit ? CLASSIC_COLLAPSE_REASON : undefined;
-}
-
 /** 뷰어 접기: collapse the wide viewer to its rail for this session; focus moves to the rail. */
 export function collapseViewerPane(): void {
   const s = useAppStore.getState();
   if (s.viewerIsDrawer) return;
-  // Never a hidden "collapsed" state the classic split cannot show (it would surface later).
-  const reason = collapseViewerReason();
-  if (reason) {
-    announce(reason);
-    return;
-  }
   s.setViewerPane("collapsed");
   focusById(VIEWER_EXPAND_ID);
 }

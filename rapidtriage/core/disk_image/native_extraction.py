@@ -1,0 +1,113 @@
+"""Recovery of RAW/split images with the built-in readers, for PCs without Sleuth Kit."""
+
+from __future__ import annotations
+
+import contextlib
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from .. import e01_native
+from ..e01.native_extraction import (
+    native_extraction_warnings,
+    native_recovered_manifest,
+    native_recovery_counts,
+    native_recovery_scope,
+)
+from ..e01.partitions import _enrich_native_partitions, mark_selected_partition
+from ..e01_extract_engine import (
+    E01_PYTHON_EXTRACT_ENGINE_LABEL,
+    E01_RUST_EXTRACT_ENGINE_LABEL,
+)
+from ..e01_native import (
+    FAT_FILESYSTEMS,
+    FAT_READER_TOOL,
+    ExtractProgress,
+    default_native_partition,
+    identify_partition_filesystems,
+    native_partition_table,
+    ntfs_engine_choice,
+)
+from ..e01_native.media import contiguous_raw_parts
+from .contract import DiskImageExtractionError
+
+
+@dataclass(frozen=True)
+class NativeRawRecovery:
+    start_sector: int
+    whole_image: bool
+    partition_table: list[dict[str, object]]
+    recovered_manifest: dict[str, object]
+    history: dict[str, object]
+    recovery_scope: dict[str, object]
+    warnings: tuple[str, ...]
+
+
+def native_raw_filesystems(image_paths: Sequence[Path]) -> list[str]:
+    """Filesystems of the image's partitions that the built-in readers can recover, by boot sector.
+
+    Reads the partition table and one sector per partition; empty for an image they cannot open."""
+    try:
+        with contextlib.closing(e01_native.RawMediaHandle(*contiguous_raw_parts(image_paths))) as handle:
+            partitions, _sector_size = native_partition_table(handle)
+            identify_partition_filesystems(handle, partitions)
+    except OSError:
+        return []
+    found = [str(row["filesystem_guess"]) for row in partitions if row.get("filesystem_verified")]
+    return [name for name in found if name in FAT_FILESYSTEMS or ntfs_engine_choice()[0] is not None]
+
+
+def _reader_label(result: Mapping[str, Any]) -> str:
+    """What read the files of an ``extract_e01_native`` result, named as for E01 images."""
+    if result.get("fat_extraction"):
+        return f"raw+{FAT_READER_TOOL}"
+    active = dict(result.get("extract_engine") or {}).get("active")
+    label = E01_RUST_EXTRACT_ENGINE_LABEL if active == "rust" else E01_PYTHON_EXTRACT_ENGINE_LABEL
+    return label.replace("pyewf+", "raw+", 1)
+
+
+def recover_raw_image(
+    source_path: Path,
+    image_paths: Sequence[Path],
+    stage: Path,
+    extract_dir: Path,
+    *,
+    partition_start_sector: int | None,
+    on_progress: ExtractProgress | None,
+) -> NativeRawRecovery:
+    try:
+        result = e01_native.extract_e01_native(
+            source_path,
+            contiguous_raw_parts(image_paths),
+            extract_dir,
+            partition_start_sector=partition_start_sector,
+            system_dir=stage / "_system",
+            on_progress=on_progress,
+            raw=True,
+        )
+    except Exception as exc:
+        raise DiskImageExtractionError(f"내장 판독기로 RAW 이미지를 추출하지 못했습니다: {exc}") from exc
+    rows = _enrich_native_partitions(list(result["partition_table"]))
+    start_sector = int(result["selected_start_sector"])
+    partitions = mark_selected_partition(
+        rows, start_sector, recommended_start_sector=default_native_partition(rows)
+    )
+    engine = _reader_label(result)
+    manifest = {**native_recovered_manifest(extract_dir, result, partitions), "engine": engine}
+    return NativeRawRecovery(
+        start_sector=start_sector,
+        whole_image=bool(result["selected_partition"].get("whole_media")),
+        partition_table=partitions,
+        recovered_manifest=manifest,
+        history={
+            "stage": "native-filesystem-recovery",
+            "engine": engine,
+            **native_recovery_counts(result["stats"]),
+            "purpose": "read-only-filesystem-recovery",
+            "command": [engine, *map(str, image_paths)],
+            "returncode": 0,
+        },
+        recovery_scope=native_recovery_scope(engine),
+        warnings=tuple(native_extraction_warnings(result, engine, manifest, engine_note="preferred")),
+    )
