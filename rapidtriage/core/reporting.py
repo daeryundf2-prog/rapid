@@ -676,12 +676,16 @@ def append_related_document_rows(lines: list[str], rows: object) -> None:
         lines.append("- 없음")
 
 
+def _zone_note(timezone: object) -> str:
+    return " (시간대 미확정: 오프셋 없는 현지 시각 원문)" if timezone in LOCAL_TIMEZONE_LABELS else ""
+
+
 def candidate_modified_text(item: Mapping[str, object]) -> str:
     """Filesystem (evidence) modification time only; an acquisition-copy host
     mtime is never printed as "modified"."""
     fs_modified = item.get("fs_modified_at")
     if fs_modified:
-        return f"수정 시각 {fs_modified}"
+        return f"수정 시각 {fs_modified}{_zone_note(item.get('fs_timezone'))}"
     origin = str(item.get("modified_at_origin") or "")
     if origin == "acquisition-copy" or "fs_modified_at" in item:
         return "수정 시각: 취득 사본(원본 아님)"
@@ -720,9 +724,8 @@ def append_timeline_section_rows(lines: list[str], rows: object) -> None:
         for item in rows:
             if not isinstance(item, dict):
                 continue
-            zone = " (시간대 미확정: 오프셋 없는 현지 시각 원문)" if item.get("timezone") in LOCAL_TIMEZONE_LABELS else ""
             lines.append(
-                f"- `{item['timestamp']}`{zone} `{item['source']}` `{item['event_type']}` {markdown_code(item['path'])} — {markdown_line(event_text(item['summary']))}"
+                f"- `{item['timestamp']}`{_zone_note(item.get('timezone'))} `{item['source']}` `{item['event_type']}` {markdown_code(item['path'])} — {markdown_line(event_text(item['summary']))}"
             )
     else:
         lines.append("- 없음")

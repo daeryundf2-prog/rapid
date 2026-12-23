@@ -3,8 +3,8 @@
 Written from the published specification only: Microsoft, *exFAT file system specification*
 (https://learn.microsoft.com/windows/win32/fileio/exfat-specification). The sections used are 3.1
 (boot sector), 4.1 (FAT), 6.2-6.4 (directory entries, SetChecksum, NoFatChain), 7.1 (allocation
-bitmap), 7.3 (volume label), 7.4 (file entry, timestamps, UTC offsets), 7.6 (stream extension) and 7.7
-(file name).
+bitmap), 7.3 (volume label), 7.4 (file entry, timestamps, UTC offsets), 7.6 (stream extension, name hash)
+and 7.7 (file name).
 """
 
 from __future__ import annotations
@@ -39,6 +39,9 @@ _FILE = 0x85
 _STREAM = 0xC0
 _NAME = 0xC1
 _NAME_CHARACTERS = 15
+_LABEL_CHARACTERS = 15
+"""Characters a label entry has room for. The specification allows 11, but NIST Data Leakage medium 1 has 14."""
+_SECONDARY_COUNT = range(2, 19)
 _MAX_DIRECTORY_BYTES = 256 << 20  # WHY: section 7.6.7 of the specification
 _BITMAP_PAGE_BYTES = 64 << 10
 
@@ -91,6 +94,15 @@ def entry_set_checksum(entries: bytes) -> int:
     for index, byte in enumerate(entries):
         if index not in (2, 3):
             total = ((total & 1) << 15 | total >> 1) + byte & 0xFFFF
+    return total
+
+
+def name_hash(name: str) -> int:
+    """NameHash of the upper-case name (section 7.6.4); the upper case is Unicode's, not the volume's table."""
+    total = 0
+    upper = "".join(big if len(big := letter.upper()) == 1 else letter for letter in name)
+    for byte in upper.encode("utf-16-le", "surrogatepass"):
+        total = ((total & 1) << 15 | total >> 1) + byte & 0xFFFF
     return total
 
 
@@ -182,10 +194,22 @@ class ExfatVolume(FatFamilyVolume):
         runs, clusters, _method = self.recoverable_runs(directory)
         return self._parse(self._directory_chunks(runs), deleted=True), clusters == self.clusters_for(directory.size)
 
+    def _foreign_directory(self, head: bytes, cluster: int) -> bool | None:
+        """An exFAT directory does not name itself: its first entry set must be whole and pass its checksum."""
+        if head[0] | _IN_USE != _FILE or head[1] not in _SECONDARY_COUNT:
+            return None
+        node = self._node(head[: (1 + head[1]) * ENTRY_BYTES], self.cluster_offset(cluster), deleted=True)
+        return None if node is None or node.checksum_failed else False
+
+    def orphan_entries(self, cluster: int) -> tuple[Iterator[FatNode | FatEntryError], bool]:
+        offset = self.cluster_offset(cluster)
+        data = self.read(offset, min(self.cluster_size, self.max_directory_bytes))
+        return self._parse([(offset, data)], deleted=True), 0 in data[::ENTRY_BYTES]
+
     def _parse(
         self, chunks: Iterable[tuple[int, bytes | FatEntryError]], *, root: bool = False, deleted: bool = False
     ) -> Iterator[FatNode | FatEntryError]:
-        """Entry sets in order. A deleted set is reported only when its checksum still holds."""
+        """Entry sets in order. A deleted set is reported only when its checksum or name hash still holds."""
         pending = bytearray()
         pending_offset = expected = 0
         for base, data in chunks:
@@ -214,12 +238,12 @@ class ExfatVolume(FatFamilyVolume):
                 if kind | _IN_USE == _FILE:
                     pending += data[position : position + ENTRY_BYTES]
                     pending_offset, expected = base + position, (1 + pending[1]) * ENTRY_BYTES
-                    if not 2 <= pending[1] <= 18:
+                    if pending[1] not in _SECONDARY_COUNT:
                         if kind & _IN_USE and not deleted:
                             yield FatEntryError(INVALID_ENTRY)
                         pending.clear()
                 elif root and kind == _LABEL:
-                    length = min(data[position + 1], 11) * 2
+                    length = min(data[position + 1], _LABEL_CHARACTERS) * 2
                     self.volume_name = data[position + 2 : position + 2 + length].decode("utf-16-le", "replace")
                 elif root and kind == _BITMAP and bool(data[position + 1] & 1) == self._geometry.second_active:
                     first, size = struct.unpack_from("<IQ", data, position + 20)
@@ -227,8 +251,12 @@ class ExfatVolume(FatFamilyVolume):
         if pending and pending[0] & _IN_USE and not deleted:
             yield FatEntryError(INVALID_ENTRY)
 
-    def _node(self, entries: bytearray, offset: int, *, deleted: bool) -> FatNode | None:
-        """The file of one entry set; None when the set is not valid (sections 6.3.3, 7.4, 7.6, 7.7)."""
+    def _node(self, stored_entries: bytes | bytearray, offset: int, *, deleted: bool) -> FatNode | None:
+        """The file of one entry set; None when the set is not valid (sections 6.3.3, 7.4, 7.6, 7.7).
+
+        WHY: Windows can delete a set it changed after the last checksum (NIST Data Leakage medium 1), so an
+        erased set whose checksum fails is still taken when its name matches the stored name hash."""
+        entries = bytearray(stored_entries)
         erased = not entries[0] & _IN_USE
         if erased:
             for index in range(0, len(entries), ENTRY_BYTES):
@@ -237,20 +265,22 @@ class ExfatVolume(FatFamilyVolume):
         name_length = entries[ENTRY_BYTES + 3]
         name_entries = -(-name_length // _NAME_CHARACTERS)
         kinds = entries[ENTRY_BYTES::ENTRY_BYTES]
+        checksum_failed = entry_set_checksum(entries) != stored
         if (
-            entry_set_checksum(entries) != stored
+            (checksum_failed and not erased)
             or kinds[0] != _STREAM
             or not name_entries
             or kinds[1 : 1 + name_entries] != bytes((_NAME,)) * name_entries
         ):
             return None
-        name = b"".join(entries[index + 2 : index + 32] for index in range(64, 64 + 32 * name_entries, 32))
+        units = b"".join(entries[index + 2 : index + 32] for index in range(64, 64 + 32 * name_entries, 32))
+        name = units[: name_length * 2].decode("utf-16-le", "replace")
         valid_size, _reserved, first_cluster, size = struct.unpack_from("<QIIQ", entries, ENTRY_BYTES + 8)
-        if valid_size > size:
+        if valid_size > size or (checksum_failed and name_hash(name) != int.from_bytes(entries[36:38], "little")):
             return None
         created, modified, accessed, created_ms, modified_ms, *offsets = struct.unpack_from("<IIIBBBBB", entries, 8)
         return FatNode(
-            name=name[: name_length * 2].decode("utf-16-le", "replace"),
+            name=name,
             is_dir=bool(attributes & ATTR_DIRECTORY),
             size=size,
             first_cluster=first_cluster,
@@ -262,4 +292,5 @@ class ExfatVolume(FatFamilyVolume):
             deleted=deleted or erased,
             contiguous=bool(entries[ENTRY_BYTES + 1] & 0x02) and size > 0,
             valid_size=valid_size,
+            checksum_failed=checksum_failed,
         )

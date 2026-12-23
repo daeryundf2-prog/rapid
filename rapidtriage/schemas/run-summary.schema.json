@@ -1199,6 +1199,9 @@
                   "string",
                   "null"
                 ]
+              },
+              "fs_timezone": {
+                "type": "string"
               }
             }
           }
@@ -1247,6 +1250,9 @@
                   "string",
                   "null"
                 ]
+              },
+              "fs_timezone": {
+                "type": "string"
               }
             }
           }
@@ -1295,6 +1301,9 @@
                   "string",
                   "null"
                 ]
+              },
+              "fs_timezone": {
+                "type": "string"
               }
             }
           }

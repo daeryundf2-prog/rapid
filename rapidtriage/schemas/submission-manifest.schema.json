@@ -90,6 +90,7 @@
               "modified_at_label": { "type": "string" },
               "original_modified_at": { "type": ["string", "null"] },
               "original_modified_at_origin": { "type": ["string", "null"] },
+              "original_modified_at_timezone": { "type": "string" },
               "hash_source": { "type": "string" },
               "hashes": {
                 "type": "object",
