@@ -1,0 +1,97 @@
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+
+from rapidtriage.core.evidence_display import EvidenceDisplay
+from rapidtriage.core.extraction_failures.deleted_listing import (
+    SOURCE_MFT,
+    write_deleted_log,
+)
+
+
+def image_run(tmp_path: Path) -> tuple[dict[str, object], Path]:
+    stage = tmp_path / "out" / "_disk_image"
+    write_deleted_log(
+        stage,
+        SOURCE_MFT,
+        [
+            {"output_path": "_deleted_mft/30-퇴사 전 정리.docx", "source_path": "Users/kim/Documents/퇴사 전 정리.docx"},
+            {"output_path": "_deleted_mft/31-a_b.txt", "source_path": "Users/kim/a?b.txt"},
+            {"output_path": "_deleted_mft/149-record-149", "source_path": "(이름 없는 MFT 레코드 149)"},
+            {"output_path": "Users/kim/still.tmp", "source_path": "Users/kim/still.tmp", "still_indexed": True},
+        ],
+    )
+    root = stage / "filesystem"
+    summary: dict[str, object] = {
+        "root": str(root),
+        "output_dir": str(tmp_path / "out"),
+        "source": {"source_path": r"D:\사건\kim.dd", "analysis_root": str(root), "stage_dir": str(stage)},
+    }
+    return summary, root
+
+
+@pytest.mark.parametrize(
+    ("stored", "shown", "name"),
+    [
+        ("Users/kim/견적서.docx", "kim.dd › /Users/kim/견적서.docx", "견적서.docx"),
+        ("_deleted_mft/30-퇴사 전 정리.docx", "kim.dd › /Users/kim/Documents/퇴사 전 정리.docx", "퇴사 전 정리.docx"),
+        ("_deleted_mft/31-a_b.txt", "kim.dd › /Users/kim/a?b.txt", "a?b.txt"),
+        ("_deleted_mft/149-record-149", "kim.dd › /(이름 없는 MFT 레코드 149)", "(이름 없는 MFT 레코드 149)"),
+        ("_deleted_mft/99-x.txt", "kim.dd › /(삭제 전 위치 기록 없음)/x.txt", "x.txt"),
+        ("Users/kim/run.exe:Zone.Identifier", "kim.dd › /Users/kim/run.exe:Zone.Identifier", "run.exe:Zone.Identifier"),
+        ("Users/kim/a.zip::b/c.docx", "kim.dd › /Users/kim/a.zip › b/c.docx", "c.docx"),
+    ],
+)
+def test_image_evidence_shows_the_path_before_extraction(tmp_path: Path, stored: str, shown: str, name: str) -> None:
+    summary, root = image_run(tmp_path)
+    display = EvidenceDisplay.for_run(summary)
+    assert display.show(f"{root.as_posix()}/{stored}") == shown
+    assert display.name(f"{root.as_posix()}/{stored}") == name
+
+
+def test_windows_spelling_and_paths_of_the_search_index(tmp_path: Path) -> None:
+    summary, root = image_run(tmp_path)
+    display = EvidenceDisplay.for_run(summary)
+    windows = str(root).replace("/", "\\")
+    assert display.show(windows + r"\_deleted_mft\30-퇴사 전 정리.docx") == r"kim.dd › \Users\kim\Documents\퇴사 전 정리.docx"
+    assert display.show(r"\_deleted_mft\30-퇴사 전 정리.docx") == r"kim.dd › \Users\kim\Documents\퇴사 전 정리.docx"
+
+
+def test_folder_evidence_and_paths_outside_it() -> None:
+    display = EvidenceDisplay.for_run({"root": r"D:\수집\PC01", "output_dir": r"E:\out"})
+    assert display.show(r"d:\수집\pc01\Users\a.txt") == r"PC01 › \Users\a.txt"
+    assert display.show(r"D:\수집\PC01") == "PC01"
+    assert display.show(r"D:\수집\PC011\a.txt") == r"D:\수집\PC011\a.txt"
+    assert display.show(r"\\server\share\a.txt") == r"\\server\share\a.txt"
+
+
+def test_a_moved_run_shows_the_recorded_and_the_present_path_alike(tmp_path: Path) -> None:
+    summary, root = image_run(tmp_path)
+    recorded = r"C:\옛 자리\out"
+    source = {
+        "source_path": r"D:\사건\kim.dd",
+        "analysis_root": recorded + r"\_disk_image\filesystem",
+        "stage_dir": recorded + r"\_disk_image",
+    }
+    moved = {**summary, "root": source["analysis_root"], "recorded_output_dir": recorded, "source": source}
+    display = EvidenceDisplay.for_run(moved)
+    assert display.show(recorded + r"\_disk_image\filesystem\_deleted_mft\31-a_b.txt") == r"kim.dd › \Users\kim\a?b.txt"
+    assert display.show(f"{root.as_posix()}/_deleted_mft/31-a_b.txt") == "kim.dd › /Users/kim/a?b.txt"
+
+
+def test_the_console_view_names_every_recovered_copy_once(tmp_path: Path) -> None:
+    summary, root = image_run(tmp_path)
+    view = EvidenceDisplay.for_run(summary).console_view()
+    assert view == {
+        "evidence": "kim.dd",
+        "roots": [str(root)],
+        "recovered": {
+            "Users/kim/Documents/": ["30-퇴사 전 정리.docx"],
+            "Users/kim/": [["31-a_b.txt", "a?b.txt"]],
+            "": [["149-record-149", "(이름 없는 MFT 레코드 149)"]],
+        },
+    }
+    json.dumps(view)
