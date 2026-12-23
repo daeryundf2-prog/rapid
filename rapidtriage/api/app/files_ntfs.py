@@ -66,7 +66,6 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from ...core.files import deletion_state_for
-from ...core.ntfs_timestamps import FULL_PATH_STATUS
 from .analyses import ANALYSIS_RUNNER, ROWS_FILE_NAME, RunScope, analyses_root
 from .jsonl_records import parse_record_line
 
@@ -99,6 +98,7 @@ _PACK = struct.Struct("<q" + "q" * len(TIME_FIELDS) + "q?")
 # Placeholders for keys shared by several rows of the same class.
 _AMBIGUOUS_IN_USE = b"\x01"
 _AMBIGUOUS_DELETED = b"\x00"
+FULL_PATH_STATUS = "reconstructed-bounded-parent-cache"
 _NONE_TIME = -(2**63)
 _EPOCH = dt.datetime(1970, 1, 1, tzinfo=dt.timezone.utc)
 

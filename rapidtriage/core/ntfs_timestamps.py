@@ -16,17 +16,7 @@ way that suggests timestomping (AXIOM "NTFS Timestamp Mismatch" columns):
   sets all four $SI times) trips it. (Comparing with $SI modified alone flagged
   450,699 of 1,421,896 records of the BSH $MFT, almost all ordinary copies.)
 * ``future_time`` -- any of the eight times later than the reference time
-  (analysis start) plus ``FUTURE_TOLERANCE``;
-* ``wiped_time`` -- a created, modified or accessed time earlier than
-  ``WIPED_BEFORE`` (wiping tools leave a FILETIME just after 1601-01-01). An odd
-  MFT-modified time alone does not count: Internet Explorer cache files have it
-  (368 of 78,080 records of a public Windows 7 image). FILETIME 0 is "no time":
-  the MFT parser emits an empty string for it, so it is not a reason.
-
-Installers, Windows Update and archives keep an old $SI creation time, so most
-rows below the operating system and program folders are ordinary. Those rows carry
-``SYSTEM_ROW_SOURCE`` instead of ``ROW_SOURCE``, unless a time was wiped or lies in
-the future.
+  (analysis start) plus ``FUTURE_TOLERANCE``.
 
 Inputs are the ISO strings the MFT parser emits (microsecond precision; a
 FILETIME whose only sub-second part is below 1 microsecond reads as zero).
@@ -39,10 +29,8 @@ import datetime as dt
 from collections.abc import Mapping
 
 PARSER_NAME = "rapidtriage-ntfs-timestamp-mismatch"
-PARSER_VERSION = "2"
+PARSER_VERSION = "1"
 ROW_SOURCE = "timestamp-mismatch"
-SYSTEM_ROW_SOURCE = "timestamp-mismatch-system"
-MISMATCH_SOURCES = (ROW_SOURCE, SYSTEM_ROW_SOURCE)
 ARTIFACT_TYPE = "ntfs-timestamp-mismatch"
 
 TIME_NAMES = ("created_at", "modified_at", "accessed_at", "mft_modified_at")
@@ -51,15 +39,12 @@ TIME_NAMES = ("created_at", "modified_at", "accessed_at", "mft_modified_at")
 SI_BEFORE_FN_MIN_DELTA_SECONDS = 60
 FN_AFTER_SI_TOLERANCE_SECONDS = 60
 FUTURE_TOLERANCE = dt.timedelta(days=1)
-WIPED_TIME_NAMES = ("created_at", "modified_at", "accessed_at")
-WIPED_BEFORE = dt.datetime(1980, 1, 1, tzinfo=dt.timezone.utc)
 
 REASON_LABELS: dict[str, str] = {
     "si_created_before_fn": "$SI 생성이 $FN 생성보다 앞섬",
     "zero_subsecond": "$SI 생성·수정 초 미만 0($FN은 아님)",
     "fn_after_si_modified": "$FN 시각이 $SI 수정·MFT 수정보다 늦음",
     "future_time": "미래 시각",
-    "wiped_time": "지워진 시각(1601년 부근)",
 }
 REASON_CODES: tuple[str, ...] = tuple(REASON_LABELS)
 # Reasons the triage catalogue also flags on the MFT row itself (cross-link).
@@ -67,52 +52,6 @@ REASON_RULES: dict[str, str] = {
     "si_created_before_fn": "ntfs.si_before_fn",
     "zero_subsecond": "ntfs.zero_subsecond",
 }
-# WHY: ``triage_rules.base.parse_time`` reads a timestamp before this year as "no time".
-RULE_MIN_YEAR = 1971
-ALWAYS_REVIEWED_REASONS = frozenset({"wiped_time", "future_time"})
-
-FULL_PATH_STATUS = "reconstructed-bounded-parent-cache"
-OS_FOLDERS = frozenset(
-    {
-        "windows",
-        "windows.old",
-        "program files",
-        "program files (x86)",
-        "programdata",
-        "perflogs",
-        "recovery",
-        "boot",
-        "msocache",
-        "system volume information",
-        "documents and settings",
-    }
-)
-# WHY: Windows XP / 2003 keep the user profiles in ``Documents and Settings`` and an upgrade moves
-# the old profiles below ``Windows.old``: files there are user evidence, only the folder is the OS's.
-PROFILE_FOLDERS = (
-    ("documents and settings",),
-    ("windows.old", "users"),
-    ("windows.old", "documents and settings"),
-)
-
-
-def in_os_folder(path: object, path_status: object) -> bool:
-    """``path`` is the volume root or lies in an operating system / program folder of the volume.
-
-    Decided by the first path component. Every top-level ``$...`` name counts (NTFS metafiles,
-    ``$Windows.~BT``) except the recycle bin; files below :data:`PROFILE_FOLDERS` are a user's.
-    ``False`` for an orphan or partial path, whose first component is not known to be a
-    top-level folder.
-    """
-    if path_status != FULL_PATH_STATUS or not isinstance(path, str):
-        return False
-    if path in {".", "\\"}:
-        return True
-    parts = tuple(path.strip("\\").casefold().split("\\", 3))
-    if any(len(parts) > len(folder) and parts[: len(folder)] == folder for folder in PROFILE_FOLDERS):
-        return False
-    top = parts[0]
-    return top in OS_FOLDERS or (top.startswith("$") and top != "$recycle.bin")
 
 
 def parse_iso(value: object) -> dt.datetime | None:
@@ -184,24 +123,7 @@ def mismatch_reasons(
     if future:
         reasons.append("future_time")
         evidence["future_fields"] = future
-    wiped = [
-        f"{prefix}_{name}"
-        for prefix, times in (("si", si_times), ("fn", fn_times))
-        for name in WIPED_TIME_NAMES
-        if times[name] is not None and times[name] < WIPED_BEFORE  # type: ignore[operator]
-    ]
-    if wiped:
-        reasons.append("wiped_time")
-        evidence["wiped_fields"] = wiped
     return reasons, evidence
-
-
-def _related_rules(reasons: list[str], si_created: object, *, os_folder: bool) -> list[str]:
-    """The triage rules that flag the MFT row itself for ``reasons``."""
-    created = parse_iso(si_created)
-    if os_folder or created is None or created.year < RULE_MIN_YEAR:
-        return []
-    return [REASON_RULES[code] for code in reasons if code in REASON_RULES]
 
 
 def mismatch_row(
@@ -211,17 +133,15 @@ def mismatch_row(
     mft_row_index: int | None,
     si_before_fn_seconds: float = SI_BEFORE_FN_MIN_DELTA_SECONDS,
 ) -> dict[str, object] | None:
-    """The mismatch row details for one ntfs-meta MFT row, or ``None`` when nothing disagrees."""
+    """The ``timestamp-mismatch`` row details for one ntfs-meta MFT row, or ``None`` when nothing disagrees."""
     si = {name: mft_details.get(f"si_{name}") for name in TIME_NAMES}
     fn = {name: mft_details.get(f"fn_{name}") for name in TIME_NAMES}
     reasons, evidence = mismatch_reasons(si, fn, reference=reference, si_before_fn_seconds=si_before_fn_seconds)
     if not reasons:
         return None
     labels = [REASON_LABELS[code] for code in reasons]
-    os_folder = in_os_folder(mft_details.get("path"), mft_details.get("path_status"))
-    routine = os_folder and ALWAYS_REVIEWED_REASONS.isdisjoint(reasons)
     row: dict[str, object] = {
-        "source": SYSTEM_ROW_SOURCE if routine else ROW_SOURCE,
+        "source": ROW_SOURCE,
         "entry_number": mft_details.get("entry_number"),
         "sequence_number": mft_details.get("sequence_number"),
         "name": mft_details.get("name"),
@@ -236,7 +156,7 @@ def mismatch_row(
         "reason_labels": labels,
         "reason": " · ".join(labels),
         **evidence,
-        "related_rules": _related_rules(reasons, si["created_at"], os_folder=os_folder),
+        "related_rules": [REASON_RULES[code] for code in reasons if code in REASON_RULES],
         "mft_row_index": mft_row_index,
         "record_offset": mft_details.get("record_offset"),
         "reference_time": reference.isoformat(),

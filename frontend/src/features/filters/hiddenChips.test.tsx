@@ -57,9 +57,6 @@ describe("hidden server filter chips", () => {
     ).toBe("채널 보안 로그, 방화벽(이벤트 채널)");
     expect(hiddenFilterLabel({ col: "f:in_use", op: ":", value: "true" })).toBe("사용 중인 레코드");
     expect(hiddenFilterLabel({ col: "f:source", op: ":", value: "mft,usn" })).toBe("출처 MFT·USN 저널");
-    expect(hiddenFilterLabel({ col: "f:source", op: ":", value: "timestamp-mismatch-system" })).toBe(
-      "출처 타임스탬프 불일치(운영체제·프로그램 폴더)",
-    );
   });
 
   it("removing one drops only that filter", () => {

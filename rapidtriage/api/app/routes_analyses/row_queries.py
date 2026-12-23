@@ -8,7 +8,6 @@ from dataclasses import dataclass
 from fastapi import HTTPException
 
 from ....core.carving import SIGNATURE_KINDS
-from ....core.ntfs_timestamps import MISMATCH_SOURCES
 from ..artifact_sort import SORT_ORDERS
 from ..text_filter import combine_predicates, nfc_fold, row_matches_text
 from ..triage_flags import FlagQuery
@@ -17,7 +16,7 @@ ORDER_ERROR_MESSAGE = "정렬 순서(order)는 asc 또는 desc여야 합니다"
 
 
 # R3 §3.3 server filters on result-row ``details`` (``GET .../rows``): exact values, Korean 422.
-ROW_SOURCES = ("mft", "usn", *MISMATCH_SOURCES, "logfile-transaction", "volume-information")
+ROW_SOURCES = ("mft", "usn", "timestamp-mismatch", "logfile-transaction", "volume-information")
 RECOVERY_METHODS = ("carved", "parsed", "rejected")
 DETAIL_FILTER_MAX_VALUES = 32
 

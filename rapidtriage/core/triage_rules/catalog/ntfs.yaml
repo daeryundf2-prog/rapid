@@ -775,8 +775,7 @@ rules:
   family: mft
   grade: A
   label_ko: $SI 생성 < $FN 생성(타임스톰핑)
-  rationale_ko: '$STANDARD_INFORMATION 생성 시각이 $FILE_NAME 생성 시각보다 임계값 이상 앞섬: 사용자 모드 타임스톰핑. 운영체제·프로그램 폴더의
-    파일은 설치·업데이트가 옛 시각을 남겨 표시하지 않음(NTFS 메타 분석의 타임스탬프 불일치(운영체제·프로그램 폴더)에서 확인).'
+  rationale_ko: '$STANDARD_INFORMATION 생성 시각이 $FILE_NAME 생성 시각보다 임계값 이상 앞섬: 사용자 모드 타임스톰핑.'
   false_positive_ko: 이동·복사, 설치기(시각 보존 복사).
   sources: &id001
   - https://www.inversecos.com/2022/04/defence-evasion-technique-timestomping.html
@@ -784,7 +783,7 @@ rules:
   - https://andreafortuna.org/2017/10/18/windows-forensics-usn-journal/
   - https://www.sans.org/blog/ntfs-i30-index-attributes-evidence-of-deleted-and-overwritten-files/
   - https://andreafortuna.org/2019/09/26/windows-forensics-analysis-of-recycle-bin-artifacts/
-  version: 2
+  version: 1
   status: verified
   params:
     min_delta_seconds: 60
@@ -792,11 +791,10 @@ rules:
   family: mft
   grade: C
   label_ko: $SI 초 미만 0
-  rationale_ko: '$SI 생성·수정의 초 미만이 0인데 $FN은 아님: 초 단위로만 쓰는 시각 조작 도구(약한 지표). 운영체제·프로그램 폴더의 파일은 표시하지
-    않음(NTFS 메타 분석의 타임스탬프 불일치(운영체제·프로그램 폴더)에서 확인).'
+  rationale_ko: '$SI 생성·수정의 초 미만이 0인데 $FN은 아님: 초 단위로만 쓰는 시각 조작 도구(약한 지표).'
   false_positive_ko: 일부 정상 SW, FAT에서 복사된 파일.
   sources: *id001
-  version: 2
+  version: 1
   status: verified
   params: {}
 - id: ntfs.fn_manipulation

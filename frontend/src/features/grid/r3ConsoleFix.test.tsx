@@ -52,9 +52,6 @@ afterEach(() => {
 describe("#1 analysis grids take their catalogue family", () => {
   it("resolves the family from the node's f:source, the carve job, or the rows' one type", () => {
     expect(analysisFamily("ntfs-meta", SOURCE("timestamp-mismatch"))?.id).toBe("ntfs-timestamp-mismatch");
-    expect(analysisFamily("ntfs-meta", SOURCE("timestamp-mismatch-system"))?.id).toBe(
-      "ntfs-timestamp-mismatch",
-    );
     expect(analysisFamily("ntfs-meta", SOURCE("logfile-transaction"))?.id).toBe("ntfs-logfile-transaction");
     expect(analysisFamily("carve", [])?.id).toBe("carved-file");
     // MFT/USN (and several sources) keep the kind's own columns.

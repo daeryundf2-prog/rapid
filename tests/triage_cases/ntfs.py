@@ -56,27 +56,6 @@ def fs_row(artifact_type: str, path: str, **details: object) -> dict[str, object
     return {"kind": "windows-filesystem", "row": {"artifact_type": artifact_type, "path": path, "details": {"source_path": path, **details}}}
 
 
-FULL_PATH = "reconstructed-bounded-parent-cache"
-BACKDATED = {
-    "si_created_at": "2019-03-01T09:00:00.0000000Z",
-    "si_modified_at": "2019-03-01T09:00:00.0000000Z",
-    "fn_created_at": "2024-05-01T10:15:30.1234567Z",
-}
-
-
-def backdated(*places: tuple[str, str]) -> list[dict[str, object]]:
-    """MFT rows with the same old $SI times, one per ``(path, path_status)``."""
-    return [mft(9000 + index, path, path_status=status, **BACKDATED) for index, (path, status) in enumerate(places)]
-
-
-REVIEWED_PLACES = (
-    (r"\Users\analyst\Desktop\a.exe", FULL_PATH),
-    (r"\Documents and Settings\analyst\Desktop\a.exe", FULL_PATH),
-    (r"\Windows\a.exe", "partial-parent-sequence-mismatch"),
-)
-OS_PLACES = ((r"\Windows\System32\a.dll", FULL_PATH), (r"\Program Files (x86)\App\a.exe", FULL_PATH))
-
-
 DOC = r"\Users\analyst\Documents\quarterly-plan.docx"
 TOOL = r"\Users\analyst\AppData\Local\Temp\svc-helper.exe"
 
@@ -103,10 +82,9 @@ CASES = {
                     si_modified_at="2019-03-01T09:00:00.0000000Z",
                     fn_created_at="2024-05-01T10:15:30.1234567Z",
                     fn_modified_at="2024-05-01T10:15:30.1234567Z",
-                ),
-                *backdated(*REVIEWED_PLACES),
+                )
             ],
-            "flagged": [0, 1, 2, 3],
+            "flagged": [0],
         },
         # Plain copy: $SI/$FN Created are both the copy time, only $SI Modified is old.
         "negative": {
@@ -118,8 +96,7 @@ CASES = {
                     si_modified_at="2021-07-07T12:00:00.5550000Z",
                     fn_created_at="2024-05-01T10:15:30.1234567Z",
                     fn_modified_at="2024-05-01T10:15:30.1234567Z",
-                ),
-                *backdated(*OS_PLACES),
+                )
             ],
             "flagged": [],
         },
@@ -133,10 +110,9 @@ CASES = {
                     si_created_at="2020-01-15T08:30:00.0000000Z",
                     si_modified_at="2020-01-15T08:30:00.0000000Z",
                     fn_created_at="2024-05-01T10:15:30.1234567Z",
-                ),
-                *backdated(*REVIEWED_PLACES),
+                )
             ],
-            "flagged": [0, 1, 2, 3],
+            "flagged": [0],
         },
         # Copied from a FAT stick: only the preserved $SI Modified has FAT (2 s) precision.
         "negative": {
@@ -147,8 +123,7 @@ CASES = {
                     si_created_at="2024-05-01T10:15:30.1234567Z",
                     si_modified_at="2023-11-20T08:42:16.0000000Z",
                     fn_created_at="2024-05-01T10:15:30.1234567Z",
-                ),
-                *backdated(*OS_PLACES),
+                )
             ],
             "flagged": [],
         },

@@ -7,7 +7,7 @@ from collections import defaultdict
 from collections.abc import Iterator, Mapping
 
 from ..content_signatures import WINDOWS_PE_KIND
-from ..ntfs_timestamps import SI_BEFORE_FN_MIN_DELTA_SECONDS, in_os_folder
+from ..ntfs_timestamps import SI_BEFORE_FN_MIN_DELTA_SECONDS
 from .base import (
     FlagContext,
     RowRef,
@@ -66,15 +66,9 @@ def mft_path(row: RowView) -> str:
     return row.text("path", "file_path", "name", "file_name")
 
 
-def mft_in_os_folder(row: RowView) -> bool:
-    """The MFT row's file lies in an operating system / program folder (installers and updates keep old times there)."""
-    return in_os_folder(row.get("path"), row.get("path_status"))
-
-
 @register("ntfs.si_before_fn")
 class SiBeforeFn(Rule):
-    """$STANDARD_INFORMATION Created earlier than $FILE_NAME Created by more than ``min_delta_seconds`` (timestomping),
-    outside the operating system / program folders."""
+    """$STANDARD_INFORMATION Created earlier than $FILE_NAME Created by more than ``min_delta_seconds`` (timestomping)."""
 
     selector = MFT_ROWS
 
@@ -86,15 +80,14 @@ class SiBeforeFn(Rule):
         if si is None or fn is None:
             return None
         delta = (fn - si).total_seconds()
-        if delta <= float(self.param("min_delta_seconds", SI_BEFORE_FN_MIN_DELTA_SECONDS)) or mft_in_os_folder(row):
+        if delta <= float(self.param("min_delta_seconds", SI_BEFORE_FN_MIN_DELTA_SECONDS)):
             return None
         return RuleResult(evidence(path=mft_path(row), si_created_at=si, fn_created_at=fn, delta_seconds=int(delta)))
 
 
 @register("ntfs.zero_subsecond")
 class ZeroSubsecond(Rule):
-    """$SI Created and Modified with zero sub-seconds while $FN Created has sub-seconds (second-precision tool),
-    outside the operating system / program folders."""
+    """$SI Created and Modified with zero sub-seconds while $FN Created has sub-seconds (second-precision tool)."""
 
     selector = MFT_ROWS
 
@@ -105,7 +98,7 @@ class ZeroSubsecond(Rule):
         si_created, si_modified, fn_created = times["si_created_at"], times["si_modified_at"], times["fn_created_at"]
         if si_created is None or si_modified is None or fn_created is None:
             return None
-        if si_created.microsecond or si_modified.microsecond or not fn_created.microsecond or mft_in_os_folder(row):
+        if si_created.microsecond or si_modified.microsecond or not fn_created.microsecond:
             return None
         return RuleResult(evidence(path=mft_path(row), si_created_at=si_created, si_modified_at=si_modified, fn_created_at=fn_created))
 
