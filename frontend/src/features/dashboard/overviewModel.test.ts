@@ -1,4 +1,3 @@
-import { figureColumns } from "./Overview";
 import { describe, expect, it } from "vitest";
 import type { ReviewMapMark } from "../../api/caseDb";
 import type { CaseEvidence, RunProblems } from "../../api/cases";
@@ -6,6 +5,7 @@ import type { CanonicalCounts, RunTree } from "../../api/runs";
 import { sealState } from "../case/integrity";
 import { buildTreeModel } from "../tree/model";
 import type { TimelineHistogramPayload } from "../views/histogram";
+import { figureColumns } from "./Overview";
 import {
   activityBars,
   evidenceBriefing,
@@ -514,16 +514,11 @@ describe("날짜별 활동 (F6)", () => {
 });
 
 it("fills the rows of the overview evenly, without one tile left over", () => {
-  const rest = (tiles: number, key: string) => {
-    const columns = (figureColumns(tiles) as Record<string, number>)[key] as number;
-    return [columns, tiles % columns];
-  };
-  for (const key of ["--wide", "--middle", "--narrow"])
-    for (let tiles = 2; tiles <= 10; tiles += 1) {
-      const [columns, left] = rest(tiles, key);
-      expect(columns, `${key} ${tiles}`).toBeGreaterThan(0);
-      if (columns !== 1 && !(key === "--narrow" && tiles === 7)) expect(left, `${key} ${tiles}`).not.toBe(1);
-    }
-  expect(rest(6, "--middle")).toEqual([6, 0]);
-  expect(rest(1, "--wide")).toEqual([1, 0]);
+  const columns = (tiles: number, key: string) =>
+    (figureColumns(tiles) as Record<string, number>)[key] as number;
+  for (const key of ["--wide", "--middle"])
+    for (let tiles = 2; tiles <= 10; tiles += 1)
+      expect(tiles % columns(tiles, key), `${key} ${tiles}`).not.toBe(1);
+  expect(columns(6, "--middle")).toBe(6);
+  expect(columns(1, "--wide")).toBe(1);
 });

@@ -30,7 +30,7 @@ export function BrowsePanel({
   scope?: BrowseScope;
   onPick: (path: string, kind: BrowseEntry["kind"]) => void;
 }) {
-  const [atDrives, setAtDrives] = useState(false);
+  const [atDrives, setAtDrives] = useState(!initialPath?.trim());
   const [path, setPath] = useState<string | null>(initialPath?.trim() ? initialPath.trim() : null);
   const listing = useQuery({
     queryKey: ["browse", path, scope?.name ?? null, scope?.runId ?? null],
@@ -64,7 +64,7 @@ export function BrowsePanel({
     setAtDrives(false);
     setPath(next);
   };
-  if (atDrives) {
+  if (atDrives && drives.length > 1) {
     return (
       <div className="case-browse-wrap">
         <strong>드라이브</strong>
@@ -73,11 +73,11 @@ export function BrowsePanel({
           aria-label="드라이브 목록"
           style={{ listStyle: "none", margin: 0, padding: 0 }}
         >
-          {drives.map((drive) => (
-            <li key={drive}>
-              <button type="button" onClick={() => open(drive)}>
-                <Icon name="hard-drive" />
-                <span>{drive}</span>
+          {[...drives, ...(data.home ? [data.home] : [])].map((place) => (
+            <li key={place}>
+              <button type="button" onClick={() => open(place)}>
+                <Icon name={place === data.home ? "folder" : "hard-drive"} />
+                <span>{place}</span>
               </button>
             </li>
           ))}

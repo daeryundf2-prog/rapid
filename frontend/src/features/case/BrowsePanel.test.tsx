@@ -110,14 +110,14 @@ describe("BrowsePanel under server roots (no scope)", () => {
   });
 });
 
-it("goes from the top of a drive to the other drives, where evidence usually is", async () => {
+it("starts at the drives, where evidence usually is, and comes back to them from the top of a drive", async () => {
   installFetch({
     "/api/browse": (url) => {
       const path = url.searchParams.get("path") ?? "C:\\";
       return jsonResponse({
         path,
         parent: null,
-        home: "C:\\",
+        home: "C:\\Users\\kim",
         roots: ["C:\\", "E:\\"],
         entries: path === "E:\\" ? [{ name: "kim.dd", path: "E:\\kim.dd", kind: "file" }] : [],
         entry_count: 0,
@@ -127,6 +127,7 @@ it("goes from the top of a drive to the other drives, where evidence usually is"
     },
   });
   const onPick = renderPanel();
+  fireEvent.click(await screen.findByRole("button", { name: "E:\\" }));
   fireEvent.click(await screen.findByRole("button", { name: "드라이브 목록" }));
   fireEvent.click(
     within(screen.getByRole("list", { name: "드라이브 목록" })).getByRole("button", { name: "E:\\" }),

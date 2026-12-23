@@ -91,7 +91,9 @@ export const docsCollection: CollectionDef = {
         keywords: joinList(raw.matched_keywords),
         keywordCount: keywords.length,
         preview: str(raw.preview),
-        size: typeof raw.size === "number" ? raw.size : null,
+        // An item of a mailbox has no size of its own; the output writes 0 for it.
+        size:
+          typeof raw.size === "number" && !(raw.size === 0 && mailItemTitle(raw) !== null) ? raw.size : null,
         matched,
         textStatus: str(raw.text_status),
         textReason: str(raw.text_reason),

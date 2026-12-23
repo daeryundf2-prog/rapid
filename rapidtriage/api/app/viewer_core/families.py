@@ -110,19 +110,19 @@ def source_viewer_feature_matrix(viewer_family: str) -> dict[str, bool]:
 
 def source_viewer_limitations(source_path: Path, *, suffix: str, mime_type: str, max_chars: int) -> list[str]:
     limitations = [
-        "Preview is read-only and may be capped to keep large cases responsive.",
-        "Use hashes and source download before relying on a preview in a final report.",
+        "미리보기는 읽기 전용이며 큰 파일은 일부만 보여 줍니다.",
+        "보고서에 쓰기 전에 해시와 원본 파일로 내용을 확인하세요.",
     ]
     if mime_type.startswith("image/"):
-        limitations.append("Image text requires OCR or OCR sidecar review; the file viewer does not OCR images inline.")
+        limitations.append("사진 속 글자는 글자 인식(OCR)을 실행해야 읽을 수 있습니다.")
     if is_sqlite_candidate(source_path, suffix):
-        limitations.append("SQLite previews show bounded tables/rows; use file search or a dedicated database tool for full table review.")
+        limitations.append("SQLite 미리보기는 표와 행의 일부만 보여 줍니다. 전체는 파일 안 검색이나 데이터베이스 도구로 확인하세요.")
     if suffix in {".json", ".jsonl", ".ndjson", ".xml"} and source_path.stat().st_size > STRUCTURED_PREVIEW_MAX_BYTES:
-        limitations.append("Structured parsing is skipped for very large JSON/XML files; use current-file search or external tooling.")
+        limitations.append("아주 큰 JSON·XML 파일은 구조로 보여 주지 않습니다. 파일 안 검색이나 다른 도구로 확인하세요.")
     if suffix in SUPPORTED_DOC_EXTS and source_path.stat().st_size > DOCUMENT_PREVIEW_MAX_BYTES:
-        limitations.append("Document text extraction is bounded for preview; use source search resume or an external parser for full-document validation.")
+        limitations.append("미리보기는 문서 본문의 일부만 읽습니다. 전체는 파일 안 검색이나 원본 프로그램으로 확인하세요.")
     if suffix in {".eml", ".mbox"} and source_path.stat().st_size > EMAIL_PREVIEW_MAX_BYTES:
-        limitations.append("Email preview is bounded; only the first parse window is shown until mailbox-specific pagination is implemented.")
+        limitations.append("메일 파일이 커서 앞부분만 보여 줍니다.")
     if source_path.stat().st_size > max_chars:
-        limitations.append(f"Inline text snippets are capped near {max_chars} characters.")
+        limitations.append(f"본문은 앞에서부터 약 {max_chars:,}자까지만 보여 줍니다.")
     return limitations

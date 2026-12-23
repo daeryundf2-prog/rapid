@@ -111,9 +111,9 @@ def build_run_output_preview(*, run_id: str, output_name: str, output_path: Path
         }
     )
     payload["viewer_limitations"] = [
-        "Run output preview is bounded and read-only.",
-        "Download or open the full output when the preview is truncated.",
-        "Report citations should point to source rows/provenance, not only this preview.",
+        "처리 결과 파일의 일부만 읽기 전용으로 보여 줍니다.",
+        "잘려 보이면 전체 파일을 내려받아 확인하세요.",
+        "보고서에는 이 미리보기가 아니라 원본 기록의 위치를 인용하세요.",
     ]
     return payload
 
@@ -172,8 +172,8 @@ def build_archived_source_api_preview(run_id: str, archive_path: Path, entry_nam
     viewer_limitations = source_viewer_limitations(archive_path, suffix=suffix, mime_type=mime_type, max_chars=max_chars)
     viewer_limitations.extend(
         [
-            "ZIP entry preview is read in-memory without extraction and is capped to one bounded archive member.",
-            "Archive completeness, original container provenance, nested archives, and encrypted entries require separate validation.",
+            "압축 파일 안의 파일 하나를 풀지 않고 메모리에서 읽어 보여 줍니다.",
+            "압축 파일이 온전한지, 안에 든 다른 압축 파일과 암호가 걸린 파일은 따로 확인해야 합니다.",
         ]
     )
     entry_metadata = {

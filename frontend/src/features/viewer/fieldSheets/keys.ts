@@ -38,6 +38,7 @@ export const HIDDEN_KEYS = new Set([
   "event_tags_parsed",
   "fileDeleted",
   "contentState",
+  "markVersion",
 ]);
 
 /** Provenance display order: path · locator/offsets · hashes · parser · decode state. */

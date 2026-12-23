@@ -640,7 +640,7 @@ class RapidTriageApiTests(unittest.TestCase):
             self.assertIn("source-search", payload["search_url"])
             download_query = parse_qs(urlparse(payload["download_url"]).query)
             self.assertEqual(Path(download_query["path"][0]).resolve(), archive_path.resolve())
-            self.assertIn("Archive completeness", " ".join(payload["viewer_limitations"]))
+            self.assertIn("압축 파일이 온전한지", " ".join(payload["viewer_limitations"]))
             self.assertEqual(
                 {action["id"] for action in payload["viewer_actions"]},
                 {"download-container", "hash-container", "search-current-entry", "pin-compare", "save-review"},
@@ -1959,7 +1959,7 @@ class RapidTriageApiTests(unittest.TestCase):
             self.assertIn("password", preview_payload["text"])
             self.assertEqual(preview_payload["viewer_metadata"]["parser_version"], "2")
             self.assertIn("source-search", preview_payload["search_url"])
-            self.assertIn("Preview is read-only", preview_payload["viewer_limitations"][0])
+            self.assertIn("처리 결과 파일의 일부만", preview_payload["viewer_limitations"][0])
             self.assertEqual(
                 preview_payload["source_viewer_specialization_profile"]["profile_version"],
                 "source-viewer-specialization-v1",
@@ -2392,7 +2392,7 @@ class RapidTriageApiTests(unittest.TestCase):
             self.assertIn("trusted large SQLite/FTS query-plan diff pass", fts_gates[0]["satisfied_checks"])
             self.assertEqual(sqlite_preview["sqlite"]["table_profiles"][0]["name"], "notes")
             self.assertGreaterEqual(sqlite_preview["sqlite"]["table_profiles"][0]["searchable_text_column_count"], 1)
-            self.assertTrue(any("SQLite previews show bounded" in item for item in sqlite_preview["viewer_limitations"]))
+            self.assertTrue(any("SQLite 미리보기는" in item for item in sqlite_preview["viewer_limitations"]))
             sqlite_search_response = client.get(
                 f"/api/runs/{run_id}/source-search",
                 params={"path": str(sqlite_path), "keyword": "password"},
