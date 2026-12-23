@@ -26,7 +26,14 @@ from ..ntfs_unalloc import NtfsUnallocError
 from ..ntfs_volume import apply_fixups
 from .limits import ExtractSpaceGuard
 from .media import NativeImageError
-from .ntfs_deleted import _IN_USE, PARENT_CACHE_RECORDS, DeletedFiles, _Name, _names, iso_times
+from .ntfs_deleted import (
+    _IN_USE,
+    PARENT_CACHE_RECORDS,
+    DeletedFiles,
+    _Name,
+    _names,
+    iso_times,
+)
 from .ntfs_streams import (
     _DOS_NAMESPACE,
     _MAX_PATH_DEPTH,
@@ -92,6 +99,9 @@ class _ExistingFiles:
         standard = next((a.value() for a in attributes if a.type_code == _ATTR_STANDARD_INFORMATION and a.resident), b"")
         folder = bool(record[0x16] & 2)
         for name in names:
+            journal = name.parent == EXTEND_RECORD and name.text == USN_JOURNAL_NAME
+            if journal:
+                self.journal = number
             above = self._place((name.parent, name.parent_sequence)) if number != ROOT_RECORD else None
             if above is None:
                 if number != ROOT_RECORD:
@@ -116,8 +126,7 @@ class _ExistingFiles:
                 row["name_times"] = {key: text for key, text in recorded.items() if text != row[key]}
             self.counts["folders" if folder else "files"] += 1
             self._write(row)
-            if name.parent == EXTEND_RECORD and name.text == USN_JOURNAL_NAME:
-                self.journal = number
+            if journal:
                 self._write({**row, "output_path": USN_OUTPUT_PATH, "source_path": f"{place.source}:{USN_STREAM_NAME}"})
 
     def _place(self, reference: tuple[int, int]) -> _Place | None:

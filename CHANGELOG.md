@@ -120,6 +120,18 @@
   50,000 per partition. `Zone.Identifier` rows (where a file was downloaded from) now also appear
   for E01 and raw images read by the built-in reader. Streams of deleted files are not recovered,
   and streams over a limit or that cannot be read are counted in the warnings.
+- Files that exist on an NTFS image read without Sleuth Kit show the created, modified, accessed and
+  changed times of the original in the file list, the timeline and the reports, to 100 ns, instead of the
+  time of the extracted copy. A file whose record cannot be read still says that its time is that of
+  the copy. A verdict made on such a file follows it when an older run is processed again.
+- The change journal of an NTFS image (`$UsnJrnl`) is extracted in a normal run. Renames of documents,
+  pictures, videos, archives, mails and databases are found in the whole journal, the newest 5,000 per
+  volume; of other changes the first 5,000 records are listed, as before. From the NIST Data
+  Leakage PC all 48 renames of the answer key are listed.
+- The file list of 전체 처리, which covers the `Users` folder, now has the deleted files that were in it
+  or whose folder is unknown, and with Sleuth Kit also the recorded times, alternate streams, empty files
+  and files with long paths. The list of a 복구 run had only the Recycle Bin; it now has the deleted files
+  of every folder.
 - `rapidtriage report-numbers REPORT.md --case … --manifest … --run-summary …`
   checks a case report's numbers against the records it was made from
   (`rapidtriage/core/report_number_check.py`). The count and size lines the
