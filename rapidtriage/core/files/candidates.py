@@ -448,7 +448,8 @@ def apply_deleted_file(candidate: FileCandidate, row: Mapping[str, object], sour
     apply_listing_times(candidate, {**times, "deleted": True, "attributes": attributes})
     content, path_state = str(row["content"]), str(row["path_state"])
     notes = _DELETED_CONTENT_NOTES if source == SOURCE_MFT else {**_DELETED_CONTENT_NOTES, **_FLS_CONTENT_NOTES}
-    damaged = not written or content in {CONTENT_PARTLY_REUSED, CONTENT_REUSED}
+    valid = row.get("valid_size")
+    damaged = not written or valid is not None or content in {CONTENT_PARTLY_REUSED, CONTENT_REUSED}
     candidate.recovery = build_recovery_record(
         CANDIDATE_KIND_PARTIAL_CORRUPT
         if damaged
@@ -456,7 +457,7 @@ def apply_deleted_file(candidate: FileCandidate, row: Mapping[str, object], sour
         if path_state in _DELETED_PATH_NOTES
         else CANDIDATE_KIND_DELETED_ENTRY,
         subtype=f"content-{content}" if written else "content-not-extracted",
-        confidence=_DELETED_CONFIDENCE.get(content, "low") if written else "low",
+        confidence="low" if damaged else _DELETED_CONFIDENCE.get(content, "low"),
         deletion_state=deletion_state_for(True),
         source_id=MFT_DELETED_SOURCE_ID if source == SOURCE_MFT else FLS_DELETED_SOURCE_ID,
         source_path=candidate.path,
@@ -464,6 +465,9 @@ def apply_deleted_file(candidate: FileCandidate, row: Mapping[str, object], sour
         limitations=[
             "삭제된 파일입니다. "
             + (notes[content].format_map(row) if written else "내용은 추출하지 못했고 이름, 크기, 시각만 있습니다."),
+            f"파일에 실제로 기록된 것은 앞 {valid:,}바이트뿐입니다. 그 뒤는 그 자리에 남아 있던 다른 내용이며 이 파일의 것이 아닙니다."
+            if written and isinstance(valid, int)
+            else "",
             _DELETED_PATH_NOTES.get(path_state, ""),
             "시각은 $STANDARD_INFORMATION이 없어 $FILE_NAME에 적힌 값입니다." if row.get("time_source") == "$FILE_NAME" else "",
             _name_times_note(row.get("name_times")),

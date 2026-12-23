@@ -270,7 +270,12 @@ class _DeletedFiles:
         if not parts:
             return {"size": 0, "content": CONTENT_UNKNOWN}
         size = parts[0].data_size()
-        unknown: dict[str, object] = {"size": size, "content": CONTENT_UNKNOWN}
+        facts: dict[str, object] = {"size": size}
+        # WHY: NTFS returns zeros past the valid data length; the extraction engines copy the clusters' bytes there.
+        valid = int.from_bytes(parts[0].raw[0x38:0x40], "little")
+        if valid < size:
+            facts["valid_size"] = valid
+        unknown: dict[str, object] = {**facts, "content": CONTENT_UNKNOWN}
         needed = -(-size // self._volume._cluster_size)
         vcn = total = used = 0
         try:
@@ -291,7 +296,12 @@ class _DeletedFiles:
         if not whole or vcn < needed:
             return unknown
         state = CONTENT_FREE if not used else CONTENT_REUSED if used == total else CONTENT_PARTLY_REUSED
-        return {"size": size, "content": state if size else CONTENT_EMPTY, "content_clusters": total, "reused_clusters": used}
+        return {
+            **facts,
+            "content": state if size else CONTENT_EMPTY,
+            "content_clusters": total,
+            "reused_clusters": used,
+        }
 
     def rows(self) -> Iterator[dict[str, object]]:
         """A row per deleted file, then one more for each that a stale folder index still leads to."""
@@ -333,6 +343,7 @@ class _DeletedFiles:
         self.counts["recovered"] += bool(row["written"])
         self.counts[f"path-{row['path_state']}"] += 1
         self.counts[f"content-{row['content']}"] += 1
+        self.counts["not-written-whole"] += "valid_size" in row
 
     def _listed_as_existing(self, path: str, content: dict[str, object], attributes: list[_Attribute]) -> str:
         """The place in the tree of existing files when the file there can only be a copy of this record."""
@@ -388,6 +399,11 @@ def deleted_file_notes(facts: dict[str, object]) -> list[str]:
         text += (
             f" 저장 위치가 지금 비어 있는 {number(f'content-{CONTENT_FREE}'):,}개도 "
             "그 사이 다른 파일이 썼다가 지웠다면 내용이 다를 수 있습니다."
+        )
+    if number("not-written-whole"):
+        text += (
+            f" {number('not-written-whole'):,}개는 정해 둔 크기만큼 내용이 기록되지 않은 파일이라 "
+            "뒷부분이 그 자리에 남아 있던 다른 내용입니다."
         )
     broken = number(f"path-{PATH_PARENT_GONE}") + number(f"path-{PATH_PARENT_REUSED}")
     if broken:

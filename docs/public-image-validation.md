@@ -499,3 +499,20 @@ Sources, checked against the publisher's hash (image 1 of the last item has none
 UDF 1.02, 1.50, 2.00, 2.01, 2.50 and ISO 9660 with Joliet names were also read from images written by the Windows disc writer (IMAPI2): all files were equal to their sources, Korean names included. Sleuth Kit does not read UDF.
 
 Not covered by a public image: a multisession ISO 9660 disc, a quick-formatted exFAT stick, DVD-RAM and packet-written CD-RW, and cards larger than 4 GB. The first two are covered by synthetic tests only.
+
+## Deleted NTFS files (NIST data leakage PC)
+
+`cfreds_2015_data_leakage_pc.E01`, partition at sector 206848, extracted with the built-in engine and compared with `fls -r -p -l` of Sleuth Kit 4.15.0. The denominator is regular files with a FILE record of their own that `fls` marks deleted and not `realloc`.
+
+| Compared | Equal | Differences |
+| --- | ---: | --- |
+| Deleted files | 911 of 911 | Rapid lists one more: record 77871, a nameless extension record |
+| Names | 911 of 911 | |
+| Original paths | 556 of 556 | `fls` puts the other 355 under `$OrphanFiles`; Rapid names the reused parent record and keeps the folders below it |
+| Four record times | 902 of 911 | In all nine, `$STANDARD_INFORMATION` holds 1601-01-01, which `fls` prints as zero; Rapid keeps it and adds the `$FILE_NAME` times in a note |
+| Sizes | 908 of 911 | `fls` shows the allocated size (16,384) of three `~DF*.TMP` files whose records hold size 0 |
+| Marked deleted by Rapid but in use in `fls` | 0 | |
+
+Of the 912, 717 have free clusters now, 32 partly reused, 28 fully reused, 110 are resident and 25 empty; in 12 less than the file size was ever written. The file stage marked the same 912 rows deleted and the other 80,089 existing.
+
+The Sleuth Kit route on the same image listed 905 deleted files. All 887 non-empty files of the built-in route are among them, with equal modification times, and 876 are equal byte for byte. The other 14 of the 890 compared are the three `~DF*.TMP` files and 11 files where Sleuth Kit writes zeros past the valid data length and the built-in engine the bytes on disk. 133 deleted versions shared their path with another file and were written apart.

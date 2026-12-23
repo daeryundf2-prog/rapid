@@ -288,7 +288,11 @@ export const timelineCollection: CollectionDef = {
         ...(strOrNull(details.artifact_type) ? { sourceArtifactType: str(details.artifact_type) } : {}),
         // WHY: the event's path is that of the recovered evidence copy, not where the deleted file was.
         ...((raw.source === "files" || raw.source === "docs") && details.is_deleted === true
-          ? { fileDeleted: true, originalPath: strOrNull(details.original_path) }
+          ? {
+              fileDeleted: true,
+              originalPath: strOrNull(details.original_path),
+              contentState: strOrNull(details.content_state),
+            }
           : {}),
       },
     );

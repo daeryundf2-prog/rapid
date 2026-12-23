@@ -64,6 +64,7 @@ class NativeDeletedFileTests(unittest.TestCase):
             "free": deleted("계약서.docx", b"C" * (3 * CLUSTER)),
             "partly": deleted("도면.pptx", b"D" * (4 * CLUSTER), reused_clusters=1),
             "reused": deleted("사진.jpg", b"P" * (2 * CLUSTER), reused_clusters=2),
+            "part-written": deleted("받던 파일.zip", b"Z" * (2 * CLUSTER), valid_size=100),
             "in-folder": deleted("안쪽.txt", b"inner", links=[gen.Link(folder, "안쪽.txt", parent_sequence=1)]),
             "parent-reused": deleted("밖.txt", b"outer", links=[gen.Link(taken, "밖.txt", parent_sequence=4)]),
             "parent-gone": deleted("고아.txt", b"orphan", links=[gen.Link(12, "고아.txt", parent_sequence=1)]),
@@ -147,6 +148,11 @@ class NativeDeletedFileTests(unittest.TestCase):
                 )
                 self.assertIn(text, recovery["limitations"][0])
         self.assertIn("전체를 지금 다른 파일이 쓰는 것이 1개, 일부를 쓰는 것이 1개", "\n".join(self.result.warnings))
+
+    def test_bytes_past_the_written_part_are_not_the_files(self) -> None:
+        recovery = self.row("part-written")["recovery"]
+        self.assertEqual((recovery["candidate_kind"], recovery["confidence"]), ("partial-corrupt", "low"))
+        self.assertIn("앞 100바이트뿐", " ".join(recovery["limitations"]))
 
     def test_the_timeline_says_which_events_are_of_deleted_files(self) -> None:
         events = [event for event in iter_file_events(self.payload, self.root) if "계약서" in event["path"]]

@@ -30,6 +30,8 @@ describe("DeletedNotice", () => {
   it("covers the timeline events of a deleted file and no other row", () => {
     const { rerender } = render(<DeletedNotice row={row({ fileDeleted: true })} />);
     expect(screen.getByTestId("viewer-deleted").textContent).toBe("삭제됨");
+    rerender(<DeletedNotice row={row({ fileDeleted: true, contentState: "reused" })} />);
+    expect(screen.getByTestId("viewer-deleted").textContent).toContain("이 파일의 것이 아닐 수 있습니다");
     for (const fields of [{ deletion: "allocated" }, { deletion: "unknown" }, {}]) {
       rerender(<DeletedNotice row={row(fields)} />);
       expect(screen.queryByTestId("viewer-deleted")).toBeNull();

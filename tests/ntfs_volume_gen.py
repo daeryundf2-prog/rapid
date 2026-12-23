@@ -223,6 +223,8 @@ class Entry:
     indexed: bool = True
     reused_clusters: int = 0
     """Clusters of a deleted file that another file uses now."""
+    valid_size: int | None = None
+    """Valid data length of the default stream; ``None``: all of it."""
 
 
 class VolumeBuilder:
@@ -355,7 +357,10 @@ class VolumeBuilder:
         if entry.deleted:
             held = [lcn + index for lcn, count in runs if lcn is not None for index in range(count)]
             self.free_clusters.update(held[entry.reused_clusters :])
-        return [nonresident_attr(0x80, runs, size, name=name, instance=instance)]
+        attr = bytearray(nonresident_attr(0x80, runs, size, name=name, instance=instance))
+        if entry.valid_size is not None and not name:
+            struct.pack_into("<q", attr, 0x38, entry.valid_size)
+        return [bytes(attr)]
 
     def _compressed_attr(self, data: bytes, name: str, instance: int) -> bytes:
         unit = 16 * CLUSTER

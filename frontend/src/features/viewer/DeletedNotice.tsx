@@ -1,5 +1,7 @@
 import type { GridRow } from "../../contracts/collection";
 
+const REUSED_CONTENT = "저장 위치를 지금 다른 파일이 쓰고 있어 아래 내용이 이 파일의 것이 아닐 수 있습니다.";
+
 interface DeletedFacts {
   originalPath: string;
   limits: string[];
@@ -10,9 +12,14 @@ export function deletedFacts(row: GridRow | null): DeletedFacts | null {
   const recovery = row.fields.recoveryInfo;
   const limits =
     recovery && typeof recovery === "object" ? (recovery as Record<string, unknown>).limitations : null;
+  const reused = row.fields.contentState === "reused" || row.fields.contentState === "partly-reused";
   return {
     originalPath: typeof row.fields.originalPath === "string" ? row.fields.originalPath : "",
-    limits: Array.isArray(limits) ? limits.filter((item): item is string => typeof item === "string") : [],
+    limits: Array.isArray(limits)
+      ? limits.filter((item): item is string => typeof item === "string")
+      : reused
+        ? [REUSED_CONTENT]
+        : [],
   };
 }
 

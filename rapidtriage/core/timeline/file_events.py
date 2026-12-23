@@ -116,8 +116,9 @@ def _deletion(candidate: Mapping[str, object]) -> dict[str, object]:
     if candidate.get("is_deleted") is not True:
         return {}
     recovery = candidate.get("recovery")
-    path = recovery.get("original_relative_path") if isinstance(recovery, Mapping) else None
-    return {"is_deleted": True, **({"original_path": path} if path else {})}
+    facts = recovery if isinstance(recovery, Mapping) else {}
+    known = {"original_path": facts.get("original_relative_path"), "content_state": facts.get("content_state")}
+    return {"is_deleted": True, **{key: value for key, value in known.items() if value}}
 
 
 def _document_deletion(path: str, deleted_files: Mapping[str, str] | None) -> dict[str, object]:
