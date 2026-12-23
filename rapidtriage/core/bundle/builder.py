@@ -12,6 +12,7 @@ from ..audit import keep_previous_version
 from ..case import load_case_payload
 from ..case_report import build_case_report_markdown, write_case_report_exports
 from ..docs import write_result
+from ..moved_run import evidence_locator
 from ..hash_cache import compute_hashes_fresh
 from ..submission import (
     REPORT_MAX_ITEMS,
@@ -137,6 +138,7 @@ def build_submission_bundle(
         allowed_roots=allowed_roots,
         include_all=include_all,
         max_items=max_items,
+        locate=evidence_locator(run_summary) if run_summary else str,
     )
     missing = missing_submission_message(manifest)
     if missing:

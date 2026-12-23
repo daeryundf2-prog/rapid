@@ -10,6 +10,7 @@ from .artifact_profiles import iter_payload_records
 from .filetime import unix_ns_to_iso
 from .hash_cache import compute_hashes_cached, hash_stream
 from .local_paths import lexically_within, names_remote_or_device
+from .zip_members import ARCHIVED_SOURCE_SEPARATOR
 
 HASH_ALGORITHMS = ("md5", "sha1", "sha256")
 # WHY: one cap on report items per export (case report, reviewer bundle, submission manifest and its file download) so a downloaded evidence manifest never skips items the generating request carried.
@@ -55,7 +56,13 @@ def build_submission_manifest(
     allowed_roots: Sequence[Path],
     include_all: bool = False,
     max_items: int = REPORT_MAX_ITEMS,
+    locate: Callable[[str], str] = str,
 ) -> dict[str, object]:
+    """Fresh hashes of the file behind every report candidate.
+
+    An item stored inside another file (a mail of a PST, a member of a ZIP, a named stream) is hashed as
+    the file that holds it; ``evidence.item_path`` then names the item. ``locate`` says where a path the
+    run recorded is now."""
     bookmarks = case_payload.get("bookmarks")
     rows = [item for item in bookmarks if isinstance(item, Mapping)] if isinstance(bookmarks, list) else []
     allowed = [root.expanduser().resolve() for root in allowed_roots]
@@ -89,7 +96,14 @@ def build_submission_manifest(
         if names_remote_or_device(raw_path) and not any(lexically_within(raw_path, str(root)) for root in allowed):
             skipped.append(build_skip(bookmark, path=Path(raw_path), reason="outside-allowed-roots"))
             continue
+        reference_payload = dict(reference) if isinstance(reference, Mapping) else {}
         source_path = Path(raw_path).expanduser().resolve()
+        item_path = ""
+        withheld = verify_reference_row(reference_payload, source_cache)
+        if not withheld and any(source_path.is_relative_to(root) for root in allowed) and not source_path.is_file():
+            holder = holding_file(raw_path, reference_payload, source_cache, locate)
+            if holder and not names_remote_or_device(holder):
+                source_path, item_path = Path(holder).expanduser().resolve(), raw_path
         if not any(source_path.is_relative_to(root) for root in allowed):
             skipped.append(build_skip(bookmark, path=source_path, reason="outside-allowed-roots"))
             continue
@@ -97,8 +111,6 @@ def build_submission_manifest(
             skipped.append(build_skip(bookmark, path=source_path, reason="missing-or-not-file"))
             continue
 
-        reference_payload = dict(reference) if isinstance(reference, Mapping) else {}
-        withheld = verify_reference_row(reference_payload, source_cache)
         if withheld:
             skipped.append(build_skip(bookmark, path=source_path, reason=withheld))
             continue
@@ -120,6 +132,7 @@ def build_submission_manifest(
                 "snapshot": dict(snapshot_payload),
                 "evidence": {
                     "path": str(source_path),
+                    **({"item_path": item_path} if item_path else {}),
                     "name": source_path.name,
                     "size": stat_result.st_size,
                     # Integer nanoseconds, not the float: 100 ns apart stays apart.
@@ -214,6 +227,37 @@ def verify_reference_row(reference: dict[str, object], cache: dict[str, object])
     return status
 
 
+def holding_file(
+    raw_path: str, reference: Mapping[str, object], cache: dict[str, object], locate: Callable[[str], str]
+) -> str:
+    """The file on disk that holds the item ``raw_path`` names (``kim.pst::folder/0x8044``, ``a.exe:Zone.Identifier``)."""
+    container, separator, _member = raw_path.partition(ARCHIVED_SOURCE_SEPARATOR)
+    if separator:
+        return container
+    row = cited_row(reference, cache)
+    details = row.get("details") if row is not None else None
+    source = details.get("source_path") if isinstance(details, Mapping) else None
+    return locate(source) if isinstance(source, str) else ""
+
+
+def cited_row(reference: Mapping[str, object], cache: dict[str, object]) -> Mapping[str, object] | None:
+    """The output row ``reference`` points at, or ``None`` when it cannot be read."""
+    # Function-local: ``case`` imports the collectors, which import this module.
+    from . import case as case_rows
+
+    raw_file, pointer = reference.get("file"), reference.get("pointer")
+    if not isinstance(raw_file, str) or not raw_file or not isinstance(pointer, str):
+        return None
+    payload = load_reference_document(raw_file, cache)
+    if payload is None:
+        return None
+    command = str(payload.get("command") or reference.get("command") or "")
+    try:
+        return case_rows.resolve_case_source_row(payload, source_command=command, source_pointer=pointer)
+    except case_rows.CaseBookmarkError:
+        return None
+
+
 def load_reference_document(raw_file: str, cache: dict[str, object]) -> Mapping[str, object] | None:
     if raw_file not in cache:
         try:
@@ -301,8 +345,6 @@ def recorded_file_times(reference: Mapping[str, object], source_path: Path, cach
     says which: its ``time_origin`` (files) or ``modified_at_origin`` (docs), and the original
     filesystem time it kept as ``fs_modified_at`` (core/files.py).
     """
-    from . import case as case_rows
-
     subject = "unrecorded"
     original: str | None = None
     original_origin: str | None = None
@@ -310,20 +352,7 @@ def recorded_file_times(reference: Mapping[str, object], source_path: Path, cach
     deletion: dict[str, object] = {}
     verification = reference.get("row_verification")
     status = verification.get("status") if isinstance(verification, Mapping) else None
-    raw_file = reference.get("file")
-    pointer = reference.get("pointer")
-    payload = (
-        load_reference_document(raw_file, cache)
-        if status in {"verified", "pointer-corrected"} and isinstance(raw_file, str) and isinstance(pointer, str)
-        else None
-    )
-    row: Mapping[str, object] | None = None
-    if payload is not None:
-        command = str(payload.get("command") or reference.get("command") or "")
-        try:
-            row = case_rows.resolve_case_source_row(payload, source_command=command, source_pointer=str(pointer))
-        except case_rows.CaseBookmarkError:
-            row = None
+    row = cited_row(reference, cache) if status in {"verified", "pointer-corrected"} else None
     row_path = row.get("path") if row is not None else None
     if isinstance(row_path, str) and names_remote_or_device(row_path) and not lexically_within(row_path, source_path.anchor):
         row_path = None

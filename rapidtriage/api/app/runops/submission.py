@@ -89,6 +89,7 @@ def build_run_submission_manifest(
             allowed_roots=allowed_source_roots(job.summary, job=job),
             include_all=include_all,
             max_items=max_items,
+            locate=evidence_locator(job.summary),
         )
     except OSError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
