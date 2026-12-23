@@ -279,7 +279,7 @@ class _FatWalk:
         self._recover_queued(listed)
         try:
             orphans = list(self.volume.orphan_directories(listed, lambda: _notify_progress(self.on_progress, self.stats)))
-            # WHY: an orphan folder below another one is listed through it, which gives it its name.
+            # WHY: a directory records no name of its own in either format; its parent's entry has it, so parents go first.
             inner = {
                 entry.first_cluster
                 for cluster, foreign in orphans

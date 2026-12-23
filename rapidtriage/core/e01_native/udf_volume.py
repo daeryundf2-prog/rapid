@@ -368,7 +368,7 @@ class UdfVolume(DiscVolume):
                 continue
             name, flags, icb, offset = found
             if flags & (_FID_PARENT | _FID_DELETED):
-                continue  # WHY: a deleted entry's ICB is cleared; an older VAT still has the entry as it was
+                continue  # WHY: the UDF specification clears a deleted entry's ICB
             try:
                 node = self._entry(icb, name or "_", offset)
             except FatEntryError as exc:

@@ -80,7 +80,7 @@ class IsoVolume(DiscVolume):
                 joliet, chosen = True, data
         extent, size = struct.unpack_from("<I4xI", chosen, 158)
         head = self._try_read(extent * SECTOR, 34)
-        # WHY: extents count from the start of the disc, so only a session of this disc finds its root there.
+        # WHY: ISO 9660 extents count from the start of the disc, so only a session of this disc finds its root there.
         if not isinstance(head, bytes) or head[0] < 34 or head[32:34] != b"\x01\0" or struct.unpack_from("<I", head, 2)[0] != extent:
             return None
         root = DiscNode("", True, size, extent, 0, ATTR_DIRECTORY, extents=((extent, size),))
@@ -99,7 +99,7 @@ class IsoVolume(DiscVolume):
         while position < len(data):
             length = data[position]
             if not length:
-                position = (position // SECTOR + 1) * SECTOR  # WHY: a record never spans two sectors
+                position = (position // SECTOR + 1) * SECTOR  # WHY: ISO 9660 records never span two sectors
                 continue
             record = data[position : position + length]
             if length < 34 or len(record) < length or 33 + record[32] > length:
@@ -132,7 +132,8 @@ class IsoVolume(DiscVolume):
     def _earlier_states(self) -> Iterator[None]:
         newest = self._root, self._joliet
         try:
-            for _name_, self._root, self._joliet in self._sessions[-2 : -MAX_STATES : -1]:
+            for session in self._sessions[-2 : -MAX_STATES : -1]:
+                _label, self._root, self._joliet = session
                 yield
         finally:
             self._root, self._joliet = newest
