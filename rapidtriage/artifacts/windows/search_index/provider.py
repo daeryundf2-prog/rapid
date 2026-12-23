@@ -7,7 +7,7 @@ from collections.abc import Iterable, Sequence
 from pathlib import Path
 
 from ....core.models import ArtifactRecord
-from ..._shared import SNAPSHOT_MEMORY_LIMIT, hashed_source_or_refusal
+from ..._shared import SNAPSHOT_MEMORY_LIMIT, hashed_source_or_refusal, mapping_field
 from ..._walk import iter_evidence_paths
 from ..system import build_activity_style_row_records
 from .constants import (
@@ -22,24 +22,37 @@ from .constants import (
 from .edb_candidates import build_edb_candidate_records
 from .exports import build_search_index_entry, iter_csv_rows, iter_json_rows
 from .inventory import build_edb_inventory_record, build_windows_db_inventory_record
+from .mail_items import index_mail_notes, index_mail_records
 
 
 class WindowsSearchIndexProvider:
     name = PROVIDER_NAME
     collector_kind = "windows-search-index"
-    description = "Windows Search index EDB inventory and CSV/JSON export imports"
+    description = "Windows Search index: mail copies, EDB inventory and CSV/JSON export imports"
     target_platform = "windows"
+
+    def __init__(self) -> None:
+        self.collection_notes: list[str] = []
 
     def supported(self) -> bool:
         return True
 
+    def _index_mail(self, path: Path, inventory: ArtifactRecord) -> list[ArtifactRecord]:
+        """Mail rows of one index; the inventory row says what was read of it."""
+        records, summary = index_mail_records(path, mapping_field(inventory.details, "source_hashes"))
+        inventory.details["index_mail"] = summary
+        self.collection_notes.extend(index_mail_notes(path, summary))
+        return records
+
     def collect(self, root: Path) -> Iterable[ArtifactRecord]:
         records: list[ArtifactRecord] = []
+        self.collection_notes = []
         seen: set[Path] = set()
         edb_path = root.joinpath(*SEARCH_EDB_PATH)
         if edb_path.is_file():
             inventory = build_edb_inventory_record(edb_path)
             records.append(inventory)
+            records.extend(self._index_mail(edb_path, inventory))
             records.extend(build_edb_candidate_records(edb_path, inventory.details))
             seen.add(edb_path.resolve())
 
@@ -47,6 +60,7 @@ class WindowsSearchIndexProvider:
         if db_path.is_file():
             inventory = build_windows_db_inventory_record(db_path, root=root)
             records.append(inventory)
+            records.extend(self._index_mail(db_path, inventory))
             records.extend(build_activity_style_row_records(inventory))
             seen.add(db_path.resolve())
 
@@ -60,12 +74,14 @@ class WindowsSearchIndexProvider:
             if path.name.lower() == "windows.edb":
                 inventory = build_edb_inventory_record(path)
                 records.append(inventory)
+                records.extend(self._index_mail(path, inventory))
                 records.extend(build_edb_candidate_records(path, inventory.details))
                 seen.add(resolved)
                 continue
             if path.name.lower() == "windows.db":
                 inventory = build_windows_db_inventory_record(path, root=root)
                 records.append(inventory)
+                records.extend(self._index_mail(path, inventory))
                 records.extend(build_activity_style_row_records(inventory))
                 seen.add(resolved)
                 continue
@@ -179,6 +195,7 @@ def build_search_index_summary(root: Path, records: Sequence[ArtifactRecord]) ->
             "edb_page_candidate_count": len(edb_page_candidates),
             "edb_table_candidate_count": len(edb_table_candidates),
             "edb_row_candidate_count": len(edb_row_candidates),
+            "index_mail_count": sum(record.artifact_type == "email-message" for record in records),
             "source_files": sorted(source_files),
             "extension_counts": [{"value": value, "count": count} for value, count in extension_counts.most_common(25)],
             "table_family_counts": [
