@@ -44,7 +44,7 @@ class ConsoleSupportTests(unittest.TestCase):
 
         stopped = task("브라우저", "cancelled", requested_by={"actor": "web"})
         by_examiner = self.job("completed", summary={"plan": plan(stopped)}).to_dict()["failure"]
-        self.assertIn("검사관이 멈춘", by_examiner["action"])
+        self.assertIn("사용자가 멈춘", by_examiner["action"])
 
     def test_runs_without_a_recorded_failure(self) -> None:
         self.assertEqual(self.job("failed", error="boom").to_dict()["failure"]["code"], "not_recorded")

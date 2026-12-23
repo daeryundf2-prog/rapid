@@ -65,7 +65,7 @@ describe("BrowsePanel under server roots (no scope)", () => {
     await screen.findByRole("list", { name: "폴더 목록" });
     expect(screen.queryByRole("button", { name: "상위 폴더" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "이 폴더 선택" }));
-    expect(onPick).toHaveBeenCalledWith("/srv/evidence");
+    expect(onPick).toHaveBeenCalledWith("/srv/evidence", "directory");
     fireEvent.click(screen.getByRole("button", { name: "허용 루트 목록" }));
     expect(await screen.findByRole("list", { name: "허용 루트" })).toBeTruthy();
   });
@@ -108,4 +108,29 @@ describe("BrowsePanel under server roots (no scope)", () => {
     expect(screen.queryByTestId("browse-roots-title")).toBeNull();
     expect(screen.queryByRole("button", { name: "허용 루트 목록" })).toBeNull();
   });
+});
+
+it("goes from the top of a drive to the other drives, where evidence usually is", async () => {
+  installFetch({
+    "/api/browse": (url) => {
+      const path = url.searchParams.get("path") ?? "C:\\";
+      return jsonResponse({
+        path,
+        parent: null,
+        home: "C:\\",
+        roots: ["C:\\", "E:\\"],
+        entries: path === "E:\\" ? [{ name: "kim.dd", path: "E:\\kim.dd", kind: "file" }] : [],
+        entry_count: 0,
+        truncated: false,
+        hidden_count: 0,
+      });
+    },
+  });
+  const onPick = renderPanel();
+  fireEvent.click(await screen.findByRole("button", { name: "드라이브 목록" }));
+  fireEvent.click(
+    within(screen.getByRole("list", { name: "드라이브 목록" })).getByRole("button", { name: "E:\\" }),
+  );
+  fireEvent.click(await screen.findByRole("button", { name: /kim\.dd/ }));
+  expect(onPick).toHaveBeenCalledWith("E:\\kim.dd", "file");
 });

@@ -227,6 +227,14 @@ def _fill_indicator(item: ReportItem, row: Mapping[str, object], entry: Mapping[
         item.details.append(("나온 횟수", f"{row['count']:,}회"))
 
 
+def record_heading(row: Mapping[str, object], kind: str) -> tuple[str, str]:
+    """``(title, time of the event)`` of an artifact row as the report prints them; empty when the row has none."""
+    item = ReportItem(citation="", title="", place="", step=f"artifacts-{kind}")
+    _fill_record(item, row, "", EvidenceDisplay("", ()), "")
+    own_time = isinstance(item.time, str) and item.time_label != _HOST_FILE_TIME[1]
+    return item.title, str(item.time) if own_time else ""
+
+
 def _fill_record(item: ReportItem, row: Mapping[str, object], command: str, display: EvidenceDisplay, subject: str) -> None:
     fields = {**{key: value for key, value in row.items() if key not in ("details", "artifact_record")}, **mapping(row.get("details"))}
     catalog = load_catalog()

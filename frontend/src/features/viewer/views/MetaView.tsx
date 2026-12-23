@@ -100,7 +100,7 @@ export function MetaView({
           <Fact term="처리 작업" className="mono">
             {target.runId}
           </Fact>
-          <Fact term="위치(locator)" className="mono viewer-break">
+          <Fact term="레코드 위치" className="mono viewer-break">
             {locatorText(target)}
           </Fact>
           {target.ref.caseDbId !== undefined ? <Fact term="케이스 DB ID">{target.ref.caseDbId}</Fact> : null}
@@ -158,7 +158,7 @@ export function MetaView({
             </p>
           )}
           {preview?.container_path ? (
-            <p className="viewer-note">ZIP 내부 항목의 해시는 컨테이너(ZIP) 파일 기준입니다.</p>
+            <p className="viewer-note">이 항목이 들어 있는 압축 파일이나 메일함의 해시입니다.</p>
           ) : null}
         </section>
       ) : null}

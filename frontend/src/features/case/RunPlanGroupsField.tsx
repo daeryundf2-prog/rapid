@@ -14,7 +14,7 @@ import { type RefObject, useEffect, useId, useRef } from "react";
 import { type PreviewGroup, previewRunPlan, type RunPlanPreview } from "../../api/runPlan";
 import type { RunForm } from "./runForm";
 
-export const REQUIRED_GROUP_REASON = "필수 그룹 — 건너뛸 수 없습니다";
+export const REQUIRED_GROUP_REASON = "필수 그룹은 뺄 수 없습니다.";
 export const EXTRACT_GATED_REASON = "고급 옵션의 '파일 추출'을 켜면 실행됩니다";
 export const CARVE_GATED_REASON = "카빙은 이 실행에서 켤 수 없습니다 · 처리 단계의 추가 분석에서 실행하세요";
 
@@ -183,7 +183,7 @@ export function RunPlanGroupsField({
                       onChange={(event) => toggle(group, event.target.checked)}
                     />{" "}
                     {group.label}
-                    {tasks > 1 ? <span className="case-reason"> (태스크 {tasks})</span> : null}
+                    {tasks > 1 ? <span className="case-reason"> ({tasks}개 항목)</span> : null}
                     {required ? <span className="case-reason"> · 필수</span> : null}
                   </label>
                   {residue && onMemoryResidueChange ? (

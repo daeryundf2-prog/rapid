@@ -254,7 +254,7 @@ def _add_unfinished_tasks(
         text = {
             "partial": "일부만 처리했습니다.",
             "failed": "처리하지 못했습니다.",
-            "cancelled": "검사관이 중간에 멈췄습니다.",
+            "cancelled": "사용자가 중간에 멈췄습니다.",
             "skipped": "실행하지 않았습니다.",
         }.get(status, "시작하지 못했습니다.")
         kept_text = f" 저장된 기록은 {kept:,}건입니다." if isinstance(kept, int) else ""

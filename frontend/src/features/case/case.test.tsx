@@ -380,8 +380,8 @@ describe("ReportDialog / export commands", () => {
     URL.revokeObjectURL = vi.fn();
     renderWithQuery(<ReportDialog runId="r1" runIsActive={false} onClose={() => undefined} />);
     await screen.findByText("검토용 초안");
-    fireEvent.change(screen.getByLabelText(/의뢰인/), { target: { value: "합성 의뢰인" } });
-    expect(screen.getByLabelText(/소속 기관/)).toBeTruthy();
+    fireEvent.change(screen.getByLabelText(/의뢰처/), { target: { value: "합성 의뢰인" } });
+    expect(screen.getByLabelText(/소속/)).toBeTruthy();
     fireEvent.change(screen.getByLabelText("보고서 양식"), { target: { value: "korean-expert" } });
     expect(screen.getByTestId("report-template-limits").textContent).toContain("서명 전에는 효력 없음");
     fireEvent.change(screen.getByLabelText(/감정 기관/), { target: { value: "합성 기관" } });

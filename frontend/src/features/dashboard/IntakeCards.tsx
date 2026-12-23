@@ -5,9 +5,8 @@ import { emit, intakeCardOpened } from "../../telemetry/telemetry";
 import { useSearchState } from "../case/searchState";
 import { Card, CardEmpty, CardError, type CardLayoutState, CardLoading } from "./Card";
 import { CARD_KIND, CARD_TITLE, type CardId } from "./cardCatalog";
-import { CaseNotesCard, DisclosuresCard, EvidenceCard, KeywordCard } from "./cards";
+import { CaseNotesCard, EvidenceCard, KeywordCard } from "./cards";
 import { CaseEvidenceCard, CaseInfoCard, CaseMemoCard, NoCaseLink, UnanalyzedCard } from "./caseCards";
-import { disclosureItems, runWarnings } from "./disclosures";
 import type { IntakeOverview } from "./useIntakeOverview";
 
 const WAIT_FOR_RUN = "처리 작업이 완료되면 표시됩니다.";
@@ -25,18 +24,8 @@ export function IntakeCards({
 }) {
   const applySaved = useSearchState((s) => s.applySaved);
   const { collapsed, setCollapsed } = cardLayout;
-  const {
-    completed,
-    summary,
-    dashboard,
-    notes,
-    snapshot,
-    runFinished,
-    intake,
-    caseDetail,
-    counts,
-    keywords,
-  } = overview;
+  const { completed, dashboard, notes, snapshot, runFinished, intake, caseDetail, counts, keywords } =
+    overview;
   const card = (id: CardId, meta: ReactNode, body: ReactNode) => (
     <Card
       id={id}
@@ -57,8 +46,6 @@ export function IntakeCards({
   const casePending = snapshot.isPending || (linked && intake.detail.isPending);
   const noResults = useRunWithoutResults(runId);
   const unanalyzed = intake.problems.data?.unanalyzed;
-  const disclosures = completed && summary.data ? disclosureItems(summary.data) : [];
-  const toCheck = disclosures.filter((item) => item.tone === "warn").length;
   return (
     <div className="dash-grid">
       {card(
@@ -97,31 +84,15 @@ export function IntakeCards({
         "unanalyzed",
         unanalyzed && !noResults ? `${unanalyzed.total.toLocaleString("ko-KR")}건` : undefined,
         !runFinished ? (
-          <CardEmpty title="분석 못 한 데이터">{WAIT_FOR_RUN}</CardEmpty>
+          <CardEmpty>{WAIT_FOR_RUN}</CardEmpty>
         ) : noResults ? (
-          <CardEmpty title="분석 못 한 데이터">
-            처리가 실패해 세지 못했습니다. 아무것도 분석되지 않은 것으로 보세요.
-          </CardEmpty>
+          <CardEmpty>처리가 실패해 세지 못했습니다. 아무것도 분석되지 않은 것으로 보세요.</CardEmpty>
         ) : intake.problems.isPending ? (
           <CardLoading />
         ) : intake.problems.isError || !intake.problems.data ? (
           <CardError error={intake.problems.error} />
         ) : (
           <UnanalyzedCard unanalyzed={unanalyzed ?? { total: 0, groups: [] }} />
-        ),
-      )}
-
-      {card(
-        "disclosures",
-        toCheck ? `확인 필요 ${toCheck}` : undefined,
-        !completed ? (
-          <CardEmpty title="공개 사항">{WAIT_FOR_RUN}</CardEmpty>
-        ) : summary.isPending ? (
-          <CardLoading />
-        ) : summary.isError ? (
-          <CardError error={summary.error} />
-        ) : (
-          <DisclosuresCard items={disclosures} warnings={runWarnings(summary.data)} />
         ),
       )}
 
@@ -175,7 +146,7 @@ export function IntakeCards({
         "keywords",
         keywords.length ? `${keywords.length}개` : undefined,
         !completed ? (
-          <CardEmpty title="키워드 일치">{WAIT_FOR_RUN}</CardEmpty>
+          <CardEmpty>{WAIT_FOR_RUN}</CardEmpty>
         ) : dashboard.isPending ? (
           <CardLoading />
         ) : (

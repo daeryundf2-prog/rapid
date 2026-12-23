@@ -28,10 +28,10 @@ export const DOCS_UNMATCHED = "unmatched";
 /** Which `/docs` list is requested: every document, the keyword matches only, or the non-matches. */
 export type DocsView = "all" | "matched" | "unmatched";
 
-/** Query suffix per view: `all=1` pages `candidates`; plain `/docs` pages `results` (matches). */
+/** Query suffix per view: `all=1` pages `candidates`, documents before text and log files; plain `/docs` pages `results` (matches). */
 export function docsViewQuery(view: DocsView): string {
   if (view === "matched") return "";
-  return view === "unmatched" ? "&all=1&matched=0" : "&all=1";
+  return `&all=1&order=documents-first${view === "unmatched" ? "&matched=0" : ""}`;
 }
 
 /**

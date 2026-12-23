@@ -13,6 +13,7 @@ from fastapi import APIRouter, HTTPException
 from fastapi.responses import FileResponse
 
 from ....core.case_db.run_locator import canonical_run_case
+from ....core.evidence_display import EvidenceDisplay
 from ....core.extract import DEFAULT_EXTRACT_MANIFEST_NAME, ExtractError, run_extract
 from ....core.extract_zip import ExtractZipError, verified_extract_zip
 from ....core.jobs import RunJobStore, confined_run_output_dir
@@ -91,6 +92,9 @@ def extract_rows(store: RunJobStore, run_id: str, request: RunExtractRequest) ->
         raise HTTPException(status_code=400, detail=str(exc))
     except OSError as exc:
         raise HTTPException(status_code=500, detail=str(exc))
+    display = EvidenceDisplay.for_run(job.summary or {})
+    for name_of_list in ("entries", "skipped"):
+        manifest[name_of_list] = [{"evidence_path": display.show(entry["original_path"]), **entry} for entry in manifest[name_of_list]]
     if requested:
         manifest["run_id"] = run_id
         manifest["case_id"] = canonical_run_case(job.summary, run_id)[1]

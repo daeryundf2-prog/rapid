@@ -299,7 +299,7 @@ class HeartbeatAndViewTests(unittest.TestCase):
                 self.assertTrue(wait_for(lambda: progress.task_status("email") == "skipped", 5))
                 self.assertEqual(progress.task_status("browser"), "queued")
                 record = progress.task_record("email")
-                self.assertEqual(record["reason"], "검사관 요청")
+                self.assertEqual(record["reason"], "사용자 요청")
                 self.assertEqual(record["requested_by"]["actor"], "cli")
                 requests = load_json(output_dir / CONTROL_FILE_NAME)["requests"]
                 self.assertEqual([item["seq"] for item in requests], [1, 2])

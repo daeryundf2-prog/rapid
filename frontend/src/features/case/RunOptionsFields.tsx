@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { ErrorText } from "./ErrorText";
 import { INPUT_KINDS, RUN_MODES, type RunForm, type RunFormErrors } from "./runForm";
 import type { OutputVerdict } from "./useOutputCheck";
@@ -10,6 +11,7 @@ export function RunOptionsFields({
   onAdvancedChange,
   idPrefix = "run",
   output,
+  children,
 }: {
   form: RunForm;
   errors: RunFormErrors;
@@ -18,6 +20,8 @@ export function RunOptionsFields({
   onAdvancedChange: (open: boolean) => void;
   idPrefix?: string;
   output?: OutputVerdict;
+  /** The 처리 그룹 checklist: it stays mounted while folded, because it applies the defaults of the mode. */
+  children?: ReactNode;
 }) {
   const id = (name: string) => `${idPrefix}-${name}`;
   return (
@@ -28,20 +32,6 @@ export function RunOptionsFields({
           {RUN_MODES.map((m) => (
             <option key={m.id} value={m.id}>
               {m.label}
-            </option>
-          ))}
-        </select>
-      </div>
-      <div className="case-field">
-        <label htmlFor={id("input-kind")}>입력 종류</label>
-        <select
-          id={id("input-kind")}
-          value={form.inputKind}
-          onChange={(e) => onChange("inputKind", e.target.value)}
-        >
-          {INPUT_KINDS.map((k) => (
-            <option key={k.id} value={k.id}>
-              {k.label}
             </option>
           ))}
         </select>
@@ -90,6 +80,20 @@ export function RunOptionsFields({
       {advanced && (
         <fieldset id={id("advanced")} className="case-field">
           <legend>고급 옵션</legend>
+          <div className="case-field">
+            <label htmlFor={id("input-kind")}>입력 종류</label>
+            <select
+              id={id("input-kind")}
+              value={form.inputKind}
+              onChange={(e) => onChange("inputKind", e.target.value)}
+            >
+              {INPUT_KINDS.map((k) => (
+                <option key={k.id} value={k.id}>
+                  {k.label}
+                </option>
+              ))}
+            </select>
+          </div>
           <label htmlFor={id("max-mb")}>최대 추출 크기 (MB, 0 = 제한 없음)</label>
           <input
             id={id("max-mb")}
@@ -164,6 +168,7 @@ export function RunOptionsFields({
           {errors.extract && <p className="case-error">{errors.extract}</p>}
         </fieldset>
       )}
+      <div hidden={!advanced}>{children}</div>
     </>
   );
 }

@@ -22,6 +22,7 @@ export function bookmarkTarget(row: GridRow): { source: string; pointer: string 
   if (row.ref.collection === "docs") return { source: "docs", pointer };
   if (pointer.startsWith("/candidates/"))
     return { source: row.ref.source === "documents" ? "docs" : "files", pointer };
+  if (pointer.startsWith("/inventory/")) return { source: "files", pointer };
   if (pointer.startsWith("/results/")) return { source: "docs", pointer };
   if (pointer.startsWith("/events/")) return { source: "timeline", pointer };
   if (pointer.startsWith("/indicators/") || pointer.startsWith("/ioc_scanner_hits/")) {

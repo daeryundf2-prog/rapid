@@ -170,7 +170,7 @@ describe("App shell", () => {
     expect(screen.queryByRole("navigation", { name: "탐색 트리" })).toBeNull();
     expect(screen.queryByRole("complementary", { name: "뷰어 패널" })).toBeNull();
     expect(screen.getByRole("heading", { level: 1, name: "Rapid" })).toBeTruthy();
-    for (const name of ["케이스 만들기", "케이스 열기", "케이스 없이 빠른 처리 작업", "샘플"])
+    for (const name of ["케이스 만들기", "케이스 열기", "케이스 없이 바로 처리", "샘플"])
       expect(screen.getByRole("button", { name })).toBeTruthy();
     const recent = await screen.findByRole("link", { name: /case1\.E01/ });
     expect(recent.getAttribute("href")).toBe("#/case/run-aaaaaaaa/intake");
@@ -212,7 +212,7 @@ describe("App shell", () => {
     // 취소 / 재시도 only show when they apply (review #8): a running run offers 취소 only.
     expect(screen.queryByTestId("run-retry")).toBeNull();
     expect(screen.getByTestId("run-cancel").getAttribute("aria-disabled")).toBeNull();
-    await waitFor(() => expect(screen.getByTestId("dash-status").textContent).toContain("처리 오류1"));
+    await waitFor(() => expect(screen.getByTestId("dash-status").textContent).toContain("실행 중"));
     const intake = screen.getByTestId("intake-pane");
     expect(intake.textContent).toContain("처리실행 중");
     // WHY: processing quality is not evidence; 처리 문제 and 처리 설정 스냅샷 live on the 처리 stage.

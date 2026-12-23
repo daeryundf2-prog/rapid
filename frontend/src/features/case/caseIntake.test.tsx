@@ -15,6 +15,7 @@ import {
   EMPTY_CASE_INFO,
   evidenceBody,
   evidenceListReason,
+  evidenceTypeOf,
   newEvidenceDraft,
   pathProblem,
   validateCaseInfo,
@@ -61,6 +62,10 @@ describe("wizard model", () => {
     expect(pathProblem("\\\\server\\share")).toContain("UNC");
     expect(pathProblem("\\\\?\\C:\\x")).toContain("UNC");
     expect(pathProblem("ev\\a")).toContain("절대 경로");
+    expect(evidenceTypeOf("D:\\ev\\kim.dd")).toBe("raw");
+    expect(evidenceTypeOf("D:\\ev\\a.E01")).toBe("e01");
+    expect(evidenceTypeOf("D:\\ev\\PC01", true)).toBe("folder");
+    expect(evidenceTypeOf("D:\\ev\\export.zip")).toBeUndefined();
   });
 
   it("validates evidence numbers, paths, E01 suffix and expected hashes", () => {
@@ -112,7 +117,7 @@ describe("run option summary", () => {
     const sent = Object.keys(body).filter((key) => !["wait", "evidence_citation_id"].includes(key));
     expect(rows.map((row) => row.key).sort()).toEqual(sent.sort());
     const byKey = Object.fromEntries(rows.map((row) => [row.key, row.value]));
-    expect(byKey.mode).toBe("침해사고 (hacking)");
+    expect(byKey.mode).toBe("침해사고");
     expect(byKey.max_file_count).toBe("500개");
     expect(byKey.known_good_hash_feeds).toBe("D:/kg.txt");
     expect(byKey.read_only).toBe("예");
@@ -151,7 +156,7 @@ describe("CaseWizard (Q-X1)", () => {
     expect(screen.getAllByText("사건 번호를 입력하세요.").length).toBeGreaterThan(0);
     // Accessible names come from the visible labels / button text, not placeholder or reason.
     expect(screen.getByLabelText("사건 번호", { exact: false }).getAttribute("aria-required")).toBe("true");
-    for (const label of ["사건명", "사건 유형", "검사관", "의뢰처", "소속", "설명", "케이스 폴더"]) {
+    for (const label of ["사건명", "사건 유형", "분석관", "의뢰처", "소속", "설명", "케이스 폴더"]) {
       expect(screen.getByLabelText(label, { exact: false })).toBeTruthy();
     }
     expect(screen.getByRole("button", { name: /다음/ })).toBe(next);
@@ -162,7 +167,7 @@ describe("CaseWizard (Q-X1)", () => {
     fireEvent.click(next);
     expect(screen.getByTestId("wizard-step-info")).toBeTruthy();
     fill("사건 번호", "2026-고단-1234");
-    fill("검사관", "홍길동");
+    fill("분석관", "홍길동");
     fireEvent.click(screen.getByTestId("wizard-next"));
 
     // Step 2: two evidence items, then delete the second one.
@@ -172,27 +177,18 @@ describe("CaseWizard (Q-X1)", () => {
     const items = within(step2).getAllByTestId("wizard-evidence");
     expect(items).toHaveLength(2);
     fill("증거 경로", "D:\\ev\\a.E01", items[0] as HTMLElement);
-    expect(within(items[0] as HTMLElement).getByRole("switch", { name: /^해시 검증/ })).toBeTruthy();
+    expect(within(items[0] as HTMLElement).getByRole("switch", { name: /^해시 계산/ })).toBeTruthy();
     fireEvent.click(within(items[0] as HTMLElement).getByRole("switch"));
     fill("증거 경로", "D:\\ev\\b.E01", items[1] as HTMLElement);
     fireEvent.click(screen.getByRole("button", { name: "증거 E-02 삭제" }));
     expect(within(step2).getAllByTestId("wizard-evidence")).toHaveLength(1);
-    expect(screen.getByRole("button", { name: "증거 E-01 삭제" }).getAttribute("aria-disabled")).toBe("true");
+    // The only evidence cannot be deleted, so there is no button for it.
+    expect(screen.queryByRole("button", { name: "증거 E-01 삭제" })).toBeNull();
     fireEvent.click(screen.getByTestId("wizard-next"));
 
-    // Step 3: options + summary that matches the request 1:1.
+    // Step 3: options.
     await screen.findByTestId("wizard-step-options");
     expect(screen.getByRole("checkbox", { name: /^읽기 전용/ })).toBeTruthy();
-    const summary = screen.getByTestId("wizard-summary");
-    const summaryKeys = [...summary.querySelectorAll("tr[data-key]")].map((row) =>
-      row.getAttribute("data-key"),
-    );
-    const expected = caseRunBody(DEFAULT_RUN_FORM, "x");
-    expect(summaryKeys.sort()).toEqual(
-      Object.keys(expected)
-        .filter((key) => !["wait", "evidence_citation_id"].includes(key))
-        .sort(),
-    );
     fireEvent.click(screen.getByTestId("wizard-submit"));
     await waitFor(() => expect(onClose).toHaveBeenCalled());
 
@@ -317,7 +313,7 @@ describe("case link: commands and citation prefix", () => {
     const commands = buildCaseCommands({ reportCandidates: 0 });
     const find = (id: string) => commands.find((c) => c.id === id);
     expect(find("case.create")?.disabledReason?.(ctx)).toBeUndefined();
-    expect(find("case.run")?.label).toBe("케이스 없이 빠른 처리 작업…");
+    expect(find("case.run")?.label).toBe("케이스 없이 바로 처리…");
     expect(find("case.edit")?.disabledReason?.(ctx)).toBe("케이스 정보를 불러오는 중입니다");
     useCaseLinks.getState().setLink("r1", null);
     expect(find("case.edit")?.disabledReason?.(ctx)).toBe("케이스에 연결되지 않은 처리 작업입니다");

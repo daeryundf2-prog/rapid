@@ -1,4 +1,4 @@
-import { Fragment, type ReactNode, useId } from "react";
+import { type CSSProperties, Fragment, type ReactNode, useId } from "react";
 import type { ReviewCounts } from "../../api/caseDb";
 import type { CaseDetail } from "../../api/cases";
 import type { BriefingLine, BriefingRoute, BriefingSeverity } from "../../api/dashboard";
@@ -8,7 +8,6 @@ import { StatusBadge } from "../../components/Badge";
 import { RunFailureNote } from "../../components/RunFailure";
 import type { ReviewStatus } from "../../contracts/collection";
 import { Icon, type IconName } from "../../icons";
-import { serializeRoute } from "../../router";
 import { useRoute } from "../../state/hooks";
 import { useRehash } from "../case/IntegritySeal";
 import type { Seal } from "../case/integrity";
@@ -28,20 +27,11 @@ import type { RunDetail } from "./useDashboardData";
 
 // --- 상태 (F9) -------------------------------------------------------------------
 
-// WHY: every status names its subject; a finished run without errors or warnings answers no evidence question, so 처리 오류 n and 처리 경고 n show only when n > 0.
-export function DashStatus({
-  run,
-  caseDetail,
-  warnings,
-}: {
-  run: RunDetail;
-  caseDetail: CaseDetail | undefined;
-  warnings: number;
-}) {
-  const errors = run.progress?.error_count ?? 0;
+// WHY: what processing could not read is told once, by 먼저 할 일 with its link; the head names only a run or case state that is not the usual one.
+export function DashStatus({ run, caseDetail }: { run: RunDetail; caseDetail: CaseDetail | undefined }) {
   const status = shownRunStatus(run);
   const showStatus = status !== "completed";
-  if (!showStatus && errors <= 0 && warnings <= 0 && !caseDetail) return null;
+  if (!showStatus && !caseDetail) return null;
   return (
     <dl className="dash-status" data-testid="dash-status">
       {showStatus ? (
@@ -49,27 +39,6 @@ export function DashStatus({
           <dt>처리</dt>
           <dd>
             <StatusBadge status={status} />
-          </dd>
-        </div>
-      ) : null}
-      {errors > 0 ? (
-        <div>
-          <dt>처리 오류</dt>
-          <dd className="num">{formatCount(errors)}</dd>
-        </div>
-      ) : null}
-      {warnings > 0 ? (
-        <div>
-          <dt>처리 경고</dt>
-          <dd className="num">
-            <a
-              className="dash-link"
-              data-testid="dash-warnings"
-              href={serializeRoute({ runId: run.run_id ?? "", collection: "process" })}
-              aria-label={`처리 경고 ${formatCount(warnings)}건, 처리 화면에서 보기`}
-            >
-              {formatCount(warnings)}건
-            </a>
           </dd>
         </div>
       ) : null}
@@ -200,6 +169,12 @@ export function TodoList({
 
 // --- 사건 개요 (F6) --------------------------------------------------------------
 
+/** Columns for wide, middle and narrow panes: full rows as even as the number of tiles allows. */
+export function figureColumns(tiles: number): CSSProperties {
+  const even = (most: number) => Math.max(1, Math.ceil(tiles / Math.ceil(tiles / most)));
+  return { "--wide": even(8), "--middle": even(6), "--narrow": even(3) } as CSSProperties;
+}
+
 const MARK_ROWS: ReadonlyArray<{ status: ReviewStatus; label: string }> = [
   { status: "relevant", label: "관련 있음" },
   { status: "needs-review", label: "재검토" },
@@ -238,6 +213,8 @@ function FigureList({
           pop: `${busiest.label} · ${formatCount(activity.busiestHour?.count ?? busiest.count)}건 (전체 ${formatCount(activity.total)}건의 ${activity.total ? Math.round(((activity.busiestHour?.count ?? busiest.count) / activity.total) * 100) : 0}%)${undetermined ? ` · 시간대 미확정 ${formatCount(undetermined)}건 제외` : ""}`,
         };
   const isEmpty = (card: QuestionCard) => card.count === 0;
+  const shown = cards.filter((card) => !isEmpty(card));
+  const tiles = shown.length + (events === 0 ? 0 : 1);
   const names = (listed: QuestionCard[]) =>
     listed.map((card) => ({
       id: card.id,
@@ -266,41 +243,39 @@ function FigureList({
   const notProcessed = names(cards.filter((card) => isEmpty(card) && card.gap));
   return (
     <>
-      <ul className="dash-figures" aria-label="질문별 첫 답">
-        {cards
-          .filter((card) => !isEmpty(card))
-          .map((card) => {
-            const count =
-              card.count === undefined
-                ? "…"
-                : card.count === UNKNOWN_COUNT
-                  ? "건수 미상"
-                  : typeof card.count === "number"
-                    ? formatCount(card.count)
-                    : card.count;
-            const reason = card.node.disabledReason;
-            // WHY: a disabled card tells assistive tech why through its visible line (no evidence of that kind in this run).
-            const reasonId = reason ? `${headingId}-${card.id}-reason` : undefined;
-            return (
-              <li key={card.id}>
-                <button
-                  data-testid="overview-figures.button.question"
-                  type="button"
-                  className="dash-figure"
-                  disabled={Boolean(reason)}
-                  onClick={() => onOpenNode(card.node)}
-                  aria-label={`${card.label} ${count}건 (${reason ?? card.population}) 열기`}
-                  aria-describedby={reasonId}
-                >
-                  <span className="dash-figure-value">{count}</span>
-                  <span className="dash-figure-label">{card.label}</span>
-                  <span className="dash-figure-pop" id={reasonId}>
-                    {reason ?? card.population}
-                  </span>
-                </button>
-              </li>
-            );
-          })}
+      <ul className="dash-figures" aria-label="질문별 첫 답" style={figureColumns(tiles)}>
+        {shown.map((card) => {
+          const count =
+            card.count === undefined
+              ? "…"
+              : card.count === UNKNOWN_COUNT
+                ? "건수 미상"
+                : typeof card.count === "number"
+                  ? formatCount(card.count)
+                  : card.count;
+          const reason = card.node.disabledReason;
+          // WHY: a disabled card tells assistive tech why through its visible line (no evidence of that kind in this run).
+          const reasonId = reason ? `${headingId}-${card.id}-reason` : undefined;
+          return (
+            <li key={card.id}>
+              <button
+                data-testid="overview-figures.button.question"
+                type="button"
+                className="dash-figure"
+                disabled={Boolean(reason)}
+                onClick={() => onOpenNode(card.node)}
+                aria-label={`${card.label} ${count}건 (${reason ?? card.population}) 열기`}
+                aria-describedby={reasonId}
+              >
+                <span className="dash-figure-value">{count}</span>
+                <span className="dash-figure-label">{card.label}</span>
+                <span className="dash-figure-pop" id={reasonId}>
+                  {reason ?? card.population}
+                </span>
+              </button>
+            </li>
+          );
+        })}
         {events === 0 ? null : (
           <li>
             <button

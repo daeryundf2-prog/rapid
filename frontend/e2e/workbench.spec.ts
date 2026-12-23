@@ -36,7 +36,7 @@ test("workbench shell renders the tree, grid and viewer regions and switches the
   await page.getByRole("radio", { name: /시스템 설정 따르기/ }).check();
 });
 
-// WHY: the 기록 이름 every verdict mark records, unset ("미지정") and long (RAPIDTRIAGE_REVIEWER via /api/whoami), in every colour mode (F22).
+// WHY: the 검토자 every verdict mark records, unset ("미지정") and long (RAPIDTRIAGE_REVIEWER via /api/whoami), in every colour mode (F22).
 const MODES = ["dark", "light", "hc-dark", "hc-light", "cvd", "dim"] as const;
 const ACTORS = [null, "kim.minsu-analyst"] as const;
 
@@ -54,10 +54,10 @@ async function openTimeline(page: Page, actor: string | null, mode = "dark") {
 }
 
 /**
- * WHY: the run's collection facts (수집 상태, 오류 n) drew past their box at 721 and under 기록 이름
- * at 390 (#121 review), and a squeezed analysis chip drew 분석 보기 / 분석 취소 under 기록 이름 and
+ * WHY: the run's collection facts (수집 상태, 오류 n) drew past their box at 721 and under 검토자
+ * at 390 (#121 review), and a squeezed analysis chip drew 분석 보기 / 분석 취소 under 검토자 and
  * the zone button (#121 review round 2 N1). Measures the bar's items (run cell, ContextHint with its
- * divider, 기록 이름, zone, connection) and every visible leaf fact cut to its clipping ancestors: no
+ * divider, 검토자, zone, connection) and every visible leaf fact cut to its clipping ancestors: no
  * two items overlap, no fact spills out of its item, no button, link or icon overlaps one in another
  * item, and nothing — items, facts, buttons, icons, the connection dot — leaves the bar, which clips
  * sideways.
@@ -139,7 +139,7 @@ async function barProblems(bar: Locator, width: number): Promise<string[]> {
 
 for (const actor of ACTORS) {
   for (const mode of MODES) {
-    test(`status bar at 390, 721, 768 and 1280 (기록 이름 ${actor ?? "미지정"}, ${mode}): nothing overlaps or spills (F22)`, async ({
+    test(`status bar at 390, 721, 768 and 1280 (검토자 ${actor ?? "미지정"}, ${mode}): nothing overlaps or spills (F22)`, async ({
       page,
     }) => {
       const bar = await openTimeline(page, actor, mode);
@@ -154,7 +154,7 @@ for (const actor of ACTORS) {
   }
 }
 
-// WHY: every run state widens the run cell differently, yet its action, 수집 status, 오류 n, 기록 이름, zone and connection stay on the bar at every width (#121 review P2).
+// WHY: every run state widens the run cell differently, yet its action, 수집 status, 오류 n, 검토자, zone and connection stay on the bar at every width (#121 review P2).
 const RUN_STATES = [
   "running",
   "stale",
@@ -212,7 +212,7 @@ function mockRun(run: Record<string, unknown>, state: (typeof RUN_STATES)[number
 }
 
 for (const state of RUN_STATES) {
-  test(`status bar, run state ${state}, 360–1440 px: the run action, 오류 n, 기록 이름, zone and connection stay on the bar (#121 P2)`, async ({
+  test(`status bar, run state ${state}, 360–1440 px: the run action, 오류 n, 검토자, zone and connection stay on the bar (#121 P2)`, async ({
     page,
   }) => {
     let offline = false;
@@ -223,7 +223,7 @@ for (const state of RUN_STATES) {
       body.runs = body.runs.map((run) => (run.run_id === runId ? mockRun(run, state) : run));
       return route.fulfill({ response, json: body });
     });
-    // WHY: a running analysis (carve, mocked) adds its chip to the bar; it must yield before 기록 이름 (who records each verdict) and the connection state (#121 review round 1).
+    // WHY: a running analysis (carve, mocked) adds its chip to the bar; it must yield before 검토자 (who records each verdict) and the connection state (#121 review round 1).
     if (state.endsWith("analysis")) {
       await page.route(/\/api\/runs\/[^/]+\/analyses$/, (route) =>
         route.fulfill({
@@ -280,12 +280,12 @@ for (const state of RUN_STATES) {
         await expect(bar.getByTestId("analysis-chip-cancel")).toBeVisible({ visible: width > 720 });
       }
       const problems = await barProblems(bar, width);
-      // WHY: 기록 이름 names who records each verdict, so it yields with "…" but never to a bare label.
+      // WHY: 검토자 names who records each verdict, so it yields with "…" but never to a bare label.
       if (width > 720) {
         const [label = 0, name = 0] = await bar
           .getByTestId("status-actor")
           .evaluate((n) => [...n.children].map((child) => child.getBoundingClientRect().width));
-        if (!(label > 40 && name >= 12)) problems.push(`${width}: 기록 이름 squeezed to ${label}+${name}px`);
+        if (!(label > 40 && name >= 12)) problems.push(`${width}: 검토자 squeezed to ${label}+${name}px`);
       }
       // WHY: a red dot alone would carry the state by colour only (https://www.w3.org/TR/WCAG21/#use-of-color).
       if (base === "offline") {
@@ -300,11 +300,11 @@ for (const state of RUN_STATES) {
 }
 
 for (const actor of ACTORS) {
-  test(`at 390 기록 이름 (${actor ?? "미지정"}) is a person button whose popover names it; menus open above the bar (#121 P3)`, async ({
+  test(`at 390 검토자 (${actor ?? "미지정"}) is a person button whose popover names it; menus open above the bar (#121 P3)`, async ({
     page,
   }) => {
     const bar = await openTimeline(page, actor);
-    const text = `기록 이름 ${actor ?? "미지정"}`;
+    const text = `검토자 ${actor ?? "미지정"}`;
     await page.setViewportSize({ width: 1280, height: 844 });
     await expect(bar.getByTestId("status-actor")).toHaveText(text);
     await expect(bar.getByTestId("status-actor")).toHaveAttribute("title", new RegExp(`^${text}\\n`));
@@ -374,7 +374,7 @@ for (const width of [390, 768]) {
       });
     if (width <= 720) {
       await bar.getByTestId("status-actor-trigger").click();
-      await expect(page.getByRole("dialog", { name: /^기록 이름/ })).toBeVisible();
+      await expect(page.getByRole("dialog", { name: /^검토자/ })).toBeVisible();
       expect(await painted(".status-actor-popover")).toBe(true);
       await page.keyboard.press("Escape");
       await expect(page.locator(".viewer-drawer.open")).toBeVisible();

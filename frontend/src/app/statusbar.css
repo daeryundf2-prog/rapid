@@ -14,7 +14,7 @@
   color: var(--text-muted);
   flex: none;
   white-space: nowrap;
-  /* Clip sideways only: the zone menu and the 기록 이름 popover open upwards out of the bar. */
+  /* Clip sideways only: the zone menu and the 검토자 popover open upwards out of the bar. */
   position: relative;
   overflow-x: clip;
   overflow-y: visible;
@@ -29,7 +29,7 @@
   padding: 0 var(--space-2);
 }
 
-/* The bar's menus and the 기록 이름 popover open above the tree and viewer drawers (z-index 700,
+/* The bar's menus and the 검토자 popover open above the tree and viewer drawers (z-index 700,
    #121 review round 1): under them the zone menu that replaced the select below 1280 was hidden. */
 .statusbar .popover,
 .statusbar .menu {
@@ -39,8 +39,8 @@
 /* A running analysis chip (status-extra slot) yields like the plan line (#121 review rounds 1–2):
    only its text ("분석: 카빙 · 40% · …") yields, to "…" and down to nothing (분석 보기 opens the
    job), through a minmax(0, max-content) track; its spinner and buttons never shrink, and the chip
-   holds them, so they never draw under 기록 이름 or the zone (round 2 N1). Its progress bar, the
-   run's progress bar and the key hint step aside (the texts name the progress), so 기록 이름, the
+   holds them, so they never draw under 검토자 or the zone (round 2 N1). Its progress bar, the
+   run's progress bar and the key hint step aside (the texts name the progress), so 검토자, the
    zone and the connection state stay on the bar. */
 .statusbar .status-analysis {
   flex: 0 1 auto;
@@ -152,7 +152,7 @@
   color: var(--danger);
 }
 
-/* 기록 이름 yields after the plan line (#121 review): "기록 이름" stays whole, a long name ends in
+/* 검토자 yields after the plan line (#121 review): "검토자" stays whole, a long name ends in
    "…" (the tooltip keeps it), and the label never shrinks to nothing. */
 .status-actor {
   display: inline-flex;
@@ -175,7 +175,7 @@
   text-overflow: ellipsis;
 }
 
-/* Phones fold 기록 이름 into a person button (#121 review P3); the popover opens above the bar's end. */
+/* Phones fold 검토자 into a person button (#121 review P3); the popover opens above the bar's end. */
 .status-actor-compact {
   display: none;
   flex: none;
@@ -263,8 +263,8 @@
 /* The status bar folds by priority as it narrows (#121 review P2): the plan line yields first (at
    any width), then below 1280 the zone select and the heartbeat age (its tooltip keeps it), below
    1024 the run id (the case picker names the case), the elapsed time and 진행 상세, and on phones
-   the plan line, "서버 재시작", 기록 이름 as text and the action labels. The run's status, 오류 n,
-   its action (취소 / 이어서 실행 / 재시도), 기록 이름, the zone and the connection state stay. A
+   the plan line, "서버 재시작", 검토자 as text and the action labels. The run's status, 오류 n,
+   its action (취소 / 이어서 실행 / 재시도), 검토자, the zone and the connection state stay. A
    running analysis chip folds the bar one step earlier (round 2 N1): its buttons need the room. */
 @media (max-width: 1439.98px) {
   .statusbar:has(.status-analysis) .status-tz {
@@ -316,7 +316,7 @@
 }
 
 @media (max-width: 720px) {
-  /* Phones (F22): 기록 이름 (ServerActor) folds into its person button and the run's action into
+  /* Phones (F22): 검토자 (ServerActor) folds into its person button and the run's action into
      its icon (the name stays its accessible name and tooltip); as text they drew over "완료 ·
      오류 n" at 390 or were pushed off the bar. A running analysis keeps only 분석 보기's spinner:
      a stalled run's facts leave its chip 22 px at 360 (#121 review round 2 N1), and 분석 취소

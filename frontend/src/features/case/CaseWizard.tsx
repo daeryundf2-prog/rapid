@@ -124,7 +124,7 @@ export function CaseWizard({
           </li>
         ))}
       </ol>
-      <h3 id={stepTitleId} ref={stepTitle} tabIndex={-1} className="wizard-step-title">
+      <h3 id={stepTitleId} ref={stepTitle} tabIndex={-1} className="visually-hidden">
         {step + 1}단계 · {WIZARD_STEPS[step]}
       </h3>
 
@@ -156,14 +156,15 @@ export function CaseWizard({
               onAdvancedChange={wizard.setAdvanced}
               idPrefix={`${baseId}-run`}
               output={wizard.output}
-            />
-            <RunPlanGroupsField
-              form={runForm}
-              onChange={(skipGroups) => setRun("skipGroups", skipGroups)}
-              onMemoryResidueChange={(enabled) => setRun("memoryResidue", enabled)}
-              applied={wizard.appliedRunPlan}
-              idPrefix={`${baseId}-run`}
-            />
+            >
+              <RunPlanGroupsField
+                form={runForm}
+                onChange={(skipGroups) => setRun("skipGroups", skipGroups)}
+                onMemoryResidueChange={(enabled) => setRun("memoryResidue", enabled)}
+                applied={wizard.appliedRunPlan}
+                idPrefix={`${baseId}-run`}
+              />
+            </RunOptionsFields>
             {outputDirProblem ? (
               <p className="case-error" data-testid="wizard-output-dir-problem">
                 {outputDirProblem}
@@ -176,32 +177,13 @@ export function CaseWizard({
                 처리 작업은 시작하지 않습니다.
               </p>
             ) : null}
-            <h4 className="wizard-summary-title">요약</h4>
-            <dl className="detail-grid" aria-label="사건 정보 요약">
-              <dt>사건 번호</dt>
-              <dd>{info.caseNumber.trim()}</dd>
-              <dt>사건명</dt>
-              <dd>{info.name.trim() || info.caseNumber.trim()}</dd>
-              {info.caseType.trim() ? (
-                <>
-                  <dt>사건 유형</dt>
-                  <dd>{info.caseType.trim()}</dd>
-                </>
-              ) : null}
-              {info.examiner.trim() ? (
-                <>
-                  <dt>검사관</dt>
-                  <dd>{info.examiner.trim()}</dd>
-                </>
-              ) : null}
-            </dl>
             <table className="data-table dash-table" aria-label="증거 요약">
               <thead>
                 <tr>
                   <th scope="col">증거 번호</th>
                   <th scope="col">종류</th>
                   <th scope="col">경로</th>
-                  <th scope="col">해시 검증</th>
+                  <th scope="col">해시</th>
                   <th scope="col">처리 작업</th>
                 </tr>
               </thead>
@@ -221,22 +203,6 @@ export function CaseWizard({
                           ? "시작 (서버에서 확인)"
                           : "시작"}
                     </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-            <table className="data-table dash-table" aria-label="처리 옵션 요약" data-testid="wizard-summary">
-              <thead>
-                <tr>
-                  <th scope="col">처리 옵션</th>
-                  <th scope="col">값</th>
-                </tr>
-              </thead>
-              <tbody>
-                {wizard.summary.map((row) => (
-                  <tr key={row.key} data-key={row.key}>
-                    <th scope="row">{row.label}</th>
-                    <td>{row.value}</td>
                   </tr>
                 ))}
               </tbody>

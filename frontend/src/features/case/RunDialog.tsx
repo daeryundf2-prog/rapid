@@ -51,7 +51,7 @@ export function RunDialog({
   });
 
   return (
-    <Modal title="케이스 없이 빠른 처리 작업" onClose={onClose} wide>
+    <Modal title="케이스 없이 바로 처리" onClose={onClose} wide>
       <form
         className="case-modal-body"
         style={{ padding: 0 }}
@@ -61,7 +61,7 @@ export function RunDialog({
         }}
       >
         <div className="case-field">
-          <label htmlFor="run-root">증거 경로 (E01 / 폴더)</label>
+          <label htmlFor="run-root">증거 경로 (이미지 파일이나 폴더)</label>
           <div className="case-actions" style={{ justifyContent: "stretch" }}>
             <input
               id="run-root"
@@ -94,13 +94,13 @@ export function RunDialog({
           advanced={advanced}
           onAdvancedChange={setAdvanced}
           output={output.verdict}
-        />
-
-        <RunPlanGroupsField
-          form={form}
-          onChange={(skipGroups) => set("skipGroups", skipGroups)}
-          onMemoryResidueChange={(enabled) => set("memoryResidue", enabled)}
-        />
+        >
+          <RunPlanGroupsField
+            form={form}
+            onChange={(skipGroups) => set("skipGroups", skipGroups)}
+            onMemoryResidueChange={(enabled) => set("memoryResidue", enabled)}
+          />
+        </RunOptionsFields>
 
         {start.error && <ErrorText>{messageOf(start.error)}</ErrorText>}
         <div className="case-actions">

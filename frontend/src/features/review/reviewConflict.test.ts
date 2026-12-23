@@ -346,7 +346,7 @@ describe("board model (F12/F16, P2-1, P3-6)", () => {
     ]);
   });
 
-  it("판정자 / 판정 시각 are who set the verdict and when; a later note writer is only the last change", () => {
+  it("검토자 / 판정 시각 are who set the verdict and when; a later note writer is only the last change", () => {
     const board = boardRow({
       target_type: "file_record",
       target_id: "10",
@@ -362,7 +362,7 @@ describe("board model (F12/F16, P2-1, P3-6)", () => {
     expect(column("reviewer").value(board)).toBe("lee");
     expect(column("decidedAt").value(board)).toBe("2026-11-28T05:05:00+00:00");
     expect(board.fields.markVersion).toBe(4);
-    expect(reviewerTooltip(board)).toMatch(/^판정자 lee, 마지막 변경 kim /);
+    expect(reviewerTooltip(board)).toMatch(/^검토자 lee, 마지막 변경 kim /);
     const noteOnly = boardRow({
       target_type: "file_record",
       target_id: "11",
@@ -395,7 +395,7 @@ describe("board model (F12/F16, P2-1, P3-6)", () => {
     // The actor stays the one who pressed Z; the restored 제외 is lee's, not kim's.
     expect(column("reviewer").value(board)).toBe("kim");
     expect(reviewerTooltip(board)).toMatch(
-      /^판정자 kim, kim v2 취소 → lee v1 판정\(2026-11-28 \d\d:01 \S+\) 복원 \(되돌린 사람 kim\)$/,
+      /^검토자 kim, kim v2 취소 → lee v1 판정\(2026-11-28 \d\d:01 \S+\) 복원 \(되돌린 사람 kim\)$/,
     );
     expect(reviewerTooltip(board)).not.toContain("원래 판정");
     // Z back to a row that had no verdict before.

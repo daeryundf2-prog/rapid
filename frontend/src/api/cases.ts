@@ -137,6 +137,7 @@ export interface ProcessingSnapshot {
 export interface ProblemItem {
   source: string;
   step: string;
+  step_label: string;
   level: string;
   message: string;
 }
@@ -148,6 +149,8 @@ export interface ProblemGroup {
   count: number;
   steps: string[];
   items: ProblemItem[];
+  /** Items beyond the requested limit exist. */
+  more: boolean;
 }
 
 export interface UnanalyzedGroup {

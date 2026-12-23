@@ -10,7 +10,7 @@ import { DashboardSkeleton } from "./DashboardSkeleton";
 import { IntakeCards } from "./IntakeCards";
 import { OtherVerdictsNote } from "./OtherVerdictsNote";
 import { Briefing, DashStatus, OverviewFigures, TodoList } from "./Overview";
-import { evidenceBriefing, isEmptyRun, problemCount, type TodoItem } from "./overviewModel";
+import { evidenceBriefing, isEmptyRun, type TodoItem } from "./overviewModel";
 import { useIntakeOverview } from "./useIntakeOverview";
 import "./dashboard.css";
 
@@ -73,11 +73,7 @@ export function CaseDashboard({ runId }: { runId: string }) {
     <div className="dash" data-testid="intake-pane">
       <div className="dash-head">
         <h1>{runDisplayName(run)}</h1>
-        <DashStatus
-          run={run}
-          caseDetail={caseDetail}
-          warnings={problemCount(intake.problems.data, "warning")}
-        />
+        <DashStatus run={run} caseDetail={caseDetail} />
         {caseDetail ? (
           <p className="dash-crumb" data-testid="case-crumb">
             <span className="visually-hidden">케이스 › 증거 › 처리 작업: </span>

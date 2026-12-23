@@ -79,10 +79,10 @@ export function CardLoading({ label = "불러오는 중…" }: { label?: string 
 }
 
 /** X9 empty state: what the card is for and how to fill it. */
-export function CardEmpty({ title, children }: { title: string; children?: ReactNode }) {
+export function CardEmpty({ title, children }: { title?: string; children?: ReactNode }) {
   return (
     <div className="dash-empty">
-      <p className="dash-empty-title">{title}</p>
+      {title ? <p className="dash-empty-title">{title}</p> : null}
       {children ? <p className="dash-empty-text">{children}</p> : null}
     </div>
   );

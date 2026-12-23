@@ -94,28 +94,30 @@ export function CaseInfoCard({ detail }: { detail: CaseDetail }) {
     ["사건 번호", detail.case_number],
     ["사건명", detail.name],
     ["사건 유형", detail.case_type],
-    ["검사관", detail.examiner],
+    ["분석관", detail.examiner],
     ["의뢰처", detail.requester],
     ["소속", detail.organization],
     ["사건 상태", detail.status === "closed" ? "종결" : "진행 중"],
     ["설명", detail.description],
     ["케이스 폴더", detail.case_root],
-    ["인용 ID 접두", detail.citation_prefix],
+    ["인용 ID 접두", detail.citation_prefix === detail.case_number ? "" : detail.citation_prefix],
     ["만든 시각", formatTimestamp(detail.created_at, timezone)],
   ];
   return (
     <div className="dash-case-info" data-testid="case-info">
       <dl className="detail-grid">
-        {rows.map(([label, value]) => (
-          <Fragment key={label}>
-            <dt>{label}</dt>
-            <dd
-              className={label === "케이스 폴더" || label === "인용 ID 접두" ? "mono break-all" : undefined}
-            >
-              {value || "—"}
-            </dd>
-          </Fragment>
-        ))}
+        {rows
+          .filter(([, value]) => value)
+          .map(([label, value]) => (
+            <Fragment key={label}>
+              <dt>{label}</dt>
+              <dd
+                className={label === "케이스 폴더" || label === "인용 ID 접두" ? "mono break-all" : undefined}
+              >
+                {value}
+              </dd>
+            </Fragment>
+          ))}
       </dl>
       <div className="dash-row">
         <CommandButton command="case.edit" label="편집" showReason />
@@ -238,10 +240,10 @@ export function snapshotSummary(snapshot: ProcessingSnapshot, timezone: string):
   const mode = summarizeRunRequest(body.request ?? null).find((row) => row.key === "mode")?.value;
   const parts = [
     mode ? `처리 모드 ${mode}` : "처리 모드 기록 없음",
-    `수집 계열 ${formatCount(body.profile?.artifacts_kinds?.length ?? 0)}종`,
-    `프로필 키워드 ${formatCount(body.profile?.keywords?.length ?? 0)}개`,
+    `수집 항목 ${formatCount(body.profile?.artifacts_kinds?.length ?? 0)}종`,
+    `기본 키워드 ${formatCount(body.profile?.keywords?.length ?? 0)}개`,
   ];
-  return `${parts.join(", ")} (${formatTimestamp(snapshot.captured_at, timezone)} 고정)`;
+  return `${parts.join(", ")} (${formatTimestamp(snapshot.captured_at, timezone)}에 기록)`;
 }
 
 export function SnapshotCard({ snapshot }: { snapshot: ProcessingSnapshot }) {
@@ -262,7 +264,7 @@ export function SnapshotCard({ snapshot }: { snapshot: ProcessingSnapshot }) {
         {open ? (
           <>
             <dl className="detail-grid">
-              <dt>고정 시각</dt>
+              <dt>기록한 시각</dt>
               <dd>{formatTimestamp(snapshot.captured_at, timezone)}</dd>
               {body.evidence?.evidence_number ? (
                 <>
@@ -280,24 +282,24 @@ export function SnapshotCard({ snapshot }: { snapshot: ProcessingSnapshot }) {
               ) : null}
               {keywords.length ? (
                 <>
-                  <dt>프로필 키워드</dt>
+                  <dt>기본 키워드</dt>
                   <dd>{[...keywords].sort(koCompare).join(", ")}</dd>
                 </>
               ) : null}
               {kinds.length ? (
                 <>
-                  <dt>수집 계열</dt>
+                  <dt>수집 항목</dt>
                   <dd>{formatCount(kinds.length)}종</dd>
                 </>
               ) : null}
               {body.file ? (
                 <>
-                  <dt>스냅숏 파일</dt>
+                  <dt>기록 파일</dt>
                   <dd className="mono break-all">{body.file}</dd>
                 </>
               ) : null}
             </dl>
-            <table className="data-table dash-table" aria-label="처리 설정 스냅샷">
+            <table className="data-table dash-table" aria-label="처리 설정">
               <tbody>
                 {rows.map((row) => (
                   <tr key={row.key} data-key={row.key}>
@@ -337,26 +339,23 @@ export function ProblemsCard({ runId, problems }: { runId: string; problems: Run
               {group.items.map((item, index) => (
                 // biome-ignore lint/suspicious/noArrayIndexKey: problem items have no id; order is stable
                 <li key={index}>
-                  {item.step ? <span className="mono">{item.step}</span> : null} {item.message}
+                  {item.step_label ? <strong>{item.step_label}</strong> : null} {item.message}
                 </li>
               ))}
             </ul>
-            {group.count > group.items.length ? (
-              <p className="dash-note">
-                미리보기 {formatCount(group.items.length)}건 / 전체 {formatCount(group.count)}건
-              </p>
-            ) : null}
           </details>
-          <button
-            type="button"
-            className="button ghost"
-            aria-label={`${group.label_ko} 전체 보기 (${formatCount(group.count)}건)`}
-            onClick={() =>
-              openDialog("problems", { runId, reasonId: group.reason_id, reasonLabel: group.label_ko })
-            }
-          >
-            전체 보기
-          </button>
+          {group.more ? (
+            <button
+              type="button"
+              className="button ghost"
+              aria-label={`${group.label_ko} 전체 보기 (${formatCount(group.count)}건)`}
+              onClick={() =>
+                openDialog("problems", { runId, reasonId: group.reason_id, reasonLabel: group.label_ko })
+              }
+            >
+              전체 보기
+            </button>
+          ) : null}
         </li>
       ))}
     </ul>
@@ -374,7 +373,9 @@ export function UnanalyzedCard({ unanalyzed }: { unanalyzed: UnanalyzedSummary }
         <li key={group.reason_id} className="dash-unanalyzed-row">
           <span className="dash-problem-label">{group.label_ko}</span>{" "}
           <span className="badge muted">{formatCount(group.count)}건</span>{" "}
-          <span className="dash-note">없는 것: {group.missing_ko}</span>
+          <span className="dash-note">
+            {group.reason_id === "parser-partial" ? "이유" : "필요한 것"}: {group.missing_ko}
+          </span>
           {group.detail_ko?.length ? (
             <ul className="dash-unanalyzed-detail" aria-label={`${group.label_ko} 세부`}>
               {group.detail_ko.map((line) => (
@@ -479,7 +480,7 @@ export function CaseMemoCard({
             style={{ inlineSize: "auto", flex: 1 }}
             maxLength={200}
             value={authorValue}
-            placeholder="검사관"
+            placeholder="분석관"
             onChange={(event) => setAuthor(event.target.value)}
           />
           <ReasonButton

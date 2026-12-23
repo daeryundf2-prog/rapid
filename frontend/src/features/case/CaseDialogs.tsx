@@ -29,7 +29,6 @@ import { messageOf } from "./messageOf";
 import { ReasonButton } from "./ReasonButton";
 import { RunOptionsFields } from "./RunOptionsFields";
 import { caseRunBody, caseRunFormReason, DEFAULT_RUN_FORM, type RunForm, validateRunForm } from "./runForm";
-import { summarizeRunRequest } from "./runSummary";
 import { OUTPUT_BLOCKED_REASON, useOutputCheck } from "./useOutputCheck";
 import {
   CASE_TYPE_SUGGESTIONS,
@@ -249,7 +248,7 @@ const EDIT_FIELDS: Array<{ key: keyof CaseInfoForm; label: string; max: number }
   { key: "caseNumber", label: "사건 번호", max: 100 },
   { key: "name", label: "사건명", max: 200 },
   { key: "caseType", label: "사건 유형", max: 100 },
-  { key: "examiner", label: "검사관", max: 200 },
+  { key: "examiner", label: "분석관", max: 200 },
   { key: "requester", label: "의뢰처", max: 200 },
   { key: "organization", label: "소속", max: 200 },
 ];
@@ -452,7 +451,6 @@ export function AddRunDialog({
   const evidenceId = evidence.some((item) => item.citation_id === picked) ? picked : "";
   const chosen = evidence.find((item) => item.citation_id === evidenceId);
   const body = caseRunBody(form, evidenceId);
-  const summary = summarizeRunRequest(body as unknown as Record<string, unknown>);
   const output = useOutputCheck({
     roots: chosen ? [chosen.path] : [],
     outputDir: form.outputDir.trim() || (detail.data?.case_root ?? ""),
@@ -530,16 +528,6 @@ export function AddRunDialog({
         idPrefix={`${id}-run`}
         output={output.verdict}
       />
-      <table className="data-table dash-table" aria-label="처리 옵션 요약">
-        <tbody>
-          {summary.map((row) => (
-            <tr key={row.key}>
-              <th scope="row">{row.label}</th>
-              <td>{row.value}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
       {start.error ? <ErrorText>{messageOf(start.error)}</ErrorText> : null}
     </Modal>
   );
@@ -601,7 +589,7 @@ export function ProblemsDialog({
               {group.items.map((item, index) => (
                 // biome-ignore lint/suspicious/noArrayIndexKey: problem items have no id; order is stable
                 <tr key={index}>
-                  <td className="mono">{item.step || "—"}</td>
+                  <td>{item.step_label || "—"}</td>
                   <td>{LEVEL_LABEL[item.level] ?? item.level}</td>
                   <td className="break-all">{item.message}</td>
                 </tr>

@@ -94,8 +94,15 @@ const problems = {
       count: 3,
       steps: [],
       items: [
-        { source: "warning", step: "artifacts-recent-files", level: "warning", message: "행 단위 절단 10행" },
+        {
+          source: "warning",
+          step: "artifacts-recent-files",
+          step_label: "최근 파일·LNK",
+          level: "warning",
+          message: "행 단위 절단 10행",
+        },
       ],
+      more: false,
     },
     {
       reason_id: "no-rows",
@@ -106,9 +113,11 @@ const problems = {
       items: Array.from({ length: 20 }, (_, i) => ({
         source: "warning",
         step: `artifacts-k${i}`,
+        step_label: `수집기 ${i}`,
         level: "notice",
         message: `No k${i} artifact rows were collected.`,
       })),
+      more: true,
     },
   ],
   unanalyzed: {
@@ -116,7 +125,7 @@ const problems = {
     groups: [
       {
         reason_id: "parser-partial",
-        label_ko: "일부만 해석한 파서",
+        label_ko: "일부만 읽은 자료",
         count: 3,
         missing_ko: "건너뛴 항목 해석",
       },
@@ -259,7 +268,7 @@ describe("접수 case cards (Q-X1/Q-X3/Q-X4)", () => {
     expect(post?.body).toEqual({ text: "USB 2개 확인", author: "홍길동" });
   });
 
-  it("shows 처리 설정 스냅샷 · 처리 문제 and the run ID on the 처리 stage", async () => {
+  it("shows 처리 설정 · 처리 문제 and the run ID on the 처리 stage", async () => {
     mockFetch(routes(true));
     renderProcess();
     expect(screen.getByTestId("process-run-id").textContent).toBe("r1");
@@ -271,7 +280,7 @@ describe("접수 case cards (Q-X1/Q-X3/Q-X4)", () => {
     });
     expect(within(snapshot).getByText("처리 작업 시작 시 케이스에 고정된 처리 옵션입니다.")).toBeTruthy();
     // One summary line; the 18-row table folds under 설정 전체 보기 (F6) and renders only when open.
-    expect(within(snapshot).getByText(/^처리 모드 .+, 수집 계열 2종, 프로필 키워드 2개/)).toBeTruthy();
+    expect(within(snapshot).getByText(/^처리 모드 .+, 수집 항목 2종, 기본 키워드 2개/)).toBeTruthy();
     const details = within(snapshot)
       .getByText(/설정 전체 보기/)
       .closest("details") as HTMLDetailsElement;
@@ -287,7 +296,10 @@ describe("접수 case cards (Q-X1/Q-X3/Q-X4)", () => {
     expect(within(problemCard).getByText("경고 3 · 알림 22")).toBeTruthy();
     const preview = within(problemCard).getByRole("list", { name: "수집된 행 없음 미리보기" });
     expect(within(preview).getAllByRole("listitem")).toHaveLength(20);
-    expect(within(problemCard).getByText("미리보기 20건 / 전체 22건")).toBeTruthy();
+    // Internal step codes are never on screen, and a group that is shown whole has no 전체 보기.
+    expect(problemCard.textContent).toContain("수집기 0");
+    expect(problemCard.textContent).not.toContain("artifacts-");
+    expect(within(problemCard).getAllByRole("button", { name: /전체 보기/ })).toHaveLength(1);
     fireEvent.click(within(problemCard).getByRole("button", { name: "수집된 행 없음 전체 보기 (22건)" }));
     expect(useCaseDialogs.getState().target).toMatchObject({ runId: "r1", reasonId: "no-rows" });
   });
@@ -329,7 +341,7 @@ describe("접수 case cards (Q-X1/Q-X3/Q-X4)", () => {
     mockFetch(routes(true));
     renderWithQuery(<CaseDashboard runId="r1" />);
     const todo = await screen.findByTestId("dash-todo");
-    await within(todo).findByText(/지금 먼저 할 일이 없습니다/);
+    await within(todo).findByText("처리 문제를 확인하세요: 경고 3");
     expect(within(todo).queryByText(/증거 무결성이 깨졌습니다/)).toBeNull();
   });
 
@@ -374,12 +386,12 @@ describe("접수 case cards (Q-X1/Q-X3/Q-X4)", () => {
     expect(within(card).getByText("10건")).toBeTruthy();
     await waitFor(() => expect(within(card).getByTestId("unanalyzed")).toBeTruthy());
     const list = within(card).getByTestId("unanalyzed");
-    expect(within(list).getByText("일부만 해석한 파서")).toBeTruthy();
-    expect(within(list).getByText("없는 것: 건너뛴 항목 해석")).toBeTruthy();
+    expect(within(list).getByText("일부만 읽은 자료")).toBeTruthy();
+    expect(within(list).getByText("이유: 건너뛴 항목 해석")).toBeTruthy();
     expect(within(list).getByText("파서 오류 - 파일 손상·형식 불일치")).toBeTruthy();
-    expect(within(list).getByText("없는 것: 손상 복구·전용 도구")).toBeTruthy();
+    expect(within(list).getByText("필요한 것: 손상 복구·전용 도구")).toBeTruthy();
     expect(within(list).getByText("암호 걸린 문서")).toBeTruthy();
-    expect(within(list).getByText("없는 것: 문서 암호")).toBeTruthy();
+    expect(within(list).getByText("필요한 것: 문서 암호")).toBeTruthy();
     expect(calls.some((call) => call.url === "/api/runs/r1/problems?limit=20")).toBe(true);
   });
 });

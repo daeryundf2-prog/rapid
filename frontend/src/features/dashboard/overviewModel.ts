@@ -8,6 +8,7 @@ import type { ReviewCounts, ReviewMapMark } from "../../api/caseDb";
 import type { RunProblems } from "../../api/cases";
 import type { BriefingLine } from "../../api/dashboard";
 import type { CanonicalCounts, RunSummary } from "../../api/runs";
+import { problemCountText } from "../../components/RunFailure";
 import {
   formatTimestamp,
   startOfDayMs,
@@ -52,11 +53,6 @@ export interface TodoInput {
   marks: readonly ReviewMapMark[] | undefined;
   /** The review-map stopped at its limit: mark-based counts are bounds, not exact. */
   marksTruncated?: boolean;
-}
-
-// WHY: processing warnings and notices are not evidence questions; only errors reach the first screen.
-export function processingErrors(problems: RunProblems | undefined): number {
-  return problemCount(problems, "error");
 }
 
 export function problemCount(problems: RunProblems | undefined, level: string): number {
@@ -126,13 +122,14 @@ export function todoItems(input: TodoInput): TodoItem[] {
       severity: "warn",
     });
   }
-  const errors = processingErrors(input.problems);
-  if (errors > 0) {
+  const errors = problemCount(input.problems, "error");
+  const problems = problemCountText({ error: errors, warning: problemCount(input.problems, "warning") });
+  if (problems) {
     items.push({
       id: "problems",
-      text: `처리 오류 ${formatCount(errors)}건이 있습니다`,
+      text: `처리 문제를 확인하세요: ${problems}`,
       action: "처리 화면에서 보기",
-      severity: "warn",
+      severity: errors ? "warn" : "info",
     });
   }
   // A truncated review-map misses marks: fewer verdicts seen (unreviewed is an upper bound) and

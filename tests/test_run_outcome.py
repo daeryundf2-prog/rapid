@@ -209,7 +209,7 @@ class RecordedMessageTests(unittest.TestCase):
                 self.assertEqual(summary["steps"][0]["warning_messages"], ["수집된 행 없음"])
                 problems = client.get(f"/api/runs/{run_id}/problems").json()["groups"]
             messages = {item["message"] for group in problems for item in group["items"]}
-            self.assertEqual(messages, {"수집된 행 없음", "Unlisted sentence.", "History: 다른 프로그램이 데이터베이스를 쓰고 있습니다 다시 실행하세요."})
+            self.assertEqual(messages, {"다음 1개 항목은 확인했으나 증거에서 해당 기록을 찾지 못했습니다: 브라우저(캐시·WebCache 포함).", "Unlisted sentence.", "History: 다른 프로그램이 데이터베이스를 쓰고 있습니다 다시 실행하세요."})
             self.assertEqual(store.get(run_id).summary["warnings"][0]["message"], english)
 
 

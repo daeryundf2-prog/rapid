@@ -7,6 +7,7 @@ import type { ViewerTarget } from "../../../../contracts/viewer";
 import { serializeRoute } from "../../../../router";
 import { shownPath } from "../../../../state/evidenceView";
 import { useRuns } from "../../../../state/hooks";
+import { useCaseLinks } from "../../../case/caseLink";
 import { dispatchCommand, useCommandContext } from "../../adapter";
 import { ROWS_FOR_SOURCE_COMMAND } from "../../commands";
 import { evidenceInfo, RECOVERY_LABELS } from "../../evidenceInfo";
@@ -125,6 +126,7 @@ export function EvidenceTail({
 }) {
   const ctx = useCommandContext();
   const { currentRun } = useRuns();
+  const link = useCaseLinks((state) => state.byRun[target.runId]);
   const evidenceFacts = evidenceInfo(row);
   // Decoded records carry their byte range (EVTX record offset …) when no recovery offset exists.
   const info = { ...evidenceFacts, offset: evidenceFacts.offset ?? recordByteRange(row)?.offset ?? null };
@@ -178,7 +180,6 @@ export function EvidenceTail({
           {info.recovery === RECOVERY_LABELS.carving && info.offset !== null
             ? ` · 오프셋 0x${info.offset.toString(16).toUpperCase()}`
             : null}
-          {info.sourceId ? <span className="mono"> ({info.sourceId})</span> : null}
         </>
       ),
     },
@@ -209,8 +210,9 @@ export function EvidenceTail({
       missing: null,
       value: (
         <span className="mono viewer-break">
-          {target.runId}
-          {currentRun ? ` · ${runDisplayName(currentRun)}` : ""}
+          {[link?.evidenceNumber || target.runId, currentRun ? runDisplayName(currentRun) : ""]
+            .filter(Boolean)
+            .join(" · ")}
         </span>
       ),
     },

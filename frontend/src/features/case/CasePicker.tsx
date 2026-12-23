@@ -81,7 +81,7 @@ export function CasePicker({ currentRunId, onClose }: { currentRunId: string | n
       {runs.isError && <ErrorText>처리 작업 목록을 불러오지 못했습니다.</ErrorText>}
       {cases.isError && <ErrorText>케이스 목록을 불러오지 못했습니다.</ErrorText>}
       {!loading && sortedCases.length === 0 && loose.length === 0 && (
-        <p>열린 케이스가 없습니다. 케이스 만들기 또는 케이스 없이 빠른 처리 작업으로 시작하세요.</p>
+        <p>열린 케이스가 없습니다. 케이스 만들기 또는 케이스 없이 바로 처리으로 시작하세요.</p>
       )}
       {sortedCases.length > 0 && (
         <ul className="case-tree" aria-label="케이스 › 증거 › 처리 작업">

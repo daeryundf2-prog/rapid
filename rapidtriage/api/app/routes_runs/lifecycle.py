@@ -13,6 +13,7 @@ from ....core.e01_lazy import ensure_lazy_trees_below
 from ....core.jobs import (
     ACTIVE_JOB_STATUSES,
     RunControlConflict,
+    RunJob,
     RunJobStore,
     RunOutputDirBusy,
 )
@@ -92,6 +93,14 @@ def compact_run_progress(progress: Mapping[str, object] | None) -> dict[str, obj
 
 def register_lifecycle_routes(router: APIRouter, store: RunJobStore, run_waits: RunWaits) -> None:
     """Create, import, list, read, remove, cancel and retry runs."""
+    counted: dict[str, tuple[object, dict[str, int]]] = {}
+
+    def problem_counts(job: RunJob) -> dict[str, int]:
+        summary, counts = counted.get(job.run_id, (None, {}))
+        if summary is not job.summary:
+            counts = problem_level_counts(job.summary or {})
+            counted[job.run_id] = (job.summary, counts)
+        return counts
 
     @router.post("/api/runs", status_code=202)
     async def create_run(request: RunCreateRequest) -> dict[str, Any]:
@@ -149,7 +158,7 @@ def register_lifecycle_routes(router: APIRouter, store: RunJobStore, run_waits: 
             row.update(cross_case_eligibility(job))
             row["search_index_available"] = search_index_available(job)
             if job.summary is not None:
-                row["problem_counts"] = problem_level_counts(job.summary)
+                row["problem_counts"] = problem_counts(job)
             if job.status in PROGRESS_RUN_STATUSES:
                 # Compact live progress for the run card (full payload on
                 # GET /api/runs/{run_id}); finished runs skip the file read.

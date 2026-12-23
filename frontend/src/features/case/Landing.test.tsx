@@ -47,14 +47,14 @@ describe("landing card (visual-polish S10)", () => {
     expect(links[0]?.getAttribute("href")).toBe(`#/case/run-${LANDING_RECENT_COUNT + 1}aaaaaaa/intake`);
   });
 
-  it("start actions: 케이스 만들기 first, the quick run labelled 케이스 없이 빠른 처리 작업 (E1)", () => {
+  it("start actions: 케이스 만들기 first, the quick run labelled 케이스 없이 바로 처리 (E1)", () => {
     const unregister = registerCaseCommands({ reportCandidates: undefined });
     renderWithQuery(<Landing />);
     const names = screen
       .getAllByRole("button")
       .map((button) => button.textContent?.trim())
       .filter(Boolean);
-    expect(names.slice(0, 4)).toEqual(["케이스 만들기", "케이스 열기", "케이스 없이 빠른 처리 작업", "샘플"]);
+    expect(names.slice(0, 4)).toEqual(["케이스 만들기", "케이스 열기", "케이스 없이 바로 처리", "샘플"]);
     unregister();
   });
 
