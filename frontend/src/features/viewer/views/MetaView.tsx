@@ -4,7 +4,7 @@ import type { GridRow } from "../../../contracts/collection";
 import type { ViewerTarget } from "../../../contracts/viewer";
 import { useTimezone } from "../../../state/hooks";
 import { evidenceTime } from "../../../utils/time";
-import { REVIEW_LABELS } from "../../grid/columns/common";
+import { REVIEW_LABELS, rowTimeZone } from "../../grid/columns/common";
 import { NTFS_EMPTY_HINT, NTFS_RUN_COMMAND } from "../../grid/columns/files";
 import { EmptyHintLink } from "../../grid/EmptyHintLink";
 import { noteKey, useSessionNote } from "../../grid/sessionNotes";
@@ -103,7 +103,12 @@ export function MetaView({
           ))}
           {row?.timestamp ? (
             <Fact term="행 시각">
-              <TimeValue value={row.timestamp} label="행 시각" runId={target.runId} />
+              <TimeValue
+                value={row.timestamp}
+                label="행 시각"
+                sourceZone={rowTimeZone(row)}
+                runId={target.runId}
+              />
             </Fact>
           ) : null}
           {ntfs?.entries.map(([key, value]) => (

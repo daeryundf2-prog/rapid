@@ -40,7 +40,7 @@ the joined row (none without the join; the ``/files`` route resolves it per row 
 ``ntfs_time``), else ``modified_at``; timeline = ``timestamp``. A row without a parseable time
 never passes a time condition, nor does a time the ``tz`` cannot represent (year 1 / 9999 edges).
 A wall clock whose zone the evidence does not establish -- offset-free ``YYYY-MM-DD[T ]HH:MM:SS``
-text whose zone label (timeline ``timezone``, else ``details.timestamp_timezone``) is one of
+text whose zone label (timeline ``timezone``, files ``fs_timezone``, else ``details.timestamp_timezone``) is one of
 ``LOCAL_TIMEZONE_LABELS`` such as ``local-unknown`` -- never passes ``from``/``to``, and the clock
 conditions read its written weekday and hour, never shifted into ``tz`` (the console's
 ``rowWallClock``). Any other row time without an offset (naive text) is read as UTC -- never in
@@ -315,7 +315,7 @@ def row_reading(
     if collection == "files":
         fs_time = row.get("fs_modified_at")
         if _scalar(fs_time):
-            return parse_moment(fs_time), False
+            return parse_moment(fs_time), _wall_clock(fs_time, row.get("fs_timezone"))
         if row.get("modified_at_origin") == "acquisition-copy":
             ntfs = row.get("ntfs")
             if isinstance(ntfs, Mapping):

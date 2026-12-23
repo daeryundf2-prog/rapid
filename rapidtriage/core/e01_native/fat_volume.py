@@ -15,10 +15,11 @@ from __future__ import annotations
 import datetime as dt
 import struct
 from array import array
+from bisect import bisect_right
 from collections import OrderedDict
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, replace
-from typing import Any
+from typing import Any, NamedTuple
 
 from .media import NativeImageError
 
@@ -39,6 +40,9 @@ _ATTR_LONG_NAME_MASK = 0x3F
 _ATTR_RESERVED = 0xC0
 _FREE_ENTRY = 0xE5
 _LAST_LONG_ENTRY = 0x40
+_LOWER_CASE_BASE, _LOWER_CASE_EXTENSION = 0x08, 0x10
+"""Bits of DIR_NTRes. The specification only reserves the byte; Windows NT and later keep an 8.3 name typed
+in small letters there instead of writing a long name (seen in DFTT image 5 and NIST Data Leakage medium 2)."""
 _MAX_LONG_ENTRIES = 20  # WHY: the specification allows 255 characters, 13 per entry
 _FAT32_ENTRY_MASK = 0x0FFF_FFFF
 _BITLOCKER_TO_GO = (424, bytes.fromhex("3bd66749292ed84a8399f6a339e3d001"))
@@ -46,9 +50,12 @@ _BITLOCKER_TO_GO = (424, bytes.fromhex("3bd66749292ed84a8399f6a339e3d001"))
 
 COPY_BYTES = 4 << 20
 _DIRECTORY_CHUNK_BYTES = 32 << 10
+_DIRECTORY_HEAD_BYTES = 1 << 10  # WHY: the exFAT specification allows sets of 19 entries of 32 bytes
 _MAX_FAT_DIRECTORY_BYTES = 65_536 * ENTRY_BYTES
 _TABLE_PAGE_BYTES = 64 << 10
 _TABLE_PAGES = 64
+
+_EPOCH = dt.datetime(1980, 1, 1)
 
 Run = tuple[int, int]
 """``(first cluster, cluster count)`` of consecutive clusters."""
@@ -78,6 +85,10 @@ class FatTime:
         if self.utc_offset_minutes is None:
             return self.local
         return self.local.replace(tzinfo=dt.timezone(dt.timedelta(minutes=self.utc_offset_minutes)))
+
+    def seconds(self) -> float:
+        """Order of the times of one volume; a time without a recorded zone is taken as it stands."""
+        return (self.local - _EPOCH).total_seconds() - 60 * (self.utc_offset_minutes or 0)
 
     def unix_ns(self) -> int:
         """Nanoseconds since 1970 UTC; without a recorded zone, the wall clock read in this PC's zone."""
@@ -117,6 +128,10 @@ class FatNode:
     """exFAT ValidDataLength: bytes past it were never written and read as zeros."""
     first_cluster_doubtful: bool = False
     """Deleted FAT32 entry whose high cluster word is zero on a volume that needs it."""
+    label_entry: bool = False
+    """A FAT volume label entry that has content, which the specification forbids and Windows does not show."""
+    checksum_failed: bool = False
+    """Deleted exFAT entry set whose checksum no longer holds; only its name is confirmed, by the name hash."""
 
     @property
     def segment(self) -> int:
@@ -129,6 +144,9 @@ class ClusterMap:
 
     def __init__(self, last_cluster: int) -> None:
         self._bits = bytearray((last_cluster >> 3) + 1)
+
+    def holds(self, cluster: int) -> bool:
+        return bool(self._bits[cluster >> 3] >> (cluster & 7) & 1)
 
     def claim(self, start: int, count: int) -> bool:
         """Mark ``count`` clusters from ``start``; False (nothing marked) when any already was."""
@@ -148,6 +166,31 @@ class ClusterMap:
         bits[last] |= tail
         bits[first + 1 : last] = b"\xff" * between
         return True
+
+
+class ClusterOwners:
+    """When the existing file or folder that holds a cluster was created."""
+
+    def __init__(self) -> None:
+        self._starts, self._ends, self._created = array("I"), array("I"), array("d")
+        self._sorted = True
+
+    def add(self, start: int, count: int, created: FatTime | None) -> None:
+        self._sorted = self._sorted and (not self._starts or start > self._starts[-1])
+        self._starts.append(start)
+        self._ends.append(start + count)
+        self._created.append(0.0 if created is None else created.seconds())
+
+    def newer(self, cluster: int, moment: FatTime | None) -> bool:
+        """Whether the owner of ``cluster`` is known to have been created after ``moment``."""
+        if not self._sorted:
+            order = sorted(range(len(self._starts)), key=self._starts.__getitem__)
+            self._starts, self._ends, self._created = (
+                array(column.typecode, map(column.__getitem__, order)) for column in (self._starts, self._ends, self._created)
+            )
+            self._sorted = True
+        index = bisect_right(self._starts, cluster) - 1
+        return index >= 0 and cluster < self._ends[index] and moment is not None and self._created[index] > moment.seconds()
 
 
 class ClusterTable:
@@ -190,6 +233,15 @@ class ClusterTable:
         return entries[index] & self._mask
 
 
+class EarlierEntry(NamedTuple):
+    """A file as an older state of a write-once disc shows it."""
+
+    node: FatNode
+    path: str
+    current_path: str
+    """Where the same content is now or was shown last under another name; empty when nowhere."""
+
+
 class FatFamilyVolume:
     """What FAT12/16/32 and exFAT have in common: a cluster heap and a table that chains its clusters."""
 
@@ -205,6 +257,7 @@ class FatFamilyVolume:
         self._handle = handle
         self._base = base
         self._size = min(size, int(handle.get_media_size()) - base)
+        self.owners = ClusterOwners()
         self.cluster_size = 0
         self.last_cluster = 1
         self._heap_offset = 0
@@ -281,6 +334,7 @@ class FatFamilyVolume:
         for start, count in self.runs(node):
             if not claims.claim(start, count):
                 raise FatEntryError(CHAIN_LOOP if self._loops(node) else CROSS_LINKED)
+            self.owners.add(start, count, node.created)
             yield start, count
 
     def _loops(self, node: FatNode) -> bool:
@@ -328,18 +382,74 @@ class FatFamilyVolume:
     def recoverable_runs(self, node: FatNode) -> tuple[list[Run], int, str]:
         """``(runs, clusters, method)`` still free of the content a deleted ``node`` had.
 
-        Deletion frees the chain, so the content is assumed to have been stored consecutively from the
-        first cluster. The run stops at the first cluster another file holds now.
+        Deletion frees the chain, so the content is assumed to have been stored in the first free clusters
+        from its first one on. A cluster another file holds now is passed over when that file is older, since
+        it was in the way when this one was written; a newer file has overwritten the rest, so the content
+        ends there, as it does for a file recorded as contiguous.
         """
         first, needed = node.first_cluster, self.clusters_for(node.size)
         if not 2 <= first <= self.last_cluster or needed > self.last_cluster - 1:
             raise FatEntryError(OUT_OF_VOLUME)
-        limit = min(needed, self.last_cluster - first + 1)
-        free = 0
-        while free < limit and not self.allocated(first + free):
-            free += 1
-        method = "contiguous-recorded" if node.contiguous else "contiguous-assumed"
-        return [(first, free)] if free else [], free, method
+        runs: list[Run] = []
+        taken, cluster = 0, first
+        while taken < needed and cluster <= self.last_cluster:
+            if self.allocated(cluster):
+                if not runs or node.contiguous or self.owners.newer(cluster, node.created):
+                    break
+                cluster += 1
+                continue
+            start = cluster
+            while taken < needed and cluster <= self.last_cluster and not self.allocated(cluster):
+                cluster += 1
+                taken += 1
+            runs.append((start, cluster - start))
+        method = "contiguous-recorded" if node.contiguous else "contiguous-assumed" if len(runs) < 2 else "next-free-assumed"
+        return runs, taken, method
+
+    def deleted_content(self, node: FatNode) -> tuple[Iterator[bytes], int, str]:
+        """``(content, bytes, method)`` of a deleted ``node``; no bytes when nothing of it is left."""
+        runs, clusters, method = self.recoverable_runs(node)
+        size = min(node.size, clusters * self.cluster_size)
+        return self.read_runs(runs, size if node.valid_size is None else min(size, node.valid_size)), size, method
+
+    def earlier_entries(self) -> Iterator[EarlierEntry]:
+        """Files that only an older state of the volume shows; FAT and exFAT keep none."""
+        return iter(())
+
+    def orphan_directories(self, known: ClusterMap, tick: Callable[[], None]) -> Iterator[tuple[int, bool]]:
+        """``(cluster, foreign)`` of the free clusters, none of them in ``known``, that begin a directory no
+        entry on the volume names. A quick format or a reused parent folder leaves them; all of the free space
+        is read. ``foreign``: from a file system formatted differently, so its cluster numbers mean nothing here.
+        """
+        whole = self.cluster_size < _DIRECTORY_CHUNK_BYTES
+        head_bytes = min(_DIRECTORY_HEAD_BYTES, self.cluster_size)
+        step = max(1, COPY_BYTES // self.cluster_size)
+        for base in range(2, self.last_cluster + 1, step):
+            tick()
+            clusters = range(base, min(base + step, self.last_cluster + 1))
+            wanted = [cluster for cluster in clusters if not known.holds(cluster) and not self.allocated(cluster)]
+            if not wanted:
+                continue
+            offset = self.cluster_offset(base)
+            data = self._try_read(offset, len(clusters) * self.cluster_size) if whole else None
+            for cluster in wanted:
+                if isinstance(data, bytes):
+                    start = (cluster - base) * self.cluster_size
+                    head = data[start : start + head_bytes]
+                else:
+                    head = self._try_read(self.cluster_offset(cluster), head_bytes)
+                foreign = self._foreign_directory(head, cluster) if isinstance(head, bytes) else None
+                if foreign is not None:
+                    yield cluster, foreign
+
+    def _foreign_directory(self, head: bytes, cluster: int) -> bool | None:
+        """``foreign`` of the directory that ``head``, the first bytes of a free cluster, starts; None when it
+        need not be one."""
+        raise NotImplementedError
+
+    def orphan_entries(self, cluster: int) -> tuple[Iterator[FatNode | FatEntryError], bool]:
+        """Entries of a directory found by ``orphan_directories``, and whether they are known to be all it had."""
+        raise NotImplementedError
 
     def entries(self, directory: FatNode | None, claims: ClusterMap) -> Iterator[FatNode | FatEntryError]:
         """Entries of ``directory`` (None: the root), deleted ones included. An unusable entry is given as its error."""
@@ -443,11 +553,16 @@ def _valid_short_name(name: bytes) -> bool:
     return name[0] != 0x20 and all(byte >= 0x20 or (index == 0 and byte == 0x05) for index, byte in enumerate(name))
 
 
-def _decode_short_name(name: bytes) -> str:
-    """``BASE.EXT``. The volume does not record the OEM code page; Korean Windows uses 949."""
+def _decode_short_name(name: bytes, case: int) -> str:
+    """``BASE.EXT`` in the ``case`` its entry records. The volume does not record the OEM code page; Korean
+    Windows uses 949."""
     if name[0] == 0x05:
         name = b"\xe5" + name[1:]
     base, extension = (part.rstrip(b" ").decode("cp949", "replace") for part in (name[:8], name[8:]))
+    if case & _LOWER_CASE_BASE:
+        base = base.lower()
+    if case & _LOWER_CASE_EXTENSION:
+        extension = extension.lower()
     return f"{base}.{extension}" if extension else base
 
 
@@ -511,6 +626,22 @@ class FatVolume(FatFamilyVolume):
             return iter(()), False
         return self._parse([(offset, data)], deleted=True), 0 in data[::ENTRY_BYTES]
 
+    def _foreign_directory(self, head: bytes, cluster: int) -> bool | None:
+        """The "." entry of a directory points to the directory itself; ".." follows with the same times."""
+        parent = head[ENTRY_BYTES : 2 * ENTRY_BYTES]
+        if (
+            not head.startswith(b".          ")
+            or not parent.startswith(b"..         ")
+            or not head[11] & parent[11] & ATTR_DIRECTORY
+            or head[13:18] != parent[13:18]
+        ):
+            return None
+        low, high = int.from_bytes(head[26:28], "little"), int.from_bytes(head[20:22], "little")
+        return (high << 16 | low if self._geometry.bits == 28 else low) != cluster
+
+    def orphan_entries(self, cluster: int) -> tuple[Iterator[FatNode | FatEntryError], bool]:
+        return self.deleted_entries(FatNode("", True, 0, cluster, self.cluster_offset(cluster), ATTR_DIRECTORY))
+
     def _parse(
         self, chunks: Iterable[tuple[int, bytes | FatEntryError]], *, root: bool = False, deleted: bool = False
     ) -> Iterator[FatNode | FatEntryError]:
@@ -534,8 +665,9 @@ class FatVolume(FatFamilyVolume):
                 preceding = long_entries[::-1]
                 long_entries.clear()
                 if mark == _FREE_ENTRY:
-                    if not attributes & (ATTR_VOLUME_ID | _ATTR_RESERVED):
-                        yield self._node(entry, base + position, self._erased_name(entry, preceding), deleted=True)
+                    if not attributes & (ATTR_VOLUME_ID | _ATTR_RESERVED) and _valid_short_name(b"?" + entry[1:11]):
+                        name = self._erased_name(entry, preceding)
+                        yield self._node(entry, base + position, name, deleted=True, erased=True)
                     continue
                 if entry[:11] in (b".          ", b"..         "):
                     continue
@@ -544,8 +676,12 @@ class FatVolume(FatFamilyVolume):
                 elif attributes & ATTR_VOLUME_ID:
                     if root:
                         self.volume_name = entry[:11].rstrip(b" ").decode("cp949", "replace")
+                    node = self._node(entry, base + position, _decode_short_name(entry[:11], 0), deleted=deleted)
+                    if node.size and node.first_cluster and not node.is_dir:
+                        node.label_entry = True
+                        yield node
                 else:
-                    name = self._stored_long_name(entry, preceding) or _decode_short_name(entry[:11])
+                    name = self._stored_long_name(entry, preceding) or _decode_short_name(entry[:11], entry[12])
                     yield self._node(entry, base + position, name, deleted=deleted)
 
     @staticmethod
@@ -573,13 +709,12 @@ class FatVolume(FatFamilyVolume):
             first = _erased_first_byte(entry[1:11], parts[0][13])
             if _valid_short_name(bytes((first,)) + entry[1:11]) and not 0x61 <= first <= 0x7A:
                 return _long_name(parts)
-        rest = entry[2:11] if entry[1] >= 0x81 else entry[1:11]
-        base, extension = rest[:-3], rest[-3:]
-        text = "?" + base.rstrip(b" ").decode("cp949", "replace")
-        suffix = extension.rstrip(b" ").decode("cp949", "replace")
-        return f"{text}.{suffix}" if suffix else text
+        base = entry[2:8] if entry[1] >= 0x81 else entry[1:8]
+        return "?" + _decode_short_name(base.ljust(8) + entry[8:11], entry[12])
 
-    def _node(self, entry: bytes, offset: int, name: str, *, deleted: bool) -> FatNode:
+    def _node(self, entry: bytes, offset: int, name: str, *, deleted: bool, erased: bool = False) -> FatNode:
+        """``erased``: the entry itself carries the deletion mark, which some systems accompany by zeroing
+        the high cluster word; an entry left in the free cluster of a deleted folder may not."""
         ten_ms, created_time, created_date, accessed_date, high, time, date, low, size = struct.unpack_from(
             "<BHHHHHHHI", entry, 13
         )
@@ -597,5 +732,5 @@ class FatVolume(FatFamilyVolume):
             modified=decode_time(date, time),
             accessed=accessed and replace(accessed, date_only=True),
             deleted=deleted,
-            first_cluster_doubtful=deleted and fat32 and not high and self.last_cluster > 0xFFFF,
+            first_cluster_doubtful=erased and fat32 and not high and self.last_cluster > 0xFFFF,
         )

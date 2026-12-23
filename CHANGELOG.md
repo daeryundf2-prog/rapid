@@ -53,10 +53,10 @@
 - FAT12, FAT16, FAT32 and exFAT partitions of E01 and raw images (USB sticks, SD cards, dashcam
   cards) are extracted without Sleuth Kit, also when the media has no partition table or the raw
   image is split into parts. Raw images with an NTFS partition no longer need Sleuth Kit either.
-  Korean long names, 8.3 names (read as code page 949), volume label and file times are kept.
-  Deleted files are recovered on the assumption that their content was stored contiguously and are
-  marked as such. FAT times carry no time zone: `_system/fat_entries.jsonl` lists them as stored, and
-  the report says which zone the copies' file times were read in. Damaged entries (looping or shared
+  Korean long names, 8.3 names (read as code page 949, in the case Windows recorded), volume label and
+  file times are kept. Deleted files are recovered on the assumption that their content was stored in
+  the next free clusters and are marked as such. Files of a quick-formatted stick, or of a folder whose
+  parent is gone, are found in the free space. Logical drives of an extended partition are listed. Damaged entries (looping or shared
   cluster chains, sizes past the volume, unreadable sectors) are skipped, counted and named in the
   warnings. A BitLocker To Go stick is named as encrypted: only its unencrypted reader files are there.
 - Mails that Windows Search indexed are read from `Windows.edb` (Windows 7 to 10) and `Windows.db`
@@ -79,6 +79,20 @@
   the sync folder, finished uploads, downloads and deletions, share requests, and uploads without a
   recorded end, with the log's own time zone, the file's MD5 and modified time where logged. Lines in
   an unknown format are counted on the client's inventory row.
+- The FAT and exFAT reader was compared with Sleuth Kit on 17 public images of real sticks, camera cards
+  and test volumes (7,363 files). From the NIST Data Leakage media it returns all 5 documents of the
+  exFAT stick and all 17 deleted documents of the quick-formatted FAT32 stick, equal by SHA-1. See
+  `docs/public-image-validation.md` for the differences.
+- Files deleted from a FAT or exFAT volume are marked as deleted in the file list, timeline and case
+  database, with their old path and stored times. Deleted files whose content is gone are listed with
+  name, size and times. An old name left by a rename is not counted as a deleted file.
+- FAT times carry no time zone. The file list, timeline, report and console show them as written
+  (현지(미확정)) and never shift them, and a last access is shown as a date.
+- UDF and ISO 9660 discs (E01, raw and `.iso`) are extracted without external tools. Files deleted or
+  renamed on a CD-R written like a USB stick, or left out of a later session, are recovered from the
+  records the disc still holds, with name, times and content as they were. From the NIST Data Leakage
+  CD-R all 17 deleted documents are recovered, equal by SHA-1. Discs with a sparing table (some CD-RW,
+  DVD-RW and DVD-RAM) are refused with the reason.
 - The run report names the partitions of an image that were not extracted. An image with NTFS and
   FAT partitions still extracts the NTFS one unless a start sector is given.
 - 메일 is an entry of its own in the console tree and a tile on the intake page. It counts every

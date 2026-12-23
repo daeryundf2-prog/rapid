@@ -27,6 +27,7 @@ from ...core.collection_index import scratch_outside
 from ...core.compare import stable_payload_sha256  # noqa: F401 - re-exported
 from ...core.disk_image import (
     discover_split_image_parts,
+    is_disc_image_path,
     is_raw_image_path,
     missing_raw_image_tools,
     native_raw_filesystems,
@@ -302,6 +303,10 @@ def _approved_image_blocker(path: Path, identities: Mapping[str, FileIdentity]) 
                     return ""
     elif is_archive_image_path(path):
         missing = missing_archive_image_tools(path.suffix)
+        if missing:
+            with approved_image(path, identities) as image_path:
+                if is_disc_image_path(image_path):
+                    return ""
     elif is_virtual_disk_path(path):
         missing = missing_virtual_disk_tools(path.suffix)
     else:

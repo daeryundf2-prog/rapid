@@ -10,18 +10,30 @@ from pathlib import Path
 
 from ..extraction_failures import (
     ADS_SOURCE_ID,
+    CONTENT_LOST_STATUSES,
+    FAT_ENTRY_SOURCE_ID,
     FLS_LISTING_NAME,
     LONG_PATH_SOURCE_ID,
     NATIVE_ADS_SOURCE_ID,
+    STATUS_ALLOCATED,
+    STATUS_EARLIER_STATE,
     ZERO_BYTE_SOURCE_ID,
     SidecarFile,
     extraction_stage_for_root,
+    fat_entry_times,
+    has_wall_clock,
     iso_to_epoch,
     iter_fls_listing,
 )
-from ..filetime import unix_ns_to_iso
+from ..filetime import UNDECLARED_WALL_CLOCK_TIMEZONE, unix_ns_to_iso
 from ..models import FileCandidate
-from ..recovery import CANDIDATE_KIND_EXISTING, build_recovery_record
+from ..recovery import (
+    CANDIDATE_KIND_DELETED_ENTRY,
+    CANDIDATE_KIND_EXISTING,
+    CANDIDATE_KIND_ORPHAN_RECORD,
+    CANDIDATE_KIND_PARTIAL_CORRUPT,
+    build_recovery_record,
+)
 from .categories import FileClassification, classify_file_categories
 
 WINDOWS_FILE_ATTRIBUTE_NAMES: tuple[tuple[int, str], ...] = (
@@ -95,6 +107,10 @@ def file_inventory_record(candidate: FileCandidate, *, reason: str) -> dict[str,
     mft_ref = candidate.recovery.get("mft_ref") if isinstance(candidate.recovery, Mapping) else None
     if mft_ref is not None:
         record["mft_ref"] = mft_ref
+    if candidate.fs_timezone:
+        record["fs_timezone"] = candidate.fs_timezone
+    if candidate.recovery.get("source_id") == FAT_ENTRY_SOURCE_ID:
+        record["recovery"] = candidate.recovery
     return record
 
 
@@ -321,6 +337,69 @@ def apply_listing_times(candidate: FileCandidate, listing: Mapping[str, object])
     if isinstance(attributes, list) and all(isinstance(item, str) for item in attributes):
         candidate.attributes = list(attributes)
         candidate.attributes_origin = TIME_ORIGIN_LISTING
+
+
+_FAT_DELETED_LIMITATION = (
+    "삭제된 파일입니다. 내용은 남은 시작 위치부터 비어 있는 자리에 차례로 저장됐다고 가정하고 복구한 것이며 확인되지 않았습니다."
+)
+_EARLIER_STATE_LIMITATION = (
+    "디스크에 남은 이전 상태의 기록에서 복구한 파일입니다. 지금 상태에는 없거나 내용이 바뀌었습니다. "
+    "경로, 시각, 내용은 그때 기록된 그대로입니다."
+)
+_FAT_CONTENT_LOST_LIMITATION = (
+    "삭제된 파일입니다. 저장 위치를 다른 파일이 쓰고 있거나 위치 기록이 없어 내용은 복구하지 못했고 이름, 크기, 시각만 있습니다."
+)
+
+
+def apply_fat_entry(candidate: FileCandidate, row: Mapping[str, object]) -> None:
+    """Fill times, attributes and deletion state from the FAT/exFAT reader's entry log."""
+    deleted = row["status"] != STATUS_ALLOCATED
+    times = fat_entry_times(row)
+    bits = int(str(row["attributes"]))
+    attributes = [name for bit, name in WINDOWS_FILE_ATTRIBUTE_NAMES if bits & bit]
+    apply_listing_times(candidate, {**times, "deleted": deleted, "attributes": attributes})
+    if has_wall_clock(times):
+        candidate.fs_timezone = UNDECLARED_WALL_CLOCK_TIMEZONE
+    if not deleted:
+        return
+    lost, recorded = row["status"] in CONTENT_LOST_STATUSES, row["status"] == STATUS_EARLIER_STATE
+    candidate.recovery = build_recovery_record(
+        CANDIDATE_KIND_PARTIAL_CORRUPT
+        if lost
+        else CANDIDATE_KIND_ORPHAN_RECORD
+        if row.get("orphan")
+        else CANDIDATE_KIND_DELETED_ENTRY,
+        subtype=row["status"],
+        confidence="high"
+        if recorded
+        else "low"
+        if lost or row["start_cluster_doubtful"] or row["checksum_failed"]
+        else "medium",
+        deletion_state=deletion_state_for(deleted),
+        source_id=FAT_ENTRY_SOURCE_ID,
+        source_path=candidate.path,
+        source_offset=row["directory_entry_offset"],
+        boundary_method=row.get("method"),
+        limitation=_FAT_CONTENT_LOST_LIMITATION if lost else _EARLIER_STATE_LIMITATION if recorded else _FAT_DELETED_LIMITATION,
+        extra={
+            "original_relative_path": row["source_path"],
+            "original_size": row["size"],
+            "recovered_size": row.get("recovered_bytes", 0),
+        },
+    )
+
+
+def build_fat_lost_candidate(root: Path, row: Mapping[str, object], categories: Sequence[str]) -> FileCandidate | None:
+    """FileCandidate of a deleted FAT/exFAT file of which only the directory entry is left."""
+    path = root.joinpath(*str(row["listed_path"]).split("/"))
+    pseudo_stat = os.stat_result((stat_module.S_IFREG | 0o644, 0, 0, 1, 0, 0, int(str(row["size"])), 0, 0, 0))
+    candidate = build_file_candidate(path, pseudo_stat, categories, root=root, time_origin=TIME_ORIGIN_LISTING)
+    if candidate is None:
+        return None
+    candidate.source_file_mtime = candidate.source_file_atime = candidate.source_file_ctime = None
+    apply_fat_entry(candidate, row)
+    candidate.modified_epoch = max(0.0, iso_to_epoch(candidate.fs_modified_at))
+    return candidate
 
 
 def load_listing_time_index(root: Path) -> dict[int, dict[str, object]]:

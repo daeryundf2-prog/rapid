@@ -5,10 +5,11 @@ from __future__ import annotations
 from collections.abc import Iterator, Mapping, Sequence
 from pathlib import Path
 
+from ..filetime import UNDECLARED_WALL_CLOCK_TIMEZONE
 from ..provider_progress import stage_tick
 from .builder import STAGE_CHECK_EVENTS
 from .stats import TimelineStats
-from .times import normalize_event_timestamp
+from .times import _has_explicit_offset, normalize_event_time
 
 FILE_EVENT_FIELDS: tuple[tuple[str, str], ...] = (
     ("fs_created_at", "created"),
@@ -67,20 +68,29 @@ def iter_file_events(
                 stats.copy_time_candidates += 1
         for field, label, raw in fields:
             event_type = f"file-{label}"
-            timestamp = normalize_event_timestamp(raw, stats=stats, event_type=event_type, field_path=f"files.{field}")
-            if timestamp is None:
+            normalized = normalize_event_time(
+                raw,
+                stats=stats,
+                event_type=event_type,
+                field_path=f"files.{field}",
+                timezone=str(candidate.get("fs_timezone") or "UTC"),
+            )
+            if normalized is None:
                 continue
+            timestamp, timezone, _source_timezone = normalized
+            # WHY: FAT stores the day of the last access only; midnight here is not a recorded time.
+            date_only = len(str(raw)) == len("2026-12-23")
             if file_times is not None and field in {"fs_modified_at", "modified_at"}:
                 file_times[path] = timestamp
             yield {
                 "timestamp": timestamp,
                 "timestamp_kind": label,
-                "timezone": "UTC",
+                "timezone": timezone,
                 "source": "files",
                 "event_type": event_type,
                 "path": path,
                 "input_file": str(input_path),
-                "summary": f"파일 {label}: {name}",
+                "summary": f"파일 {label}{' (날짜만 기록됨)' if date_only else ''}: {name}",
                 "details": {
                     "name": candidate.get("name"),
                     "extension": candidate.get("extension"),
@@ -92,6 +102,11 @@ def iter_file_events(
                 },
                 "record_key": f"file:{path}",
             }
+
+
+def _zone_label(timestamp: str) -> str:
+    """Zone of a time ``iter_file_events`` put in ``file_times``: only a wall clock has no offset there."""
+    return "UTC" if _has_explicit_offset(timestamp) else UNDECLARED_WALL_CLOCK_TIMEZONE
 
 
 def extract_document_candidate_events(
@@ -112,7 +127,7 @@ def extract_document_candidate_events(
             {
                 "timestamp": timestamp,
                 "timestamp_kind": "modified",
-                "timezone": "UTC",
+                "timezone": _zone_label(timestamp),
                 "source": "docs",
                 "event_type": "document-modified",
                 "path": path,
@@ -152,7 +167,7 @@ def extract_docs_events(
             {
                 "timestamp": timestamp,
                 "timestamp_kind": "modified",
-                "timezone": "UTC",
+                "timezone": _zone_label(timestamp),
                 "source": "docs",
                 "event_type": "document-keyword-hit",
                 "path": path,
