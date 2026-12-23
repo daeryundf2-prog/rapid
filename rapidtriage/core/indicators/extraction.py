@@ -76,7 +76,6 @@ def collect_indicators_from_artifact_records(
     are scanned once there instead of once per row.
     """
     head = {key: value for key, value in payload.items() if key != "artifacts"}
-    # The worker counts every scalar it is given; Python only needs those that can match.
     wanted = may_hold_indicator if batch is None else None
     nested_hits = list(iter_ioc_hit_contexts(head, pointer="", include_root=False))
     for pointer, value, context in iter_scalar_contexts(head, wanted=wanted):

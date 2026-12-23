@@ -133,8 +133,8 @@ def _write_hoisted_rows(
     """
     preview: list[object] = []
     builder.finish_types()
-    # WHY: 495,840 registry rows of a Windows 7 image are 1.5 GB before the type level is taken off and 0.7 GB
-    # after it; writing those once costs less than parsing the raw rows a second time.
+    # WHY: 495,840 registry rows of a Windows 7 image are 1.5 GB of JSONL before the type level is taken off and
+    # 0.6 GB in the end; writing the smaller rows once costs less than parsing the raw ones a second time.
     with raw_path.open("r", encoding="utf-8", buffering=_STREAM_BUFFER_BYTES) as raw, final_tmp.open(
         "w", encoding="utf-8", newline="\n", buffering=_STREAM_BUFFER_BYTES
     ) as stripped:

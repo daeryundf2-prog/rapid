@@ -53,8 +53,8 @@ __all__ = [
 ]
 
 _WS = " \t\r\n"
-# Everything up to the next bracket outside a string; a string cut off by the end of the buffer is left out.
 _FLAT = re.compile(r'''[^"{}\[\]]*(?:"[^"\\]*(?:\\.[^"\\]*)*"[^"{}\[\]]*)*''', re.DOTALL)
+"""Everything up to the next bracket outside a string; a string cut off by the end of the buffer is left out."""
 _NUMBER_TAIL = re.compile(r"[.eE][+-]?")
 _SPOOL_BUFFER_BYTES = 1 << 20
 _encode_row = json.JSONEncoder(separators=(",", ":")).encode

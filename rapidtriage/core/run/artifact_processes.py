@@ -39,7 +39,7 @@ if TYPE_CHECKING:
 ARTIFACT_PROCESSES_ENV = "RAPIDTRIAGE_ARTIFACT_PROCESSES"
 
 
-# WHY: measured on the 98,000 files of a Windows 7 image: the peaks of eight workers were 818, 797, 547, 462,
+# WHY: measured on the 98,000 evidence files of a Windows 7 image: the peaks of eight workers were 818, 797, 547, 462,
 # 453, 403, 365 and 314 MB, 520 on average. With 600 MB each and 300 MB for the run itself, the largest of them
 # together stay below the budget: 1.9 of 2 GB with two workers, 3.7 of 4 GB with six.
 WORKER_MEMORY_BYTES = 600 * 1024 * 1024
@@ -139,7 +139,7 @@ def init_worker(state: WorkerState, cancel: Mapping[str, Any] | None = None, rep
     # WHY: Ctrl+C reaches every process of the console; the run cancels its workers through their events, so
     # that the evidence rows written so far are kept.
     signal.signal(signal.SIGINT, signal.SIG_IGN)
-    # A run that is ended from outside must not leave workers that go on writing to its folder.
+    # WHY: a run that is ended from outside must not leave workers that go on writing artifacts to its folder.
     threading.Thread(target=_end_with_parent, name="rapidtriage-parent-watch", daemon=True).start()
     files.restore_output_dir_registrations(state.tool_output_dirs, state.run_output_dirs)
     collection_index.restore_e01_image_sources(state.image_sources)

@@ -276,7 +276,7 @@ def _run_artifacts_stage(
         memory_check=state.record_memory_cap,
         collector_options=options.collector_options,
         reuse_bindings=bindings,
-        # The fingerprint lists the first 5,000 files: a cut list means more than that.
+        # WHY: the fingerprint lists the first 5,000 evidence files; a cut list means more than that.
         large_evidence=bool(as_mapping(proof.fingerprint.get("summary")).get("truncated")),
         memory_cap_bytes=options.effective_memory_cap,
     )

@@ -230,7 +230,7 @@ class _ArtifactStage:
         while queue and self.use_processes:
             lost = self._drain_processes(queue, workers=self.max_workers)
             if lost and not self.worker_started:
-                # This PC does not let the run start worker processes.
+                # WHY: a PC whose security software ends every worker process still gets its artifacts, on threads.
                 self.use_processes = False
                 queue = [*lost, *queue]
                 break
@@ -245,7 +245,7 @@ class _ArtifactStage:
                 max_workers=self.max_workers, thread_name_prefix="rapidtriage-artifact",
                 initializer=collection_scopes.set, initargs=(collection_scopes.get(),),
             )
-            self._drain(executor, queue, workers=self.max_workers)
+            self._drain(executor, queue, max_workers=self.max_workers)
 
     def _drain_processes(self, queue: list[_QueuedKind], *, workers: int) -> list[_QueuedKind]:
         """:meth:`_drain` on a pool of worker processes; the providers left without a result when a worker died."""
@@ -259,7 +259,7 @@ class _ArtifactStage:
             max_workers=workers, mp_context=spawn,
             initializer=init_artifact_worker, initargs=(artifact_worker_state(), cancel_events, reports),
         )
-        lost = self._drain(executor, queue, workers=workers, cancel_events=cancel_events, reports=reports)
+        lost = self._drain(executor, queue, max_workers=workers, cancel_events=cancel_events, reports=reports)
         self.worker_started |= forward_reports(reports, self.progress)
         return lost
 
@@ -268,7 +268,7 @@ class _ArtifactStage:
         executor: Executor,
         queue: list[_QueuedKind],
         *,
-        workers: int,
+        max_workers: int,
         cancel_events: Mapping[str, Any] | None = None,
         reports: Any = None,
     ) -> list[_QueuedKind]:
@@ -281,10 +281,10 @@ class _ArtifactStage:
         futures: dict[Future, _QueuedKind] = {}
         lost: list[_QueuedKind] = []
         try:
-            # Run plan (P2 §3.3 b): only ``workers`` providers are submitted
+            # Run plan (P2 §3.3 b): only ``max_workers`` providers are submitted
             # at a time and the next queued one when a worker frees up, so a
             # skip/cancel of a queued task lands before it is ever submitted.
-            for _slot in range(workers):
+            for _slot in range(max_workers):
                 if not self._submit_next(executor, queue, futures):
                     break
             while futures:

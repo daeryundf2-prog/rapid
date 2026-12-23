@@ -2,14 +2,18 @@
 
 from __future__ import annotations
 
+import json
 import sqlite3
 import tempfile
+import unicodedata
 import unittest
 from contextlib import closing
 from pathlib import Path
 from unittest import mock
 
 from rapidtriage.core.case_db import parallel_fts
+from rapidtriage.core.case_db.database import run_import
+from rapidtriage.core.case_db.schema import register_case_db_functions
 from rapidtriage.core.docs import write_result
 from rapidtriage.core.run import persist
 
@@ -89,6 +93,62 @@ class ParallelDocumentIndexTests(unittest.TestCase):
         reference = self.build("serial", workers=1)
         with mock.patch.object(parallel_fts, "FTS5_FORMAT_VERSION", 99):
             self.assert_same_search(reference, self.build("rebuilt", workers=3))
+
+
+class RunRowIndexTests(unittest.TestCase):
+    """Rows whose search text is written together are found like rows indexed one by one."""
+
+    NAME = unicodedata.normalize("NFD", "계약서")
+
+    def setUp(self) -> None:
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        path = f"C:/e/{self.NAME}.lnk"
+        rows = [
+            {"artifact_type": "lnk", "path": path, "details": {"source_path": path, "target": f"invoice{n % 7}", "note": self.NAME}}
+            for n in range(50)
+        ]
+        payloads = {
+            "files": {"candidates": [{"path": path, "extension": ".lnk", "size": 3, "hashes": {"sha256": "ab" * 32}}]},
+            "artifacts_recent_files": {"command": "artifacts", "artifacts": rows},
+            "indicators": {"indicators": [{"type": "domain", "value": f"host{n}.example", "source": self.NAME} for n in range(5)]},
+            "timeline": {
+                "events": [{"timestamp": "2015-03-22T00:00:00Z", "event_type": "opened", "path": path, "summary": self.NAME, "source": "lnk"}]
+            },
+        }
+        self.outputs = {name: self.root / f"{name}.json" for name in payloads}
+        for name, payload in payloads.items():
+            self.outputs[name].write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+
+    def build(self, name: str, *, workers: int) -> Path:
+        output = self.root / name
+        output.mkdir()
+        with mock.patch.object(run_import, "parallel_index_workers", return_value=workers):
+            record = persist.build_run_case_db(output, self.outputs, root="C:/e")
+        self.assertEqual(record["status"], "completed", record.get("error"))
+        self.assertEqual([path.name for path in output.iterdir()], [persist.CASE_DB_FILE_NAME])
+        return output / persist.CASE_DB_FILE_NAME
+
+    def test_every_table_is_searchable_and_keeps_its_insert_trigger(self) -> None:
+        expected_rows = {"artifact": 55, "event": 1, "file_record": 1}
+        for workers in (1, 3):
+            with self.subTest(workers=workers), closing(sqlite3.connect(self.build(f"w{workers}", workers=workers))) as connection:
+                register_case_db_functions(connection)
+                for table, count in expected_rows.items():
+                    connection.execute(f"INSERT INTO {table}_fts({table}_fts, rank) VALUES('integrity-check', 1)")
+                    found = f"SELECT count(*) FROM {table}_fts WHERE {table}_fts MATCH '계약서'"
+                    self.assertEqual(connection.execute(found).fetchone()[0], count)
+                    self.assertEqual(
+                        connection.execute("SELECT count(*) FROM sqlite_master WHERE name = ?", (f"{table}_fts_ai",)).fetchone()[0], 1
+                    )
+                found = "SELECT count(*) FROM artifact_fts WHERE artifact_fts MATCH 'invoice3'"
+                self.assertEqual(connection.execute(found).fetchone()[0], 7)
+                connection.execute(
+                    "INSERT INTO artifact(citation_id, case_id, artifact_type, parser_name, title, summary, data_json, created_at)"
+                    " SELECT 'later', case_id, artifact_type, parser_name, 'invoice3', summary, '{}', created_at FROM artifact LIMIT 1"
+                )
+                self.assertEqual(connection.execute(found).fetchone()[0], 8)
 
 
 if __name__ == "__main__":

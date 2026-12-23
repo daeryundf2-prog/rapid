@@ -173,7 +173,7 @@ def _walk_evidence_paths(
         yield path, relative
 
 
-# WHY: the order in which rglob lists a tree changed in Python 3.10-3.13 and rows keep that order;
+# WHY: the order in which rglob lists a tree changed in Python 3.10-3.13 and evidence rows keep that order;
 # the walk below reproduces 3.12, the version of the Windows bundle.
 _RGLOB_ORDER_KNOWN = sys.version_info[:2] == (3, 12)
 

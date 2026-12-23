@@ -50,8 +50,8 @@ BULK_IMPORT_BATCH_ROWS = 2000
 # Prepared batches buffered between the producer thread and the connection
 # thread (bounded memory: a few batches of ~2.5 KB rows).
 BULK_IMPORT_QUEUE_BATCHES = 4
-# Threads compressing prepared batches; zlib works without the interpreter lock.
 BULK_IMPORT_ENCODERS = 2
+"""Threads compressing prepared batches; zlib works without the interpreter lock."""
 TITLE_COLUMN = 6
 """Position of the title, followed by the summary, in a row of :func:`_prepared_artifacts`."""
 

@@ -6,16 +6,19 @@
 # --- How to run ---
 #   python scripts/artifact-id-rekey.py <run dir>/artifacts/rapidtriage-artifacts-<kind>.json [...] > rekey.json
 #
-# Read-only re-key table for `artifact_record.artifact_id` across the content-sha256-v2 -> -v3 ->
-# -v4 scheme changes (docs/rapidtriage-output-schemas.md). For every stored row it recomputes the
-# id under each scheme and lists the rows whose ids differ (rows that carry decoder-engine
-# provenance keys, `native_*_engine*`, or host times of an extracted copy), with the scheme(s) the
-# stored id matches.
-# Outputs written by builds between PR #113 and the v3 bump say `content-sha256-v2` but hold v3
-# ids; `stored_matches` tells them apart. Rows are read from the JSONL file next to the output
-# (`records_file`) when it is there, so a copied run folder is read, not the folder it was copied
-# from. The report goes to stdout only. Exit codes: 0 done, 2 input error.
 # ------------------
+"""Read-only re-key table for ``artifact_record.artifact_id`` across the scheme changes
+content-sha256-v2 -> -v3 -> -v4 (docs/rapidtriage-output-schemas.md).
+
+For every stored row it recomputes the id under each scheme and lists the rows whose ids differ
+(rows that carry decoder-engine provenance keys, ``native_*_engine*``, or the host times of an
+extracted copy), with the schemes the stored id matches. Outputs written by builds between PR #113
+and the v3 bump say ``content-sha256-v2`` but hold v3 ids; ``stored_matches`` tells them apart.
+Rows are read from the JSONL file next to the output (``records_file``) when it is there, so a
+copied run folder is read, not the folder it was copied from. The report goes to stdout only.
+Exit codes: 0 done, 2 input error.
+"""
+
 from __future__ import annotations
 
 import sys as _sys

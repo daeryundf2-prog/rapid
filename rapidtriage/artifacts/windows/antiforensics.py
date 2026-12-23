@@ -41,7 +41,8 @@ RECOVERY_PASSWORD = re.compile(r"(?<!\d)(\d{6}(?:-\d{6}){7})(?!\d)")
 # 8 groups of 6 digits, separated by nothing, a hyphen (ASCII or Unicode dash) or whitespace.
 # Only a candidate whose groups pass the recovery-password checksum (each ≤ 720885 and
 # divisible by 11) is redacted, so ordinary long numbers are left alone.
-# WHY: starting with a digit instead of the lookbehind lets the search skip to the next digit; over the text of a disk image's documents that is three times as fast.
+# WHY: starting with a digit instead of the lookbehind lets the search skip to the next digit; over the text of the
+# evidence documents of a Windows 7 image that is three times as fast.
 RECOVERY_PASSWORD_LOOSE = re.compile(r"\d(?<!\d\d)\d{5}(?:[-\s‐-―−]?\d{6}){7}(?!\d)")
 RECOVERY_KEY_TEXT_SCAN_BYTES = 1024 * 1024
 IDENTIFIER = re.compile(rf"(?<![0-9A-Fa-f-])({GUID_TEXT})(?![0-9A-Fa-f-])")

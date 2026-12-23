@@ -9,7 +9,7 @@ from collections.abc import Iterator
 PRINTABLE = "".join(map(chr, range(0x20, 0x7F)))
 PRINTABLE_AND_LINES = "\t\n\r" + PRINTABLE
 _WINDOW_BYTES = 1 << 20
-# High bytes 0xD8-0xDF (surrogates) move to the private-use page 0xE0, so that every two bytes decode
+# WHY: high bytes 0xD8-0xDF (surrogates) move to the private-use page 0xE0, so that every two bytes decode
 # to exactly one character; no printable character has such a high byte.
 UTF16_SURROGATE_HIGH_BYTES = bytes.maketrans(bytes(range(0xD8, 0xE0)), b"\xe0" * 8)
 
@@ -51,6 +51,5 @@ def utf16le_runs(
                 continue
         for match in pattern.finditer(text):
             yield start + 2 * match.start(), match.group()
-        # The last window has no text left behind it, also when it ends in a run.
         start = start + 2 * len(text) if start + len(units) < end else end
         window = _WINDOW_BYTES

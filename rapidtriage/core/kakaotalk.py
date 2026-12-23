@@ -5788,7 +5788,7 @@ def scan_pk_candidates_from_file(path: Path) -> list[dict[str, object]]:
 
 def _pk_matches(data: bytes) -> Iterator[re.Match[bytes]]:
     """``PK_PATTERN.finditer(data)``, tried only where ``==`` can close the 86 characters of a pragma."""
-    # WHY: the pattern alone tries every byte; over the first 256 MB of the 200 likeliest files of a disk image that was minutes.
+    # WHY: the pattern alone tries every byte offset; bytes.find skips to the few places that can match.
     padding = data.find(b"==", PK_PRAGMA_CHARACTERS)
     while padding >= 0:
         match = PK_PATTERN.match(data, padding - PK_PRAGMA_CHARACTERS)

@@ -34,10 +34,10 @@ ARTIFACT_RECORD_FIELDS_SOURCE = "details"
 # identical sibling in one output). Content = family, type, parser, source
 # path/offset and the row's details without position/run-volatile keys, so
 # inserting or removing another row never changes an id (r3; the r2 scheme
-# hashed the row position), without decoder-engine provenance keys (v3; v2
-# hashed them) and without the host times of an extracted copy (v4; v3 hashed
-# them). See docs/rapidtriage-output-schemas.md.
+# hashed the row position), and without decoder-engine provenance keys (v3;
+# v2 hashed them). See docs/rapidtriage-output-schemas.md.
 ARTIFACT_ID_SCHEME = "content-sha256-v4"
+"""v4 leaves out the times of :data:`COPY_HOST_TIME_KEYS` too; v3 hashed them."""
 ARTIFACT_ID_SCHEME_V3 = "content-sha256-v3"
 ARTIFACT_ID_SCHEME_V2 = "content-sha256-v2"
 ARTIFACT_ID_SCHEMES = (ARTIFACT_ID_SCHEME_V2, ARTIFACT_ID_SCHEME_V3, ARTIFACT_ID_SCHEME)
@@ -546,7 +546,7 @@ def adapt_artifact_row(
         include_fields=include_fields,
         id_allocator=id_allocator,
     )
-    # An envelope lacks only ``fields``, which its readers rebuild from the row and which is always an object.
+    # WHY: a stored artifact envelope lacks only ``fields``, an object that its readers rebuild from the row.
     errors = validate_artifact_record(artifact_record if include_fields else {**artifact_record, "fields": {}})
     adapted = dict(row)
     adapted["artifact_record"] = artifact_record
