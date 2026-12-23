@@ -151,6 +151,16 @@ class DamagedValueTests(unittest.TestCase):
         account = next(row.details for row in records if row.artifact_type == "windows-account-lifecycle")
         self.assertEqual(account["user_name"], "probe")
 
+    def test_value_that_starts_on_the_next_line_is_whole(self) -> None:
+        """The .reg files in the .NET folders of Windows 7 (CFReDS 2015 Data Leakage PC) break the line after ``hex:\\``."""
+        hints = parse_registry_hints(
+            "REGEDIT4\r\n\r\n[HKEY_LOCAL_MACHINE\\SYSTEM\\CurrentControlSet\\Control\\Windows]\r\n"
+            '"ShutdownTime"=hex:\\\r\n  00,80,3e,d5,\\\r\n  de,b1,\\\r\n  9d,01\r\n'
+            '"Names"=hex(7):\\\r\n  41,00,\\\r\n  00,00\r\n"Cut"=hex:\\\r\n"Next"=dword:00000001\r\n'
+        )
+        self.assertEqual([row["value_name"] for row in hints["undecoded_values"]], ["Cut"])
+        self.assertEqual(hints["shutdown_times"], {"1970-01-01T00:00:00+00:00"})
+
     def test_undamaged_export_has_no_report(self) -> None:
         self.assertEqual(parse_registry_hints('[HKEY_LOCAL_MACHINE\\X]\r\n"a"=hex:\r\n"b"=hex(7):00,00\r\n"c"=hex:01,\\\r\n  02\r\n')["undecoded_values"], [])
 
