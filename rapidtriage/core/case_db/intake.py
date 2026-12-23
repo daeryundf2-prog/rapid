@@ -654,12 +654,15 @@ class CaseIntake:
                 )
 
     def mark_interrupted_hashes(self, started_before: str) -> list[str]:
-        """``hashing`` rows saved before ``started_before`` have no worker any more: store ``interrupted``."""
+        """``hashing`` rows saved up to ``started_before`` have no worker any more: store ``interrupted``.
+
+        The caller runs this before it adds a row of its own, so a row saved in the same tick of the
+        Windows clock (about 15 ms) is one of the previous server."""
         message = "서버가 다시 시작되어 해시 계산이 끊겼습니다. 다시 계산하세요"
         with self.connect() as connection:
             _begin_immediate(connection)
             rows = connection.execute(
-                "SELECT citation_id, case_id FROM evidence_source WHERE hash_status = 'hashing' AND added_at < ?",
+                "SELECT citation_id, case_id FROM evidence_source WHERE hash_status = 'hashing' AND added_at <= ?",
                 (started_before,),
             ).fetchall()
             for citation_id, case_id in rows:
