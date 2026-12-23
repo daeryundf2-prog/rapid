@@ -18,6 +18,7 @@ from unittest.mock import patch
 
 from rapidtriage.artifacts.windows.browser import (
     chromium_autofill,
+    chromium_history,
     chromium_profile,
     cloud_sync,
     cookies,
@@ -578,6 +579,22 @@ class CloudSyncDatabaseTests(_Temp):
 
 
 class LegacyChromiumDownloadTests(_Temp):
+    def test_top_sites_before_schema_version_4(self) -> None:
+        """top_sites_database.cc of 65.0.3325.181 (kVersionNumber 3): the table is ``thumbnails``, last_updated and last_forced are
+        base::Time, a forced thumbnail has rank -1. The public LoneWolf image holds 16 such rows."""
+        with closing(sqlite3.connect(":memory:")) as connection:
+            connection.row_factory = sqlite3.Row
+            connection.executescript(
+                "CREATE TABLE thumbnails(url TEXT PRIMARY KEY, url_rank INTEGER, title TEXT, thumbnail BLOB, last_updated INTEGER, last_forced INTEGER);"
+                f"INSERT INTO thumbnails VALUES('https://forced.example/', -1, '', NULL, 0, {WEBKIT_US}), ('https://a.example/', 0, 'A', NULL, {WEBKIT_US}, 0);"
+            )
+            rows = chromium_history.chromium_top_sites_reader(CONTEXT)(connection, self.root / "Top Sites")
+        self.assertEqual(
+            [(r.artifact_type, r.details["url"], r.details["url_rank"], r.details["timestamp"], r.details["timestamp_kind"]) for r in rows],
+            [("browser-top-site", "https://forced.example/", -1, INSTANT, "thumbnail-forced"),
+             ("browser-top-site", "https://a.example/", 0, INSTANT, "thumbnail-updated")],
+        )
+
     def test_history_before_chrome_20_has_no_visit_duration(self) -> None:
         """visit_database.cc of 19.0.1084.0 creates ``visits`` without visit_duration; 20.0.1132.0 adds the column."""
         path = self.root / "History"

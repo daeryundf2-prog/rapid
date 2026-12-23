@@ -440,7 +440,7 @@ def chromium_shortcut_reader(context: BrowserRowContext):
 def chromium_top_sites_reader(context: BrowserRowContext):
     def reader(connection: sqlite3.Connection, source: Path) -> list[ArtifactRecord]:
         if not sqlite_table_exists(connection, "top_sites"):
-            return []
+            return chromium_thumbnail_rows(context, connection, source)
         select = select_columns(connection, "top_sites", ("url", "url_rank", "title"))
         return [
             browser_row_record(
@@ -462,6 +462,38 @@ def chromium_top_sites_reader(context: BrowserRowContext):
         ]
 
     return reader
+
+
+def chromium_thumbnail_rows(context: BrowserRowContext, connection: sqlite3.Connection, source: Path) -> list[ArtifactRecord]:
+    """``thumbnails``: the top sites of a ``Top Sites`` file before schema version 4, with the times ``top_sites`` lacks.
+
+    ``url_rank`` -1 marks a page whose thumbnail was forced; it is no ranked site.
+    """
+    if not sqlite_table_exists(connection, "thumbnails"):
+        return []
+    select = select_columns(connection, "thumbnails", ("url", "url_rank", "title", "last_updated", "last_forced"))
+    records: list[ArtifactRecord] = []
+    for row in connection.execute(f"SELECT rowid AS source_rowid, {select} FROM thumbnails ORDER BY url_rank, rowid"):
+        updated, forced = webkit_micros_to_iso(row["last_updated"]), webkit_micros_to_iso(row["last_forced"])
+        records.append(
+            browser_row_record(
+                context,
+                "browser-top-site",
+                source,
+                timestamp=updated or forced,
+                timestamp_kind="thumbnail-updated" if updated else "thumbnail-forced" if forced else "",
+                source_table="thumbnails",
+                source_row_id=browser_int(row["source_rowid"]),
+                fields={
+                    "url": str(row["url"] or ""),
+                    "title": str(row["title"] or ""),
+                    "url_rank": browser_int(row["url_rank"]),
+                    "last_updated_at": updated,
+                    "last_forced_at": forced,
+                },
+            )
+        )
+    return records
 
 
 def chromium_favicon_reader(context: BrowserRowContext):
