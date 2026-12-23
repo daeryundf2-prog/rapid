@@ -28,6 +28,9 @@ SILENT_STEP = "silent-failure-detector"
 FINISHED_STATUSES = frozenset({"completed", "reused", "ok"})
 _NOT_RUN = frozenset({"skipped", "cancelled", "queued"})
 _CAP_MESSAGE = "상한/절단 적용"
+_CHECK_MESSAGE = "누락 위험 점검"
+_ACTORS = {"cli": "명령줄"}
+_NO_KEYWORD = "문서에서 설정한 키워드가 나오지 않았습니다."
 _TOOL_NAMES = {"tesseract": "글자 인식(Tesseract)", "yara": "YARA", "sleuthkit": "Sleuth Kit"}
 _TOOL_NOTES = {
     "tesseract": "글자 인식 프로그램(Tesseract)이 없어 사진과 스캔 문서 속 글자는 검색 색인에 넣지 못했습니다.",
@@ -77,11 +80,15 @@ def collect_disclosures(run_summary: Mapping[str, object]) -> RunDisclosures:
     found = RunDisclosures(recorded="disclosures" in run_summary)
     recorded = mapping(run_summary.get("disclosures"))
     planned = _plan_tasks(run_summary)
+    _add_checks(found, run_summary)
     for step in rows(run_summary.get("steps")):
         if step.get("name") != SILENT_STEP:
             _add_step(found, step, recorded, planned)
     _add_unfinished_tasks(found, run_summary, planned)
-    _add_checks(found, run_summary)
+    named = {step.get("name") for step in rows(run_summary.get("steps"))}
+    for name, codes in mapping(recorded.get("caps")).items():
+        if name not in named and isinstance(codes, list):
+            _add_limits(found, codes, str(name))
     _add_documents(found, mapping(recorded.get("documents")))
     _add_timeline(found, mapping(recorded.get("timeline_excluded")))
     _add_indicators(found, mapping(recorded.get("indicators")))
@@ -126,6 +133,14 @@ def is_absent(step: Mapping[str, object]) -> bool:
     )
 
 
+def grouped_lines(findings: Iterable[Finding]) -> list[str]:
+    """One line for the steps that say the same thing."""
+    steps: dict[str, list[str]] = {}
+    for finding in findings:
+        steps.setdefault(finding.text, []).append(step_label(finding.step))
+    return [f"{', '.join(labels)}: {text}" for text, labels in steps.items()]
+
+
 def _add_step(
     found: RunDisclosures, step: Mapping[str, object], recorded: Mapping[str, object], planned: Mapping[str, Mapping[str, object]]
 ) -> None:
@@ -139,6 +154,8 @@ def _add_step(
     sentences: list[str] = []
     for message in messages:
         if message.startswith(_CAP_MESSAGE) and step.get("cap_disclosures"):
+            continue
+        if found.checks_to_review and message.startswith(_CHECK_MESSAGE):
             continue
         if counted_rows and "행 단위 절단" in message or counted_documents and message.startswith("문서 ") and "건: " in message:
             continue
@@ -170,15 +187,25 @@ def _add_step(
     level = str(step.get("warning_level") or "none")
     if status not in FINISHED_STATUSES and not sentences:
         rows_kept = step.get("artifact_count")
-        kept = f" 저장된 기록은 {rows_kept:,}건입니다." if isinstance(rows_kept, int) and rows_kept else ""
-        sentences = [f"끝까지 처리하지 못했습니다.{kept}"]
+        kept = f"저장된 기록은 {rows_kept:,}건입니다." if isinstance(rows_kept, int) and rows_kept else ""
+        task = planned.get(kind, {})
+        said, unknown = message_sentences(str(task.get("message") or task.get("reason") or ""), name)
+        found.add_codes(unknown, name)
+        sentences = [" ".join(text for text in ("끝까지 처리하지 못했습니다.", *said, kept) if text)]
     for text in sentences:
-        if status in FINISHED_STATUSES and level in ("none", "notice"):
+        if text == _NO_KEYWORD or (status in FINISHED_STATUSES and level in ("none", "notice")):
             found.reading.append(Finding(text, name).line)
         else:
             found.add(text, name)
     for text in limits:
         found.add(text, name)
+
+
+def _add_limits(found: RunDisclosures, codes: Iterable[object], step: str) -> None:
+    said, unknown = limit_sentences([str(code) for code in codes])
+    found.add_codes(unknown, step)
+    for text in said:
+        found.add(text, step)
 
 
 def _row_cut_lines(found: RunDisclosures, disclosure: Mapping[str, object], step: str) -> list[str]:
@@ -206,10 +233,10 @@ def _add_unfinished_tasks(
         asked = ""
         if requested:
             when = time_lines(requested.get("at"))
-            asked = f" 요청: {requested.get('actor') or '기록 없음'}{f', {when[0]}' if when else ''}."
+            actor = str(requested.get("actor") or "기록 없음")
+            asked = f" 요청: {_ACTORS.get(actor, actor)}{f', {when[0]}' if when else ''}."
         if status in ("completed", "reused", "") or (task_id in named and not requested):
             continue
-        label = str(task.get("label") or step_label(task_id))
         said, unknown = message_sentences(str(task.get("reason") or task.get("message") or ""), task_id)
         found.add_codes(unknown, task_id)
         reason = " ".join(text for text in said if text)
@@ -223,7 +250,9 @@ def _add_unfinished_tasks(
         kept_text = f" 저장된 기록은 {kept:,}건입니다." if isinstance(kept, int) else ""
         if NOT_CHOSEN in said:
             text, reason = NOT_CHOSEN, ""
-        finding = Finding(f"{label}: {text}{kept_text}{f' 사유: {reason}' if reason else ''}{asked}")
+        if status == "skipped" and reason:
+            text, reason = reason, ""
+        finding = Finding(f"{text}{kept_text}{f' 사유: {reason}' if reason else ''}{asked}", task_id)
         if status == "skipped":
             found.left_out = [item for item in found.left_out if step_kind(item.step) != task_id] + [finding]
         elif finding not in found.affecting:
@@ -251,6 +280,16 @@ def _add_documents(found: RunDisclosures, documents: Mapping[str, object]) -> No
             f"문서 {documents.get('candidate_count', 0):,}건 중 {missing:,}건은 본문을 검색 색인에 넣지 못해 검색 결과에 나오지 않습니다. 사유: {reasons}.",
             "docs",
         )
+    elif mapping(documents.get("size_caps")).get("too_large_count"):
+        found.add(f"크기 상한을 넘어 본문을 추출하지 않은 문서가 {documents['size_caps']['too_large_count']:,}건 있습니다.", "docs")  # type: ignore[index]
+    for name, count_key, items_key, text in (
+        ("attachments", "count", "indexed_count", "메일 첨부 {:,}건 중 {:,}건은 본문을 검색 색인에 넣었습니다."),
+        ("archives", "archive_count", "document_count", "ZIP 파일 {:,}개에서 문서와 메일 {:,}개를 찾아 문서 후보에 넣었습니다."),
+        ("mailboxes", "mailbox_count", "item_count", "Outlook 메일함(PST·OST) {:,}개에서 메일·일정·연락처 {:,}개를 읽어 문서 후보에 넣었습니다."),
+    ):
+        held = mapping(documents.get(name))
+        if held.get(count_key):
+            found.reading.append(text.format(held[count_key], held.get(items_key) or 0))
     attachments = mapping(documents.get("attachments"))
     unread, unknown = reasons_text(mapping(attachments.get("not_indexed_status_counts")))
     found.add_codes(unknown, "docs")

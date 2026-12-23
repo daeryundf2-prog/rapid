@@ -129,7 +129,7 @@ The sample JSON uses a few placeholders so the examples stay stable across machi
   - `results`
 - Each result includes `comparison_id`, `status`, `timestamp`, `path`, `left_path`, `right_path`, `summary`, per-field differences, input descriptors, and a bounded unified text diff when both files are safe UTF-8 text under the configured byte cap.
 - With three or more input files, `options.mode` is `multi`, `inputs.baseline` is the first file, `inputs.items` lists every file, and `results[]` contains one pairwise comparison from the baseline to each remaining file.
-- `case` can bookmark `/results/<index>` rows from compare JSON, and `case-report` renders those reviewed rows under `A/B compare review pivots`.
+- `case` can bookmark `/results/<index>` rows from compare JSON, and `case-report` lists those reviewed rows in the processing record (`검토한 지표와 파일 비교`).
 
 ### `docs`
 
@@ -401,8 +401,8 @@ The sample JSON uses a few placeholders so the examples stay stable across machi
   - `rapidtriage-case.json`
   - `rapidtriage-submission-manifest.json`
   - run summary metadata
-- Reviewed indicator bookmarks are rendered as an IOC/Indicator review pivot section even when they are not directly hashable as standalone evidence files.
-- The report draft includes case metadata, analysis scope, run steps, reviewed/report-candidate counts, evidence hashes, skipped hash rows, conclusion/opinion text, and attachment references. HTML supports quick browser review/printing; DOCX supports portable analyst/legal editing; PDF supports quick handoff; the export manifest hashes each generated report file.
+- Reviewed indicator and file-comparison bookmarks are listed in the processing record even when they are not directly hashable as standalone evidence files.
+- The report draft holds the evidence, the findings, the limits and an empty conclusion, then appendices with the processing record, program and engines, every recorded limit, file hashes and file locations. HTML supports quick browser review/printing; DOCX supports portable analyst/legal editing; PDF supports quick handoff; the export manifest hashes each generated report file.
 
 ### `verify`
 

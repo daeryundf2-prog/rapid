@@ -282,17 +282,17 @@ class RapidTriageFinalRoadmapTests(unittest.TestCase):
             submission_readiness = json.loads(
                 (bundle_dir / "rapidtriage-submission-readiness.json").read_text(encoding="utf-8")
             )
+            manifest = json.loads((bundle_dir / "rapidtriage-submission-manifest.json").read_text(encoding="utf-8"))
+            payload_sha = manifest["items"][0]["evidence"]["hashes"]["sha256"]
             self.assertIn("Rapid 검토 번들", reviewer_html)
             self.assertIn("rapidtriage-bundle-manifest.json", reviewer_html)
             self.assertIn("검토 순서", reviewer_html)
-            self.assertIn("미리 보기", reviewer_html)
-            self.assertIn("상태: ", reviewer_html)
+            self.assertIn(payload_sha, reviewer_html)
             self.assertIn("Content-Security-Policy", report_html)
             self.assertIn("Content-Security-Policy", reviewer_html)
             self.assertNotIn("<script>alert(1)</script>", report_html)
             self.assertNotIn("<script>alert(1)</script>", reviewer_html)
             self.assertIn("&lt;script&gt;alert(1)&lt;/script&gt;", report_html)
-            self.assertIn("&lt;script&gt;alert(1)&lt;/script&gt;", reviewer_html)
             self.assertTrue(export_manifest["security"]["html_escaped"])
             self.assertIn("default-src 'none'", export_manifest["security"]["content_security_policy"])
             with zipfile.ZipFile(bundle_dir / "rapidtriage-case-report.docx") as report_docx:

@@ -63,7 +63,8 @@ except ModuleNotFoundError:  # pragma: no cover - optional dependency
 
 if HAS_FASTAPI:
     from rapidtriage.core.jobs import RunJobStore
-    from tests.test_rapidtriage_api import api_test_client
+    from tests.report_pdf_reader import ReadPdf
+from tests.test_rapidtriage_api import api_test_client
 
 # The review skipped the two messenger tasks: the timeline then carries inputs_partial.
 RUN_ARGS = ["--mode", "fraud", "--skip-task", "kakaotalk-windows", "--skip-task", "kakaotalk-macos"]
@@ -222,18 +223,18 @@ class ReviewMarkSubmissionTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200, response.text)
         payload = response.json()
         markdown = payload["markdown"]
-        self.assertIn("- 검토 항목 수: 10", markdown)
-        self.assertIn("- 보고서 포함 후보 수: 10", markdown)
-        self.assertIn("- 해시 산출 항목 수: 10", markdown)
+        self.assertIn("| 검토 항목 수 | 10건 |", markdown)
+        self.assertIn("| 보고서 포함 항목 수 | 10건 |", markdown)
+        self.assertIn("| 해시 산출 항목 수 | 10건 |", markdown)
         html = Path(payload["exports"]["html"]).read_text(encoding="utf-8")
         with zipfile.ZipFile(payload["exports"]["docx"]) as archive:
             docx = archive.read("word/document.xml").decode("utf-8")
-        pdf = Path(payload["exports"]["pdf"]).read_bytes().decode("latin-1")
+        pdf = ReadPdf(Path(payload["exports"]["pdf"]).read_bytes()).text
         for _kind, _index, note in NOTES:
             self.assertEqual(markdown.count(note), 1, note)
             self.assertEqual(html.count(note), 1, note)
             self.assertEqual(docx.count(note), 1, note)
-            self.assertIn(note[:8].encode("utf-16-be").hex().upper(), pdf, note)
+            self.assertIn(note[:8], pdf, note)
 
         bundle = self.client.post(f"{self.base}/reviewer-bundle", json={})
         self.assertEqual(bundle.status_code, 200, bundle.text)

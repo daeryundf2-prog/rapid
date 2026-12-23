@@ -494,7 +494,7 @@ class IntegrationTests(PstCase):
         self.assertEqual([event["timestamp"] for event in sent], ["2026-01-05T00:30:00+00:00"])
         self.assertTrue(sent[0]["path"].startswith(f"{path}::"))
         report = (output / "rapidtriage-run-report.md").read_text(encoding="utf-8")
-        self.assertIn("Outlook 메일함(PST·OST, 내장 판독기로 색인): 1 (안의 메일·일정·연락처 2개를 문서 후보에 포함", report)
+        self.assertIn("Outlook 메일함(PST·OST) 1개에서 메일·일정·연락처 2개를 읽어 문서 후보에 넣었습니다.", report)
 
     def test_file_routes_serve_a_mailbox_item(self) -> None:
         from fastapi.testclient import TestClient

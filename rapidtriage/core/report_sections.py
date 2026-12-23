@@ -8,12 +8,14 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping, Sequence
 
+from .report_codes import comparison_text
 from .report_disclosures import (
     FINISHED_STATUSES,
     SILENT_STEP,
     Finding,
     RunDisclosures,
     absent_sentence,
+    grouped_lines,
     is_absent,
     step_kind,
 )
@@ -47,10 +49,11 @@ from .report_text import (
     step_label,
     yes_no,
 )
-from .report_times import korean_date, short_time, time_cell
+from .report_times import UNKNOWN_TIME, korean_date, short_time, time_cell
 from .submission import SKIP_REASON_LABELS
 
 LIMIT_COUNT = 8
+_PARSER_ERROR = "파서 오류가 있습니다"
 _STEP_COUNT_KEYS = (
     "artifact_count",
     "candidate_count",
@@ -90,7 +93,7 @@ def summary_table(items: Sequence[ReportItem], number: str) -> list[str]:
             f"{number}.{index}",
             markdown_text(item.title) + (" (삭제됨)" if item.deleted else ""),
             item.kind,
-            markdown_text(short_time(item.time, item.time_zone)),
+            markdown_text(short_time(item.time, item.time_zone)) + (" (사본)" if item.copy_time else ""),
             markdown_text(item.status),
             *([markdown_text(", ".join(item.tags)) or "-"] if tagged else []),
         ]
@@ -127,7 +130,7 @@ def _item_facts(item: ReportItem, detail: str) -> list[Fact]:
     facts: list[Fact] = [
         ("종류", item.kind),
         ("증거 안 위치", item.place),
-        (item.time_label or "시각", f"{when}{note}" if when else "시각 기록 없음"),
+        (item.time_label or "시각", f"{when}{note}" if when else UNKNOWN_TIME),
         ("상태", item.state),
     ]
     if detail != "brief":
@@ -171,16 +174,16 @@ def key_limits(
     recovered = sum(item.recovered_record for item in items)
     if recovered:
         limits.append(f"이 보고서의 항목 중 {recovered}건은 비활성 영역에서 복원한 후보 기록입니다. 정상 기록과 같은 신뢰도로 볼 수 없습니다.")
-    copied = sum("사본의 값" in item.time_note for item in items)
+    copied = sum(item.copy_time for item in items)
     if copied:
-        limits.append(f"파일 {copied}건의 수정 시각은 추출한 사본의 값입니다. 증거의 파일시스템에 기록된 시각과 대조해야 합니다.")
-    kinds = {item.step for item in items}
+        limits.append(f"파일 {copied}건의 수정 시각은 분석한 사본의 것만 있습니다. 증거의 파일시스템에 기록된 시각과 대조해야 합니다.")
+    kinds = {item.step for item in items} - {"files"}
     related = [finding.line for finding in disclosures.affecting if finding.step in kinds]
     failed = _failed_steps(run_summary, kinds)
     if failed:
         limits.append(f"다음 단계는 일부 자료를 읽지 못했습니다: {failed}. 해당 자료에 흔적이 없다고 판단할 수 없습니다.")
     limits += [*related, *(finding.line for finding in disclosures.affecting if finding.step == "docs" and "docs" not in kinds)]
-    limits += [f"{text} 기록이 없는 것인지 읽지 못한 것인지 확인이 필요합니다." for text in disclosures.checks_to_review]
+    limits += [f"{text} 기록이 없는 것인지 읽지 못한 것인지 확인이 필요합니다." for text in disclosures.checks_to_review if _PARSER_ERROR not in text]
     limits += [finding.line for finding in disclosures.affecting if not finding.step]
     limits += _record_limits(disclosures, run_summary, run_audit)
     return list(dict.fromkeys(limits))
@@ -214,10 +217,11 @@ def _record_limits(
     return limits
 
 
-def limits_section(limits: Sequence[str], *, appendix: str) -> list[str]:
-    rest = len(limits) - LIMIT_COUNT
-    more = f"그 밖의 한계 {rest}건을 포함한 전체 목록은 {appendix}에 있습니다." if rest > 0 else f"처리 한계의 전체 목록은 {appendix}에 있습니다."
-    return [*bullets(limits[:LIMIT_COUNT]), more, ""]
+def limits_section(limits: Sequence[str], disclosures: RunDisclosures, *, appendix: str) -> list[str]:
+    """The first limits in words, then how many more the appendix lists."""
+    rest = len({*limits, *(finding.line for finding in disclosures.affecting)}) - min(len(limits), LIMIT_COUNT)
+    more = f"결과에 영향을 줄 수 있는 그 밖의 한계 {rest}건과 처리 한계 전체 목록은 {appendix}에 있습니다."
+    return [*bullets(limits[:LIMIT_COUNT]), more if rest else f"처리 한계의 전체 목록은 {appendix}에 있습니다.", ""]
 
 
 def disclosure_section(
@@ -242,7 +246,7 @@ def absent_section(disclosures: RunDisclosures, *, notes: bool = False) -> list[
         if notes:
             lines += bullets(finding.line for finding in disclosures.absent_notes)
     if disclosures.left_out:
-        lines += ["### 실행하지 않은 처리", "", *bullets(finding.line for finding in disclosures.left_out)]
+        lines += ["### 실행하지 않은 처리", "", *bullets(grouped_lines(disclosures.left_out))]
     return lines
 
 
@@ -250,7 +254,9 @@ def side_notes(disclosures: RunDisclosures, run_audit: Mapping[str, object] | No
     """How to read the result, the files carving left out, and the keys that have no Korean text."""
     lines = []
     idle = ", ".join(disclosures.idle_tools)
-    reading = [*disclosures.reading, f"분석한 컴퓨터에 없던 보조 프로그램: {idle}. 이번 증거의 결과에는 영향이 없습니다." if idle else ""]
+    reading = [*disclosures.reading]
+    if idle:
+        reading.append(f"분석한 컴퓨터에 없던 보조 프로그램: {idle}. 이번 증거의 결과에는 영향이 없습니다.")
     if reading:
         lines += ["### 결과를 읽을 때 알아 둘 점", "", *bullets(reading)]
     if disclosures.skipped_paths:
@@ -389,7 +395,7 @@ def reviewed_pivots(case_payload: Mapping[str, object]) -> list[str]:
         body.append(
             [
                 kind,
-                markdown_text(bookmark.get("summary") or bookmark.get("bookmark_id") or ""),
+                markdown_text(comparison_text(bookmark.get("summary")) or bookmark.get("bookmark_id") or ""),
                 markdown_text(label(REVIEW_LABELS, review.get("status") or "unreviewed")),
                 "예" if review.get("include_in_report") else "아니요",
                 markdown_lines(bookmark.get("note") or "") or "-",

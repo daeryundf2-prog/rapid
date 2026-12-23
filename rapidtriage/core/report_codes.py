@@ -15,6 +15,10 @@ from __future__ import annotations
 import re
 from collections.abc import Mapping
 
+from ..artifacts.windows.eventlog.constants import (
+    EVENTLOG_TRIAGE_IDENTITY_KEYS,
+    EVENTLOG_TRIAGE_PIVOT_KEYS,
+)
 from .report_text import (
     SKIP_REASON_LABELS,
     TEXT_STATUS_LABELS,
@@ -39,6 +43,13 @@ CUT_FIELDS: Mapping[str, str] = {
     "context_limit_reached": "대화 앞뒤 문맥",
     "count_truncated": "탐지 건수 집계",
     "decoded_strings_truncated": "해석한 문자열 목록",
+    "event_data_items_truncated": "이벤트의 세부 값 목록",
+    "event_data_values_truncated": "이벤트의 세부 값 목록",
+    "extracted_strings_truncated": "이벤트에서 뽑은 문자열 목록",
+    "file_reference_candidates_truncated": "Prefetch의 참조 파일 후보",
+    "fingerprint_truncated": "입력 확인값을 계산한 파일 목록",
+    "referenced_files_truncated": "Prefetch의 참조 파일 목록",
+    "referenced_paths_truncated": "Prefetch의 참조 경로 목록",
     "destinations_truncated": "점프 목록의 대상",
     "destlist_entry_candidates_truncated": "점프 목록의 항목 후보",
     "destlist_unlinked_entry_candidates_truncated": "점프 목록에서 끊긴 항목 후보",
@@ -111,6 +122,14 @@ CUT_FIELDS: Mapping[str, str] = {
     "walk_truncated": "백신 로그 읽기",
     "xmp_truncated": "사진 편집 정보",
 }
+# WHY: the event log collector cuts any of these fields and records ``<field>_truncated`` in the artifact row.
+_EVENT_VALUES = frozenset(f"{key}_truncated" for key in (*EVENTLOG_TRIAGE_IDENTITY_KEYS, *EVENTLOG_TRIAGE_PIVOT_KEYS))
+
+
+def _cut_field(flag: str) -> str | None:
+    return CUT_FIELDS.get(flag) or ("이벤트의 긴 값" if flag in _EVENT_VALUES else None)
+
+
 CUT_OBJECTS: Mapping[str, str] = {
     "archives": "압축 파일 안의 문서 읽기",
     "decode_summary": "브라우저 캐시 데이터베이스 해석",
@@ -121,6 +140,7 @@ CUT_OBJECTS: Mapping[str, str] = {
     "fuzzy_text_duplicate_profile": "내용이 비슷한 문서 묶음",
     "hash_cache_manifest": "해시 재사용 기록",
     "indicator_scan": "지표 추출",
+    "indicators": "지표 목록",
     "mailboxes": "Outlook 메일함 색인",
     "ocr_sidecar": "글자 인식 결과",
     "registry_depth": "레지스트리 세부 해석",
@@ -168,8 +188,6 @@ REASON_TEXT: Mapping[str, str] = {
     "video": "영상",
 }
 
-CODE_PATTERN = re.compile(r"[A-Za-z0-9_$][\w$.:=/-]*")
-
 
 def limit_sentence(code: str) -> str | None:
     """The Korean sentence of one disclosed limit key; ``None`` when the key is not known."""
@@ -185,10 +203,10 @@ def limit_sentence(code: str) -> str | None:
     if leaf in ("truncated", "limit_reached"):
         cut = CUT_OBJECTS.get(parts[-2] if len(parts) > 1 else "summary")
     else:
-        cut = CUT_FIELDS.get(leaf)
+        cut = _cut_field(leaf)
     if cut is None:
         return None
-    return cut if cut.endswith(".") else f"{cut}: 상한에 걸려 일부만 남겼습니다."
+    return cut if cut.endswith(".") else f"{_CUT_SHORT}({cut})."
 
 
 def reasons_text(counts: Mapping[str, object]) -> tuple[str, list[str]]:
@@ -212,6 +230,7 @@ def reasons_text(counts: Mapping[str, object]) -> tuple[str, list[str]]:
 _ROW_CUT = re.compile(r"(?:[\w-]+: )?행 단위 절단 (\d+)행 — 원문 일부만 보존됨 \((.*)\)")
 _ROW_FLAG = re.compile(r"([\w.-]+)(?: |=)(\d+)(?:행)?")
 _CAP_LIST = re.compile(r"상한/절단 적용 — 결과가 전수가 아님: (.*?)(?: 외 \d+건)?$")
+_CUT_SHORT = "상한에 걸려 일부만 남겼습니다"
 NOT_CHOSEN = "선택하지 않은 처리입니다."
 _MESSAGES = (
     (re.compile(r"문서 (\d+)건: 비인쇄 문자 비율 초과로 본문 미색인.*"), "문서 {0}건은 글자가 아닌 내용이 많아 본문을 검색 색인에 넣지 않았습니다."),
@@ -220,6 +239,8 @@ _MESSAGES = (
     (re.compile(r"(?:[\w-]+: )?후보 (\d+)개 중 (\d+)개 파일 미선별 \((.*)\)"), "후보 파일 {0}개 중 {1}개를 검사하지 않았습니다({2})."),
     (re.compile(r"(\S+): 앞부분의 기록만 읽음 — .*"), "{0}는 앞부분의 기록만 읽어 나머지 기록이 목록과 타임라인에 없습니다."),
     (re.compile(r"(?:(?:[\w-]+ )?수집 건너뜀: )?(?:[\w-]+: )?옵션 꺼짐(?: \(\d+\))?"), NOT_CHOSEN),
+    (re.compile(r"실행 전 제외\.?"), "실행하기 전에 제외한 항목입니다."),
+    (re.compile(r"폴더 입력\.?"), "폴더를 입력해 이미지에서 추출할 것이 없었습니다."),
     (re.compile(r"extraction-disabled.*|추출은 기본으로 꺼져 있습니다\..*"), "파일을 따로 복사하는 추출은 선택하지 않았습니다."),
     (re.compile(r".*deepfake_lens.*"), "합성 미디어 선별 모듈이 설치되어 있지 않아 실행하지 않았습니다."),
     (re.compile(r"(?:[\w-]+ )?수집 건너뜀: (.*?) \(\d+\)"), "건너뛰었습니다. 사유: {0}"),
@@ -229,6 +250,8 @@ _MESSAGES = (
 
 def message_sentences(message: str, step: str) -> tuple[list[str], list[str]]:
     """The sentences of one recorded step message and the keys in it that have no Korean text."""
+    if not message.strip():
+        return [], []
     listed = _CAP_LIST.match(message)
     if listed:
         return limit_sentences(re.split(r", ", listed[1]))
@@ -240,19 +263,26 @@ def message_sentences(message: str, step: str) -> tuple[list[str], list[str]]:
         found = pattern.fullmatch(message)
         if found:
             return ([text.format(*found.groups())] if text else []), []
-    return [_as_sentence(message_text(message, step=step))], []
+    shown = message_text(message, step=step)
+    if not re.search("[가-힣]", shown):
+        return ["프로그램이 처리 메시지를 남겼습니다. 원문은 내부 코드에 있습니다."], [shown]
+    return [_as_sentence(shown)], []
 
 
 def limit_sentences(codes: list[str]) -> tuple[list[str], list[str]]:
-    sentences: list[str] = []
+    """One sentence naming everything a cap cut, then the sentences of other limits; the codes without a text."""
+    cut: dict[str, None] = {}
+    sentences: dict[str, None] = {}
     unknown: list[str] = []
     for code in codes:
         sentence = limit_sentence(code)
         if sentence is None:
             unknown.append(code)
-        elif sentence not in sentences:
-            sentences.append(sentence)
-    return sentences, unknown
+        elif sentence.startswith(_CUT_SHORT):
+            cut[sentence.removeprefix(_CUT_SHORT + "(").removesuffix(").")] = None
+        else:
+            sentences[sentence] = None
+    return [*([f"{_CUT_SHORT}({', '.join(cut)})."] if cut else []), *sentences], unknown
 
 
 def row_cut_sentence(flags: Mapping[str, object], rows: int) -> tuple[str, list[str]]:
@@ -260,7 +290,7 @@ def row_cut_sentence(flags: Mapping[str, object], rows: int) -> tuple[str, list[
     shown: dict[str, int] = {}
     unknown = []
     for name, count in flags.items():
-        cut = CUT_FIELDS.get(name.rsplit(".", 1)[-1])
+        cut = _cut_field(name.rsplit(".", 1)[-1])
         if cut is None or cut.endswith("."):
             unknown.extend([name] if cut is None else [])
             continue
@@ -273,3 +303,26 @@ def row_cut_sentence(flags: Mapping[str, object], rows: int) -> tuple[str, list[
 def _as_sentence(text: str) -> str:
     text = re.sub(r"\s*\(CLI [^)]*\)", "", detail_text(text)).strip()
     return text if not text or text[-1] in ".?!)" else f"{text}."
+
+
+_COMPARISONS = (
+    (re.compile(r"(.+) and (.+) match"), "{0}과(와) {1}은(는) 내용이 같습니다."),
+    (re.compile(r"(.+) differs from (.+)"), "{0}과(와) {1}은(는) 내용이 다릅니다."),
+    (re.compile(r"(.+) exists only on the left side"), "{0}은(는) 앞쪽 자료에만 있습니다."),
+    (re.compile(r"(.+) exists only on the right side"), "{0}은(는) 뒤쪽 자료에만 있습니다."),
+    (re.compile(r"Both compare inputs are missing"), "비교할 두 파일이 모두 없습니다."),
+    (
+        re.compile(r"(.+) and (.+) have the same length; content not verified \(no hashes\)"),
+        "{0}과(와) {1}은(는) 크기가 같습니다. 해시가 없어 내용은 비교하지 못했습니다.",
+    ),
+)
+
+
+def comparison_text(summary: object) -> str:
+    """The recorded summary of a file comparison in Korean; any other summary as it is."""
+    text = str(summary or "")
+    for pattern, sentence in _COMPARISONS:
+        found = pattern.fullmatch(text)
+        if found:
+            return sentence.format(*found.groups())
+    return text

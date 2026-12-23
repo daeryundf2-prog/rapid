@@ -22,7 +22,7 @@ import tempfile
 import unittest
 from contextlib import closing
 from datetime import datetime, timedelta, timezone
-from html.parser import HTMLParser
+from html import unescape
 from pathlib import Path
 from xml.etree import ElementTree
 from zipfile import ZipFile
@@ -50,6 +50,7 @@ from rapidtriage.core.report_markdown import (
 from rapidtriage.core.submission import build_submission_manifest
 from rapidtriage.core.timeline import run_timeline, write_timeline_result
 from rapidtriage.core.timeline_export import build_unified_timeline_export
+from tests.report_pdf_reader import ReadPdf
 from tests.test_d12_eventlog import START, collect, session_event
 from tests.test_d14_artefacts import build_wal_only_history
 from tests.test_d16_run import browser_aggregate
@@ -251,26 +252,6 @@ class BrowserAcquisitionVerdictTests(unittest.TestCase):
         self.assertEqual((named["status"], named["commercial_grade_evidence"]), ("pass", True))
 
 
-class _ListItems(HTMLParser):
-    def __init__(self) -> None:
-        super().__init__()
-        self.items: list[str] = []
-        self.current: list[str] | None = None
-
-    def handle_starttag(self, tag: str, attrs: list) -> None:
-        if tag == "li":
-            self.current = []
-
-    def handle_endtag(self, tag: str) -> None:
-        if tag == "li" and self.current is not None:
-            self.items.append("".join(self.current))
-            self.current = None
-
-    def handle_data(self, data: str) -> None:
-        if self.current is not None:
-            self.current.append(data)
-
-
 class ReportFileNameEncodingTests(unittest.TestCase):
     """#6: names differing by a backtick (or other markup) stay distinct in every format."""
 
@@ -305,21 +286,17 @@ class ReportFileNameEncodingTests(unittest.TestCase):
                 base / "report.md",
             )
 
-            def names(lines: list[str]) -> list[str]:
-                return sorted(line.split("파일명:", 1)[1].strip() for line in lines if "파일명:" in line)
-
-            html = _ListItems()
-            html.feed(Path(outputs["html"]).read_text(encoding="utf-8"))
             with ZipFile(outputs["docx"]) as archive:
                 paragraphs = ElementTree.fromstring(archive.read("word/document.xml")).findall(".//{*}p")
-                docx = ["".join(paragraph.itertext()) for paragraph in paragraphs]
-            pdf = [
-                bytes.fromhex(chunk.decode()).decode("utf-16-be")
-                for chunk in re.findall(rb"<([A-F0-9]+)> Tj", Path(outputs["pdf"]).read_bytes())
-            ]
-            for label, lines in (("html", html.items), ("docx", docx), ("pdf", pdf)):
+            lines = {
+                "html": [unescape(text) for text in re.findall(r"<h3[^>]*>(.*?)</h3>", Path(outputs["html"]).read_text(encoding="utf-8"))],
+                "docx": ["".join(paragraph.itertext()) for paragraph in paragraphs],
+                "pdf": [line.text for line in ReadPdf(Path(outputs["pdf"]).read_bytes()).shown],
+            }
+            for label, shown in lines.items():
                 with self.subTest(label):
-                    self.assertEqual(names(lines), sorted(self.NAMES))
+                    titles = [found[1] for line in shown if (found := re.fullmatch(r"2\.\d+ (.*)", line))]
+                    self.assertEqual(sorted(titles), sorted(self.NAMES))
 
     def test_encoders_round_trip_through_the_reader(self) -> None:
         for value in [*self.NAMES, "", " padded ", "C:\\$Recycle.Bin\\S-1", "a*b", "back\\", "tab\there"]:

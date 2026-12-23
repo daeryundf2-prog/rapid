@@ -20,9 +20,10 @@ from .report_document import (
 )
 from .report_markdown import inline_segments
 
+# WHY: Segoe UI before Malgun Gothic, which draws the backslash of an evidence path as a won sign.
 _STYLE = """
 :root{color-scheme:light}
-body{margin:0;background:#fff;color:#1a1f24;font:10.5pt/1.7 Pretendard,"Malgun Gothic","Apple SD Gothic Neo","Noto Sans KR",sans-serif;word-break:keep-all;overflow-wrap:anywhere}
+body{margin:0;background:#fff;color:#1a1f24;font:10.5pt/1.7 Pretendard,"Segoe UI","Malgun Gothic","Apple SD Gothic Neo","Noto Sans KR",sans-serif;word-break:keep-all;overflow-wrap:anywhere}
 main{max-width:178mm;margin:14mm auto 24mm;padding:0 6mm}
 h1{margin:0 0 5mm;font-size:21pt;line-height:1.3;font-weight:700}
 h2{margin:11mm 0 3mm;padding-bottom:1.5mm;border-bottom:1.5px solid #1a1f24;font-size:14pt;line-height:1.35}
@@ -41,6 +42,7 @@ thead th{background:#eef1f3;border-bottom:1px solid #9aa4ad;font-weight:600}
 .facts{border-top:1px solid #9aa4ad}
 .facts th{width:32mm;color:#4b555e;font-weight:600}
 .blank{height:1.7em}
+.short{white-space:nowrap}
 code{font:inherit}
 pre{white-space:pre-wrap;font-size:9pt}
 figure{margin:0 0 4mm;break-inside:avoid}
@@ -48,6 +50,8 @@ figure img{max-width:80mm;max-height:70mm;border:1px solid #d5dade}
 figcaption{color:#6a737c;font-size:9pt}
 @media print{main{max-width:none;margin:0;padding:0}}
 """
+
+_SHORT_CELL = 20
 
 
 def report_export_csp() -> str:
@@ -80,7 +84,7 @@ def _page_rule(report: ReportDocument) -> str:
     """Header and footer of the printed page; ``counter(pages)`` needs a browser that draws margin boxes."""
     case = f"사건번호 {report.case_number}" if report.case_number else ""
     number = f"보고서 번호 {report.report_id}" if report.report_id else ""
-    font = "font:8pt Pretendard,'Malgun Gothic',sans-serif;color:#6a737c"
+    font = "font:8pt Pretendard,'Segoe UI','Malgun Gothic',sans-serif;color:#6a737c"
     return (
         "@page{size:A4;margin:22mm 18mm 20mm;"
         f"@top-left{{content:{_css_string(report.title)};{font}}}@top-right{{content:{_css_string(case)};{font}}}"
@@ -133,7 +137,7 @@ def _table_lines(table: Table) -> list[str]:
             *(f'<tr><th scope="row">{_inline(label)}</th>{_value_cell(value)}</tr>' for label, value in table.rows),
             "</tbody></table>",
         ]
-    head = "".join(f'<th scope="col">{_inline(cell)}</th>' for cell in table.header)
+    head = "".join(f'<th scope="col" class="short">{_inline(cell)}</th>' for cell in table.header)
     return [
         f"<table><thead><tr>{head}</tr></thead><tbody>",
         *("<tr>" + "".join(_value_cell(cell) for cell in row) + "</tr>" for row in table.rows),
@@ -142,7 +146,10 @@ def _table_lines(table: Table) -> list[str]:
 
 
 def _value_cell(value: str) -> str:
-    return '<td class="blank"></td>' if plain_text(value) == BLANK_TEXT else f"<td>{_inline(value)}</td>"
+    text = plain_text(value)
+    if text == BLANK_TEXT:
+        return '<td class="blank"></td>'
+    return f'<td class="short">{_inline(value)}</td>' if len(text) <= _SHORT_CELL else f"<td>{_inline(value)}</td>"
 
 
 def _inline(value: str) -> str:

@@ -379,6 +379,22 @@ class CaseIntakeApiTests(unittest.TestCase):
         self.assertEqual(detail["run_count"], 1)
         self.assertEqual(detail["evidence"][0]["runs"][0]["run_id"], run_id)
 
+    def test_the_report_cover_and_the_hash_check_come_from_the_linked_case(self) -> None:
+        case = self.create_case()
+        self.client.patch(f"/api/cases/{case['case_id']}", json={
+            "examiner": "홍길동", "organization": "한빛포렌식", "requester": "법무법인 가온", "name": "합성 유출 사건"})
+        evidence = self.client.post(f"/api/cases/{case['case_id']}/evidence", json={
+            "evidence_number": "E-01", "source_type": "folder", "path": str(self.evidence_dir)}).json()["evidence"]
+        with patch("rapidtriage.core.jobs.store.execute_run_request", side_effect=fake_execute):
+            run_id = self.client.post(f"/api/cases/{case['case_id']}/runs", json={
+                "evidence_citation_id": evidence["citation_id"], "mode": "fraud", "wait": True}).json()["run"]["run_id"]
+        for body in ({"template": "korean-expert"}, {"template": "korean-expert", "organization": "다른 기관"}):
+            markdown = self.client.post(f"/api/runs/{run_id}/case-report", json=body).json()["markdown"]
+            for label, value in (("사건번호", "2026-고단-1234"), ("사건명", "합성 유출 사건"), ("감정인", "홍길동"),
+                                 ("감정 기관", body.get("organization", "한빛포렌식")), ("의뢰인", "법무법인 가온")):
+                with self.subTest(body=body, label=label):
+                    self.assertIn(f"| {label} | {value} |", markdown)
+
     def test_case_run_errors(self) -> None:
         case = self.create_case()
         evidence = self.client.post(f"/api/cases/{case['case_id']}/evidence", json={

@@ -9168,55 +9168,11 @@
       "api": [],
       "context": "features/case/ReportDialog.tsx#ReportDialog"
     },
-    "report-dialog.textbox.report-case-number": {
-      "label": "report-case-number",
+    "report-dialog.textbox.set-meta": {
+      "label": "setMeta",
       "kind": "action",
       "selector": {
-        "testId": "report-dialog.textbox.report-case-number"
-      },
-      "route": "/v2/#/case/{runId}/report/outputs",
-      "shortcut": null,
-      "api": [],
-      "context": "features/case/ReportDialog.tsx#ReportDialog"
-    },
-    "report-dialog.textbox.report-investigator": {
-      "label": "report-investigator",
-      "kind": "action",
-      "selector": {
-        "testId": "report-dialog.textbox.report-investigator"
-      },
-      "route": "/v2/#/case/{runId}/report/outputs",
-      "shortcut": null,
-      "api": [],
-      "context": "features/case/ReportDialog.tsx#ReportDialog"
-    },
-    "report-dialog.textbox.report-organization": {
-      "label": "report-organization",
-      "kind": "action",
-      "selector": {
-        "testId": "report-dialog.textbox.report-organization"
-      },
-      "route": "/v2/#/case/{runId}/report/outputs",
-      "shortcut": null,
-      "api": [],
-      "context": "features/case/ReportDialog.tsx#ReportDialog"
-    },
-    "report-dialog.textbox.report-requester": {
-      "label": "report-requester",
-      "kind": "action",
-      "selector": {
-        "testId": "report-dialog.textbox.report-requester"
-      },
-      "route": "/v2/#/case/{runId}/report/outputs",
-      "shortcut": null,
-      "api": [],
-      "context": "features/case/ReportDialog.tsx#ReportDialog"
-    },
-    "report-dialog.textbox.report-title": {
-      "label": "report-title",
-      "kind": "action",
-      "selector": {
-        "testId": "report-dialog.textbox.report-title"
+        "testId": "report-dialog.textbox.set-meta"
       },
       "route": "/v2/#/case/{runId}/report/outputs",
       "shortcut": null,

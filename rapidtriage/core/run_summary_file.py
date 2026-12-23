@@ -9,6 +9,7 @@ whatever the size reported before the open.
 from __future__ import annotations
 
 import os
+import re
 import stat
 import uuid
 from collections.abc import Mapping
@@ -18,6 +19,7 @@ from .zip_members import ARCHIVED_SOURCE_SEPARATOR
 
 RUN_SUMMARY_NAME = "rapidtriage-run-summary.json"
 RUN_SUMMARY_MAX_BYTES = 64 * 1024 * 1024
+_STREAM = re.compile(r"(?<=[^:]{2}):[^:/\\]+$")
 
 
 def imported_run_id(resolved_summary_path: str) -> str:
@@ -31,13 +33,16 @@ def recorded_output_dir(summary: Mapping[str, object]) -> str:
 
 
 def _inside(path: str, folder: str) -> list[str] | None:
-    """The parts of ``path`` below ``folder`` (text only; either path style), ``None`` when it is not below it."""
+    """The parts of ``path`` below ``folder`` (text only; either path style), ``None`` when it is not below it.
+
+    Only the last part may name a stream (``a.exe:Zone.Identifier``)."""
     prefix = folder.replace("\\", "/").rstrip("/") + "/"
     text = path.replace("\\", "/")
     if len(prefix) < 2 or text[: len(prefix)].casefold() != prefix.casefold():
         return None
     parts = text[len(prefix) :].split("/")
-    return None if any(part in {"", ".", ".."} or ":" in part for part in parts) else parts
+    names = [*parts[:-1], _STREAM.sub("", parts[-1])]
+    return None if any(part in {"", ".", ".."} or ":" in part for part in names) else parts
 
 
 def move_run_outputs(summary: dict[str, object], recorded_dir: str, folder: Path) -> None:

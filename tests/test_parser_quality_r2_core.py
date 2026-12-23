@@ -41,12 +41,12 @@ from rapidtriage.core.run.checkpoints import (
     record_run_checkpoint,
     write_run_checkpoints,
 )
-from rapidtriage.core.run.markdown import build_disclosure_section
 from rapidtriage.core.run.steps import apply_row_truncation_warnings
 from rapidtriage.core.run.summary import (
     build_run_disclosures,
     infer_processing_profile_label,
 )
+from rapidtriage.core.run_report import build_run_report
 from rapidtriage.core.timeline import (
     TimelineStats,
     extract_artifact_events,
@@ -259,10 +259,9 @@ class TimelineDedupeTests(unittest.TestCase):
         self.assertEqual((truncation["payload_truncated_rows"], truncation["preview_truncated_rows"], truncation["level"]), (5, 7, "warning"))
         self.assertEqual(set(truncation["by_step"]), {"artifacts-eventlog", "artifacts-browser"})
         self.assertIn("timeline_excluded", disclosures)  # existing keys kept
-        section = build_disclosure_section(disclosures)
-        self.assertIn("지표 상한: 상한 없음", section)
-        self.assertIn("문서 크기 상한: 크기 상한 초과 2건", section)
-        self.assertIn("행 단위 절단: 원문 일부만 보존 5건", section)
+        report = build_run_report({"disclosures": disclosures, "steps": steps})
+        self.assertIn("크기 상한을 넘어 본문을 추출하지 않은 문서가 2건", report)
+        self.assertRegex(report, r"이벤트 로그: .*일부만")
         empty = build_run_disclosures(
             files_payload={}, docs_payload={}, timeline_payload={}, indicators_payload={}, artifact_payloads={}, steps=[{"name": "docs"}],
         )

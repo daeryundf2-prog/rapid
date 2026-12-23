@@ -95,9 +95,10 @@ def build_run_report(
         ("먼저 볼 항목", _first_look(summary, display, docs_payload or {}, indicators_payload or {})),
         ("추출한 파일", _extracted((("문서", docs_extract_payload), ("파일", files_extract_payload)))),
     ]
-    outputs = [
-        (output_path(summary, path), output_label(name)) for name, path in mapping(summary.get("outputs")).items() if path
-    ]
+    named = {str(name): path for name, path in mapping(summary.get("outputs")).items() if path}
+    outputs = [(output_path(summary, path), output_label(name)) for name, path in named.items() if not name.startswith("artifacts_")]
+    if len(outputs) < len(named):
+        outputs.append((r"artifacts\rapidtriage-artifacts-*.json", f"수집 항목별 결과 {len(named) - len(outputs)}개"))
     appendices = [
         ("그 밖의 처리 기록", side_notes(disclosures, None)),
         ("처리 설정", fact_table(settings_facts(summary))),
@@ -158,7 +159,7 @@ def _summary(summary: Mapping[str, object], disclosures: RunDisclosures, timelin
     for event in timeline.get("events") or ():  # type: ignore[union-attr]
         if isinstance(event, Mapping):
             activity.add(event)
-    active = [line for line in activity.lines() if line.startswith("- ") and line != "- 해당 없음"]
+    active = [line.replace(" — ", ". ") for line in activity.lines() if line.startswith("- ") and line != "- 해당 없음"]
     return [*lines, *(["### 로그온과 휴지통", "", *active, ""] if active else [])]
 
 
@@ -208,7 +209,9 @@ def _first_look(
         ("recent_file_candidates", "최근에 수정된 파일"),
         ("large_file_candidates", "큰 파일"),
     ):
-        body = [_file_row(row, display) for row in rows(highlights.get(key))]
+        # WHY: the copy of an artifact carries the time of the copying, which says nothing about when the file last changed.
+        listed = [row for row in rows(highlights.get(key)) if key != "recent_file_candidates" or _changed_at(row)]
+        body = [_file_row(row, display) for row in listed]
         if body:
             lines += [f"### {title}", "", *table(("파일", "종류", "크기", "수정 시각(한국 표준시)"), body)]
     lines += _indicator_lines(rows(indicators.get("indicators")))
@@ -236,6 +239,15 @@ def _kind(row: Mapping[str, object]) -> str:
     return _INDICATOR_KINDS.get(kind, kind.upper())
 
 
+def _changed_at(row: Mapping[str, object]) -> str:
+    """When the evidence says the file last changed; empty when only the time of its copy is known."""
+    if row.get("fs_modified_at"):
+        return short_time(row["fs_modified_at"], row.get("fs_timezone"))
+    if "fs_modified_at" in row or row.get("modified_at_origin") == "acquisition-copy":
+        return ""
+    return short_time(row.get("modified_at"))
+
+
 def _file_row(row: Mapping[str, object], display: EvidenceDisplay) -> list[str]:
     stored = str(row.get("path") or "")
     original = str(row.get("original_path") or "") if row.get("is_deleted") else ""
@@ -243,13 +255,7 @@ def _file_row(row: Mapping[str, object], display: EvidenceDisplay) -> list[str]:
     if original and shown == stored:
         shown = original
     deleted = f"{LINE_BREAK}삭제된 파일" if row.get("is_deleted") else ""
-    time = row.get("fs_modified_at")
-    if time:
-        when = markdown_text(short_time(time, row.get("fs_timezone")))
-    elif "fs_modified_at" in row or row.get("modified_at_origin") == "acquisition-copy":
-        when = "사본의 시각뿐임"
-    else:
-        when = markdown_text(short_time(row.get("modified_at")))
+    when = markdown_text(_changed_at(row) or "사본의 시각뿐임")
     kinds = labels(CATEGORY_LABELS, row.get("categories") or ())  # type: ignore[arg-type]
     return [f"{markdown_code(shown)}{deleted}", markdown_text(kinds), size_text(row.get("size")).partition(" (")[0], when]
 

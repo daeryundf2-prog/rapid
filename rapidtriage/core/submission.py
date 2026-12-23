@@ -92,6 +92,7 @@ def build_submission_manifest(
         if not isinstance(raw_path, str) or not raw_path:
             skipped.append(build_skip(bookmark, reason="no-source-path"))
             continue
+        raw_path = locate(raw_path)
 
         if names_remote_or_device(raw_path) and not any(lexically_within(raw_path, str(root)) for root in allowed):
             skipped.append(build_skip(bookmark, path=Path(raw_path), reason="outside-allowed-roots"))

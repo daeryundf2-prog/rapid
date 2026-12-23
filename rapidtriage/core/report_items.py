@@ -13,6 +13,7 @@ from pathlib import Path
 
 from .evidence_display import EVIDENCE_SEPARATOR, EvidenceDisplay, EvidencePath
 from .image_thumbnail import report_picture
+from .report_codes import comparison_text
 from .report_evidence import file_name, size_text
 from .report_markdown import LINE_BREAK, markdown_code, markdown_lines, markdown_text
 from .report_run_record import mapping, rows
@@ -49,7 +50,8 @@ _HOST_FILE_TIME = ("host_timestamps.mtime", "대상 파일의 수정 시각")
 _FILE_TIMES = (("fs_created_at", "만든 시각"), ("fs_accessed_at", "마지막 접근 시각"), ("fs_changed_at", "파일 정보 변경 시각"))
 _INDICATOR_KINDS = {"url": "URL", "domain": "도메인", "ip": "IP 주소", "ipv4": "IP 주소", "ipv6": "IP 주소", "email": "이메일 주소"}
 _MODIFIED_BASIS = {"filesystem": "증거의 파일시스템에 기록된 값", "listing": "증거 이미지의 파일 목록에 기록된 값"}
-_COPY_TIME_NOTE = "추출한 사본의 값이며 증거의 파일시스템에서 직접 읽은 시각이 아님"
+_COPY_TIME = "분석한 사본의 수정 시각"
+_COPY_TIME_NOTE = "복사할 때 바뀌었을 수 있어 증거에 기록된 시각으로 볼 수 없음"
 _UNITS = (("_seconds", "초"), ("_minutes", "분"), ("_micros", "µs"), ("_ms", "밀리초"))
 
 
@@ -65,6 +67,7 @@ class ReportItem:
     time: object = None
     time_zone: object = None
     time_note: str = ""
+    copy_time: bool = False
     state: str = ""
     deleted: bool = False
     recovered_record: bool = False
@@ -85,8 +88,8 @@ class ReportItem:
 
     @property
     def sort_key(self) -> tuple[bool, str]:
-        """In time order; an item without an instant comes after the others."""
-        moment = instant(self.time, self.time_zone)
+        """In time order; an item without an instant of the evidence comes after the others."""
+        moment = None if self.copy_time else instant(self.time, self.time_zone)
         return moment is None, moment.isoformat() if moment else str(self.time or "")
 
 
@@ -135,6 +138,11 @@ def _item(entry: Mapping[str, object], display: EvidenceDisplay, cache: dict[str
     else:
         _fill_record(item, row, command, display, subject)
         item.hash_note = _holder_note(str(evidence.get("item_path") or ""), stored, display)
+        if command == "compare":
+            item.kind, item.hash_note = "파일 비교", ""
+        recorded = comparison_text(event_text(entry.get("summary")))
+        if not item.details and recorded and recorded != item.title:
+            item.details.append(("내용", markdown_text(_shortened(recorded, VALUE_LIMIT))))
     if located and located.recovered and not item.deleted:
         item.deleted = True
         item.state = "삭제된 파일에서 복구한 사본 안의 기록"
@@ -208,7 +216,7 @@ def _fill_file_time(item: ReportItem, row: Mapping[str, object], evidence: Mappi
     elif evidence.get("modified_at"):
         item.time_label, item.time = "파일 수정 시각", evidence["modified_at"]
         if evidence.get("modified_at_subject") != "original-filesystem":
-            item.time_note = _COPY_TIME_NOTE
+            item.time_label, item.time_note, item.copy_time = _COPY_TIME, _COPY_TIME_NOTE, True
 
 
 def _fill_indicator(item: ReportItem, row: Mapping[str, object], entry: Mapping[str, object]) -> None:

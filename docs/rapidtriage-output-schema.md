@@ -279,16 +279,13 @@ The web API can generate `rapidtriage-case-report.md`, `rapidtriage-case-report.
 
 The report draft includes:
 
-- case metadata such as title, case number, investigator, organization, and requester
-- analysis target/scope and run output directory
-- run step summary
-- reviewed item counts and report-candidate counts
-- per-evidence file path, size, modified time, MD5, SHA1, SHA256, tags, and analyst note
-- skipped hash rows and reasons
-- conclusion/opinion text
-- attachment list for case JSON, hash manifest, audit sidecars, and run report
+- a cover with title, case number, examiner, organization, requester, date and report number (a field without a value is a blank line)
+- the evidence: name, kind, size, partitions, SHA-256 and whether it was compared with an acquisition hash, time zone
+- the findings: a summary table, then one block per item with its place inside the evidence, times in KST and UTC, state, key values, excerpt or picture, verdict, note and citation
+- the limits that bear on these findings, then an empty conclusion for the examiner
+- appendices: processing record, program and engines, every recorded limit, file hashes, file locations
 
-The HTML export is intended for browser review and printing. The DOCX export is a dependency-free OpenXML handoff draft for analyst/legal editing. The PDF export is generated without external rendering tools for quick sharing. The export manifest records each report file path, filename, size, and SHA256 so the delivered report set can be verified later.
+The Markdown file is the source of the other three. Its first line is a comment with the header and footer data, and pictures are data links at its end. The HTML export is intended for browser review and printing. The DOCX export uses real styles, repeated table headers and page number fields for editing in Word. The PDF export is A4 with embedded Korean fonts and is generated without external rendering tools. The export manifest records each report file path, filename, size, and SHA256 so the delivered report set can be verified later.
 
 ## `artifacts` JSON
 
@@ -456,7 +453,7 @@ The React workbench (`/v2`) reads the same run outputs through one additional br
 - `large_file_candidates`
 - `preferred_location_candidates`
 
-`rapidtriage-run-report.md` is a Korean summary: case overview, processing limits, settings, warnings, skipped steps, one table row per step, counts, key hits, matched rules, IOC hits, indicators, related documents, artifacts, timeline and extraction results. Collectors that found nothing share one line.
+`rapidtriage-run-report.md` is a Korean summary: the evidence and counts, what limits the result, one table row per step that kept records, the files and addresses to look at first, extraction counts, then settings and file locations. Collectors that found nothing share one sentence.
 
 ## CLI help examples
 

@@ -177,7 +177,7 @@ def build_submission_bundle(
         attachments_note=BUNDLE_CONTENT_NOTE,
     )
     report_exports = write_case_report_exports(report_markdown, report_path, generated_by=generated_by)
-    reviewer_path.write_text(render_reviewer_html(manifest, selected, report_markdown), encoding="utf-8")
+    reviewer_path.write_text(render_reviewer_html(manifest, run_summary or {}), encoding="utf-8")
     outputs = {
         "manifest": str(manifest_path),
         "selected_evidence": str(selected_path),

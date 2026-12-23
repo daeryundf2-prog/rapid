@@ -230,8 +230,8 @@ class MailInZipTests(unittest.TestCase):
         self.assertEqual([path for path, _ in stored], [f"{archive}::하위/m.eml"])
         self.assertIn("비밀유지 조항", stored[0][1])
         report = (output / "rapidtriage-run-report.md").read_text(encoding="utf-8")
-        self.assertIn("메일 첨부: 1 (텍스트 색인 1, 미색인 0)", report)
-        self.assertIn("ZIP 파일: 1", report)
+        self.assertIn("메일 첨부 1건 중 1건은 본문을 검색 색인에 넣었습니다.", report)
+        self.assertIn("ZIP 파일 1개에서 문서와 메일 ", report)
         timeline = json.loads((output / "rapidtriage-timeline.json").read_text(encoding="utf-8"))
         self.assertIn("artifact-email-message-sent", {event["event_type"] for event in timeline["events"]})
 

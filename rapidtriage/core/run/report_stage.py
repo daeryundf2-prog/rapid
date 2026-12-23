@@ -16,7 +16,6 @@ from ..incremental import EVIDENCE_DELTA_MANIFEST_NAME, build_evidence_delta_man
 from ..input_root import InputRoot
 from ..mediascan_engine import execution_outcome as mediascan_execution_outcome
 from ..mediascan_engine import receipt_builds
-from ..run_report import build_run_report
 from .checkpoints import write_run_checkpoints
 from .columnar_sidecar import (
     COLUMNAR_ARTIFACTS_SIDECAR_NAME,
@@ -178,6 +177,9 @@ def run_report_stage(
     )
     if isinstance(memory_cap_manifest, Mapping):
         write_result(dict(memory_cap_manifest), paths.memory_cap_ledger)
+    # WHY: function-local, because the report reads the plan of this package to word what the artifact steps left out.
+    from ..run_report import build_run_report
+
     paths.report.write_text(
         build_run_report(
             summary_payload,

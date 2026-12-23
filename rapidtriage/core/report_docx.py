@@ -33,7 +33,7 @@ _INK = "1A1F24"
 _GREY = "6A737C"
 _RULE = "D5DADE"
 _TEXT_WIDTH = 9860
-_LABEL_WIDTH = 1850
+_LABEL_WIDTH = 2050
 _EMU_PER_TWIP = 635
 _PICTURE_WIDTH = 4200
 _PICTURE_HEIGHT = 3000
@@ -236,7 +236,7 @@ def _styles() -> str:
     return (
         f"{_HEAD}<w:styles {_NAMESPACES}><w:docDefaults><w:rPrDefault><w:rPr>"
         f'<w:rFonts w:ascii="{_FONT}" w:eastAsia="{_FONT}" w:hAnsi="{_FONT}" w:cs="{_FONT}"/><w:color w:val="{_INK}"/><w:sz w:val="20"/>'
-        '<w:lang w:val="en-US" w:eastAsia="ko-KR"/></w:rPr></w:rPrDefault><w:pPrDefault/></w:docDefaults>'
+        '<w:lang w:val="en-US" w:eastAsia="ko-KR"/></w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:autoSpaceDE w:val="0"/><w:autoSpaceDN w:val="0"/></w:pPr></w:pPrDefault></w:docDefaults>'
         + style("Normal", "Normal")
         + style("Title", "Title", size=20, bold=True, after=220)
         + style("Heading1", "heading 1", size=14, bold=True, before=460, after=160, paragraph=f"<w:keepNext/>{rule}", outline=0)

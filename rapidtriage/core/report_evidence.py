@@ -6,6 +6,7 @@ import json
 from collections.abc import Mapping
 from pathlib import Path
 
+from ..artifacts.windows.registry.timezone import TIME_ZONE_KO_LABELS
 from .report_markdown import LINE_BREAK, markdown_code, markdown_text
 from .report_run_record import UNKNOWN, mapping, rows
 from .report_text import SOURCE_KIND_LABELS
@@ -149,7 +150,7 @@ def _hash_facts(
         label = "SHA-256" if len(parts) < 2 else f"SHA-256 ({markdown_text(file_name(path))})"
         facts.append((label, markdown_code(digest) if digest else UNKNOWN))
     status = str(intake.get("hash_status") or "")
-    algorithm = str(intake.get("hash_compared_algorithm") or "").upper()
+    algorithm = str(intake.get("hash_compared_algorithm") or "").upper().replace("SHA", "SHA-").replace("--", "-")
     reference = "이미지에 저장된 취득 해시" if intake.get("hash_reference") == "ewf_embedded" else "의뢰 때 받은 해시"
     if status == "matched":
         text = f"{reference}({algorithm})와 일치합니다."
@@ -180,7 +181,8 @@ def evidence_timezone(run_summary: Mapping[str, object]) -> str:
     recorded = mapping(run_summary.get("disclosures"))
     zone = mapping(mapping(recorded.get("timezone")).get("evidence_timezone"))
     registry = mapping(mapping(recorded.get("registry_context")).get("timezone"))
-    name = registry.get("time_zone_label_ko") or zone.get("label") or zone.get("name")
+    recorded_name = str(zone.get("name") or "")
+    name = registry.get("time_zone_label_ko") or zone.get("label") or TIME_ZONE_KO_LABELS.get(recorded_name, recorded_name)
     if not name:
         return ""
     offset = str(zone.get("utc_offset") or "")

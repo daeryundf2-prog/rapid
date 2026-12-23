@@ -79,7 +79,7 @@ EXPERT_LIMITS = (
 )
 OPINION_HINT = "> 분석관이 확인한 내용과 의견을 적는 곳입니다."
 # WHY: names the tool itself gives an unnamed case or run; as a verdict author or case number they would mislead a reader.
-_TOOL_NAME = re.compile(r"(?:rapidtriage[- ](?:case|run)\b.*|run-.+|local-user|web-ui)", re.IGNORECASE)
+_TOOL_NAME = re.compile(r"(?:rapidtriage[- ](?:case|run)\b.*|처리 작업 .+|run-.+|local-user|web-ui)", re.IGNORECASE)
 
 
 def report_templates() -> list[dict[str, object]]:
@@ -202,7 +202,7 @@ class _CaseReport:
 
     def _chapters(self) -> list[tuple[str, list[str]]]:
         evidence = fact_table(evidence_facts(self.summary, self.audit, self.intake))
-        limits = limits_section(self.limits, appendix="부록 3")
+        limits = limits_section(self.limits, self.disclosures, appendix="부록 3")
         opinion = markdown_lines(self._given("conclusion")) or OPINION_HINT
         if self.template == "hash-only":
             return [("분석 대상", evidence), ("파일 해시", [*hash_section(self.items, "2"), *skipped_items(self.manifest)]), ("한계", limits)]
