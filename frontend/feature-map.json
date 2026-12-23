@@ -9168,11 +9168,11 @@
       "api": [],
       "context": "features/case/ReportDialog.tsx#ReportDialog"
     },
-    "report-dialog.textbox.set-meta": {
-      "label": "setMeta",
+    "report-dialog.textbox.set-typed": {
+      "label": "setTyped",
       "kind": "action",
       "selector": {
-        "testId": "report-dialog.textbox.set-meta"
+        "testId": "report-dialog.textbox.set-typed"
       },
       "route": "/v2/#/case/{runId}/report/outputs",
       "shortcut": null,

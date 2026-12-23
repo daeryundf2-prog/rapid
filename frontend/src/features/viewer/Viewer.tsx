@@ -11,6 +11,7 @@ import { runCommand as runShellCommand } from "../../commands/registry";
 import { MiddlePath } from "../../components/MiddlePath";
 import type { Command } from "../../contracts/command";
 import { Icon } from "../../icons";
+import { shownPath, useEvidenceView } from "../../state/evidenceView";
 import { useAppStore } from "../../state/store";
 import { FlagBanner } from "../flags/FlagCell";
 import { currentTimezone } from "../grid/columns/common";
@@ -67,6 +68,7 @@ export function Viewer({ drawer = false }: { drawer?: boolean } = {}) {
 
   const runId = target?.runId ?? "";
   const path = target?.sourcePath ?? null;
+  useEvidenceView(target?.runId);
   // Directory rows have no content to preview: request nothing (older servers 404 on them).
   const fileKey = target && path && !target.isDirectory ? `${runId}|${path}` : null;
   const key = target ? targetKey(target) : null;
@@ -287,13 +289,13 @@ export function Viewer({ drawer = false }: { drawer?: boolean } = {}) {
           </DisabledReason>
         </div>
         <div className="viewer-heading">
-          <h2 className="viewer-title" title={target?.sourcePath ?? undefined}>
+          <h2 className="viewer-title" title={path ? shownPath(path, target?.runId) : undefined}>
             {title}
           </h2>
           {/* Parent folder, middle-ellipsized (review #6); the full path is the tooltip. */}
           {target?.sourcePath && !(row && headModel) ? (
             <p className="viewer-path">
-              <MiddlePath path={target.sourcePath} />
+              <MiddlePath path={shownPath(target.sourcePath, target.runId)} />
             </p>
           ) : null}
         </div>
@@ -335,7 +337,7 @@ export function Viewer({ drawer = false }: { drawer?: boolean } = {}) {
         )}
       </div>
       {target && row ? <DetailContext row={row} runId={target.runId} /> : null}
-      <DeletedNotice row={row} />
+      <DeletedNotice row={row} target={target} />
       {/* 특이사항 (U-F4): the row's flags with their evidence, above the tabs (every mode). */}
       {/* Keyed by row: each row starts with its own default (open for A), never the last row's toggle. */}
       <FlagBanner key={row?.rowKey ?? key ?? "none"} row={row} />

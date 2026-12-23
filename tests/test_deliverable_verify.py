@@ -236,6 +236,21 @@ class RunFolderVerifyTests(_Sandbox):
             {"rapidtriage-files.json": "changed", "artifacts/rows.jsonl": "missing", "artifacts/new.audit.json": "extra"},
         )
 
+    def test_marks_after_the_run_are_no_failure_and_hide_no_change(self) -> None:
+        database = self.run / "rapidtriage-case.db"
+        database.write_bytes(b"after the run")
+        write_audit_record(self.run / "rapidtriage-case.audit.json", command="persist", output_files=[("case-db", database)])
+        database.write_bytes(b"with a mark")
+        (self.run / "rapidtriage-case.db-wal").write_bytes(b"log")
+        result = verify_deliverable(self.run)
+        self.assertEqual(result["verdict"], "incomplete", result)
+        self.assertEqual(
+            {name: status for name, status in statuses(result).items() if status != "pass"},
+            {"rapidtriage-case.db": "unverified", "rapidtriage-case.db-wal": "unverified"},
+        )
+        (self.run / "rapidtriage-files.json").write_text("[]", encoding="utf-8")
+        self.assertEqual(verify_deliverable(self.run)["verdict"], "failed")
+
     def test_a_file_written_again_is_checked_against_its_later_audit(self) -> None:
         target = self.run / "rapidtriage-files.json"
         target.write_text("[1]", encoding="utf-8")

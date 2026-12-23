@@ -19,6 +19,8 @@ from .extraction_failures.deleted_listing import deleted_log_path
 from .extraction_failures.fat_listing import FAT_ENTRY_LOG_NAME
 from .extraction_failures.stage_files import (
     DELETED_SWEEP_DIR,
+    E01_EXTRACT_DIR_NAME,
+    E01_LEGACY_EXTRACT_DIR_NAMES,
     SYSTEM_DIR_NAME,
     normalize_relative_key,
 )
@@ -28,6 +30,8 @@ from .zip_members import ARCHIVED_SOURCE_SEPARATOR
 EVIDENCE_SEPARATOR = " › "
 UNKNOWN_FOLDER = "(삭제 전 위치 기록 없음)"
 _DELETED_PREFIX = f"{DELETED_SWEEP_DIR}/"
+_STAGE_DIRS = ("_e01", "_disk_image", "_archive_image", "_virtual_disk")
+_EXTRACT_DIRS = (E01_EXTRACT_DIR_NAME, *E01_LEGACY_EXTRACT_DIR_NAMES)
 
 
 @dataclass(frozen=True)
@@ -71,6 +75,14 @@ class EvidenceDisplay:
             stage=recorded_path_here(summary, stage) if stage else "",
         )
 
+    @classmethod
+    def for_unfinished_run(cls, root: str, output_dir: Path) -> EvidenceDisplay:
+        """Before the run has a summary: an image is read from the folder its files are extracted to."""
+        for extracted in (output_dir / stage / name for stage in _STAGE_DIRS for name in _EXTRACT_DIRS):
+            if extracted.is_dir():
+                return cls(_last_name(root), (str(extracted),), str(extracted.parent))
+        return cls(_last_name(root), (root,))
+
     def locate(self, stored: str) -> EvidencePath | None:
         """Where ``stored`` is in the evidence; ``None`` for a path outside the evidence of the run."""
         container, _, member = stored.partition(ARCHIVED_SOURCE_SEPARATOR)
@@ -104,7 +116,12 @@ class EvidenceDisplay:
         for copy, original in self._recovered.values():
             folder, slash, name = original.rpartition("/")
             folders.setdefault(folder + slash, []).append(copy if copy.partition("-")[2] == name else [copy, name])
-        return {"evidence": self.evidence, "roots": list(self.roots), "recovered": folders}
+        return {
+            "evidence": self.evidence,
+            "roots": list(self.roots),
+            "extracted": bool(self.stage),
+            "recovered": folders,
+        }
 
     def _inside(self, container: str) -> str | None:
         text = container.replace("\\", "/")

@@ -487,7 +487,7 @@ class IntegrationTests(PstCase):
         path = self.write(self.build())
         output = self.root.parent / "out"
         self.assertEqual(main(["run", str(self.root), "--mode", "fraud", "--output-dir", str(output)]), 0)
-        rows = [json.loads(line) for line in (output / "artifacts" / "rapidtriage-artifacts-email.jsonl").read_text("utf-8").splitlines()]
+        rows = [json.loads(line) for line in (output / "artifacts" / "rapidtriage-artifacts-email.jsonl").read_text(encoding="utf-8").splitlines()]
         self.assertEqual([row["artifact_type"] for row in rows].count("email-attachment"), 4)
         timeline = json.loads((output / "rapidtriage-timeline.json").read_text(encoding="utf-8"))
         sent = [event for event in timeline["events"] if event["event_type"] == "artifact-email-message-sent"]

@@ -4,7 +4,8 @@ import { type KeyboardEvent, type MouseEvent, memo, useState } from "react";
 import { isArchiveEntryPath } from "../../api/viewer";
 import { VerdictShape } from "../../components/VerdictGlyph";
 import type { GridRow } from "../../contracts/collection";
-import { formatBytes, rowMark } from "../grid/columns/common";
+import { shownPath } from "../../state/evidenceView";
+import { baseName, formatBytes, rowMark } from "../grid/columns/common";
 import { useBlobUrl } from "../viewer/useAsync";
 import { loadPosterBlob, loadThumbBlob } from "./thumbnailBlobs";
 import { isVideoRow, rowSize } from "./thumbnails";
@@ -60,7 +61,7 @@ export const Tile = memo(function Tile({
   onOpen: (index: number) => void;
   onFocus: (index: number) => void;
 }) {
-  const name = (row.sourcePath ?? row.title).split(/[\\/]/).pop() || row.title;
+  const name = baseName(row.sourcePath) || row.title;
   const size = formatBytes(rowSize(row));
   // The grid's verdict (review status, else a 북마크 tag).
   const mark = rowMark(row);
@@ -103,7 +104,7 @@ export const Tile = memo(function Tile({
       <span className="thumb-caption">
         {/* The tile's aria-label names the verdict; the shape is its visual twin (F2). */}
         {mark ? <VerdictShape status={mark.id} /> : null}
-        <span className="thumb-name" title={row.sourcePath ?? name}>
+        <span className="thumb-name" title={row.sourcePath ? shownPath(row.sourcePath) : name}>
           {name}
         </span>
       </span>

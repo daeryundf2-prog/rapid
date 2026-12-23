@@ -11,6 +11,7 @@ describe("DeletedNotice", () => {
   it("states what the shown content is not, and the path before the deletion", () => {
     render(
       <DeletedNotice
+        target={null}
         row={row({
           deletion: "deleted",
           originalPath: "Users/a/plan.docx",
@@ -28,12 +29,12 @@ describe("DeletedNotice", () => {
   });
 
   it("covers the timeline events of a deleted file and no other row", () => {
-    const { rerender } = render(<DeletedNotice row={row({ fileDeleted: true })} />);
+    const { rerender } = render(<DeletedNotice row={row({ fileDeleted: true })} target={null} />);
     expect(screen.getByTestId("viewer-deleted").textContent).toBe("삭제됨");
-    rerender(<DeletedNotice row={row({ fileDeleted: true, contentState: "reused" })} />);
+    rerender(<DeletedNotice row={row({ fileDeleted: true, contentState: "reused" })} target={null} />);
     expect(screen.getByTestId("viewer-deleted").textContent).toContain("이 파일의 것이 아닐 수 있습니다");
     for (const fields of [{ deletion: "allocated" }, { deletion: "unknown" }, {}]) {
-      rerender(<DeletedNotice row={row(fields)} />);
+      rerender(<DeletedNotice row={row(fields)} target={null} />);
       expect(screen.queryByTestId("viewer-deleted")).toBeNull();
     }
   });

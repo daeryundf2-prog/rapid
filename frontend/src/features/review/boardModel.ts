@@ -8,6 +8,7 @@ import { useQuery } from "@tanstack/react-query";
 import type { CaseEvidence } from "../../api/cases";
 import { fetchReviewRows } from "../../api/collections";
 import type { ColumnFilter, GridRow } from "../../contracts/collection";
+import { loadEvidenceView } from "../../state/evidenceView";
 import { decidedByText, reviewCollection } from "../grid/columns/review";
 import { UNNAMED_REVIEWER_LABEL } from "./author";
 
@@ -19,7 +20,10 @@ export function useReviewBoardRows(runId: string | null) {
   return useQuery({
     queryKey: ["review-map", runId, "board-rows"],
     queryFn: async ({ signal }) => {
-      const page = await fetchReviewRows(runId as string, signal);
+      const [page] = await Promise.all([
+        fetchReviewRows(runId as string, signal),
+        loadEvidenceView(runId as string),
+      ]);
       return page.rows.map((raw, index) => reviewCollection.mapRow(raw, index, { ref: { id: "review" } }));
     },
     enabled: runId !== null,

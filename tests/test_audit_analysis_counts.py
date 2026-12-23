@@ -84,22 +84,25 @@ class TimelineCountTests(unittest.TestCase):
         )
 
     def test_every_reviewed_indicator_is_in_the_case_report(self) -> None:
-        """The examiner's own reviewed items are the content of section 4: none may be missing without a word."""
+        """The appendix lists the examiner's own reviewed indicators: none may be missing without a word."""
         bookmarks = [{"summary": f"ioc-{index}", "reference": {"command": "indicators"}, "review": {}} for index in range(25)]
         text = self._report("legal-handoff", run_summary={"steps": []}, bookmarks=bookmarks, items=[])
-        self.assertEqual([index for index in range(25) if f"ioc-{index}`" not in text], [])
+        self.assertEqual([index for index in range(25) if f"| ioc-{index} |" not in text], [])
 
-    def test_expert_report_says_its_evidence_table_is_shortened(self) -> None:
-        """Chapter 2 lists the handed-over evidence; 60 items in the manifest are not 50."""
-        items = [{"path": f"e{index}.bin", "sha256": "0" * 64} for index in range(60)]
+    def test_expert_report_lists_every_item_with_its_hash(self) -> None:
+        """The appraisal answers for all handed-over evidence; 60 items in the manifest are not 50."""
+        items = [{"path": f"e{index}.bin", "sha256": f"{index:064x}"} for index in range(60)]
         text = self._report("korean-expert", run_summary={"steps": []}, bookmarks=[], items=items)
-        self.assertIn("전체 `60`건 중 앞의 `50`건만 표시한 것이다", text)
+        findings, _heading, hashes = text.partition("증거 파일과 해시\n")
+        self.assertEqual([index for index in range(60) if f"`e{index}.bin`" not in findings], [])
+        self.assertEqual([index for index in range(60) if f"SHA-256 `{index:064x}`" not in hashes], [])
 
-    def test_expert_report_states_the_validation_issues_of_the_run(self) -> None:
-        """Run summaries store the number under summary.counts (core/run/summary/run_summary.py), not at the top level."""
-        run_summary = {"steps": [], "summary": {"counts": {"validation_issues": 7}}}
+    def test_expert_report_states_the_read_errors_of_the_run(self) -> None:
+        run_summary = {"steps": [{"name": "artifacts-eventlog", "status": "completed", "artifact_count": 3, "parser_error_count": 7}]}
         text = self._report("korean-expert", run_summary=run_summary, bookmarks=[], items=[])
-        self.assertIn("단계 경고와 파서 오류가 모두 7건 있음", text)
+        limits = text.partition("## 5. 한계\n")[2].partition("\n## ")[0]
+        self.assertIn("다음 단계는 일부 자료를 읽지 못했습니다: 이벤트 로그 7건.", limits)
+
 
 class PeopleTests(unittest.TestCase):
     def test_every_recipient_counts_when_a_display_name_has_a_comma(self) -> None:

@@ -1,7 +1,8 @@
 import { Fragment } from "react";
 import { DisabledReason } from "../../../../a11y/primitives";
 import { Icon } from "../../../../icons";
-import { flatValue, isScalarish } from "../../../../utils/flatValue";
+import { shownValue } from "../../../../state/evidenceView";
+import { isScalarish } from "../../../../utils/flatValue";
 import { FIELD_LABELS } from "../../../grid/columns/fieldColumns";
 import type { SheetEntry } from "../../fieldSheets";
 import { makeRecordField, type RecordField } from "../../record";
@@ -23,7 +24,7 @@ function promotable(field: RecordField): boolean {
 
 /** Copy text of an entry (full value; objects as JSON). */
 function entryText(entry: SheetEntry): string {
-  return flatValue(entry.raw);
+  return shownValue(entry.raw);
 }
 
 /** A key/value list of sheet entries: label (raw key + aliases as tooltip), value, hover copy. */

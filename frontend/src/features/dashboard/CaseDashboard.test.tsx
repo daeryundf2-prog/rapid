@@ -42,6 +42,15 @@ function routes(overrides: Record<string, unknown> = {}) {
     "GET /api/runs/r1/tree": {
       run_id: "r1",
       root: {},
+      questions: [
+        { id: "exec", count: 0, rows: { collection: "artifacts", types: ["prefetch-file"] } },
+        {
+          id: "logon",
+          count: 100,
+          rows: { collection: "artifacts", kind: "eventlog", types: ["eventlog-logon-session"] },
+        },
+        { id: "time", count: 9, rows: { collection: "timeline" } },
+      ],
       nodes: [
         {
           id: "artifacts",
@@ -399,7 +408,7 @@ describe("CaseDashboard 사건 개요 (F6/F7/F9)", () => {
     // WHY: No execution evidence in this run, and absence is an answer: the name stays in one line and opens its list.
     const none = within(overview).getByText(/^기록 없음:/);
     fireEvent.click(within(none).getByRole("button", { name: "실행 흔적" }));
-    expect(window.location.hash).toContain("/explore/artifacts/windows-execution");
+    expect(window.location.hash).toBe("#/case/r1/explore/artifacts?types=prefetch-file");
     fireEvent.click(within(overview).getByRole("button", { name: /^로그인·계정 / }));
     expect(window.location.hash).toBe("#/case/r1/explore/artifacts/eventlog?types=eventlog-logon-session");
     const busiest = within(overview).getByTestId("overview-figures.button.busiest");

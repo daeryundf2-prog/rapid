@@ -107,7 +107,6 @@ describe("files of a FAT volume", () => {
     expect(shown("timestamp")).toBe("2024-05-01 23:34:56 현지(미확정)");
     expect(shown("fsCreated")).toBe("2024-05-01 23:30:00 현지(미확정)");
     expect(shown("fsAccessed")).toBe("2024-05-02 (날짜만 기록됨)");
-    expect(column(filesCollection.columns, "originalPath").value(row)).toBe("DCIM/a.jpg");
     expect(column(filesCollection.columns, "attributes").value(row)).toBe("hidden");
     expect(rowWallClock(row)).toBe("2024-05-01 23:34:56");
     expect(row.fields.deletion).toBe("deleted");
@@ -115,7 +114,7 @@ describe("files of a FAT volume", () => {
 });
 
 describe("deleted files of an NTFS image", () => {
-  it("say so before the name in the list, with the old path in the tooltip", () => {
+  it("say so before the name in the list", () => {
     const title = column(filesCollection.columns, "title");
     const deleted = mapFile({
       name: "41-plan.docx",
@@ -124,7 +123,6 @@ describe("deleted files of an NTFS image", () => {
     });
     render(<div>{title.render?.(deleted)}</div>);
     expect(screen.getByTestId("files-deleted-name").textContent).toBe("삭제됨");
-    expect(title.tooltip?.(deleted)).toContain("삭제 전 경로: Users/a/plan.docx");
     cleanup();
     const existing = mapFile({
       name: "plan.docx",

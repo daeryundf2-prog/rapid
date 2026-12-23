@@ -227,7 +227,9 @@ describe("MetaView 증거 정보", () => {
         onOpenHex={() => undefined}
       />,
     );
-    expect(screen.getByTestId("source-missing").textContent).toContain("소스를 찾을 수 없습니다");
+    expect(screen.getByTestId("source-missing").textContent).toContain(
+      "원본 파일이 이 PC의 다음 위치에 없습니다",
+    );
     expect(screen.getByTestId("source-missing").textContent).toContain("C:/e/History");
   });
 
