@@ -603,7 +603,7 @@ class StepWarningTests(unittest.TestCase):
         self.assertIn("| 문서 | 9건 (본문 색인 7건, 색인 못 함 2건) |", text)
         self.assertLess(text.index("결과에 영향을 주는 것"), text.index("처리 설정"))
         self.assertIn("YARA", text)
-        self.assertIn("(UTC+09:00)", text)
+        self.assertIn("표준시(KST, UTC+09:00)", text)
         self.assertIn("내용이 비슷한 문서", text)
         self.assertNotIn("fuzzy_text_duplicates_truncated", text)
         with tempfile.TemporaryDirectory() as tmp:

@@ -381,7 +381,7 @@ def _opening_height(blocks: Sequence[Block]) -> float:
             picture = _picture_height(blocks[index + 1 :])
             shown = block if picture else Table(block.header, block.rows[:8])
             whole = sum(row.height for row in _wrapped_rows(shown, _column_widths(block))) + 24.0 + picture
-            return height + (whole if picture and whole <= PAGE_SPACE * 0.9 else min(whole, PAGE_SPACE * 0.4))
+            return height + (whole if picture and whole <= PAGE_SPACE * 0.9 else min(whole, PAGE_SPACE * (0.4 if block.is_facts else 0.2)))
         if isinstance(block, Image):
             return height + IMAGE_HEIGHT
         if not isinstance(block, Paragraph) or not isinstance(blocks[index + 1] if index + 1 < len(blocks) else None, Table):

@@ -186,7 +186,9 @@ def evidence_timezone(run_summary: Mapping[str, object]) -> str:
     if not name:
         return ""
     offset = str(zone.get("utc_offset") or "")
-    return f"{name} (UTC{offset})" if offset and offset not in str(name) else str(name)
+    if not offset or offset in str(name):
+        return str(name)
+    return f"{str(name).removesuffix(')')}, UTC{offset})" if str(name).endswith(")") else f"{name} (UTC{offset})"
 
 
 def _system_facts(run_summary: Mapping[str, object]) -> list[tuple[str, str]]:

@@ -77,7 +77,7 @@ EXPERT_LIMITS = (
     "압수·인계 과정, 봉인, 쓰기방지 장치 사용은 처리 기록에 없으므로 감정인이 확인해 적어야 합니다.",
     "다른 도구와 대조한 결과는 들어 있지 않습니다.",
 )
-OPINION_HINT = "> 분석관이 확인한 내용과 의견을 적는 곳입니다."
+OPINION_HINT = "> {}이 확인한 내용과 의견을 적는 곳입니다."
 # WHY: names the tool itself gives an unnamed case or run; as a verdict author or case number they would mislead a reader.
 _TOOL_NAME = re.compile(r"(?:rapidtriage[- ](?:case|run)\b.*|처리 작업 .+|run-.+|local-user|web-ui)", re.IGNORECASE)
 
@@ -203,7 +203,7 @@ class _CaseReport:
     def _chapters(self) -> list[tuple[str, list[str]]]:
         evidence = fact_table(evidence_facts(self.summary, self.audit, self.intake))
         limits = limits_section(self.limits, self.disclosures, appendix="부록 3")
-        opinion = markdown_lines(self._given("conclusion")) or OPINION_HINT
+        opinion = markdown_lines(self._given("conclusion")) or OPINION_HINT.format("감정인" if self.template == EXPERT_TEMPLATE else "분석관")
         if self.template == "hash-only":
             return [("분석 대상", evidence), ("파일 해시", [*hash_section(self.items, "2"), *skipped_items(self.manifest)]), ("한계", limits)]
         if self.template != EXPERT_TEMPLATE:
