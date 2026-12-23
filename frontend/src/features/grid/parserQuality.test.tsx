@@ -114,6 +114,43 @@ describe("files of a FAT volume", () => {
   });
 });
 
+describe("deleted files of an NTFS image", () => {
+  it("say so before the name in the list, with the old path in the tooltip", () => {
+    const title = column(filesCollection.columns, "title");
+    const deleted = mapFile({
+      name: "41-plan.docx",
+      path: "C:/x/fs/_deleted_mft/41-plan.docx",
+      recovery: { deletion_state: "deleted", original_relative_path: "Users/a/plan.docx" },
+    });
+    render(<div>{title.render?.(deleted)}</div>);
+    expect(screen.getByTestId("files-deleted-name").textContent).toBe("삭제됨");
+    expect(title.tooltip?.(deleted)).toContain("삭제 전 경로: Users/a/plan.docx");
+    cleanup();
+    const existing = mapFile({
+      name: "plan.docx",
+      path: "C:/x/fs/plan.docx",
+      recovery: { deletion_state: "allocated" },
+    });
+    render(<div>{title.render?.(existing)}</div>);
+    expect(screen.queryByTestId("files-deleted-name")).toBeNull();
+    expect(screen.getByText("plan.docx")).toBeTruthy();
+  });
+
+  it("are named in the timeline events of their own times, and only there", () => {
+    const event = (details: Record<string, unknown>) =>
+      timelineCollection.mapRow(
+        { event_type: "file-modified", source: "files", summary: "파일 modified: plan.docx", details },
+        0,
+        { ref: { id: "timeline" } },
+      );
+    const label = (row: GridRow) => column(timelineCollection.columns, "eventType").format?.(row);
+    const deleted = event({ name: "41-plan.docx", is_deleted: true, original_path: "Users/a/plan.docx" });
+    expect(label(deleted)).toBe("삭제된 파일 · 수정");
+    expect(deleted.fields.originalPath).toBe("Users/a/plan.docx");
+    expect(label(event({ name: "plan.docx", is_deleted: false }))).toBe("파일 · 수정");
+  });
+});
+
 describe("timeline 시각 종류", () => {
   it("labels timestamp_kind / ts_kind / timestamp_label and shows it in the 시각 tooltip", () => {
     const map = (raw: Record<string, unknown>) =>

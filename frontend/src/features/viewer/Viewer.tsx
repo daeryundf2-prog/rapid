@@ -30,6 +30,7 @@ import {
   useViewerTarget,
 } from "./adapter";
 import { NO_TARGET_REASON, ROWS_FOR_SOURCE_COMMAND, VIEWER_COMMAND_IDS, writeClipboard } from "./commands";
+import { DeletedNotice } from "./DeletedNotice";
 import { DetailContext } from "./DetailContext";
 import { useFullRecordStatus } from "./fullRecord";
 import { targetKey } from "./history";
@@ -334,6 +335,7 @@ export function Viewer({ drawer = false }: { drawer?: boolean } = {}) {
         )}
       </div>
       {target && row ? <DetailContext row={row} runId={target.runId} /> : null}
+      <DeletedNotice row={row} />
       {/* 특이사항 (U-F4): the row's flags with their evidence, above the tabs (every mode). */}
       {/* Keyed by row: each row starts with its own default (open for A), never the last row's toggle. */}
       <FlagBanner key={row?.rowKey ?? key ?? "none"} row={row} />

@@ -28,6 +28,14 @@
   background: color-mix(in srgb, var(--danger) 12%, var(--bg-panel));
 }
 
+.deleted-notice {
+  margin: 0 var(--space-2) var(--space-2);
+}
+
+.deleted-notice p {
+  margin: var(--space-1) 0 0;
+}
+
 .meta-sheet-label {
   color: var(--text-muted);
   font-weight: 400;
