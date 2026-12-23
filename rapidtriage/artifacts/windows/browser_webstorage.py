@@ -69,6 +69,7 @@ from .leveldb import (
     ReadStats,
     iter_log_records,
     iter_table_records,
+    read_varint,
 )
 from .messenger import decode_v8_value, localstorage_text
 
@@ -240,49 +241,69 @@ def parse_local_storage_key(user_key: bytes) -> tuple[str, bytes] | None:
     return origin, key_bytes
 
 
-def _text_of(store_kind: str, raw: bytes, *, key: bool = False) -> tuple[str, str]:
-    """``(text, encoding)`` of one stored key/value blob."""
+def _text_of(store_kind: str, raw: bytes, *, key: bool = False) -> tuple[str, str, bool]:
+    """``(text, encoding, strings left out)`` of one stored key/value blob."""
 
     if not raw:
-        return "", "empty"
+        return "", "empty", False
     if store_kind == SESSION_STORAGE:
         encoding = "utf-8" if key else "utf-16le"
         try:
-            return raw.decode(encoding), encoding
+            return raw.decode(encoding), encoding, False
         except UnicodeDecodeError:
-            return "", f"invalid-{encoding}"
+            return "", f"invalid-{encoding}", False
     if store_kind == INDEXEDDB:
         if raw[:1] == b"\xff":
-            return " ".join(v8_strings(raw)), "v8-string-scan"
+            strings, cut = v8_strings(raw)
+            return " ".join(strings), "v8-string-scan", cut
         try:
-            return raw.decode("utf-8"), "utf-8"
+            return raw.decode("utf-8"), "utf-8", False
         except UnicodeDecodeError:
-            strings = v8_strings(raw)
-            return (" ".join(strings), "v8-string-scan") if strings else ("", "binary")
+            strings, cut = v8_strings(raw)
+            return (" ".join(strings), "v8-string-scan", cut) if strings else ("", "binary", False)
     marker = raw[:1]
     if marker == b"\x00" and len(raw) > 1 and not (len(raw) - 1) % 2:
-        return localstorage_text(raw), "utf-16le"
+        return localstorage_text(raw), "utf-16le", False
     if marker == b"\x01":
-        return localstorage_text(raw), "latin-1"
-    return localstorage_text(raw), "unmarked-latin-1"
+        return localstorage_text(raw), "latin-1", False
+    return localstorage_text(raw), "unmarked-latin-1", False
 
 
-def v8_strings(blob: bytes, *, limit: int = MAX_WEB_STORAGE_V8_STRINGS) -> list[str]:
-    """Bounded run of V8-serialized strings in ``blob`` (no object structure is rebuilt)."""
+def v8_payload_start(blob: bytes) -> int:
+    """Offset of the V8 data behind the record version and the Blink envelope of an IndexedDB value; 0 without them."""
+
+    try:
+        _version, position = read_varint(blob, 0)
+        if blob[position : position + 1] != b"\xff":
+            return 0
+        _version, position = read_varint(blob, position + 1)
+        if blob[position : position + 1] == b"\xfe":
+            position += 13
+        if blob[position : position + 1] == b"\xff":
+            _version, position = read_varint(blob, position + 1)
+    except LevelDBError:
+        return 0
+    return position
+
+
+def v8_strings(blob: bytes, *, limit: int = MAX_WEB_STORAGE_V8_STRINGS) -> tuple[list[str], bool]:
+    """First ``limit`` V8-serialized strings in ``blob`` (no object structure is rebuilt), and whether more follow."""
 
     found: list[str] = []
-    position = 0
+    position = v8_payload_start(blob)
     size = len(blob)
-    while position < size and len(found) < limit:
+    while position < size:
         if blob[position] in V8_STRING_TAGS:
             value, after = decode_v8_value(blob, position)
             if isinstance(value, str) and after > position:
                 if value:
+                    if len(found) >= limit:
+                        return found, True
                     found.append(value)
                 position = after
                 continue
         position += 1
-    return found
+    return found, False
 
 
 def _value_fields(store_kind: str, raw: bytes | None) -> dict[str, object]:
@@ -296,20 +317,20 @@ def _value_fields(store_kind: str, raw: bytes | None) -> dict[str, object]:
             "value_text_truncated": False,
             "value_present": False,
         }
-    text, encoding = _text_of(store_kind, raw)
+    text, encoding, cut = _text_of(store_kind, raw)
     return {
         "value_text": text[:MAX_WEB_STORAGE_VALUE_CHARS],
         "value_encoding": encoding,
         "value_length": len(text),
         "value_bytes": len(raw),
         "value_sha256": hashlib.sha256(raw).hexdigest() if raw else "",
-        "value_text_truncated": len(text) > MAX_WEB_STORAGE_VALUE_CHARS,
+        "value_text_truncated": cut or len(text) > MAX_WEB_STORAGE_VALUE_CHARS,
         "value_present": True,
     }
 
 
 def _key_fields(store_kind: str, key_bytes: bytes, *, binary: bool) -> dict[str, object]:
-    text, encoding = ("", "binary") if binary else _text_of(store_kind, key_bytes, key=True)
+    text, encoding, _cut = ("", "binary", False) if binary else _text_of(store_kind, key_bytes, key=True)
     if binary or encoding.startswith("invalid-"):
         return {
             "storage_key": "",
@@ -538,6 +559,9 @@ def _consume(
         mapped = SESSION_MAP_RE.match(user_key)
         if mapped is None:
             return True
+        # WHY: format: in the older schema ``map-<id>-`` holds the decimal reference count of the map, not a stored pair.
+        if not mapped["key"] and record.value is not None and record.value.isdigit():
+            return True
         if not budget.take():
             return False
         map_id = mapped["map_id"].decode("ascii")
@@ -559,9 +583,6 @@ def _consume(
             return True
         origin, key_bytes = parsed
         if not budget.take():
-        # WHY: format: in the older schema ``map-<id>-`` holds the decimal reference count of the map, not a stored pair.
-        if not mapped["key"] and record.value is not None and record.value.isdigit():
-            return True
             return False
         result.entries.append(
             _entry(
