@@ -381,7 +381,7 @@ rules:
   - https://attack.mitre.org/techniques/T1485/
   - https://attack.mitre.org/techniques/T1561/
   - https://www.sans.org/blog/digital-forensics-application-execution/
-  version: 2
+  version: 3
   status: provisional
   params:
     signatures: &af_signatures

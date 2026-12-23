@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 from collections.abc import Mapping, Sequence
 
+from ..evidence_text import plain_text
 from ..search_index.regex_guard import RegexRejected, analyze_regex
 from ..textnorm import normalize_nfc, normalize_search_text
 from .outputs import SearchError
@@ -43,7 +44,7 @@ def normalize_keywords(keywords: Sequence[str], *, search_mode: str) -> list[str
     output = []
     seen = set()
     for item in keywords:
-        keyword = str(item or "").strip()
+        keyword = plain_text(str(item or "").strip())
         if not keyword:
             continue
         # Regex patterns get NFC only: casefolding would rewrite escapes

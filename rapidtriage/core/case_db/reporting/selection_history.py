@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
-import json
 import sqlite3
 from collections.abc import Mapping, Sequence
 
+from ...evidence_text import json_text
 from ...forensic_accuracy import build_accuracy_gate
+from ...validation_state import move_unrecorded_slots
 from ..constants import (
     EVIDENCE_SELECTION_REPORT_GRADE_BLOCKERS,
     EVIDENCE_SELECTION_REPORT_GRADE_VALIDATION_PLAN_VERSION,
@@ -321,6 +322,7 @@ def build_evidence_selection_history_report_grade_validation_plan(
             "known-answer replay corpus for report inclusion, status, tags, notes, assignee, and priority changes",
         ),
     ]
+    move_unrecorded_slots(ready_slots, blocking_slots)
     plan_core: dict[str, object] = {
         "profile_version": EVIDENCE_SELECTION_REPORT_GRADE_VALIDATION_PLAN_VERSION,
         "item_number": 65,
@@ -414,7 +416,7 @@ def evidence_selection_core_accuracy_gates(
     if any(item.get("previous") is not None or item.get("previous_json") for item in history_rows):
         satisfied.append("previous/current state captured")
     if any(
-        "include_in_report" in json.dumps(item, ensure_ascii=False, sort_keys=True)
+        "include_in_report" in json_text(item, sort_keys=True)
         for item in history_rows
     ):
         satisfied.append("report inclusion history")

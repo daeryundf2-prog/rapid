@@ -191,6 +191,13 @@ class KnowledgeCTest(unittest.TestCase):
                 self.assertEqual(len(rows), count)
                 self.assertEqual([r.details["reason"] for r in rows if r.artifact_type.endswith("diagnostic")], [reason])
 
+    def test_the_row_cap_keeps_the_newest_activity(self):
+        _fixture(self.system_db)
+        with patch.object(knowledgec, "MAX_ROWS", 3):
+            *rows, notice = [row.details for row in self.rows()]
+        self.assertEqual([(row["source_row_id"], row["source_index"]) for row in rows], [(8, 7), (9, 8), (10, 9)])
+        self.assertEqual((notice["skipped_older_rows"], notice["earliest_event_read"]), (7, "2001-01-01T00:00:00.125000+00:00"))
+
     def test_bad_database_and_missing_table(self):
         self.system_db.parent.mkdir(parents=True)
         self.system_db.write_bytes(b"synthetic damaged database")

@@ -5,8 +5,9 @@ from __future__ import annotations
 from collections.abc import Iterable
 from pathlib import Path
 
+from ....core.evidence_volumes import windows_root_notes, windows_volumes
 from ....core.models import ArtifactRecord
-from ..._coverage import isolated_rows
+from ..._coverage import isolated_rows, unreadable_path_record
 from ..._shared import hashed_source_or_refusal
 from ..superfetch import collect_superfetch_databases
 from .constants import (
@@ -34,20 +35,36 @@ class WindowsPrefetchProvider:
         return True
 
     def collect(self, root: Path) -> Iterable[ArtifactRecord]:
-        prefetch_root = root.joinpath(*PREFETCH_ROOT)
-        if not prefetch_root.is_dir():
-            return
+        self.collection_notes = windows_root_notes(root)
+        volumes = [
+            volume.path for volume in windows_volumes(root) if volume.path.joinpath(*PREFETCH_ROOT).is_dir()
+        ]
         MAM_RUN_BUDGET.reset()
-        # iterdir() raises on an unreadable folder (live C:\Windows\Prefetch without admin rights);
-        # glob() would swallow the PermissionError and report a completed run with zero rows.
-        entries = [item for item in prefetch_root.iterdir() if item.suffix.lower() == ".pf"]
-        for path in sorted(entries, key=lambda item: item.name.lower()):
+        readable: list[Path] = []
+        entries: list[Path] = []
+        refusals: list[ArtifactRecord] = []
+        for volume in volumes:
+            folder = volume.joinpath(*PREFETCH_ROOT)
+            try:
+                # iterdir() raises on an unreadable folder (live C:\Windows\Prefetch without admin rights);
+                # glob() would swallow the PermissionError and report a completed run with zero rows.
+                files = sorted(folder.iterdir(), key=lambda item: item.name.lower())
+            except OSError as exc:
+                if len(volumes) == 1:
+                    raise
+                refusals.append(unreadable_path_record(self.name, folder, exc, subject_ko="프리패치 폴더를"))
+                continue
+            readable.append(volume)
+            entries.extend(path for path in files if path.suffix.lower() == ".pf")
+        yield from refusals
+        for path in entries:
             yield from isolated_rows(
                 self.name, path, lambda path=path: self._file_records(path), subject_ko="프리패치 파일을"
             )
         # SuperFetch/SysMain Ag*.db lives in the same directory and survives a Prefetch wipe; it is
         # collected last so the shared MAM decode budget goes to the ``.pf`` files first.
-        yield from collect_superfetch_databases(root)
+        for volume in readable:
+            yield from collect_superfetch_databases(volume)
 
     def _file_records(self, path: Path) -> Iterable[ArtifactRecord]:
         if not path.is_file():

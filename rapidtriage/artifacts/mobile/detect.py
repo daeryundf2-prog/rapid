@@ -19,11 +19,12 @@ from .constants import (
     LOCATION_KEYS,
     MEDIA_KEYS,
     MESSAGE_KEYS,
+    MESSAGE_TEXT_KEYS,
     MOBILE_REPORT_GRADE_BLOCKERS,
     SCREEN_TIME_KEYS,
     VENDOR_HINTS,
 )
-from .helpers import mobile_artifact_goal
+from .helpers import is_whatsapp_jid, mobile_artifact_goal
 
 _HINT_WORD_RE = re.compile(r"[^0-9a-z]+")
 
@@ -51,9 +52,12 @@ def detect_artifact_type(row: Mapping[str, object], path: Path) -> str:
 
     words = _hint_words(path)
     keys = set(row)
+    # WHY: format: a JSON log names every field of its schema on every line; a null party, conversation or URL is no evidence
+    # of a message or page. In a CSV row None is a cell that a short line lacks.
+    filled = keys if path.suffix.lower() == ".csv" else {key for key, value in row.items() if value is not None}
     if keys.intersection(MESSAGE_KEYS) and (
-        keys.intersection({"sender", "from", "fromphone", "recipient", "to", "tophone", "direction"})
-        or keys.intersection(CHAT_KEYS)
+        filled.intersection({"sender", "from", "fromphone", "recipient", "to", "tophone", "direction"})
+        or filled.intersection(CHAT_KEYS)
         or _hint_has(words, ("sms", "message", "chat", "conversation", "imessage", "whatsapp"))
         or detect_chat_service(row, path)
     ):
@@ -71,7 +75,7 @@ def detect_artifact_type(row: Mapping[str, object], path: Path) -> str:
     ):
         return "mobile-app"
     if keys.intersection(BROWSER_KEYS) and (
-        any(key in keys for key in ("url", "uri", "downloadurl"))
+        any(key in filled for key in ("url", "uri", "downloadurl"))
         or _hint_has(words, ("browser", "history", "safari", "chrome", "edge", "firefox"))
     ):
         return "mobile-browser"
@@ -100,7 +104,8 @@ def detect_artifact_type(row: Mapping[str, object], path: Path) -> str:
     return ""
 
 
-def mobile_decimal_location(value: object) -> float | None:
+def mobile_decimal_location(value: object, *, limit: int = 180, e7: bool = False) -> float | None:
+    """Degrees of a coordinate no larger than ``limit``; ``e7`` names a field that stores degrees times 10**7."""
     text = optional_text(value).strip()
     if not text:
         return None
@@ -108,9 +113,9 @@ def mobile_decimal_location(value: object) -> float | None:
         number = float(text)
     except ValueError:
         return None
-    if abs(number) > 180 and number.is_integer():
+    if e7 or (abs(number) > 180 and number.is_integer()):
         number = number / 10_000_000
-    if -180 <= number <= 180:
+    if -limit <= number <= limit:
         return number
     return None
 
@@ -128,12 +133,21 @@ def _chat_alias_patterns() -> list[tuple[str, re.Pattern[str]]]:
 
 
 _CHAT_ALIAS_PATTERNS = _chat_alias_patterns()
+# WHY: a text message about WhatsApp, or a login code whose sender is "Telegram", is no evidence of that app: what people
+# wrote and the names of people and conversations never name the service a record belongs to.
+_NOT_SERVICE_KEYS = frozenset({
+    *MESSAGE_TEXT_KEYS, "textentities", "subject", "caption", "title", "description", "note", "notes", "summary",
+    "chatname", "chattitle", "conversationname", "conversationtitle", "groupname", "roomname", "threadname",
+    "sender", "sendername", "from", "fromname", "fromphone", "author", "recipient", "recipientname", "to", "toname", "tophone",
+    "destination", "participants", "members", "contacts", "users", "contact", "contactname", "displayname", "fullname", "name",
+    "username",
+})  # fmt: skip
 
 
 def detect_chat_service(row: Mapping[str, object], path: Path) -> str:
     haystack_parts = [str(path).lower()]
-    for value in row.values():
-        if value in (None, ""):
+    for key, value in row.items():
+        if value in (None, "") or (key in _NOT_SERVICE_KEYS and not is_whatsapp_jid(optional_text(value))):
             continue
         haystack_parts.append(optional_text(value).lower())
     haystack = " ".join(haystack_parts)

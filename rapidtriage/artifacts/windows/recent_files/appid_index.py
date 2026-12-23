@@ -7,6 +7,7 @@ from collections.abc import Iterable
 from pathlib import Path
 
 from ....core.appid import appid_candidates
+from ....core.evidence_volumes import windows_volumes
 from ..common import iter_windows_user_homes
 from ..filesystem import extract_utf16_strings
 from .constants import RECENT_ROOT
@@ -63,9 +64,15 @@ def iter_appid_executable_paths(root: Path) -> Iterable[str]:
     읽지 못한 곳은 이름이 덜 채워질 뿐이라 건너뛴다. 그 폴더를 읽지 못했다는 행은 그 폴더를
     맡은 수집기가 낸다.
     """
-    for source in (iter_appid_shortcut_targets, iter_appid_prefetch_paths, iter_appid_amcache_paths):
+    volumes = [volume.path for volume in windows_volumes(root)]
+    sources = [
+        (iter_appid_shortcut_targets, root),
+        *((iter_appid_prefetch_paths, volume) for volume in volumes),
+        *((iter_appid_amcache_paths, volume) for volume in volumes),
+    ]
+    for source, folder in sources:
         try:
-            yield from source(root)
+            yield from source(folder)
         except OSError:
             continue
 
@@ -139,12 +146,13 @@ def iter_appid_amcache_paths(root: Path) -> Iterable[str]:
 
 def iter_appid_source_shortcuts(root: Path) -> Iterable[Path]:
     """AppID 역매칭에 쓸 바로가기: 시작 메뉴·바탕화면 등 설치된 앱을 가리키는 것들."""
-    start_menu = root / "ProgramData" / "Microsoft" / "Windows" / "Start Menu"
-    if start_menu.is_dir():
-        yield from sorted(
-            (path for path in start_menu.rglob("*.lnk") if path.is_file()),
-            key=lambda item: str(item).lower(),
-        )
+    for volume in windows_volumes(root):
+        start_menu = volume.path / "ProgramData" / "Microsoft" / "Windows" / "Start Menu"
+        if start_menu.is_dir():
+            yield from sorted(
+                (path for path in start_menu.rglob("*.lnk") if path.is_file()),
+                key=lambda item: str(item).lower(),
+            )
     for user_root in iter_windows_user_homes(root):
         try:
             yield from iter_profile_shortcuts(user_root, user_root.joinpath(*RECENT_ROOT))

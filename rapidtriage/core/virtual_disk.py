@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import json
 import shutil
+import struct
 import subprocess
+import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -33,6 +35,7 @@ from .e01.workflow_records import (
     recovered_file_count,
     sector_offset_arguments,
     split_evidence_slots,
+    table_sector_size,
     trusted_workflow_diff_command,
     validation_command,
 )
@@ -410,7 +413,7 @@ def build_virtual_disk_report_grade_validation_plan(
         source,
         converted_raw,
         output_root,
-        start_sector=expected_partition_start_sector,
+        offset=sector_offset_arguments(expected_partition_start_sector, table_sector_size(partition_rows)),
         converted_hashed=bool(converted_row.get("sha256")),
     )
     evidence_slots = _virtual_disk_evidence_slots(
@@ -476,7 +479,7 @@ def _virtual_disk_validation_commands(
     converted_raw: Path,
     output_root: Path,
     *,
-    start_sector: int | None,
+    offset: Sequence[str],
     converted_hashed: bool,
 ) -> list[dict[str, object]]:
     nested_status = "pending-run" if converted_hashed else "pending-conversion"
@@ -524,18 +527,18 @@ def _virtual_disk_validation_commands(
         ),
         validation_command(
             "trusted-filesystem-stats",
-            ["fsstat", *sector_offset_arguments(start_sector), str(converted_raw)],
+            ["fsstat", *offset, str(converted_raw)],
             purpose="Preserve filesystem metadata transcript for the selected converted-RAW partition.",
             expected_output=str(output_root / "fsstat-selected-filesystem.txt"),
             trusted_tool=True,
-            status="pending-partition-selection" if start_sector is None else "pending-run",
+            status="pending-partition-selection" if not offset else "pending-run",
         ),
         validation_command(
             "read-only-recovery",
             [
                 "tsk_recover",
                 *TSK_RECOVER_SCOPE_FLAGS,
-                *sector_offset_arguments(start_sector),
+                *offset,
                 str(converted_raw),
                 str(output_root / "filesystem"),
             ],
@@ -707,6 +710,57 @@ def vhd_type_and_parent(source_path: Path) -> tuple[str, str]:
     return kind, name.split("\0", 1)[0]
 
 
+_VHDX_METADATA_REGION = uuid.UUID("8b7ca206-4790-4b9a-b8fe-575f050f886e").bytes_le
+_VHDX_FILE_PARAMETERS = uuid.UUID("caa16737-fa36-4d43-b3b6-33f0aa44e76b").bytes_le
+_VHDX_PARENT_LOCATOR = uuid.UUID("a8d35f2d-b30b-454d-abf7-d3d84834ab0c").bytes_le
+_VHDX_REGION_TABLES = (0x30000, 0x40000)
+_VHDX_TABLE_BYTES = 0x10000
+_VHDX_MAX_ITEM_BYTES = 1 << 20
+_VHDX_PARENT_PATHS = ("absolute_win32_path", "relative_path", "volume_path")
+
+
+def _vhdx_rows(table: bytes, first: int, count: int) -> dict[bytes, tuple[int, ...]]:
+    """GUID -> the numbers behind it, of the 32-byte rows of a region or metadata table."""
+    layout = "<QI" if first == 16 else "<II"
+    last = min(first + 32 * count, len(table) - 31)
+    return {table[at : at + 16]: struct.unpack_from(layout, table, at + 16) for at in range(first, last, 32)}
+
+
+def vhdx_type_and_parent(source_path: Path) -> tuple[str, str]:
+    """Disk type and parent path of a VHDX, from its file parameters and parent locator ([MS-VHDX] 2.6.2)."""
+
+    def read(offset: int, size: int) -> bytes:
+        handle.seek(offset)
+        return handle.read(size)
+
+    try:
+        with source_path.open("rb") as handle:
+            if read(0, 8) != b"vhdxfile":
+                return "unknown", ""
+            regions = (read(offset, _VHDX_TABLE_BYTES) for offset in _VHDX_REGION_TABLES)
+            table = next((data for data in regions if data[:4] == b"regi" and len(data) == _VHDX_TABLE_BYTES), None)
+            region = _vhdx_rows(table, 16, int.from_bytes(table[8:12], "little")).get(_VHDX_METADATA_REGION) if table else None
+            if region is None:
+                return "unknown", ""
+            metadata = read(region[0], _VHDX_TABLE_BYTES)
+            items = _vhdx_rows(metadata, 32, int.from_bytes(metadata[10:12], "little")) if metadata[:8] == b"metadata" else {}
+            if _VHDX_FILE_PARAMETERS not in items:
+                return "unknown", ""
+            flags = int.from_bytes(read(region[0] + items[_VHDX_FILE_PARAMETERS][0] + 4, 4), "little")
+            if not flags & 2:
+                return ("fixed" if flags & 1 else "dynamic"), ""
+            offset, length = items.get(_VHDX_PARENT_LOCATOR, (0, 0))
+            locator = read(region[0] + offset, min(length, _VHDX_MAX_ITEM_BYTES)) if offset else b""
+    except (OSError, OverflowError):
+        return "unknown", ""
+    paths: dict[str, str] = {}
+    for at in range(20, min(20 + 12 * int.from_bytes(locator[18:20], "little"), len(locator) - 11), 12):
+        key, value, key_length, value_length = struct.unpack_from("<IIHH", locator, at)
+        name = locator[key : key + key_length].decode("utf-16-le", "replace")
+        paths[name] = locator[value : value + value_length].decode("utf-16-le", "replace")
+    return "differencing", next((paths[name] for name in _VHDX_PARENT_PATHS if paths.get(name)), "")
+
+
 def build_virtual_disk_chain_profile(source_path: Path) -> dict[str, object]:
     suffix = source_path.suffix.lower()
     name = source_path.name.lower()
@@ -714,14 +768,14 @@ def build_virtual_disk_chain_profile(source_path: Path) -> dict[str, object]:
     suspected_snapshot = any(token in name for token in snapshot_tokens)
     warnings: list[str] = []
     vhd_fields: dict[str, object] = {}
-    if suffix == ".vhd":
-        kind, parent = vhd_type_and_parent(source_path)
+    if suffix in {".vhd", ".vhdx"}:
+        kind, parent = vhd_type_and_parent(source_path) if suffix == ".vhd" else vhdx_type_and_parent(source_path)
         vhd_fields = {"vhd_disk_type": kind, "vhd_parent_name": parent}
         if kind == "differencing":
             # WHY: VHD specification: a sector whose bitmap bit is 0 is only in the parent; one file alone lacks it.
             suspected_snapshot = True
             warnings.append(
-                f"This VHD is a differencing disk; its parent {parent or '(name unreadable)'} holds the unchanged "
+                f"This {suffix[1:].upper()} is a differencing disk; its parent {parent or '(name unreadable)'} holds the unchanged "
                 "sectors, which a conversion of this file alone cannot give. Merge the chain first."
             )
     if any(token in name for token in snapshot_tokens):
@@ -847,7 +901,8 @@ def extract_virtual_disk_to_directory(
     ]
     if convert_result.returncode != 0:
         detail = convert_result.stderr.strip() or convert_result.stdout.strip()
-        raise VirtualDiskExtractionError(f"qemu-img conversion failed: {detail}")
+        parent_warning = f" {chain_profile['warnings'][0]}" if chain_profile.get("vhd_disk_type") == "differencing" else ""
+        raise VirtualDiskExtractionError(f"qemu-img conversion failed: {detail}{parent_warning}")
     if not converted_raw.exists():
         raise VirtualDiskExtractionError(f"qemu-img did not create expected raw image: {converted_raw}")
 

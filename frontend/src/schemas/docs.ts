@@ -71,6 +71,7 @@ artifact_count?: number
 artifacts?: {
 provider: string
 artifact_type: string
+name_invalid_unicode?: true
 path: string
 supported: boolean
 details: {
@@ -80,6 +81,7 @@ details: {
 }[]
 }
 candidates: {
+name_invalid_unicode?: true
 path: string
 kind: string
 size: number
@@ -94,6 +96,7 @@ matched_keywords?: unknown[]
 modified_at_origin?: (string | null)
 }[]
 results: {
+name_invalid_unicode?: true
 path: string
 kind: string
 matched_keywords: string[]

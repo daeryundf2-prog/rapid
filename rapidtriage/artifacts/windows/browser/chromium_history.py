@@ -8,7 +8,11 @@ from pathlib import Path
 
 from ....core.models import ArtifactRecord
 from ....core.sqlite_snapshot import DatabaseCopy
-from ..common import isoformat_from_webkit_micros, open_sqlite_snapshot
+from ..common import (
+    isoformat_from_timestamp,
+    isoformat_from_webkit_micros,
+    open_sqlite_snapshot,
+)
 from .row_records import BrowserRowContext, browser_row_record
 from .urls import extract_query_hint, normalize_host, safe_parse_url
 from .values import (
@@ -103,10 +107,12 @@ def extract_chromium_history_and_downloads(
 
             has_visits = sqlite_table_exists(connection, "visits")
             url_columns = sqlite_table_columns(connection, "urls")
+            # WHY: format: ``visits`` has no visit_duration before Chrome 20.
+            visit_duration = column_or_null(sqlite_table_columns(connection, "visits"), "visit_duration")
             visit_join = (
-                """
+                f"""
                     LEFT JOIN (
-                        SELECT url, transition, visit_duration, MAX(visit_time) AS max_visit_time
+                        SELECT url, transition, {visit_duration}, MAX(visit_time) AS max_visit_time
                         FROM visits
                         GROUP BY url
                     ) AS latest_visit ON latest_visit.url = urls.id
@@ -169,6 +175,9 @@ def extract_chromium_downloads(connection: sqlite3.Connection) -> list[dict[str,
     if "id" not in columns:
         return []
 
+    # WHY: format: Chrome 8 to 25 has the file and the address in full_path and url, and Unix seconds in start_time.
+    legacy = "full_path" in columns
+    start_iso = isoformat_from_timestamp if legacy else isoformat_from_webkit_micros
     url_chains: dict[int, list[str]] = {}
     if sqlite_table_exists(connection, "downloads_url_chains"):
         for row in connection.execute(
@@ -183,7 +192,7 @@ def extract_chromium_downloads(connection: sqlite3.Connection) -> list[dict[str,
                 "target_path", "current_path", "tab_url", "total_bytes", "state", "start_time", "end_time",
                 "received_bytes", "referrer", "tab_referrer_url", "site_url", "danger_type", "interrupt_reason",
                 "mime_type", "original_mime_type", "opened", "last_access_time", "guid", "by_ext_id", "by_ext_name",
-                "http_method", "last_modified",
+                "http_method", "last_modified", "full_path", "url",
             )
         ),
     ]
@@ -193,7 +202,7 @@ def extract_chromium_downloads(connection: sqlite3.Connection) -> list[dict[str,
     rows: list[dict[str, object]] = []
     for row in connection.execute(query):
         download_id = int(row["id"])
-        target_path = row["target_path"] or row["current_path"] or ""
+        target_path = row["target_path"] or row["current_path"] or row["full_path"] or ""
         url_chain = url_chains.get(download_id, [])
         total_bytes = int(row["total_bytes"] or 0)
         state = int(row["state"] or 0)
@@ -202,12 +211,12 @@ def extract_chromium_downloads(connection: sqlite3.Connection) -> list[dict[str,
             {
                 "source_table": "downloads",
                 "source_row_id": download_id,
-                "source_url": url_chain[0] if url_chain else row["tab_url"] or "",
+                "source_url": url_chain[0] if url_chain else row["tab_url"] or row["url"] or "",
                 "target_path": str(target_path),
                 "tab_url": row["tab_url"] or "",
                 "total_bytes": total_bytes,
                 "state": state,
-                "started_at": isoformat_from_webkit_micros(row["start_time"]),
+                "started_at": start_iso(row["start_time"] or None),
                 "ended_at": isoformat_from_webkit_micros(row["end_time"]),
                 "current_path": str(row["current_path"] or ""),
                 "received_bytes": int(row["received_bytes"] or 0),
@@ -425,7 +434,7 @@ def chromium_shortcut_reader(context: BrowserRowContext):
 def chromium_top_sites_reader(context: BrowserRowContext):
     def reader(connection: sqlite3.Connection, source: Path) -> list[ArtifactRecord]:
         if not sqlite_table_exists(connection, "top_sites"):
-            return []
+            return chromium_thumbnail_rows(context, connection, source)
         select = select_columns(connection, "top_sites", ("url", "url_rank", "title"))
         return [
             browser_row_record(
@@ -447,6 +456,38 @@ def chromium_top_sites_reader(context: BrowserRowContext):
         ]
 
     return reader
+
+
+def chromium_thumbnail_rows(context: BrowserRowContext, connection: sqlite3.Connection, source: Path) -> list[ArtifactRecord]:
+    """``thumbnails``: the top sites of a ``Top Sites`` file before schema version 4, with the times ``top_sites`` lacks.
+
+    ``url_rank`` -1 marks a page whose thumbnail was forced; it is no ranked site.
+    """
+    if not sqlite_table_exists(connection, "thumbnails"):
+        return []
+    select = select_columns(connection, "thumbnails", ("url", "url_rank", "title", "last_updated", "last_forced"))
+    records: list[ArtifactRecord] = []
+    for row in connection.execute(f"SELECT rowid AS source_rowid, {select} FROM thumbnails ORDER BY url_rank, rowid"):
+        updated, forced = webkit_micros_to_iso(row["last_updated"]), webkit_micros_to_iso(row["last_forced"])
+        records.append(
+            browser_row_record(
+                context,
+                "browser-top-site",
+                source,
+                timestamp=updated or forced,
+                timestamp_kind="thumbnail-updated" if updated else "thumbnail-forced" if forced else "",
+                source_table="thumbnails",
+                source_row_id=browser_int(row["source_rowid"]),
+                fields={
+                    "url": str(row["url"] or ""),
+                    "title": str(row["title"] or ""),
+                    "url_rank": browser_int(row["url_rank"]),
+                    "last_updated_at": updated,
+                    "last_forced_at": forced,
+                },
+            )
+        )
+    return records
 
 
 def chromium_favicon_reader(context: BrowserRowContext):

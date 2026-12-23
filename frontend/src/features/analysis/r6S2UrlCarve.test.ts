@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { ANALYSIS_FIELDS, buildAnalysisOptions, defaultForm, validateAnalysisForm } from "./analysisForm";
+import { formatDuration } from "./kinds";
 
 describe("R6 S2 url-carve image-unallocated source", () => {
   it("offers the source without making it a default", () => {
@@ -36,5 +37,14 @@ describe("R6 S2 url-carve image-unallocated source", () => {
     const errors = validateAnalysisForm("url-carve", sector);
     expect(errors.partition_start_sector).toMatch(/^파티션 시작 섹터: .*고를 때만/);
     expect(errors.image_path).toBeUndefined();
+  });
+});
+
+describe("formatDuration", () => {
+  it("carries 60 rounded seconds into the minutes", () => {
+    expect(formatDuration(119.6)).toBe("2분 0초");
+    expect(formatDuration(59.7)).toBe("1분 0초");
+    expect(formatDuration(59.2)).toBe("59초");
+    expect(formatDuration(3599.8)).toBe("1시간 0분");
   });
 });

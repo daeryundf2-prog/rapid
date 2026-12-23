@@ -117,7 +117,7 @@ def write_artifact_records_jsonl(rows: list[object], records_path: Path) -> int:
     records_path.parent.mkdir(parents=True, exist_ok=True)
     temporary = records_path.with_name(records_path.name + ".tmp")
     count = 0
-    with temporary.open("w", encoding="utf-8", newline="\n") as handle:
+    with temporary.open("w", encoding="utf-8", errors="backslashreplace", newline="\n") as handle:
         for row in rows:
             handle.write(json.dumps(row, ensure_ascii=False, separators=(",", ":"), default=json_default))
             handle.write("\n")

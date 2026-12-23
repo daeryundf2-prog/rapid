@@ -118,6 +118,17 @@ class ThumbcacheParserTests(unittest.TestCase):
                         self.assertTrue(capped["scan_truncated"])
                         self.assertFalse(capped["entries_truncated"])
 
+    def test_pictures_behind_the_first_two_hundred_entries_are_listed(self) -> None:
+        """CFReDS 2015 PC image, thumbcache_256.db of the suspect: 370 entries, the first 200 without data and all 170 pictures
+        behind them. A limit of 200 entries showed no picture of this cache."""
+        empty = build_cache_entry(entry_hash=1, identifier="1", data=b"", format_version=21)
+        picture = build_cache_entry(entry_hash=2, identifier="2", data=png_bytes((1, 2, 3), (2, 2)), format_version=21)
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "thumbcache_256.db"
+            path.write_bytes(build_cache_file([empty] * 200 + [picture] * 170, format_version=21, cache_type=2))
+            profile = parse_thumbcache_file(path)
+        self.assertEqual((profile["entry_count"], profile["decoded_image_count"], profile["entries_truncated"]), (370, 170, False))
+
     def test_entries_below_the_first_entry_offset_are_read(self) -> None:
         """libwtcdb "Cache file": the 24-byte file header, then the array of cache entries. In a used Windows 10
         ``thumbcache_96.db`` the header named offset 1,241,262,568 while ``thumbcache_idx.db`` pointed, with equal

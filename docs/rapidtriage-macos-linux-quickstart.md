@@ -112,14 +112,15 @@ located even if its value is unavailable. Each decoded field is checked
 against its stored DATA hash: Jenkins lookup3 for unkeyed files, SipHash-2-4
 keyed by the file ID for keyed-hash files. A mismatch keeps the value and adds
 a `data-hash-mismatch` or `item-hash-mismatch` limitation. Online state is
-recorded. XZ uses the standard library. LZ4 and ZSTD fields carry a
-`compressed-unsupported` limitation and are not hash-checked.
+recorded. XZ and LZ4 fields are decoded. ZSTD fields need Python 3.14 or its
+`backports.zstd` package; without it they carry a `compressed-unsupported`
+limitation and are not hash-checked.
 [Journal File Format](https://systemd.io/JOURNAL_FILE_FORMAT/)
 
 | Collector | Limits and diagnostics |
 | --- | --- |
-| KnowledgeC | Per database, up to 256 MiB across the database and sidecars, 5,000 events, 16 MiB of serialized event details, 32 value columns and 256 metadata columns. Each value retains up to 4,096 bytes. Clipped values name the affected column. |
-| journald | Per collection, up to 64 files (in sorted path order), 5,000 indexed entry slots, 65,536 field references and 64 MiB of reads plus inflated data. Each file may use up to 4,096 entry arrays. Each entry may reference up to 256 fields, each limited to 1 MiB stored or decoded. The XZ decoder has a 64 MiB memory limit. |
+| KnowledgeC | Per database, up to 256 MiB across the database and sidecars, 20,000 events, 32 MiB of serialized event details, 32 value columns and 256 metadata columns. Each value retains up to 4,096 bytes. Clipped values name the affected column. A cap leaves out the oldest rows; the notice gives their number and the earliest event read. |
+| journald | Per collection, up to 64 files (newest entry first), 10,000 indexed entry slots, 500,000 field references and 256 MiB of reads plus inflated data. Each file may use up to 4,096 entry arrays. Each entry may reference up to 256 fields, each limited to 1 MiB stored or decoded. The XZ decoder has a 64 MiB memory limit. |
 
 KnowledgeC binary values are hex-encoded. Journal fields retain their stored
 names, repeated fields become lists, and non-UTF-8 values use tagged base64.

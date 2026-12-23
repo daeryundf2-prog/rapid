@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from pathlib import Path
-from urllib.parse import quote
 
+from ....core.evidence_text import quote_path as quote
 from ..constants import (
     HEX_PREVIEW_MAX_BYTES,
     STAGE10_CAPABILITY_SPECS,

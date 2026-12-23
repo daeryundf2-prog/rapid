@@ -14,6 +14,7 @@ import sqlite3
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 
+from ..evidence_text import json_text
 from .audit_events import insert_audit_event
 from .base import CaseDatabaseError, now_iso
 from .citations import next_citation_id_for_connection
@@ -61,7 +62,7 @@ def _audit(connection: sqlite3.Connection, case_id: str, actor: str, action: str
         target_type="case_tag" if action.startswith("tag.") else "review_mark",
         target_id=target_id,
         timestamp=now_iso(),
-        params_json=json.dumps(dict(params), ensure_ascii=False, sort_keys=True),
+        params_json=json_text(dict(params), sort_keys=True),
     )
 
 
@@ -188,7 +189,7 @@ def _rewrite_mark_names(connection: sqlite3.Connection, case_id: str, tag_id: in
         names = tag_names_for_ids(connection, _tag_ids_of(row["tag_ids_json"]))
         connection.execute(
             "UPDATE review_mark SET tags_json = ?, reviewer = ?, updated_at = ? WHERE id = ?",
-            (json.dumps(names, ensure_ascii=False), writer, timestamp, int(row["id"])),
+            (json_text(names), writer, timestamp, int(row["id"])),
         )
         insert_review_history(
             connection,
@@ -385,7 +386,7 @@ def _apply_tag_changes(
         if existing is None and not new_ids and not workflow:
             continue
         names = tag_names_for_ids(connection, new_ids)
-        names_json = json.dumps(names, ensure_ascii=False)
+        names_json = json_text(names)
         if existing is None:
             citation_id = next_citation_id_for_connection(connection, case_id, "review")
             connection.execute(

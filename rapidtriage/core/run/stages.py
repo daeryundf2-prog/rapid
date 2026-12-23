@@ -17,6 +17,7 @@ from ..docs import (
     run_docs_search,
     write_result,
 )
+from ..evidence_text import PLAIN_ERRORS
 from ..extract import build_disabled_extract_payload, run_extract
 from ..files import run_files_scan
 from ..incremental import merge_delta_files_payload, qualify_legacy_delta_report
@@ -584,6 +585,9 @@ def _run_extract_stage(
             expected_command="extract",
             required_keys=("summary", "entries", "skipped"),
             reuse_binding=reuse.bindings[stage],
+            # WHY: a second copy over existing files is skipped, which would lose the recorded digests of the evidence
+            # copies; the run summary names the build that selected them.
+            same_producer=False,
             producer=lambda: run_extract(
                 source,
                 directory,
@@ -695,7 +699,7 @@ def _run_timeline_stage(
     partial_kinds = [*partial_kinds, *cancelled_stage_names({"timeline": payload})]
     state.checkpoint("timeline", paths.timeline, reused=reused, planned=planned)
     write_timeline_result(payload, paths.timeline)
-    paths.timeline_report.write_text(build_timeline_report(payload), encoding="utf-8")
+    paths.timeline_report.write_text(build_timeline_report(payload), encoding="utf-8", errors=PLAIN_ERRORS)
     state.finish_cancellable("timeline", payload, _event_count(payload))
     return payload, partial_kinds
 

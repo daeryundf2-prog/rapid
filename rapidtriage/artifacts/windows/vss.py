@@ -187,7 +187,7 @@ def _header_only_row(boot_path: Path, header: dict[str, object], provider: str) 
         {
             "catalog_parse_status": status,
             "catalog_block_count": 0,
-            "shadow_copy_count": 0,
+            "shadow_copy_count": None if catalog_offset else 0,
             "unused_catalog_entry_count": 0,
             "scan_truncated": False,
             "scan_truncated_reason": "",
@@ -286,7 +286,7 @@ def _catalog_row(
         summary: dict[str, object] = {
             "catalog_parse_status": "catalog-file-not-found",
             "catalog_block_count": 0,
-            "shadow_copy_count": 0,
+            "shadow_copy_count": None,
             "unused_catalog_entry_count": 0,
             "scan_truncated": False,
             "scan_truncated_reason": "",
@@ -294,6 +294,10 @@ def _catalog_row(
         listed: list[str] = []
     else:
         summary = result.summary()
+        if result.status in {"empty-file", "not-a-vss-catalog", CONTENT_ZERO_STATUS}:
+            # WHY: format: NTFS keeps the catalog file with initialized size 0, so a copy made file by file holds only
+            # zeros; the number of shadow copies is then unknown, not 0.
+            summary["shadow_copy_count"] = None
         listed = [entry.store_identifier for entry in result.shadow_copies]
     orphans = [identifier for identifier in store_identifiers if identifier not in set(listed)]
     missing = [identifier for identifier in listed if identifier not in group.store_paths]
@@ -330,8 +334,9 @@ def _catalog_row(
 
 
 def _catalog_preview(summary: dict[str, object], store_files: int) -> str:
+    count = summary.get("shadow_copy_count")
     return (
-        f"쉐도 복사본 {summary.get('shadow_copy_count', 0)}개 · 스토어 파일 {store_files}개 · "
+        f"쉐도 복사본 {'수 확인 불가' if count is None else f'{count}개'} · 스토어 파일 {store_files}개 · "
         f"카탈로그 {summary.get('catalog_parse_status') or '-'}"
     )
 

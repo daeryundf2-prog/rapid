@@ -11,6 +11,7 @@ from collections.abc import Iterable
 from pathlib import Path
 from urllib.parse import unquote_to_bytes
 
+from ....core.evidence_volumes import windows_volumes
 from ....core.models import ArtifactRecord
 from ..._coverage import isolated_rows
 from ..._shared import read_prefix
@@ -135,10 +136,14 @@ def parse_public_key_line(line: str) -> dict[str, object]:
 
 def collect_ssh_files(root: Path, provider: str) -> Iterable[ArtifactRecord]:
     yield from collect_user_homes(provider, root, lambda home: _user_ssh_files(home, provider))
-    program_ssh = root / "ProgramData" / "ssh"
-    yield from isolated_rows(
-        provider, program_ssh, lambda: _ssh_directory(program_ssh, provider, user="", scope="machine"), subject_ko="SSH 폴더를"
-    )
+    for volume in windows_volumes(root):
+        program_ssh = volume.path / "ProgramData" / "ssh"
+        yield from isolated_rows(
+            provider,
+            program_ssh,
+            lambda folder=program_ssh: _ssh_directory(folder, provider, user="", scope="machine"),
+            subject_ko="SSH 폴더를",
+        )
 
 
 def _user_ssh_files(home: Path, provider: str) -> Iterable[ArtifactRecord]:
@@ -540,7 +545,7 @@ def parse_winscp_ini(path: Path, provider: str, *, user: str) -> Iterable[Artifa
                         "port": int(match.group("port")) if match else None,
                         "key_type": match.group("type") if match else "",
                         # WHY: evidence value: the INI holds key numbers as text, so no digest of the key blob is known here.
-                        "key_text_sha256": hashlib.sha256(value.encode("utf-8")).hexdigest() if value else "",
+                        "key_text_sha256": hashlib.sha256(value.encode("utf-8", "surrogatepass")).hexdigest() if value else "",
                         "fingerprint_sha256": "",
                         "label": "SSH 호스트 키(WinSCP.ini)",
                         "raw_preview": f"WinSCP {name}",

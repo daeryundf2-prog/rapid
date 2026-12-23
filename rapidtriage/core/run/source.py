@@ -99,6 +99,8 @@ def build_run_source_record(
             "analysis_root": str(image_result.extract_dir),
             "stage_dir": str(image_result.stage_dir),
             "tool": image_result.tool,
+            "extraction_status": image_result.extraction_status,
+            "warnings": list(image_result.warnings),
             "source_integrity": image_result.source_integrity,
             "commercial_grade_ready": image_result.commercial_grade_ready,
         }
@@ -231,8 +233,8 @@ def build_completed_e01_workflow_status(image_result: E01ExtractionResult) -> di
         (
             "artifact-analysis",
             "Artifact analysis",
-            "complete",
-            f"analysis_root={image_result.extract_dir}",
+            "see-run-steps",
+            f"analysis_root={image_result.extract_dir}; the state of each collector is in steps of this run summary",
         ),
         (
             "search-review-report",

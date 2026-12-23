@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING
 
 from ..forensic_accuracy import build_accuracy_gate
 from ..trusted_diff import exact_mismatches, trusted_diff_result
+from ..validation_state import move_unrecorded_slots
 from .profiles import (
     job_partial_output_policy,
     job_retry_lineage_profile,
@@ -176,7 +177,7 @@ def cancellation_retry_report_grade_validation_plan(
             "slot_id": "trusted-diff-disclosure",
             "status": "ready",
             "evidence_ref": "trusted_cancellation_retry_diff.status",
-            "evidence_hash": hashlib.sha256(str(trusted_diff.get("status", "missing")).encode("utf-8")).hexdigest(),
+            "evidence_hash": hashlib.sha256(str(trusted_diff.get("status", "missing")).encode("utf-8", "surrogatepass")).hexdigest(),
             "description": "The assessment explicitly records whether a trusted transition oracle was attached.",
         },
     ]
@@ -220,6 +221,7 @@ def cancellation_retry_report_grade_validation_plan(
             "required_evidence": "Windows, macOS, and Linux cancellation/retry run logs with matching manifests",
         },
     ]
+    move_unrecorded_slots(ready_slots, blocking_slots)
     plan_core = {
         "profile_version": CANCELLATION_RETRY_REPORT_GRADE_VALIDATION_PLAN_VERSION,
         "item_number": 80,

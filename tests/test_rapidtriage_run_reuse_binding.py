@@ -12,12 +12,17 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import shutil
 import tempfile
 import unittest
+from dataclasses import replace
 from pathlib import Path
+from unittest import mock
 
 from rapidtriage.cli import main
+from rapidtriage.core import native_engines
 from rapidtriage.core.artifacts import materialize_artifact_payload
+from rapidtriage.core.carving import run_bounded_carving
 from rapidtriage.core.jobs import default_run_output_dir
 from rapidtriage.core.run import RUN_PROFILES, run_triage_mode
 from rapidtriage.core.run.incremental_indexing import (
@@ -252,6 +257,112 @@ class ReadOnlyOutputPlacementTests(unittest.TestCase):
             output = default_run_output_dir(root, "seizure", run_id="abc123")
             self.assertEqual(output.parent, root.parent)
             self.assertEqual(output.name, "evidence-root-rapidtriage-run-seizure-abc123")
+
+
+OLD_BUILD = {"package_source_sha256": "a" * 64, "python_version": "3.0.synthetic"}
+UNKNOWN_BUILD = {"package_source_sha256": "", "python_version": ""}
+
+
+class ProducingBuildTests(unittest.TestCase):
+    """A resumed run after an upgrade: outputs computed from other outputs follow one build's rules.
+
+    ``docs/rapidtriage-known-limitations.md``: "``--resume`` reuses completed provider outputs only"; those rows, the
+    extracted copies and carved entries stay, and the run names the build that wrote them.
+    """
+
+    def setUp(self) -> None:
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root, self.out = Path(temp.name) / "exhibit", Path(temp.name) / "out"
+        write_exhibit(self.root, 11)
+        note = self.root / "Users" / "kim" / "note.txt"
+        note.parent.mkdir(parents=True)
+        note.write_text("evidence https://evil.example/a", encoding="utf-8")
+        profile = replace(RUN_PROFILES["seizure"], artifacts_kinds=("eventlog",))
+        patcher = mock.patch.dict(RUN_PROFILES, {"seizure": profile})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def old_build(self):
+        identity = {**native_engines.package_source_identity(), **OLD_BUILD}
+        return mock.patch.object(native_engines, "package_source_identity", return_value=identity)
+
+    def run_case(self, **options) -> dict:
+        return run_triage_mode(self.root, mode="seizure", output_dir=self.out, case_db=False, **options)
+
+    def forget_build(self) -> None:
+        """Outputs as a release without the producing build wrote them."""
+        for path in [*self.out.glob("*.json"), *self.out.glob("*/*.json")]:
+            payload = read_json(path)
+            if isinstance(payload.get("stage_reuse"), dict):
+                for key in OLD_BUILD:
+                    payload["stage_reuse"].pop(key)
+                path.write_text(json.dumps(payload), encoding="utf-8")
+
+    def test_only_the_same_build_reuses_outputs_computed_from_other_outputs(self) -> None:
+        self.run_case()
+        same = self.run_case(resume=True)
+        self.assertEqual(set(same["safety"]["reused_outputs"]), {
+            "artifacts-eventlog", "docs", "files", "indicators", "manifest", "timeline",
+        })
+        self.assertEqual(same["disclosures"]["reused_from_other_builds"], {})
+        for producer in (OLD_BUILD, UNKNOWN_BUILD):
+            with self.subTest(producer=producer):
+                with self.old_build():
+                    self.run_case()
+                if producer is UNKNOWN_BUILD:
+                    self.forget_build()
+                indicators = self.out / "rapidtriage-indicators.json"
+                payload = read_json(indicators)
+                payload["indicators"] = [{"type": "sha256", "value": "b" * 64, "count": 1, "sources": []}]
+                indicators.write_text(json.dumps(payload), encoding="utf-8")
+
+                resumed = self.run_case(resume=True)
+                self.assertEqual(resumed["safety"]["reused_outputs"], ["artifacts-eventlog"])
+                self.assertNotIn("b" * 64, indicators.read_text(encoding="utf-8"))
+                self.assertEqual(resumed["disclosures"]["reused_from_other_builds"], {"artifacts-eventlog": [producer]})
+                step = next(row for row in resumed["steps"] if row["name"] == "artifacts-eventlog")
+                self.assertIn("다른 빌드", " ".join(step["warning_messages"]))
+                report = (self.out / "rapidtriage-run-report.md").read_text(encoding="utf-8")
+                self.assertIn("만든 빌드 " + (producer["package_source_sha256"][:12] or "기록 없음"), report)
+                self.assertEqual(self.run_case(resume=True)["disclosures"]["reused_from_other_builds"], {"artifacts-eventlog": [producer]})
+
+    def test_changed_evidence_is_not_merged_into_the_rows_of_another_build(self) -> None:
+        # WHY: the file list is merged only when the scan covers the whole evidence tree, so without a Users folder.
+        shutil.rmtree(self.root / "Users")
+        for other_build in (False, True):
+            with self.subTest(other_build=other_build):
+                (self.root / "note.txt").write_text("first note", encoding="utf-8")
+                with self.old_build() if other_build else mock.patch.dict({}):
+                    self.run_case()
+                (self.root / "note.txt").write_text("second note, revised", encoding="utf-8")
+                resumed = self.run_case(resume=True)
+                merged = [] if other_build else ["artifacts-eventlog", "files"]
+                self.assertEqual(resumed["safety"]["delta_applied_outputs"], merged)
+                self.assertEqual(resumed["disclosures"]["reused_from_other_builds"], {})
+                self.assertEqual(len(eventlog_events(self.out)), 1)
+
+    def test_extracted_copies_keep_their_recorded_digests_and_name_the_build(self) -> None:
+        with self.old_build():
+            first = self.run_case(read_only=False, extract_enabled=True)
+        before = read_json(Path(first["outputs"]["docs_extract_manifest"]))["entries"]
+        self.assertTrue(before)
+        resumed = self.run_case(read_only=False, extract_enabled=True, resume=True)
+        self.assertEqual(read_json(Path(resumed["outputs"]["docs_extract_manifest"]))["entries"], before)
+        self.assertEqual(resumed["disclosures"]["reused_from_other_builds"]["docs-extract"], [OLD_BUILD])
+
+    def test_a_carve_continued_by_another_build_names_the_earlier_one(self) -> None:
+        for name in ("a", "b"):
+            (self.root / f"{name}.bin").write_bytes(b"%PDF-1.4\n" + name.encode() + b"\n%%EOF\n")
+        checkpoint = self.out / "rapidtriage-carve.checkpoint.json"
+        with self.old_build():
+            self.assertNotIn("other_builds", run_bounded_carving(self.root, self.out)["resume"])
+        self.assertEqual(run_bounded_carving(self.root, self.out, resume=True)["resume"]["other_builds"], [OLD_BUILD])
+        self.assertEqual(run_bounded_carving(self.root, self.out, resume=True)["resume"]["other_builds"], [OLD_BUILD])
+        state = read_json(checkpoint)
+        del state["producers"]
+        checkpoint.write_text(json.dumps(state), encoding="utf-8")
+        self.assertEqual(run_bounded_carving(self.root, self.out, resume=True)["resume"]["other_builds"], [UNKNOWN_BUILD])
 
 
 if __name__ == "__main__":

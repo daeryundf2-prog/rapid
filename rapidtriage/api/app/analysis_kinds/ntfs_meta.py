@@ -309,6 +309,7 @@ def run_ntfs_meta(ctx: AnalysisContext) -> None:
             "extraction_status": manifest.get("extraction_status"),
             "partition": manifest.get("partition"),
             "skipped": manifest.get("skipped"),
+            **({"container_damage": manifest["container_damage"]} if manifest.get("container_damage") else {}),
             "outputs": {
                 name: {
                     **{key: entry.get(key) for key in ("path", "size_bytes", "sha256", "extraction_mode")},

@@ -9,10 +9,11 @@ from ...core.sample_case import (
     DEFAULT_SAMPLE_MODE,
 )
 from ...core.submission import REPORT_MAX_ITEMS
+from .evidence_response import EvidencePath
 
 
 class RunCreateRequest(BaseModel):
-    root: str = Field(..., min_length=1)
+    root: EvidencePath = Field(..., min_length=1)
     mode: str = Field(..., min_length=1)
     output_dir: str | None = None
     input_kind: str | None = None
@@ -80,7 +81,7 @@ class RequestedRecord(BaseModel):
 
 
 class RunExtractRow(BaseModel):
-    path: str = Field(..., min_length=1)
+    path: EvidencePath = Field(..., min_length=1)
     locator: str | None = None
     requested_records: list[RequestedRecord] = Field(default_factory=list, max_length=10000)
 
@@ -251,7 +252,7 @@ class CaseCatalogAddRunRequest(BaseModel):
 
 
 class EvidenceIdentifyRequest(BaseModel):
-    path: str = Field(..., min_length=1)
+    path: EvidencePath = Field(..., min_length=1)
 
 
 class RunCaseNotesRequest(BaseModel):
@@ -300,7 +301,7 @@ class CaseEvidenceCreateRequest(BaseModel):
     evidence_number: str = Field(..., min_length=1, max_length=50)
     display_name: str = Field("", max_length=200)
     source_type: EvidenceSourceType
-    path: str = Field(..., min_length=1, max_length=4096)
+    path: EvidencePath = Field(..., min_length=1, max_length=4096)
     verify_hash: bool = False
     expected_hash: str = Field("", max_length=128)
     actor: str = Field("", max_length=200)
@@ -309,7 +310,7 @@ class CaseEvidenceCreateRequest(BaseModel):
 class CaseEvidenceCheckRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    path: str = Field(..., min_length=1, max_length=4096)
+    path: EvidencePath = Field(..., min_length=1, max_length=4096)
     source_type: EvidenceSourceType | None = None
 
 

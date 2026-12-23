@@ -309,6 +309,8 @@ def build_image_record(
     details.update(image_format_fields(resolved, structure))
     if isinstance(structure.get("psd"), Mapping):
         details.update(psd_detail_fields(structure["psd"]))  # type: ignore[arg-type]
+    if isinstance(structure.get("embedded_dates"), Mapping):
+        details.update(structure["embedded_dates"])  # type: ignore[arg-type]
     content_format = str(structure.get("content_format") or "")
     header: dict[str, object] = {}
     if media_hash_profile == "evidence" and (

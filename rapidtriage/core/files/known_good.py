@@ -258,7 +258,7 @@ def build_known_good_index_payload(paths: Sequence[str | Path]) -> dict[str, obj
             "Large public NSRL releases should be benchmarked on release hardware before claiming commercial-scale performance.",
         ],
     }
-    return {**core, "manifest_hash": hashlib.sha256(json.dumps(core, sort_keys=True).encode("utf-8")).hexdigest()}
+    return {**core, "manifest_hash": hashlib.sha256(json.dumps(core, sort_keys=True).encode("utf-8", "backslashreplace")).hexdigest()}
 
 
 def parse_known_good_hash_feed(path: Path) -> dict[str, object]:
@@ -406,7 +406,7 @@ def parse_known_good_zip_feed(path: Path, stream: BinaryIO | None = None) -> dic
                         "nsrl_rds_header_detected": parsed.get("nsrl_rds_header_detected", False),
                     }
                 )
-    except zipfile.BadZipFile as exc:
+    except (NotImplementedError, UnicodeDecodeError, zipfile.BadZipFile) as exc:
         raise FileScanError(f"known-good ZIP feed is not readable: {path}: {exc}") from exc
 
     return {
@@ -746,7 +746,7 @@ def apply_known_good_hash_profile(
         },
         "commercial_claim_allowed": False,
     }
-    profile_hash = hashlib.sha256(json.dumps(profile_core, sort_keys=True).encode("utf-8")).hexdigest()
+    profile_hash = hashlib.sha256(json.dumps(profile_core, sort_keys=True).encode("utf-8", "backslashreplace")).hexdigest()
     return {
         "visible_candidates": visible_candidates,
         "candidate_payloads": candidate_payloads,

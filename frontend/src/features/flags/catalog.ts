@@ -64,7 +64,8 @@ export interface CatalogRule {
   false_positive_ko: string;
   sources: string[];
   version: string | number;
-  status: "verified" | "provisional";
+  /** WHY: "unsupported" means that no evidence collector reads the value the rule compares. */
+  status: "verified" | "provisional" | "unsupported";
   params: Record<string, unknown>;
 }
 
@@ -208,7 +209,7 @@ export function normalizeCatalog(raw: unknown): FamilyCatalog | null {
       false_positive_ko: typeof entry.false_positive_ko === "string" ? entry.false_positive_ko : "",
       sources: strings(entry.sources),
       version: typeof entry.version === "number" || typeof entry.version === "string" ? entry.version : "",
-      status: entry.status === "provisional" ? "provisional" : "verified",
+      status: entry.status === "provisional" || entry.status === "unsupported" ? entry.status : "verified",
       params: isRecord(entry.params) ? entry.params : {},
     });
   }

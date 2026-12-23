@@ -33,6 +33,7 @@ export const HEX_ROW_HEIGHT = 20;
 const MAX_SCROLL_PX = 4_000_000;
 const FALLBACK_VIEWPORT = 480;
 const OVERSCAN_ROWS = 8;
+const SIGNATURE_CHIPS = 12;
 
 export interface HexViewProps {
   runId: string;
@@ -384,7 +385,7 @@ export function HexView({ runId, path, size: declaredSize, highlight, staticRows
       </div>
       {visibleHits.length ? (
         <div className="hex-legend" role="group" aria-label="파일 시그니처">
-          {visibleHits.slice(0, 12).map((hit) => (
+          {visibleHits.slice(0, SIGNATURE_CHIPS).map((hit) => (
             <button
               type="button"
               key={`${hit.name}-${hit.offset}`}
@@ -397,6 +398,9 @@ export function HexView({ runId, path, size: declaredSize, highlight, staticRows
               {hit.name} @ {formatOffset(hit.offset, size)}
             </button>
           ))}
+          {visibleHits.length > SIGNATURE_CHIPS ? (
+            <span>외 {visibleHits.length - SIGNATURE_CHIPS}개</span>
+          ) : null}
         </div>
       ) : null}
     </div>

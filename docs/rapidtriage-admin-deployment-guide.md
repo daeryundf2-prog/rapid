@@ -12,7 +12,7 @@ Rapid is local-first by default. Deploy it as a workstation tool unless a separa
 - For several examiners, prefer per-user tokens (`RAPIDTRIAGE_TOKENS_FILE`, one `name=token` line per person, `chmod 600`): every write then records that person. The server re-reads the file when it changes, so add a person or delete their line (revoke) without a restart; a malformed edit is refused with a warning in the server log and the previous tokens stay in force. Each examiner can check the recorded name in the console's status bar ("기록 이름") or with `GET /api/whoami`.
 - Use `rapidtriage web --crash-log-dir ...` for local-only crash report storage.
 - Back up Case DB files with `rapidtriage case-backup CASE.db --output-dir BACKUP`.
-- Restore with `rapidtriage case-restore BACKUP/rapidtriage-case-backup-manifest.json --output CASE-restored.db`.
+- Restore with `rapidtriage case-restore BACKUP/rapidtriage-case-backup-manifest.json --output CASE-restored.db`. A backup whose SHA-256 differs from its manifest is not restored; `--force` restores it anyway and reports `hash_verified: false`.
 - Run `scripts/check-dependencies.py` and keep the dependency inventory/SBOM with the release evidence.
 
 ## Windows 실행 파일 묶음 배포 (인터넷이 없는 PC)

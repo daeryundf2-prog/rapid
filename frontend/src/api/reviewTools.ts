@@ -1,3 +1,4 @@
+import { pathArgument } from "../contracts/evidenceText";
 import { getProcessingSnapshot } from "./cases";
 import { ApiError, api } from "./client";
 import type { CaseDbHandle, ReviewBatchTarget } from "./collections";
@@ -166,7 +167,7 @@ export function getReviewHistory(
   runId: string,
   target: { collection: string; kind?: string; locator: string } | { target_type: string; target_id: string },
   signal?: AbortSignal,
-): Promise<{ entries: ReviewHistoryEntry[] }> {
+): Promise<{ entries: ReviewHistoryEntry[]; entry_count?: number }> {
   const params =
     "target_type" in target
       ? new URLSearchParams({ target_type: target.target_type, target_id: target.target_id })
@@ -184,7 +185,9 @@ export interface RelatedMedia {
 }
 
 export function getRelatedMedia(runId: string, path: string, signal?: AbortSignal): Promise<RelatedMedia> {
-  return api<RelatedMedia>(`/api/runs/${enc(runId)}/related-media?path=${enc(path)}`, { signal });
+  return api<RelatedMedia>(`/api/runs/${enc(runId)}/related-media?path=${enc(pathArgument(path))}`, {
+    signal,
+  });
 }
 
 export async function requireCsvExport(runId: string): Promise<void> {

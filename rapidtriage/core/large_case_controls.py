@@ -5,7 +5,7 @@ import json
 
 
 def stable_large_case_sha256(payload: object) -> str:
-    return hashlib.sha256(json.dumps(payload, ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest()
+    return hashlib.sha256(json.dumps(payload, ensure_ascii=False, sort_keys=True).encode("utf-8", "backslashreplace")).hexdigest()
 
 
 def build_source_search_full_cursor_contract() -> dict[str, object]:

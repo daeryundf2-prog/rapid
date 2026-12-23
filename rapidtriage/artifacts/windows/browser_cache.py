@@ -984,7 +984,8 @@ def chromium_cache_directories(profile_dir: Path, extra_roots: tuple[Path, ...] 
             found.append((directory, layout))
 
     for root in (profile_dir, *extra_roots):
-        for http_dir in (root / "Cache" / "Cache_Data", root / "Cache"):
+        # WHY: older Chrome keeps audio and video responses in a cache of their own, ``Media Cache``, in the same format.
+        for http_dir in (root / "Cache" / "Cache_Data", root / "Cache", root / "Media Cache"):
             if not http_dir.is_dir():
                 continue
             if is_blockfile_directory(http_dir):

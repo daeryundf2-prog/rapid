@@ -18,7 +18,10 @@ from rapidtriage.core.indicators import (
     ioc_ti_core_accuracy_gates,
     tokens,
 )
-from rapidtriage.core.indicators.field_policy import EVIDENCE_PAYLOAD_MEMBERS
+from rapidtriage.core.indicators.field_policy import (
+    EVIDENCE_NAMED_MAPS,
+    EVIDENCE_PAYLOAD_MEMBERS,
+)
 from rapidtriage.core.rules import annotate_artifacts_payload, parse_rule_set, values
 from rapidtriage.core.triage_rules import messenger
 from tests.test_rapidtriage_rule_engine import sha256_hex
@@ -547,6 +550,23 @@ class IndicatorPayloadHeadTests(unittest.TestCase):
         for mode, found in self.collect("artifacts_x", {"artifacts": [{"details": details}]}).items():
             with self.subTest(mode=mode):
                 self.assertEqual(found, {})
+
+    def test_evidence_named_like_a_tool_field_is_read_where_the_evidence_names_the_members(self) -> None:
+        """A registry value ``output`` or an exported column ``install_hash`` is evidence; ``/details/output`` is a tool path."""
+        digest = "89abcdef" * 8
+        members = {
+            "output": "https://a.example/", "root": "https://b.example/", "index": {"text": "https://c.example/"},
+            "site_manifest": [{"text": "https://d.example/"}], "install_hash": digest,
+        }
+        expected = {"a.example", "b.example", "c.example", "d.example", digest}
+        for name in sorted(EVIDENCE_NAMED_MAPS):
+            for mode, found in self.collect("artifacts_x", {"artifacts": [{"details": {name: members}}]}).items():
+                with self.subTest(map=name, mode=mode):
+                    self.assertEqual({value for kind, value in found if kind in {"domain", "sha256"}}, expected)
+        for details in (members, {"values": [members]}, {"values": {"blob": members}}):
+            for mode, found in self.collect("artifacts_x", {"artifacts": [{"details": details}]}).items():
+                with self.subTest(tool_fields=list(details), mode=mode):
+                    self.assertEqual(found, {})
 
     def test_the_rows_of_a_manifest_are_read_without_the_head_of_each_provider(self) -> None:
         """``rapidtriage/schemas/manifest.schema.json``: ``providers`` holds one payload with its own rows per provider."""

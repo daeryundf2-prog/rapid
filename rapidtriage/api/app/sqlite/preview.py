@@ -6,8 +6,8 @@ import hashlib
 import sqlite3
 from collections.abc import Mapping, Sequence
 from pathlib import Path
-from urllib.parse import quote
 
+from ....core.evidence_text import quote_path as quote
 from ....core.source_reader.sqlite_tables import (
     is_sqlite_text_type,
     quote_sqlite_identifier,
@@ -53,6 +53,8 @@ from .viewer_snapshot import (
 
 # WHY: a preview row count is optional evidence context; a slow COUNT on one table or VIEW must not spend the request budget.
 SQLITE_VIEWER_COUNT_SECONDS = 3.0
+# WHY: some SQLite versions (seen on 3.38.4) never return the first rows of an endless VIEW; that must not hide the evidence in the other tables.
+SQLITE_VIEWER_ROWS_SECONDS = 3.0
 
 
 def build_sqlite_preview(source_path: Path, *, run_id: str | None = None) -> dict[str, object]:
@@ -207,7 +209,48 @@ def build_sqlite_preview(source_path: Path, *, run_id: str | None = None) -> dic
 def preview_sqlite_table(
     connection: sqlite3.Connection, table: str, *, source_path: Path | None = None, budget: SqliteViewerBudget
 ) -> dict[str, object]:
+    """Columns, row count and first rows of one table; ``rows_status`` says when they could not be read."""
+    preview: dict[str, object] = {
+        "name": table,
+        "columns": [],
+        "column_details": [],
+        "column_count": 0,
+        "row_count": None,
+        "row_count_status": "error",
+        "rows": [],
+        "rows_status": "read",
+        "schema_sql": "",
+        "object_type": "table",
+        "indexes": [],
+        "primary_key_columns": [],
+        "truncated_columns": False,
+        "truncated_rows": False,
+        "truncated_indexes": False,
+    }
+    try:
+        _read_sqlite_table(connection, table, preview, source_path=source_path, budget=budget)
+    except sqlite3.DatabaseError as exc:
+        preview["rows_status"] = "time-budget-exceeded" if _sqlite_interrupted(exc) else "error"
+        preview["row_count_status"] = preview["rows_status"]
+        preview["rows_error"] = str(exc)
+    return preview
+
+
+def _read_sqlite_table(
+    connection: sqlite3.Connection,
+    table: str,
+    preview: dict[str, object],
+    *,
+    source_path: Path | None,
+    budget: SqliteViewerBudget,
+) -> None:
     quoted = quote_sqlite_identifier(table)
+    schema_row = connection.execute(
+        "SELECT type, sql FROM sqlite_master WHERE name = ? ORDER BY type LIMIT 1",
+        (table,),
+    ).fetchone()
+    if schema_row is not None:
+        preview.update(schema_sql=str(schema_row["sql"] or ""), object_type=str(schema_row["type"] or "table"))
     column_rows = connection.execute(f"PRAGMA table_info({quoted})").fetchall()
     column_details = [
         {
@@ -221,10 +264,6 @@ def preview_sqlite_table(
         for row in column_rows
     ]
     columns = [str(column["name"]) for column in column_details]
-    schema_row = connection.execute(
-        "SELECT type, sql FROM sqlite_master WHERE name = ? ORDER BY type LIMIT 1",
-        (table,),
-    ).fetchone()
     index_rows = connection.execute(f"PRAGMA index_list({quoted})").fetchall()
     indexes = [
         {
@@ -235,25 +274,18 @@ def preview_sqlite_table(
         }
         for row in index_rows[:8]
     ]
-    count = None
-    count_status = "counted"
-    try:
-        with budget.statement_limit(SQLITE_VIEWER_COUNT_SECONDS) as count_budget:
-            count = connection.execute(f"SELECT COUNT(*) AS count FROM {quoted}").fetchone()["count"]
-    except sqlite3.DatabaseError as exc:
-        if not _sqlite_interrupted(exc):
-            count_status = "error"
-        elif budget.request.reason is None and count_budget.reason is not None:
-            count_status = "time-budget-exceeded"
-        else:
-            raise
     selected_columns = columns[:SQLITE_PREVIEW_COLUMN_LIMIT]
     primary_key_columns = sqlite_primary_key_columns(column_rows)
-    rows: list[dict[str, object]] = []
+    preview.update(
+        columns=selected_columns,
+        column_details=column_details[:SQLITE_PREVIEW_COLUMN_LIMIT],
+        column_count=len(columns),
+        indexes=indexes,
+        primary_key_columns=primary_key_columns,
+        truncated_columns=len(columns) > SQLITE_PREVIEW_COLUMN_LIMIT,
+        truncated_indexes=len(index_rows) > 8,
+    )
     if selected_columns:
-        row_cursor, rowid_available = select_sqlite_rows(
-            connection, selected_columns, f"{quoted} LIMIT ?", (SQLITE_PREVIEW_ROW_LIMIT,)
-        )
         query_hash = sqlite_table_query_hash(
             table=table,
             columns=selected_columns,
@@ -264,38 +296,33 @@ def preview_sqlite_table(
             order_by=None,
             descending=False,
         )
-        rows = [
-            sqlite_row_entry(
-                row,
-                source_path=source_path,
-                table=table,
-                columns=selected_columns,
-                primary_key_columns=primary_key_columns,
-                row_number=index,
-                rowid_available=rowid_available,
-                offset=0,
-                limit=SQLITE_PREVIEW_ROW_LIMIT,
-                query_hash=query_hash,
-                source_context="preview",
+        with budget.statement_limit(SQLITE_VIEWER_ROWS_SECONDS):
+            row_cursor, rowid_available = select_sqlite_rows(
+                connection, selected_columns, f"{quoted} LIMIT ?", (SQLITE_PREVIEW_ROW_LIMIT,)
             )
-            for index, row in enumerate(row_cursor, start=1)
-        ]
-    return {
-        "name": table,
-        "columns": selected_columns,
-        "column_details": column_details[:SQLITE_PREVIEW_COLUMN_LIMIT],
-        "column_count": len(columns),
-        "row_count": count,
-        "row_count_status": count_status,
-        "rows": rows,
-        "schema_sql": str(schema_row["sql"] or "") if schema_row is not None else "",
-        "object_type": str(schema_row["type"] or "table") if schema_row is not None else "table",
-        "indexes": indexes,
-        "primary_key_columns": primary_key_columns,
-        "truncated_columns": len(columns) > SQLITE_PREVIEW_COLUMN_LIMIT,
-        "truncated_rows": bool(count is not None and count > SQLITE_PREVIEW_ROW_LIMIT),
-        "truncated_indexes": len(index_rows) > 8,
-    }
+            preview["rows"] = [
+                sqlite_row_entry(
+                    row,
+                    source_path=source_path,
+                    table=table,
+                    columns=selected_columns,
+                    primary_key_columns=primary_key_columns,
+                    row_number=index,
+                    rowid_available=rowid_available,
+                    offset=0,
+                    limit=SQLITE_PREVIEW_ROW_LIMIT,
+                    query_hash=query_hash,
+                    source_context="preview",
+                )
+                for index, row in enumerate(row_cursor, start=1)
+            ]
+    try:
+        with budget.statement_limit(SQLITE_VIEWER_COUNT_SECONDS):
+            count = connection.execute(f"SELECT COUNT(*) AS count FROM {quoted}").fetchone()["count"]
+    except sqlite3.DatabaseError as exc:
+        preview["row_count_status"] = "time-budget-exceeded" if _sqlite_interrupted(exc) else "error"
+    else:
+        preview.update(row_count=count, row_count_status="counted", truncated_rows=count > SQLITE_PREVIEW_ROW_LIMIT)
 
 
 def sqlite_table_page_profile(*, run_id: str | None, source_path: Path, tables: Sequence[Mapping[str, object]]) -> dict[str, object]:
@@ -376,6 +403,9 @@ def build_sqlite_preview_manifest(
             "truncated_rows": bool(table.get("truncated_rows")),
             "truncated_columns": bool(table.get("truncated_columns")),
         }
+        if table.get("rows_status", "read") != "read":
+            # WHY: the hash of no rows would otherwise present an unread evidence table as an empty one.
+            table_core["rows_status"] = table["rows_status"]
         table_entries.append({**table_core, "table_hash": stable_payload_sha256(table_core)})
     manifest_core: dict[str, object] = {
         "manifest_version": "sqlite-preview-source-manifest-v1",

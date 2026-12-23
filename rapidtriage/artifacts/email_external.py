@@ -14,6 +14,7 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 
 from ..core.docs import write_result
+from ..core.evidence_text import PLAIN_ERRORS
 from ..core.mail_decoding import MAIL_POLICY, part_text
 from ..core.submission import compute_hashes
 from ._walk import sorted_evidence_files
@@ -205,7 +206,7 @@ def run_email_external_parse(
         "outputs": {"json": str(json_path), "markdown": str(markdown_path), "export_dir": str(export_dir)},
     }
     write_result(payload, json_path)
-    markdown_path.write_text(render_email_external_parse_markdown(payload), encoding="utf-8")
+    markdown_path.write_text(render_email_external_parse_markdown(payload), encoding="utf-8", errors=PLAIN_ERRORS)
     return payload
 
 
@@ -639,7 +640,7 @@ def sha256_text(value: str) -> str:
 
 
 def stable_json_sha256(value: object) -> str:
-    encoded = json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    encoded = json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8", "backslashreplace")
     return hashlib.sha256(encoded).hexdigest()
 
 

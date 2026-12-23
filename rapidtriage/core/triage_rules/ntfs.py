@@ -334,13 +334,13 @@ class DeletionTrace(Rule):
 
 @register("ntfs.mass_change")
 class MassChange(Rule):
-    """≥ ``min_count`` USN RENAME/DELETE records within ``window_seconds`` (ransomware/wiping pattern)."""
+    """≥ ``min_count`` USN RENAME/DELETE records of one journal within ``window_seconds`` (ransomware/wiping pattern)."""
 
     selector = MFT_ROWS
 
     def __init__(self, params=None) -> None:
         super().__init__(params)
-        self.events: dict[str, list[tuple[dt.datetime, RowRef]]] = defaultdict(list)
+        self.events: dict[tuple[str, str], list[tuple[dt.datetime, RowRef]]] = defaultdict(list)
 
     def apply(self, row: RowView, ctx: FlagContext) -> RuleResult | None:
         if row_source(row) != "usn":
@@ -350,7 +350,7 @@ class MassChange(Rule):
             return None
         moment = row.time("timestamp")
         if moment is not None:
-            self.events[row.kind].append((moment, row.ref))
+            self.events[row.kind, row.text("source_path")].append((moment, row.ref))
         return None
 
     def finalize(self, ctx: FlagContext) -> Iterator[tuple[RowRef, RuleResult]]:

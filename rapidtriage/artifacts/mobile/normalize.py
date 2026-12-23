@@ -8,6 +8,7 @@ from .._shared import normalize_key, optional_text
 from .constants import (
     MEDIA_REFERENCE_KEYS,
     MESSAGE_ID_KEYS,
+    MESSAGE_TEXT_KEYS,
     REACTION_KEYS,
     TIMESTAMP_KEYS,
 )
@@ -23,11 +24,13 @@ from .helpers import (
     chat_app_blockers,
     chat_app_gap_ids,
     csv_message_timestamp,
+    duration_fields,
     file_risk_flags,
     first_present_health_metric,
     first_value,
     ios_backup_file_risk_flags,
     media_risk_flags,
+    message_direction,
     mobile_export_blockers,
     mobile_health_review_profile,
     mobile_location_review_profile,
@@ -82,8 +85,14 @@ def normalize_mobile_row(artifact_type: str, row: Mapping[str, object], path: Pa
     return {"event_type": "mobile-row", "timestamp": normalize_timestamp(first_value(row, TIMESTAMP_KEYS)), "raw": dict(row)}
 
 
+# WHY: normalized column names of the message schema: WhatsApp receipt_server_timestamp, Signal date_server / server_timestamp.
+# A column of the time the device received the message is no server time.
+SERVER_TIMESTAMP_KEYS = ("servertimestamp", "servertime", "serverdate", "dateserver", "receiptservertimestamp")
+DISAPPEARING_TIMER_KEYS = ("expiresin", "expiretimer", "ephemeralduration", "disappearing", "disappearingtimer", "ttl")
+
+
 def normalize_message(row: Mapping[str, object], path: Path) -> dict[str, object]:
-    text = optional_text(first_value(row, ("messagetext", "messagebody", "body", "message", "content", "text", "snippet", "chat")))
+    text = optional_text(first_value(row, MESSAGE_TEXT_KEYS))
     # Participant lists establish membership, not who sent or received this record.
     sender = optional_text(first_value(row, ("sender", "from", "fromphone", "author")))
     recipient = optional_text(first_value(row, ("recipient", "to", "tophone", "destination")))
@@ -96,6 +105,11 @@ def normalize_message(row: Mapping[str, object], path: Path) -> dict[str, object
         if path.suffix.lower() == ".csv"
         else {"timestamp": normalize_timestamp(source_timestamp)}
     )
+    server_value = first_value(row, SERVER_TIMESTAMP_KEYS)
+    server_timestamp = (
+        csv_message_timestamp(server_value)["timestamp"] if path.suffix.lower() == ".csv" else normalize_timestamp(server_value)
+    )
+    disappearing_timer = optional_text(first_value(row, DISAPPEARING_TIMER_KEYS))
     raw_timestamp = optional_text(source_timestamp)
     if raw_timestamp:
         timestamp.setdefault("timestamp_raw", raw_timestamp)
@@ -138,6 +152,8 @@ def normalize_message(row: Mapping[str, object], path: Path) -> dict[str, object
     return {
         "event_type": "message",
         **timestamp,
+        **({"server_timestamp": server_timestamp} if server_timestamp else {}),
+        **({"disappearing_timer": disappearing_timer} if disappearing_timer else {}),
         "service": service,
         "service_family": service_family(service),
         "schema_version": optional_text(first_value(row, ("schemaversion", "dbversion", "exportversion", "appversion"))),
@@ -146,7 +162,7 @@ def normalize_message(row: Mapping[str, object], path: Path) -> dict[str, object
         "conversation_title": optional_text(first_value(row, ("conversationname", "chatname", "chattitle", "roomname", "groupname"))),
         "message_id": message_id,
         "message_id_sha256": sha256_text(message_id) if message_id else "",
-        "direction": optional_text(first_value(row, ("direction", "type", "messagetype", "status"))),
+        "direction": message_direction(row),
         "message_role_basis": "explicit-export-fields",
         "timestamp_kind": "recorded-message-time",
         "sender": sender,
@@ -221,7 +237,7 @@ def normalize_call(row: Mapping[str, object]) -> dict[str, object]:
         "contact_name": optional_text(first_value(row, ("name", "contact", "contactname", "displayname"))),
         "phone_number": phone,
         "call_type": call_type,
-        "duration_seconds": optional_text(first_value(row, ("durationseconds", "duration", "callduration"))),
+        **duration_fields(row, ("durationseconds", "duration", "callduration")),
         "risk_flags": ["missed-call"] if "miss" in call_type.lower() else [],
         "validation_checks": row_validation_checks(row, required=("timestamp", "phone", "phonenumber", "number")),
         "commercial_grade_blockers": mobile_export_blockers("vendor-call-export"),
@@ -343,8 +359,12 @@ def normalize_browser(row: Mapping[str, object]) -> dict[str, object]:
 
 
 def normalize_location(row: Mapping[str, object]) -> dict[str, object]:
-    latitude = mobile_decimal_location(first_value(row, ("latitude", "lat", "latitudee7")))
-    longitude = mobile_decimal_location(first_value(row, ("longitude", "lon", "lng", "longitudee7")))
+    latitude = mobile_decimal_location(first_value(row, ("latitude", "lat")), limit=90)
+    if latitude is None:
+        latitude = mobile_decimal_location(row.get("latitudee7"), limit=90, e7=True)
+    longitude = mobile_decimal_location(first_value(row, ("longitude", "lon", "lng")))
+    if longitude is None:
+        longitude = mobile_decimal_location(row.get("longitudee7"), e7=True)
     label = optional_text(first_value(row, ("placename", "address", "location", "name", "label")))
     source_device = optional_text(first_value(row, ("sourcedevice", "device", "devicename", "account", "source")))
     return {
@@ -396,21 +416,22 @@ def normalize_health(row: Mapping[str, object]) -> dict[str, object]:
 
 def normalize_screen_time(row: Mapping[str, object]) -> dict[str, object]:
     app_name = optional_text(first_value(row, ("app", "appname", "application", "bundleid", "package", "name")))
-    duration = optional_text(first_value(row, ("duration", "durationseconds", "foregroundtime", "screentime", "appusage")))
+    duration = duration_fields(row, ("durationseconds", "duration"), ("foregroundtime", "screentime", "appusage"))
+    duration_present = any(duration.values())
     screen_event = optional_text(first_value(row, ("event", "screenon", "screenoff", "unlockcount", "notificationcount")))
     return {
         "event_type": "mobile-screen-time",
         "timestamp": normalize_timestamp(first_value(row, TIMESTAMP_KEYS)),
         "app_name": app_name,
-        "duration_seconds": duration,
+        **duration,
         "screen_event": screen_event,
         "source_device": optional_text(first_value(row, ("sourcedevice", "device", "devicename", "source"))),
-        "screen_time_review_profile": mobile_screen_time_review_profile(app_name, duration, screen_event),
-        "risk_flags": ["mobile-screen-time-candidate"] + (["app-usage-duration-candidate"] if duration else []),
+        "screen_time_review_profile": mobile_screen_time_review_profile(app_name, duration_present, screen_event),
+        "risk_flags": ["mobile-screen-time-candidate"] + (["app-usage-duration-candidate"] if duration_present else []),
         "validation_checks": {
             **row_validation_checks(row, required=("screentime", "digitalwellbeing", "appusage", "duration")),
             "app_or_event_present": bool(app_name or screen_event),
-            "duration_present": bool(duration),
+            "duration_present": duration_present,
             "screen_time_review_profile_emitted": True,
         },
         "commercial_grade_blockers": mobile_export_blockers("vendor-screen-time-export"),

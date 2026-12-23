@@ -92,8 +92,8 @@ class RapidTriageFilesTests(unittest.TestCase):
                 payload["hash_cache_assessment"]["hash_cache_report_grade_validation_plan_hash"],
                 hash_plan["validation_plan_hash"],
             )
-            self.assertEqual(hash_plan["ready_slot_count"], 6)
-            self.assertEqual(hash_plan["blocking_slot_count"], 6)
+            self.assertEqual(hash_plan["ready_slot_count"], 5)
+            self.assertEqual(hash_plan["blocking_slot_count"], 7)
             self.assertIn("cache-key-policy", {slot["slot_id"] for slot in hash_plan["ready_slots"]})
             self.assertIn("large-case-hit-ratio", {slot["slot_id"] for slot in hash_plan["blocking_slots"]})
             self.assertIn(
@@ -359,8 +359,8 @@ class RapidTriageFilesTests(unittest.TestCase):
         hash_plan = hash_assessment["hash_cache_report_grade_validation_plan"]
         self.assertEqual(hash_plan["hit_count"], 1)
         self.assertEqual(hash_plan["miss_count"], 1)
-        self.assertEqual(hash_plan["ready_slot_count"], 6)
-        self.assertIn("same-path-invalidation-proof", {slot["slot_id"] for slot in hash_plan["ready_slots"]})
+        self.assertEqual(hash_plan["ready_slot_count"], 5)
+        self.assertIn("same-path-invalidation-proof", {slot["slot_id"] for slot in hash_plan["blocking_slots"]})
         hash_diff = build_hash_cache_trusted_diff(hash_assessment, hash_assessment)
         promoted_hash = hash_cache_assessment(trusted_diff=hash_diff)
 

@@ -25,6 +25,7 @@ SHA-256, EXIF camera (``exif_make`` + ``exif_model``) and capture time
 
 from __future__ import annotations
 
+import datetime as dt
 import re
 from bisect import bisect_left
 from collections.abc import Mapping
@@ -357,7 +358,11 @@ def _group_key(entry: MediaEntry, by: str) -> str:
     if by == "camera":
         return entry.camera
     text = entry.captured_at.replace(":", "-", 2) if len(entry.captured_at) >= 10 and entry.captured_at[4] == ":" else entry.captured_at
-    return text[:10] if len(text) >= 10 else ""
+    # WHY: the EXIF 2.3 format writes an unknown DateTimeOriginal as blanks between the colons; cameras also write zeros.
+    try:
+        return dt.date.fromisoformat(text[:10]).isoformat()
+    except ValueError:
+        return ""
 
 
 def media_groups(index: MediaIndex, by: str, key: str | None) -> dict[str, object]:

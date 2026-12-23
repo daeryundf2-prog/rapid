@@ -113,16 +113,6 @@ def mft_preferred_file_name_entry(record: Mapping[str, object]) -> dict[str, obj
     )
 
 
-def mft_own_path_string(record: Mapping[str, object]) -> str:
-    """The first path text in the record whose last part is one of the record's ``$FILE_NAME`` names, else ``""``.
-
-    Any other path text belongs to what the file says (a shortcut target, a resident document), not to the file.
-    """
-    names = {str(entry.get("file_name") or "").casefold() for entry in mapping_items(record, "file_name_entries")} - {""}
-    paths = (str(item) for item in record.get("path_candidates") or [])
-    return next((path for path in paths if path.replace("/", "\\").rsplit("\\", 1)[-1].casefold() in names), "")
-
-
 def resolve_mft_bounded_path(record_number: int, nodes: Mapping[int, Mapping[str, object]]) -> dict[str, object]:
     chain: list[Mapping[str, object]] = []
     visited: set[int] = set()
@@ -212,12 +202,9 @@ def mft_path_reconstruction_profile(
     path_candidates = [str(item) for item in record.get("path_candidates") or [] if item]
     best_name = str(primary.get("file_name") or file_path or "")
     bounded_path = bounded_parent_path if isinstance(bounded_parent_path, Mapping) else {}
-    has_full_path_string = bool(mft_own_path_string(record))
     confidence = (
         "bounded-scan-parent-cache"
         if bounded_path.get("complete_within_bounded_scan")
-        else "full-path-string-candidate"
-        if has_full_path_string
         else "filename-plus-parent-reference-only"
     )
     return {
@@ -244,9 +231,6 @@ def mft_path_reconstruction_profile(
         "safe_report_wording": (
             "Path candidate reconstructed from records available within the bounded native $MFT scan; validate against a full-volume path cache before report-grade use."
             if bounded_path.get("complete_within_bounded_scan")
-            else
-            "Full path candidate recovered from record-local strings; validate with full-volume MFT path cache."
-            if has_full_path_string
             else "Filename and parent FRN decoded from $FILE_NAME; full path not reconstructed from a volume-wide cache."
         ),
     }

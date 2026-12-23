@@ -24,6 +24,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from .ewf_chunks import sector_total
 from .ntfs_volume import apply_fixups, parse_ntfs_vbr
 
 CHUNK_BYTES = 8 * 1024 * 1024
@@ -316,6 +317,12 @@ class UnallocatedImage:
         return int(self.partition["byte_offset"])  # type: ignore[call-overload]
 
     @property
+    def damaged_sector_count(self) -> int:
+        """Sectors read so far that an EWF container gave back as zeros because their chunk is damaged."""
+        damage = self.reader.damage
+        return sector_total(damage.damaged_sectors()) if damage is not None else 0
+
+    @property
     def unallocated_bytes(self) -> int:
         return self.runs.free_clusters * self.cluster_size
 
@@ -367,14 +374,14 @@ def _read_bitmap_native(reader: Any, partition_offset: int, vbr: dict[str, objec
 
 
 def _read_bitmap_icat(
-    image: Path, start_sector: int, work_dir: Path, stream_runner: StreamRunner
+    image: Path, offset: Sequence[str], work_dir: Path, stream_runner: StreamRunner
 ) -> bytes | None:
-    """``icat -o <sector> <image> 6`` into ``work_dir``; ``None`` when icat fails."""
+    """``icat <offset> <image> 6`` into ``work_dir``; ``None`` when icat fails."""
     from .ntfs_metadata import run_stream_capped
 
     out = work_dir / "Bitmap.bin"
     work_dir.mkdir(parents=True, exist_ok=True)
-    command = ["icat", "-o", str(start_sector), str(image), str(BITMAP_INODE)]
+    command = ["icat", *offset, str(image), str(BITMAP_INODE)]
     try:
         # The default runner kills icat once the stream passes the cap (never written in full).
         result, capped, _size = run_stream_capped(stream_runner, command, out, MAX_BITMAP_BYTES)
@@ -411,12 +418,14 @@ def open_unallocated_image(
 
     Raises ``NtfsUnallocError`` (Korean) for every expected failure: no pyewf for an E01, no NTFS
     partition, a corrupt ``$Bitmap``."""
+    from .e01.workflow_records import sector_offset_arguments
     from .e01_native import (
         EwfSectorReader,
         NativeImageError,
         locate_ntfs_partition,
         open_image_media,
     )
+    from .e01_native.media import ewf_sector_size
 
     try:
         with open_image_media(image) as (handle, media_kind):
@@ -436,9 +445,9 @@ def open_unallocated_image(
             bitmap: bytes | None = None
             method = "native-mft-record-6"
             if tool_resolver("icat") is not None:
-                # icat ``-o`` counts 512-byte sectors; the byte offset keeps 4Kn partitions right.
-                icat_sector = int(partition["byte_offset"]) // 512  # type: ignore[call-overload]
-                bitmap = _read_bitmap_icat(Path(image), icat_sector, work_dir, stream_runner)
+                sector_size = ewf_sector_size(handle)
+                offset = sector_offset_arguments(int(partition["byte_offset"]) // sector_size, sector_size)  # type: ignore[call-overload]
+                bitmap = _read_bitmap_icat(Path(image), offset, work_dir, stream_runner)
                 method = "sleuthkit-icat"
             if bitmap is None:
                 bitmap = _read_bitmap_native(reader, int(partition["byte_offset"]), vbr, total_clusters)  # type: ignore[call-overload]

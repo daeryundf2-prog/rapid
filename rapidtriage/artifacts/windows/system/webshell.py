@@ -12,6 +12,8 @@ from functools import partial
 from pathlib import Path
 
 from ....core.audit import compute_sha256
+from ....core.evidence_volumes import EvidenceVolume, containing_volume, windows_volumes
+from ....core.extraction_failures import is_extracted_copy
 from ....core.models import ArtifactRecord
 from ....core.safe_xml import UnsafeXmlError, safe_xml_parse
 from ..._shared import (
@@ -114,7 +116,7 @@ def build_webshell_candidate(
         index, path, expected_uri_paths(path, iis_site_correlation["matches"])
     )
     stat_result = path.stat()
-    timeline_correlation = webshell_timeline_correlation(stat_result, web_log_correlation)
+    timeline_correlation = webshell_timeline_correlation(stat_result, web_log_correlation, copied=is_extracted_copy(path))
     risk_score = webshell_risk_score(suspicious_terms, semantic_profile, rule_sidecars=rule_sidecars)
     citation_package = webshell_report_citation_package(
         path=path,
@@ -581,10 +583,13 @@ def correlate_webshell_to_web_logs(
     }
 
 
-def webshell_timeline_correlation(stat_result, web_log_correlation: Mapping[str, object]) -> dict[str, object]:
+def webshell_timeline_correlation(
+    stat_result, web_log_correlation: Mapping[str, object], *, copied: bool = False
+) -> dict[str, object]:
+    """Times of the page against its log hits; a ``copied`` page keeps only the restored modification time."""
     modified_at = isoformat_from_timestamp(stat_result.st_mtime)
-    accessed_at = isoformat_from_timestamp(stat_result.st_atime)
-    created_at = isoformat_from_timestamp(stat_result.st_ctime)
+    accessed_at = "" if copied else isoformat_from_timestamp(stat_result.st_atime)
+    created_at = "" if copied else isoformat_from_timestamp(stat_result.st_ctime)
     first_seen = web_log_correlation.get("first_seen")
     last_seen = web_log_correlation.get("last_seen")
     delta_seconds: float | None = None
@@ -662,6 +667,9 @@ def parse_iis_application_host_config(root: Path, config_path: Path) -> dict[str
                 "user_name_sha256": hashlib.sha256(username.encode("utf-8", errors="replace")).hexdigest() if username else "",
             }
     default_pool = iis_default_pool(root_element.find(".//sites"))
+    volumes = windows_volumes(root)
+    volume = containing_volume(config_path, volumes)
+    drives = {item.drive: item.path for item in reversed(volumes) if item.drive and _same_collection(item, volume)}
     sites: list[dict[str, object]] = []
     for site in root_element.findall(".//sites/site"):
         site_profile: dict[str, object] = {
@@ -690,7 +698,7 @@ def parse_iis_application_host_config(root: Path, config_path: Path) -> dict[str
                         "application_pool": app_pool,
                         "virtual_path": virtual_directory.attrib.get("path", ""),
                         "physical_path": physical_path,
-                        "resolved_physical_path": str(resolve_iis_physical_path(root, physical_path) or ""),
+                        "resolved_physical_path": str(resolve_iis_physical_path(volume.path, physical_path, drives) or ""),
                     }
                 )
         site_profile["applications"] = applications
@@ -713,8 +721,15 @@ def iis_default_pool(parent: ET.Element | None) -> str:
     return defaults.attrib.get("applicationPool", "") if defaults is not None else ""
 
 
-def resolve_iis_physical_path(root: Path, physical_path: str) -> Path | None:
-    """Folder below the evidence root; ``None`` for a network share, whose files are not part of the evidence."""
+def _same_collection(item: EvidenceVolume, volume: EvidenceVolume) -> bool:
+    return bool(volume.drive) and item.path.parent == volume.path.parent
+
+
+def resolve_iis_physical_path(root: Path, physical_path: str, drives: Mapping[str, Path] | None = None) -> Path | None:
+    """Folder below the volume folder ``root``, or ``None`` for a network share, whose files are not part of the evidence.
+
+    ``drives`` maps the drive letters of a collection to their folders; a drive that was not collected gives ``None``.
+    """
     value = physical_path.replace("/", "\\")
     lowered = value.lower()
     if lowered.startswith("\\\\"):
@@ -723,9 +738,12 @@ def resolve_iis_physical_path(root: Path, physical_path: str) -> Path | None:
         return root / value.split("\\", 1)[1].replace("\\", "/")
     if lowered.startswith(("%systemroot%\\", "%windir%\\")):
         return root / "Windows" / value.split("\\", 1)[1].replace("\\", "/")
-    drive_match = re.match(r"^[A-Za-z]:\\(?P<rest>.*)", value)
+    drive_match = re.match(r"^(?P<drive>[A-Za-z]):\\(?P<rest>.*)", value)
     if drive_match:
-        return root / drive_match.group("rest").replace("\\", "/")
+        base = drives.get(drive_match["drive"].upper()) if drives else root
+        if base is None:
+            return None
+        return base / drive_match.group("rest").replace("\\", "/")
     return root / value.lstrip("\\").replace("\\", "/")
 
 

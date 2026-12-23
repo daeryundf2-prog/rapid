@@ -1,3 +1,4 @@
+import { pathArgument } from "../contracts/evidenceText";
 import { api } from "./client";
 
 /** `POST /api/runs/{id}/extract` body — `RunExtractRequest` (max 500 rows). */
@@ -37,6 +38,9 @@ export interface RunExtractResult {
 export function extractRows(runId: string, body: RunExtractBody): Promise<RunExtractResult> {
   return api<RunExtractResult>(`/api/runs/${encodeURIComponent(runId)}/extract`, {
     method: "POST",
-    body: JSON.stringify(body),
+    body: JSON.stringify({
+      ...body,
+      rows: body.rows.map((row) => ({ ...row, path: pathArgument(row.path) })),
+    }),
   });
 }

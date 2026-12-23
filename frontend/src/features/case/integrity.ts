@@ -271,6 +271,22 @@ export const SEAL_META: Readonly<Record<Exclude<SealKind, "na">, SealMeta>> = {
   },
 };
 
+/** WHY: a hash of the evidence that could not be computed compared nothing: it says nothing about the content. */
+const HASH_FAILED_META: SealMeta = {
+  label: "해시 계산 실패",
+  short: "계산 실패",
+  description:
+    "해시를 계산하지 못한 증거가 있어 원본과 대조하지 못했습니다. 기대값과 다르다고 확인된 증거는 없습니다. 원본 경로와 읽기 오류를 확인한 뒤 다시 검증하세요.",
+};
+
+/** WHY: evidence reads "깨짐" only when a computed hash really differs from its expected value. */
+export function sealMeta(seal: Seal): SealMeta | null {
+  if (seal.kind === "na") return null;
+  if (seal.kind === "broken" && !seal.items.some((item) => item.hash_status === "mismatched"))
+    return HASH_FAILED_META;
+  return SEAL_META[seal.kind];
+}
+
 /** Why folder evidence keeps the seal at 미검증 ("" when there is none). */
 export function unhashableSentence(seal: Seal): string {
   const count = seal.unhashable.length;
@@ -293,8 +309,8 @@ export function associationSentence(seal: Seal): string {
 
 /** Accessible one-line reading of the seal ("증거 무결성: 대조 일치, MD5 9d5ed678"). */
 export function sealSentence(seal: Seal): string {
-  if (seal.kind === "na") return "증거 무결성: 증거 없음";
-  const meta = SEAL_META[seal.kind];
+  const meta = sealMeta(seal);
+  if (!meta) return "증거 무결성: 증거 없음";
   const parts = [`증거 무결성: ${meta.label}`];
   if (seal.stampText) parts.push(seal.stampText);
   if (seal.association === "forced") parts.push("강제 연결된 증거 (처리 작업 입력과 경로가 다름)");

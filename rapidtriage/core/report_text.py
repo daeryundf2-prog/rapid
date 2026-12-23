@@ -66,6 +66,11 @@ SOURCE_KIND_LABELS = {
     "raw-image": "RAW 이미지",
     "virtual-disk": "가상 디스크",
     "archive-image": "보관(압축) 이미지",
+    "mounted-image": "마운트한 이미지",
+    "live": "실행 중인 시스템",
+    "e01-derived": "E01 이미지에서 추출한 폴더",
+    "disk-image-derived": "디스크 이미지에서 추출한 폴더",
+    "archive-image-derived": "보관(압축) 이미지에서 추출한 폴더",
 }
 CATEGORY_LABELS = {
     "documents": "문서",

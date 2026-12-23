@@ -13,7 +13,7 @@ SENDER_KEYS = (
     "imdisplayname", "author", "from_dispname", "fromdisplayname", "sendername", "sender_name", "sender", "from",
     "creator", "user", "username", "user_name", "notifyname", "global_name", "speaker",
 )
-RECIPIENT_KEYS = ("to", "recipient", "dialog_partner", "partner_handle", "receiver", "peer")
+RECIPIENT_KEYS = ("to", "recipient", "dialog_partner", "partner_handle", "receiver", "peer", "target_numbers")
 CONVERSATION_KEYS = (
     "conversationid", "conversation_id", "convo_id", "channel_id", "channel", "chatid", "chat_id", "chatname",
     "threadid", "thread_id", "thread_ts", "roomid", "room_id", "sessionid", "session_id", "remote_jid", "id_remote",

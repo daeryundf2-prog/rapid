@@ -18,25 +18,33 @@ class AndroidApkProvider:
     description = "Android APK inventory, hashes, manifest metadata, permissions, and triage risk flags"
     target_platform = "android"
 
+    def __init__(self) -> None:
+        self.collection_notes: list[str] = []
+
     def supported(self) -> bool:
         return True
 
     def collect(self, root: Path) -> Iterable[ArtifactRecord]:
+        self.collection_notes = []
         for path in sorted(iter_evidence_paths(root, "*.apk"), key=lambda item: str(item).lower()):
             if path.is_file():
                 yield build_apk_record(path)
-        yield from collect_android_app_data_exports(root)
+        yield from collect_android_app_data_exports(root, self.collection_notes)
 
 
-def collect_android_app_data_exports(root: Path) -> Iterable[ArtifactRecord]:
+def collect_android_app_data_exports(root: Path, notes: list[str] | None = None) -> Iterable[ArtifactRecord]:
     emitted = 0
+    left_out = 0
     for path in sorted_evidence_files(root):
-        if emitted >= MAX_APP_DATA_FILES:
-            break
         if path.suffix.lower() == ".apk":
             continue
         package = package_from_android_data_path(path)
         if not package:
             continue
+        if emitted >= MAX_APP_DATA_FILES:
+            left_out += 1
+            continue
         emitted += 1
         yield build_android_app_data_record(path, package)
+    if left_out and notes is not None:
+        notes.append(f"안드로이드 앱 데이터 파일이 상한({MAX_APP_DATA_FILES:,}개)을 넘어 경로순으로 뒤의 {left_out:,}개는 행으로 만들지 않음")

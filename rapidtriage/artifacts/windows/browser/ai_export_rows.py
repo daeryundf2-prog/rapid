@@ -284,7 +284,7 @@ def build_ai_export_row(
     export_schema_profile = context.get("export_schema_profile")
     if not isinstance(export_schema_profile, Mapping):
         export_schema_profile = infer_ai_export_schema_profile({}, service_hint=str(context.get("service_hint") or ""))
-    text_sha256 = hashlib.sha256(text.encode("utf-8")).hexdigest() if text else ""
+    text_sha256 = hashlib.sha256(text.encode("utf-8", "surrogatepass")).hexdigest() if text else ""
     row_citation_material = {
         "ai_service": service,
         "direction": direction,
@@ -313,7 +313,7 @@ def build_ai_export_row(
         "source_path": source_path,
         "source_sha256": source_sha256,
         "conversation_id": conversation_id,
-        "conversation_id_hash": hashlib.sha256(conversation_id.encode("utf-8")).hexdigest() if conversation_id else "",
+        "conversation_id_hash": hashlib.sha256(conversation_id.encode("utf-8", "surrogatepass")).hexdigest() if conversation_id else "",
         "conversation_title": str(context.get("conversation_title") or ""),
         "timestamp": context.get("timestamp"),
         "export_schema": "service-export-json",

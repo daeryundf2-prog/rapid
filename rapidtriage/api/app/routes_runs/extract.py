@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import datetime as dt
 import json
 import re
@@ -18,7 +19,12 @@ from ....core.extract_zip import ExtractZipError, verified_extract_zip
 from ....core.jobs import RunJobStore, confined_run_output_dir
 from ....core.local_paths import lexically_within, names_remote_or_device
 from ..finished_runs import get_finished_job
-from ..helpers import allowed_source_roots, served_run_output_dir, server_actor
+from ..helpers import (
+    allowed_source_roots,
+    full_evidence_path,
+    served_run_output_dir,
+    server_actor,
+)
 from ..models import RunExtractRequest
 
 EXTRACT_ZIP_MAX_BYTES = 2 * 1024 * 1024 * 1024
@@ -54,12 +60,28 @@ def _extract_items(
     return items, requested
 
 
+def _new_extract_folder(parent: Path, name: str) -> Path:
+    """A folder of its own for one extraction: ``name``, or ``name-2``, ``name-3`` when it is taken."""
+    parent.mkdir(parents=True, exist_ok=True)
+    folder = parent / name
+    number = 1
+    while True:
+        try:
+            folder.mkdir()
+            return folder
+        except FileExistsError:
+            # WHY: two requests of one clock tick get the same name; sharing the folder replaced the first evidence record.
+            number += 1
+            folder = parent / f"{name}-{number}"
+
+
 def extract_rows(store: RunJobStore, run_id: str, request: RunExtractRequest) -> dict[str, Any]:
     """Copy the selected rows' source files into a new ``<output>/extract/<name>`` folder."""
     job = get_finished_job(store, run_id)
     output_dir = served_run_output_dir(job)
     roots = allowed_source_roots(job.summary, job=job)
-    items, requested = _extract_items(request, roots)
+    rows = [row.model_copy(update={"path": full_evidence_path(job, row.path)}) for row in request.rows]
+    items, requested = _extract_items(request.model_copy(update={"rows": rows}), roots)
     name = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%S%f")
     if request.output_name:
         if not EXTRACT_NAME_PATTERN.fullmatch(request.output_name):
@@ -68,7 +90,8 @@ def extract_rows(store: RunJobStore, run_id: str, request: RunExtractRequest) ->
                 detail="output_name may only contain letters, digits, '.', '_' and '-'",
             )
         name = f"{request.output_name}-{name}"
-    target = output_dir / "extract" / name
+    target = _new_extract_folder(output_dir / "extract", name)
+    name = target.name
     run_request = job.request
     try:
         manifest = run_extract(
@@ -80,6 +103,8 @@ def extract_rows(store: RunJobStore, run_id: str, request: RunExtractRequest) ->
             max_file_count=int(run_request.max_file_count) if run_request else 0,
         )
     except ExtractError as exc:
+        with contextlib.suppress(OSError):
+            target.rmdir()
         raise HTTPException(status_code=400, detail=str(exc))
     except OSError as exc:
         raise HTTPException(status_code=500, detail=str(exc))
@@ -92,7 +117,7 @@ def extract_rows(store: RunJobStore, run_id: str, request: RunExtractRequest) ->
     # Who exported originals (the server's actor; GAP-5); the manifest is the export's record.
     manifest["requested_by"] = server_actor() or "local-user"
     (target / DEFAULT_EXTRACT_MANIFEST_NAME).write_text(
-        json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8"
+        json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8", errors="backslashreplace"
     )
     manifest["name"] = name
     manifest["download_url"] = f"/api/runs/{run_id}/extract/{name}/file"

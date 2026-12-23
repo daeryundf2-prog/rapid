@@ -42,10 +42,14 @@ function ReportEvidenceHashCheck({ runId }: { runId: string }) {
   return (
     <ul className="report-checklist" aria-label="증거 해시 점검">
       <li
-        data-state={hashes ? (hashes.broken > 0 ? "bad" : hashes.unverified > 0 ? "todo" : "ok") : "unknown"}
+        data-state={
+          hashes?.total ? (hashes.broken > 0 ? "bad" : hashes.unverified > 0 ? "todo" : "ok") : "unknown"
+        }
       >
         <span className="report-check-label">해시 대조 안 된 증거</span>
-        {hashes ? (
+        {hashes && hashes.total === 0 ? (
+          <span className="report-check-help">케이스에 등록된 증거가 없어 대조할 해시가 없습니다.</span>
+        ) : hashes ? (
           <>
             <strong className="report-check-count">{formatCount(hashes.unverified + hashes.broken)}건</strong>
             <span className="report-check-help">
@@ -117,7 +121,7 @@ export function ReportPage() {
           />
         ) : (
           <ul className="report-checklist" data-testid="report-checklist">
-            <li data-state={check.included.length + bookmarkIncluded > 0 ? "ok" : "todo"}>
+            <li data-state={check.included.length > 0 ? "ok" : "todo"}>
               <span className="report-check-label">보고서 포함</span>
               <strong className="report-check-count">{formatCount(check.included.length)}건</strong>
               {check.included.length === 0 ? (
@@ -127,7 +131,7 @@ export function ReportPage() {
               ) : null}
               {bookmarkIncluded > 0 ? (
                 <span className="report-check-help">
-                  case.json 북마크 {formatCount(bookmarkIncluded)}건도 함께 나갑니다.
+                  이 중 {formatCount(bookmarkIncluded)}건은 case.json 북마크입니다.
                 </span>
               ) : null}
             </li>

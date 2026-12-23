@@ -6,6 +6,7 @@ from pathlib import Path
 
 from ...core import collection_index
 from ...core.audit import compute_sha256
+from ...core.evidence_volumes import windows_root_notes
 from ...core.models import ArtifactRecord
 from .._coverage import isolated_rows, without_repeated_refusals
 from .._shared import hashed_source_or_refusal, regex_candidates
@@ -27,6 +28,7 @@ from .system import (
     remote_control_product_for_path,
     remote_control_risk_flags,
     remote_control_session_profile,
+    teamviewer_connection_sessions,
     unique_strings,
 )
 
@@ -51,6 +53,7 @@ class WindowsRemoteAccessProvider:
         return True
 
     def collect(self, root: Path) -> Iterable[ArtifactRecord]:
+        self.collection_notes = windows_root_notes(root)
         yield from without_repeated_refusals(
             record
             for collector in (
@@ -220,6 +223,18 @@ def collect_third_party_remote_control_artifacts(root: Path) -> Iterable[Artifac
             is_text = suffix in REMOTE_CONTROL_TEXT_SUFFIXES
             session_profile = remote_control_session_profile(product, strings, urls, ips) if is_text else empty_profile
             log_times = list(session_profile.get("timestamp_candidates") or [])
+            time_source, time_zone = "remote_control_log_text", "unknown"
+            sessions = teamviewer_connection_sessions(path, blob)
+            if sessions:
+                session_profile = {
+                    **session_profile,
+                    "session_candidate_count": len(sessions),
+                    "session_candidates": sessions,
+                    "remote_id_candidates": list(dict.fromkeys(session["partner_id"] for session in sessions)),
+                    "file_transfer_indicators": [session for session in sessions if session["has_transfer_terms"]],
+                }
+                log_times = [session["timestamp"] for session in sessions]
+                time_source, time_zone = "teamviewer_connection_start", "UTC"
             details.update(
                 {
                     "artifact_role": "log" if is_text else "binary-file",
@@ -232,11 +247,11 @@ def collect_third_party_remote_control_artifacts(root: Path) -> Iterable[Artifac
                     "string_samples": strings[:40],
                     "url_candidates": urls,
                     "ip_candidates": ips,
-                    # Log text timestamps carry no offset: kept as written, timezone unknown.
+                    # WHY: evidence: log text times carry no offset, so the zone is unknown; TeamViewer lists are UTC.
                     "timestamp": log_times[0] if log_times else "",
-                    "timestamp_source": "remote_control_log_text" if log_times else "none-no-artifact-time",
+                    "timestamp_source": time_source if log_times else "none-no-artifact-time",
                     "timestamp_kind": "event" if log_times else "",
-                    "timezone": "unknown" if log_times else "",
+                    "timezone": time_zone if log_times else "",
                 }
             )
         details.update(

@@ -9,6 +9,7 @@ import json
 from collections.abc import Callable, Iterator, Mapping
 from pathlib import Path
 
+from ...core.evidence_volumes import windows_volumes
 from ..windows.common import iter_windows_user_homes
 from .constants import (
     _SECRET_MARKERS,
@@ -41,15 +42,24 @@ def client_mail_path_filter(root: Path) -> Callable[[Path], str]:
     try:
         users = (root / "Users").is_dir()
         profile = not users and (root / "AppData").is_dir()
+        drives = [
+            tuple(part.lower() for part in volume.path.relative_to(root).parts)
+            for volume in windows_volumes(root)[1:]
+            if (volume.path / "Users").is_dir()
+        ]
     except OSError:
         users = profile = False
-    if not users and not profile:
+        drives = []
+    if not users and not profile and not drives:
         return lambda _path: ""
     root_parts = len(root.parts)
 
     def owner(path: Path) -> str:
         parts = [part.lower() for part in path.parts[root_parts:]]
-        if users:
+        drive = next((drive for drive in drives if tuple(parts[: len(drive)]) == drive), None)
+        if drive is not None:
+            parts = parts[len(drive) :]
+        if users or drive is not None:
             if len(parts) < 3 or parts[0] != "users":
                 return ""
             parts = parts[2:]

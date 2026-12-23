@@ -58,7 +58,7 @@ TAMPER_EVIDENT_REPORT_GRADE_BLOCKERS = [
 
 def stable_payload_sha256(payload: object) -> str:
     return hashlib.sha256(
-        json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"), default=str).encode("utf-8")
+        json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"), default=str).encode("utf-8", "backslashreplace")
     ).hexdigest()
 
 

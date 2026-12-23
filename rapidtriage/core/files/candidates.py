@@ -8,6 +8,7 @@ import stat as stat_module
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
+from ..evidence_text import flagged
 from ..extraction_failures import (
     ADS_SOURCE_ID,
     CONTENT_LOST_STATUSES,
@@ -110,7 +111,7 @@ def file_inventory_record(candidate: FileCandidate, *, reason: str) -> dict[str,
         record["fs_timezone"] = candidate.fs_timezone
     if candidate.recovery.get("source_id") == FAT_ENTRY_SOURCE_ID:
         record["recovery"] = candidate.recovery
-    return record
+    return flagged(record, candidate.path)
 
 
 _SIDECAR_LIMITATIONS = {
@@ -147,7 +148,8 @@ def build_sidecar_file_candidate(root: Path, sidecar: SidecarFile, categories: S
     # for zero-byte rows; recovered content files have copy times only).
     candidate.source_file_mtime = candidate.source_file_atime = candidate.source_file_ctime = None
     apply_listing_times(candidate, dict(sidecar.timestamps))
-    confidence = "medium" if sidecar.name_lossy or sidecar.source_id == ZERO_BYTE_SOURCE_ID else "high"
+    size_limitation = ""
+    confidence = "medium" if sidecar.name_lossy or not sidecar.size_matches or sidecar.source_id == ZERO_BYTE_SOURCE_ID else "high"
     extra: dict[str, object] = {
         "mft_ref": sidecar.inode,
         "content_path": sidecar.content_path,
@@ -155,6 +157,12 @@ def build_sidecar_file_candidate(root: Path, sidecar: SidecarFile, categories: S
         "listing_timestamps": dict(sidecar.timestamps),
         "name_lossy": sidecar.name_lossy,
     }
+    if not sidecar.size_matches:
+        extra["listing_size"] = sidecar.listing_size
+        size_limitation = (
+            f"The copy has {sidecar.size:,} bytes, the file system lists {sidecar.listing_size:,}: its content "
+            "is incomplete or changed, and its hash is not that of the original."
+        )
     if sidecar.sha256:
         extra["sha256"] = sidecar.sha256
     if sidecar.stream_name:
@@ -167,6 +175,7 @@ def build_sidecar_file_candidate(root: Path, sidecar: SidecarFile, categories: S
         source_path=sidecar.content_path or str(path),
         source_record_id=sidecar.inode,
         limitation=_SIDECAR_LIMITATIONS.get(sidecar.source_id),
+        limitations=(size_limitation,),
         extra=extra,
     )
     return candidate

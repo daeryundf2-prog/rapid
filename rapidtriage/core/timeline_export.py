@@ -198,7 +198,7 @@ def normalize_event(
 
 
 def stable_event_id(timestamp: str, source: str, event_type: str, path: str, summary: str, index: int) -> str:
-    digest = hashlib.sha256(f"{timestamp}|{source}|{event_type}|{path}|{summary}|{index}".encode()).hexdigest()
+    digest = hashlib.sha256(f"{timestamp}|{source}|{event_type}|{path}|{summary}|{index}".encode("utf-8", "surrogatepass")).hexdigest()
     return f"evt-{digest[:16]}"
 
 

@@ -175,7 +175,7 @@ class _LayoutScan:
             if value_text == "[":
                 self._starts, self._ends = array("q"), array("q")
             return
-        self.members.append(_Member(name, line_start, end - len(value_text.encode("utf-8")), end))
+        self.members.append(_Member(name, line_start, end - len(value_text.encode("utf-8", "surrogatepass")), end))
         if value_text == "[]":
             self.rows[name] = (array("q"), array("q"))
 

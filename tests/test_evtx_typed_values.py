@@ -177,7 +177,10 @@ class TokenTests(unittest.TestCase):
         for record, offset in (("with fragment header", FIRST_RECORD), ("element only", FIRST_RECORD + record_size(chunk))):
             with self.subTest(record=record):
                 decoded = decode(chunk, offset)
-                self.assertEqual((decoded["event_data"], decoded["event_data_source"]), ({"User": "홍길동", "Code": "5"}, "UserData"))
+                self.assertEqual(
+                    (decoded["event_data"], decoded["event_data_source"]),
+                    ({"Detail.Kind": "on-disk", "User": "홍길동", "Code": "5"}, "UserData"),
+                )
                 self.assertIn('<Detail Kind="on-disk"><User>', render_evtx_element_xml(decoded["root"]))
 
 

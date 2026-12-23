@@ -8,6 +8,7 @@ catalogue mapping, and that runs schedule the provider.
 
 from __future__ import annotations
 
+import contextlib
 import gzip
 import hashlib
 import json
@@ -436,6 +437,37 @@ def _skype_transfers_root(temp: str) -> Path:
     connection.commit()
     connection.close()
     return root
+
+
+class SkypeReferenceValueTests(unittest.TestCase):
+    def test_receiver_of_a_transfer_and_of_a_text_message(self) -> None:
+        """plaso test_data skype_main.db, expected values of tests/parsers/sqlite_plugins/skype.py: the transfer started at
+        21:49:32 goes from gen.beringer to european.bbq.competitor, the text message to +34123456789."""
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            db_path = root.joinpath("Users", "u", *fx.ROAMING, "Skype", "gen.beringer", "main.db")
+            db_path.parent.mkdir(parents=True)
+            with contextlib.closing(sqlite3.connect(db_path)) as connection:
+                connection.executescript(
+                    r"""CREATE TABLE Accounts(skypename TEXT, fullname TEXT);
+                    INSERT INTO Accounts VALUES('gen.beringer','Gen Beringer');
+                    CREATE TABLE Transfers(id INTEGER, type INTEGER, partner_handle TEXT, status INTEGER, starttime INTEGER,
+                                           filepath TEXT, filename TEXT, filesize TEXT, convo_id INTEGER, pk_id INTEGER, parent_id INTEGER);
+                    INSERT INTO Transfers VALUES(1090,2,'gen.beringer',2,1382651372,'/u/secret-project.pdf','secret-project.pdf','69986',39,23445435,NULL);
+                    INSERT INTO Transfers VALUES(1094,2,'european.bbq.competitor',8,1382651375,'/u/secret-project.pdf','secret-project.pdf','69986',39,123435,23445435);
+                    CREATE TABLE SMSes(id INTEGER, type INTEGER, timestamp INTEGER, target_numbers TEXT, body TEXT);
+                    INSERT INTO SMSes VALUES(145,2,1372716862,'+34123456789','If you want I can copy some documents');"""
+                )
+                connection.commit()
+            rows = collect(root)
+            transfers = [details(row) for row in by_app(rows, "skype", "chat-attachment")]
+            self.assertEqual(
+                [(d["timestamp"], d["sender"], d["recipient"], d["transfer_status"]) for d in transfers],
+                [("2013-10-24T21:49:32+00:00", "gen.beringer", "european.bbq.competitor", "2"),
+                 ("2013-10-24T21:49:35+00:00", "gen.beringer", "european.bbq.competitor", "8")],
+            )
+            message, = (details(row) for row in by_app(rows, "skype", "chat-message"))
+            self.assertEqual((message["timestamp"], message["recipient"]), ("2013-07-01T22:14:22+00:00", "+34123456789"))
 
 
 class HostileInputRegressionTests(unittest.TestCase):

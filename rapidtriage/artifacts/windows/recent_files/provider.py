@@ -6,6 +6,7 @@ from collections.abc import Callable, Iterable, Mapping
 from pathlib import Path
 from types import MappingProxyType
 
+from ....core.evidence_volumes import windows_root_notes, windows_volumes
 from ....core.models import ArtifactRecord
 from ..._coverage import isolated_rows
 from ..common import collect_user_homes, isoformat_from_timestamp
@@ -38,13 +39,15 @@ class WindowsRecentFilesProvider:
         return True
 
     def collect(self, root: Path) -> Iterable[ArtifactRecord]:
+        self.collection_notes = windows_root_notes(root)
         # 점프리스트 AppID 는 실행 파일 경로의 CRC-64 다(core/appid.py). 역산은 안 되지만
         # 증거 안에서 이미 본 실행 파일 경로를 같은 식으로 해싱해 맞추면 앱 이름이 나온다.
         # 바로가기의 대상 경로가 그 목록이므로 먼저 모은다 — 못 맞추면 이름을 비워 둔다.
         self._appid_index = build_appid_index(root)
         yield from collect_user_homes(self.name, root, self._collect_user)
-        program_data_start = root / "ProgramData" / "Microsoft" / "Windows" / "Start Menu"
-        yield from self._isolated(program_data_start, lambda: self._collect_all_users_start_menu(program_data_start))
+        for volume in windows_volumes(root):
+            start_menu = volume.path / "ProgramData" / "Microsoft" / "Windows" / "Start Menu"
+            yield from self._isolated(start_menu, lambda path=start_menu: self._collect_all_users_start_menu(path))
 
     def _isolated(self, path: Path, collect: Callable[[], Iterable[ArtifactRecord]]) -> Iterable[ArtifactRecord]:
         return isolated_rows(self.name, path, collect, subject_ko="최근 사용 폴더나 바로가기를")

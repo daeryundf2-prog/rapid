@@ -344,7 +344,10 @@ def walk_mp3_sync(window: bytes) -> Boundary | str:
 # --- m4a / mp4 ------------------------------------------------------------------------
 
 M4A_BRANDS = frozenset({b"M4A ", b"M4B ", b"M4P "})
-NON_AV_BRANDS = frozenset({b"heic", b"heix", b"hevc", b"heim", b"heis", b"mif1", b"msf1", b"avif", b"avis", b"jp2 ", b"jpx ", b"crx "})
+NON_AV_BRANDS = frozenset(
+    {b"heic", b"heix", b"hevc", b"hevx", b"heim", b"heis", b"hevm", b"hevs", b"mif1", b"mif2", b"msf1", b"avci", b"avcs", b"avif", b"avis",
+     b"jp2 ", b"jpx ", b"crx "}
+)
 _BRAND = re.compile(rb"^[0-9A-Za-z ._-]{4}$")
 MP4_TOP_LEVEL = frozenset(
     {b"ftyp", b"moov", b"mdat", b"free", b"skip", b"wide", b"uuid", b"meta", b"pdin", b"moof", b"mfra",
@@ -433,6 +436,7 @@ OOXML_MAIN_TYPES: tuple[tuple[str, tuple[str, ...]], ...] = (
 )
 OOXML_APP_PREFIX = {"docx": "word/", "xlsx": "xl/", "pptx": "ppt/"}
 HWPX_MIMETYPE = b"application/hwp+zip"
+ZIP64_MARKER = 0xFFFFFFFF
 ZIP_MEMBER_LIMIT = 256
 ZIP_INFLATE_LIMIT = 256 * KIB
 # Header probe of the container signatures (carving.ZIP_CONTAINER_PROBE_BYTES).
@@ -453,6 +457,22 @@ def _inflate(data: bytes, method: int, size: int) -> bytes | None:
         return None
 
 
+def _local_sizes(probe: bytes, position: int) -> tuple[int, int, int, int]:
+    """``(compressed size, size, name length, extra length)`` of the local header at ``position``."""
+    compressed, uncompressed, name_length, extra_length = struct.unpack_from("<IIHH", probe, position + 18)
+    if ZIP64_MARKER in (compressed, uncompressed):
+        # WHY: ZIP format (APPNOTE 4.5.3): the sizes are then 64-bit numbers in the extra field 0x0001.
+        extra = probe[position + 30 + name_length : position + 30 + name_length + extra_length]
+        at = 0
+        while at + 4 <= len(extra):
+            identifier, length = struct.unpack_from("<HH", extra, at)
+            if identifier == 1 and length >= 16 and at + 20 <= len(extra):
+                uncompressed, compressed = struct.unpack_from("<QQ", extra, at + 4)
+                break
+            at += 4 + length
+    return compressed, uncompressed, name_length, extra_length
+
+
 def _zip_walk(probe: bytes, limit: int = ZIP_MEMBER_LIMIT) -> tuple[list[str], dict[str, bytes | None], bool, int, int]:
     """``(names, contents, complete, end of the last whole member, central directory offset or -1)``."""
     names: list[str] = []
@@ -466,7 +486,7 @@ def _zip_walk(probe: bytes, limit: int = ZIP_MEMBER_LIMIT) -> tuple[list[str], d
         if signature != b"PK\x03\x04":
             break
         flags, method = struct.unpack_from("<HH", probe, position + 6)
-        compressed, uncompressed, name_length, extra_length = struct.unpack_from("<IIHH", probe, position + 18)
+        compressed, uncompressed, name_length, extra_length = _local_sizes(probe, position)
         name_start = position + 30
         data_start = name_start + name_length + extra_length
         if data_start > len(probe):
@@ -533,7 +553,7 @@ def _member_runs_past(probe: bytes, position: int) -> bool:
     if probe[position : position + 4] != b"PK\x03\x04" or position + 30 > len(probe):
         return False
     flags, method = struct.unpack_from("<HH", probe, position + 6)
-    compressed, _uncompressed, name_length, extra_length = struct.unpack_from("<IIHH", probe, position + 18)
+    compressed, _uncompressed, name_length, extra_length = _local_sizes(probe, position)
     name = probe[position + 30 : position + 30 + name_length]
     if method not in ZIP_METHODS or not 0 < name_length <= 512 or len(name) < name_length:
         return False
@@ -589,7 +609,14 @@ def _zip_eocd(window: bytes) -> tuple[int, int, int] | None:
     position = window.find(b"PK\x05\x06", 30)
     while 0 <= position and position + 22 <= len(window):
         cd_size, cd_offset, comment_length = struct.unpack_from("<IIH", window, position + 12)
-        if cd_offset + cd_size == position and window[cd_offset : cd_offset + 4] == b"PK\x01\x02":
+        cd_end = position
+        if position >= 76 and window[position - 20 : position - 16] == b"PK\x06\x07":
+            # WHY: ZIP format (APPNOTE 4.3.14, 4.3.15): the ZIP64 end record and its locator lie between the directory and the EOCD.
+            record = struct.unpack_from("<Q", window, position - 12)[0]
+            if window[record : record + 4] == b"PK\x06\x06" and record + 56 <= position:
+                cd_end = record
+                cd_size, cd_offset = struct.unpack_from("<QQ", window, record + 40)
+        if cd_offset + cd_size == cd_end and window[cd_offset : cd_offset + 4] == b"PK\x01\x02":
             return position, cd_offset, comment_length
         position = window.find(b"PK\x05\x06", position + 4)
     return None
@@ -613,7 +640,7 @@ def _local_content(window: bytes, offset: int) -> bytes | None:
     if window[offset : offset + 4] != b"PK\x03\x04" or offset + 30 > len(window):
         return None
     _flags, method = struct.unpack_from("<HH", window, offset + 6)
-    compressed, uncompressed, name_length, extra_length = struct.unpack_from("<IIHH", window, offset + 18)
+    compressed, uncompressed, name_length, extra_length = _local_sizes(window, offset)
     start = offset + 30 + name_length + extra_length
     return _inflate(window[start : start + (compressed or ZIP_INFLATE_LIMIT)], method, uncompressed)
 
@@ -650,16 +677,14 @@ def walk_zip(window: bytes) -> Boundary | str:
 
 
 def _starts_archive(window: bytes, cd_offset: int, end: int) -> bool:
-    """The candidate is an archive start: the first central directory entry is the local header at
-    offset 0 of the candidate (same name), not a member in the middle of a larger archive."""
-    entries = _central_directory(window, cd_offset, min(end, cd_offset + 64 * KIB))
+    """The candidate is an archive start: a central directory entry names the local header at offset 0 of the
+    candidate, not a member in the middle of a larger archive."""
+    entries = _central_directory(window, cd_offset, end)
     if not entries:
         return True
-    name, local = entries[0]
-    if local != 0:
-        return False
     first_names, _contents, _complete, _end, _cd = _zip_walk(window[: 64 * KIB], 1)
-    return not first_names or first_names[0] == name
+    # WHY: ZIP format (APPNOTE 4.3.12, 4.4.16): the entries have no fixed order, only each local header offset counts.
+    return any(local == 0 and (not first_names or first_names[0] == name) for name, local in entries)
 
 
 def walk_zip_container(kind: str):

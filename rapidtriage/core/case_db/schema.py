@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import datetime as dt
-import json
 import logging
 import sqlite3
 import zlib
@@ -13,6 +12,7 @@ from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
 
+from ..evidence_text import json_text
 from ..sqlite_files import copy_database, sqlite_file_uri
 from ..textnorm import normalize_nfc
 from .base import (
@@ -275,11 +275,11 @@ ARTIFACT_DATA_LOCATOR_KEY = "source_locator"
 def encode_artifact_data(data_json: str, *, locator: Mapping[str, object] | None = None) -> tuple[str, bytes, str]:
     """``(data_json stub, data_blob, data_codec)`` for a compressed artifact row."""
     stub = (
-        json.dumps({ARTIFACT_DATA_LOCATOR_KEY: dict(locator)}, ensure_ascii=False, sort_keys=True)
+        json_text({ARTIFACT_DATA_LOCATOR_KEY: dict(locator)}, sort_keys=True)
         if locator
         else "{}"
     )
-    return stub, zlib.compress(data_json.encode("utf-8"), ARTIFACT_DATA_ZLIB_LEVEL), ARTIFACT_DATA_CODEC_ZLIB
+    return stub, zlib.compress(data_json.encode("utf-8", "backslashreplace"), ARTIFACT_DATA_ZLIB_LEVEL), ARTIFACT_DATA_CODEC_ZLIB
 
 
 def decode_artifact_data(data_json: object, data_blob: object = None, data_codec: object = "") -> str:
@@ -301,6 +301,13 @@ def artifact_row_data_json(row: Mapping[str, object] | sqlite3.Row) -> str:
     if "data_codec" in keys and "data_blob" in keys:
         return decode_artifact_data(row["data_json"], row["data_blob"], row["data_codec"])
     return "" if row["data_json"] is None else str(row["data_json"])
+
+
+# WHY: an event stores its evidence path as plain text; the key of its own file tells an escaped name from a real one.
+EVENT_TARGET_KEY_SQL = (
+    "(SELECT normalized_path FROM file_record WHERE file_record.id = event.file_record_id "
+    "AND file_record.path = event.target) AS target_key"
+)
 
 
 def artifact_data_select_sql(connection: sqlite3.Connection, alias: str = "") -> str:

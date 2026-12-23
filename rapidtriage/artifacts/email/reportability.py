@@ -34,7 +34,7 @@ def email_commercial_uplift_evidence(
     mailbox_manifest = mapping_field(details, "email_mailbox_parser_manifest")
     report_plan = mapping_field(details, "email_report_grade_validation_plan")
     attachment_locator_profile = mapping_field(details, "email_attachment_locator_profile")
-    matrix = email_validation_matrix(source_format, validation)
+    matrix = email_validation_matrix(source_format, validation, source_hashes)
     issue_matrix = email_issue_matrix(source_format)
     passed_validation_matrix_ids = [str(item.get("id")) for item in matrix if item.get("passed")]
     failed_validation_matrix_ids = [str(item.get("id")) for item in matrix if not item.get("passed")]

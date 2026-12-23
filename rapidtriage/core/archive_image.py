@@ -30,6 +30,7 @@ class ArchiveImageExtractionResult:
     tool_preflight: tuple[dict[str, object], ...] = ()
     command_history: tuple[dict[str, object], ...] = ()
     warnings: tuple[str, ...] = ()
+    extraction_status: str = "complete"
     commercial_grade_ready: bool = False
 
     def to_dict(self) -> dict[str, object]:
@@ -45,6 +46,7 @@ class ArchiveImageExtractionResult:
             "tool_preflight": list(self.tool_preflight),
             "command_history": list(self.command_history),
             "warnings": list(self.warnings),
+            "extraction_status": self.extraction_status,
             "commercial_grade_ready": self.commercial_grade_ready,
             "commercial_grade_blockers": [
                 "Archive/optical extraction relies on external extractor behavior and needs format-specific validation.",
@@ -119,6 +121,7 @@ def extract_archive_image_to_directory(
     extract_dir = stage / "filesystem"
     stage.mkdir(parents=True, exist_ok=True)
     extract_dir.mkdir(parents=True, exist_ok=True)
+    fresh = next(extract_dir.iterdir(), None) is None
 
     if tool == "bsdtar":
         command = (tool, "-xf", str(source_path), "-C", str(extract_dir))
@@ -127,9 +130,22 @@ def extract_archive_image_to_directory(
 
     result = runner(command)
     command_history = [command_record("archive-image-extract", command, result)]
+    extracted = any(path.is_file() for path in extract_dir.rglob("*"))
+    warnings = ["Archive image extraction is tool-orchestrated; validate mounted/exported results before report conclusions."]
+    status = "complete"
     if result.returncode != 0:
-        detail = result.stderr.strip() or result.stdout.strip()
-        raise ArchiveImageExtractionError(f"{tool} failed for archive image: {detail}")
+        detail = (result.stderr or "").strip() or (result.stdout or "").strip()
+        if not (fresh and extracted):
+            raise ArchiveImageExtractionError(f"{tool} failed for archive image: {detail}")
+        # WHY: 7-Zip and bsdtar go on after a damaged entry of the evidence image and only then end with an error code.
+        status = "partial"
+        warnings.append(f"{tool} ended with code {result.returncode}: files of the image are missing or incomplete. {detail[:1000]}")
+    elif not extracted:
+        status = "empty"
+        warnings.append(
+            f"{tool} reported success but wrote no file: the image is empty or damaged, or {tool} does not read its file system "
+            "(bsdtar reads no UDF)."
+        )
 
     return ArchiveImageExtractionResult(
         source_path=source_path,
@@ -140,7 +156,6 @@ def extract_archive_image_to_directory(
         source_integrity=describe_source_integrity(source_path),
         tool_preflight=tuple(tool_preflight),
         command_history=tuple(command_history),
-        warnings=(
-            "Archive image extraction is tool-orchestrated; validate mounted/exported results before report conclusions.",
-        ),
+        warnings=tuple(warnings),
+        extraction_status=status,
     )

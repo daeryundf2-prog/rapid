@@ -8,6 +8,7 @@ from collections.abc import Mapping, Sequence
 
 from ..forensic_accuracy import build_accuracy_gate
 from ..independent_reference import not_validated
+from ..validation_state import move_unrecorded_slots
 from .duplicate_groups import DEDUPLICATE_CONTENT_GAP_ID
 
 FUNCTIONAL_SCALE_BATCH_ID = "commercial-uplift-031-035"
@@ -74,9 +75,9 @@ def build_duplicate_content_manifest(
         "duplicate_file_count": sum(int(group.get("file_count") or 0) for group in compact_groups),
         "fuzzy_text_group_count": len(compact_fuzzy_text_groups),
         "fuzzy_text_file_count": sum(int(group.get("file_count") or 0) for group in compact_fuzzy_text_groups),
-        "group_head_hash": hashlib.sha256(json.dumps(compact_groups, sort_keys=True).encode("utf-8")).hexdigest(),
+        "group_head_hash": hashlib.sha256(json.dumps(compact_groups, sort_keys=True).encode("utf-8", "backslashreplace")).hexdigest(),
         "fuzzy_text_group_head_hash": hashlib.sha256(
-            json.dumps(compact_fuzzy_text_groups, sort_keys=True).encode("utf-8")
+            json.dumps(compact_fuzzy_text_groups, sort_keys=True).encode("utf-8", "backslashreplace")
         ).hexdigest(),
         "exact_hash_grouping": True,
         "fuzzy_text_grouping": True,
@@ -104,7 +105,7 @@ def build_duplicate_content_manifest(
         coverage["candidate_pair_count"] = selected * (selected - 1) // 2
         coverage["evaluated_pair_count"] = coverage["candidate_pair_count"] - int(coverage["budget_skipped_pair_count"])
         return bind_fuzzy_comparison_coverage(manifest_core, coverage)
-    manifest_hash = hashlib.sha256(json.dumps(manifest_core, sort_keys=True).encode("utf-8")).hexdigest()
+    manifest_hash = hashlib.sha256(json.dumps(manifest_core, sort_keys=True).encode("utf-8", "backslashreplace")).hexdigest()
     return {**manifest_core, "manifest_hash": manifest_hash}
 
 
@@ -112,8 +113,8 @@ def bind_fuzzy_comparison_coverage(manifest: Mapping[str, object], coverage: Map
     core = dict(manifest)
     core.pop("manifest_hash", None)
     core["fuzzy_text_comparison_coverage"] = dict(coverage)
-    core["fuzzy_text_comparison_coverage_hash"] = hashlib.sha256(json.dumps(coverage, sort_keys=True).encode()).hexdigest()
-    return {**core, "manifest_hash": hashlib.sha256(json.dumps(core, sort_keys=True).encode()).hexdigest()}
+    core["fuzzy_text_comparison_coverage_hash"] = hashlib.sha256(json.dumps(coverage, sort_keys=True).encode("utf-8", "backslashreplace")).hexdigest()
+    return {**core, "manifest_hash": hashlib.sha256(json.dumps(core, sort_keys=True).encode("utf-8", "backslashreplace")).hexdigest()}
 
 
 def duplicate_detection_assessment(
@@ -235,7 +236,7 @@ def duplicate_content_report_grade_validation_plan(
         "collapse_by_default_in_ui": bool(suppression_manifest.get("collapse_by_default_in_ui")),
     }
     representative_policy_hash = hashlib.sha256(
-        json.dumps(representative_policy, sort_keys=True).encode("utf-8")
+        json.dumps(representative_policy, sort_keys=True).encode("utf-8", "backslashreplace")
     ).hexdigest()
     duplicate_counts = {
         "exact_group_count": exact_group_count,
@@ -243,7 +244,7 @@ def duplicate_content_report_grade_validation_plan(
         "fuzzy_group_count": fuzzy_group_count,
         "fuzzy_text_file_count": int(duplicate_manifest.get("fuzzy_text_file_count") or 0),
     }
-    duplicate_counts_hash = hashlib.sha256(json.dumps(duplicate_counts, sort_keys=True).encode("utf-8")).hexdigest()
+    duplicate_counts_hash = hashlib.sha256(json.dumps(duplicate_counts, sort_keys=True).encode("utf-8", "backslashreplace")).hexdigest()
     coverage = duplicate_manifest.get("fuzzy_text_comparison_coverage")
     coverage_hash = duplicate_manifest.get("fuzzy_text_comparison_coverage_hash")
     scope = coverage.get("comparison_scope") if isinstance(coverage, Mapping) else None
@@ -341,6 +342,7 @@ def duplicate_content_report_grade_validation_plan(
             "required_evidence": "case-level version history proving suppression decisions survive reruns without drift",
         },
     ]
+    move_unrecorded_slots(ready_slots, blocking_slots)
     trusted_status = str((trusted_diff or {}).get("status") or "missing")
     plan_core = {
         "profile_version": DUPLICATE_CONTENT_REPORT_GRADE_VALIDATION_PLAN_VERSION,
@@ -377,7 +379,7 @@ def duplicate_content_report_grade_validation_plan(
     if coverage is not None:
         plan_core["fuzzy_text_comparison_coverage"] = coverage
         plan_core["fuzzy_text_comparison_coverage_hash"] = coverage_hash
-    validation_plan_hash = hashlib.sha256(json.dumps(plan_core, sort_keys=True).encode("utf-8")).hexdigest()
+    validation_plan_hash = hashlib.sha256(json.dumps(plan_core, sort_keys=True).encode("utf-8", "backslashreplace")).hexdigest()
     return {
         **plan_core,
         "validation_plan_hash": validation_plan_hash,
@@ -416,7 +418,7 @@ def build_duplicate_suppression_manifest(
         }
         for group in fuzzy_text_groups
     )
-    review_matrix_hash = hashlib.sha256(json.dumps(review_matrix, sort_keys=True).encode("utf-8")).hexdigest()
+    review_matrix_hash = hashlib.sha256(json.dumps(review_matrix, sort_keys=True).encode("utf-8", "backslashreplace")).hexdigest()
     manifest_core = {
         "profile_version": "duplicate-suppression-manifest-v1",
         "item_number": 33,
@@ -442,7 +444,7 @@ def build_duplicate_suppression_manifest(
     }
     return {
         **manifest_core,
-        "manifest_hash": hashlib.sha256(json.dumps(manifest_core, sort_keys=True).encode("utf-8")).hexdigest(),
+        "manifest_hash": hashlib.sha256(json.dumps(manifest_core, sort_keys=True).encode("utf-8", "backslashreplace")).hexdigest(),
     }
 
 
@@ -575,7 +577,7 @@ def build_duplicate_content_trusted_diff(
                 mismatches.append({"sha256": sha256, "field": field, "rapid": rapid_value, "trusted": trusted_value})
     for sha256 in sorted(set(rapid_index) - set(trusted_index)):
         mismatches.append({"sha256": sha256, "field": "group", "rapid": "present", "trusted": None})
-    status = "pass" if not mismatches and trusted_tool in DUPLICATE_CONTENT_TRUSTED_TOOLS else "fail"
+    status = "pass" if trusted_groups and not mismatches and trusted_tool in DUPLICATE_CONTENT_TRUSTED_TOOLS else "fail"
     return {
         "status": status,
         "trusted_tool": trusted_tool,

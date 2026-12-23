@@ -125,7 +125,7 @@ def build_ai_transcript_pair(question: Mapping[str, object], answer: Mapping[str
         pair_material += f"\n{conversation_id}"
     same_source = bool(source_hashes) and len(source_hashes) == 1
     return {
-        "pair_id": hashlib.sha256(pair_material.encode("utf-8")).hexdigest()[:24],
+        "pair_id": hashlib.sha256(pair_material.encode("utf-8", "surrogatepass")).hexdigest()[:24],
         "pair_index": index,
         "ai_service": service,
         **({"conversation_id": conversation_id} if conversation_id else {}),
@@ -356,7 +356,7 @@ def ai_conversation_candidate_citation(
         "source_json_pointer": str(row.get("source_json_pointer") or ""),
         "source_locator_type": str(row.get("source_locator_type") or ""),
         "row_citation_hash": str(row.get("row_citation_hash") or ""),
-        "text_sha256": hashlib.sha256(text.encode("utf-8")).hexdigest() if text else "",
+        "text_sha256": hashlib.sha256(text.encode("utf-8", "surrogatepass")).hexdigest() if text else "",
         "text_preview": text[:160],
     }
     return {
@@ -385,8 +385,8 @@ def ai_transcript_pair_citation(pair: Mapping[str, object], *, source_index: int
         "ai_service": str(pair.get("ai_service") or ""),
         "pairing_confidence": str(pair.get("pairing_confidence") or ""),
         "confidence": pair.get("confidence"),
-        "question_sha256": hashlib.sha256(question.encode("utf-8")).hexdigest() if question else "",
-        "answer_sha256": hashlib.sha256(answer.encode("utf-8")).hexdigest() if answer else "",
+        "question_sha256": hashlib.sha256(question.encode("utf-8", "surrogatepass")).hexdigest() if question else "",
+        "answer_sha256": hashlib.sha256(answer.encode("utf-8", "surrogatepass")).hexdigest() if answer else "",
         "question_preview": question[:160],
         "answer_preview": answer[:160],
         "question_source_path": str(evidence.get("question_source_path") or pair.get("question_source_path") or ""),

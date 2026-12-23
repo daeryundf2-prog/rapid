@@ -854,15 +854,18 @@ class RapidTriageApiTests(unittest.TestCase):
             with (
                 patch.object(sqlite_viewer.viewer_snapshot, "SQLITE_VIEWER_BUDGET_SECONDS", 1.0),
                 patch.object(sqlite_viewer.preview, "SQLITE_VIEWER_COUNT_SECONDS", 0.2),
+                patch.object(sqlite_viewer.preview, "SQLITE_VIEWER_ROWS_SECONDS", 0.2),
                 patch.object(sqlite_viewer.keyword_search, "SQLITE_SEARCH_TABLE_SECONDS", 0.2),
             ):
-                for route, params in (
-                    ("source-sqlite-table", {"path": str(loop_path), "table": "zz"}),
-                    ("source-preview", {"path": str(stall_path)}),
-                ):
-                    response = bounded_get(route, params)
-                    self.assertEqual(response.status_code, 422, f"{route}: {response.text}")
-                    self.assertIn("시간 예산", response.json()["detail"])
+                endless_page = bounded_get("source-sqlite-table", {"path": str(loop_path), "table": "zz"})
+                self.assertEqual(endless_page.status_code, 422, endless_page.text)
+                self.assertIn("시간 예산", endless_page.json()["detail"])
+                stall_preview = bounded_get("source-preview", {"path": str(stall_path)})
+                self.assertEqual(stall_preview.status_code, 200, stall_preview.text)
+                stall_tables = {table["name"]: table for table in stall_preview.json()["sqlite"]["tables"]}
+                self.assertEqual(stall_tables["stall"]["rows_status"], "time-budget-exceeded")
+                self.assertEqual((stall_tables["stall"]["rows"], stall_tables["stall"]["row_count"]), ([], None))
+                self.assertEqual({name for name, table in stall_tables.items() if table["rows"]}, set(stall_tables) - {"stall"})
                 search = bounded_get("source-search", {"path": str(stall_path), "keyword": "bounded"})
                 loop_preview = bounded_get("source-preview", {"path": str(loop_path)})
                 preview = bounded_get("source-preview", {"path": str(normal_path)})
@@ -906,7 +909,10 @@ class RapidTriageApiTests(unittest.TestCase):
         loop_tables = {table["name"]: table for table in loop_preview.json()["sqlite"]["tables"]}
         self.assertIsNone(loop_tables["zz"]["row_count"])
         self.assertEqual(loop_tables["zz"]["row_count_status"], "time-budget-exceeded")
-        self.assertEqual(len(loop_tables["zz"]["rows"]), 10)
+        # WHY: some SQLite versions (seen on 3.38.4) never return a row of this VIEW; the evidence is then unread, not empty.
+        self.assertIn(
+            (loop_tables["zz"]["rows_status"], len(loop_tables["zz"]["rows"])), {("read", 10), ("time-budget-exceeded", 0)}
+        )
         self.assertEqual(loop_tables["notes"]["row_count"], 1)
         self.assertEqual(loop_tables["notes"]["row_count_status"], "counted")
         loop_fts = loop_preview.json()["sqlite"]["large_sqlite_fts_optimization"]
@@ -3447,8 +3453,8 @@ class RapidTriageApiTests(unittest.TestCase):
             pagination_manifest=pagination_manifest,
         )
         self.assertEqual(pagination_plan["profile_version"], "pagination-cursor-report-grade-validation-plan-v1")
-        self.assertEqual(pagination_plan["ready_slot_count"], 6)
-        self.assertEqual(pagination_plan["blocking_slot_count"], 6)
+        self.assertEqual(pagination_plan["ready_slot_count"], 5)
+        self.assertEqual(pagination_plan["blocking_slot_count"], 7)
         pagination_gate = pagination_core_accuracy_gates(
             "candidates",
             total=5,

@@ -90,7 +90,7 @@ class ScannedImageRecord(ArtifactRecord):
 
 
 def build_ref(build: Mapping[str, object]) -> str:
-    return hashlib.sha256(json.dumps(build, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+    return hashlib.sha256(json.dumps(build, sort_keys=True, separators=(",", ":")).encode("utf-8", "backslashreplace")).hexdigest()
 
 
 def register_build(item: ScannedImageRecord) -> str | None:

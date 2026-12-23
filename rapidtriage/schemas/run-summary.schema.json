@@ -50,6 +50,9 @@
       "type": "string",
       "format": "date-time"
     },
+    "tool_version": {
+      "type": "string"
+    },
     "root": {
       "type": "string"
     },

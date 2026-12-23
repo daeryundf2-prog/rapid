@@ -23,7 +23,7 @@ from .report_run_record import (
     mapping,
     rows,
     run_record_sections,
-    tool_build,
+    used_tool_version,
 )
 from .report_text import (
     MODE_LABELS,
@@ -34,6 +34,7 @@ from .report_text import (
     label,
     step_text,
 )
+from .source_handling import source_handling_lines
 
 TEMPLATE_ID = "korean-expert"
 MANIFEST_TABLE_LIMIT = 50
@@ -120,7 +121,7 @@ def _handling_lines(run_summary: Mapping[str, object]) -> list[str]:
     else:
         lines.append("- 읽기 전용 실행 옵션: 기록이 없어 알 수 없음.")
     lines.append(
-        "- 원본 매체의 쓰기방지 장치 사용 여부, 인계·인수 일시와 담당자, 봉인 상태: 이 도구의 실행 기록에 없음."
+        "- 인계·인수 일시와 담당자, 봉인 상태: 이 도구의 실행 기록에 없음."
         " 감정인이 확인하여 기재해야 함."
     )
     return lines
@@ -159,7 +160,7 @@ def _limitation_lines(
 
 
 def _legal_rows(
-    submission_manifest: Mapping[str, object], run_audit: Mapping[str, object] | None, hashed: int
+    submission_manifest: Mapping[str, object], tool_version: object, hashed: int
 ) -> list[tuple[str, str, str]]:
     include_all = mapping(submission_manifest.get("options")).get("include_all")
     if include_all is False:
@@ -186,7 +187,7 @@ def _legal_rows(
             "재현 가능성",
             "감정 결과의 검증 가능성",
             "처리 절차·도구 버전·엔진을 제3장에, 증거 해시를 부록에 기재함"
-            if tool_build(run_audit).get("version")
+            if tool_version
             else "분석에 쓴 도구 버전의 기록이 없어 같은 조건의 재현을 보장할 수 없음",
         ),
     ]
@@ -240,14 +241,15 @@ def build_korean_expert_report(
         f"- 분석 대상 루트: {markdown_code(_text(run_summary.get('root')))}",
         f"- 분석 모드: {markdown_text(label(MODE_LABELS, _text(run_summary.get('mode'))))}",
         f"- 산출물 디렉터리: {markdown_code(_text(run_summary.get('output_dir')))}",
-        f"- 인계 증거 항목 수: {manifest_summary.get('hashed_item_count', 0)}",
+        f"- 해시를 계산한 제출 항목 수: {manifest_summary.get('hashed_item_count', 0)}",
         f"- 제출 해시 목록 생성 시각: {markdown_text(generated_at)} (인계·인수 시각이 아님)",
         *_handling_lines(run_summary),
+        *source_handling_lines(case_payload),
         "",
     ]
     if manifest_rows:
         lines += markdown_table(
-            ("순번", "증거물", "SHA-256"),
+            ("순번", "제출 항목", "SHA-256"),
             (
                 (str(index), markdown_code(name), markdown_code(sha))
                 for index, (name, sha) in enumerate(manifest_rows[:MANIFEST_TABLE_LIMIT], start=1)
@@ -301,7 +303,8 @@ def build_korean_expert_report(
         "## 5. 법적 검토 대조표",
         "",
         *markdown_table(
-            ("요건", "관련 근거", "본 감정의 대응"), _legal_rows(submission_manifest, run_audit, len(manifest_rows))
+            ("요건", "관련 근거", "본 감정의 대응"),
+            _legal_rows(submission_manifest, used_tool_version(run_summary, run_audit), len(manifest_rows)),
         ),
         "",
         "## 6. 제한사항",

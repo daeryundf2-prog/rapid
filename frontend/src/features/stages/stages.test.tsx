@@ -558,6 +558,49 @@ describe("검토 / 보고 stages (Q-IA-5)", () => {
     expect(check.getByText(/불일치·실패 1건/)).toBeTruthy();
   });
 
+  it("counts case.json bookmarks once and gives no green hash check for a case without evidence", async () => {
+    setRoute(`#/case/${RUN}/report`);
+    useCaseLinks.getState().setLink(RUN, {
+      caseId: "linked-case",
+      caseNumber: "A-1",
+      evidenceCitationId: "e1",
+      evidenceNumber: "E-1",
+      examiner: "검사",
+    });
+    installFetch({
+      "/api/cases/linked-case": () => jsonResponse({ case: { evidence: [] } }),
+      "/review-counts": () =>
+        jsonResponse({
+          by_status: {},
+          include_in_report: 0,
+          case_json: { bookmarks: 1, include_in_report: 1 },
+          report_candidates: 1,
+        }),
+      "/case": () =>
+        jsonResponse({
+          exists: true,
+          case: {
+            bookmarks: [
+              {
+                title: "b",
+                source_file: "timeline.json",
+                pointer: "/events/1",
+                review: { include_in_report: true },
+              },
+            ],
+          },
+        }),
+      "/review-map": () => jsonResponse({ marks: [] }),
+      "/output-files": () => jsonResponse({ files: [] }),
+    });
+    renderWithClient(<ReportPage />);
+    const check = screen.getByRole("region", { name: "보고 전 점검" });
+    await within(check).findByText(/이 중 1건은 case\.json 북마크입니다/);
+    expect(check.textContent).toContain("보고서 포함1건");
+    const hash = await within(check).findByText("케이스에 등록된 증거가 없어 대조할 해시가 없습니다.");
+    expect(hash.closest("[data-state]")?.getAttribute("data-state")).not.toBe("ok");
+  });
+
   it("the report page never says 'all' when the included items exceed the export cap", async () => {
     setRoute(`#/case/${RUN}/report`);
     const included = 5003;

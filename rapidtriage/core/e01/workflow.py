@@ -443,10 +443,10 @@ def build_e01_provenance_profile(
             "purpose": str(row.get("purpose") or ""),
             "command": list(row.get("command") or []),
             "returncode": row.get("returncode"),
-            "stdout_sha256": hashlib.sha256(str(row.get("stdout_preview") or "").encode("utf-8")).hexdigest()
+            "stdout_sha256": hashlib.sha256(str(row.get("stdout_preview") or "").encode("utf-8", "surrogatepass")).hexdigest()
             if row.get("stdout_preview")
             else "",
-            "stderr_sha256": hashlib.sha256(str(row.get("stderr_preview") or "").encode("utf-8")).hexdigest()
+            "stderr_sha256": hashlib.sha256(str(row.get("stderr_preview") or "").encode("utf-8", "surrogatepass")).hexdigest()
             if row.get("stderr_preview")
             else "",
         }

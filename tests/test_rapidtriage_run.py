@@ -415,8 +415,8 @@ class RapidTriageRunTests(unittest.TestCase):
         scheduler_plan = scheduler["parser_scheduler_report_grade_validation_plan"]
         self.assertEqual(scheduler_plan["profile_version"], "parser-scheduler-report-grade-validation-plan-v1")
         self.assertEqual(scheduler["parser_scheduler_report_grade_validation_plan_hash"], scheduler_plan["validation_plan_hash"])
-        self.assertEqual(scheduler_plan["ready_slot_count"], 6)
-        self.assertEqual(scheduler_plan["blocking_slot_count"], 6)
+        self.assertEqual(scheduler_plan["ready_slot_count"], 5)
+        self.assertEqual(scheduler_plan["blocking_slot_count"], 7)
         self.assertIn("bounded-worker-policy", {slot["slot_id"] for slot in scheduler_plan["ready_slots"]})
         self.assertIn(
             "tb-scale-fairness-backpressure",
@@ -630,8 +630,8 @@ class RapidTriageRunTests(unittest.TestCase):
                 "parser-crash-report-grade-validation-plan-v1",
             )
             self.assertEqual(ledger_validation_plan["item_number"], 71)
-            self.assertEqual(ledger_validation_plan["ready_slot_count"], 6)
-            self.assertEqual(ledger_validation_plan["blocking_slot_count"], 6)
+            self.assertEqual(ledger_validation_plan["ready_slot_count"], 4)
+            self.assertEqual(ledger_validation_plan["blocking_slot_count"], 8)
             self.assertEqual(
                 ledger_validation_plan["parser_crash_continuation_manifest_hash"],
                 continuation_manifest["manifest_hash"],

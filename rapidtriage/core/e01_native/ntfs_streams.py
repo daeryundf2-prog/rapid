@@ -13,7 +13,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
-from ..ntfs_volume import apply_fixups
+from ..ntfs_volume import apply_fixups, ntfs_name
 from .media import NativeImageError
 from .ntfs_volume_facts import (
     _ATTR_ATTRIBUTE_LIST,
@@ -23,7 +23,7 @@ from .ntfs_volume_facts import (
     _MAX_ATTRIBUTE_LIST_BYTES,
     NtfsVolumeFacts,
     _Attribute,
-    _record_attributes,
+    record_attributes,
 )
 
 MFT_RECORD = 0
@@ -35,6 +35,7 @@ USN_JOURNAL_NAME = "$UsnJrnl"
 _RECORD_NUMBER_MASK = 0xFFFF_FFFF_FFFF
 _DOS_NAMESPACE = 2
 _MAX_PATH_DEPTH = 256
+UNKNOWN_PARENT = "?"
 
 
 @dataclass(frozen=True)
@@ -47,18 +48,13 @@ class NtfsStream:
     runs: tuple[tuple[int | None, int], ...]
 
 
-def _attribute_name(attribute: _Attribute) -> str:
-    length, offset = attribute.raw[9], int.from_bytes(attribute.raw[10:12], "little")
-    return attribute.raw[offset : offset + 2 * length].decode("utf-16-le", "replace")
-
-
 def _file_names(attributes: list[_Attribute]) -> Iterator[tuple[int, str]]:
     """``(parent record, name)`` of every ``$FILE_NAME``."""
     for attribute in attributes:
         if attribute.type_code == _ATTR_FILE_NAME and attribute.resident:
             value = attribute.value()
             if len(value) >= 66:
-                name = value[66 : 66 + 2 * value[64]].decode("utf-16-le", "replace")
+                name = ntfs_name(value[66 : 66 + 2 * value[64]])
                 yield int.from_bytes(value[:6], "little"), name
 
 
@@ -66,10 +62,10 @@ class NtfsMetadataStreams(NtfsVolumeFacts):
     """Opens and copies single streams of the volume by MFT record number."""
 
     def record(self, number: int) -> list[_Attribute]:
-        record = apply_fixups(self.read_mft(number * self._record_size, self._record_size))
+        record = apply_fixups(self.read_mft(number * self.record_size, self.record_size))
         if record is None:
             raise NativeImageError(f"MFT 레코드 #{number}가 올바른 FILE 레코드가 아닙니다")
-        return list(_record_attributes(record))
+        return list(record_attributes(record))
 
     def open_stream(self, number: int, name: str = "") -> NtfsStream | None:
         """The ``$DATA`` stream ``name`` of MFT record ``number``, or ``None`` when it has none."""
@@ -80,19 +76,19 @@ class NtfsMetadataStreams(NtfsVolumeFacts):
             content = listing.value() if listing.resident else self._read_runs(listing.runs(), 0, size)
             for extension in sorted(self._extension_records(content, name) - {number}):
                 attributes += self.record(extension)
-        parts = [a for a in attributes if a.type_code == _ATTR_DATA and _attribute_name(a) == name]
+        parts = [a for a in attributes if a.type_code == _ATTR_DATA and a.name() == name]
         resident = next((a for a in parts if a.resident), None)
         if resident is not None:
             value = resident.value()
             return NtfsStream(len(value), len(value), value, ())
         if not parts:
             return None
-        parts.sort(key=lambda part: int.from_bytes(part.raw[0x10:0x18], "little"))
+        parts.sort(key=lambda part: part.first_cluster())
         first, runs, next_vcn = parts[0], [], 0
         if first.raw[0x0C] & 1:
             raise NativeImageError(f"MFT 레코드 #{number}의 스트림이 압축되어 있어 읽지 못합니다")
         for part in parts:
-            if int.from_bytes(part.raw[0x10:0x18], "little") != next_vcn:
+            if part.first_cluster() != next_vcn:
                 raise NativeImageError(f"MFT 레코드 #{number}의 스트림 조각이 이어지지 않습니다(확장 레코드 손상)")
             pieces = part.runs()
             runs += pieces
@@ -114,22 +110,22 @@ class NtfsMetadataStreams(NtfsVolumeFacts):
             if length < 26:
                 break
             entry_name = listing[offset + name_offset : offset + name_offset + 2 * name_length]
-            if type_code == _ATTR_DATA and entry_name.decode("utf-16-le", "replace") == name:
+            if type_code == _ATTR_DATA and ntfs_name(entry_name) == name:
                 found.add(int.from_bytes(listing[offset + 16 : offset + 22], "little"))
             offset += length
         return found
 
     def iter_records(self) -> Iterator[tuple[int, bytes]]:
         """``(record number, record)`` of every readable ``FILE`` record in use."""
-        step = max(_COPY_BYTES // self._record_size, 1) * self._record_size
+        step = max(_COPY_BYTES // self.record_size, 1) * self.record_size
         for start in range(0, self.mft_size, step):
             chunk = self.read_mft(start, step)
-            for offset in range(0, len(chunk) - self._record_size + 1, self._record_size):
-                raw = chunk[offset : offset + self._record_size]
+            for offset in range(0, len(chunk) - self.record_size + 1, self.record_size):
+                raw = chunk[offset : offset + self.record_size]
                 if raw[:4] == b"FILE" and raw[0x16] & 1:
                     record = apply_fixups(raw)
                     if record is not None:
-                        yield (start + offset) // self._record_size, record
+                        yield (start + offset) // self.record_size, record
 
     def path_of(self, attributes: list[_Attribute]) -> str:
         """Path of a record from its Win32 name up to the root; ``?`` stands for a parent that is gone."""
@@ -139,31 +135,31 @@ class NtfsMetadataStreams(NtfsVolumeFacts):
             if not names:
                 break
             value = min(names, key=lambda item: item[65] == _DOS_NAMESPACE)
-            parts.append(value[66 : 66 + 2 * value[64]].decode("utf-16-le", "replace"))
+            parts.append(ntfs_name(value[66 : 66 + 2 * value[64]]))
             parent, sequence = int.from_bytes(value[:6], "little"), int.from_bytes(value[6:8], "little")
             if parent == ROOT_RECORD:
                 return "/".join(reversed(parts))
-            record = apply_fixups(self.read_mft(parent * self._record_size, self._record_size))
+            record = apply_fixups(self.read_mft(parent * self.record_size, self.record_size))
             if record is None or int.from_bytes(record[0x10:0x12], "little") != sequence:
                 break
-            attributes = list(_record_attributes(record))
-        return "/".join(["?", *reversed(parts)])
+            attributes = list(record_attributes(record))
+        return "/".join([UNKNOWN_PARENT, *reversed(parts)])
 
     def find_usn_journal(self) -> int | None:
         """Record number of ``$Extend\\$UsnJrnl``, found by its name so that a damaged index does not hide it."""
         needle = USN_JOURNAL_NAME.encode("utf-16-le")
-        step = max(_COPY_BYTES // self._record_size, 1) * self._record_size
+        step = max(_COPY_BYTES // self.record_size, 1) * self.record_size
         for start in range(0, self.mft_size, step):
             chunk = self.read_mft(start, step)
             position = chunk.find(needle)
             while position >= 0:
-                slot = position // self._record_size
-                record = apply_fixups(chunk[slot * self._record_size : (slot + 1) * self._record_size])
+                slot = position // self.record_size
+                record = apply_fixups(chunk[slot * self.record_size : (slot + 1) * self.record_size])
                 in_use = record is not None and record[0x16] & 1
-                if in_use and (EXTEND_RECORD, USN_JOURNAL_NAME) in _file_names(list(_record_attributes(record))):
+                if in_use and (EXTEND_RECORD, USN_JOURNAL_NAME) in _file_names(list(record_attributes(record))):
                     base = int.from_bytes(record[0x20:0x26], "little") & _RECORD_NUMBER_MASK
-                    return base or start // self._record_size + slot
-                position = chunk.find(needle, (slot + 1) * self._record_size)
+                    return base or start // self.record_size + slot
+                position = chunk.find(needle, (slot + 1) * self.record_size)
         return None
 
     def copy_stream(self, stream: NtfsStream, out_path: Path, *, skip_holes: bool = False) -> dict[str, object]:
@@ -203,11 +199,11 @@ class NtfsMetadataStreams(NtfsVolumeFacts):
             return
         offset = 0
         for lcn, count in stream.runs:
-            end = min(offset + count * self._cluster_size, stream.size)
+            end = min(offset + count * self.cluster_size, stream.size)
             if lcn is None and skip_holes:
                 offset = max(offset, end)
                 continue
-            start, base = offset, 0 if lcn is None else lcn * self._cluster_size
+            start, base = offset, 0 if lcn is None else lcn * self.cluster_size
             if lcn is not None and (lcn < 0 or (self._volume_bytes and base + end - start > self._volume_bytes)):
                 yield offset, "데이터 런이 볼륨 밖을 가리킵니다"
                 return

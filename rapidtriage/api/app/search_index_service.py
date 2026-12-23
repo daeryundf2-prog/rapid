@@ -33,6 +33,7 @@ from fastapi import HTTPException
 
 from ...core.case_db.base import now_iso
 from ...core.case_db.database import CaseDatabase, next_citation_id_for_connection
+from ...core.evidence_text import EvidenceConnection, json_text
 from ...core.jobs import RunJob, RunJobStore
 from ...core.search_index.build import (
     SEARCH_INDEX_KIND,
@@ -453,7 +454,7 @@ class SearchHistory:
             now_iso(),
             resolve_request_reviewer(None) or UNNAMED_ACTOR,
             str(params.get("q") or ""),
-            json.dumps(dict(params), ensure_ascii=False, sort_keys=True, default=str),
+            json_text(dict(params), sort_keys=True, default=str),
             "truncated" if truncated else "ok",
         )
         with self._lock:
@@ -481,7 +482,7 @@ class SearchHistory:
         path = self.path_for(output_dir)
         try:
             path.parent.mkdir(parents=True, exist_ok=True)
-            connection = sqlite3.connect(str(path), timeout=10)
+            connection = sqlite3.connect(str(path), timeout=10, factory=EvidenceConnection)
         except (OSError, sqlite3.Error) as exc:
             LOGGER.warning("search history not recorded in %s: %s", output_dir, exc)
             return
@@ -657,8 +658,8 @@ def create_saved(job: RunJob, run_id: str, body: Mapping[str, object]) -> dict[s
                 citation_id,
                 case_id,
                 name,
-                json.dumps([body.get("q")], ensure_ascii=False),
-                json.dumps(_filters(body), ensure_ascii=False, sort_keys=True),
+                json_text([body.get("q")]),
+                json_text(_filters(body), sort_keys=True),
                 author or "web-ui",
                 timestamp,
                 timestamp,
@@ -682,7 +683,7 @@ def _audit_saved(
             target_id=citation_id,
             actor=author or UNNAMED_ACTOR,
             tool_name="rapidtriage-search",
-            params_json=json.dumps(dict(params), ensure_ascii=False, sort_keys=True, default=str),
+            params_json=json_text(dict(params), sort_keys=True, default=str),
             result="ok",
         )
     except (sqlite3.Error, OSError) as exc:
@@ -709,8 +710,8 @@ def update_saved(job: RunJob, run_id: str, saved_id: int, body: Mapping[str, obj
             "UPDATE saved_search SET name = ?, keywords_json = ?, filters_json = ?, updated_at = ? WHERE case_id = ? AND id = ?",
             (
                 name,
-                json.dumps([merged["q"]], ensure_ascii=False),
-                json.dumps(_filters(merged, current), ensure_ascii=False, sort_keys=True),
+                json_text([merged["q"]]),
+                json_text(_filters(merged, current), sort_keys=True),
                 now_iso(),
                 case_id,
                 saved_id,
@@ -749,7 +750,7 @@ def record_saved_count(job: RunJob, run_id: str, saved_id: int, total: int, exac
             filters = _filters(current, {"last_count": total, "last_count_exact": exact})
             connection.execute(
                 "UPDATE saved_search SET filters_json = ?, last_run_at = ? WHERE case_id = ? AND id = ?",
-                (json.dumps(filters, ensure_ascii=False, sort_keys=True), now_iso(), case_id, saved_id),
+                (json_text(filters, sort_keys=True), now_iso(), case_id, saved_id),
             )
     except (HTTPException, sqlite3.Error) as exc:
         LOGGER.warning("saved search count not recorded: %s", exc)

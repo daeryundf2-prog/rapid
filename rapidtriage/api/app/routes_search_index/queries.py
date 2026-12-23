@@ -19,14 +19,16 @@ from ....core.search_index.engine import (
     run_count,
     run_hashes,
     run_query,
+    stale_index_warnings,
 )
 from ....core.search_index.hashsets import HashSetError, hash_set_path, read_hash_values
 from ....core.search_index.query import QueryError, parse_query
 from ....core.search_index.schema import INDEX_FILE_NAME
 from ....core.search_index.textutil import normalize_hash
+from ....core.source_paths import AmbiguousEvidencePathError, expand_evidence_path
 from ....core.telemetry.derive import query_shape
 from ..analyses import ANALYSIS_RUNNER, public_state
-from ..helpers import resolve_request_reviewer
+from ..helpers import allowed_source_roots, resolve_request_reviewer
 from ..search_index_service import (
     QUERY_LIMITER,
     SEARCH_HISTORY,
@@ -93,6 +95,16 @@ def _record_first_page(
         SEARCH_HISTORY.submit(lambda: record_saved_count(job, run_id, saved_id, total, exact))
 
 
+def _add_source_paths(job: RunJob, rows: object) -> None:
+    """``source_path``: the hit's full path as every other list gives it (``path`` starts at the evidence root)."""
+    roots = allowed_source_roots(job.summary or {}, job=job, evidence_only=True)
+    for row in rows if isinstance(rows, list) else []:
+        try:
+            row["source_path"] = expand_evidence_path(str(row.get("path") or ""), roots) or None
+        except AmbiguousEvidencePathError:
+            row["source_path"] = row.get("path")
+
+
 async def answer_query(store: RunJobStore, run_id: str, body: SearchQueryBody, request: Request) -> Any:
     """One result page of ``body``; a first page is also recorded in the history and telemetry."""
     job, output_dir = completed_run(store, run_id)
@@ -116,7 +128,6 @@ async def answer_query(store: RunJobStore, run_id: str, body: SearchQueryBody, r
     def work(cancel: threading.Event) -> dict[str, object]:
         meta = load_meta(index_path)
         built["build_id"] = meta.get("build_id")
-        stale = bool(stale_reasons(meta, job.summary or {}, output_dir, ANALYSIS_RUNNER.load_state))
         result = run_query(
             index_path,
             meta,
@@ -125,9 +136,10 @@ async def answer_query(store: RunJobStore, run_id: str, body: SearchQueryBody, r
             review_provider=marks.load,
             review_lookup=marks.overlay,
             hashset_resolver=hash_set_path,
-            stale=stale,
+            stale_reasons=stale_reasons(meta, job.summary or {}, output_dir, ANALYSIS_RUNNER.load_state),
         )
         marks.apply_truncation(result, uses_review=bool(result.pop("uses_review", False)))
+        _add_source_paths(job, result.get("rows"))
         return result
 
     slot = QUERY_LIMITER.acquire(run_id)
@@ -138,6 +150,11 @@ async def answer_query(store: RunJobStore, run_id: str, body: SearchQueryBody, r
     if not body.page.cursor:
         _record_first_page(job, run_id, output_dir, body, result, built.get("build_id"))
     return {"run_id": run_id, **result}
+
+
+def _add_stale_state(result: dict[str, object], reasons: list[str]) -> None:
+    result["index"] = {**result["index"], "stale": bool(reasons), "stale_reasons": reasons}  # type: ignore[dict-item]
+    result["warnings"] = [*(result.get("warnings") or []), *stale_index_warnings(reasons)]  # type: ignore[misc]
 
 
 async def answer_count(store: RunJobStore, run_id: str, body: SearchCountBody, request: Request) -> Any:
@@ -152,9 +169,10 @@ async def answer_count(store: RunJobStore, run_id: str, body: SearchCountBody, r
     terms = [term.model_dump() for term in body.terms]
 
     def work(cancel: threading.Event) -> dict[str, object]:
-        return run_count(
+        meta = load_meta(index_path)
+        result = run_count(
             index_path,
-            load_meta(index_path),
+            meta,
             terms,
             body.options.to_options(),
             offset=body.offset,
@@ -163,6 +181,8 @@ async def answer_count(store: RunJobStore, run_id: str, body: SearchCountBody, r
             review_truncated=lambda: marks.truncated,
             hashset_resolver=hash_set_path,
         )
+        _add_stale_state(result, stale_reasons(meta, job.summary or {}, output_dir, ANALYSIS_RUNNER.load_state))
+        return result
 
     slot = QUERY_LIMITER.acquire(run_id)
     try:
@@ -204,7 +224,7 @@ async def answer_hashes(store: RunJobStore, run_id: str, body: HashesBody, reque
         raise HTTPException(status_code=413, detail="해시 목록이 너무 큽니다(최대 100,000개)")
     if (body.hashes is None) == (body.hashset_id is None):
         raise HTTPException(status_code=400, detail="hashes 또는 hashset_id 중 하나만 주세요")
-    _job, output_dir = completed_run(store, run_id)
+    job, output_dir = completed_run(store, run_id)
     index_path = output_dir / INDEX_FILE_NAME
     invalid: list[dict[str, object]] = []
     invalid_count = 0
@@ -223,7 +243,9 @@ async def answer_hashes(store: RunJobStore, run_id: str, body: HashesBody, reque
     def work(cancel: threading.Event) -> dict[str, object]:
         meta = load_meta(index_path)
         result = run_hashes(index_path, meta, pairs, budget=Budget(DEFAULT_BUDGET_SECONDS, cancel), docs_per_hash=body.docs_per_hash)
-        return {**result, "index": {"build_id": meta.get("build_id")}}
+        payload = {**result, "index": {"build_id": meta.get("build_id")}}
+        _add_stale_state(payload, stale_reasons(meta, job.summary or {}, output_dir, ANALYSIS_RUNNER.load_state))
+        return payload
 
     slot = QUERY_LIMITER.acquire(run_id)
     try:

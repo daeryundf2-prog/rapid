@@ -8,7 +8,9 @@ import sqlite3
 from collections.abc import Mapping, Sequence
 
 from ...trusted_diff import missing_trusted_diff
+from ...validation_state import move_unrecorded_slots
 from ..constants import (
+    AUDIT_HEAD_ACTION,
     CHAIN_OF_CUSTODY_GAP_ID,
     CUSTODY_REPORT_GRADE_VALIDATION_PLAN_VERSION,
     CUSTODY_TRUSTED_DIFF_BLOCKER_86,
@@ -40,10 +42,11 @@ def build_custody_workflow(
         """
         SELECT citation_id, actor, action, target_type, target_id, timestamp, result
         FROM audit_event
-        WHERE case_id = ?
+        WHERE case_id = ? AND action != ?
         ORDER BY timestamp ASC, id ASC
         """,
-        (case_id,),
+        # WHY: a recorded head is no evidence handling; audit_integrity.recorded_heads lists it.
+        (case_id, AUDIT_HEAD_ACTION),
     ).fetchall()
     evidence_sources = [
         {
@@ -165,7 +168,7 @@ def attach_custody_row_hash(row: Mapping[str, object], *, row_type: str) -> dict
         "result": str(row.get("result") or ""),
     }
     output["custody_row_hash"] = hashlib.sha256(
-        json.dumps(hash_core, ensure_ascii=False, sort_keys=True).encode("utf-8")
+        json.dumps(hash_core, ensure_ascii=False, sort_keys=True).encode("utf-8", "backslashreplace")
     ).hexdigest()
     return output
 
@@ -191,7 +194,7 @@ def build_custody_event_manifest(
         "commercial_claim_allowed": False,
     }
     manifest_hash = hashlib.sha256(
-        json.dumps(manifest_core, ensure_ascii=False, sort_keys=True).encode("utf-8")
+        json.dumps(manifest_core, ensure_ascii=False, sort_keys=True).encode("utf-8", "backslashreplace")
     ).hexdigest()
     return {**manifest_core, "manifest_hash": manifest_hash}
 
@@ -247,7 +250,7 @@ def build_custody_chain_manifest(
         "missing_stage_names": missing_stages,
         "trusted_diff_status": trusted_status,
         "trusted_diff_hash": hashlib.sha256(
-            json.dumps(dict(trusted_diff), ensure_ascii=False, sort_keys=True).encode("utf-8")
+            json.dumps(dict(trusted_diff), ensure_ascii=False, sort_keys=True).encode("utf-8", "backslashreplace")
         ).hexdigest()
         if trusted_diff
         else "",
@@ -270,7 +273,7 @@ def build_custody_chain_manifest(
     return {
         **manifest_core,
         "manifest_hash": hashlib.sha256(
-            json.dumps(manifest_core, ensure_ascii=False, sort_keys=True).encode("utf-8")
+            json.dumps(manifest_core, ensure_ascii=False, sort_keys=True).encode("utf-8", "backslashreplace")
         ).hexdigest(),
     }
 
@@ -418,6 +421,7 @@ def build_custody_report_grade_validation_plan(
             ),
         ]
     )
+    move_unrecorded_slots(ready_slots, blocking_slots)
     plan_core: dict[str, object] = {
         "profile_version": CUSTODY_REPORT_GRADE_VALIDATION_PLAN_VERSION,
         "item_number": 86,

@@ -71,7 +71,7 @@ def _open_detection_spool(root: Path) -> TextIO:
     scratch = collection_index.snapshot_scratch_directory(root, root)
     if scratch is None:
         return io.StringIO()
-    return tempfile.TemporaryFile("w+", encoding="utf-8", dir=scratch)
+    return tempfile.TemporaryFile("w+", encoding="utf-8", errors="backslashreplace", dir=scratch)
 
 
 class WindowsEventLogProvider:

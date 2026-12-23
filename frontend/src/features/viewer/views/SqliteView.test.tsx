@@ -55,6 +55,15 @@ const sqlitePreview = (sidecar: Record<string, unknown> = {}) =>
   });
 
 describe("SqliteView", () => {
+  it("names a table whose rows were not read", () => {
+    installFetch({ "source-sqlite-table": tablePage });
+    const source = sqlitePreview();
+    source.sqlite?.tables?.push({ name: "loop", row_count: null, rows_status: "time-budget-exceeded" });
+    render(<SqliteView runId="r1" preview={source} />);
+    expect(screen.getByRole("button", { name: /loop/ }).textContent).toBe("loop읽지 못함");
+    expect(screen.getByRole("button", { name: /handles/ }).textContent).toBe("handles3행");
+  });
+
   it("lists tables and pages rows 200 at a time", async () => {
     const calls = installFetch({ "source-sqlite-table": tablePage });
     render(<SqliteView runId="r1" preview={sqlitePreview()} />);
@@ -91,6 +100,47 @@ describe("SqliteView", () => {
     );
     await waitFor(() => expect(container.querySelector("tr.is-hl-row")).toBeTruthy());
     expect(container.querySelector("tr.is-hl-row td")?.textContent).toBe("2");
+  });
+
+  it("says which WAL frames SQLite would not apply", async () => {
+    const show = async (wal: object) => {
+      installFetch({
+        "source-sqlite-table": tablePage,
+        "source-sqlite-wal-preview": () => ({ wal: { exists: true, ...wal } }),
+      });
+      const sidecars = { wal: { exists: true, header: { status: "parsed", page_size: 4096 } } };
+      const { container, unmount } = render(
+        <SqliteView
+          runId="r1"
+          preview={sqlitePreview({ requires_wal_review: true, detected_sidecars: ["wal"], sidecars })}
+        />,
+      );
+      fireEvent.click(screen.getByRole("button", { name: "WAL 프레임 미리보기" }));
+      await waitFor(() => expect(container.querySelector(".sqlite-wal-frames")).toBeTruthy());
+      const frames = container.querySelector(".sqlite-wal-frames") as HTMLElement;
+      const column = [...frames.querySelectorAll("th")].findIndex((th) => th.textContent === "체크섬 일치");
+      const cells = [...frames.querySelectorAll("tbody tr")].map((row) => row.children[column]?.textContent);
+      const text = frames.textContent ?? "";
+      unmount();
+      return { cells, text };
+    };
+    const frame = (frame_index: number, checksum_valid?: boolean) => ({
+      frame_index,
+      page_number: 1,
+      is_commit_frame: true,
+      salt_matches_header: true,
+      checksum_valid,
+    });
+    const damaged = await show({
+      header: { checksum_valid: true },
+      frames: [frame(1, true), frame(2, false), frame(3)],
+    });
+    expect(damaged.cells).toEqual(["예", "아니오", "미확인"]);
+    expect(damaged.text).toContain("체크섬이 맞지 않는 프레임부터는 SQLite가 적용하지 않습니다");
+    const header = await show({ header: { checksum_valid: false }, frames: [frame(1, false)] });
+    expect(header.text).toContain("WAL 헤더의 체크섬이 맞지 않아");
+    const intact = await show({ header: { checksum_valid: true }, frames: [frame(1, true)] });
+    expect(intact.text).not.toContain("체크섬이 맞지 않");
   });
 
   it("shows the WAL banner and loads the WAL frame preview", async () => {

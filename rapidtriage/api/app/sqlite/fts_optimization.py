@@ -9,6 +9,7 @@ from collections.abc import Mapping, Sequence
 from ....core.forensic_accuracy import build_accuracy_gate
 from ....core.independent_reference import not_validated
 from ....core.source_reader.sqlite_tables import is_sqlite_text_type
+from ....core.validation_state import move_unrecorded_slots
 from ..constants import (
     FUNCTIONAL_SCALE_BATCH_ID,
     LARGE_SQLITE_FTS_REPORT_GRADE_BLOCKERS,
@@ -202,6 +203,7 @@ def build_large_sqlite_fts_report_grade_validation_plan(
             "required_evidence": "index maintenance, PRAGMA optimize, vacuum, and rebuild regression logs",
         },
     ]
+    move_unrecorded_slots(ready_slots, blocking_slots)
     plan_core = {
         "profile_version": LARGE_SQLITE_FTS_REPORT_GRADE_VALIDATION_PLAN_VERSION,
         "item_number": 74,
@@ -302,13 +304,13 @@ def sqlite_preview_query_plan_profile(previews: Sequence[Mapping[str, object]]) 
             }
         )
     row_hashes = [str(plan["row_hash"]) for plan in plans if plan.get("row_hash")]
-    plan_hash = hashlib.sha256(json.dumps(plans, ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest()
+    plan_hash = hashlib.sha256(json.dumps(plans, ensure_ascii=False, sort_keys=True).encode("utf-8", "backslashreplace")).hexdigest()
     return {
         "profile_version": "sqlite-preview-query-plan-profile-v1",
         "plan_count": len(plans),
         "plan_hash": plan_hash,
         "plan_row_hash_count": len(row_hashes),
-        "plan_row_head_hash": hashlib.sha256("\n".join(row_hashes).encode("utf-8")).hexdigest(),
+        "plan_row_head_hash": hashlib.sha256("\n".join(row_hashes).encode("utf-8", "surrogatepass")).hexdigest(),
         "plans": plans[:20],
         "bounded_preview_query": True,
         "arbitrary_sql_allowed": False,
@@ -437,7 +439,7 @@ def build_large_sqlite_fts_trusted_diff(
         for key in sorted(set(rapid).union(trusted))
         if rapid.get(key) != trusted.get(key)
     ]
-    status = "pass" if not mismatched else "fail"
+    status = "pass" if trusted_metadata and not mismatched else "fail"
     return {
         "profile": "large-sqlite-fts-trusted-query-plan-diff-v1",
         "item_number": 74,

@@ -55,11 +55,12 @@ def build_validation_package(
     json_path = output_dir / VALIDATION_JSON_NAME
     markdown_path = output_dir / VALIDATION_MARKDOWN_NAME
     artifacts_path = output_dir / VALIDATION_ARTIFACTS_NAME
+    known_answer = build_known_answer_validation(known_answer_manifest)
     payload: dict[str, object] = {
         "command": "validation",
         "generated_at": now_iso(),
         "platform": platform.platform(),
-        "status": "release-validation-package-ready",
+        "status": package_status(str(known_answer["status"])),
         "commercial_claim_allowed": False,
         "output_dir": str(output_dir),
         "outputs": {
@@ -68,7 +69,7 @@ def build_validation_package(
             "artifact_manifest": str(artifacts_path),
         },
         "checks": build_validation_checks(),
-        "known_answer_validation": build_known_answer_validation(known_answer_manifest),
+        "known_answer_validation": known_answer,
         "independent_validation_report": build_independent_validation_report(independent_report),
         "external_tool_versions": build_external_tool_versions(),
         "known_limits": KNOWN_LIMITS,
@@ -81,6 +82,17 @@ def build_validation_package(
     ]
     write_result({"artifact_count": len(artifacts), "artifacts": artifacts}, artifacts_path)
     return payload
+
+
+def package_status(known_answer_status: str) -> str:
+    """``release-validation-package-ready`` unless an attached known answer failed or is open.
+
+    The release scripts gate on this value (``scripts/verify-release-evidence.py``). A package
+    without a known-answer manifest is still ready; its ``known_answer_validation`` says so.
+    """
+    if known_answer_status not in {"not-provided", "all-passed"}:
+        return "known-answer-results-open"
+    return "release-validation-package-ready"
 
 
 def build_independent_validation_report(report_path: Path | None) -> dict[str, object]:

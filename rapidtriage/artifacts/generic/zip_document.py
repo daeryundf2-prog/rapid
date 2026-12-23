@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import html
 import re
 import zipfile
 from collections.abc import Mapping, Sequence
@@ -18,6 +19,7 @@ from .values import W3CDTF_ZONE_RE, seconds_to_iso_duration, unique_values
 def zip_document_profile(path: Path, suffix: str) -> dict[str, object]:
     encryption: dict[str, object] = {}
     unreadable_parts: list[str] = []
+    content: dict[str, object] = {}
     try:
         with zipfile.ZipFile(path) as archive:
             names = set(archive.namelist())
@@ -27,7 +29,9 @@ def zip_document_profile(path: Path, suffix: str) -> dict[str, object]:
                 macro_paths = sorted(
                     name for name in names if name in OOXML_VBA_PATHS or name.lower().endswith("vbaproject.bin")
                 )
-                external_refs = extract_ooxml_external_references(archive, names, unreadable_parts)
+                relationships = ooxml_relationships(archive, names, unreadable_parts)
+                external_refs = extract_ooxml_external_references(relationships)
+                content = ooxml_content_facts(archive, names, relationships, unreadable_parts)
                 family = suffix.lstrip(".")
                 container = "ooxml-zip"
             elif suffix in {".odt", ".ods", ".odp"} or "meta.xml" in names:
@@ -38,6 +42,8 @@ def zip_document_profile(path: Path, suffix: str) -> dict[str, object]:
                 family = suffix.lstrip(".")
                 container = "odf-zip"
                 encryption = zip_manifest_encryption(archive, names, unreadable_parts)
+                if not encryption.get("encrypted"):
+                    content = odf_content_facts(archive, names, unreadable_parts)
             elif suffix == ".hwpx" or any(name.lower().startswith("contents/") for name in names):
                 props = extract_hwpx_properties(archive, names, unreadable_parts)
                 field_map = OOXML_TOP_LEVEL_KEYS
@@ -75,6 +81,7 @@ def zip_document_profile(path: Path, suffix: str) -> dict[str, object]:
         "document_family": family,
         "container_format": container,
         "properties": props,
+        **content,
         "normalized_metadata": metadata,
         "encryption": encryption or {"encrypted": False},
         **({"unreadable_parts": unreadable_parts} if unreadable_parts else {}),
@@ -252,10 +259,11 @@ def extract_xml_leaf_text(xml_data: bytes) -> dict[str, str]:
     return props
 
 
-def extract_ooxml_external_references(
+def ooxml_relationships(
     archive: zipfile.ZipFile, names: set[str], unreadable_parts: list[str]
-) -> list[dict[str, str]]:
-    refs: list[dict[str, str]] = []
+) -> list[tuple[str, Mapping[str, str]]]:
+    """``(relationship part, attributes)`` of every relationship of the package."""
+    relationships: list[tuple[str, Mapping[str, str]]] = []
     for name in sorted(item for item in names if item.endswith(".rels")):
         xml_data = read_part(archive, name, unreadable_parts)
         if xml_data is None:
@@ -264,19 +272,133 @@ def extract_ooxml_external_references(
             root = safe_xml_fromstring(xml_data)
         except (ET.ParseError, UnsafeXmlError):
             continue
-        for node in root.iter():
-            target = str(node.attrib.get("Target") or "")
-            mode = str(node.attrib.get("TargetMode") or "")
-            if mode.lower() == "external" or target.lower().startswith(("http://", "https://", "file://", "\\\\")):
-                refs.append(
-                    {
-                        "relationship_file": name,
-                        "target": target[:500],
-                        "target_mode": mode,
-                        "type": str(node.attrib.get("Type") or "")[:200],
-                    }
-                )
+        relationships.extend((name, node.attrib) for node in root.iter())
+    return relationships
+
+
+def extract_ooxml_external_references(relationships: Sequence[tuple[str, Mapping[str, str]]]) -> list[dict[str, str]]:
+    refs: list[dict[str, str]] = []
+    for name, attributes in relationships:
+        target = str(attributes.get("Target") or "")
+        mode = str(attributes.get("TargetMode") or "")
+        if mode.lower() == "external" or target.lower().startswith(("http://", "https://", "file://", "\\\\")):
+            refs.append(
+                {
+                    "relationship_file": name,
+                    "target": target[:500],
+                    "target_mode": mode,
+                    "type": str(attributes.get("Type") or "")[:200],
+                }
+            )
     return refs
+
+
+# WHY: a part is scanned as bytes, not parsed: only attribute values of the format's own elements are read, whatever the size of the text.
+CONTENT_PART_MAX_BYTES = 64 * 1024 * 1024
+AUTHOR_NAME_LIMIT = 200
+WORD_CONTENT_RE = re.compile(r"word/(?:document|footnotes|endnotes|header\d*|footer\d*)\.xml", re.IGNORECASE)
+COMMENT_AUTHOR_PARTS = (
+    (re.compile(r"word/comments\.xml", re.IGNORECASE), re.compile(rb"<(?:[\w.-]+:)?comment\s[^<>]*?(?<=\s)(?:[\w.-]+:)?author\s*=\s*(?:\"([^\"<]*)\"|'([^'<]*)')")),
+    (re.compile(r"xl/comments\d*\.xml", re.IGNORECASE), re.compile(rb"<(?:[\w.-]+:)?author>([^<]*)<()")),
+    (re.compile(r"xl/persons/person\d*\.xml", re.IGNORECASE), re.compile(rb"<(?:[\w.-]+:)?person\s[^<>]*?(?<=\s)displayName\s*=\s*(?:\"([^\"<]*)\"|'([^'<]*)')")),
+    (re.compile(r"ppt/(?:commentauthors|authors)\.xml", re.IGNORECASE), re.compile(rb"<(?:[\w.-]+:)?(?:cmAuthor|author)\s[^<>]*?(?<=\s)name\s*=\s*(?:\"([^\"<]*)\"|'([^'<]*)')")),
+)
+TRACKED_CHANGE_RE = re.compile(
+    rb"<(?:[\w.-]+:)?(?:ins|del|moveFrom|moveTo|cellIns|cellDel|cellMerge|\w+PrChange|tblGridChange|numberingChange)\s"
+    rb"[^<>]*?(?<=\s)(?:[\w.-]+:)?author\s*=\s*(?:\"([^\"<]*)\"|'([^'<]*)')"
+)
+FIELD_CODE_RE = re.compile(rb"<(?:[\w.-]+:)?instrText\b[^<>]*>([^<]*)<|<(?:[\w.-]+:)?fldSimple\s[^<>]*?instr\s*=\s*\"([^\"<]*)\"")
+DDE_FIELD_RE = re.compile(rb"(?:^|\s)DDE(?:AUTO)?\s", re.IGNORECASE)
+DDE_LINK_RE = re.compile(rb"<(?:[\w.-]+:)?ddeLink\s")
+
+
+def ooxml_content_facts(
+    archive: zipfile.ZipFile,
+    names: set[str],
+    relationships: Sequence[tuple[str, Mapping[str, str]]],
+    unreadable_parts: list[str],
+) -> dict[str, object]:
+    """Authors of tracked changes and comments, embedded OLE objects and DDE links of a package (ECMA-376 17.13, 17.16.5, 18.14)."""
+    tracked: list[str] = []
+    commented: list[str] = []
+    dde = False
+    not_read: list[str] = []
+    for name in sorted(names):
+        comment_pattern = next((pattern for part, pattern in COMMENT_AUTHOR_PARTS if part.fullmatch(name)), None)
+        is_text = WORD_CONTENT_RE.fullmatch(name) is not None
+        is_link = re.fullmatch(r"xl/externalLinks/externalLink\d+\.xml", name, re.IGNORECASE) is not None
+        if comment_pattern is None and not is_text and not is_link:
+            continue
+        if archive.getinfo(name).file_size > CONTENT_PART_MAX_BYTES:
+            not_read.append(name)
+            continue
+        data = read_part(archive, name, unreadable_parts)
+        if data is None:
+            continue
+        if comment_pattern is not None:
+            commented.extend(_attribute_values(comment_pattern, data))
+        elif is_link:
+            dde = dde or DDE_LINK_RE.search(data) is not None
+        else:
+            tracked.extend(_attribute_values(TRACKED_CHANGE_RE, data))
+            codes = b"".join(match.group(1) or match.group(2) or b"" for match in FIELD_CODE_RE.finditer(data))
+            dde = dde or DDE_FIELD_RE.search(codes) is not None
+    objects = {
+        (name, attributes.get("Id"))
+        for name, attributes in relationships
+        if str(attributes.get("Type") or "").endswith("/oleObject") and str(attributes.get("TargetMode") or "").lower() != "external"
+    }
+    return _content_facts(len(objects), dde, tracked, commented, not_read)
+
+
+ODF_CONTENT_PARTS = ("content.xml", "styles.xml")
+ODF_CHANGE_AUTHOR_RE = re.compile(rb"<(?:[\w.-]+:)?change-info(?:\s[^<>]*)?>\s*<(?:[\w.-]+:)?creator(?:\s[^<>]*)?>([^<]*)<()")
+ODF_ANNOTATION_AUTHOR_RE = re.compile(rb"<(?:[\w.-]+:)?annotation(?:\s[^<>]*)?>\s*<(?:[\w.-]+:)?creator(?:\s[^<>]*)?>([^<]*)<()")
+ODF_OLE_OBJECT_RE = re.compile(rb"<(?:[\w.-]+:)?object-ole[\s/>]")
+ODF_DDE_RE = re.compile(rb"<(?:[\w.-]+:)?(?:dde-connection-decl|dde-source)[\s/>]")
+
+
+def odf_content_facts(archive: zipfile.ZipFile, names: set[str], unreadable_parts: list[str]) -> dict[str, object]:
+    """Authors of tracked changes and comments, OLE objects and DDE sources (ODF 1.3 part 3: 5.5, 9.9, 10.4.6, 14.1, 14.3, 14.6)."""
+    tracked: list[str] = []
+    commented: list[str] = []
+    objects = 0
+    dde = False
+    not_read: list[str] = []
+    for name in ODF_CONTENT_PARTS:
+        if name not in names:
+            continue
+        if archive.getinfo(name).file_size > CONTENT_PART_MAX_BYTES:
+            not_read.append(name)
+            continue
+        data = read_part(archive, name, unreadable_parts)
+        if data is None:
+            continue
+        tracked.extend(_attribute_values(ODF_CHANGE_AUTHOR_RE, data))
+        commented.extend(_attribute_values(ODF_ANNOTATION_AUTHOR_RE, data))
+        objects += sum(1 for _ in ODF_OLE_OBJECT_RE.finditer(data))
+        dde = dde or ODF_DDE_RE.search(data) is not None
+    return _content_facts(objects, dde, tracked, commented, not_read)
+
+
+def _content_facts(
+    objects: int, dde: bool, tracked: Sequence[str], commented: Sequence[str], not_read: list[str]
+) -> dict[str, object]:
+    facts: dict[str, object] = {"ole_object_count": objects, "dde_present": dde}
+    for key, values in (("tracked_change_authors", tracked), ("comment_authors", commented)):
+        unique = unique_values(list(values))
+        if unique:
+            facts[key] = unique[:AUTHOR_NAME_LIMIT]
+    if not_read:
+        facts["content_parts_not_read"] = not_read
+    return facts
+
+
+def _attribute_values(pattern: re.Pattern[bytes], data: bytes) -> list[str]:
+    values = (match.group(1) or match.group(2) or b"" for match in pattern.finditer(data))
+    names = (html.unescape(value.decode("utf-8", errors="replace")).strip() for value in dict.fromkeys(values))
+    # WHY: the XLSX format stores a threaded comment also as a legacy comment whose author is "tc={GUID}", not a name.
+    return [name for name in names if name and not name.startswith("tc={")]
 
 
 def document_metadata_risk_flags(

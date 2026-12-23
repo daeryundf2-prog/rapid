@@ -10,6 +10,7 @@ from pathlib import Path
 
 import pytest
 
+from rapidtriage.core.backup import build_case_backup
 from rapidtriage.core.case_db import open_case_database
 from rapidtriage.core.case_db.audit_trail import build_audit_integrity_chain
 from rapidtriage.core.case_db.custody import build_custody_workflow
@@ -91,3 +92,59 @@ def test_audit_chain_head_changes_with_any_single_event(connection: sqlite3.Conn
     if change == "last parameters damaged":
         assert after["events"][-1]["params_unreadable"] == '{"sta'
     assert json.dumps(after)
+
+
+def _rewrite(connection: sqlite3.Connection, change: str) -> None:
+    connection.execute("DROP TRIGGER IF EXISTS audit_event_no_update")
+    connection.execute("DROP TRIGGER IF EXISTS audit_event_no_delete")
+    connection.execute(change)
+    connection.commit()
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        "UPDATE audit_event SET actor = 'lee' WHERE citation_id = 'A-1'",
+        "DELETE FROM audit_event WHERE citation_id = 'A-1'",
+    ],
+)
+@pytest.mark.parametrize("recorded_by", ["export", "backup"])
+def test_an_event_changed_after_an_export_or_backup_is_shown_by_the_next_export(
+    tmp_path: Path, change: str, recorded_by: str
+) -> None:
+    path = tmp_path / "case.db"
+    database = open_case_database(path)
+    database.create_case(case_id="C-1")
+    with contextlib.closing(sqlite3.connect(path)) as opened:
+        for citation in ("A-1", "A-2"):
+            _event(opened, citation, "note")
+        opened.commit()
+    if recorded_by == "export":
+        head = database.export_reviewed_items(case_id="C-1")["audit_integrity"]["summary"]["head_hash"]
+    else:
+        manifest = build_case_backup(database_path=path, output_dir=tmp_path / "b")
+        head = next(item["head_hash"] for item in manifest["audit_heads"] if item["case_id"] == "C-1")
+    with contextlib.closing(sqlite3.connect(path)) as opened:
+        _event(opened, "A-3", "later", timestamp="2025-01-01T00:00:00+00:00")
+        opened.commit()
+
+    unchanged = database.export_reviewed_items(case_id="C-1")["audit_integrity"]
+    assert [item["recorded_head_hash"] for item in unchanged["recorded_heads"]][0] == head
+    assert unchanged["summary"]["recorded_head_mismatch_count"] == 0
+
+    with contextlib.closing(sqlite3.connect(path)) as opened:
+        _rewrite(opened, change)
+    changed = database.export_reviewed_items(case_id="C-1")["audit_integrity"]
+    assert changed["summary"]["recorded_head_mismatch_count"] == changed["summary"]["recorded_head_count"] == 2
+    assert "audit-recorded-head-mismatch" in changed["blockers"]
+
+
+def test_exporting_again_does_not_change_the_exported_chain(tmp_path: Path) -> None:
+    database = open_case_database(tmp_path / "case.db")
+    database.create_case(case_id="C-1")
+    database.add_audit_event(case_id="C-1", action="note", target_type="case", target_id="C-1")
+    first, second, third = (database.export_reviewed_items(case_id="C-1") for _ in range(3))
+
+    for section, key in (("audit_integrity", "audit_hash_chain_manifest"), ("custody_workflow", "custody_manifest_hash")):
+        assert first[section][key] == second[section][key] == third[section][key]
+    assert [export["audit_integrity"]["summary"]["recorded_head_count"] for export in (first, second, third)] == [0, 1, 1]

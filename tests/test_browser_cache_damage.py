@@ -321,6 +321,32 @@ class WebCacheRowTests(_Temp):
         self.assertEqual((fields["last_visited_local_at"], fields["modified_at"]), ("2023-11-14T18:13:20", None))
         self.assertNotIn("timestamp_timezone", fields)
 
+    def test_history_imported_from_an_older_internet_explorer_keeps_the_time_of_the_visit(self) -> None:
+        """NIST CFReDS "Data Leakage Case", answers 15 and 44: Internet Explorer 8 opened ".../ie-8-welcome" at 11:09:22 and
+        msn.com at 11:09:23 (UTC-4) on 2015-03-22. WebCacheV01.dat of the image: "History" has AccessedTime = SyncTime =
+        15:24:23.647 (import by Internet Explorer 11) and ModifiedTime 15:09:21.295; the daily container has
+        AccessedTime 15:24:23.335 and the local ModifiedTime 11:09:21.185."""
+
+        def filetime(text: str) -> int:
+            since = dt.datetime.fromisoformat(text) - dt.datetime(1601, 1, 1)
+            return (since.days * 86_400 + since.seconds) * 10_000_000 + since.microseconds * 10
+
+        def visit(container: str, accessed: str, modified: str) -> tuple[str | None, str, dict[str, object]]:
+            row = {"AccessedTime": filetime(accessed), "SyncTime": filetime(accessed), "ModifiedTime": filetime(modified), "Url": "Visited: a@http://w.example/"}
+            _type, stamp, kind, fields = webcache.map_container_row(Path("a"), "browser-history", container, row, secure_dirs="")
+            return stamp, kind, fields
+
+        stamp, kind, fields = visit("History", "2015-03-22T15:24:23.647455", "2015-03-22T15:09:21.295000")
+        self.assertEqual((stamp, kind, fields["last_visited_at"]), ("2015-03-22T15:09:21.295000+00:00", "last-visited", stamp))
+        self.assertEqual(fields["accessed_at"], "2015-03-22T15:24:23.647455+00:00")
+        daily = "MSHist012015032220150323"
+        stamp, kind, fields = visit(daily, "2015-03-22T15:24:23.335455", "2015-03-22T11:09:21.185000")
+        self.assertEqual((stamp, kind, fields["last_visited_at"]), ("2015-03-22T11:09:21.185000", "last-visited", stamp))
+        self.assertEqual((fields["timestamp_timezone"], fields["accessed_at"]), ("local-unknown", None))
+        # WHY: time zone evidence: Nepal is UTC+5:45, and the two times of one visit are some milliseconds apart.
+        stamp, _kind, fields = visit(daily, "2015-03-22T03:12:31.020048", "2015-03-22T08:57:31.004000")
+        self.assertEqual((stamp, fields["last_visited_local_at"]), ("2015-03-22T03:12:31.020048+00:00", "2015-03-22T08:57:31.004000"))
+
     def test_download_strings_and_session_cookie(self) -> None:
         blob = b"\x07" * 9 + cfx.utf16z("https://dl.example/setup.exe") + b"\x01\x02" + cfx.utf16z("\\\\server\\share\\setup.exe")
         path = self.database(

@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from urllib.parse import quote
+from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 
 from ...core.docs import DOCS_INDEX_HOW_TO_CREATE, query_docs_index
+from ...core.evidence_text import quote_path as quote
 from ...core.jobs import RunJobStore
 from ...core.keyword_packs import (
     KeywordPackError,
@@ -17,6 +18,7 @@ from ...core.keyword_packs import (
 )
 from ...core.search import SearchError, run_unified_search
 from .analyses import AnalysisRowRef, analysis_row_ref
+from .evidence_response import EvidencePath
 from .finished_runs import get_finished_job
 from .helpers import (
     get_job,
@@ -123,7 +125,7 @@ def build_search_router(
     @router.get("/api/runs/{run_id}/source-search")
     def search_source_file(
         run_id: str,
-        path: str = Query(..., min_length=1),
+        path: Annotated[EvidencePath, Query(min_length=1)],
         row_ref: AnalysisRowRef = Depends(analysis_row_ref),
         keyword: list[str] = Query(..., min_length=1),
         limit: int = Query(100, ge=1, le=500),

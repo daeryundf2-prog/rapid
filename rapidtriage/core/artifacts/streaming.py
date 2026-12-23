@@ -20,6 +20,7 @@ from ..artifact_store import (
 from ..collection_scope import current_scope, record_decoder_execution
 from ..collector_errors import collector_error_entry, parser_error_reason_summary
 from ..eventlog_channels import EVENTLOG_KIND, ChannelCounter
+from ..evidence_text import flagged
 from ..files import guarded_evidence_root
 from ..input_root import InputRoot
 from ..mediascan_engine import ScannedImageRecord, image_row_id, register_build
@@ -62,13 +63,14 @@ def _remove_temp_files(*paths: Path) -> None:
 
 def _shallow_row(item: object) -> object:
     if isinstance(item, ArtifactRecord):
-        return {
+        row = {
             "provider": item.provider,
             "artifact_type": item.artifact_type,
             "path": item.path,
             "supported": item.supported,
             "details": item.details,
         }
+        return flagged(row, item.path)
     return item.to_dict() if hasattr(item, "to_dict") else item
 
 
@@ -140,7 +142,7 @@ def _write_hoisted_rows(
                 builder.observe_context(row)
     builder.finish_contexts()
     with raw_path.open("r", encoding="utf-8", buffering=_STREAM_BUFFER_BYTES) as raw, final_tmp.open(
-        "w", encoding="utf-8", newline="\n", buffering=_STREAM_BUFFER_BYTES
+        "w", encoding="utf-8", errors="backslashreplace", newline="\n", buffering=_STREAM_BUFFER_BYTES
     ) as final:
         for line in raw:
             row = json.loads(line)
@@ -219,7 +221,7 @@ def stream_artifact_collection(
     evidence_root = guarded_evidence_root(input_root.root_path)
     try:
         with (
-            raw_path.open("w", encoding="utf-8", newline="\n", buffering=_STREAM_BUFFER_BYTES) as raw,
+            raw_path.open("w", encoding="utf-8", errors="backslashreplace", newline="\n", buffering=_STREAM_BUFFER_BYTES) as raw,
             # Without a pump the provider generator runs on this thread.
             provider_progress_sink(on_message),
         ):
@@ -280,7 +282,7 @@ def stream_artifact_collection(
         if not unreadable_partial:
             # Same as the in-memory path: an isolated failure keeps no rows.
             tally = new_tally()
-            raw_path.write_text("", encoding="utf-8")
+            raw_path.write_text("", encoding="utf-8", errors="backslashreplace")
     except BaseException:
         # Not an isolated provider failure (e.g. interpreter shutdown): stop
         # the provider thread and leave no temporary file behind.

@@ -245,7 +245,8 @@ def decode_shell_item_entry(item: bytes) -> dict[str, object]:
         return result
     if 0x20 <= item_type <= 0x2F:
         text = shell_item_ansi(item[3:]) if len(item) > 3 else ""
-        if len(text) >= 2 and text[1] == ":":
+        # WHY: format: a volume item without a name has a sort number and a GUID here, and the GUID of Desktop starts with ":".
+        if item[3:4].isalpha() and text[1:2] == ":":
             result.update(item_kind="volume", name=text.rstrip("\\") + "\\", decode_method="drive-letter")
             return result
         guid, known = shell_item_guid_name(item[4:20]) if len(item) >= 20 else ("", "")
@@ -278,6 +279,10 @@ def decode_shell_item_entry(item: bytes) -> dict[str, object]:
         block = decode_beef0004_block(item)
         if block:
             result.update(block)
+        if signature == b"CFSF" and len(item) >= 24:
+            # WHY: libfwsi "Delegate folder": from offset 10 on it is a file entry with size, FAT time and attributes.
+            inner = decode_shell_file_entry(item[10:], {"item_type": item[12]})
+            result.update({key: inner[key] for key in ("file_size", "file_attributes", "modified_at", "short_name")})
         name = str(block.get("long_name") or "") if block else ""
         if not name:
             name = shell_item_ansi(item[0x18:]) if len(item) > 0x18 else ""

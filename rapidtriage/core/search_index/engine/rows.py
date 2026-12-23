@@ -6,7 +6,9 @@ import datetime as dt
 import json
 import sqlite3
 
+from ...evidence_text import INVALID_UNICODE_FIELD, flagged
 from ..regex_guard import GuardedRegex
+from ..row_values import ORIGINAL_PATH_FIELD
 from ..textutil import ms_to_iso
 from .sql_functions import _literal_regex, _word_regex
 
@@ -88,8 +90,11 @@ def _row_payload(
     except ValueError:
         fields = {}
     fields = dict(list(fields.items())[:20]) if isinstance(fields, dict) else {}
+    # WHY: the database column holds plain text; the JSON field keeps the evidence path itself.
+    path = str(fields.pop(ORIGINAL_PATH_FIELD, row["path"]))
+    fields.pop(INVALID_UNICODE_FIELD, None)
     ts = row["ts"]
-    return {
+    payload: dict[str, object] = {
         "doc_id": int(row["doc_id"]),
         "group_id": int(row["group_id"]),
         "collection": row["collection"],
@@ -99,7 +104,7 @@ def _row_payload(
         "domain": row["domain"],
         "artifact_type": row["artifact_type"],
         "title": row["title"],
-        "path": row["path"],
+        "path": path,
         "target_path": row["path2"] or None,
         "size": row["size"],
         "ts": ms_to_iso(ts, dt.timedelta(0)) if ts is not None else None,
@@ -118,6 +123,7 @@ def _row_payload(
         "pii": None,
         "masked_preview": [],
     }
+    return flagged(payload, path)
 
 
 def fetch_rows(connection: sqlite3.Connection, doc_ids: list[int]) -> dict[int, sqlite3.Row]:

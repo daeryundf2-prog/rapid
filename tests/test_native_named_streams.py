@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import io
 import json
 import tempfile
 import unittest
@@ -44,6 +45,26 @@ class NamedStreamTests(unittest.TestCase):
         self.assertEqual({row["host_relative_path"] for row in rows.values()}, {"Users/kim/Downloads/설치.exe"})
         self.assertEqual(Path(rows["Zone.Identifier"]["recovered_path"]).read_bytes(), ZONE)
         self.assertEqual(Path(rows["긴스트림"]["recovered_path"]).read_bytes(), b"x" * 9000)
+
+    def test_a_cut_stream_keeps_its_readable_part_and_an_unusual_name_its_file(self) -> None:
+        """[MS-FSCC] 2.1: NTFS does not check the UTF-16 units of a name, so an unpaired surrogate is a valid one."""
+        builder = gen.VolumeBuilder(5)
+        content = b"0123456789abcdef" * 2048
+        host = builder.add_file(builder.root, "host.txt", b"text", ads={"late": content, "aQb": b"odd name"})
+        volume = builder.build_volume().replace("aQb".encode("utf-16-le"), "a\ud800b".encode("utf-16-le", "surrogatepass"))
+        start = volume.index(content[:4096])
+
+        class Unreadable(io.BytesIO):
+            def read(self, size: int = -1) -> bytes:
+                left = start + 9_000 - self.tell()
+                return super().read(min(size, max(left, 0)) if self.tell() < start + len(content) and left < size else size)
+
+        payload = recover_named_streams(NtfsMetadataStreams(Unreadable(volume)), self.base / "stage")
+        rows = {row["stream_name"]: row for row in payload["streams"] if row["inode"] == host}
+        self.assertEqual((rows["late"]["status"], rows["late"]["listing_size"]), ("size-mismatch", len(content)))
+        self.assertEqual(Path(rows["late"]["recovered_path"]).read_bytes(), content[:9_000])
+        self.assertEqual((payload["size_mismatch_count"], payload["read_failed_count"]), (1, 0))
+        self.assertEqual(Path(rows["a%ud800b"]["recovered_path"]).read_bytes(), b"odd name")
 
     def test_limits_are_disclosed_and_zone_identifier_comes_first(self) -> None:
         payload = self.recover(max_streams=1)

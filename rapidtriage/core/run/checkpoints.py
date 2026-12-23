@@ -14,6 +14,7 @@ from pathlib import Path
 
 from ..docs import write_result
 from ..forensic_accuracy import build_accuracy_gate
+from ..validation_state import move_unrecorded_slots
 from .constants import (
     CHECKPOINT_RESUME_GAP_ID,
     CHECKPOINT_RESUME_REPORT_GRADE_BLOCKERS,
@@ -235,7 +236,7 @@ def checkpoint_record_hash(record: Mapping[str, object]) -> str:
         "size_bytes": int(record.get("size_bytes") or 0),
         "reused": bool(record.get("reused")),
     }
-    return hashlib.sha256(json.dumps(normalized, sort_keys=True).encode("utf-8")).hexdigest()
+    return hashlib.sha256(json.dumps(normalized, sort_keys=True).encode("utf-8", "backslashreplace")).hexdigest()
 
 
 def checkpoint_integrity_profile(checkpoints: Sequence[Mapping[str, object]]) -> dict[str, object]:
@@ -291,7 +292,7 @@ def checkpoint_resume_decision_manifest(
             {
                 **row_core,
                 "decision_row_hash": hashlib.sha256(
-                    json.dumps(row_core, sort_keys=True).encode("utf-8")
+                    json.dumps(row_core, sort_keys=True).encode("utf-8", "backslashreplace")
                 ).hexdigest(),
             }
         )
@@ -329,7 +330,7 @@ def checkpoint_resume_decision_manifest(
     }
     return {
         **manifest_core,
-        "manifest_hash": hashlib.sha256(json.dumps(manifest_core, sort_keys=True).encode("utf-8")).hexdigest(),
+        "manifest_hash": hashlib.sha256(json.dumps(manifest_core, sort_keys=True).encode("utf-8", "backslashreplace")).hexdigest(),
     }
 
 
@@ -350,7 +351,7 @@ def checkpoint_resume_report_grade_validation_plan(
         "reused_count": int(decision_manifest.get("reused_count") or 0),
         "missing_output_count": int(decision_manifest.get("missing_output_count") or 0),
     }
-    resume_state_hash = hashlib.sha256(json.dumps(resume_state, sort_keys=True).encode("utf-8")).hexdigest()
+    resume_state_hash = hashlib.sha256(json.dumps(resume_state, sort_keys=True).encode("utf-8", "backslashreplace")).hexdigest()
     checkpoint_size_rows = [
         {
             "stage": str(item.get("stage") or ""),
@@ -361,12 +362,15 @@ def checkpoint_resume_report_grade_validation_plan(
         for item in checkpoints
         if isinstance(item, Mapping)
     ]
-    checkpoint_size_head_hash = hashlib.sha256(
-        json.dumps(checkpoint_size_rows, sort_keys=True).encode("utf-8")
-    ).hexdigest()
-    input_fingerprint_hash = hashlib.sha256(
-        str(input_fingerprint.get("fingerprint") or "").encode("utf-8", errors="replace")
-    ).hexdigest()
+    checkpoint_size_head_hash = (
+        hashlib.sha256(json.dumps(checkpoint_size_rows, sort_keys=True).encode("utf-8", "backslashreplace")).hexdigest()
+        if checkpoint_size_rows
+        else ""
+    )
+    fingerprint = str(input_fingerprint.get("fingerprint") or "")
+    input_fingerprint_hash = (
+        hashlib.sha256(fingerprint.encode("utf-8", errors="replace")).hexdigest() if fingerprint else ""
+    )
     ready_slots: list[dict[str, object]] = [
         {
             "slot_id": "checkpoint-stage-rows",
@@ -449,6 +453,7 @@ def checkpoint_resume_report_grade_validation_plan(
             "required_evidence": "Case DB replay proving resumed imports do not duplicate indexed artifacts",
         },
     ]
+    move_unrecorded_slots(ready_slots, blocking_slots)
     plan_core = {
         "profile_version": CHECKPOINT_RESUME_REPORT_GRADE_VALIDATION_PLAN_VERSION,
         "item_number": 70,
@@ -476,7 +481,7 @@ def checkpoint_resume_report_grade_validation_plan(
         "ready_for_court_report": False,
         "report_use_warning": "Use as complete-stage checkpoint/reuse triage evidence only; do not claim mid-parser or failed-stage resume until blockers are satisfied.",
     }
-    validation_plan_hash = hashlib.sha256(json.dumps(plan_core, sort_keys=True).encode("utf-8")).hexdigest()
+    validation_plan_hash = hashlib.sha256(json.dumps(plan_core, sort_keys=True).encode("utf-8", "backslashreplace")).hexdigest()
     return {**plan_core, "validation_plan_hash": validation_plan_hash}
 
 
@@ -550,7 +555,7 @@ def build_checkpoint_resume_trusted_diff(
         for key in sorted(set(rapid_index).intersection(trusted_index))
         if rapid_index[key] != trusted_index[key]
     ]
-    status = "pass" if not missing and not unexpected and not mismatched else "fail"
+    status = "pass" if trusted_checkpoints and not missing and not unexpected and not mismatched else "fail"
     return {
         "profile": "checkpoint-resume-trusted-manifest-diff-v1",
         "item_number": 70,

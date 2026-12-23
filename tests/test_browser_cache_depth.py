@@ -332,6 +332,15 @@ class ProviderTests(unittest.TestCase):
             found = chromium_cache_directories(profile)
             self.assertEqual([layout for _path, layout in found], ["chromium-blockfile", "chromium-cachestorage"])
 
+    def test_media_cache_of_older_chrome_is_read(self) -> None:
+        """chrome/common/chrome_constants.cc (65.0.3325.181): ``kMediaCacheDirname = "Media Cache"``, a disk cache beside ``Cache``."""
+        with tempfile.TemporaryDirectory() as temp:
+            profile = Path(temp)
+            write_blockfile_cache(profile / "Cache")
+            write_blockfile_cache(profile / "Media Cache")
+            found = chromium_cache_directories(profile)
+            self.assertEqual([(path.name, layout) for path, layout in found], [("Cache", "chromium-blockfile"), ("Media Cache", "chromium-blockfile")])
+
 
 class WebCacheTests(unittest.TestCase):
     def write(self, root: Path) -> Path:

@@ -27,7 +27,6 @@ const STEP_STATUS_LABEL: Record<string, string> = {
   warn: "경고",
   notice: "알림",
   info: "정보",
-  none: "이상 없음",
   failed_isolated: "일부 실패(격리됨)",
   unknown: "알 수 없음",
   "operator-exercise": "분석관 확인 필요",

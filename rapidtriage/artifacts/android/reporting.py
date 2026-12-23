@@ -24,7 +24,7 @@ def android_validation_matrix(checks: dict[str, object]) -> list[dict[str, objec
         {
             "id": "source-readable",
             "label": "APK/export source is readable and hashed",
-            "passed": bool(checks.get("valid_zip", True) or checks.get("source_hash_present")),
+            "passed": bool(checks.get("valid_zip") or checks.get("source_hash_present")),
             "severity": "critical",
         },
         {

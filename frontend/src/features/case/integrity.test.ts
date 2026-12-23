@@ -10,6 +10,7 @@ import {
   referenceLabel,
   runSeal,
   SEAL_META,
+  sealMeta,
   sealSentence,
   sealStampText,
   sealState,
@@ -276,5 +277,19 @@ describe("sealState (F8)", () => {
     ]);
     expect(seal.items.map((item) => item.evidence_number)).toEqual(["E-2", "E-10"]);
     expect(seal.counts).toEqual({ broken: 0, unverified: 0, hashing: 0, computed: 1, matched: 1 });
+  });
+});
+
+describe("sealMeta", () => {
+  it("calls the seal broken only for a computed hash that differs", () => {
+    const failed = sealState([evidence({ hash_status: "failed" })]);
+    expect(failed.kind).toBe("broken");
+    expect(sealMeta(failed)?.label).toBe("해시 계산 실패");
+    expect(sealSentence(failed)).not.toContain("깨짐");
+    const both = sealState([
+      evidence({ citation_id: "a", hash_status: "failed" }),
+      evidence({ citation_id: "b", hash_status: "mismatched" }),
+    ]);
+    expect(sealMeta(both)?.label).toBe("무결성 깨짐");
   });
 });

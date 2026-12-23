@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from pathlib import Path
 
+from ..doc_text.decoding import decode_text_bytes
 from ..docs import build_preview, extract_text
 from ..files import CATEGORY_RULES
 from ..image_io import imread_unicode_safe
@@ -26,11 +27,46 @@ from .outputs import (
 IMAGE_EXTS = set(CATEGORY_RULES["images"]["extensions"])
 
 
+class MatchLimit:
+    """Collects a scan's matches until ``limit`` of them would be shown (0: never full).
+
+    ``accepts`` is the request's row filter; a match ``hidden`` holds for is kept but not counted.
+    """
+
+    def __init__(
+        self,
+        limit: int,
+        *,
+        accepts: Callable[[Mapping[str, object]], bool] | None = None,
+        hidden: Callable[[Mapping[str, object]], bool] | None = None,
+    ) -> None:
+        self.limit = limit
+        self.accepts = accepts
+        self.hidden = hidden
+        self.count = 0
+
+    @property
+    def reached(self) -> bool:
+        return bool(self.limit) and self.count >= self.limit
+
+    def add(self, matches: list[dict[str, object]], match: dict[str, object]) -> bool:
+        """Append an accepted ``match``; whether the limit is reached now."""
+        if self.accepts is None or self.accepts(match):
+            matches.append(match)
+            if self.hidden is None or not self.hidden(match):
+                self.count += 1
+        return self.reached
+
+
+def _match_limit(limit: int | MatchLimit) -> MatchLimit:
+    return limit if isinstance(limit, MatchLimit) else MatchLimit(limit)
+
+
 def search_docs(
     outputs: Mapping[str, object],
     keywords: Sequence[str],
     *,
-    limit: int,
+    limit: int | MatchLimit,
     search_options: Mapping[str, object] | None = None,
     scan: SourceScan | None = None,
 ) -> tuple[list[dict[str, object]], list[dict[str, object]]]:
@@ -43,6 +79,7 @@ def search_docs(
     matches = []
     errors: list[dict[str, object]] = []
     plan = build_keyword_match_plan(keywords, search_options=search_options)
+    bound = _match_limit(limit)
     for item in iter_path_array(docs_path, "extraction_errors"):
         normalized_error = normalize_document_extraction_error(item)
         if normalized_error:
@@ -81,7 +118,8 @@ def search_docs(
         matched = match_keywords(text, keywords, search_options=search_options, plan=plan)
         if not matched:
             continue
-        matches.append(
+        reached = bound.add(
+            matches,
             {
                 "source": "documents",
                 "kind": kind,
@@ -94,9 +132,9 @@ def search_docs(
                 # candidate; its candidates ordinal names the source record the case DB resolves for a verdict.
                 "pointer": f"/results/{result_index_by_path[str(path)]}" if str(path) in result_index_by_path else f"/candidates/{index}",
                 "metadata": dict(candidate),
-            }
+            },
         )
-        if limit and len(matches) >= limit:
+        if reached:
             break
     return matches, errors
 
@@ -125,12 +163,13 @@ def search_files(
     outputs: Mapping[str, object],
     keywords: Sequence[str],
     *,
-    limit: int,
+    limit: int | MatchLimit,
     search_options: Mapping[str, object] | None = None,
     scan: SourceScan | None = None,
 ) -> list[dict[str, object]]:
     matches = []
     plan = build_keyword_match_plan(keywords, search_options=search_options)
+    bound = _match_limit(limit)
     for index, candidate in enumerate(iter_output_array(outputs, "files", "candidates")):
         if not isinstance(candidate, Mapping):
             continue
@@ -141,7 +180,8 @@ def search_files(
         if not matched:
             continue
         path = str(candidate.get("path", ""))
-        matches.append(
+        reached = bound.add(
+            matches,
             {
                 "source": "files",
                 "kind": ",".join(str(item) for item in candidate.get("categories", [])),
@@ -152,9 +192,9 @@ def search_files(
                 "search_match": build_search_match_metadata(haystack, keywords, search_options=search_options),
                 "pointer": f"/candidates/{index}",
                 "metadata": dict(candidate),
-            }
+            },
         )
-        if limit and len(matches) >= limit:
+        if reached:
             break
     return matches
 
@@ -163,7 +203,7 @@ def search_artifacts(
     outputs: Mapping[str, object],
     keywords: Sequence[str],
     *,
-    limit: int,
+    limit: int | MatchLimit,
     search_options: Mapping[str, object] | None = None,
     scan: SourceScan | None = None,
     include_web: bool = True,
@@ -171,6 +211,7 @@ def search_artifacts(
 ) -> list[dict[str, object]]:
     matches = []
     plan = build_keyword_match_plan(keywords, search_options=search_options)
+    bound = _match_limit(limit)
     for output_name, raw_path in sorted(outputs.items()):
         name = str(output_name)
         if not name.startswith("artifacts_"):
@@ -190,7 +231,8 @@ def search_artifacts(
                 continue
             path = str(artifact.get("path", ""))
             title = str(artifact.get("artifact_type") or artifact_kind)
-            matches.append(
+            reached = bound.add(
+                matches,
                 {
                     "source": source,
                     "kind": artifact_kind,
@@ -201,9 +243,9 @@ def search_artifacts(
                     "search_match": build_search_match_metadata(haystack, keywords, search_options=search_options),
                     "pointer": f"/artifacts/{index}",
                     "metadata": dict(artifact),
-                }
+                },
             )
-            if limit and len(matches) >= limit:
+            if reached:
                 return matches
     return matches
 
@@ -212,12 +254,13 @@ def search_timeline(
     outputs: Mapping[str, object],
     keywords: Sequence[str],
     *,
-    limit: int,
+    limit: int | MatchLimit,
     search_options: Mapping[str, object] | None = None,
     scan: SourceScan | None = None,
 ) -> list[dict[str, object]]:
     matches = []
     plan = build_keyword_match_plan(keywords, search_options=search_options)
+    bound = _match_limit(limit)
     for index, event in enumerate(iter_output_array(outputs, "timeline", "events")):
         if not isinstance(event, Mapping):
             continue
@@ -227,7 +270,8 @@ def search_timeline(
         matched = match_keywords(haystack, keywords, search_options=search_options, plan=plan)
         if not matched:
             continue
-        matches.append(
+        reached = bound.add(
+            matches,
             {
                 "source": "timeline",
                 "kind": str(event.get("event_type", "")),
@@ -238,9 +282,9 @@ def search_timeline(
                 "search_match": build_search_match_metadata(haystack, keywords, search_options=search_options),
                 "pointer": f"/events/{index}",
                 "metadata": dict(event),
-            }
+            },
         )
-        if limit and len(matches) >= limit:
+        if reached:
             break
     return matches
 
@@ -249,7 +293,7 @@ def search_indicators(
     outputs: Mapping[str, object],
     keywords: Sequence[str],
     *,
-    limit: int,
+    limit: int | MatchLimit,
     search_options: Mapping[str, object] | None = None,
     scan: SourceScan | None = None,
 ) -> list[dict[str, object]]:
@@ -259,6 +303,7 @@ def search_indicators(
     indicators_path = Path(str(raw_indicators_path))
     matches = []
     plan = build_keyword_match_plan(keywords, search_options=search_options)
+    bound = _match_limit(limit)
     for index, indicator in enumerate(iter_path_array(indicators_path, "indicators")):
         if not isinstance(indicator, Mapping):
             continue
@@ -273,7 +318,8 @@ def search_indicators(
         path = str(first_source.get("path") or first_source.get("source_path") or "")
         indicator_type = str(indicator.get("type") or "indicator")
         indicator_value = str(indicator.get("value") or "")
-        matches.append(
+        reached = bound.add(
+            matches,
             {
                 "source": "indicators",
                 "kind": indicator_type,
@@ -284,17 +330,16 @@ def search_indicators(
                 "search_match": build_search_match_metadata(haystack, keywords, search_options=search_options),
                 "pointer": f"/indicators/{index}",
                 "metadata": dict(indicator),
-            }
+            },
         )
-        if limit and len(matches) >= limit:
+        if reached:
             break
-    if not limit or len(matches) < limit:
-        remaining_limit = 0 if not limit else limit - len(matches)
+    if not bound.reached:
         matches.extend(
             search_ioc_scanner_hits(
                 indicators_path,
                 keywords,
-                limit=remaining_limit,
+                limit=bound,
                 search_options=search_options,
                 scan=scan,
             )
@@ -306,7 +351,7 @@ def search_ioc_scanner_hits(
     payload: Mapping[str, object] | Path,
     keywords: Sequence[str],
     *,
-    limit: int,
+    limit: int | MatchLimit,
     search_options: Mapping[str, object] | None = None,
     scan: SourceScan | None = None,
 ) -> list[dict[str, object]]:
@@ -318,6 +363,7 @@ def search_ioc_scanner_hits(
     else:
         hits = iter_path_array(Path(str(payload)), "ioc_scanner_hits")
     plan = build_keyword_match_plan(keywords, search_options=search_options)
+    bound = _match_limit(limit)
     for index, hit in enumerate(hits):
         if not isinstance(hit, Mapping):
             continue
@@ -334,7 +380,8 @@ def search_ioc_scanner_hits(
         hit_value = str(hit.get("value") or "")
         rule_id = str(hit.get("rule_id") or "")
         title = f"IOC scanner: {rule_id} {hit_type}:{hit_value}".strip()
-        matches.append(
+        reached = bound.add(
+            matches,
             {
                 "source": "indicators",
                 "kind": "ioc-scanner-hit",
@@ -345,9 +392,9 @@ def search_ioc_scanner_hits(
                 "search_match": build_search_match_metadata(haystack, keywords, search_options=search_options),
                 "pointer": f"/ioc_scanner_hits/{index}",
                 "metadata": dict(hit),
-            }
+            },
         )
-        if limit and len(matches) >= limit:
+        if reached:
             break
     return matches
 
@@ -358,7 +405,7 @@ def _match_ocr_sidecars(
     matches: list[dict[str, object]],
     errors: list[dict[str, str]],
     *,
-    limit: int,
+    limit: MatchLimit,
     search_options: Mapping[str, object] | None,
     scan: SourceScan | None,
     plan: Sequence[Mapping[str, object]],
@@ -375,14 +422,15 @@ def _match_ocr_sidecars(
             return None
         for sidecar in find_ocr_sidecars(path):
             try:
-                text = sidecar.read_text(encoding="utf-8", errors="replace")
+                text = decode_text_bytes(sidecar.read_bytes())
             except OSError as exc:
                 errors.append({"path": str(sidecar), "error": str(exc)})
                 continue
             matched = match_keywords(text, keywords, search_options=search_options, plan=plan)
             if not matched:
                 continue
-            matches.append(
+            reached = limit.add(
+                matches,
                 {
                     "source": "ocr",
                     "kind": f"{path.suffix.lower().lstrip('.')}-sidecar",
@@ -397,10 +445,10 @@ def _match_ocr_sidecars(
                         "ocr_source": "sidecar",
                         "ocr_sidecar_path": str(sidecar),
                     },
-                }
+                },
             )
             matched_indices.add(index)
-            if limit and len(matches) >= limit:
+            if reached:
                 return None
     return matched_indices
 
@@ -409,7 +457,7 @@ def search_ocr(
     outputs: Mapping[str, object],
     keywords: Sequence[str],
     *,
-    limit: int,
+    limit: int | MatchLimit,
     search_options: Mapping[str, object] | None = None,
     scan: SourceScan | None = None,
     live_ocr: bool = True,
@@ -418,8 +466,9 @@ def search_ocr(
     matches: list[dict[str, object]] = []
     errors: list[dict[str, str]] = []
     plan = build_keyword_match_plan(keywords, search_options=search_options)
+    bound = _match_limit(limit)
     sidecar_matched_candidate_indices = _match_ocr_sidecars(
-        outputs, keywords, matches, errors, limit=limit, search_options=search_options, scan=scan, plan=plan
+        outputs, keywords, matches, errors, limit=bound, search_options=search_options, scan=scan, plan=plan
     )
     if sidecar_matched_candidate_indices is None or not live_ocr:
         return matches, errors
@@ -464,7 +513,8 @@ def search_ocr(
         matched = match_keywords(text, keywords, search_options=search_options, plan=plan)
         if not matched:
             continue
-        matches.append(
+        reached = bound.add(
+            matches,
             {
                 "source": "ocr",
                 "kind": path.suffix.lower().lstrip("."),
@@ -475,9 +525,9 @@ def search_ocr(
                 "search_match": build_search_match_metadata(text, keywords, search_options=search_options),
                 "pointer": f"/candidates/{index}",
                 "metadata": dict(candidate),
-            }
+            },
         )
-        if limit and len(matches) >= limit:
+        if reached:
             break
     return matches, errors
 
