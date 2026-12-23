@@ -1,9 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { ReviewCounts } from "../../api/caseDb";
 import type { EvidenceSource } from "../../api/dashboard";
-import type { RunSummary, RunTree } from "../../api/runs";
+import type { RunSummary, RunTree, TreeQuestion } from "../../api/runs";
 import { formatRoute, parseRoute, sameRoute } from "./adapter";
-import { kindsForCategory } from "./categories";
 import { DOMAINS } from "./domains";
 import { buildTreeModel, flattenVisible, reviewCount } from "./model";
 import { NO_DATA_REASON } from "./model/domainCounts";
@@ -147,6 +146,41 @@ describe("질문 노드 (트리 첫 단계)", () => {
       kind("browser", 9),
     ],
   };
+  const answers: TreeQuestion[] = [
+    {
+      id: "exec",
+      count: 0,
+      rows: { collection: "artifacts", types: ["prefetch-file", "bam-schema-entry"] },
+      remark: "손상된 프리패치 12개만 있음",
+    },
+    {
+      id: "usb",
+      count: 2,
+      rows: { collection: "artifacts", kind: "windows-registry", types: ["windows-usb-device"] },
+    },
+    {
+      id: "logon",
+      count: 3,
+      rows: { collection: "artifacts", kind: "windows-os-account", types: ["windows-sam-account"] },
+    },
+    {
+      id: "hidden",
+      count: 5,
+      rows: { collection: "files", category: "deleted" },
+      remark: "휴지통·숨은 스트림 등 4건은 별도",
+    },
+    { id: "photo", count: 0, rows: { collection: "artifacts", types: ["media-image"] } },
+    { id: "docs", count: 4, rows: { collection: "docs" } },
+    { id: "mail", count: null, rows: { collection: "artifacts", kind: "email", types: ["email-message"] } },
+    { id: "browser", count: 9, rows: { collection: "artifacts", kind: "browser" } },
+    {
+      id: "download",
+      count: 6,
+      rows: { collection: "artifacts", types: ["browser-download", "zone-identifier"] },
+    },
+    { id: "time", count: 40, rows: { collection: "timeline" } },
+  ];
+  questionTree.questions = answers;
   const model = buildTreeModel({ summary: summary({ timeline_events: 40 }), tree: questionTree });
   const question = (id: string) => model.find((n) => n.id === `question:${id}`);
 
@@ -163,35 +197,51 @@ describe("질문 노드 (트리 첫 단계)", () => {
       "문서",
       "메일",
       "브라우저",
+      "다운로드",
       "시간대",
     ]);
   });
 
-  it("opens the first list with rows on click instead of only expanding", () => {
-    for (const q of TREE_QUESTIONS) expect(question(q.id)?.toggleOnly, q.id).toBeUndefined();
+  it("shows the server's count and opens the server's list for every question", () => {
+    for (const answer of answers) {
+      const node = question(answer.id);
+      expect(node?.toggleOnly, answer.id).toBeUndefined();
+      expect(node?.target, answer.id).toEqual(answer.rows);
+      expect(node?.count, answer.id).toBe(answer.count ?? undefined);
+    }
+  });
+
+  it("says in plain words what the list holds, what it leaves out and what is damaged", () => {
+    expect(question("hidden")?.caption).toBe("삭제된 파일 (휴지통·숨은 스트림 등 4건은 별도)");
     expect(question("exec")).toMatchObject({
-      count: 7,
-      target: { collection: "artifacts", kind: "windows-execution" },
+      marker: "손상된 기록만 있음",
+      disabledReason: "프로그램을 실행한 기록 없음. 손상된 프리패치 12개만 있음",
     });
-    expect(question("usb")).toMatchObject({
-      count: 2,
-      target: { kind: "windows-registry", types: ["windows-usb-device", "windows-mounted-device"] },
+    expect(question("photo")).toMatchObject({ disabledReason: NO_DATA_REASON });
+    expect(question("photo")?.marker).toBeUndefined();
+    for (const node of model) if (node.caption) expect(node.caption).not.toMatch(/[‘’]|목록/);
+  });
+
+  it("lists what the main list cannot hold under the question, never the main list again", () => {
+    expect(question("hidden")?.children?.map((child) => child.id)).toContain(
+      "question:hidden:domain:registry:reg-recovery",
+    );
+    expect(question("browser")?.children?.map((child) => child.id)).not.toContain(
+      "question:browser:domain:web:web-all",
+    );
+  });
+
+  it("gives no number while the collector of the answer is still to run", () => {
+    const live: RunTree = {
+      ...questionTree,
+      nodes: [{ ...kind("windows-execution", 0), disabled: true, state: "pending", reason: "대기 중" }],
+      questions: [{ id: "exec", count: 0, rows: { collection: "artifacts", types: ["prefetch-file"] } }],
+    };
+    expect(buildTreeModel({ tree: live }).find((node) => node.id === "question:exec")).toMatchObject({
+      count: undefined,
+      disabledReason: "대기 중",
+      marker: "대기",
     });
-    // WHY: No logon-session evidence rows here, so 로그인·계정 falls back to the SAM accounts.
-    expect(question("logon")).toMatchObject({
-      count: 3,
-      target: { kind: "windows-os-account" },
-      note: "누르면 ‘사용자·그룹(SAM)’ 목록이 열립니다",
-    });
-    expect(question("hidden")).toMatchObject({ count: 4, target: { kind: "windows-registry" } });
-    expect(question("hidden")?.target?.types).toContain("registry-deleted-cell-candidate");
-    expect(question("photo")).toMatchObject({ count: 0, disabledReason: NO_DATA_REASON });
-    expect(question("docs")).toMatchObject({ count: 4, route: { collection: "docs" } });
-    expect(question("browser")).toMatchObject({
-      count: 9,
-      target: { collection: "artifacts", kind: "browser" },
-    });
-    expect(question("time")).toMatchObject({ count: 40, route: { collection: "timeline" } });
   });
 
   it("lists the question's other non-empty sources under it; the source tree stays whole", () => {
@@ -220,53 +270,6 @@ describe("질문 노드 (트리 첫 단계)", () => {
   });
 });
 
-describe("메일 노드", () => {
-  const mails = (sources: Record<string, Record<string, number>>) => {
-    const nodes = Object.entries(sources).map(([kind, types]) => ({
-      id: `artifacts:${kind}`,
-      label: kind,
-      count: Object.values(types).reduce((sum, count) => sum + count, 0),
-      collection: "artifacts",
-      kind,
-      artifact_type_counts: types,
-      children: [],
-    }));
-    const model = buildTreeModel({ summary: summary(), tree: { run_id: "r1", nodes } as unknown as RunTree });
-    return model.find((node) => node.id === "question:mail");
-  };
-
-  it("counts the mails of every source, never their attachments, mailboxes or accounts", () => {
-    const node = mails({
-      email: { "email-message": 8, "email-attachment": 5, "email-mailbox": 2 },
-      "email-clients": { "email-message": 3, "email-client-profile": 1 },
-      "cloud-export": { "cloud-mail": 2, "cloud-activity": 40 },
-    });
-    expect(node).toMatchObject({
-      count: 13,
-      target: { collection: "artifacts", category: "mail", types: ["email-message", "cloud-mail"] },
-    });
-    expect(kindsForCategory("mail", ["browser", "cloud-export", "email", "email-clients"])).toEqual([
-      "cloud-export",
-      "email",
-      "email-clients",
-    ]);
-  });
-
-  it("opens the only source with mails as one kind, whose whole list the server can sort", () => {
-    const node = mails({ email: { "email-message": 8 }, "email-clients": { "email-client-profile": 1 } });
-    expect(node).toMatchObject({ count: 8, target: { kind: "email", types: ["email-message"] } });
-    expect(node?.disabledReason).toBeUndefined();
-    expect(node?.children).toBeUndefined();
-  });
-
-  it("says why there is nothing to open", () => {
-    expect(mails({ email: { "email-mailbox": 1 } })).toMatchObject({
-      count: 0,
-      disabledReason: NO_DATA_REASON,
-    });
-  });
-});
-
 describe("tree model (탐색 domain tree, console-ia §4)", () => {
   it("lists 증거 소스, the 전체 보기 views, 통합 보기 and the 15 forensic domains", () => {
     const model = buildTreeModel({ summary: summary(), tree, review, saved: [] });
@@ -281,6 +284,7 @@ describe("tree model (탐색 domain tree, console-ia §4)", () => {
       "문서",
       "메일",
       "브라우저",
+      "다운로드",
       "시간대",
       "특이사항",
       "전체 보기",

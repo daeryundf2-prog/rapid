@@ -1,5 +1,6 @@
 import { fetchFilesPage } from "../../../api/collections";
 import type { GridRow } from "../../../contracts/collection";
+import { shownName } from "../../../state/evidenceView";
 import { formatGridTime } from "../../../utils/time";
 import { parseFlags } from "../../flags/flags";
 import type { CollectionDef, ColumnSpec } from "../types";
@@ -348,7 +349,7 @@ export const filesCollection: CollectionDef = {
     return makeRow(
       makeRef("files", `/${inventoryOnly ? "inventory" : "candidates"}/${index}`),
       {
-        title: strOrNull(raw.name) ?? (baseName(path) || `파일 ${index + 1}`),
+        title: shownName(str(raw.name), path) || baseName(path) || `파일 ${index + 1}`,
         sourcePath: path,
         // A copy's host mtime is not an evidence time: it never feeds time filters / views.
         timestamp: modified.origin === "acquisition-copy" ? null : modified.value,

@@ -1,28 +1,38 @@
+import type { RunTree } from "../../../api/runs";
 import type { IconName } from "../../../icons";
+import { targetKey } from "../domains";
 import { NON_EVIDENCE_NOTE } from "../domains/targets";
 import { NO_DATA_REASON } from "./domainCounts";
-import type { TreeModelNode } from "./types";
+import type { DomainRoute, TreeModelNode } from "./types";
 
-// WHY: Question nodes open evidence lists by `buildTreeModel` id: the first `open` candidate with rows is opened, `members` (a domain = its children) are listed under it.
+/**
+ * The questions examiners ask of every evidence set. How many rows answer one and which list holds them
+ * is the server's (`/tree` `questions`, api/app/questions.py); `source` names the domain node whose state
+ * says why there is no answer, `members` the related lists shown under it (a domain = its children).
+ */
 export const TREE_QUESTIONS: ReadonlyArray<{
   id: string;
   label: string;
+  /** What the opened list holds. */
+  caption: string;
   icon: IconName;
-  open: readonly string[];
+  source: string;
   members: readonly string[];
 }> = [
   {
     id: "exec",
     label: "실행",
+    caption: "프로그램을 실행한 기록",
     icon: "play",
-    open: ["domain:execution:exec-all"],
+    source: "domain:execution:exec-all",
     members: ["domain:execution"],
   },
   {
     id: "usb",
     label: "USB·장치",
+    caption: "연결했던 USB·저장 장치",
     icon: "hard-drive",
-    open: ["domain:devices:dev-usb-registry", "domain:devices:dev-usb-mounted", "domain:devices:dev-usb"],
+    source: "domain:devices:dev-usb-registry",
     members: [
       "domain:devices:dev-usb-registry",
       "domain:devices:dev-usb-mounted",
@@ -33,8 +43,9 @@ export const TREE_QUESTIONS: ReadonlyArray<{
   {
     id: "logon",
     label: "로그인·계정",
+    caption: "로그온 기록과 사용자 계정",
     icon: "user",
-    open: ["domain:eventlog:evt-logon", "domain:os:os-accounts", "domain:os:os-linux-sessions"],
+    source: "domain:eventlog:evt-logon",
     members: [
       "domain:eventlog:evt-logon",
       "domain:os:os-accounts",
@@ -47,12 +58,19 @@ export const TREE_QUESTIONS: ReadonlyArray<{
   {
     id: "hidden",
     label: "삭제·은닉",
+    caption: "삭제·은닉 흔적",
     icon: "trash",
-    open: ["domain:filesystem:fs-indx", "domain:registry:reg-recovery", "domain:anti-forensics:af-ads"],
+    source: "domain:filesystem:fs-recycle",
     members: [
+      "domain:filesystem:fs-recycle",
       "domain:filesystem:fs-indx",
       "domain:filesystem:fs-timestamp-mismatch-deleted",
       "domain:registry:reg-recovery",
+      "flags:rule:antiforensics.tool_present",
+      "flags:rule:antiforensics.wiper_run_after_incident",
+      "flags:rule:eventlog.log_cleared",
+      "flags:rule:browser.history_cleared",
+      "flags:rule:ntfs.mass_change",
       "domain:filesystem:fs-vss-shadow-copy",
       "domain:anti-forensics",
     ],
@@ -60,28 +78,61 @@ export const TREE_QUESTIONS: ReadonlyArray<{
   {
     id: "photo",
     label: "사진",
+    caption: "사진 파일",
     icon: "image",
-    open: ["domain:media:media-images"],
-    members: ["domain:media:media-images", "domain:media:media-images-carved"],
+    source: "domain:media:media-images",
+    members: ["domain:media:media-images-carved"],
   },
   {
     id: "docs",
     label: "문서",
+    caption: "문서 파일과 메일 본문",
     icon: "file-text",
-    open: ["domain:media:media-doc-risk", "docs"],
+    source: "docs",
     members: [
       "domain:media:media-doc-risk",
       "domain:media:media-doc-lock",
       "domain:registry:reg-office-mru",
       "domain:execution:exec-lnk",
       "domain:execution:exec-jumplist-entries",
-      "docs",
     ],
   },
-  { id: "mail", label: "메일", icon: "mail", open: ["mail"], members: [] },
-  { id: "browser", label: "브라우저", icon: "globe", open: ["domain:web:web-all"], members: ["domain:web"] },
-  { id: "time", label: "시간대", icon: "clock", open: ["timeline"], members: [] },
+  {
+    id: "mail",
+    label: "메일",
+    caption: "주고받은 메일",
+    icon: "mail",
+    source: "domain:messaging:msg-email-messages",
+    members: [],
+  },
+  {
+    id: "browser",
+    label: "브라우저",
+    caption: "브라우저에 남은 기록",
+    icon: "globe",
+    source: "domain:web:web-all",
+    members: ["domain:web"],
+  },
+  {
+    id: "download",
+    label: "다운로드",
+    caption: "인터넷에서 받은 파일",
+    icon: "download",
+    source: "domain:web:web-downloads",
+    members: ["domain:web:web-downloads", "domain:web:web-downloads-macos", "domain:os:os-macos-quarantine"],
+  },
+  {
+    id: "time",
+    label: "시간대",
+    caption: "시각이 있는 모든 기록",
+    icon: "clock",
+    source: "timeline",
+    members: [],
+  },
 ];
+
+const DELETED_FILES_CAPTION = "삭제된 파일";
+export const DAMAGED_ONLY = "손상된 기록만 있음";
 
 export function findTreeNode(nodes: readonly TreeModelNode[], id: string): TreeModelNode | undefined {
   for (const node of nodes) {
@@ -102,36 +153,57 @@ function cloneShown(node: TreeModelNode, prefix: string): TreeModelNode | undefi
   };
 }
 
+function memberNodes(pool: readonly TreeModelNode[], id: string): TreeModelNode[] {
+  const node = findTreeNode(pool, id);
+  if (!node || (id.startsWith("flags:") && !node.count)) return [];
+  return node.toggleOnly ? (node.children ?? []) : [node];
+}
+
 // WHY: Examiners ask the same questions of every evidence set; a top-level node per question opens its list in one click, while the source domains stay complete one level down.
-export function questionNodes(pool: readonly TreeModelNode[]): TreeModelNode[] {
+export function questionNodes(tree: RunTree | undefined, pool: readonly TreeModelNode[]): TreeModelNode[] {
   return TREE_QUESTIONS.map((question) => {
-    const candidates = question.open.flatMap((id) => findTreeNode(pool, id) ?? []);
-    const open =
-      candidates.find((node) => typeof node.count === "number" && node.count > 0 && !node.disabledReason) ??
-      candidates[0];
+    const answer = tree?.questions?.find((item) => item.id === question.id);
+    const source = findTreeNode(pool, question.source);
+    const target: DomainRoute = answer?.rows ?? { collection: "artifacts" };
+    const selectKey = targetKey(target);
     const prefix = `question:${question.id}:`;
     const members = question.members
-      .flatMap((id) => {
-        const node = findTreeNode(pool, id);
-        return node?.toggleOnly ? (node.children ?? []) : node ? [node] : [];
-      })
-      .filter((node) => node.id !== open?.id)
+      .flatMap((id) => memberNodes(pool, id))
+      .filter((node) => node.selectKey !== selectKey)
       .flatMap((node) => cloneShown(node, prefix) ?? []);
+    const caption = target.collection === "files" ? DELETED_FILES_CAPTION : question.caption;
+    const remark = answer?.remark;
+    // WHY: while its collector is still to run, no rows yet is not an answer.
+    const waiting = !answer?.count && source?.count === undefined && Boolean(source?.disabledReason);
+    const count = waiting ? undefined : (answer?.count ?? undefined);
+    const empty = count === 0;
+    const reason = waiting
+      ? source?.disabledReason
+      : empty
+        ? remark
+          ? `${caption} 없음. ${remark}`
+          : (source?.disabledReason ?? NO_DATA_REASON)
+        : undefined;
+    const marker = empty && remark ? DAMAGED_ONLY : waiting ? source?.marker : undefined;
     return {
       id: `question:${question.id}`,
       label: question.label,
       icon: question.icon,
-      count: open?.count,
+      count,
       strongCount: true,
-      route: open?.route ?? { collection: "artifacts" },
-      ...(open?.target ? { target: open.target } : {}),
-      ...(open?.selectKey ? { selectKey: open.selectKey } : {}),
-      ...(open?.disabledReason ? { disabledReason: open.disabledReason } : {}),
-      ...(open?.marker ? { marker: open.marker } : {}),
-      ...(open?.dimmed ? { dimmed: true } : {}),
-      ...(open?.flagCounts ? { flagCounts: open.flagCounts } : {}),
-      note: open ? `누르면 ‘${open.label}’ 목록이 열립니다` : NO_DATA_REASON,
-      ...(open ? { opens: open.label } : {}),
+      route: {
+        collection: target.collection,
+        ...(target.kind ? { kind: target.kind } : {}),
+        ...(target.category ? { category: target.category } : {}),
+      },
+      target,
+      selectKey,
+      caption: remark && !empty ? `${caption} (${remark})` : caption,
+      ...(remark ? { remark } : {}),
+      ...(reason ? { disabledReason: reason } : {}),
+      ...(marker ? { marker } : {}),
+      ...(source?.selectKey === selectKey && source.flagCounts ? { flagCounts: source.flagCounts } : {}),
+      note: caption,
       ...(members.length ? { children: members } : {}),
     };
   });

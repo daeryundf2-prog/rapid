@@ -2,6 +2,7 @@ import { announce } from "../../a11y";
 import { fetchSourceBlob } from "../../api/viewer";
 import type { GridRow } from "../../contracts/collection";
 import type { MarkAction, ViewerTarget } from "../../contracts/viewer";
+import { shownName, shownPath } from "../../state/evidenceView";
 import { resolveCaseLink } from "../case/caseLink";
 import { currentTimezone } from "../grid/columns/common";
 import { storeNotice } from "../grid/reviewActions";
@@ -44,7 +45,7 @@ export function viewerActions({
         const anchor = document.createElement("a");
         anchor.href = url;
         // An archive member downloads as itself (source-file streams the member's bytes).
-        anchor.download = baseName(target.sourcePath);
+        anchor.download = shownName(baseName(target.sourcePath), target.sourcePath, target.runId);
         document.body.appendChild(anchor);
         anchor.click();
         anchor.remove();
@@ -67,7 +68,7 @@ export function viewerActions({
     copyPath: async () => {
       if (!target?.sourcePath) return;
       try {
-        await writeClipboard(target.sourcePath);
+        await writeClipboard(shownPath(target.sourcePath, target.runId));
         announce("경로를 복사했습니다.");
       } catch (error) {
         announce(`경로 복사 실패: ${errorText(error)}`);

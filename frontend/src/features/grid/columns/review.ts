@@ -1,5 +1,6 @@
 import { fetchReviewRows, type RawRow } from "../../../api/collections";
 import type { GridRow } from "../../../contracts/collection";
+import { shownName } from "../../../state/evidenceView";
 import { formatGridTime, formatMinute } from "../../../utils/time";
 import { reviewerLabel, undoText } from "../../review/author";
 import {
@@ -94,6 +95,7 @@ function mapCaseDbMark(raw: RawRow, index: number) {
   const fileTime = targetType === "file_record" ? strOrNull(raw.file_modified_at) : null;
   const timeKind: BoardTimeKind = eventTime ? "event" : fileTime ? "file-mtime" : "none";
   const targetKind = strOrNull(raw.target_kind);
+  const path = strOrNull(raw.path);
   const report = isRecord(raw.report) ? raw.report : {};
   const record = isRecord(report.record) ? report.record : {};
   const reviewStatus = toReviewStatus(raw.status, raw.include_in_report);
@@ -102,13 +104,16 @@ function mapCaseDbMark(raw: RawRow, index: number) {
   return makeRow(
     ref,
     {
-      title: boardTargetTitle(
-        strOrNull(raw.label) ??
-          strOrNull(raw.title) ??
-          strOrNull(raw.preview) ??
-          reviewTargetFallback(targetType, targetId, index),
+      title: shownName(
+        boardTargetTitle(
+          strOrNull(raw.label) ??
+            strOrNull(raw.title) ??
+            strOrNull(raw.preview) ??
+            reviewTargetFallback(targetType, targetId, index),
+        ),
+        path,
       ),
-      sourcePath: strOrNull(raw.path),
+      sourcePath: path,
       // 사건 시각 only: the decision time has its own column (no `?? updated_at` mix-up, F12).
       timestamp: eventTime ?? fileTime,
       artifactType: targetKind ?? (COLLECTION_LABELS[collection] || null),
@@ -164,11 +169,12 @@ function mapBookmark(raw: RawRow, index: number) {
   const id = strOrNull(raw.bookmark_id) ?? String(index);
   const eventTime = strOrNull(snapshot.timestamp);
   const command = str(reference.command);
+  const path = strOrNull(snapshot.path);
   return makeRow(
     makeRef("review", `bookmark:${id}`),
     {
-      title: boardTargetTitle(strOrNull(raw.summary) ?? strOrNull(snapshot.summary) ?? id),
-      sourcePath: strOrNull(snapshot.path),
+      title: shownName(boardTargetTitle(strOrNull(raw.summary) ?? strOrNull(snapshot.summary) ?? id), path),
+      sourcePath: path,
       timestamp: eventTime,
       sha256: sha256Of(snapshot.hash),
       reviewStatus: toReviewStatus(review.status, review.include_in_report),

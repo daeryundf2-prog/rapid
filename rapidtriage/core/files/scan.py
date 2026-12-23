@@ -63,6 +63,7 @@ from .categories import (
     FileClassification,
     classify_file_categories,
 )
+from .deleted_rows import deleted_positions
 from .duplicate_groups import (
     DEDUPLICATE_CONTENT_GAP_ID,
     build_duplicate_content_groups,
@@ -353,6 +354,15 @@ def _files_summary(
         for category in candidate.categories:
             category_counts[category] = category_counts.get(category, 0) + 1
 
+    inventory_categories: Counter[str] = Counter()
+
+    def counted_inventory() -> Iterator[dict[str, object]]:
+        for record in inventory or ():
+            inventory_categories.update(record.get("categories") or [OTHER_CATEGORY])
+            yield record
+
+    # WHY: the rows of a large scan are parsed from their spool file again on every pass, so both counts share one.
+    deleted = deleted_positions({"candidates": candidate_payloads, "inventory": counted_inventory()})
     # Only filesystem times describe the evidence; acquisition-copy host
     # times are summarized separately (source_file_mtime range).
     modified_values = [candidate.fs_modified_at for candidate in visible_candidates if candidate.fs_modified_at]
@@ -379,6 +389,7 @@ def _files_summary(
             "allocated": sum(1 for candidate in visible_candidates if candidate.is_deleted is False),
             "unknown": sum(1 for candidate in visible_candidates if candidate.is_deleted is None),
         },
+        "deleted_file_count": sum(map(len, deleted.values())),
         "duplicate_hash_profile": duplicates.stats,
         "duplicate_groups_truncated": bool(duplicates.stats.get("truncated")),
         "fuzzy_text_duplicate_profile": duplicates.text_stats,
@@ -402,11 +413,7 @@ def _files_summary(
         "signature_population": signature_profile.get("population"),
         "hashed_candidate_count": sum(1 for item in candidate_payloads if item.get("hashes")),
         "inventory_count": len(inventory) if inventory is not None else None,
-        "inventory_category_counts": (
-            dict(Counter(category for record in inventory for category in record.get("categories") or [OTHER_CATEGORY]))
-            if inventory is not None
-            else None
-        ),
+        "inventory_category_counts": dict(inventory_categories) if inventory is not None else None,
         "inventory_note": INVENTORY_NOTE if inventory is not None else None,
         "commercial_gap_ids": [
             HASH_CACHE_GAP_ID,

@@ -1,6 +1,7 @@
 import type { SourcePreview } from "../../api/viewer";
 import type { GridRow } from "../../contracts/collection";
 import type { ViewerTarget } from "../../contracts/viewer";
+import { shownName } from "../../state/evidenceView";
 import { isMailMessage, UNTITLED_MAIL } from "../grid/columns/mail";
 import { selectedEmailMessage } from "./modes";
 
@@ -42,8 +43,8 @@ export function targetTitle(
 ): string {
   const mail = mailTitle(target, preview, row);
   if (mail) return mail;
-  if (preview?.name) return preview.name;
-  if (target.sourcePath) return baseName(target.sourcePath);
+  const name = preview?.name || (target.sourcePath ? baseName(target.sourcePath) : "");
+  if (name) return shownName(name, target.sourcePath, target.runId);
   const rowTitle = row && row.ref?.locator === target.ref.locator ? row.title?.trim() : "";
   return rowTitle || target.ref.locator;
 }

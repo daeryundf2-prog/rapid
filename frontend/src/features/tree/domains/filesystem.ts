@@ -85,7 +85,7 @@ export const FILESYSTEM_DOMAIN: DomainDef = {
       detail: true,
       note: "VSS 카탈로그 파일을 읽은 결과 — 쉐도 복사본이 없거나 카탈로그가 깨졌을 때도 그 사유를 이 행에서 확인합니다",
     },
-    { id: "fs-recycle", label: "삭제/휴지통", target: a("windows-filesystem", ["recycle-bin-entry"]) },
+    { id: "fs-recycle", label: "휴지통", target: a("windows-filesystem", ["recycle-bin-entry"]) },
     // R5 L2: $Boot VBR + $Volume record (VSN pivots with LNK/Prefetch volume serials).
     {
       id: "fs-volume-info",

@@ -10,6 +10,7 @@
 
 import { createElement } from "react";
 import type { GridRow } from "../../../contracts/collection";
+import { shownValue } from "../../../state/evidenceView";
 import { clipValue, flatValue } from "../../../utils/flatValue";
 import { formatGridTime, preciseTimeOf } from "../../../utils/time";
 import { timestampKindLabel } from "../../../utils/timeKinds";
@@ -318,7 +319,7 @@ function displayValue(def: CatalogColumn, value: unknown): string {
       .filter(Boolean);
     if (names.length) return clipValue(names.join(", "), 300);
   }
-  return clipValue(flatValue(value), 300);
+  return clipValue(shownValue(value), 300);
 }
 
 /** Formats shown in the mono face (ids, hashes, SIDs, paths, URLs). */
@@ -430,7 +431,7 @@ function mailColumn(def: CatalogColumn): ColumnSpec {
     };
   }
   const short = SHORT_VALUES[def.key];
-  const whole = (row: GridRow) => flatValue(read(row)?.value ?? "");
+  const whole = (row: GridRow) => shownValue(read(row)?.value ?? "");
   return {
     ...base,
     ...(short ? { format: (row: GridRow) => short(whole(row)), exportFormat: whole } : {}),
@@ -467,7 +468,7 @@ export function catalogColumn(def: CatalogColumn, aux = false): ColumnSpec {
       if (def.key === "risk_flags" && Array.isArray(hit.value)) {
         return riskFlagsText(hit.value.map((item) => String(item)));
       }
-      return typeof hit.value === "number" ? hit.value : flatValue(hit.value);
+      return typeof hit.value === "number" ? hit.value : shownValue(hit.value);
     },
     format: (row) => {
       const hit = read(row);

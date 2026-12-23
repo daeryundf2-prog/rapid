@@ -30,6 +30,15 @@ function routes() {
     "GET /api/runs/r1/tree": {
       run_id: "r1",
       root: {},
+      questions: [
+        { id: "exec", count: 0, rows: { collection: "artifacts", types: ["prefetch-file"] } },
+        {
+          id: "logon",
+          count: 100,
+          rows: { collection: "artifacts", kind: "eventlog", types: ["eventlog-logon-session"] },
+        },
+        { id: "time", count: 9, rows: { collection: "timeline" } },
+      ],
       nodes: [
         {
           id: "artifacts",
@@ -159,7 +168,7 @@ const item = (name: string) =>
 const questionItem = (id: string) => document.querySelector(`[data-node-id="question:${id}"]`);
 
 describe("EvidenceTree (탐색 domain tree)", () => {
-  it("opens on the eight questions; 전체 보기, the source domains and 고급 are folded", async () => {
+  it("opens on the questions; 전체 보기, the source domains and 고급 are folded", async () => {
     renderWithQuery(<EvidenceTree runId="r1" />);
     await screen.findByText("case1.E01");
     expect(screen.getByRole("tree", { name: "케이스 탐색 트리" })).toBeTruthy();

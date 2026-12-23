@@ -9,6 +9,7 @@
 
 import type { GridRow } from "../../../contracts/collection";
 import { isServerSortKey } from "../../../router";
+import { shownValue } from "../../../state/evidenceView";
 import { clipValue, flatValue, isScalarish } from "../../../utils/flatValue";
 import type { ColumnSpec } from "../types";
 import { isRecord } from "./common";
@@ -203,9 +204,9 @@ export function promotedColumn(key: string, options: PromotedColumnOptions = {})
     fieldKeys: [key],
     value: (row) => {
       const v = detailOf(row, key);
-      return typeof v === "number" ? v : flatValue(v);
+      return typeof v === "number" ? v : shownValue(v);
     },
-    format: (row) => clipValue(flatValue(detailOf(row, key))),
+    format: (row) => clipValue(shownValue(detailOf(row, key))),
   };
 }
 

@@ -12,6 +12,7 @@ import { WaitPanel } from "../../components/WaitPanel";
 import { type CollectionRef, type GridRow, sortsAcrossKinds } from "../../contracts/collection";
 import type { CommandContext } from "../../contracts/command";
 import { Icon } from "../../icons";
+import { storedText } from "../../state/evidenceView";
 import { useRoute as useShellRoute, useTimezone } from "../../state/hooks";
 import { headerZone, zoneName } from "../../utils/time";
 import { setColumnFilter } from "../filters/columnFilters";
@@ -189,7 +190,7 @@ export function DataGrid(props: DataGridProps = {}) {
       ref,
       offset: 0,
       limit: PAGE_SIZE,
-      text: q || undefined,
+      text: storedText(q) || undefined,
       search: route.search,
       sort: routeSort,
       reviewReport: reporting && ref.id === "review",

@@ -1,4 +1,5 @@
 import type { GridRow } from "../../../contracts/collection";
+import { shownPath } from "../../../state/evidenceView";
 import { parseInstant } from "../../../utils/time";
 import { rowMatchesFlagFilter } from "../../flags/flags";
 import { rowMatchesConditions, rowWallClock, timeWindow } from "../rowConditions";
@@ -12,6 +13,12 @@ export function rowExtension(row: GridRow): string {
   const name = row.sourcePath ?? row.title;
   const match = /\.([A-Za-z0-9]{1,8})$/.exec(name);
   return match?.[1] ? match[1].toLowerCase() : "";
+}
+
+/** The path as stored or as shown holds the text: both are written in the address bar and the filter. */
+function pathHolds(path: string, text: string): boolean {
+  const wanted = text.toLowerCase();
+  return path.toLowerCase().includes(wanted) || shownPath(path).toLowerCase().includes(wanted);
 }
 
 function rowKind(row: GridRow): string {
@@ -47,8 +54,7 @@ export function rowMatchesFilters(row: GridRow, filters: FilterState, tz = "utc"
   if (filters.tags.length && !filters.tags.some((t) => row.tags.includes(t))) return false;
   if (filters.notes && !(typeof row.fields.note === "string" && row.fields.note.trim() !== "")) return false;
   if (filters.ext.length && !filters.ext.includes(rowExtension(row))) return false;
-  if (filters.path && !(row.sourcePath ?? "").toLowerCase().includes(filters.path.toLowerCase()))
-    return false;
+  if (filters.path && !pathHolds(row.sourcePath ?? "", filters.path)) return false;
   if (!rowMatchesFlagFilter(row, filters.flags ?? [], filters.flagGrade)) return false;
   return rowMatchesConditions(row, filters, tz);
 }

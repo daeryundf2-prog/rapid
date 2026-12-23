@@ -1,3 +1,4 @@
+import type { CollectionId } from "../contracts/collection";
 import { api } from "./client";
 
 export type RunStatus = "queued" | "running" | "completed" | "failed" | "cancelled" | "interrupted";
@@ -333,10 +334,21 @@ export interface RunTreeLive {
   message?: string;
 }
 
+/** The answer to one question of the tree (api/app/questions.py): `count` rows, the ones `rows` lists. */
+export interface TreeQuestion {
+  id: string;
+  /** null = the run has not got to it yet. */
+  count: number | null;
+  rows: { collection: CollectionId; kind?: string; category?: string; types?: string[] };
+  /** What the list leaves out, or what is damaged. */
+  remark?: string;
+}
+
 export interface RunTree {
   run_id: string;
   root: { label?: string; mode?: string; status?: string };
   nodes: TreeNode[];
+  questions?: TreeQuestion[];
   /** Absent: the run has no triage-flags analysis yet. */
   flags?: TreeFlagsSection;
   /** Present only while browsing a run that has no summary yet (R4 V1). */

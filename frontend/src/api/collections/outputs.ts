@@ -153,17 +153,21 @@ export function filesInventoryCategory(category?: string): string {
   return category ? `${FILES_INVENTORY}:${category}` : FILES_INVENTORY;
 }
 
+/** The deleted files of the evidence, candidates and inventory alike (`scope=deleted`). */
+export const FILES_DELETED = "deleted";
+
 export interface FilesRouteCategory {
   /** `scope=` sent to `/files`; undefined = the default candidates scope. */
-  scope?: "inventory";
+  scope?: "inventory" | "deleted";
   /** `category=` sent to `/files`. */
   category?: string;
   /** Response list holding the rows. */
-  rowsKey: "candidates" | "inventory";
+  rowsKey: "candidates" | "inventory" | "deleted";
 }
 
 export function parseFilesCategory(value: string | undefined): FilesRouteCategory {
   if (!value) return { rowsKey: "candidates" };
+  if (value === FILES_DELETED) return { scope: FILES_DELETED, rowsKey: FILES_DELETED };
   if (value === FILES_INVENTORY) return { scope: "inventory", rowsKey: "inventory" };
   if (value.startsWith(`${FILES_INVENTORY}:`)) {
     const category = value.slice(FILES_INVENTORY.length + 1);

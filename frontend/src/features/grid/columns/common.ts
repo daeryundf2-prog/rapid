@@ -3,6 +3,7 @@ import type { ChipStatus } from "../../../components/StatusChip";
 import { ZoneTime } from "../../../components/ZoneTime";
 import type { CollectionId, GridRow, ReviewStatus } from "../../../contracts/collection";
 import type { RowRef } from "../../../contracts/rowRef";
+import { shownName, shownPath } from "../../../state/evidenceView";
 import { runEvidenceTimezone } from "../../../state/hooks";
 import { currentRun } from "../../../state/slices/runs";
 import { useAppStore } from "../../../state/store";
@@ -107,7 +108,7 @@ export function strOrNull(value: unknown): string | null {
 export function baseName(path: string | null | undefined): string {
   if (!path) return "";
   const trimmed = path.replace(/[\\/]+$/, "");
-  return trimmed.split(/[\\/]/).pop() || trimmed;
+  return shownName(trimmed.split(/[\\/]/).pop() || trimmed, path);
 }
 
 export function formatBytes(value: unknown): string {
@@ -207,7 +208,7 @@ export const col = {
       // The middle truncation (folder … file name) needs room: never narrower than 200px.
       minWidth: 200,
       presets,
-      value: (r) => r.sourcePath,
+      value: (r) => (r.sourcePath ? shownPath(r.sourcePath) : null),
       render: (r) => pathCell(r.sourcePath),
     };
   },
