@@ -55,7 +55,7 @@
   own, 지금 증거에 없는 파일, and only their times go on the timeline. Other volumes, folders left empty,
   triage collections and incomplete extractions are not judged. Web pages (Internet Explorer, Edge)
   and Sticky Notes of the index are listed too. Text fragments of `Windows.edb` appear only when its
-  table cannot be read. At most 50,000 files that the evidence still holds and 100,000 files in all
+  table cannot be read. At most 50,000 files that the evidence still holds and 100,000 other files
   are listed per index, and the notes give the number left out.
 - The log of the older Google Drive client (`sync_log.log` of Google Drive and Backup and Sync, with
   rotated files) gives rows for account sign-in and sign-out, files appearing, renamed or deleted in

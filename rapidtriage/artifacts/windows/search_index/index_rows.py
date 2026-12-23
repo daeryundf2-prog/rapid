@@ -29,8 +29,8 @@ from .property_store import IndexItem, IndexReadStatus, read_db_items, read_edb_
 ROWS_PARSER_VERSION = "windows-search-index-rows-v2"
 # WHY: the evidence itself lists a file it still holds, so those rows may not crowd out the missing files.
 PRESENT_FILE_LIMIT = 50_000
-_MAIL, _FILE, _PAGE, _NOTE = "mail", "file", "page", "note"
-_KIND_KO = {_MAIL: "메일", _FILE: "파일·폴더", _PAGE: "웹 페이지", _NOTE: "메모"}
+_MAIL, _FILE, _PRESENT_FILE, _PAGE, _NOTE = "mail", "file", "present_file", "page", "note"
+_KIND_KO = {_MAIL: "메일", _FILE: "파일·폴더", _PRESENT_FILE: "증거에 있는 파일·폴더", _PAGE: "웹 페이지", _NOTE: "메모"}
 _NOT_CHECKED = Presence(None)
 _STORE_KIND = {"file": _FILE, "csc": _FILE, "iehistory": _PAGE, "winrt": _PAGE, "stickynotes": _NOTE}
 _STORE_KO = {
@@ -47,7 +47,6 @@ class _Selection:
     kind: str = ""
     presence: Presence = _NOT_CHECKED
     accepted: Counter[str] = field(default_factory=Counter)
-    present_files: int = 0
     left_out: Counter[str] = field(default_factory=Counter)
     other_stores: Counter[str] = field(default_factory=Counter)
 
@@ -59,15 +58,15 @@ class _Selection:
         if not self.kind or _has_no_row(self.kind, store, rest):
             self.other_stores[store or "주소 없음"] += 1
             return False
-        crowded = False
+        group, limit = self.kind, EXPORT_ITEM_LIMIT
         if self.kind == _FILE:
             self.presence = self.tree.presence(indexed_file_path(item), folder=is_folder(item))
-            self.present_files += self.presence.state is True
-            crowded = self.presence.state is True and self.present_files > PRESENT_FILE_LIMIT
-        if crowded or self.accepted[self.kind] >= EXPORT_ITEM_LIMIT:
-            self.left_out[self.kind] += 1
+            if self.presence.state:
+                group, limit = _PRESENT_FILE, PRESENT_FILE_LIMIT
+        if self.accepted[group] >= limit:
+            self.left_out[group] += 1
             return False
-        self.accepted[self.kind] += 1
+        self.accepted[group] += 1
         return True
 
 

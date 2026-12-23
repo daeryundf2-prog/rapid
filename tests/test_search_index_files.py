@@ -160,8 +160,8 @@ class SearchIndexFileTests(unittest.TestCase):
         with mock.patch.object(index_rows, "PRESENT_FILE_LIMIT", 2):
             rows, summary, notes = collect(items, held=(*SYSTEM, *held))
         self.assertEqual(list(presence(rows).values()), [True, True, False])
-        self.assertEqual((summary["status"], summary["items_over_limit"]), ("partial", {"file": 2}))
-        self.assertTrue(any("파일·폴더 항목 2개는 상한" in note for note in notes), notes)
+        self.assertEqual((summary["status"], summary["items_over_limit"]), ("partial", {"present_file": 2}))
+        self.assertTrue(any("증거에 있는 파일·폴더 항목 2개는 상한" in note for note in notes), notes)
 
     def test_string_candidates_stay_only_for_an_index_that_cannot_be_decoded(self) -> None:
         def candidates(rows: list) -> list[str]:
