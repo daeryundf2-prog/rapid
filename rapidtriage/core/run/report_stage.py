@@ -16,6 +16,7 @@ from ..incremental import EVIDENCE_DELTA_MANIFEST_NAME, build_evidence_delta_man
 from ..input_root import InputRoot
 from ..mediascan_engine import execution_outcome as mediascan_execution_outcome
 from ..mediascan_engine import receipt_builds
+from ..run_report import build_run_report
 from .checkpoints import write_run_checkpoints
 from .columnar_sidecar import (
     COLUMNAR_ARTIFACTS_SIDECAR_NAME,
@@ -25,7 +26,6 @@ from .constants import PARALLEL_PARSER_SCHEDULER_GAP_ID
 from .feed_archive import FEED_CHANGED_NOTE, verified_feed_outputs
 from .input_preparation import ImageExtraction, image_metadata_output
 from .input_proof import InputProof
-from .markdown import build_markdown_report
 from .memory import memory_cap_source
 from .preview_sandbox import build_preview_sandbox_run_policy_manifest
 from .progress import RUN_PROGRESS_FILE_NAME
@@ -179,13 +179,11 @@ def run_report_stage(
     if isinstance(memory_cap_manifest, Mapping):
         write_result(dict(memory_cap_manifest), paths.memory_cap_ledger)
     paths.report.write_text(
-        build_markdown_report(
+        build_run_report(
             summary_payload,
             docs_payload=results.docs,
-            files_payload=results.files,
             docs_extract_payload=results.docs_extract,
             files_extract_payload=results.files_extract,
-            artifact_payloads=results.artifacts,
             timeline_payload=results.timeline,
             indicators_payload=results.indicators,
         ),

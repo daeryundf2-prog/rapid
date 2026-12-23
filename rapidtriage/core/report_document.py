@@ -11,7 +11,7 @@ import base64
 import binascii
 import json
 import re
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 
 from .report_markdown import MarkdownTable, inline_segments, markdown_blocks
@@ -80,7 +80,7 @@ class ReportDocument:
 def meta_line(*, title: str, case_number: str, report_id: str) -> str:
     """The first line of a report file: header and footer data, invisible in rendered Markdown."""
     payload = json.dumps({"title": title, "case_number": case_number, "report_id": report_id}, ensure_ascii=False)
-    # WHY: ``--`` would end the HTML comment inside a title taken from the case.
+    # WHY: the HTML specification ends a comment at ``--``, which a title taken from the case may hold.
     return f"<!-- rapid-report {payload.replace('--', '-' + chr(92) + 'u002d')} -->"
 
 
@@ -149,6 +149,24 @@ def _blocks(lines: list[str | MarkdownTable], pictures: Mapping[str, bytes]) -> 
         else:
             blocks.append(Paragraph(text))
     return blocks
+
+
+def fitted_widths(natural: Sequence[float], total: float) -> list[float]:
+    """Table columns within ``total``: those that fit their content keep it, the others share what is left."""
+    widths = list(natural)
+    pending = set(range(len(natural)))
+    remaining = total
+    while pending:
+        share = remaining / len(pending)
+        fitting = {column for column in pending if natural[column] <= share}
+        if not fitting:
+            for column in pending:
+                widths[column] = share
+            return widths
+        remaining -= sum(natural[column] for column in fitting)
+        pending -= fitting
+    widths[-1] += remaining
+    return widths
 
 
 def _load_meta(text: str) -> Mapping[str, object]:

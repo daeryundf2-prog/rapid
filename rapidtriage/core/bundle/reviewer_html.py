@@ -5,7 +5,7 @@ from __future__ import annotations
 import html
 from collections.abc import Mapping
 
-from ..case_report import report_export_csp
+from ..report_html import report_export_csp
 from ..report_text import REVIEW_LABELS, event_text, label
 from .constants import BUNDLE_CONTENT_NOTE, BUNDLE_MEMBERS
 

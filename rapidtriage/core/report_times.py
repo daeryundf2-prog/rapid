@@ -6,7 +6,7 @@ import datetime as dt
 import re
 
 from .filetime import LOCAL_TIMEZONE_LABELS, parse_iso_utc
-from .report_markdown import LINE_BREAK, markdown_text
+from .report_markdown import markdown_text
 
 KST = dt.timezone(dt.timedelta(hours=9))
 UNKNOWN_TIME = "시각 기록 없음"
@@ -41,8 +41,8 @@ def time_lines(value: object, zone: object = None) -> list[str]:
 
 
 def time_cell(value: object, zone: object = None) -> str:
-    """:func:`time_lines` as one encoded table cell."""
-    return LINE_BREAK.join(markdown_text(line) for line in time_lines(value, zone))
+    """:func:`time_lines` as one line of a table cell."""
+    return " / ".join(markdown_text(line) for line in time_lines(value, zone))
 
 
 def short_time(value: object, zone: object = None) -> str:

@@ -311,6 +311,12 @@ families:
     - app_zone_id
   - key: zone_name
     label: 영역 이름
+    value_labels:
+      local-machine: 내 컴퓨터
+      local-intranet: 로컬 인트라넷
+      trusted-sites: 신뢰할 수 있는 사이트
+      internet: 인터넷
+      restricted-sites: 제한된 사이트
   - key: host_url
     semantic: url
     label: 다운로드 URL(HostUrl)

@@ -192,7 +192,7 @@ def verify_reference_row(reference: dict[str, object], cache: dict[str, object])
     (returned reason) when the row is gone or cannot be told apart.
     ``reference`` gains a ``row_verification`` record of what was checked.
     """
-    # Function-local: ``case`` imports the collectors, which import this module.
+    # WHY: function-local, because ``case`` imports the artifact collectors, which import this module.
     from . import case as case_rows
 
     expected = reference.get("row_sha256")
@@ -242,7 +242,7 @@ def holding_file(
 
 def cited_row(reference: Mapping[str, object], cache: dict[str, object]) -> Mapping[str, object] | None:
     """The output row ``reference`` points at, or ``None`` when it cannot be read."""
-    # Function-local: ``case`` imports the collectors, which import this module.
+    # WHY: function-local, because ``case`` imports the artifact collectors, which import this module.
     from . import case as case_rows
 
     raw_file, pointer = reference.get("file"), reference.get("pointer")

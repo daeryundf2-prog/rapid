@@ -13,6 +13,7 @@ import zlib
 from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass, field
 from functools import lru_cache
+from typing import NamedTuple
 
 from .report_document import (
     BLANK_TEXT,
@@ -23,6 +24,7 @@ from .report_document import (
     Paragraph,
     ReportDocument,
     Table,
+    fitted_widths,
     plain_text,
     read_report,
 )
@@ -45,10 +47,24 @@ CELL_PADDING_Y = 4.0
 MIN_COLUMN_WIDTH = 34.0
 LABEL_WIDTH = 96.0
 BLANK_HEIGHT = 24.0
-IMAGE_WIDTH = 226.0
-IMAGE_HEIGHT = 190.0
-# (size, space above, space below) of the heading levels 1 to 4
-HEADINGS = {1: (20.0, 0.0, 12.0), 2: (14.0, 26.0, 10.0), 3: (11.5, 16.0, 6.0), 4: (11.0, 14.0, 5.0)}
+IMAGE_WIDTH = 210.0
+IMAGE_HEIGHT = 150.0
+CAPTION_HEIGHT = 24.0
+
+
+class HeadingShape(NamedTuple):
+    size: float
+    above: float
+    below: float
+
+
+HEADINGS = {
+    1: HeadingShape(20.0, 0.0, 12.0),
+    2: HeadingShape(14.0, 26.0, 10.0),
+    3: HeadingShape(11.5, 16.0, 6.0),
+    4: HeadingShape(11.0, 14.0, 5.0),
+}
+
 
 INK = (0.10, 0.12, 0.14)
 GREY = (0.42, 0.45, 0.49)
@@ -142,15 +158,15 @@ def _font(bold: bool) -> PdfFont:
 def _advance(char: str, bold: bool) -> float:
     font = _font(bold)
     glyph = font.glyph(char)
-    # WHY: a character outside the BMP is two UTF-16 codes, so the fallback font advances twice.
+    # WHY: a character outside the BMP is two codes in the UTF-16 encoding, so the fallback font advances twice.
     return font.advance(glyph) if glyph else FALLBACK_WIDTH * (2 if ord(char) > 0xFFFF else 1)
 
 
 def wrap_pdf_text(text: str, *, size: float, width: float, bold: bool = False) -> list[str]:
     """Lines no wider than ``width`` that join back to ``text`` (line breaks apart).
 
-    A line breaks after its last space, or inside the word when that would leave more than half of
-    the line empty (hashes, paths, unspaced Korean)."""
+    A line breaks after its last space or path separator or before its last opening bracket, or inside
+    the word when that would leave more than half of the line empty (hashes, unspaced Korean)."""
     limit = width * 1000 / size
     return [line for part in text.split("\n") for line in _wrap_line(part, bold, limit)]
 
@@ -173,8 +189,11 @@ def _wrap_line(text: str, bold: bool, limit: float) -> list[str]:
                 start = index
                 used = 0.0
             space_end = start
+        if char == "(":
+            space_end = index
+            space_used = used
         used += wide
-        if char == " ":
+        if char in " \\/":
             space_end = index + 1
             space_used = used
     lines.append(text[start:])
@@ -218,13 +237,17 @@ class _Layout:
         if isinstance(block, Heading):
             self._place_heading(block, following)
         elif isinstance(block, Table):
-            self._place_table(block)
+            self._place_table(block, _picture_height(following))
         elif isinstance(block, Image):
             self._place_image(block)
         elif isinstance(block, Bullet):
             indent = 12.0 + block.depth * 12.0
             self._place_lines(plain_text(block.text), BODY_SIZE, indent=indent, mark="•" if not block.depth else "-")
+            if not following or not isinstance(following[0], Bullet):
+                self.y -= 5.0
         else:
+            if following and isinstance(following[0], Table):
+                self._need(_opening_height([block, *following]))
             text = block.text if block.kind == "code" else plain_text(block.text)
             self._place_lines(text, BODY_SIZE, color=GREY if block.kind == "hint" else INK, after=5.0)
 
@@ -265,19 +288,23 @@ class _Layout:
     def _place_image(self, image: Image) -> None:
         scale = min(IMAGE_WIDTH / image.width, IMAGE_HEIGHT / image.height)
         width, height = image.width * scale, image.height * scale
-        self._need(height + 24.0)
+        self._need(height + CAPTION_HEIGHT)
         self.y -= height
         self._add(PdfPicture(MARGIN, self.y, width, height, image))
         self._place_lines(image.alt, 8.5, color=GREY, after=8.0)
 
-    def _place_table(self, table: Table) -> None:
+    def _place_table(self, table: Table, picture: float) -> None:
         widths = _column_widths(table)
         rows = _wrapped_rows(table, widths)
         header = None if table.is_facts else _Row([_wrap_cell(cell, width, bold=True) for cell, width in zip(table.header, widths, strict=True)])
         opening = (header.height if header else 0.0) + sum(row.height for row in rows[:2])
-        self._need(min(opening, PAGE_SPACE))
+        whole = sum(row.height for row in rows) + 10.0 + picture
+        self._need(whole if picture and whole <= PAGE_SPACE else min(opening, PAGE_SPACE))
         self._start_table(header, widths, bold_label=table.is_facts)
-        for row in rows:
+        for number, row in enumerate(rows):
+            if number and number == len(rows) - 2 and row.height + rows[-1].height > self.y - PAGE_BOTTOM:
+                self.new_page()
+                self._start_table(header, widths, bold_label=table.is_facts)
             self._place_row(row, header, widths, bold_label=table.is_facts)
         self.y -= 10.0
 
@@ -346,43 +373,39 @@ def _shortened(text: str, width: float) -> str:
 def _opening_height(blocks: Sequence[Block]) -> float:
     """What must stay on the page of a heading: the headings below it and the start of the first content."""
     height = 0.0
-    for block in blocks:
+    for index, block in enumerate(blocks):
         if isinstance(block, Heading):
             height += _Layout._heading_height(block)
             continue
         if isinstance(block, Table):
-            widths = _column_widths(block)
-            rows = [row.height for row in _wrapped_rows(Table(block.header, block.rows[:8]), widths)]
-            return height + min(sum(rows) + 24.0, PAGE_SPACE * 0.4)
+            picture = _picture_height(blocks[index + 1 :])
+            shown = block if picture else Table(block.header, block.rows[:8])
+            whole = sum(row.height for row in _wrapped_rows(shown, _column_widths(block))) + 24.0 + picture
+            return height + (whole if picture and whole <= PAGE_SPACE * 0.9 else min(whole, PAGE_SPACE * 0.4))
         if isinstance(block, Image):
             return height + IMAGE_HEIGHT
-        return height + 2 * BODY_SIZE * LEADING
+        if not isinstance(block, Paragraph) or not isinstance(blocks[index + 1] if index + 1 < len(blocks) else None, Table):
+            return height + 2 * BODY_SIZE * LEADING
+        height += len(wrap_pdf_text(plain_text(block.text), size=BODY_SIZE, width=PRINTABLE_WIDTH)) * BODY_SIZE * LEADING + 5.0
     return height
 
 
+def _picture_height(blocks: Sequence[Block]) -> float:
+    """Height of the picture that belongs to the table before ``blocks``; 0 without one."""
+    if not blocks or not isinstance(blocks[0], Image):
+        return 0.0
+    image = blocks[0]
+    return image.height * min(IMAGE_WIDTH / image.width, IMAGE_HEIGHT / image.height) + CAPTION_HEIGHT
+
+
 def _column_widths(table: Table) -> list[float]:
-    """Columns that fit their content keep it; the others share what is left."""
     if table.is_facts:
         return [LABEL_WIDTH, PRINTABLE_WIDTH - LABEL_WIDTH]
     natural = [
         max(max(_cell_width(cell, bold=not number) for number, cell in enumerate(column)) + 2 * CELL_PADDING_X + 1, MIN_COLUMN_WIDTH)
         for column in zip(table.header, *table.rows, strict=True)
     ]
-    widths = list(natural)
-    pending = set(range(len(natural)))
-    remaining = PRINTABLE_WIDTH
-    while pending:
-        share = remaining / len(pending)
-        fitting = {column for column in pending if natural[column] <= share}
-        if not fitting:
-            for column in pending:
-                widths[column] = share
-            break
-        remaining -= sum(natural[column] for column in fitting)
-        pending -= fitting
-    else:
-        widths[-1] += remaining
-    return widths
+    return fitted_widths(natural, PRINTABLE_WIDTH)
 
 
 def _cell_width(cell: str, *, bold: bool) -> float:
@@ -425,8 +448,6 @@ def _drawable(text: str) -> bool:
         return False
     return True
 
-
-# --- the file -----------------------------------------------------------------
 
 _FONT_KEYS = {False: "F1", True: "F2"}
 

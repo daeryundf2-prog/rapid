@@ -293,9 +293,9 @@ def normalize_path(path: Path) -> str:
 
 
 def matches_any(value: str, patterns: Sequence[str]) -> bool:
-    name = value.rsplit("/", 1)[-1]
+    parts = value.split("/")
     for pattern in patterns:
         normalized = pattern.lower()
-        if fnmatch.fnmatch(name, normalized) or fnmatch.fnmatch(value, normalized) or normalized in value:
+        if fnmatch.fnmatch(parts[-1], normalized) or fnmatch.fnmatch(value, normalized) or normalized in parts:
             return True
     return False

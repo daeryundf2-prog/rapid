@@ -13,7 +13,6 @@ from .report_document import (
     Bullet,
     Heading,
     Image,
-    Paragraph,
     ReportDocument,
     Table,
     plain_text,

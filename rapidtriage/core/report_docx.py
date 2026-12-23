@@ -17,9 +17,9 @@ from .report_document import (
     Bullet,
     Heading,
     Image,
-    Paragraph,
     ReportDocument,
     Table,
+    fitted_widths,
     plain_text,
     read_report,
 )
@@ -35,8 +35,10 @@ _RULE = "D5DADE"
 _TEXT_WIDTH = 9860
 _LABEL_WIDTH = 1850
 _EMU_PER_TWIP = 635
-_PICTURE_WIDTH = 4500
-_PICTURE_HEIGHT = 3900
+_PICTURE_WIDTH = 4200
+_PICTURE_HEIGHT = 3000
+_KEEP = "<w:keepNext/>"
+_KEPT_ROWS = 25
 _NAMESPACES = (
     'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" '
     'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"'
@@ -87,20 +89,21 @@ def document_xml(report: ReportDocument) -> str:
     )
 
 
-def _block_xml(blocks: Iterable[Block]) -> Iterable[str]:
+def _block_xml(blocks: Sequence[Block]) -> Iterable[str]:
     picture = 0
-    for block in blocks:
+    for block, following in zip(blocks, (*blocks[1:], None), strict=True):
         if isinstance(block, Heading):
             yield _paragraph(block.text, "Title" if block.level == 1 else f"Heading{block.level - 1}")
         elif isinstance(block, Bullet):
             yield _paragraph(block.text, "ListBullet", f'<w:numPr><w:ilvl w:val="{min(block.depth, 2)}"/><w:numId w:val="1"/></w:numPr>')
         elif isinstance(block, Table):
-            yield _table(block)
+            yield _table(block, keep=isinstance(following, Image) and len(block.rows) <= _KEPT_ROWS)
         elif isinstance(block, Image):
             picture += 1
             yield _picture(block, picture)
         else:
-            yield _paragraph(block.text, {"hint": "Remark", "code": "Code"}.get(block.kind, "Normal"), literal=block.kind == "code")
+            keep = _KEEP if isinstance(following, (Table, Bullet)) else ""
+            yield _paragraph(block.text, {"hint": "Remark", "code": "Code"}.get(block.kind, "Normal"), keep, literal=block.kind == "code")
 
 
 def _paragraph(text: str, style: str, properties: str = "", *, literal: bool = False) -> str:
@@ -121,7 +124,7 @@ def _runs(text: str, *, literal: bool = False) -> str:
     )
 
 
-def _table(table: Table) -> str:
+def _table(table: Table, *, keep: bool) -> str:
     widths = [_LABEL_WIDTH, _TEXT_WIDTH - _LABEL_WIDTH] if table.is_facts else _column_widths(table)
     look = 'w:firstRow="0" w:firstColumn="1"' if table.is_facts else 'w:firstRow="1" w:firstColumn="0"'
     header = "" if table.is_facts else _row(table.header, widths, "<w:cantSplit/><w:tblHeader/>")
@@ -132,28 +135,25 @@ def _table(table: Table) -> str:
         + "".join(f'<w:gridCol w:w="{width}"/>' for width in widths)
         + f"</w:tblGrid>{header}"
         # WHY: a row taller than a page (a long evidence note) must be able to continue on the next one.
-        + "".join(_row(cells, widths, "<w:cantSplit/>" if sum(map(len, cells)) < 1500 else "") for cells in table.rows)
-        + '</w:tbl><w:p><w:pPr><w:pStyle w:val="TableGap"/></w:pPr></w:p>'
+        + "".join(_row(cells, widths, "<w:cantSplit/>" if sum(map(len, cells)) < 1500 else "", keep=keep) for cells in table.rows)
+        + f'</w:tbl><w:p><w:pPr><w:pStyle w:val="TableGap"/>{_KEEP if keep else ""}</w:pPr></w:p>'
     )
 
 
 def _column_widths(table: Table) -> list[int]:
-    """Columns as wide as their longest text needs, the long ones sharing what is left."""
-    longest = [
-        max(max((sum(2 if ord(char) > 0x7E else 1 for char in line) for line in plain_text(cell).split("\n")), default=0) for cell in column)
+    natural = [
+        max(sum(175 if ord(char) > 0x7E else 105 for char in line) + 260 for cell in column for line in plain_text(cell).split("\n"))
         for column in zip(table.header, *table.rows, strict=True)
     ]
-    natural = [min(length, 60) * 95 + 260 for length in longest]
-    total = sum(natural)
-    return [max(620, _TEXT_WIDTH * width // total) for width in natural]
+    return [int(width) for width in fitted_widths(natural, _TEXT_WIDTH)]
 
 
-def _row(cells: Sequence[str], widths: Sequence[int], properties: str) -> str:
+def _row(cells: Sequence[str], widths: Sequence[int], properties: str, *, keep: bool = False) -> str:
     return (
         f'<w:tr>{f"<w:trPr>{properties}</w:trPr>" if properties else ""}'
         + "".join(
             f'<w:tc><w:tcPr><w:tcW w:w="{width}" w:type="dxa"/></w:tcPr>'
-            f'{_paragraph("" if plain_text(cell) == BLANK_TEXT else cell, "TableText")}</w:tc>'
+            f'{_paragraph("" if plain_text(cell) == BLANK_TEXT else cell, "TableText", _KEEP if keep else "")}</w:tc>'
             for cell, width in zip(cells, widths, strict=True)
         )
         + "</w:tr>"
@@ -207,14 +207,16 @@ def _styles() -> str:
         name: str, title: str, *, size: float = 10, color: str = _INK, bold: bool = False, before: int = 0, after: int = 100,
         paragraph: str = "", based: str = "Normal", following: str = "Normal", quick: bool = True, outline: int | None = None,
     ) -> str:
+        default = 'w:default="1" ' if name == "Normal" else ""
+        ink = f'<w:color w:val="{color}"/>' if color != _INK else ""
         return (
-            f'<w:style w:type="paragraph" {'w:default="1" ' if name == "Normal" else ""}w:styleId="{name}">'
+            f'<w:style w:type="paragraph" {default}w:styleId="{name}">'
             f'<w:name w:val="{title}"/>'
             + ("" if name == "Normal" else f'<w:basedOn w:val="{based}"/><w:next w:val="{following}"/>')
             + ("<w:qFormat/>" if quick else "")
             + f'<w:pPr>{paragraph}<w:spacing w:before="{before}" w:after="{after}" w:line="264" w:lineRule="auto"/>'
             + (f'<w:outlineLvl w:val="{outline}"/>' if outline is not None else "")
-            + f'</w:pPr><w:rPr>{"<w:b/>" if bold else ""}{f'<w:color w:val="{color}"/>' if color != _INK else ""}<w:sz w:val="{int(size * 2)}"/></w:rPr></w:style>'
+            + f'</w:pPr><w:rPr>{"<w:b/>" if bold else ""}{ink}<w:sz w:val="{int(size * 2)}"/></w:rPr></w:style>'
         )
 
     rule = f'<w:pBdr><w:bottom w:val="single" w:sz="12" w:space="3" w:color="{_INK}"/></w:pBdr>'
@@ -234,7 +236,7 @@ def _styles() -> str:
     return (
         f"{_HEAD}<w:styles {_NAMESPACES}><w:docDefaults><w:rPrDefault><w:rPr>"
         f'<w:rFonts w:ascii="{_FONT}" w:eastAsia="{_FONT}" w:hAnsi="{_FONT}" w:cs="{_FONT}"/><w:color w:val="{_INK}"/><w:sz w:val="20"/>'
-        '<w:lang w:val="ko-KR" w:eastAsia="ko-KR"/></w:rPr></w:rPrDefault><w:pPrDefault/></w:docDefaults>'
+        '<w:lang w:val="en-US" w:eastAsia="ko-KR"/></w:rPr></w:rPrDefault><w:pPrDefault/></w:docDefaults>'
         + style("Normal", "Normal")
         + style("Title", "Title", size=20, bold=True, after=220)
         + style("Heading1", "heading 1", size=14, bold=True, before=460, after=160, paragraph=f"<w:keepNext/>{rule}", outline=0)
@@ -250,6 +252,7 @@ def _styles() -> str:
         + style("Header", "header", size=8, color=_GREY, after=0, paragraph=tab, quick=False)
         + style("Footer", "footer", size=8, color=_GREY, after=0, paragraph=tab, quick=False)
         # WHY: Malgun Gothic draws the backslash of a Windows path as a won sign; an evidence path must read as it is.
+        # Word 16 ignored this font while the document language for Latin text was ko-KR.
         + '<w:style w:type="character" w:styleId="Literal"><w:name w:val="Literal"/><w:rPr>'
         '<w:rFonts w:ascii="Segoe UI" w:hAnsi="Segoe UI" w:cs="Segoe UI"/></w:rPr></w:style>'
         + table_style("ReportTable", "Report Table", first_row)

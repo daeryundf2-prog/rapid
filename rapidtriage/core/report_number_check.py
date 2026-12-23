@@ -8,7 +8,9 @@ listed for a person instead of being trusted. No autoresearcher code is copied.
 Two kinds of numbers:
 
 * **Bound fields** are the count and size lines the report generator writes from
-  the records (``- 검토 항목 수: N``, ``- 크기: N바이트`` of evidence ``5.i``...).
+  the records: the rows ``| 검토 항목 수 | N건 |`` and the size row of an item, tied to
+  the manifest by the citation of the same table. Reports made before that layout
+  (``- 검토 항목 수: N``, ``- 크기: N바이트`` of evidence ``5.i``) are read too.
   A bound field whose number differs from its record is a mismatch: the verdict
   is ``failed``. A record the field needs but that was not given makes the
   verdict ``incomplete``.
@@ -33,7 +35,9 @@ import re
 from collections.abc import Iterator, Mapping
 from decimal import Decimal, InvalidOperation
 
-# WHY: the report labels are the ones case_report.py and korean_report.py write from these source records.
+from .report_evidence import size_text
+
+# WHY: the report labels are the ones report_sections.py writes from these source records; the list form is in delivered reports.
 BOUND_FIELDS: dict[str, tuple[str, tuple[str, ...]]] = {
     "검토 항목 수": ("case", ("summary", "bookmark_count")),
     "검토 완료 항목 수": ("case", ("summary", "bookmark_count")),
@@ -49,6 +53,11 @@ _BOUND_LINE = re.compile(r"^\s*-\s*(?P<label>[^:]+?)\s*:\s*(?P<value>-?[\d,]+(?:
 _EVIDENCE_HEADING = re.compile(r"^###\s+5\.(?P<index>\d+)\.\s")
 _SIZE_LINE = re.compile(r"^\s*-\s*크기\s*:\s*(?P<value>[\d,]+)\s*(?:바이트|bytes)\s*$")
 
+_BOUND_ROW = re.compile(r"^\|\s*(?P<label>[^|]+?)\s*\|\s*(?P<value>-?[\d,]+(?:\.\d+)?)건?\s*\|$")
+_SIZE_ROW = re.compile(r"^\|\s*크기\s*\|\s*(?P<text>(?:[\d.,]+ [KMGT]B \()?(?P<value>[\d,]+)바이트\)?)\s*\|$")
+_CITATION_ROW = re.compile(r"^\|\s*인용 번호\s*\|\s*`(?P<citation>[^`]+)`\s*\|$")
+_NO_CLAIMS = re.compile(r"^(?:<!--|\[img-\d+\]:)")
+
 _CODE_SPAN = re.compile(r"(`+).*?\1")
 _SKIPS = (
     re.compile(r"\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?)?(?:Z|[+-]\d{2}:?\d{2})?"),
@@ -57,6 +66,11 @@ _SKIPS = (
     re.compile(r"[A-Za-z]+-\d+(?:[.-]\d+)*"),
     re.compile(r"\bISO \d+"),
     re.compile(r"제\s*\d+(?:\.\d+)*\s*(?:장|절|조|항|호|부)"),
+    re.compile(r"부록 \d+"),
+    re.compile(r"^\|\s*사건번호\s*\|.*"),
+    re.compile(r"^\|\s*\d+\.\d+\s*\|"),
+    re.compile(r"\d{4}년 \d{1,2}월 \d{1,2}일"),
+    re.compile(r"[\d.,]+ [KMGT]B(?= \([\d,]+바이트\))"),
 )
 _LINE_PREFIX = re.compile(r"^\s*(?:#{1,6}\s+(?:\d+\.)*\d*\.?\s*|\d+\.\s+|[-*+]\s+|>\s*)")
 # WHY: evidence reports put numbers next to Hangul ("47개", "총 47") and Python's \w includes Hangul, so only ASCII word bounds apply.
@@ -86,20 +100,30 @@ def check_report_numbers(markdown: str, records: Mapping[str, object]) -> dict[s
     lines = markdown.splitlines()
     bound_lines: set[int] = set()
     evidence_index: int | None = None
+    open_size: tuple[int, re.Match[str]] | None = None
     for number, line in enumerate(lines, start=1):
         heading = _EVIDENCE_HEADING.match(line)
         if heading:
             evidence_index = int(heading["index"])
             continue
         if line.startswith("#"):
-            evidence_index = None
+            evidence_index = open_size = None
+        size_row, citation = _SIZE_ROW.match(line), _CITATION_ROW.match(line)
+        if size_row:
+            open_size = (number, size_row)
+            continue
+        if citation and open_size is not None:
+            bound.append(_item_size_entry(*open_size, citation["citation"], records))
+            bound_lines.add(open_size[0])
+            open_size = None
+            continue
         size = _SIZE_LINE.match(line)
         if size and evidence_index is not None:
             path = ("items", str(evidence_index - 1), "evidence", "size")
             bound.append(_bound_entry(number, f"크기 (5.{evidence_index})", size["value"], "manifest", path, records))
             bound_lines.add(number)
             continue
-        field = _BOUND_LINE.match(line)
+        field = _BOUND_LINE.match(line) or _BOUND_ROW.match(line)
         if field and field["label"] in BOUND_FIELDS:
             name, path = BOUND_FIELDS[field["label"]]
             bound.append(_bound_entry(number, field["label"], field["value"], name, path, records))
@@ -118,7 +142,7 @@ def check_report_numbers(markdown: str, records: Mapping[str, object]) -> dict[s
     values = list(_record_values(records))
     free: list[dict[str, object]] = result["free"]  # type: ignore[assignment]
     for number, line in enumerate(lines, start=1):
-        if number in bound_lines:
+        if number in bound_lines or _NO_CLAIMS.match(line):
             continue
         for raw, unit in _free_numbers(line):
             source = _find_record(raw, unit, values)
@@ -137,6 +161,18 @@ def check_report_numbers(markdown: str, records: Mapping[str, object]) -> dict[s
     elif result["problems"]:
         result["verdict"] = "incomplete"
     return result
+
+
+def _item_size_entry(line: int, row: re.Match[str], citation: str, records: Mapping[str, object]) -> dict[str, object]:
+    """The size row of the item cited as ``citation``; the rounded size must be the one its bytes give."""
+    items = _descend(records.get("manifest"), ("items",))
+    index = next(
+        (index for index, item in enumerate(items if isinstance(items, list) else ()) if _descend(item, ("bookmark_id",)) == citation), len(items or ())
+    )
+    entry = _bound_entry(line, f"크기 ({citation})", row["value"], "manifest", ("items", str(index), "evidence", "size"), records)
+    if entry["status"] == "match" and row["text"] != size_text(entry["expected"]):
+        entry.update(status="mismatch", reported=row["text"], expected=size_text(entry["expected"]))
+    return entry
 
 
 def _bound_entry(

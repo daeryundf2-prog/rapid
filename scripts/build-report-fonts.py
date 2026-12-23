@@ -44,7 +44,7 @@ SPANS = (
     (0xFF01, 0xFF5E),
 )
 
-# WHY: fontTools raises KeyError on this font's glyphs without variation deltas (same workaround as
+# WHY: fontTools raises KeyError on glyphs of this font format without variation deltas (as in
 # frontend/src/assets/fonts/build_fonts.py).
 subset._dict_subset = lambda table, glyphs: {glyph: table[glyph] for glyph in glyphs if glyph in table}
 
