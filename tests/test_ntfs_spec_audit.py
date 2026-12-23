@@ -777,6 +777,15 @@ class CollectorRowRuleTests(unittest.TestCase):
         rows = collected({"$MFT": mft})
         self.assertEqual([path.rsplit("\\", 1)[-1] for path in flagged_paths(rows, "ntfs.zero_subsecond")], ["svc.exe"])
 
+    def test_copied_files_of_the_inventory_are_counted_not_flagged(self) -> None:
+        """A copy keeps the modified time of its source (CFReDS data leakage image: 19,437 of 59,036 files); less than a second is none."""
+        made, source = synth.ticks(1), synth.BASE_FILETIME - 400 * 86_400 * 10_000_000
+        times = {"copy.txt": (made, source, made, made), "written.txt": (made, made - 5_000_000, made, made), "own.txt": (made,) * 4}
+        specs = [synth.MftSpec(number, names=[(name, synth.WIN32, ROOT)], si_times=si, fn_times=(made,) * 4) for number, (name, si) in enumerate(times.items(), 40)]
+        rows = collected({"$MFT": synth.build_mft([ROOT_RECORD, *specs])})
+        self.assertEqual(flagged_paths(rows, "ntfs.time_inversion"), [])
+        self.assertEqual([row["row"]["details"].get("si_modified_before_created_count") for row in rows][:1], [1])
+
 
 class SetBackTimesTests(unittest.TestCase):
     """Palmbach/Breitinger, DFRWS EU 2020 (doi 10.1016/j.fsidi.2020.300920), 5.3; USN_RECORD_V2.Reason adds up until the file is closed."""

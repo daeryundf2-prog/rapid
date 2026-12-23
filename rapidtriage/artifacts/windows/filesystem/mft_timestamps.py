@@ -36,6 +36,13 @@ def mft_timestamp_validation(attributes: Mapping[str, object]) -> dict[str, obje
     }
 
 
+def si_modified_before_created(record: Mapping[str, object]) -> bool:
+    """$SI modified lies more than a second before $SI created, as in every copy of an older file."""
+    times = mapping_field(mapping_field(record, "standard_information"), "timestamps")
+    created, modified = parse_iso_utc(times.get("created_at")), parse_iso_utc(times.get("modified_at"))
+    return created is not None and modified is not None and (created - modified).total_seconds() > 1
+
+
 def unique_preserve_order_list(values: list[str]) -> list[str]:
     seen: set[str] = set()
     unique: list[str] = []
