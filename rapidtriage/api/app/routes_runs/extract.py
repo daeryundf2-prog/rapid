@@ -16,6 +16,7 @@ from ....core.case_db.run_locator import canonical_run_case
 from ....core.extract import DEFAULT_EXTRACT_MANIFEST_NAME, ExtractError, run_extract
 from ....core.extract_zip import ExtractZipError, verified_extract_zip
 from ....core.jobs import RunJobStore, confined_run_output_dir
+from ....core.local_paths import lexically_within, names_remote_or_device
 from ..finished_runs import get_finished_job
 from ..helpers import allowed_source_roots, served_run_output_dir, server_actor
 from ..models import RunExtractRequest
@@ -33,11 +34,13 @@ def _extract_items(
     if sum(len(row.requested_records) for row in request.rows) > 10000:
         raise HTTPException(status_code=422, detail="선택 행은 한 번에 10,000개까지 가능합니다.")
     for row in request.rows:
+        # WHY: a path in an evidence row is compared by its spelling first and looked up only below a root of the run.
+        local = not names_remote_or_device(row.path) or any(lexically_within(row.path, str(root)) for root in roots)
         try:
-            resolved = Path(row.path).expanduser().resolve()
+            resolved = Path(row.path).expanduser().resolve() if local else None
         except OSError as exc:
             raise HTTPException(status_code=400, detail=str(exc))
-        if not any(resolved.is_relative_to(root) for root in roots):
+        if resolved is None or not any(resolved.is_relative_to(root) for root in roots):
             raise HTTPException(
                 status_code=403,
                 detail=f"path is outside the run's allowed source roots: {row.path}",

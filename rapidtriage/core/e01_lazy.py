@@ -274,7 +274,7 @@ def _launch(extract_dir: Path, early_meta: Mapping[str, object] | None = None) -
     # holding the interpreter lock (os.listdir's FindClose) waits for a ProjFS callback that needs that lock.
     package_root = os.fspath(Path(__file__).resolve().parents[2])
     env = {**os.environ, "PYTHONPATH": os.pathsep.join(filter(None, (package_root, os.environ.get("PYTHONPATH"))))}
-    command = [sys.executable, "-m", "rapidtriage.core.e01_lazy", os.fspath(extract_dir)]
+    command = [sys.executable, "-m", "rapidtriage.core.e01_lazy", os.path.abspath(extract_dir)]
     if early_meta is not None:
         command += [_EARLY_FLAG, json.dumps(dict(early_meta))]
     with (extract_dir.parent / SERVER_LOG_NAME).open("ab") as log:
@@ -284,6 +284,7 @@ def _launch(extract_dir: Path, early_meta: Mapping[str, object] | None = None) -
             stdout=subprocess.PIPE,
             stderr=log,
             env=env,
+            cwd=package_root,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
 

@@ -18,6 +18,7 @@ from ..artifact_store import attach_artifact_record_contracts
 from ..collection_scope import current_scope
 from ..collector_errors import collector_error_entry, parser_error_reason_summary
 from ..eventlog_channels import EVENTLOG_KIND, ChannelCounter
+from ..files import guarded_evidence_root
 from ..input_root import InputRoot, resolve_input_root
 from ..mediascan_engine import ScannedImageRecord, image_row_id, register_build
 from ..provider_progress import ProviderMessageSink
@@ -132,8 +133,9 @@ def run_artifact_collection(
             media_refs[len(artifacts) - 1] = reference
 
     try:
+        root = guarded_evidence_root(input_root.root_path)
         with collection_index.scratch_outside(input_root.root_path):
-            items = collect_cached(collector, input_root.root_path) if use_cache else collector.collect(input_root.root_path)
+            items = collect_cached(collector, root) if use_cache else collector.collect(root)
             for item in items:
                 append_item(item)
             del items

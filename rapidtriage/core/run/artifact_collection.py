@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import datetime as dt
-import multiprocessing
 import time
 from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import (
@@ -39,6 +38,7 @@ from .artifact_processes import (
     artifact_processes_enabled,
     collect_in_worker,
     merge_scope_records,
+    worker_context,
 )
 from .artifact_processes import cancel_events as artifact_cancel_events
 from .artifact_processes import init_worker as init_artifact_worker
@@ -197,7 +197,7 @@ class _ArtifactStage:
     def collect_queued(self) -> None:
         """Run the queued providers on the worker pool until every one has an output."""
         progress = self.progress
-        spawn = multiprocessing.get_context("spawn")
+        spawn = worker_context()
         cancel_events = (
             artifact_cancel_events((item.kind for item in self.pending), spawn)
             if self.use_processes and progress is not None

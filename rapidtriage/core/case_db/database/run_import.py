@@ -13,6 +13,7 @@ from ...artifact_profiles import iter_artifact_output_row_views
 from ...artifact_store import read_jsonl_artifacts, validate_artifact_record
 from ...docs import OFFICE_SEARCH_TEXT_KINDS, OFFICE_SEARCH_TEXT_VERSION
 from ...docs.archive_members import split_member_path
+from ...local_paths import names_remote_or_device
 from ...recovery import (
     is_deleted_candidate_kind,
     is_recovered_candidate_kind,
@@ -665,7 +666,8 @@ class RunImports:
         resolved = self._resolved_path_keys.get(path)
         if resolved is None:
             try:
-                resolved = normalize_path_for_db(os.path.realpath(path))
+                # WHY: an event path is evidence text and is compared by its spelling, not looked up on this computer.
+                resolved = "" if names_remote_or_device(path) else normalize_path_for_db(os.path.realpath(path))
             except (OSError, ValueError):
                 resolved = ""
             if len(self._resolved_path_keys) < RESOLVED_PATH_CACHE_LIMIT:

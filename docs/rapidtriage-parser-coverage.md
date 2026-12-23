@@ -100,7 +100,7 @@ Validation package coverage now exposes #81 known-answer test manifests, #82 par
 
 ### Explorer taskbar records
 
-Run `python -m rapidtriage artifacts EVIDENCE_ROOT --kind windows-registry --output registry.json` with the output outside the evidence root. All four built-in run profiles include this collector. The evidence tree exposes counters under execution and pins under registry.
+Run `rapidtriage artifacts EVIDENCE_ROOT --kind windows-registry --output registry.json` with the output outside the evidence root. All four built-in run profiles include this collector. The evidence tree exposes counters under execution and pins under registry.
 
 * `execution-feature-usage` carries the original application or button identifier and the cumulative count for its subkey. AppSwitched tracks focus changes, AppLaunch launches from a pinned application, ShowJumpView jump-list openings, AppBadgeUpdated badge changes and TrayButtonClicked built-in button clicks. [FeatureUsage observations](https://www.crowdstrike.com/en-us/blog/how-to-employ-featureusage-for-windows-10-taskbar-forensics/)
 * `registry-taskband-pin` identifies the source value, zero-based frame index and payload span within that value. Favorites contains item ID lists. FavoritesResolve carries Shell Links. The application field prefers a decoded AppUserModelID and otherwise holds the target. Relative targets stay relative. Both values may describe the same pin. [Favorites and FavoritesResolve framing in a public pinning tool](https://github.com/Freenitial/Pin-Taskbar/blob/main/Pin-Taskbar.ps1) · [Published Favorites framing](https://www.everything365.online/2023/07/21/deploy-a-customized-windows-11-taskbar-that-allows-users-to-change-the-pinned-apps/) · [Shell Link specification](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-shllink/16cb4ca1-9339-4d0c-a68d-bf1d6cc0f943)
@@ -112,7 +112,7 @@ The Taskband decoder admits values up to 16 MiB and examines at most 4,096 frame
 
 ### Linux login accounting
 
-Run `python -m rapidtriage artifacts EVIDENCE_ROOT --kind linux-system --output linux.json` with the output outside the evidence root. All four built-in run profiles include this collector.
+Run `rapidtriage artifacts EVIDENCE_ROOT --kind linux-system --output linux.json` with the output outside the evidence root. All four built-in run profiles include this collector.
 
 | Kind | Evidence-root paths | Interpretation |
 | --- | --- | --- |

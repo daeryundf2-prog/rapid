@@ -53,7 +53,7 @@ def open_sqlite_viewer_snapshot(
     never finishes; the progress handler interrupts the running statement so
     the request thread is released.
     """
-    with open_sqlite_snapshot(source_path, provenance=provenance) as connection:
+    with open_sqlite_snapshot(source_path, provenance=provenance, recursive_views=True) as connection:
         seconds = SQLITE_VIEWER_BUDGET_SECONDS
         budget = SqliteViewerBudget(seconds)
         connection.set_progress_handler(lambda: 1 if budget.expired() else 0, PROGRESS_OPCODES)

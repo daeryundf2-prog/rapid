@@ -70,8 +70,8 @@ Point either collector at the root of a mounted evidence volume or a directory
 export that preserves its paths. Write the results outside the evidence root.
 
 ```bash
-python -m rapidtriage artifacts ./mac-export --kind macos-knowledgec --output ./knowledgec.json
-python -m rapidtriage artifacts ./linux-export --kind linux-journald --output ./journald.json
+rapidtriage artifacts ./mac-export --kind macos-knowledgec --output ./knowledgec.json
+rapidtriage artifacts ./linux-export --kind linux-journald --output ./journald.json
 ```
 
 **macOS activity.** The collector looks for

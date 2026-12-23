@@ -19,7 +19,7 @@ else:
 
 from ..core.report_grade import as_list
 from ..core.sqlite_snapshot import open_sqlite_snapshot, sqlite_snapshot_reference
-from ._shared import dict_or_empty
+from ._shared import dict_or_empty, plist_text
 from .ai_agent_editor import DB_BYTES, VALUE_BYTES, database_bytes
 from .ai_agent_records import TEXT_LIMIT, executable, listed, ms, reference, stamped
 
@@ -200,7 +200,7 @@ def service(src, doc):
         yield listed(src.row("service", service_label=doc.get("Label"),
                              command_line=argv[4] if wrapped else executable(argv),
                              environment_file=argv[3] if wrapped else "",
-                             run_at_load=str(doc.get("RunAtLoad", "")).lower()),
+                             run_at_load=plist_text(doc.get("RunAtLoad")).lower()),
                      "env_names", list(dict_or_empty(doc.get("EnvironmentVariables"))))
         return
     if not isinstance(doc, str) or "[Service]" not in doc:

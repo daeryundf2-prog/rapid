@@ -12,6 +12,8 @@ import sys
 from pathlib import Path
 from typing import List, Optional
 
+from . import module_command, module_environment
+
 VIDEO_EXTS = {".mp4", ".mov", ".avi", ".mkv", ".mts", ".m2ts", ".ts"}
 
 
@@ -117,7 +119,7 @@ def collect_videos(src_root: Path, dest_root: Path) -> int:
 
 def run_renamer(dest_root: Path, profiles: List[str], strict_ocr: bool, prefer_start: bool,
                 workers: int, max_ocr: int, extra_args: List[str]) -> int:
-    base_cmd = [sys.executable, "-m", "dashcam_tools.rename", "--dir", str(dest_root), "--workers", str(workers),
+    base_cmd = [*module_command("rename"), "--dir", str(dest_root), "--workers", str(workers),
                 "--max-ocr-per-run", str(max_ocr)]
     if strict_ocr:
         base_cmd.append("--strict-ocr")
@@ -131,7 +133,7 @@ def run_renamer(dest_root: Path, profiles: List[str], strict_ocr: bool, prefer_s
     for prof in profiles:
         cmd = base_cmd + ["--profile", prof]
         print("[renamer]", " ".join(cmd))
-        completed = subprocess.run(cmd, check=False)
+        completed = subprocess.run(cmd, check=False, env=module_environment())
         if completed.returncode != 0:
             failures += 1
             print(f"[error] renamer failed for profile {prof}: exit {completed.returncode}", file=sys.stderr)

@@ -59,6 +59,20 @@ def local_path_problem(text: str) -> str | None:
     return None
 
 
+def names_remote_or_device(text: str) -> bool:
+    """Whether ``text`` names a share or a device instead of a local file (``\\\\server\\share``, ``\\\\?\\``, ``\\\\.\\``).
+
+    Lexical only: the file system is not asked.
+    """
+    return os.name == "nt" and text.lstrip().replace("/", _BACKSLASH).startswith((_BACKSLASH * 2, "\\??\\"))
+
+
+def lexically_within(path: str, root: str) -> bool:
+    """Whether ``path`` is ``root`` or lies under it by its spelling alone; the file system is not asked."""
+    keys = [_without_extended_prefix(os.path.normcase(os.path.abspath(text))) for text in (root, path)]
+    return _contains(*keys)
+
+
 def configured_root_entries(env: str) -> list[str]:
     """Entries of ``env`` (an os.pathsep list): quotes stripped; relative/UNC/``~`` entries ignored with a warning."""
     entries: list[str] = []

@@ -25,6 +25,7 @@ from .constants import (
     EMAIL_RE,
     EMAIL_REQUIRED_TOOLS_BY_FORMAT,
     EMLX_METADATA_ITEM_LIMIT,
+    EMLX_METADATA_TOTAL_ITEM_LIMIT,
     EMLX_TRAILER_PARSE_LIMIT,
     HEX_ENTRY_NAME,
     MAILDIR_HEADER_PROBE_BYTES,
@@ -274,17 +275,21 @@ def emlx_trailer_metadata(trailer: bytes) -> dict[str, object]:
     if len(trailer) > EMLX_TRAILER_PARSE_LIMIT:
         return {"trailer_format": "not-parsed-size-limit"}
     try:
-        parsed = plistlib.loads(trailer)
+        metadata = json_safe_plist(plistlib.loads(trailer), [EMLX_METADATA_TOTAL_ITEM_LIMIT])
     except (ValueError, ExpatError, OverflowError, TypeError):
         return {"trailer_format": "unparsed"}
-    return {"trailer_format": "apple-property-list", "trailer_metadata": json_safe_plist(parsed)}
+    return {"trailer_format": "apple-property-list", "trailer_metadata": metadata}
 
 
-def json_safe_plist(value: object) -> object:
+def json_safe_plist(value: object, left: list[int]) -> object:
+    """``value`` as JSON-safe data; raises ``ValueError`` once more than ``left[0]`` values were converted."""
+    left[0] -= 1
+    if left[0] < 0:
+        raise ValueError("property list holds too many values")
     if isinstance(value, dict):
-        return {str(key): json_safe_plist(item) for key, item in list(value.items())[:EMLX_METADATA_ITEM_LIMIT]}
+        return {str(key): json_safe_plist(item, left) for key, item in list(value.items())[:EMLX_METADATA_ITEM_LIMIT]}
     if isinstance(value, list):
-        return [json_safe_plist(item) for item in value[:EMLX_METADATA_ITEM_LIMIT]]
+        return [json_safe_plist(item, left) for item in value[:EMLX_METADATA_ITEM_LIMIT]]
     if isinstance(value, bytes):
         return {"bytes_hex": value[:EMAIL_ATTACHMENT_PREVIEW_BYTES].hex(), "length": len(value)}
     if isinstance(value, (str, int, float, bool)):

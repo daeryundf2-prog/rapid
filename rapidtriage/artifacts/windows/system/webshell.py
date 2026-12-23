@@ -613,7 +613,7 @@ def parse_iis_application_host_config(root: Path, config_path: Path) -> dict[str
                         "application_pool": app_pool,
                         "virtual_path": virtual_directory.attrib.get("path", ""),
                         "physical_path": physical_path,
-                        "resolved_physical_path": str(resolve_iis_physical_path(root, physical_path)),
+                        "resolved_physical_path": str(resolve_iis_physical_path(root, physical_path) or ""),
                     }
                 )
         site_profile["applications"] = applications
@@ -630,18 +630,20 @@ def parse_iis_application_host_config(root: Path, config_path: Path) -> dict[str
     return profile
 
 
-def resolve_iis_physical_path(root: Path, physical_path: str) -> Path:
+def resolve_iis_physical_path(root: Path, physical_path: str) -> Path | None:
+    """Folder below the evidence root; ``None`` for a network share, whose files are not part of the evidence."""
     value = physical_path.replace("/", "\\")
     lowered = value.lower()
+    if lowered.startswith("\\\\"):
+        return None
     if lowered.startswith("%systemdrive%\\"):
         return root / value.split("\\", 1)[1].replace("\\", "/")
+    if lowered.startswith(("%systemroot%\\", "%windir%\\")):
+        return root / "Windows" / value.split("\\", 1)[1].replace("\\", "/")
     drive_match = re.match(r"^[A-Za-z]:\\(?P<rest>.*)", value)
     if drive_match:
         return root / drive_match.group("rest").replace("\\", "/")
-    candidate = Path(physical_path)
-    if candidate.is_absolute():
-        return candidate
-    return root / physical_path.replace("\\", "/")
+    return root / value.lstrip("\\").replace("\\", "/")
 
 
 def webshell_evidence_spans(text: str, terms: Sequence[str], *, limit: int = 50) -> list[dict[str, object]]:

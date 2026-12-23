@@ -45,6 +45,7 @@ ATTACHMENT_HASH_BASIS = {
 # Apple Mail .emlx trailer (XML property list of Mail flags/dates/ids); larger trailers are hashed only.
 EMLX_TRAILER_PARSE_LIMIT = 1024 * 1024
 EMLX_METADATA_ITEM_LIMIT = 200
+EMLX_METADATA_TOTAL_ITEM_LIMIT = 10_000
 EMAIL_RE = re.compile(rb"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
 SUBJECT_RE = re.compile(rb"(?:Subject|SUBJECT)\s*:\s*([^\r\n]{1,240})")
 EMAIL_NATIVE_CAPABILITIES = {

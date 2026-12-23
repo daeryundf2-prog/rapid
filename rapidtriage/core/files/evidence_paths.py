@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import fnmatch
 import glob
 import io
@@ -9,7 +10,7 @@ import os
 import re
 import stat as stat_module
 import sys
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from pathlib import Path
 from typing import NamedTuple
 
@@ -452,6 +453,53 @@ class _SnapshotPath(type(Path())):  # type: ignore[misc]
             cached = _on_demand_tree_path(self) or str(super().resolve(strict=strict))
             scope.resolves[key] = cached
         return type(self)(cached)
+
+
+def guarded_evidence_root(root: Path) -> Path:
+    """``root`` for a collector, with the link rule of the evidence walks (``RootLinkGuard``) on every path made from it.
+
+    A path behind a link that leaves ``root`` counts as missing. ``/``, ``joinpath``, ``iterdir`` and ``glob`` keep the
+    type, so the rule holds below ``root``.
+    """
+    guard = RootLinkGuard(root)
+
+    class _GuardedPath(type(Path())):  # type: ignore[misc]
+        __slots__ = ()
+
+        def _inside(self) -> bool:
+            return guard.allows(self)
+
+        def stat(self, *, follow_symlinks: bool = True):  # type: ignore[override]
+            if follow_symlinks and not self._inside():
+                raise FileNotFoundError(errno.ENOENT, "link leaves the evidence root", str(self))
+            return super().stat(follow_symlinks=follow_symlinks)
+
+        def open(self, *args: object, **kwargs: object):  # type: ignore[override]
+            if not self._inside():
+                raise FileNotFoundError(errno.ENOENT, "link leaves the evidence root", str(self))
+            return super().open(*args, **kwargs)
+
+        def exists(self, *args: object, **kwargs: object) -> bool:  # type: ignore[override]
+            return self._inside() and super().exists(*args, **kwargs)
+
+        def is_file(self, *args: object, **kwargs: object) -> bool:  # type: ignore[override]
+            return self._inside() and super().is_file(*args, **kwargs)
+
+        def is_dir(self, *args: object, **kwargs: object) -> bool:  # type: ignore[override]
+            return self._inside() and super().is_dir(*args, **kwargs)
+
+        def iterdir(self) -> Iterator[Path]:  # type: ignore[override]
+            if not self._inside():
+                raise FileNotFoundError(errno.ENOENT, "link leaves the evidence root", str(self))
+            return super().iterdir()
+
+        def glob(self, *args: object, **kwargs: object) -> Iterator[Path]:  # type: ignore[override]
+            return (path for path in super().glob(*args, **kwargs) if guard.allows(path))
+
+        def rglob(self, *args: object, **kwargs: object) -> Iterator[Path]:  # type: ignore[override]
+            return (path for path in super().rglob(*args, **kwargs) if guard.allows(path))
+
+    return _GuardedPath(root)
 
 
 def _on_demand_tree_path(path: Path) -> str | None:

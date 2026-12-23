@@ -3,8 +3,8 @@
 Select **macOS 통합 로그** in a run plan or use the `macos-unified-log` artifact kind. Supply an offline `.logarchive` directory, an evidence root containing archives, or an extracted volume with `private/var/db/diagnostics` and its sibling `private/var/db/uuidtext`. Select their common parent to make both raw trees accessible. The collector resolves sidecars within each store and skips symbolic links.
 
 ```sh
-python -m rapidtriage artifacts ./evidence --kind macos-unified-log --output ./unified.json
-python -m rapidtriage timeline ./evidence --artifacts ./unified.json --output ./timeline.json
+rapidtriage artifacts ./evidence --kind macos-unified-log --output ./unified.json
+rapidtriage timeline ./evidence --artifacts ./unified.json --output ./timeline.json
 ```
 
 ## Reading an event
@@ -35,7 +35,7 @@ Generate the four-event fixture in a new directory. It includes an uncompressed 
 
 ```sh
 python -m tests.unified_log_fixture ./sample.logarchive
-python -m rapidtriage artifacts ./sample.logarchive --kind macos-unified-log --output ./sample.json
+rapidtriage artifacts ./sample.logarchive --kind macos-unified-log --output ./sample.json
 ```
 
 ## Format attribution

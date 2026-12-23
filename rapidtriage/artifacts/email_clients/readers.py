@@ -52,9 +52,11 @@ def _existing_dir(directory: Path) -> list[Path]:
 def _walk(root: Path, limit: int = MAX_WALK_FILES) -> Iterator[Path]:
     count = 0
     for directory, dirnames, filenames in os.walk(root, followlinks=False):
-        dirnames.sort(key=str.lower)
+        # WHY: paths made from ``root`` keep the link rule of the evidence walks, which os.walk does not have.
+        base = root / os.path.relpath(directory, root)
+        dirnames[:] = sorted((name for name in dirnames if (base / name).is_dir()), key=str.lower)
         for name in sorted(filenames, key=str.lower):
-            yield Path(directory) / name
+            yield base / name
             count += 1
             if count >= limit:
                 return

@@ -1,6 +1,36 @@
 import os
+import sys
+
+if sys.argv[:1] == ["-m"] and sys.path and not getattr(sys.flags, "safe_path", False):
+    # WHY: modules come from the installation, not from the working folder, which may hold evidence; a source checkout
+    # keeps its own root. With safe_path set the first entry is the standard library and stays.
+    _checkout = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    if os.path.normcase(os.path.realpath(sys.path[0])) != os.path.normcase(os.path.realpath(_checkout)):
+        del sys.path[0]
+
+import ctypes
+import shutil
 
 from .core.image_io import IMAGE_MAX_PIXELS
+
+if sys.platform == "win32":
+    # WHY: tools and libraries are found through PATH and the system folders only, as on the other platforms, so the
+    # result for the same evidence does not depend on the folder the program is started in.
+    os.environ["NoDefaultCurrentDirectoryInExePath"] = "1"
+    ctypes.WinDLL("kernel32").SetDllDirectoryW("")
+    _stdlib_which = shutil.which
+
+    def _which(cmd, mode=os.F_OK | os.X_OK, path=None):
+        """``shutil.which`` with the lookup rule of Python 3.12."""
+        if os.path.dirname(cmd):
+            return _stdlib_which(cmd, mode, path)
+        folders = os.environ.get("PATH", os.defpath) if path is None else path
+        # WHY: Python 3.11 adds the working folder (often the evidence) first unless the path names it: name it last, refuse a hit there.
+        found = _stdlib_which(cmd, mode, os.pathsep.join([folders, os.curdir]))
+        return None if found is not None and os.path.dirname(found) == os.curdir else found
+
+    if sys.version_info < (3, 12):
+        shutil.which = _which
 
 __all__ = ["cli"]
 __version__ = "0.2.0"

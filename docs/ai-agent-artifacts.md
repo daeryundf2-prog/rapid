@@ -3,7 +3,7 @@
 Point the collector at a mounted or exported evidence directory containing the profile trees. Select a kind with the normal artifacts command.
 
 ```sh
-python -m rapidtriage artifacts ./sample-evidence --kind codex-cli --output ./artifacts-codex-cli.json
+rapidtriage artifacts ./sample-evidence --kind codex-cli --output ./artifacts-codex-cli.json
 ```
 
 The execution section of the evidence tree includes these kinds. Seizure, fraud, hacking and recovery runs schedule them.

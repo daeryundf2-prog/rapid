@@ -11,7 +11,7 @@ from xml.parsers.expat import ExpatError
 from ..core.models import ArtifactRecord
 from ..core.sqlite_snapshot import DatabaseCopy
 from ._coverage import collect_homes, without_repeated_refusals
-from ._shared import file_hashes, hashed_source_or_refusal, regex_candidates
+from ._shared import file_hashes, hashed_source_or_refusal, plist_text, regex_candidates
 from ._walk import iter_evidence_paths, sorted_evidence_files
 from .windows.browser import (
     build_browser_artifacts,
@@ -571,8 +571,8 @@ def collect_launch_agent_dir(path: Path, *, owner: str) -> Iterable[ArtifactReco
                 "source_path": str(plist_path.resolve()),
                 "source_hashes": source_hashes,
                 "owner": owner,
-                "label": str(details.get("Label") or plist_path.stem),
-                "program": str(details.get("Program") or ""),
+                "label": plist_text(details.get("Label")) or plist_path.stem,
+                "program": plist_text(details.get("Program")),
                 "program_arguments": list_strings(details.get("ProgramArguments")),
                 "run_at_load": bool(details.get("RunAtLoad", False)),
                 "modified_at": path_modified_at(plist_path),
@@ -709,10 +709,8 @@ def parse_launch_agent_plist(data: bytes) -> dict[str, object]:
 
 def list_strings(value: object) -> list[str]:
     if isinstance(value, list):
-        return [str(item) for item in value if item]
-    if value:
-        return [str(value)]
-    return []
+        return [text for item in value if item and (text := plist_text(item))]
+    return [text] if (text := plist_text(value)) else []
 
 
 def isoformat_from_macos_absolute(value: object) -> str:
