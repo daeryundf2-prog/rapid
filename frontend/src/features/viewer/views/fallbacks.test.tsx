@@ -358,6 +358,44 @@ describe("server-masked previews say so in every text view", () => {
     expect(screen.getByText("reader")).toBeTruthy();
   });
 
+  it("saves one attachment, then shows the SHA-256 the server sent with its bytes", async () => {
+    const calls: string[] = [];
+    installFetch({
+      "source-email-attachment": (url) => {
+        calls.push(url.search);
+        return new Response("bytes", {
+          headers: {
+            "content-disposition": "attachment; filename*=UTF-8''%EA%B3%84%EC%95%BD.docx",
+            "x-rapidtriage-sha256": "ab".repeat(32),
+            "x-rapidtriage-recorded": "yes",
+          },
+        });
+      },
+    });
+    const message = {
+      index: 2,
+      subject: "계약",
+      attachments: [{ index: 3, filename: "계약.docx", size: 5 }],
+    };
+    render(
+      <EmailView
+        runId="run-1"
+        preview={preview({ email: { messages: [message] } })}
+        terms={[]}
+        onCopy={() => undefined}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "계약.docx 저장" }));
+    expect(await screen.findByText(`sha256 ${"ab".repeat(32)}`)).toBeTruthy();
+    expect(calls).toHaveLength(1);
+    const query = new URLSearchParams(calls[0]);
+    expect([query.get("message_index"), query.get("attachment_index"), query.get("download")]).toEqual([
+      "2",
+      "3",
+      "1",
+    ]);
+  });
+
   it("one mail: its time in the display zone with the raw header beside it, nothing said twice", () => {
     useAppStore.getState().setTimezone("Asia/Seoul");
     const raw = "Mon, 05 Jan 2026 00:30:00 +0000";

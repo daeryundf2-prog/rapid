@@ -5,7 +5,7 @@
 // routes_reports.py `BookmarkCreateRequest`). Only fields the viewer reads are
 // typed; the payloads carry many more profile fields.
 
-import { api, apiResponse } from "./client";
+import { api, apiResponse, type DownloadedFile, downloadFileWithDigest } from "./client";
 
 // ---------------------------------------------------------------------------
 // Shapes
@@ -626,6 +626,24 @@ export function fetchEmailAttachment(
       message_index: messageIndex,
       attachment_index: attachmentIndex,
     })}`,
+  );
+}
+
+export function saveEmailAttachment(
+  runId: string,
+  path: string,
+  messageIndex: number,
+  attachmentIndex: number,
+  fallbackName: string,
+): Promise<DownloadedFile> {
+  return downloadFileWithDigest(
+    `${runBase(runId)}/source-email-attachment?${query({
+      path,
+      message_index: messageIndex,
+      attachment_index: attachmentIndex,
+      download: 1,
+    })}`,
+    fallbackName,
   );
 }
 

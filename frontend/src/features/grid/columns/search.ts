@@ -131,7 +131,13 @@ const INDEX_OMITTED = "색인에 없는 필드";
 function indexTypeLabel(raw: RawRow): string {
   if (raw.matched_attachment) return "메일 첨부";
   const fields = isRecord(raw.fields) ? raw.fields : {};
-  return mailItemLabel(fields.item_kind) ?? artifactTypeLabel(str(raw.artifact_type)) ?? "";
+  const type = str(raw.artifact_type);
+  const documentKind = raw.collection === "docs" && /^document-(\w+)$/.exec(type)?.[1];
+  return (
+    mailItemLabel(fields.item_kind) ??
+    artifactTypeLabel(type) ??
+    (documentKind ? `${documentKind.toUpperCase()} 문서` : "")
+  );
 }
 
 /**
@@ -144,7 +150,7 @@ function indexRow(raw: RawRow): GridRow {
   const collection = HIT_COLLECTIONS.find((id) => id === raw.collection) ?? "search";
   const kind = strOrNull(raw.kind) ?? undefined;
   const locator = str(raw.locator);
-  const path = strOrNull(raw.path);
+  const path = strOrNull(raw.source_path) ?? strOrNull(raw.path);
   const hashes = isRecord(raw.hashes) ? raw.hashes : {};
   const matched = Array.isArray(raw.matched) ? raw.matched.map((m) => (isRecord(m) ? str(m.term) : "")) : [];
   const hit = {

@@ -110,6 +110,11 @@ export function useRowRestore({
         }
       }
     }
+    if (idx === null && routeSort) {
+      if (isLoading) return;
+      const loaded = loadedRows.findIndex((row) => row.rowKey === targetKey);
+      if (loaded >= 0) idx = loaded;
+    }
     if (idx === null) {
       restoredRow.current = true;
       return;

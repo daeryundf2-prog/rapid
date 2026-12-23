@@ -1,6 +1,10 @@
+import type { ServerSort } from "../../../contracts/collection";
+
 export const UNTITLED_MAIL = "제목 없는 메일";
 
 const MESSAGE_TYPES: ReadonlySet<string> = new Set(["email-message", "cloud-mail"]);
+
+export const MAIL_DEFAULT_SORT: ServerSort = { key: "timestamp", order: "asc" };
 
 export function isMailMessage(type: string | null | undefined): boolean {
   return MESSAGE_TYPES.has(type ?? "");

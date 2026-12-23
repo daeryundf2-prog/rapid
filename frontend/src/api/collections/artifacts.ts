@@ -80,6 +80,7 @@ export async function fetchArtifactsPage(
       flags,
       channels,
       q,
+      sort,
     );
   }
   if (kind) {
@@ -210,6 +211,7 @@ async function fetchArtifactKindsPage(
   flags?: FlagFilter,
   channels?: ChannelQuery,
   textQuery?: string,
+  sort?: ServerSort,
 ): Promise<RawPage> {
   const all = await artifactKindCounts(runId, signal);
   const allowed = new Set(restrict(all.map(([k]) => k)));
@@ -231,6 +233,7 @@ async function fetchArtifactKindsPage(
       flags,
       channels,
       textQuery,
+      sort,
     );
   }
   if (filter) {

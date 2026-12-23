@@ -18,6 +18,7 @@ export const TIME_KEYS = [
   "normalized_time",
   "created_at",
   "target_modified_at",
+  "sent_at",
 ];
 
 /**

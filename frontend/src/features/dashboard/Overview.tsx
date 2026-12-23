@@ -1,4 +1,4 @@
-import { type ReactNode, useId } from "react";
+import { Fragment, type ReactNode, useId } from "react";
 import type { ReviewCounts } from "../../api/caseDb";
 import type { CaseDetail } from "../../api/cases";
 import type { BriefingLine, BriefingRoute, BriefingSeverity } from "../../api/dashboard";
@@ -223,109 +223,168 @@ function FigureList({
   onOpenNode: (node: TreeModelNode) => void;
   onOpenReview: (status?: ReviewStatus) => void;
 }) {
+  const { openCollection } = useRoute();
   const verdicts = verdictCount(review);
   const busiest = activity.busiest;
   const undetermined = histogram.data?.zone_undetermined_events ?? 0;
-  const busiestText = !events
-    ? { value: "없음", pop: "시각이 있는 이벤트가 없습니다" }
-    : histogram.isError
-      ? { value: "—", pop: "날짜별 활동을 불러오지 못했습니다" }
-      : !busiest
-        ? { value: "…", pop: "날짜별 활동을 불러오는 중입니다" }
-        : {
-            value: activity.busiestHour
-              ? `${clock(activity.busiestHour.startMs)}~${clock(activity.busiestHour.endMs - 60_000)}`
-              : busiest.label,
-            pop: `${busiest.label} · ${formatCount(activity.busiestHour?.count ?? busiest.count)}건 (전체 ${formatCount(activity.total)}건의 ${activity.total ? Math.round(((activity.busiestHour?.count ?? busiest.count) / activity.total) * 100) : 0}%)${undetermined ? ` · 시간대 미확정 ${formatCount(undetermined)}건 제외` : ""}`,
-          };
+  const busiestText = histogram.isError
+    ? { value: "—", pop: "날짜별 활동을 불러오지 못했습니다" }
+    : !busiest
+      ? { value: "…", pop: "날짜별 활동을 불러오는 중입니다" }
+      : {
+          value: activity.busiestHour
+            ? `${clock(activity.busiestHour.startMs)}~${clock(activity.busiestHour.endMs - 60_000)}`
+            : busiest.label,
+          pop: `${busiest.label} · ${formatCount(activity.busiestHour?.count ?? busiest.count)}건 (전체 ${formatCount(activity.total)}건의 ${activity.total ? Math.round(((activity.busiestHour?.count ?? busiest.count) / activity.total) * 100) : 0}%)${undetermined ? ` · 시간대 미확정 ${formatCount(undetermined)}건 제외` : ""}`,
+        };
+  const isEmpty = (card: QuestionCard) => card.count === 0;
+  const names = (listed: QuestionCard[]) =>
+    listed.map((card) => ({
+      id: card.id,
+      label: card.gap === "partial" ? `${card.label}(일부만 처리)` : card.label,
+      reason: card.node.disabledReason,
+      onOpen: () => onOpenNode(card.node),
+    }));
+  const none = [
+    ...names(cards.filter((card) => isEmpty(card) && !card.gap)),
+    ...(events === 0
+      ? [
+          {
+            id: "timeline",
+            label: "타임라인",
+            reason: "시각이 있는 이벤트가 없습니다",
+            onOpen: () => openCollection("timeline"),
+          },
+        ]
+      : []),
+  ];
+  const notProcessed = names(cards.filter((card) => isEmpty(card) && card.gap));
   return (
-    <ul className="dash-figures" aria-label="질문별 첫 답">
-      {cards.map((card) => {
-        const count =
-          card.count === undefined
-            ? "…"
-            : card.count === UNKNOWN_COUNT
-              ? "건수 미상"
-              : typeof card.count === "number"
-                ? formatCount(card.count)
-                : card.count;
-        const reason = card.node.disabledReason;
-        // WHY: a disabled card tells assistive tech why through its visible line (no evidence of that kind in this run).
-        const reasonId = reason ? `${headingId}-${card.id}-reason` : undefined;
-        return (
-          <li key={card.id}>
+    <>
+      <ul className="dash-figures" aria-label="질문별 첫 답">
+        {cards
+          .filter((card) => !isEmpty(card))
+          .map((card) => {
+            const count =
+              card.count === undefined
+                ? "…"
+                : card.count === UNKNOWN_COUNT
+                  ? "건수 미상"
+                  : typeof card.count === "number"
+                    ? formatCount(card.count)
+                    : card.count;
+            const reason = card.node.disabledReason;
+            // WHY: a disabled card tells assistive tech why through its visible line (no evidence of that kind in this run).
+            const reasonId = reason ? `${headingId}-${card.id}-reason` : undefined;
+            return (
+              <li key={card.id}>
+                <button
+                  data-testid="overview-figures.button.question"
+                  type="button"
+                  className="dash-figure"
+                  disabled={Boolean(reason)}
+                  onClick={() => onOpenNode(card.node)}
+                  aria-label={`${card.label} ${count}건 (${reason ?? card.population}) 열기`}
+                  aria-describedby={reasonId}
+                >
+                  <span className="dash-figure-value">{count}</span>
+                  <span className="dash-figure-label">{card.label}</span>
+                  <span className="dash-figure-pop" id={reasonId}>
+                    {reason ?? card.population}
+                  </span>
+                </button>
+              </li>
+            );
+          })}
+        {events === 0 ? null : (
+          <li>
             <button
-              data-testid="overview-figures.button.question"
+              data-testid="overview-figures.button.busiest"
               type="button"
               className="dash-figure"
-              disabled={Boolean(reason)}
-              onClick={() => onOpenNode(card.node)}
-              aria-label={`${card.label} ${count}건 (${reason ?? card.population}) 열기`}
-              aria-describedby={reasonId}
+              disabled={!busiest}
+              onClick={() => {
+                const range = activity.busiestHour ?? busiest;
+                if (range) openRange(range.startMs, range.endMs);
+              }}
+              aria-label={`가장 붐빈 시각 ${busiestText.value} (${busiestText.pop}) 타임라인 열기`}
+              aria-describedby={busiest ? undefined : `${headingId}-busiest-reason`}
             >
-              <span className="dash-figure-value">{count}</span>
-              <span className="dash-figure-label">{card.label}</span>
-              <span className="dash-figure-pop" id={reasonId}>
-                {reason ?? card.population}
+              <span className="dash-figure-value is-time">{busiestText.value}</span>
+              <span className="dash-figure-label">가장 붐빈 시각</span>
+              <span className="dash-figure-pop" id={busiest ? undefined : `${headingId}-busiest-reason`}>
+                {busiestText.pop}
               </span>
             </button>
           </li>
-        );
-      })}
-      <li>
-        <button
-          data-testid="overview-figures.button.busiest"
-          type="button"
-          className="dash-figure"
-          disabled={!busiest}
-          onClick={() => {
-            const range = activity.busiestHour ?? busiest;
-            if (range) openRange(range.startMs, range.endMs);
-          }}
-          aria-label={`가장 붐빈 시각 ${busiestText.value} (${busiestText.pop}) 타임라인 열기`}
-          aria-describedby={busiest ? undefined : `${headingId}-busiest-reason`}
-        >
-          <span className="dash-figure-value is-time">{busiestText.value}</span>
-          <span className="dash-figure-label">가장 붐빈 시각</span>
-          <span className="dash-figure-pop" id={busiest ? undefined : `${headingId}-busiest-reason`}>
-            {busiestText.pop}
-          </span>
-        </button>
-      </li>
-      {verdicts > 0 ? (
-        <li className="dash-figure is-marks">
-          <span className="dash-figure-value">{formatCount(verdicts)}</span>
-          <span className="dash-figure-label">판정</span>
-          <span className="dash-figure-pop">이 처리 작업에서 판정한 항목</span>
-          <ul className="dash-figure-breakdown" aria-label="판정 내역">
-            {MARK_ROWS.map((row) => (
-              <li key={row.status}>
+        )}
+        {verdicts > 0 ? (
+          <li className="dash-figure is-marks">
+            <span className="dash-figure-value">{formatCount(verdicts)}</span>
+            <span className="dash-figure-label">판정</span>
+            <span className="dash-figure-pop">이 처리 작업에서 판정한 항목</span>
+            <ul className="dash-figure-breakdown" aria-label="판정 내역">
+              {MARK_ROWS.map((row) => (
+                <li key={row.status}>
+                  <button
+                    data-testid="overview-figures.button.on-open"
+                    type="button"
+                    className="dash-link"
+                    onClick={() => onOpenReview(row.status)}
+                    aria-label={`${row.label} ${formatCount(review?.by_status?.[row.status] ?? 0)}건 검토 보드에서 열기`}
+                  >
+                    {row.label}{" "}
+                    <span className="num">{formatCount(review?.by_status?.[row.status] ?? 0)}</span>
+                  </button>
+                </li>
+              ))}
+              <li>
                 <button
-                  data-testid="overview-figures.button.on-open"
+                  data-testid="overview-figures.button.on-open-2"
                   type="button"
                   className="dash-link"
-                  onClick={() => onOpenReview(row.status)}
-                  aria-label={`${row.label} ${formatCount(review?.by_status?.[row.status] ?? 0)}건 검토 보드에서 열기`}
+                  onClick={() => onOpenReview("include-in-report")}
+                  aria-label={`보고서 포함 ${formatCount(review?.report_candidates ?? 0)}건 검토 보드에서 열기`}
                 >
-                  {row.label} <span className="num">{formatCount(review?.by_status?.[row.status] ?? 0)}</span>
+                  보고서 포함 <span className="num">{formatCount(review?.report_candidates ?? 0)}</span>
                 </button>
               </li>
-            ))}
-            <li>
-              <button
-                data-testid="overview-figures.button.on-open-2"
-                type="button"
-                className="dash-link"
-                onClick={() => onOpenReview("include-in-report")}
-                aria-label={`보고서 포함 ${formatCount(review?.report_candidates ?? 0)}건 검토 보드에서 열기`}
-              >
-                보고서 포함 <span className="num">{formatCount(review?.report_candidates ?? 0)}</span>
-              </button>
-            </li>
-          </ul>
-        </li>
-      ) : null}
-    </ul>
+            </ul>
+          </li>
+        ) : null}
+      </ul>
+      <NameLine label="기록 없음" items={none} />
+      <NameLine label="처리하지 않음" items={notProcessed} />
+    </>
+  );
+}
+
+function NameLine({
+  label,
+  items,
+}: {
+  label: string;
+  items: { id: string; label: string; reason?: string; onOpen: () => void }[];
+}) {
+  if (!items.length) return null;
+  return (
+    <p className="dash-name-line">
+      {label}:{" "}
+      {items.map((item, index) => (
+        <Fragment key={item.id}>
+          {index ? ", " : ""}
+          <button
+            data-testid="overview-figures.button.name"
+            type="button"
+            className="dash-link"
+            title={item.reason}
+            onClick={item.onOpen}
+          >
+            {item.label}
+          </button>
+        </Fragment>
+      ))}
+    </p>
   );
 }
 

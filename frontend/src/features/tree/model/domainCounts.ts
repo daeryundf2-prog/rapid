@@ -334,10 +334,12 @@ export const NO_CHANNEL_COUNTS_REASON =
 export const NO_INVENTORY_REASON =
   "이 처리 작업의 파일 출력에는 인벤토리가 없습니다 — 선택한 범주의 후보만 기록되었습니다";
 
+export const PROVIDER_NOT_RUN = "제공자 ";
+
 const SKIP_STATUS_LABEL: Record<string, string> = {
-  skipped: "제공자 건너뜀",
-  "failed-isolated": "제공자 실패",
-  failed: "제공자 실패",
+  skipped: `${PROVIDER_NOT_RUN}건너뜀`,
+  "failed-isolated": `${PROVIDER_NOT_RUN}실패`,
+  failed: `${PROVIDER_NOT_RUN}실패`,
   partial: "일부만 수집",
 };
 

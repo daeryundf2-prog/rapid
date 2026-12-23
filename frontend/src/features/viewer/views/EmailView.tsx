@@ -1,9 +1,12 @@
 import { useState } from "react";
+import { announce } from "../../../a11y";
 import {
+  type EmailAttachment,
   type EmailAttachmentPackage,
   type EmailMessage,
   fetchEmailAttachment,
   type SourcePreview,
+  saveEmailAttachment,
 } from "../../../api/viewer";
 import { useTimezone } from "../../../state/hooks";
 import { formatGridTime } from "../../../utils/time";
@@ -43,6 +46,7 @@ export function EmailView({ runId, preview, terms, onCopy, selection }: EmailVie
       Number(diagnostics.message_size_truncated_count || 0) > 0,
   );
   const [packages, setPackages] = useState<Record<string, EmailAttachmentPackage | string>>({});
+  const [saving, setSaving] = useState<string | null>(null);
   const [showAll, setShowAll] = useState(false);
   const { timezone } = useTimezone();
   const single = messages.length === 1;
@@ -66,6 +70,30 @@ export function EmailView({ runId, preview, terms, onCopy, selection }: EmailVie
       if (citation) onCopy(citation, "첨부 인용을 복사했습니다.");
     } catch (error) {
       setPackages((current) => ({ ...current, [key]: errorText(error) }));
+    }
+  };
+
+  const saveAttachment = async (messageIndex: number, attachment: EmailAttachment) => {
+    const key = `${messageIndex}:${attachment.index}`;
+    setSaving(key);
+    try {
+      const saved = await saveEmailAttachment(
+        runId,
+        preview.path,
+        messageIndex,
+        attachment.index,
+        attachment.filename || `첨부 ${attachment.index}`,
+      );
+      if (saved.sha256) {
+        setPackages((current) => ({ ...current, [key]: { hashes: { sha256: saved.sha256 as string } } }));
+      }
+      announce(
+        `첨부를 저장했습니다: ${saved.filename}${saved.recorded ? "" : ". 내보내기 기록은 남기지 못했습니다"}`,
+      );
+    } catch (error) {
+      setPackages((current) => ({ ...current, [key]: errorText(error) }));
+    } finally {
+      setSaving(null);
     }
   };
 
@@ -221,6 +249,7 @@ export function EmailView({ runId, preview, terms, onCopy, selection }: EmailVie
                 {(message.attachments || []).map((attachment) => {
                   const key = `${message.index}:${attachment.index}`;
                   const pkg = packages[key];
+                  const shownHash = pkg && typeof pkg !== "string" ? pkg.hashes?.sha256 : undefined;
                   return (
                     <li key={key}>
                       <span>
@@ -228,8 +257,19 @@ export function EmailView({ runId, preview, terms, onCopy, selection }: EmailVie
                       </span>
                       <small>
                         {attachment.content_type} · {formatBytes(attachment.size)}
-                        {attachment.sha256 ? ` · sha256 ${attachment.sha256.slice(0, 16)}…` : ""}
+                        {attachment.sha256 && !shownHash
+                          ? ` · sha256 ${attachment.sha256.slice(0, 16)}…`
+                          : ""}
                       </small>
+                      <button
+                        type="button"
+                        className="viewer-button"
+                        disabled={saving !== null}
+                        aria-label={`${attachment.filename || `첨부 ${attachment.index}`} 저장`}
+                        onClick={() => saveAttachment(message.index, attachment)}
+                      >
+                        {saving === key ? "저장 중" : "저장"}
+                      </button>
                       <button
                         type="button"
                         className="viewer-button"
@@ -238,9 +278,7 @@ export function EmailView({ runId, preview, terms, onCopy, selection }: EmailVie
                         첨부 인용 복사
                       </button>
                       {typeof pkg === "string" ? <small className="viewer-error">실패: {pkg}</small> : null}
-                      {pkg && typeof pkg !== "string" && pkg.hashes?.sha256 ? (
-                        <small className="mono">sha256 {pkg.hashes.sha256}</small>
-                      ) : null}
+                      {shownHash ? <small className="mono viewer-break">sha256 {shownHash}</small> : null}
                     </li>
                   );
                 })}

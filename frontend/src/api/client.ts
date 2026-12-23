@@ -204,8 +204,18 @@ export function downloadNameFromDisposition(disposition: string, fallbackName: s
   return safe || fallbackName;
 }
 
+export interface DownloadedFile {
+  filename: string;
+  sha256: string | null;
+  recorded: boolean;
+}
+
 /** Fetch an authenticated file (the token header cannot ride on a plain link) and hand it to the browser as a download. */
 export async function downloadFile(path: string, fallbackName: string): Promise<string> {
+  return (await downloadFileWithDigest(path, fallbackName)).filename;
+}
+
+export async function downloadFileWithDigest(path: string, fallbackName: string): Promise<DownloadedFile> {
   const response = await apiResponse(path);
   const disposition = response.headers.get("content-disposition") || "";
   const filename = downloadNameFromDisposition(disposition, fallbackName);
@@ -219,5 +229,9 @@ export async function downloadFile(path: string, fallbackName: string): Promise<
   anchor.click();
   anchor.remove();
   setTimeout(() => URL.revokeObjectURL(url), 60_000);
-  return filename;
+  return {
+    filename,
+    sha256: response.headers.get("x-rapidtriage-sha256"),
+    recorded: response.headers.get("x-rapidtriage-recorded") === "yes",
+  };
 }

@@ -1,4 +1,5 @@
-import { MAIL_CATEGORY, MAIL_TYPE_OF_KIND } from "../categories";
+import { MAIL_CATEGORY } from "../../../contracts/collection";
+import { MAIL_TYPE_OF_KIND } from "../categories";
 import { targetKey } from "../domains";
 import { a } from "../domains/targets";
 import { UNKNOWN_COUNT } from "./analysisCounts";
