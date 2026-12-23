@@ -7,7 +7,10 @@ import unittest
 from unittest import mock
 
 from rapidtriage.artifacts.windows.ese import iter_utf16le_runs
-from rapidtriage.artifacts.windows.filesystem.values import extract_ascii_strings, extract_utf16_strings
+from rapidtriage.artifacts.windows.filesystem.values import (
+    extract_ascii_strings,
+    extract_utf16_strings,
+)
 from rapidtriage.core import text_runs
 
 

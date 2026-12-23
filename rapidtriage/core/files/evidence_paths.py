@@ -18,7 +18,12 @@ from typing import NamedTuple
 from .. import collection_index
 from ..collection_scope import CollectionScope, current_scope, scopes
 from ..e01_lazy import lazy_requested
-from ..link_safe_walk import RootLinkGuard, entry_is_directory_link, info_is_link, iter_files_no_links
+from ..link_safe_walk import (
+    RootLinkGuard,
+    entry_is_directory_link,
+    info_is_link,
+    iter_files_no_links,
+)
 from ..native_engines import collection_index_enabled
 from ..read_ahead import read_ahead
 from .categories import (
