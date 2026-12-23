@@ -1014,6 +1014,8 @@
 
 ### Fixed
 
+- Two extractions requested in the same moment shared one folder, and the record of the first was replaced.
+  Each extraction has its own folder and record now.
 - Folders copied out of an image kept no time of their own, yet the user profile row showed the time of
   the copy as `profile_modified_at`, and web shell candidates showed access and change times of the copy.
   These fields are empty for image input now.
