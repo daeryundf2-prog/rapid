@@ -414,3 +414,46 @@ The CFReDS answer sheet lists 12 e-mails for this OST. Rapid shows 11 of them in
 Cyclic encoding, damaged files and Korean code page 949 strings are covered by synthetic mailboxes only (`tests/pst_builder.py`): no public sample with them was found.
 
 A generated Unicode mailbox of 25,000 messages (318 MB, 3,000 attachments) took 43 s for the rows with a peak of 68 MB (65 MB before the read), and 74 s for the document stage with a peak of 101 MB (its list holds one entry per item), on Windows with Python 3.12 and one thread.
+
+## USB sticks, camera cards and discs (FAT, exFAT, UDF, ISO 9660)
+
+On 2026-12-23 the built-in readers (`rapidtriage/core/e01_native`) extracted public images without Sleuth Kit on the PATH. The result was compared with the Sleuth Kit 4.15.0 listing and content (`mmls`, `fsstat`, `fls -r -p -m`, `icat`, `icat -r` for deleted files) of the same image. Files were paired by the position of their directory entry, so a wrong name or a missing entry shows as a difference.
+
+Sources, checked against the publisher's hash (image 1 of the last item has none):
+
+- NIST CFReDS Data Leakage Case removable media 1 (exFAT), 2 (FAT32) and 3 (CD-R, UDF 2.01).
+- Digital Corpora `nps-2009-canon2` generations 1 to 6 and `nps-2013-canon1` (camera cards, FAT12 and FAT16), and the 2009 M57-Patents sticks `jo-work`, `jo-favorites` and `terry-work` (FAT16 and FAT32, written by macOS).
+- Digital Forensics Tool Testing images 1 (extended partitions), 2, 5, 6 and 9 (FAT12 and FAT16).
+
+### NIST Data Leakage removable media
+
+| Medium | Published answer | SHA-1 equal to the published seed files, before | After |
+| --- | --- | ---: | ---: |
+| 1, exFAT | 5 documents | 5 | 5 |
+| 2, FAT32, quick formatted | 17 deleted documents | 0 | 17 |
+| 3, CD-R with UDF 2.01 | 17 deleted documents, one of them recovered only in part | 0 (the disc was refused) | 17 |
+
+"Before" is the first version of the built-in reader. On medium 3 the 17 documents come from the older file tables the disc still holds, so they have their names, folders and times. Those tables also show that the folders were renamed (for example `technical review` to `tr`) before the files were deleted.
+
+### Item by item against Sleuth Kit
+
+| Compared value | Equal | Files |
+| --- | ---: | ---: |
+| Partition list (17 images) | 17 | 17 |
+| Deleted or not | 7,363 | 7,363 |
+| Modification, access and creation time as stored | 7,363 | 7,363 |
+| Size | 7,362 | 7,363 |
+| Name | 7,356 | 7,363 |
+| Content (SHA-256) | 7,205 | 7,363 |
+
+- Names: Rapid shows the long name of six deleted files where Sleuth Kit shows the 8.3 name, and names one deleted exFAT entry that Sleuth Kit lists as `OrphanFile` with size 0.
+- Content: 156 files are deleted ones that Rapid lists without content. In 91 another file holds the first cluster, 41 are old names of renamed files, 23 belong to a folder of an earlier format, and one has no recorded location. `icat -r` writes the clusters another file holds now in those cases.
+- Content: two deleted files differ. Rapid ends them where a newer file has overwritten them; `icat -r` passes over the newer file in one and writes 512 bytes of the other. The camera images show how far such recovery can be trusted, because the lost pictures are known from an earlier generation: of 12 recovered pictures, seven are equal to the original in both tools and five hold other data in both.
+- Sleuth Kit lists one more entry, an empty deleted file in a fragment of an old root folder (image 1).
+- Rapid writes out the two files hidden behind volume label entries (image 9); their MD5 values are the published ones.
+- Image 6: the three unfragmented deleted files have the published MD5. The three fragmented ones have the MD5 the publisher gives for tools that assume contiguous storage.
+- Sleuth Kit drops the hundredths of a second and the UTC offsets that exFAT records. Rapid keeps both.
+
+UDF 1.02, 1.50, 2.00, 2.01, 2.50 and ISO 9660 with Joliet names were also read from images written by the Windows disc writer (IMAPI2): all files were equal to their sources, Korean names included. Sleuth Kit does not read UDF.
+
+Not covered by a public image: a multisession ISO 9660 disc, a quick-formatted exFAT stick, DVD-RAM and packet-written CD-RW, and cards larger than 4 GB. The first two are covered by synthetic tests only.

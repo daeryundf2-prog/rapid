@@ -103,7 +103,8 @@ th { background: var(--soft); }
 <tr><td>폴더, 마운트한 이미지의 드라이브</td><td>예</td><td>없음</td></tr>
 <tr><td>E01, Ex01</td><td>예</td><td>없음. 나뉜 조각 파일(<code>.E02</code> 등)은 같은 폴더에 두고 첫 파일을 고릅니다</td></tr>
 <tr><td>RAW (<code>.dd</code>, <code>.img</code>, <code>.raw</code>, <code>.001</code>)</td><td>예</td><td>없음. Sleuth Kit이 설치되어 있으면 그 도구를 씁니다</td></tr>
-<tr><td>ISO, DMG, WIM</td><td>도구가 있을 때</td><td>7-Zip 명령줄 도구(<code>7z</code>). ISO는 <code>bsdtar</code>도 가능</td></tr>
+<tr><td>CD·DVD 이미지 (E01, RAW, <code>.iso</code>)</td><td>예</td><td>없음. UDF와 ISO 9660 디스크를 읽습니다</td></tr>
+<tr><td>DMG, WIM</td><td>도구가 있을 때</td><td>7-Zip 명령줄 도구(<code>7z</code>)</td></tr>
 <tr><td>VMDK, VHD, VHDX, VDI, QCOW2</td><td>도구가 있을 때</td><td><code>qemu-img</code>와 Sleuth Kit</td></tr>
 <tr><td>ZIP, AD1, L01, AFF4, 모바일 백업(<code>.ab</code>, <code>.ufd</code>)</td><td>아니요</td><td>압축을 풀거나 전용 도구로 내보낸 폴더를 추가</td></tr>
 </tbody>
@@ -111,8 +112,12 @@ th { background: var(--soft); }
 <ul>
 <li>외부 도구는 제품에 들어 있지 않습니다. 설치한 뒤 Windows의 PATH에 등록해야 합니다. 프로그램 폴더의 <code>check-rapidtriage.bat</code>를 두 번 누르면 인식 여부를 봅니다.</li>
 <li>바로 처리할 수 없는 증거는 <strong>등록만</strong>으로 저장되고 이유가 표시됩니다. 처리 작업은 시작되지 않습니다.</li>
-<li>E01은 한 번에 파티션 하나를 처리하며, 지원하는 파티션 중 가장 큰 것을 고릅니다. 다른 파티션을 보려면 <strong>고급 옵션</strong>의 <strong>E01 파티션 시작 섹터 (비우면 자동)</strong>에 번호를 적습니다. 도구를 설치하지 않았을 때는 NTFS, FAT12/16/32, exFAT 파티션을 읽습니다. NTFS가 있으면 NTFS를 먼저 고르고, 처리하지 않은 파티션을 보고서에 적습니다.</li>
-<li>USB·SD 카드(FAT, exFAT)를 읽는 기능은 시험용으로 만든 이미지로만 확인했고, 실제 카드 이미지로는 확인하지 않았습니다. exFAT 결과는 다른 도구와 비교하지 못했습니다. 중요한 증거라면 파일 목록과 해시를 다른 도구의 결과와 대조하세요. FAT의 파일 시각에는 시간대 기록이 없습니다.</li>
+<li>E01은 한 번에 파티션 하나를 처리하며, 지원하는 파티션 중 가장 큰 것을 고릅니다. 다른 파티션을 보려면 <strong>고급 옵션</strong>의 <strong>E01 파티션 시작 섹터 (비우면 자동)</strong>에 번호를 적습니다. 도구를 설치하지 않았을 때는 NTFS, FAT12/16/32, exFAT 파티션과 UDF, ISO 9660 디스크를 읽습니다. NTFS가 있으면 NTFS를 먼저 고르고, 처리하지 않은 파티션을 보고서에 적습니다.</li>
+<li>USB·SD 카드(FAT, exFAT)를 읽는 기능은 공개된 실제 USB·카메라 카드 이미지 17개, 파일 7,363개로 Sleuth Kit과 비교했습니다. 삭제 여부와 시각은 모두 같았고, 이름과 내용은 문서에 적은 일부만 달랐습니다. NIST가 공개한 유출 사건 이미지에서는 exFAT USB의 문서 5개와 빠른 포맷한 FAT32 USB의 삭제 문서 17개를 모두 원본과 같은 내용으로 복구했습니다. 실제 exFAT 이미지는 1개만 확인했습니다.</li>
+<li>FAT에서 삭제된 파일의 내용은 추정입니다. 원본을 아는 카메라 이미지로 확인하니 복구한 사진 12장 가운데 7장만 원본과 같았습니다. 보고서에 쓰기 전에 파일을 열어 내용을 확인하세요.</li>
+<li>FAT의 파일 시각에는 시간대 기록이 없습니다. 파일 목록과 타임라인에 <strong>현지(미확정)</strong>로 표시하고 다른 시간대로 바꾸지 않습니다. 접근 시각은 날짜만 있습니다.</li>
+<li>삭제된 파일은 파일 목록의 <strong>삭제</strong> 열에 <strong>삭제됨</strong>으로 표시하고, 원래 위치는 <strong>삭제 전 경로</strong> 열에 적습니다. 빠른 포맷한 카드에서 나온 폴더는 이름이 남지 않아 <strong>이름 없는 삭제 폴더</strong>와 번호로 적습니다.</li>
+<li>CD-R처럼 한 번만 쓰는 디스크에서는 지운 파일도 디스크에 남은 이전 기록에서 이름, 시각, 내용을 그대로 복구합니다. NIST 유출 사건의 CD-R에서 삭제 문서 17개를 모두 원본과 같은 내용으로 복구했습니다. 여러 번 고쳐 쓰는 CD-RW, DVD-RW, DVD-RAM 가운데 일부는 읽지 못하며, 이때 이유를 표시합니다.</li>
 <li>BitLocker 등으로 잠긴 볼륨은 풀지 않습니다. 권한 있는 도구로 해제한 이미지나 폴더를 넣으세요.</li>
 </ul>
 <p><strong>해시 검증</strong>을 켜면 파일 증거의 MD5, SHA-1, SHA-256을 계산합니다. E01은 이미지 파일 자체의 해시이므로 수집 기록의 매체 해시와 값이 다릅니다. 폴더는 해시를 계산하지 않습니다.</p>
