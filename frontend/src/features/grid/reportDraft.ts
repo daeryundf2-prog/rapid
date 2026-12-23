@@ -1,6 +1,6 @@
 import type { ExportContext } from "../../api/reviewTools";
 import type { GridRow } from "../../contracts/collection";
-import { shownPath } from "../../state/evidenceView";
+import { citedPath } from "../../state/evidenceView";
 import { preciseTimeOf } from "../../utils/time";
 import { type CatalogFamily, type FamilyCatalog, familyForType } from "../flags/catalog";
 import { flagCitation, isProvisional, rowFlags } from "../flags/flags";
@@ -422,7 +422,7 @@ export function draftRow(row: GridRow, runId: string, context?: ExportContext, c
       scalar(d.device_name) ||
       scalar(d.device_id) ||
       unknown,
-    path: path ? shownPath(path, runId) : unknown,
+    path: path ? citedPath(path, runId) : unknown,
     location: locator || unknown,
     digest: hashes(row, d, source),
     provenance: join(
@@ -437,7 +437,7 @@ export function draftRow(row: GridRow, runId: string, context?: ExportContext, c
       board ? pair("산출물 위치", join(scalar(f.sourceCommand), scalar(f.pointer))) : "",
       pair("원행 산출물", sourceRecord.output),
       pair("원행 번호", sourceRecord.row_index),
-      pair("목록 경로", row.sourcePath && row.sourcePath !== path ? shownPath(row.sourcePath, runId) : null),
+      pair("목록 경로", row.sourcePath && row.sourcePath !== path ? citedPath(row.sourcePath, runId) : null),
       pair("파서", parserVersionOf(row)),
       pair("계열표", catalogVersion),
     ),

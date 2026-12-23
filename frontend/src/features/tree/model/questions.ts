@@ -81,7 +81,7 @@ export const TREE_QUESTIONS: ReadonlyArray<{
     caption: "사진 파일",
     icon: "image",
     source: "domain:media:media-images",
-    members: ["domain:media:media-images-carved"],
+    members: ["domain:media:media-images", "domain:media:media-images-carved"],
   },
   {
     id: "docs",
@@ -132,7 +132,6 @@ export const TREE_QUESTIONS: ReadonlyArray<{
 ];
 
 const DELETED_FILES_CAPTION = "삭제된 파일";
-export const DAMAGED_ONLY = "손상된 기록만 있음";
 
 export function findTreeNode(nodes: readonly TreeModelNode[], id: string): TreeModelNode | undefined {
   for (const node of nodes) {
@@ -184,7 +183,7 @@ export function questionNodes(tree: RunTree | undefined, pool: readonly TreeMode
           ? `${caption} 없음. ${remark}`
           : (source?.disabledReason ?? NO_DATA_REASON)
         : undefined;
-    const marker = empty && remark ? DAMAGED_ONLY : waiting ? source?.marker : undefined;
+    const marker = waiting ? source?.marker : undefined;
     return {
       id: `question:${question.id}`,
       label: question.label,

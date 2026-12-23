@@ -51,6 +51,7 @@ export function BundleHash({ runId }: { runId: string }) {
 export function ExportHistory({ runId }: { runId: string }) {
   const { timezone } = useTimezone();
   const history = useExportHistory(runId);
+  const last = useExportCount((s) => s.last);
   if (history.isPending) return <CardLoading />;
   if (history.isError) return <CardError error={history.error} />;
   const entries = history.data.exports;
@@ -61,6 +62,11 @@ export function ExportHistory({ runId }: { runId: string }) {
       </p>
     );
   }
+  const made =
+    last?.runId === runId
+      ? (entries.find((entry) => entry.type === last.kind && entry.name === last.file) ??
+        entries.find((entry) => entry.type === last.kind))
+      : undefined;
   return (
     <table className="data-table" aria-label="내보내기 이력">
       <thead>
@@ -76,11 +82,17 @@ export function ExportHistory({ runId }: { runId: string }) {
       </thead>
       <tbody>
         {entries.map((entry) => (
-          <tr key={`${entry.type}:${entry.name}`}>
+          <tr
+            key={`${entry.type}:${entry.name}`}
+            {...(entry === made
+              ? { className: "selected", ref: (row) => row?.scrollIntoView?.({ block: "nearest" }) }
+              : {})}
+          >
             <td>{entry.label || entry.type}</td>
             <td className="mono break-all">{entry.name}</td>
             <td>{formatTimestamp(entry.created_at, timezone)}</td>
             <td>
+              {entry === made ? "방금 내보냄 · " : ""}
               {entry.status}
               {typeof entry.item_count === "number" ? ` · ${formatCount(entry.item_count)}건` : ""}
             </td>

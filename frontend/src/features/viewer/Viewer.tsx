@@ -337,7 +337,7 @@ export function Viewer({ drawer = false }: { drawer?: boolean } = {}) {
         )}
       </div>
       {target && row ? <DetailContext row={row} runId={target.runId} /> : null}
-      <DeletedNotice row={row} />
+      <DeletedNotice row={row} target={target} />
       {/* 특이사항 (U-F4): the row's flags with their evidence, above the tabs (every mode). */}
       {/* Keyed by row: each row starts with its own default (open for A), never the last row's toggle. */}
       <FlagBanner key={row?.rowKey ?? key ?? "none"} row={row} />

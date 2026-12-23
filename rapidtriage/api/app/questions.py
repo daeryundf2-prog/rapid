@@ -20,8 +20,7 @@ TypeCounts = Mapping[str, Mapping[str, int]]
 class ArtifactQuestion:
     """A question answered by the rows of some artifact types, whatever collector wrote them.
 
-    ``damaged``: files that should have held an answer but cannot be read, by what they are called. Those
-    types are listed with the answers only when ``types`` has them too."""
+    ``damaged``: files that should have held an answer but cannot be read, by what they are called."""
 
     id: str
     types: tuple[str, ...]
@@ -77,7 +76,7 @@ QUESTIONS = (
         ),
     ),
     ArtifactQuestion("hidden", TRACES_OF_DELETION),
-    ArtifactQuestion("photo", ("media-image", "media-image-unreadable"), (("읽을 수 없는 사진", ("media-image-unreadable",)),)),
+    ArtifactQuestion("photo", ("media-image",), (("읽을 수 없는 사진", ("media-image-unreadable",)),)),
     ArtifactQuestion("download", ("browser-download", "macos-browser-history-downloads", "zone-identifier")),
 )
 MAIL_KINDS = {"email": "email-message", "email-clients": "email-message", "cloud-export": "cloud-mail"}
@@ -101,13 +100,8 @@ def _artifact_rows(counts: TypeCounts, types: tuple[str, ...]) -> dict[str, obje
 
 
 def _damaged(question: ArtifactQuestion, counts: TypeCounts, answers: int) -> str:
-    found = [(label, number) for label, types in question.damaged if (number := _count(counts, types))]
-    if not found:
-        return ""
-    text = ", ".join(f"{label} {number:,}개" for label, number in found)
-    if set(question.damaged[0][1]) <= set(question.types):
-        return f"{text} 포함"
-    return "" if answers else f"{text}만 있음"
+    found = [f"{label} {number:,}개" for label, types in question.damaged if (number := _count(counts, types))]
+    return f"{', '.join(found)}{'는 별도' if answers else '만 있음'}" if found else ""
 
 
 def _mail(counts: TypeCounts) -> dict[str, object]:

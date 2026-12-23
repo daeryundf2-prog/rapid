@@ -1,8 +1,11 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { getReviewCounts } from "../../api/caseDb";
+import { getCaseNotes } from "../../api/dashboard";
 import { getReportTemplates } from "../../api/reports";
+import { fetchWhoami } from "../../api/support";
 import { pushToast } from "../../components/toastStore";
+import { useReviewerName } from "../review/author";
 import { caseLinkOf } from "./caseLink";
 import { ErrorText } from "./ErrorText";
 import {
@@ -38,7 +41,22 @@ export function ReportDialog({
   const [title, setTitle] = useState("");
   // A case run pre-fills 사건 번호 and 분석자 from its case (AXIOM adoption E1).
   const [caseNumber, setCaseNumber] = useState(() => caseLinkOf(runId)?.caseNumber ?? "");
-  const [investigator, setInvestigator] = useState(() => caseLinkOf(runId)?.examiner ?? "");
+  const reviewer = useReviewerName((s) => s.name);
+  const names = useQuery({
+    queryKey: ["report-investigator", runId],
+    queryFn: async () => {
+      const [notes, who] = await Promise.all([
+        getCaseNotes(runId as string).catch(() => null),
+        fetchWhoami().catch(() => null),
+      ]);
+      return notes?.examiner || who?.actor || "";
+    },
+    enabled: Boolean(runId),
+    retry: false,
+  });
+  const [typed, setInvestigator] = useState<string | null>(null);
+  // Whoever the case names, else whoever the marks of this console are recorded under.
+  const investigator = typed ?? (caseLinkOf(runId)?.examiner || names.data || reviewer);
   const [organization, setOrganization] = useState(() => caseLinkOf(runId)?.organization ?? "");
   const [requester, setRequester] = useState(() => caseLinkOf(runId)?.requester ?? "");
   const [template, setTemplate] = useState(DEFAULT_REPORT_TEMPLATE);
@@ -63,7 +81,10 @@ export function ReportDialog({
         template,
         meta: { title, caseNumber, investigator, ...(expert ? { organization, requester } : {}) },
       }),
-    onSuccess: (name) => onNotice?.(`${name} 내려받기를 요청했습니다.`),
+    onSuccess: (name) => {
+      onNotice?.(`${name} 내려받기를 요청했습니다.`);
+      onClose();
+    },
     onError: (error) => {
       pushToast(`내보내기 실패: ${error instanceof Error ? error.message : "알 수 없는 오류"}`, "error");
     },

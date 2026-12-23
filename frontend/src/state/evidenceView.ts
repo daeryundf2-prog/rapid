@@ -6,6 +6,7 @@ import {
   type EvidenceView,
   evidencePath,
   evidenceView,
+  locateInEvidence,
   recoveredName,
   storedPathText,
 } from "../utils/evidencePath";
@@ -54,6 +55,16 @@ function viewOf(runId: string | null | undefined): EvidenceView | undefined {
 /** A stored path as it is shown, copied and cited; `runId` defaults to the open run. */
 export function shownPath(stored: string, runId?: string | null): string {
   return evidencePath(stored, viewOf(runId));
+}
+
+/** The stored path is the extracted copy of a deleted file. */
+export function isRecovered(stored: string | null | undefined, runId?: string | null): boolean {
+  return Boolean(stored && locateInEvidence(stored, viewOf(runId))?.recovered);
+}
+
+/** `shownPath` for text that leaves the console: it also says that the file was deleted. */
+export function citedPath(stored: string, runId?: string | null): string {
+  return shownPath(stored, runId) + (isRecovered(stored, runId) ? " (삭제된 파일)" : "");
 }
 
 /** `name` (a title taken from `stored`) with the original name when the file was recovered. */

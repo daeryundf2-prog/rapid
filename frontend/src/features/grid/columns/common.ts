@@ -209,7 +209,7 @@ export const col = {
       minWidth: 200,
       presets,
       value: (r) => (r.sourcePath ? shownPath(r.sourcePath) : null),
-      render: (r) => pathCell(r.sourcePath),
+      render: (r) => pathCell(r.sourcePath, r.fields.deletion === "deleted"),
     };
   },
   timestamp(width = 170, presets: ColumnSpec["presets"] = ["analysis", "compact"]): ColumnSpec {

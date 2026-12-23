@@ -21,7 +21,11 @@ export function MiddlePath({
   if (!parts || !path) return null;
   return (
     <span className={`mid-path${className ? ` ${className}` : ""}`} title={path}>
-      {parts.head ? <span className="mid-path-head">{parts.head}</span> : null}
+      {parts.head ? (
+        <span className="mid-path-head" data-long={parts.head.length > 3 || undefined}>
+          {parts.head}
+        </span>
+      ) : null}
       <span className="mid-path-end">
         {parts.dirs ? (
           <span className="mid-path-dirs">

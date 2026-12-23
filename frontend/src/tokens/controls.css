@@ -764,10 +764,15 @@ button.chip:hover {
 
 .mid-path-head {
   flex: 0 1 auto;
-  min-width: 0; /* gives way first, down to nothing */
+  min-width: 0; /* gives way first */
   overflow: hidden;
   text-overflow: ellipsis;
   color: var(--text-subtle);
+}
+
+/* WHY: one letter of a cut head reads as part of the next folder ("kalice\\Documents"); three show the ellipsis. */
+.mid-path-head[data-long] {
+  min-width: 3ch;
 }
 
 /* The kept end (two folders + file name): its own width until it alone overflows the cell. */

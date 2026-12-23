@@ -402,12 +402,6 @@ export const filesCollection: CollectionDef = {
     {
       ...col.title("이름", 220),
       minWidth: 220,
-      tooltip: (r) => {
-        const original = strOrNull(r.fields.originalPath);
-        return original && r.fields.deletion === "deleted"
-          ? `${r.title}\n삭제됨 · 삭제 전 경로: ${original}`
-          : r.title;
-      },
       render: fileNameCell,
     },
     // 특이사항 (U-F4): hidden while no loaded row carries a flag (FILES_PRIORITY empty-column rule).
@@ -460,7 +454,6 @@ export const filesCollection: CollectionDef = {
     ntfsTime("ntfsSiModified", "NTFS $SI 수정", "si_modified_at"),
     fsTime("fsCreated", "생성(파일 시스템)", "fsCreated"),
     fsTime("fsAccessed", "접근(파일 시스템)", "fsAccessed"),
-    col.field("originalPath", "삭제 전 경로", 280, ["source"], (r) => strOrNull(r.fields.originalPath)),
     col.field("deleted", "삭제", 96, ["source"], (r) => strOrNull(r.fields.deletion), {
       format: (r) => {
         const state = r.fields.deletion as DeletionState | null | undefined;

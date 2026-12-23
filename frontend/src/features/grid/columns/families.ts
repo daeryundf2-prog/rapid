@@ -38,6 +38,7 @@ import {
   isRecord,
 } from "./common";
 import { folderName, MAIL_TIME_HINT, mailTimeMeaning, mailTimeZone, peopleText } from "./mail";
+import { shownPathCell } from "./PathCell";
 
 /** Korean reading of a timestamp kind (chip tooltip / accessible text). */
 export const TS_KIND_LABELS: Record<string, string> = {
@@ -487,6 +488,14 @@ export function catalogColumn(def: CatalogColumn, aux = false): ColumnSpec {
       return hit.from === def.key ? shown : `${shown} — ${hit.from}`;
     },
     ...(def.format === "time" ? catalogTimeParts(def, read) : {}),
+    ...(def.format === "path"
+      ? {
+          render: (row: GridRow) => {
+            const hit = read(row);
+            return shownPathCell(hit ? displayValue(def, hit.value) : "");
+          },
+        }
+      : {}),
     ...(tsKind
       ? {
           render: (row) => {

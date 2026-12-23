@@ -101,7 +101,10 @@ export function exportDisabledReason(
 }
 
 // WHY: 내보내기 이력 lists the deliverables with their source records on the server; a finished export makes it read them again.
-export const useExportCount = create<{ count: number }>(() => ({ count: 0 }));
+export const useExportCount = create<{
+  count: number;
+  last: { runId: string; kind: ExportKind; file: string } | null;
+}>(() => ({ count: 0, last: null }));
 
 // WHY: this event's schema (approved-p0.json event:output.downloaded) takes format/source, not the ExportKind/file name this feature uses internally, so these two map one to the other.
 const OUTPUT_FORMAT_OF: Record<ExportKind, (format?: ReportFormat) => OutputFormat> = {
@@ -125,7 +128,7 @@ export async function performExport(
   options: ExportOptions = {},
 ): Promise<string> {
   const fileName = await runExport(kind, runId, options);
-  useExportCount.setState((s) => ({ count: s.count + 1 }));
+  useExportCount.setState((s) => ({ count: s.count + 1, last: { runId, kind, file: fileName } }));
   emit(outputDownloaded(OUTPUT_FORMAT_OF[kind](options.format), OUTPUT_SOURCE_OF[kind], runId));
   return fileName;
 }

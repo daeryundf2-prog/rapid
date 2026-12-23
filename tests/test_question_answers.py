@@ -13,6 +13,9 @@ pytest.importorskip("fastapi")
 from fastapi.testclient import TestClient
 
 from rapidtriage.api.app import create_app
+from rapidtriage.core.docs import run_docs_search
+from rapidtriage.core.docs.formats import LISTED_DOC_EXTS
+from rapidtriage.core.files.categories import CATEGORY_RULES
 from rapidtriage.core.files.deleted_rows import deleted_positions
 from rapidtriage.core.jobs import RunJobStore
 from rapidtriage.core.run import run_triage_mode
@@ -163,10 +166,23 @@ def test_an_answer_spans_the_collectors_that_hold_it(folder_run: Run) -> None:
     assert counts["usb"] == 3
     assert counts["download"] == 6
     assert counts["mail"] == 7
-    assert counts["photo"] == 3
-    assert questions["photo"]["remark"] == "읽을 수 없는 사진 1개 포함"
-    assert "remark" not in questions["exec"]
+    assert counts["photo"] == 2
+    assert questions["photo"]["remark"] == "읽을 수 없는 사진 1개는 별도"
+    assert questions["exec"]["remark"] == "손상된 프리패치 2개는 별도"
+    assert "remark" not in questions["usb"]
     assert questions["hidden"]["rows"]["collection"] == "files"
+
+
+def test_every_document_format_of_the_file_list_is_in_the_document_list(tmp_path: Path) -> None:
+    formats = CATEGORY_RULES["documents"]["extensions"]
+    assert set(formats) <= LISTED_DOC_EXTS
+    for suffix in (".docx", ".docm", ".dotx", ".xlsb"):
+        (tmp_path / f"문서{suffix}").write_bytes(docx("영업 비밀"))
+    listed = {row["kind"]: row for row in run_docs_search(tmp_path, ["영업"])["candidates"]}
+    assert {kind: row["text_status"] for kind, row in listed.items()} == {
+        "docx": "ok", "docm": "ok", "dotx": "ok", "xlsb": "unsupported",
+    }
+    assert listed["docm"]["matched"]
 
 
 def test_pages_of_the_deleted_files_join_without_a_gap(image_run: Run) -> None:

@@ -1,6 +1,6 @@
 import type { GridRow } from "../../../contracts/collection";
 import type { ViewerMode, ViewerTarget } from "../../../contracts/viewer";
-import { shownPath } from "../../../state/evidenceView";
+import { citedPath } from "../../../state/evidenceView";
 import { caseCitationParts } from "../../case/caseLink";
 import type { RowFocusRequest } from "../../review/rowSource";
 import { recordCitationParts } from "../../viewer/citation";
@@ -99,7 +99,7 @@ export function followFocusKey(
 export function citationText(row: GridRow, runId?: string | null): string {
   const parts = [
     ...caseCitationParts(runId),
-    row.sourcePath ? shownPath(row.sourcePath, runId) : row.title,
+    row.sourcePath ? citedPath(row.sourcePath, runId) : row.title,
     `[${row.ref.collection}:${row.ref.locator}]`,
   ];
   if (row.sha256)
