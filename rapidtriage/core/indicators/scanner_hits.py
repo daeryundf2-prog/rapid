@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping, MutableMapping, Sequence
 
-from ..json_stream import ARRAY_TYPES
+from ..json_stream import ARRAY_TYPES, StoredArray
 from ..rules import RuleSet
 from .row_walk import context_from_mapping, escape_pointer
 from .ti_policy import IOC_TI_GAP_ID, stable_ioc_ti_sha256
@@ -75,6 +75,8 @@ def iter_ioc_hit_contexts(
                     yield f"{pointer}/ioc_hits/{index}" if pointer else f"/ioc_hits/{index}", hit, context
         for key, item in value.items():
             if key == "ioc_hits":
+                continue
+            if isinstance(item, StoredArray) and not item.mentions("ioc_hits"):
                 continue
             if isinstance(item, (Mapping, *ARRAY_TYPES)):
                 yield from iter_ioc_hit_contexts(

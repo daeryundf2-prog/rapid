@@ -15,7 +15,7 @@ from ...artifacts import (
 )
 from .. import collection_index
 from ..artifact_store import attach_artifact_record_contracts
-from ..collection_scope import current_scope
+from ..collection_scope import current_scope, evidence_of
 from ..collector_errors import collector_error_entry, parser_error_reason_summary
 from ..eventlog_channels import EVENTLOG_KIND, ChannelCounter
 from ..files import guarded_evidence_root
@@ -108,7 +108,7 @@ def run_artifact_collection(
         # binding record the selected digest profile separately.
         options = {}
     if records_path is not None:
-        with collection_index.scratch_outside(input_root.root_path, records_path.parent):
+        with collection_index.scratch_outside(input_root.root_path, records_path.parent), evidence_of(input_root.kind):
             return stream_artifact_collection(
                 collector,
                 input_root,
@@ -134,7 +134,7 @@ def run_artifact_collection(
 
     try:
         root = guarded_evidence_root(input_root.root_path)
-        with collection_index.scratch_outside(input_root.root_path):
+        with collection_index.scratch_outside(input_root.root_path), evidence_of(input_root.kind):
             items = collect_cached(collector, root) if use_cache else collector.collect(root)
             for item in items:
                 append_item(item)

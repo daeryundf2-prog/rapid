@@ -43,7 +43,7 @@ class ArtifactIdSchemeTests(unittest.TestCase):
 
     def test_engine_free_ids_have_their_own_scheme(self) -> None:
         (row,) = self.stored_rows([dict(EVTX_ROW)])
-        self.assertEqual(artifact_store.ARTIFACT_ID_SCHEME, "content-sha256-v3")
+        self.assertEqual(artifact_store.ARTIFACT_ID_SCHEME, "content-sha256-v4")
         self.assertNotEqual(row["artifact_record"]["artifact_id"], V2_ID)
         python_row = {**EVTX_ROW, "details": {"native_evtx_engine": "python", "native_evtx_engine_requested": "auto"}}
         self.assertEqual(self.stored_rows([python_row])[0]["artifact_record"]["artifact_id"], row["artifact_record"]["artifact_id"])
@@ -61,7 +61,7 @@ class ArtifactIdSchemeTests(unittest.TestCase):
                 (2, v3[2], v3[2], v3[2]),  # no engine provenance: both schemes give one id
             ],
         )
-        self.assertEqual([e["stored_matches"] for e in entries], [["content-sha256-v3"]] * 2 + [["content-sha256-v2", "content-sha256-v3"]])
+        self.assertEqual([e["stored_matches"] for e in entries], [["content-sha256-v3", "content-sha256-v4"]] * 2 + [["content-sha256-v2", "content-sha256-v3", "content-sha256-v4"]])
         # A row written by a v2 build (id over the engine keys) is recognised as such.
         old = [dict(rows[0], artifact_record=dict(rows[0]["artifact_record"], artifact_id=V2_ID))]
         self.assertEqual(next(artifact_store.rekey_artifact_ids(old))["stored_matches"], ["content-sha256-v2"])

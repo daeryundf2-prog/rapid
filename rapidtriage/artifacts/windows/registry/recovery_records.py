@@ -47,8 +47,9 @@ def build_registry_deleted_cell_record(
     candidate: Mapping[str, object],
     metadata: Mapping[str, object],
     source_hashes: Mapping[str, str],
+    *,
+    source_path: str,
 ) -> ArtifactRecord:
-    source_path = str(path.resolve())
     name = str(candidate.get("name") or "")
     risk_flags = registry_cell_risk_flags(candidate)
     recovery_evidence = registry_recovery_evidence(candidate, "deleted-or-free-cell")

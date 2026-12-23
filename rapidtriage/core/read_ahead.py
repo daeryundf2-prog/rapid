@@ -26,12 +26,19 @@ Row = TypeVar("Row")
 Read = TypeVar("Read")
 
 
-def read_ahead(rows: Iterable[Row], read: Callable[[Row], Read]) -> Iterator[tuple[Row, Read]]:
+def read_ahead(
+    rows: Iterable[Row],
+    read: Callable[[Row], Read],
+    *,
+    batch_rows: int | None = None,
+    batches_ahead: int | None = None,
+) -> Iterator[tuple[Row, Read]]:
     """``(row, read(row))`` for every row in order, read by ``READERS`` threads before their turn.
 
     ``read`` runs inside the caller's collection scope and cancellable run stage. It should
     return its failures: an exception ends the loop at the first row of its batch. Closing
-    the iterator waits for the batches being read.
+    the iterator waits for the batches being read. At most ``batch_rows * batches_ahead``
+    results (``BATCH_ROWS * BATCHES_AHEAD``) are held before their turn.
     """
     source = iter(rows)
     stage = current_stage()
@@ -43,11 +50,11 @@ def read_ahead(rows: Iterable[Row], read: Callable[[Row], Read]) -> Iterator[tup
     with ThreadPoolExecutor(READERS, thread_name_prefix="rapidtriage-read-ahead") as pool:
 
         def submit() -> None:
-            if batch := list(islice(source, BATCH_ROWS)):
+            if batch := list(islice(source, batch_rows or BATCH_ROWS)):
                 pending.append(pool.submit(copy_context().run, adopt_stage, stage, read_batch, batch))
 
         try:
-            for _ in range(BATCHES_AHEAD):
+            for _ in range(batches_ahead or BATCHES_AHEAD):
                 submit()
             while pending:
                 batch = pending.popleft().result()

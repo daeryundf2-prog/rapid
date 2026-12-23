@@ -127,25 +127,32 @@ def _write_hoisted_rows(
     *,
     preview_limit: int,
 ) -> list[object]:
-    """Passes 2 and 3: hoist the raw rows into ``final_tmp`` and return the first ``preview_limit``."""
+    """Passes 2 and 3: hoist the raw rows into ``final_tmp`` and return the first ``preview_limit``.
+
+    ``final_tmp`` holds the rows without their type level between the passes, and replaces ``raw_path`` for the third.
+    """
     preview: list[object] = []
     builder.finish_types()
-    # Pass 2 is read-only (contexts/codes); pass 3 re-applies the type level
-    # and writes the final rows -- cheaper than writing an intermediate file.
-    with raw_path.open("r", encoding="utf-8", buffering=_STREAM_BUFFER_BYTES) as raw:
+    # WHY: 495,840 registry rows of a Windows 7 image are 1.5 GB of JSONL before the type level is taken off and
+    # 0.6 GB in the end; writing the smaller rows once costs less than parsing the raw ones a second time.
+    with raw_path.open("r", encoding="utf-8", buffering=_STREAM_BUFFER_BYTES) as raw, final_tmp.open(
+        "w", encoding="utf-8", newline="\n", buffering=_STREAM_BUFFER_BYTES
+    ) as stripped:
         for line in raw:
             row = json.loads(line)
             if isinstance(row, dict):
                 builder.strip_type(row)
                 builder.observe_context(row)
+                line = dump_row(row) + "\n"
+            stripped.write(line)
     builder.finish_contexts()
+    final_tmp.replace(raw_path)
     with raw_path.open("r", encoding="utf-8", buffering=_STREAM_BUFFER_BYTES) as raw, final_tmp.open(
         "w", encoding="utf-8", newline="\n", buffering=_STREAM_BUFFER_BYTES
     ) as final:
         for line in raw:
             row = json.loads(line)
             if isinstance(row, dict):
-                builder.strip_type(row)
                 row = builder.strip_context(row)
             if len(preview) < max(0, preview_limit):
                 preview.append(row)

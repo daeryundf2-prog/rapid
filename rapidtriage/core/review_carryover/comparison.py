@@ -6,7 +6,11 @@ import json
 import re
 from collections.abc import Mapping
 
-from ..artifact_store import ARTIFACT_ID_ENGINE_PROVENANCE_PREFIXES, evidence_details
+from ..artifact_store import (
+    ARTIFACT_ID_ENGINE_PROVENANCE_PREFIXES,
+    evidence_details,
+    without_copy_host_times,
+)
 
 # Row fields that differ between two copies of the same selection: digests the
 # parsers derive over row text that includes absolute paths, and the host
@@ -203,10 +207,10 @@ def _without_added_poster_reasons(details: Mapping, before: Mapping) -> Mapping:
 
 def _without_engine_provenance(row: object) -> object:
     """``row`` without the keys of its ``details`` naming the engine that decoded it (another
-    installation may run the other engine): provenance, not content, left out where artifact ids
-    leave it out. Evidence values nested deeper (EventData names) keep counting."""
+    installation may run the other engine) and without the host times of the copy that was read:
+    provenance, not content, left out where artifact ids leave it out. Evidence values nested deeper (EventData names) keep counting."""
     details = evidence_details(row) if isinstance(row, Mapping) and "details" in row else None
     if not isinstance(details, Mapping):
         return row
     kept = {key: value for key, value in details.items() if not str(key).startswith(ARTIFACT_ID_ENGINE_PROVENANCE_PREFIXES)}
-    return {**row, "details": kept}
+    return {**row, "details": without_copy_host_times(kept)}

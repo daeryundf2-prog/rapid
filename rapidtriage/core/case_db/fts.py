@@ -5,7 +5,8 @@ from __future__ import annotations
 import hashlib
 import json
 import sqlite3
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
+from contextlib import contextmanager
 
 from ..forensic_accuracy import build_accuracy_gate
 from ..independent_reference import not_validated
@@ -55,6 +56,28 @@ def sync_fts_row_nfc(
         (*changed.values(), rowid),
     )
     return True
+
+
+@contextmanager
+def batched_fts_rows(connection: sqlite3.Connection, source_table: str) -> Iterator[list[tuple[object, ...]]]:
+    """Collect the ``<source_table>_fts`` rows of the rows inserted inside; they are written together at the end.
+
+    Each is ``(rowid, every index column)`` with NFC text, what the insert trigger and :func:`sync_fts_row_nfc` leave.
+    For one transaction that commits after the block: until then the table has no insert trigger.
+    """
+    # WHY: FTS5 writes its pending index out at every savepoint, and a statement that fires a trigger opens one: a
+    # segment and its merges for each row. 5,110 indicator rows next to 545,000 artifacts took 23 s that way.
+    trigger = f"{source_table}_fts_ai"
+    create = connection.execute("SELECT sql FROM sqlite_master WHERE type = 'trigger' AND name = ?", (trigger,)).fetchone()[0]
+    columns = [str(row[1]) for row in connection.execute(f"PRAGMA table_info({source_table}_fts)")]
+    rows: list[tuple[object, ...]] = []
+    connection.execute(f"DROP TRIGGER {trigger}")
+    yield rows
+    connection.executemany(
+        f"INSERT INTO {source_table}_fts(rowid, {', '.join(columns)}) VALUES (?{', ?' * len(columns)})", rows
+    )
+    connection.execute(create)
+
 
 def case_db_search_index_health(connection: sqlite3.Connection, case_id: str) -> dict[str, object]:
     profiles = [

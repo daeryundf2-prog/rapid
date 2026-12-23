@@ -180,7 +180,9 @@ def collect_registry_hive(
             yield strings_record
         shown_candidates = shown_free_cells(path, free_candidates)
         for candidate in shown_candidates:
-            yield build_registry_deleted_cell_record(path, candidate, metadata, source_hashes)
+            yield build_registry_deleted_cell_record(
+                path, candidate, metadata, source_hashes, source_path=row_context.source_path
+            )
         recovery_index = _RegistryRecoveryIndex(recovery_candidates)
         yield from build_registry_key_recovery_records(
             path, shown_candidates, metadata, source_hashes, mount=row_context.mount, index=recovery_index

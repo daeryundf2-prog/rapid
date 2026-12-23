@@ -230,9 +230,11 @@ def run_triage_mode(
     control_watcher.start()
     progress.control_watcher = control_watcher
 
-    def record_memory_cap(stage: str) -> None:
+    def record_memory_cap(stage: str, worker_rss_bytes: int = 0) -> None:
         memory_cap_stage_checks.append(
-            enforce_memory_cap(stage, effective_memory_cap, sequence=len(memory_cap_stage_checks) + 1)
+            enforce_memory_cap(
+                stage, effective_memory_cap, sequence=len(memory_cap_stage_checks) + 1, worker_rss_bytes=worker_rss_bytes
+            )
         )
 
     try:

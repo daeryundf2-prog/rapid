@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import BinaryIO
 
 from ....core import collection_index
+from ....core.stream_digest import BUFFER_BYTES, update_digests
 
 IMPORT_MEMORY_LIMIT = 1024 * 1024
 
@@ -39,7 +40,7 @@ class _ImportSnapshot:
         self.content.seek(0)
         self.content.truncate()
         digest = hashlib.sha256()
-        for chunk in iter(lambda: raw.read(1024 * 1024), b""):
+        for chunk in iter(lambda: raw.read(BUFFER_BYTES), b""):
             if self.content.tell() + len(chunk) > size:
                 raise collection_index.ChangedDuringCollectionError(self.path)
             self.content.write(chunk)
@@ -89,8 +90,7 @@ def file_hashes(path: Path | _ImportSnapshot) -> dict[str, str]:
             if cached is not None:
                 return {"sha256": cached["sha256"]}
         with collection_index.open_content(path) as handle:
-            for chunk in iter(lambda: handle.read(1024 * 1024), b""):
-                digest.update(chunk)
+            update_digests(handle, digest)
     except OSError:
         return {}
     return {"sha256": digest.hexdigest()}

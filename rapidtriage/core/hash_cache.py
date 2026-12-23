@@ -7,10 +7,12 @@ from collections import Counter
 from collections.abc import Iterable, Mapping
 from concurrent.futures import Executor, Future
 from pathlib import Path
+from typing import Any
 
 from . import collection_index
 from .forensic_accuracy import build_accuracy_gate
 from .provider_progress import raise_if_stage_cancelled
+from .stream_digest import update_digests
 
 HASH_ALGORITHMS = ("md5", "sha1", "sha256")
 HASH_CACHE_GAP_ID = "#76"
@@ -25,6 +27,7 @@ HASH_CACHE_REPORT_GRADE_BLOCKERS = [
     "content-addressed-lookup-mode-required",
     "multi-run-stale-cache-replay-required",
 ]
+HASH_CACHE_EVENT_LIMIT = 500
 _HASH_CACHE: dict[tuple[str, int, int, int, int], dict[str, str]] = {}
 _HASH_CACHE_PATH_INDEX: dict[str, set[tuple[str, int, int, int, int]]] = {}
 _HASH_CACHE_STATS = {
@@ -50,6 +53,29 @@ def reset_hash_cache() -> None:
     ).hexdigest()
 
 
+def drain_hash_cache_records(sent: dict[tuple[str, int, int, int, int], dict[str, str]]) -> dict[str, object]:
+    """The digests, counters and events this process added since the last call; ``sent`` remembers the digests.
+
+    A collection worker process hands them to the run, whose files stage hashes many of the same files."""
+    added = {key: hashes for key, hashes in _HASH_CACHE.items() if sent.get(key) != hashes}
+    sent.update(added)
+    records: dict[str, object] = {"digests": added, "stats": dict(_HASH_CACHE_STATS), "events": list(_HASH_CACHE_EVENTS)}
+    _HASH_CACHE_STATS.update(dict.fromkeys(_HASH_CACHE_STATS, 0))
+    _HASH_CACHE_EVENTS.clear()
+    return records
+
+
+def absorb_hash_cache_records(records: Mapping[str, Any]) -> None:
+    """Add what :func:`drain_hash_cache_records` returned in another process."""
+    for key, hashes in records["digests"].items():
+        _HASH_CACHE[key] = {**_HASH_CACHE.get(key, {}), **hashes}
+        _HASH_CACHE_PATH_INDEX.setdefault(key[0], set()).add(key)
+    for name, count in records["stats"].items():
+        _HASH_CACHE_STATS[name] += count
+    _HASH_CACHE_EVENTS.extend(records["events"])
+    del _HASH_CACHE_EVENTS[:-HASH_CACHE_EVENT_LIMIT]
+
+
 def read_hashed_bytes(path: Path, *, max_bytes: int | None = None) -> tuple[bytes, str]:
     """Read one immutable byte snapshot for both content hashes and an in-memory evidence parser."""
     if max_bytes is not None and max_bytes < 0:
@@ -61,9 +87,7 @@ def read_hashed_bytes(path: Path, *, max_bytes: int | None = None) -> tuple[byte
     return data, hashlib.sha256(data).hexdigest()
 
 
-def compute_hashes_fresh(
-    path: Path, *, chunk_size: int = 8 * 1024 * 1024, algorithms: tuple[str, ...] = HASH_ALGORITHMS
-) -> dict[str, str]:
+def compute_hashes_fresh(path: Path, *, algorithms: tuple[str, ...] = HASH_ALGORITHMS) -> dict[str, str]:
     """Hash file bytes directly, bypassing the metadata-keyed cache.
 
     Use this for explicit integrity/submission verification paths where a
@@ -73,16 +97,13 @@ def compute_hashes_fresh(
     """
     resolved = path.expanduser().resolve()
     with resolved.open("rb") as handle:
-        return hash_stream(handle, chunk_size, algorithms)
+        return hash_stream(handle, algorithms)
 
 
-def hash_stream(handle, chunk_size: int = 8 * 1024 * 1024, algorithms: tuple[str, ...] = HASH_ALGORITHMS) -> dict[str, str]:
+def hash_stream(handle, algorithms: tuple[str, ...] = HASH_ALGORITHMS) -> dict[str, str]:
     """Hash bytes from the current position to EOF without a metadata cache lookup."""
     hashers = {name: hashlib.new(name, usedforsecurity=name == "sha256") for name in algorithms}
-    for chunk in iter(lambda: handle.read(chunk_size), b""):
-        raise_if_stage_cancelled()
-        for hasher in hashers.values():
-            hasher.update(chunk)
+    update_digests(handle, *hashers.values(), before_update=raise_if_stage_cancelled)
     return {name: hasher.hexdigest() for name, hasher in hashers.items()}
 
 
@@ -102,7 +123,7 @@ def prefetch_hashes(path: Path, pool: Executor, algorithms: tuple[str, ...]) -> 
         return None  # WHY: the ordered consumer reports missing evidence at its original position.
     if all(name in _HASH_CACHE.get(key, {}) for name in algorithms):
         return None
-    return key, pool.submit(compute_hashes_fresh, resolved, algorithms=algorithms, chunk_size=1024 * 1024)
+    return key, pool.submit(compute_hashes_fresh, resolved, algorithms=algorithms)
 
 
 def _account_cache_lookup(
@@ -140,7 +161,7 @@ def _account_cache_lookup(
 
 
 def compute_hashes_cached(
-    path: Path, *, chunk_size: int = 8 * 1024 * 1024, algorithms: tuple[str, ...] = HASH_ALGORITHMS,
+    path: Path, *, algorithms: tuple[str, ...] = HASH_ALGORITHMS,
     prefetched: PrefetchedHashes | None = None, accept_cached_subset: bool = False,
 ) -> dict[str, str]:
     collection_index.validate_content(path)
@@ -164,10 +185,10 @@ def compute_hashes_cached(
         hashes = collection_index.indexed_hashes(path, stat_result) or {}
     if not all(name in hashes for name in algorithms):
         if collection_index.index_for(path) is None:
-            hashes = compute_hashes_fresh(resolved, chunk_size=chunk_size, algorithms=algorithms)
+            hashes = compute_hashes_fresh(resolved, algorithms=algorithms)
         else:
             with collection_index.open_content(path) as stream:
-                hashes = hash_stream(stream, chunk_size, algorithms)
+                hashes = hash_stream(stream, algorithms)
     _HASH_CACHE[key] = {**(cached or {}), **hashes}
     _HASH_CACHE_PATH_INDEX.setdefault(str(resolved), set()).add(key)
     return {name: hashes[name] for name in algorithms}
@@ -218,9 +239,7 @@ def store_hashes(
     return dict(stored)
 
 
-def read_head_and_hashes(
-    path: Path, size: int, *, chunk_size: int = 8 * 1024 * 1024
-) -> tuple[bytes, dict[str, str] | None, os.stat_result]:
+def read_head_and_hashes(path: Path, size: int) -> tuple[bytes, dict[str, str] | None, os.stat_result]:
     """One open for a file prefix and the whole-file md5/sha1/sha256.
 
     Returns the prefix, the digests (or ``None``), and the stat of the open
@@ -247,10 +266,7 @@ def read_head_and_hashes(
         for hasher in hashers.values():
             hasher.update(head)
         try:
-            for chunk in iter(lambda: stream.read(chunk_size), b""):
-                raise_if_stage_cancelled()
-                for hasher in hashers.values():
-                    hasher.update(chunk)
+            update_digests(stream, *hashers.values(), before_update=raise_if_stage_cancelled)
         except OSError:
             return head, None, stat_result
     return head, {name: hasher.hexdigest() for name, hasher in hashers.items()}, stat_result
@@ -297,8 +313,8 @@ def append_hash_cache_event(action: str, path: Path, key: tuple[str, int, int, i
             "cache_hit": cache_hit,
         }
     )
-    if len(_HASH_CACHE_EVENTS) > 500:
-        del _HASH_CACHE_EVENTS[:-500]
+    if len(_HASH_CACHE_EVENTS) > HASH_CACHE_EVENT_LIMIT:
+        del _HASH_CACHE_EVENTS[:-HASH_CACHE_EVENT_LIMIT]
 
 
 def build_hash_cache_manifest(*, max_entries: int = 100, max_events: int = 100) -> dict[str, object]:

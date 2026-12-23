@@ -6,7 +6,7 @@ import json
 import sqlite3
 import sys
 from collections import Counter
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from contextlib import closing
 from pathlib import Path
 
@@ -16,6 +16,7 @@ else:
     import tomli as tomllib
 
 from ..core.ai_agent_kinds import AI_AGENT_LABELS
+from ..core.collection_scope import run_shared
 from ..core.models import ArtifactRecord
 from ..core.report_grade import as_list
 from ._shared import dict_or_empty
@@ -464,6 +465,27 @@ def read_source(src, path, mode, *, pane_history_text=False, bot_memory_text=Fal
 OPT_IN_TEXT = ("pane_history_text", "bot_memory_text")
 
 
+AgentPath = tuple[Path, Path, tuple[str, str]]
+
+
+def _agent_paths(root: Path) -> Sequence[AgentPath]:
+    """``(path, path below root, (agent, mode))`` of every path that names an agent's file, in walk order.
+
+    An unclaimed ``.jsonl`` may still be a pi session by its header (``pi-family``, ``header``). The twelve
+    agent collectors of a run share one list: each one alone took apart every path of the evidence.
+    """
+
+    def matches() -> Iterator[AgentPath]:
+        for path in iter_evidence_paths(root):
+            relative = path.relative_to(root)
+            parts = tuple(part.casefold() for part in relative.parts)
+            match = identify(parts) or (("pi-family", "header") if parts[-1].endswith(".jsonl") else None)
+            if match:
+                yield path, relative, match
+
+    return run_shared("ai-agent-paths", root, lambda: tuple(matches()))
+
+
 class AiAgentProvider:
     target_platform = "any"
 
@@ -485,15 +507,7 @@ class AiAgentProvider:
         return True
 
     def collect(self, root: Path) -> Iterator[ArtifactRecord]:
-        for path in iter_evidence_paths(root):
-            relative = path.relative_to(root)
-            parts = tuple(p.casefold() for p in relative.parts)
-            match = identify(parts)
-            if match is None and self.collector_kind == "omp-pi" and parts[-1].endswith(".jsonl"):
-                match = "pi-family", "header"
-            if not match:
-                continue
-            agent, mode = match
+        for path, relative, (agent, mode) in _agent_paths(root):
             if self.collector_kind == "agent-mcp":
                 if mode not in ("config", "mcp"):
                     continue

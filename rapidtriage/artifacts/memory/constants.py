@@ -120,9 +120,6 @@ PRINTF_CONVERSION_RE = re.compile(r"%(?:ll|l|h|I64|I32|z)?[sdiuxXSpc]")
 ENVIRONMENT_ASSIGNMENT_RE = re.compile(
     r"(?:^|[\x00\s])[\x01-\x1f\x7f-\xff]?[A-Za-z_][A-Za-z0-9_()]{1,40}=[^\x00=]*$"
 )
-# UTF-16LE high bytes 0xD8-0xDF (surrogates) are remapped to the private-use 0xE0 page before
-# decoding, so every 2 raw bytes decode to exactly one character (offset = base + 2 * index).
-UTF16_SURROGATE_HIGH_BYTES = bytes.maketrans(bytes(range(0xD8, 0xE0)), b"\xe0" * 8)
 ENVIRONMENT_VARIABLE_NAMES = ("COMPUTERNAME", "USERNAME", "USERDOMAIN", "LOGONSERVER", "USERPROFILE")
 ENVIRONMENT_ANSI_RE = re.compile(rb"(?<![A-Za-z_])(" + b"|".join(name.encode("ascii") for name in ENVIRONMENT_VARIABLE_NAMES) + rb")=([^\x00\r\n]{1,96})\x00")
 ENVIRONMENT_TEXT_RE = re.compile(r"(?<![A-Za-z_])(" + "|".join(ENVIRONMENT_VARIABLE_NAMES) + r")=([^\x00\r\n]{1,96})\x00")
