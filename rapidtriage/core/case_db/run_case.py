@@ -39,7 +39,9 @@ class RunCase:
 
 
 def _receipt(connection: sqlite3.Connection, case_id: str) -> Mapping[str, object]:
-    """What the case's latest run import recorded about the run it read."""
+    """What the case's latest run import recorded about the run it read; nothing in a DB without the audit table."""
+    if connection.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'audit_event'").fetchone() is None:
+        return {}
     row = connection.execute(
         "SELECT params_json FROM audit_event WHERE case_id = ? AND action = ? ORDER BY id DESC LIMIT 1",
         (case_id, RUN_IMPORTED_ACTION),

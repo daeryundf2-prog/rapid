@@ -13,6 +13,7 @@ from fastapi.testclient import TestClient
 
 from rapidtriage.api.app import artifact_sort, artifact_sort_merged, create_app
 from rapidtriage.core.jobs import RunJobStore
+from tests import crash_log_sandbox  # noqa: F401 - crash reports stay in a temp dir
 
 
 def row(kind: str, subject: str, **details: str) -> dict[str, object]:
