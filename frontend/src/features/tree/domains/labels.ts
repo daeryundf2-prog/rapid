@@ -85,6 +85,11 @@ export const MAIL_CLIENT_EVIDENCE_TYPES = [
   "calendar-event",
   "email-client-account",
 ];
+/** Mail that only the Windows Search index may still hold (artifacts/windows/search_index/mail_items.py) → Korean. */
+export const SEARCH_INDEX_MAIL_LABELS: Readonly<Record<string, string>> = {
+  "email-message": "메일 사본(검색 색인)",
+  "email-attachment": "메일 첨부 사본(검색 색인)",
+};
 /** Phone Link / Your Phone (artifacts/windows/phone_link.py) → Korean. */
 export const PHONE_LINK_TYPE_LABELS: Readonly<Record<string, string>> = {
   "phone-link-message": "휴대폰과 연결 문자",

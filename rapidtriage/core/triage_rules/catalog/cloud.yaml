@@ -190,6 +190,10 @@ families:
       mirror: 로컬 미러
       removed: 삭제됨
       cloud-entry: 클라우드 항목
+      detected: PC에서 변경 감지
+      started: 시작함(완료 기록 없음)
+      completed: 완료
+      requested: 요청함
   - key: shared
     label: 공유 여부
   - key: sync_root
@@ -228,6 +232,19 @@ families:
     semantic: url
     label: Google 문서 URL
     format: url
+  # Google Drive client log (sync_log.log).
+  - key: direction_label
+    label: 방향
+  - key: previous_path
+    semantic: path
+    label: 이전 경로
+    format: path
+  - key: modified_at
+    label: 파일 수정 시각
+    format: time
+    width: 170
+  - key: event_note
+    label: 이벤트 안내
   rules:
   - cloud.bulk_upload
 - id: cloud-sync-inventory

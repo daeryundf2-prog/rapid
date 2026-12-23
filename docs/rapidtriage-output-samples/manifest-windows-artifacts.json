@@ -15954,7 +15954,7 @@
     },
     {
       "name": "windows-search-index",
-      "description": "Windows Search index EDB inventory and CSV/JSON export imports",
+      "description": "Windows Search index: mail copies, EDB inventory and CSV/JSON export imports",
       "target_platform": "windows",
       "supported": true,
       "artifacts": [
@@ -16916,6 +16916,22 @@
               "native_row_semantics_must_be_verified": true,
               "report_grade_requires_status": "pass",
               "blocker_when_missing": "windows-edb-trusted-parser-diff-required"
+            },
+            "index_mail": {
+              "status": "error",
+              "table": "",
+              "indexed_items": 0,
+              "mail_rows": 0,
+              "attachment_rows": 0,
+              "other_outlook_items": 0,
+              "unreadable_items": 0,
+              "unreadable_pages": 0,
+              "unreadable_values": {},
+              "limitations": [
+                "색인이 정상 종료되지 않았고 트랜잭션 로그는 반영하지 않음: 마지막 변경이 빠졌을 수 있음"
+              ],
+              "error": "unsupported-format-major=0",
+              "parser_version": "windows-search-index-mail-v1"
             }
           }
         },
@@ -25008,6 +25024,7 @@
             "edb_page_candidate_count": 1,
             "edb_table_candidate_count": 5,
             "edb_row_candidate_count": 1,
+            "index_mail_count": 0,
             "source_files": [
               "<ROOT>/ProgramData/Microsoft/Search/Data/Applications/Windows/Windows.edb",
               "<ROOT>/analysis/windows-search-index.csv"

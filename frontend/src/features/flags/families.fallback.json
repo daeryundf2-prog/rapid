@@ -1,5 +1,5 @@
 {
- "version": "0a5e476906fd82c9",
+ "version": "18c6f94887675ecb",
  "families": [
   {
    "id": "sam-account",
@@ -3762,7 +3762,11 @@
       "metadata": "메타데이터",
       "mirror": "로컬 미러",
       "removed": "삭제됨",
-      "cloud-entry": "클라우드 항목"
+      "cloud-entry": "클라우드 항목",
+      "detected": "PC에서 변경 감지",
+      "started": "시작함(완료 기록 없음)",
+      "completed": "완료",
+      "requested": "요청함"
      }
     },
     {
@@ -3826,6 +3830,26 @@
      "semantic": "url",
      "label": "Google 문서 URL",
      "format": "url"
+    },
+    {
+     "key": "direction_label",
+     "label": "방향"
+    },
+    {
+     "key": "previous_path",
+     "semantic": "path",
+     "label": "이전 경로",
+     "format": "path"
+    },
+    {
+     "key": "modified_at",
+     "label": "파일 수정 시각",
+     "format": "time",
+     "width": 170
+    },
+    {
+     "key": "event_note",
+     "label": "이벤트 안내"
     }
    ],
    "rules": [
@@ -4271,6 +4295,7 @@
       "not-decoded": "해석 안 함",
       "unknown": "불명",
       "index-only": "색인에만 있음",
+      "index-copy": "검색 색인 사본",
       "deleted-folder": "삭제 폴더"
      }
     },
@@ -4288,6 +4313,20 @@
      "semantic": "path",
      "label": "메일함 원본",
      "format": "path"
+    },
+    {
+     "key": "body_excerpt",
+     "label": "색인에 남은 본문(앞부분)"
+    },
+    {
+     "key": "index_gathered_at",
+     "label": "색인된 시각",
+     "format": "time",
+     "width": 170
+    },
+    {
+     "key": "index_note_ko",
+     "label": "검색 색인 안내"
     }
    ],
    "rules": [
@@ -4379,8 +4418,18 @@
       "deleted-or-recovered-candidate": "삭제·복구 후보",
       "candidate-marker-present": "삭제 표식 후보",
       "not-decoded": "해석 안 함",
-      "unknown": "불명"
+      "unknown": "불명",
+      "index-copy": "검색 색인 사본",
+      "deleted-folder": "삭제 폴더"
      }
+    },
+    {
+     "key": "document_title",
+     "label": "문서 제목(색인)"
+    },
+    {
+     "key": "body_excerpt",
+     "label": "색인에 남은 본문(앞부분)"
     },
     {
      "key": "export_item",

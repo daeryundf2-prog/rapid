@@ -143,6 +143,7 @@ const EVIDENCE: Record<string, string[]> = {
     "phone-link-parse-error",
   ],
   "media-player": ["media-player-recent", "media-player-inventory", "media-player-parse-error"],
+  "windows-search-index": ["email-message", "email-attachment"],
   "email-clients": [
     "email-message",
     "email-attachment",
@@ -453,6 +454,7 @@ describe("domain mapping table (parser-quality r1)", () => {
       "모바일 메시지",
       "문서/메일 색인",
       "이메일",
+      "이메일 사본(Windows 검색 색인)",
       // R5 L1: desktop mail clients and the Phone Link SMS rows.
       "이메일 클라이언트(Thunderbird·Windows 메일)",
       // kakaotalk-memory 종류를 받는 노드가 없어 그 행들이 트리로 도달되지 않았다.
