@@ -9414,6 +9414,17 @@
       "api": [],
       "context": "features/stages/ReviewPanel.tsx#ReviewPanel"
     },
+    "review-flags-not-evaluated": {
+      "label": "review-flags-not-evaluated",
+      "kind": "panel",
+      "selector": {
+        "testId": "review-flags-not-evaluated"
+      },
+      "route": "/v2/#/case/{runId}/review/board",
+      "shortcut": null,
+      "api": [],
+      "context": "features/stages/ReviewPanel.tsx#ReviewPanel"
+    },
     "review-flags-partial": {
       "label": "review-flags-partial",
       "kind": "panel",
@@ -10288,21 +10299,6 @@
       "route": "/v2/#/case/{runId}/explore/search",
       "shortcut": null,
       "api": ["POST /api/runs/{runId}/search/count"],
-      "context": "features/search/SearchCompare.tsx#SearchCompare"
-    },
-    "search-compare.button.on-show": {
-      "label": "{search}, {value} {value}건 보기",
-      "kind": "action",
-      "selector": {
-        "testId": "search-compare.button.on-show"
-      },
-      "route": "/v2/#/case/{runId}/explore/search",
-      "shortcut": null,
-      "api": [
-        "POST /api/runs/{runId}/search/query",
-        "POST /api/runs/{runId}/search/count",
-        "GET /api/runs/{runId}/search"
-      ],
       "context": "features/search/SearchCompare.tsx#SearchCompare"
     },
     "search-index-building": {

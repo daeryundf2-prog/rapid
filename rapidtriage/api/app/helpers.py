@@ -913,12 +913,12 @@ def read_json_object(path: Path) -> dict[str, object] | None:
 
 
 def stable_json_sha256(value: object) -> str:
-    return hashlib.sha256(json.dumps(value, ensure_ascii=False, sort_keys=True, default=str).encode("utf-8")).hexdigest()
+    return hashlib.sha256(json.dumps(value, ensure_ascii=False, sort_keys=True, default=str).encode("utf-8", "backslashreplace")).hexdigest()
 
 
 def ascii_json_sha256(value: object) -> str:
     """SHA-256 of ``value`` as key-sorted ASCII JSON (the digest of the viewer manifests and plans)."""
-    return hashlib.sha256(json.dumps(value, sort_keys=True).encode("utf-8")).hexdigest()
+    return hashlib.sha256(json.dumps(value, sort_keys=True).encode("utf-8", "backslashreplace")).hexdigest()
 
 
 def optional_int_for_api(value: object) -> int | None:

@@ -145,7 +145,7 @@ class _Rows:
             normalized = {**normalized, self.details_key: kept}
         if isinstance(normalized, dict) and normalized.get("time_origin") == "acquisition-copy":
             normalized = {key: value for key, value in normalized.items() if key not in _FILE_ATTRIBUTE_KEYS}
-        return hashlib.sha256(_canonical_json(normalized).encode("utf-8", "surrogatepass")).digest()
+        return hashlib.sha256(_canonical_json(normalized).encode("utf-8", "backslashreplace")).digest()
 
     def local(self, raw: str) -> Path:
         """A path the run recorded, read under where its output folder is now."""

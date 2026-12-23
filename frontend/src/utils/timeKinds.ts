@@ -21,6 +21,8 @@ export const TIMESTAMP_KIND_LABELS: Readonly<Record<string, string>> = {
   "last-visited": "마지막 방문",
   visited: "방문",
   visit: "방문",
+  "thumbnail-updated": "미리보기 갱신",
+  "thumbnail-forced": "미리보기 강제 갱신",
   installed: "설치",
   "install-section-start": "설치 섹션 시작(현지 시각, 시간대 미확정)",
   registered: "등록",

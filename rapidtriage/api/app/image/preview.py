@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from pathlib import Path
-from urllib.parse import quote
 
+from ....core.evidence_text import quote_path as quote
 from ..constants import (
     IMAGE_GALLERY_DEFAULT_LIMIT,
     IMAGE_GALLERY_MAX_ITEMS,

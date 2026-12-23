@@ -35,6 +35,7 @@ from .stage_files import (
     LONG_PATH_DIR_NAME,
     LONG_PATH_MAP_NAME,
     LONG_PATH_SOURCE_ID,
+    SIZE_MISMATCH_STATUS,
     TSK_RECOVER_STDERR_LOG_NAME,
     WINDOWS_MAX_DIR_PATH,
     WINDOWS_MAX_PATH,
@@ -279,6 +280,23 @@ def _recover_all(
     return [recover(entry) for entry in entries]
 
 
+def _set_recovery_status(row: dict[str, object], result: subprocess.CompletedProcess, entry: FlsEntry) -> None:
+    if result.returncode != 0 or row.get("sha256") is None:
+        row["status"] = "icat-failed"
+        row["error"] = str(result.stderr or row.get("error") or "")[:500]
+    elif entry.size is not None and row["size"] != entry.size:
+        row["status"] = SIZE_MISMATCH_STATUS
+    else:
+        row["status"] = "recovered"
+
+
+def _count_size_mismatches(rows: Sequence[Mapping[str, object]], warnings: list[str], what: str) -> int:
+    count = sum(1 for row in rows if row["status"] == SIZE_MISMATCH_STATUS)
+    if count:
+        warnings.append(f"{count} {what} were read with another size than the file system lists; their content is incomplete or changed")
+    return count
+
+
 def recover_long_path_files(
     targets: Sequence[FlsEntry],
     *,
@@ -328,17 +346,12 @@ def recover_long_path_files(
             row["size"] = None
             row["sha256"] = None
             row["error"] = str(exc)
-        if result.returncode != 0:
-            row["status"] = "icat-failed"
-            row["error"] = str(result.stderr or "")[:500]
-        elif row.get("size") != entry.size:
-            row["status"] = "size-mismatch"
-        else:
-            row["status"] = "recovered"
+        _set_recovery_status(row, result, entry)
         return row
 
     rows = _recover_all(recover, selected, workers)
-    recovered = [row for row in rows if row["status"] in {"recovered", "size-mismatch"}]
+    recovered = [row for row in rows if row["status"] == "recovered"]
+    mismatched = _count_size_mismatches(rows, warnings, "files beyond Windows MAX_PATH")
     payload = {
         "profile_version": GAP_RECOVERY_PROFILE_VERSION,
         "source_id": LONG_PATH_SOURCE_ID,
@@ -346,7 +359,8 @@ def recover_long_path_files(
         "attempted_count": len(rows),
         "recovered_count": len(recovered),
         "recovered_bytes": sum(int(row.get("size") or 0) for row in recovered),
-        "failed_count": len(rows) - len(recovered),
+        "size_mismatch_count": mismatched,
+        "failed_count": len(rows) - len(recovered) - mismatched,
         "caps": {"max_files": max_files, "max_bytes": max_bytes},
         "warnings": warnings,
         "files": rows,
@@ -449,17 +463,17 @@ def recover_ads_streams(
             row["sha256"] = sha256
         except OSError as exc:
             row["error"] = str(exc)
-        row["status"] = "recovered" if result.returncode == 0 and "sha256" in row else "icat-failed"
-        if result.returncode != 0:
-            row["error"] = str(result.stderr or "")[:500]
+        _set_recovery_status(row, result, entry)
         return row
 
     rows = _recover_all(recover, selected, workers)
+    mismatched = _count_size_mismatches(rows, warnings, "alternate data streams")
     payload = {
         "profile_version": GAP_RECOVERY_PROFILE_VERSION,
         "source_id": ADS_SOURCE_ID,
         "stream_count": len(streams),
         "recovered_count": sum(1 for row in rows if row["status"] == "recovered"),
+        "size_mismatch_count": mismatched,
         "zone_identifier_count": sum(1 for entry in streams if entry.stream_name.casefold() == "zone.identifier"),
         "skipped_size_cap_count": sum(1 for row in rows if row["status"] == "skipped-size-cap"),
         "caps": {"max_stream_bytes": max_stream_bytes, "max_streams": max_streams},
@@ -477,12 +491,12 @@ def write_extraction_inode_map(
 ) -> dict[str, int]:
     counts: dict[str, int] = {}
     path = stage / EXTRACTION_INODE_MAP_NAME
-    with open(extended_length_path(path), "w", encoding="utf-8") as handle:
+    with open(extended_length_path(path), "w", encoding="utf-8", errors="backslashreplace") as handle:
         for rel, (entry, method) in matches.items():
             counts[method] = counts.get(method, 0) + 1
             handle.write(
                 json.dumps(
-                    {"relative_path": _json_text(rel), "inode": entry.inode, "size": entry.size, "match": method},
+                    {"relative_path": rel, "inode": entry.inode, "size": entry.size, "match": method},
                     ensure_ascii=False,
                 )
                 + "\n"
@@ -491,7 +505,7 @@ def write_extraction_inode_map(
             counts["unmatched"] = counts.get("unmatched", 0) + 1
             handle.write(
                 json.dumps(
-                    {"relative_path": _json_text(item.relative_path), "inode": None, "size": item.size, "match": "unmatched"},
+                    {"relative_path": item.relative_path, "inode": None, "size": item.size, "match": "unmatched"},
                     ensure_ascii=False,
                 )
                 + "\n"
@@ -690,9 +704,9 @@ def run_extraction_gap_recovery(
             "inode_map_match_counts": match_counts,
             "failure_count": len(failures),
             "failure_reason_counts": _count_by(failures, "reason"),
-            "long_path": {key: long_payload[key] for key in ("target_count", "attempted_count", "recovered_count", "recovered_bytes", "failed_count")},
+            "long_path": {key: long_payload[key] for key in ("target_count", "attempted_count", "recovered_count", "recovered_bytes", "size_mismatch_count", "failed_count")},
             "zero_byte": {"count": zero_payload["count"], "skipped_present_on_disk": zero_payload["skipped_present_on_disk"]},
-            "ads": {key: ads_payload[key] for key in ("stream_count", "recovered_count", "zone_identifier_count", "skipped_size_cap_count")},
+            "ads": {key: ads_payload[key] for key in ("stream_count", "recovered_count", "size_mismatch_count", "zone_identifier_count", "skipped_size_cap_count")},
             "deleted_files": {
                 "count": deleted_count,
                 "content_counts": dict(deleted_content),

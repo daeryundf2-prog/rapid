@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 
+from ....core.trusted_diff import compare_trusted_rows
 from ..._shared import mapping_field, normalized_diff_value
 from ..row_values import (
     diff_row_payload,
@@ -17,11 +18,6 @@ from .values import exported_file_path
 
 MFT_TRUSTED_TOOLS = {"mftecmd", "tsk", "sleuthkit", "fls", "istat", "velociraptor"}
 USN_TRUSTED_TOOLS = {"mftecmd", "usnjrnl2csv", "usnparser", "velociraptor", "tsk", "sleuthkit"}
-
-# WHY: Schema: the fields that choose which two rows are compared: their being equal says nothing about the other values.
-MFT_KEY_FIELDS = frozenset({"record_number", "file_path", "record_offset"})
-USN_KEY_FIELDS = frozenset({"usn", "file_reference_number", "file_name", "record_cursor"})
-REPLAY_KEY_FIELDS = USN_KEY_FIELDS | {"transition", "previous_path", "new_path"}
 
 
 def build_mft_trusted_diff(
@@ -38,7 +34,7 @@ def build_mft_trusted_diff(
         mode="mft-trusted-record-diff-v1",
         blocker="mft-trusted-record-diff-required",
         key_label="file_reference",
-        key_fields=MFT_KEY_FIELDS,
+        identity={"record_number", "file_path", "record_offset"},
     )
 
 
@@ -56,7 +52,7 @@ def build_usn_trusted_diff(
         mode="usn-trusted-timeline-diff-v1",
         blocker="usn-trusted-timeline-diff-required",
         key_label="usn_key",
-        key_fields=USN_KEY_FIELDS,
+        identity={"usn", "file_reference_number", "file_name", "record_cursor"},
     )
 
 
@@ -74,7 +70,7 @@ def build_usn_state_replay_trusted_diff(
         mode="usn-trusted-state-replay-diff-v1",
         blocker="usn-trusted-state-replay-diff-required",
         key_label="state_replay_key",
-        key_fields=REPLAY_KEY_FIELDS,
+        identity={"usn", "file_reference_number", "file_name", "record_cursor", "transition"},
     )
 
 
@@ -384,61 +380,16 @@ def build_ntfs_trusted_diff(
     mode: str,
     blocker: str,
     key_label: str,
-    key_fields: frozenset[str],
+    identity: Collection[str],
 ) -> dict[str, object]:
-    recognized_names = {item.replace(" ", "").lower() for item in recognized_tools}
-    recognized = trusted_tool.strip().lower().replace(" ", "") in recognized_names
-    common = sorted(set(rapid_index) & set(trusted_index))
-    missing = sorted(set(rapid_index) - set(trusted_index))
-    extra = sorted(set(trusted_index) - set(rapid_index))
-    mismatches: list[dict[str, object]] = []
-    uncompared: list[str] = []
-    coverage: dict[str, dict[str, int]] = {}
-    for key in common:
-        compared = different = False
-        for field, rapid_value in rapid_index[key].items():
-            trusted_value = trusted_index[key].get(field, "")
-            if not rapid_value or not trusted_value:
-                outcome = "blank-in-trusted" if rapid_value else "blank-in-rapid" if trusted_value else "blank-in-both"
-            else:
-                outcome = "equal" if rapid_value == trusted_value else "different"
-                compared |= field not in key_fields
-            counts = coverage.setdefault(field, {})
-            counts[outcome] = counts.get(outcome, 0) + 1
-            if outcome == "different" and not different:
-                different = True
-                mismatches.append(
-                    {
-                        key_label: key,
-                        "field": field,
-                        "rapid_value": rapid_value,
-                        "trusted_value": trusted_value,
-                    }
-                )
-        if not compared and not different:
-            uncompared.append(key)
-    complete = common and not (missing or extra or mismatches or uncompared)
-    status = "pass" if recognized and complete else "diffs-present"
-    return {
-        "mode": mode,
-        "status": status,
-        "trusted_tool": trusted_tool,
-        "trusted_tool_recognized": recognized,
-        "rapid_indexed_count": len(rapid_index),
-        "trusted_indexed_count": len(trusted_index),
-        "matched_count": len(common) - len(mismatches) - len(uncompared),
-        "mismatch_count": len(mismatches),
-        "uncompared_count": len(uncompared),
-        "uncompared_sample": uncompared[:25],
-        "field_comparison_counts": coverage,
-        "missing_in_trusted_count": len(missing),
-        "extra_in_trusted_count": len(extra),
-        "mismatches": mismatches[:25],
-        "missing_in_trusted_sample": missing[:25],
-        "extra_in_trusted_sample": extra[:25],
-        "commercial_grade_evidence": status == "pass",
-        "reportability_decision": {
-            "decision": "trusted-diff-passed" if status == "pass" else "do-not-use-native-output-as-final",
-            "blockers": [] if status == "pass" else [blocker],
-        },
-    }
+    return compare_trusted_rows(
+        rapid_index,
+        trusted_index,
+        trusted_tool=trusted_tool,
+        recognized_tools=recognized_tools,
+        mode=mode,
+        key_label=key_label,
+        failed_decision="do-not-use-native-output-as-final",
+        blockers=[blocker],
+        identity=identity,
+    )

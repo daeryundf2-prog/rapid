@@ -24,6 +24,7 @@ from rapidtriage.core.source_paths import (
     AmbiguousEvidencePathError,
     expand_evidence_path,
 )
+from tests import crash_log_sandbox  # noqa: F401 - crash reports stay in a temp dir
 from tests.msg_builder import msg_file
 from tests.pst_builder import PstBuilder, attached, attached_mail
 from tests.pst_builder import mail as pst_mail

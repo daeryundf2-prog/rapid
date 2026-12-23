@@ -216,7 +216,7 @@ class AnalysisContext:
                 self._rows_handle = self.rows_path.open("ab")
 
     def write_row(self, row: Mapping[str, object]) -> None:
-        line = json.dumps(row, ensure_ascii=False, default=json_default).encode("utf-8") + b"\n"
+        line = json.dumps(row, ensure_ascii=False, default=json_default).encode("utf-8", "backslashreplace") + b"\n"
         with self.lock:
             self.open_rows()
             assert self._rows_handle is not None

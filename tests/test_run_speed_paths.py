@@ -185,7 +185,7 @@ class CopyTimeTests(unittest.TestCase):
                 with self.subTest(input_kind=input_kind):
                     payload = run_artifact_collection(InputRoot(str(root), root, input_kind), kind="windows-os-account", use_cache=False)
                     (details,) = [row["details"] for row in payload["artifacts"] if row["artifact_type"] == "windows-user-profile"]
-                    self.assertEqual("profile_modified_at" in details, shown)
+                    self.assertEqual(bool(details["profile_modified_at"]), shown)
 
     def test_only_files_extracted_from_an_image_lose_the_times_of_the_copy(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
@@ -203,8 +203,8 @@ class CopyTimeTests(unittest.TestCase):
                             row["details"]["webshell_timeline_correlation"]
                             for row in payload["artifacts"] if "webshell_timeline_correlation" in row["details"]
                         ]
-                        self.assertEqual("source_accessed_at" in times, shown)
-                        self.assertEqual("source_metadata_changed_at" in times, shown)
+                        self.assertEqual(bool(times["source_accessed_at"]), shown)
+                        self.assertEqual(bool(times["source_metadata_changed_at"]), shown)
                         self.assertIn("source_modified_at", times)
 
 

@@ -208,6 +208,16 @@ class OcrSidecarSearchTests(RunOutputCase):
         self.assertEqual(matches[0]["metadata"]["ocr_sidecar_path"], str(self.root / "scan2.txt"))
         self.assertEqual(errors, [])
 
+    def test_a_korean_ansi_or_utf16_sidecar_is_read(self) -> None:
+        output = self.write("files.json", {"candidates": [{"path": str(self.root / "scan1.png")}]})
+        for encoding in ("cp949", "utf-16", "utf-8-sig"):
+            with self.subTest(encoding=encoding):
+                (self.root / "scan1.txt").write_text("급여대장 확인", encoding=encoding)
+                matches, errors = search_ocr({"files": output}, ["급여대장"], limit=0, live_ocr=False)
+                self.assertEqual([m["pointer"] for m in matches], ["/candidates/0"])
+                self.assertEqual(matches[0]["preview"], "급여대장 확인")
+                self.assertEqual(errors, [])
+
 
 class KeywordPackFileTests(RunOutputCase):
     def resolve(self, payload: object, *typed: str) -> list[str]:
@@ -236,6 +246,17 @@ class KeywordPackFileTests(RunOutputCase):
                 resolve_keyword_packs([], pack_files=[path])
         with self.assertRaises(KeywordPackError):
             resolve_keyword_packs([], pack_names=["no-such-pack"])
+
+    def test_a_pack_whose_keywords_cannot_be_read_is_an_error(self) -> None:
+        for payload in ({"terms": ["급여"]}, {"keywords": []}, {"packs": {"ko": {"keywords": ["급여"]}}}):
+            with self.subTest(payload=payload), self.assertRaises(KeywordPackError):
+                self.resolve(payload, "typed")
+        path = self.root / "ansi.json"
+        path.write_text('["급여"]', encoding="cp949")
+        with self.assertRaises(KeywordPackError):
+            resolve_keyword_packs(["typed"], pack_files=[path])
+        path.write_text('["급여"]', encoding="utf-8-sig")
+        self.assertEqual(resolve_keyword_packs([], pack_files=[path]), ["급여"])
 
 
 if __name__ == "__main__":

@@ -31,7 +31,7 @@ def _encode_token(
         "keywords_sha256": source_search_keywords_digest(keywords),
         "state": {key: state[key] for key in state_keys if key in state},
     }
-    raw = json.dumps(payload, ensure_ascii=False, sort_keys=True).encode("utf-8")
+    raw = json.dumps(payload, ensure_ascii=False, sort_keys=True).encode("utf-8", "backslashreplace")
     return base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
 
 

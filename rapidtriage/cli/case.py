@@ -124,6 +124,7 @@ def handle_case_restore(args: argparse.Namespace, parser: argparse.ArgumentParse
                 manifest_path=resolved_path(args.manifest),
                 output_path=resolved_path(args.output),
                 overwrite=args.overwrite,
+                force=args.force,
             )
         except (BackupError, OSError) as exc:
             parser.error(str(exc))
@@ -409,6 +410,9 @@ def handle_case_db_report(args: argparse.Namespace, parser: argparse.ArgumentPar
             print_json(payload)
         else:
             print(f"Case DB report candidates: {payload['summary']['exported_item_count']}")
+            changed = payload["audit_integrity"]["summary"]["recorded_head_mismatch_count"]
+            if changed:
+                print(f"경고: 감사 기록이 이전에 저장한 해시 {changed}개와 다릅니다. 그 뒤에 감사 기록이 바뀌었습니다.")
             for item in payload["items"]:
                 print(
                     f"- {item['review_citation_id']} -> {item['target_citation_id']} "

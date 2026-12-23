@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import contextlib
 import itertools
-import json
 import os
 import sqlite3
 from collections.abc import Callable, Iterable, Mapping
@@ -14,6 +13,7 @@ from pathlib import Path
 from ...artifact_store import read_jsonl_artifacts, validate_artifact_record
 from ...docs import OFFICE_SEARCH_TEXT_KINDS, OFFICE_SEARCH_TEXT_VERSION
 from ...docs.archive_members import split_member_path
+from ...evidence_text import json_text
 from ...local_paths import names_remote_or_device
 from ...moved_run import evidence_locator
 from ...recovery import (
@@ -62,6 +62,7 @@ from ..helpers import (
 )
 from ..parallel_fts import ParallelTextIndex, parallel_index_workers
 from ..run_attribution import RUN_IMPORTED_ACTION, run_import_attribution
+from ..run_search_rows import all_or_nothing, index_run_rows
 from ..schema import (
     apply_schema,
     artifact_fts_is_external,
@@ -111,7 +112,7 @@ def _insert_artifact(
     ``search_rows`` (:func:`batched_fts_rows`) takes the index row instead."""
     title = artifact_title(artifact)
     summary = artifact_summary(artifact)
-    data_json = json.dumps(artifact, ensure_ascii=False, sort_keys=True)
+    data_json = json_text(artifact, sort_keys=True)
     cursor = connection.execute(
         """
         INSERT INTO artifact (
@@ -238,6 +239,14 @@ class RunImports:
             "indicator_count": self._import_indicators(case_id, evidence_source_id, outputs),
             "event_count": self._import_timeline(case_id, evidence_source_id, outputs),
         }
+        index_error = ""
+        with self.connect() as connection:
+            try:
+                with all_or_nothing(connection):
+                    index_run_rows(connection, evidence_source_id, outputs)
+            except CaseDatabaseError as exc:
+                # WHY: the evidence rows are in; a search index that cannot be made must not cost the case its database.
+                index_error = str(exc)
         counts["hash_record_count"] = self._hash_record_count
         counts.update(getattr(self, "_indicator_disclosure", {}) or {})
         counts["artifact_table_row_count"] = int(counts["artifact_count"]) + int(counts["indicator_count"])
@@ -247,6 +256,8 @@ class RunImports:
             attribution["api_run_id"] = api_run_id
         # WHY: an output the import could not read leaves evidence rows out of the case; the result and the audit event name it.
         unread = {"unread_outputs": sorted(self._unread_outputs)} if self._unread_outputs else {}
+        if index_error:
+            unread["search_index_error"] = index_error
         audit_id = self.add_audit_event(
             case_id=case_id,
             action=RUN_IMPORTED_ACTION,
@@ -254,14 +265,13 @@ class RunImports:
             target_type="run-summary",
             target_id=recorded_outputs(summary).get("summary", ""),
             actor=actor,
-            params_json=json.dumps(
+            params_json=json_text(
                 {
                     "counts": counts,
                     **unread,
                     **attribution,
                     **({"input_fingerprint": input_fingerprint} if input_fingerprint is not None else {}),
                 },
-                ensure_ascii=False,
                 sort_keys=True,
             ),
         )
@@ -308,7 +318,7 @@ class RunImports:
             action="vsc-compare.imported",
             target_type="vsc-compare",
             target_id=str(vsc_compare_json) if isinstance(vsc_compare_json, Path) else "",
-            params_json=json.dumps({"artifact_count": artifact_count}, ensure_ascii=False, sort_keys=True),
+            params_json=json_text({"artifact_count": artifact_count}, sort_keys=True),
         )
         return {
             "case_id": normalized_case_id,
@@ -353,7 +363,7 @@ class RunImports:
             action="worker-jsonl.imported",
             target_type="worker-jsonl",
             target_id=str(jsonl_path),
-            params_json=json.dumps({"counts": counts}, ensure_ascii=False, sort_keys=True),
+            params_json=json_text({"counts": counts}, sort_keys=True),
         )
         return {
             "case_id": normalized_case_id,
@@ -602,7 +612,7 @@ class RunImports:
                         target_type="indexed_document",
                         target_id=str(cursor.lastrowid),
                         timestamp=now_iso(),
-                        params_json=json.dumps({"path": str(path), "kind": kind}, ensure_ascii=False, sort_keys=True),
+                        params_json=json_text({"path": str(path), "kind": kind}, sort_keys=True),
                         result="failed",
                         error=extraction_error,
                     )
@@ -689,7 +699,7 @@ class RunImports:
                     # in the output's artifact_type_profiles) plus a locator back
                     # to the run output row (``/artifacts/<row_index>``).
                     stored = indexed_artifact_data(row, varying_row, {"output_name": name, "row_index": row_index})
-                    data_json = json.dumps(stored, ensure_ascii=False, sort_keys=True, default=str)
+                    data_json = json_text(stored, sort_keys=True, default=str)
                     cursor = connection.execute(
                         """
                         INSERT INTO artifact (

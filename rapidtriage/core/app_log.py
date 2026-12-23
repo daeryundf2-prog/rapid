@@ -75,7 +75,7 @@ class BoundedFileHandler(logging.Handler):
         if len(data) > limit:
             data = data[: limit // 2] + b"\n... <truncated> ...\n" + data[-limit // 2 :]
         if self.dropped:
-            data = f"({self.dropped} earlier log records could not be written)\n".encode() + data
+            data = f"({self.dropped} earlier log records could not be written)\n".encode("utf-8", "surrogatepass") + data
         try:
             self._write(data + b"\n")
         except (OSError, ValueError):

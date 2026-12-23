@@ -22,6 +22,7 @@ disclosures?: {
 }
 mode: ("seizure" | "fraud" | "hacking" | "recovery")
 generated_at: string
+tool_version?: string
 root: string
 source?: {
 type: string

@@ -14,6 +14,7 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 from .audit import compute_sha256
+from .evidence_text import plain_text
 from .report_disclosures import RunDisclosures, collect_disclosures
 from .report_document import DEFAULT_TITLE, image_data_line, meta_line
 from .report_docx import write_report_docx
@@ -52,6 +53,7 @@ from .report_sections import (
 )
 from .report_text import step_label
 from .report_times import korean_date
+from .source_handling import acquisition_facts
 
 CASE_REPORT_EXPORTS = {
     "md": "rapidtriage-case-report.md",
@@ -80,7 +82,7 @@ TEMPLATES = {
 REVIEW_DRAFT_LIMIT = "검토용 초안입니다. 내용과 시각, 해시를 확인하고 고친 뒤 제출하세요."
 EXPERT_LIMITS = (
     "감정인이 검토하고 서명하기 전에는 감정서로서 효력이 없는 초안입니다.",
-    "압수·인계 과정, 봉인, 쓰기방지 장치 사용은 처리 기록에 없으므로 감정인이 확인해 적어야 합니다.",
+    "압수·인계 과정과 봉인은 처리 기록에 없으므로 감정인이 확인해 적어야 합니다. 쓰기방지 장치는 수집 기록에 있을 때만 적습니다.",
     "다른 도구와 대조한 결과는 들어 있지 않습니다.",
 )
 OPINION_HINT = "> {}이 확인한 내용과 의견을 적는 곳입니다."
@@ -104,6 +106,7 @@ def build_case_report_markdown(
     metadata: Mapping[str, object] | None = None,
     run_audit: Mapping[str, object] | None = None,
     intake_evidence: Mapping[str, object] | None = None,
+    acquisitions: Sequence[Mapping[str, object]] = (),
     attachments: Sequence[tuple[str, str]] = RUN_FOLDER_FILES,
     attachments_note: str = RUN_FOLDER_NOTE,
 ) -> str:
@@ -111,7 +114,7 @@ def build_case_report_markdown(
 
     ``run_audit`` (:func:`~rapidtriage.core.report_run_record.load_run_audit`) names the tool build,
     engines and source hashes; ``intake_evidence`` is the registered evidence of the case with the result
-    of its hash check. ``attachments`` lists the files delivered or kept beside the report,
+    of its hash check; ``acquisitions`` are its acquisition records. ``attachments`` lists the files delivered or kept beside the report,
     ``attachments_note`` where."""
     metadata = metadata or {}
     template = str(metadata.get("template") or DEFAULT_TEMPLATE)
@@ -123,6 +126,7 @@ def build_case_report_markdown(
         metadata=metadata,
         run_audit=run_audit,
         intake=intake_evidence,
+        acquisitions=acquisitions,
         attachments=attachments,
         attachments_note=attachments_note,
     )
@@ -140,6 +144,7 @@ class _CaseReport:
         metadata: Mapping[str, object],
         run_audit: Mapping[str, object] | None,
         intake: Mapping[str, object] | None,
+        acquisitions: Sequence[Mapping[str, object]],
         attachments: Sequence[tuple[str, str]],
         attachments_note: str,
     ) -> None:
@@ -150,6 +155,8 @@ class _CaseReport:
         self.metadata = metadata
         self.audit = run_audit
         self.intake = intake
+        self.acquisition_facts = acquisition_facts(acquisitions)
+        self.write_blocker = any(item.get("write_blocker") for item in acquisitions)
         self.attachments = attachments
         self.attachments_note = attachments_note
         with_pictures = template not in ("executive-summary", "hash-only")
@@ -207,7 +214,7 @@ class _CaseReport:
         ]
 
     def _chapters(self) -> list[tuple[str, list[str]]]:
-        evidence = fact_table(evidence_facts(self.summary, self.audit, self.intake))
+        evidence = fact_table([*evidence_facts(self.summary, self.audit, self.intake), *self.acquisition_facts])
         limits = limits_section(self.limits, self.disclosures, appendix="부록 3")
         opinion = markdown_prose(self._given("conclusion")) or OPINION_HINT.format("감정인" if self.template == EXPERT_TEMPLATE else "분석관")
         if self.template == "hash-only":
@@ -256,7 +263,9 @@ class _CaseReport:
             (
                 read,
                 f"프로그램의 읽기 전용 실행 옵션은 {option} 실행했습니다." if option else "읽기 전용 실행 옵션의 기록은 없습니다.",
-                "쓰기방지 장치 사용, 인계·인수 일시와 담당자, 봉인 상태는 처리 기록에 없으므로 감정인이 확인해 적어야 합니다.",
+                "처리한 뒤 원본의 해시를 다시 계산해 비교한 기록은 없습니다.",
+                "수집 기록에 적힌 쓰기방지 장치는 제2장에 있습니다." if self.write_blocker else "",
+                f"{'인계' if self.write_blocker else '쓰기방지 장치 사용, 인계'}·인수 일시와 담당자, 봉인 상태는 처리 기록에 없으므로 감정인이 확인해 적어야 합니다.",
                 "사용한 프로그램과 처리 단계는 부록 1과 부록 2에 있습니다.",
             )
         )
@@ -266,7 +275,7 @@ class _CaseReport:
         record = [*step_table(self.summary, self.disclosures), "### 검토 현황", "", *fact_table(review_facts(self.case, self.manifest))]
         appendices = [
             ("처리 기록", [*record, *([] if self.template == "hash-only" else reviewed_pivots(self.case))]),
-            ("분석 프로그램", [*tool_section(self.audit), *([*engine_table(self.audit), ""] if technical else [])]),
+            ("분석 프로그램", [*tool_section(self.summary, self.audit), *([*engine_table(self.audit), ""] if technical else [])]),
             ("처리 한계 전체 목록", disclosure_section(self.disclosures, self.audit, limits=self.limits, notes=technical)),
         ]
         if self.template != "hash-only":
@@ -327,11 +336,12 @@ def write_case_report_exports(markdown: str, markdown_path: Path, *, generated_b
     manifest = build_case_report_export_manifest(paths)
     if generated_by:
         manifest["generated_by"] = generated_by
-    paths["manifest"].write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    paths["manifest"].write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", errors="backslashreplace")
     return {key: str(path) for key, path in paths.items()}
 
 
 def write_case_report_variant(markdown: str, path: Path, variant: str) -> None:
+    markdown = plain_text(markdown)
     if variant == "md":
         path.write_text(markdown, encoding="utf-8")
     elif variant == "html":

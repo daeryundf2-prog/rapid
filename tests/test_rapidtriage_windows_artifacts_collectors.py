@@ -2816,8 +2816,8 @@ class RapidTriageWindowsArtifactsCollectorTests(unittest.TestCase):
         self.assertIn("trusted system artifact diff pass", system_gate["satisfied_checks"])
 
         storage_diff = build_browser_storage_trusted_diff(
-            [{"browser": "chrome", "profile": "Default", "storage_type": "cache", "storage_name": "Cache_Data"}],
-            [{"Browser": "chrome", "Profile": "Default", "Type": "cache", "Name": "Cache_Data"}],
+            [{"browser": "chrome", "profile": "Default", "storage_type": "cache", "storage_name": "Cache_Data", "file_count": 4}],
+            [{"Browser": "chrome", "Profile": "Default", "Type": "cache", "Name": "Cache_Data", "Files": 4}],
             trusted_tool="Hindsight",
         )
         timeline_diff = build_browser_timeline_trusted_diff(
@@ -2983,7 +2983,7 @@ class RapidTriageWindowsArtifactsCollectorTests(unittest.TestCase):
         self.assertEqual(details["question_count"], 1)
         self.assertEqual(details["answer_count"], 1)
         self.assertEqual(details["transcript_validation_checks"]["service_side_export_parsed"], True)
-        self.assertEqual(details["transcript_validation_checks"]["service_side_export_validated"], True)
+        self.assertIs(details["transcript_validation_checks"]["service_side_export_validated"], False)
         self.assertIn("ai_service_export_parser_manifest", details)
         self.assertEqual(
             details["ai_service_export_parser_manifest"]["manifest_version"],
@@ -5650,7 +5650,6 @@ class RapidTriageWindowsArtifactsCollectorTests(unittest.TestCase):
                     "firewall-log",
                     "wer-report",
                     "zone-identifier",
-                    "web-server-log",
                 },
             )
             task = next(artifact for artifact in system_provider["artifacts"] if artifact["artifact_type"] == "task-scheduler-task")

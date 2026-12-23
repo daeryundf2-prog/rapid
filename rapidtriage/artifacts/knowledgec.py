@@ -8,6 +8,7 @@ import stat
 from collections.abc import Iterator
 from pathlib import Path
 
+from ..core.evidence_volumes import unix_volume_roots
 from ..core.models import ArtifactRecord
 from ..core.sqlite_snapshot import open_sqlite_snapshot, sqlite_snapshot_reference
 from ._coverage import collect_homes
@@ -15,12 +16,12 @@ from .macos import isoformat_from_macos_absolute
 
 SYSTEM_DB = Path("private/var/db/CoreDuet/Knowledge/knowledgeC.db")
 USER_DB = Path("Library/Application Support/Knowledge/knowledgeC.db")
-MAX_ROWS = 5_000
+MAX_ROWS = 20_000
 MAX_VALUE_BYTES = 4_096
 MAX_METADATA_COLUMNS = 256
 MAX_VALUE_COLUMNS = 32
 MAX_SNAPSHOT_BYTES = 256 * 1024 * 1024
-MAX_OUTPUT_BYTES = 16 * 1024 * 1024
+MAX_OUTPUT_BYTES = 32 * 1024 * 1024
 KNOWN_STREAMS = frozenset({
     "/app/activity", "/app/inFocus", "/app/intents", "/app/mediaUsage", "/app/usage",
     "/app/webUsage", "/bluetooth/isConnected", "/device/batteryPercentage",
@@ -47,8 +48,12 @@ class KnowledgeCProvider:
         root = root.absolute()
         if root.is_symlink():
             return
-        yield from _collect_database(root, root / SYSTEM_DB, "system", "system")
-        users = root / "Users"
+        for volume in unix_volume_roots(root):
+            yield from self.collect_volume(root, volume)
+
+    def collect_volume(self, root: Path, volume: Path) -> Iterator[ArtifactRecord]:
+        yield from _collect_database(root, volume / SYSTEM_DB, "system", "system")
+        users = volume / "Users"
         if not users.is_symlink() and users.is_dir():
             yield from collect_homes(
                 self.name,
@@ -56,7 +61,7 @@ class KnowledgeCProvider:
                 lambda: sorted(users.iterdir()),
                 lambda home: () if home.is_symlink() else _collect_database(root, home / USER_DB, "user", home.name),
             )
-        else:
+        elif volume == root:
             # The selected evidence may itself be an extracted home directory.
             yield from _collect_database(root, root / USER_DB, "user", root.name)
 
@@ -130,27 +135,32 @@ def _read_events(connection: sqlite3.Connection, base: dict) -> Iterator[Artifac
     projections = ", ".join(_bounded_field(alias, col) for alias, col in fields)
     # Core Data may share ZOBJECT between several entities. A row without a
     # stream is not an activity event, and must not consume the event cap.
-    query = (f"SELECT {projections} FROM ZOBJECT o {' '.join(joins)} "
-             f"WHERE typeof(o.ZSTREAMNAME)='text' AND o.ZSTREAMNAME<>'' ORDER BY o.{row_id} LIMIT ?")
+    activity = "FROM ZOBJECT o {} WHERE typeof(o.ZSTREAMNAME)='text' AND o.ZSTREAMNAME<>''"
+    query = f"SELECT {projections} {activity.format(' '.join(joins))} ORDER BY o.{row_id} DESC LIMIT ?"
+    total = connection.execute("SELECT COUNT(*) " + activity.format("")).fetchone()[0]
     # Preserve original bytes until clipping/decoding, including split UTF-8.
     connection.text_factory = lambda raw: raw.decode("utf-8", "surrogateescape")
     output_size = 0
-    for index, row in enumerate(connection.execute(query, (MAX_ROWS + 1,))):
-        if index == MAX_ROWS:
-            yield _diagnostic(base, "row-cap")
-            return
+    # WHY: evidence completeness: the newest rows are read first, so a cap leaves out the oldest activity.
+    found: list[ArtifactRecord] = []
+    cap = "row-cap" if total > MAX_ROWS else ""
+    for index, row in enumerate(connection.execute(query, (MAX_ROWS,))):
         groups = {"o": {}, "s": {}, "m": {}}
         warnings = []
         for (alias, col), value in zip(fields, row):
             if value is not None:
                 groups[alias][col] = _normalize(value, col, warnings)
         details = _event_details(groups["o"], groups["s"], groups["m"], warnings)
-        details.update(base, source_table="ZOBJECT", source_index=index, source_row_id=groups["o"].get(row_id))
-        output_size += len(json.dumps(details, ensure_ascii=False).encode("utf-8"))
+        details.update(base, source_table="ZOBJECT", source_index=total - 1 - index, source_row_id=groups["o"].get(row_id))
+        output_size += len(json.dumps(details, ensure_ascii=False).encode("utf-8", "backslashreplace"))
         if output_size > MAX_OUTPUT_BYTES:
-            yield _diagnostic(base, "output-byte-cap")
-            return
-        yield ArtifactRecord(KnowledgeCProvider.name, "macos-knowledgec-event", base["source_path"], True, details)
+            cap = "output-byte-cap"
+            break
+        found.append(ArtifactRecord(KnowledgeCProvider.name, "macos-knowledgec-event", base["source_path"], True, details))
+    yield from reversed(found)
+    if cap:
+        starts = [record.details["start_at"] for record in found if record.details["start_at"]]
+        yield _diagnostic(base, cap, skipped_older_rows=total - len(found), earliest_event_read=min(starts, default=None))
 
 
 def _normalize(value: object, column: str, warnings: list[str]) -> object:
@@ -220,9 +230,9 @@ def _absolute_time(raw: object) -> str | None:
     return isoformat_from_macos_absolute(raw) or None
 
 
-def _diagnostic(base: dict, reason: str) -> ArtifactRecord:
+def _diagnostic(base: dict, reason: str, **details: object) -> ArtifactRecord:
     return ArtifactRecord(KnowledgeCProvider.name, "macos-knowledgec-diagnostic", base["source_path"], True,
-                          {**base, "coverage_status": "partial", "reason": reason})
+                          {**base, "coverage_status": "partial", "reason": reason, **details})
 
 
 def _collect_database(root: Path, path: Path, scope: str, owner: str) -> Iterator[ArtifactRecord]:

@@ -596,7 +596,7 @@ rules:
   rationale_ko: '같은 메시지의 서버 시각과 단말 시각 차가 5분 초과: 시계 조작·시간대 설정 오류.'
   false_positive_ko: 오프라인 큐 지연.
   sources: *id001
-  version: 1
+  version: 2
   status: verified
   params:
     max_skew_minutes: 5
@@ -628,7 +628,7 @@ rules:
   rationale_ko: '자동 삭제·사라지는 메시지 설정 존재: 증거 보존 한계 설명.'
   false_positive_ko: 정상 개인정보 설정.
   sources: *id001
-  version: 1
+  version: 2
   status: provisional
   params: {}
 - id: messenger.external_share_link

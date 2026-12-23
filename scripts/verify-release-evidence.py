@@ -179,11 +179,16 @@ def check_validation_package(validation_dir: Path) -> list[dict[str, Any]]:
         make_check(
             "validation-status",
             status == "release-validation-package-ready",
-            f"status={status or 'missing'}",
+            f"status={status or 'missing'} known_answer={_known_answer_status(payload)}",
             path=json_path,
         )
     )
     return checks
+
+
+def _known_answer_status(payload: object) -> str:
+    known_answer = payload.get("known_answer_validation") if isinstance(payload, dict) else None
+    return str(known_answer.get("status") or "missing") if isinstance(known_answer, dict) else "missing"
 
 
 def check_benchmark_output(benchmark_dir: Path) -> list[dict[str, Any]]:

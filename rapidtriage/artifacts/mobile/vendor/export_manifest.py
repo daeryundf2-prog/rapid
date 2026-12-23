@@ -7,6 +7,7 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 from ....core.hash_cache import read_hashed_bytes
+from ....core.independent_reference import not_validated
 from ....core.report_grade import as_mapping
 from ..._shared import optional_text
 from ..constants import (
@@ -291,7 +292,7 @@ def build_mobile_vendor_schema_mapper_manifest(
         "validation": {
             "implemented": True,
             "usable": True,
-            "internal_fixture_validated": True,
+            **not_validated(),
             "vendor_version_schema_matrix_present": bool(registry),
             "source_hash_linked_to_sidecar": source_hash_matches,
             "original_acquisition_hash_recorded": original_hash_present,

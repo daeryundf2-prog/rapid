@@ -561,6 +561,56 @@ describe("레지스트리 탐색기", () => {
       "h1\u0000HKLM\\SYSTEM\\A\\B",
     ]);
   });
+
+  it("never says a key has no values when its value list could not be read", async () => {
+    installFetch({
+      "/registry-tree": () => jsonResponse({ run_id: RUN, hives: [HIVE], index: null }),
+      "/registry-values": () =>
+        jsonResponse({
+          ...VALUES,
+          values_status: "names-only",
+          reason: "하이브 파일을 regf 형식으로 열 수 없습니다",
+          values: [],
+          value_total: 0,
+        }),
+    });
+    useAppStore
+      .getState()
+      .navigate({ runId: RUN, collection: "registry", kind: "h1", key: "HKLM\\SYSTEM\\Select" });
+    renderWithClient(<RegistryExplorer />);
+    expect(await screen.findByText(/이 키에 값이 있는지 알 수 없습니다/)).toBeTruthy();
+    expect(screen.queryByText("이 키에는 값이 없습니다.")).toBeNull();
+  });
+
+  it("gives the collector's own reason for a missing key tree, not a guessed one", () => {
+    const tree = (extra: object) => ({
+      run_id: RUN,
+      nodes: [
+        {
+          id: "artifacts",
+          label: "아티팩트",
+          count: 0,
+          children: [
+            {
+              id: "artifacts:windows-registry",
+              label: "레지스트리",
+              count: 0,
+              collection: "artifacts",
+              kind: "windows-registry",
+              ...extra,
+            },
+          ],
+        },
+      ],
+    });
+    const reason = (extra: object) =>
+      domainNodeCount({ collection: "registry" }, { tree: tree(extra) as never });
+    expect(reason({}).disabledReason).toBe(NO_REGISTRY_TREE_REASON);
+    expect(
+      reason({ collection_status: "failed-isolated", skip_reasons: { "hive-open-failed": 1 } })
+        .disabledReason,
+    ).toContain("제공자 실패(hive-open-failed)");
+  });
 });
 
 // --- media panel -------------------------------------------------------------------------------

@@ -114,10 +114,11 @@ export function NotePanel({ target, onClose }: { target: NotePanelTarget; onClos
     queryFn: ({ signal }) =>
       locator
         ? getReviewHistory(runId, locator, signal)
-        : Promise.resolve({ entries: [] as ReviewHistoryEntry[] }),
+        : Promise.resolve({ entries: [] as ReviewHistoryEntry[], entry_count: 0 }),
     retry: false,
   });
   const entries = history.data?.entries ?? [];
+  const entryCount = history.data?.entry_count ?? entries.length;
   const lastNote = entries.find((entry) => entry.changed_fields.includes("note"));
   const current = typeof row.fields.note === "string" ? row.fields.note : (lastNote?.note_after ?? "");
   const [text, setText] = useState(current);
@@ -229,11 +230,18 @@ export function NotePanel({ target, onClose }: { target: NotePanelTarget; onClos
           ) : entries.length === 0 ? (
             <p className="case-help">이 행의 검토 기록이 없습니다.</p>
           ) : (
-            <ol className="note-history" aria-label={`검토 이력 ${entries.length}건, 최신순`}>
-              {entries.map((entry) => (
-                <HistoryItem key={entry.version} entry={entry} timezone={timezone} />
-              ))}
-            </ol>
+            <>
+              {entryCount > entries.length ? (
+                <p className="case-help">
+                  최근 {entries.length}건만 보입니다 (전체 {entryCount}건)
+                </p>
+              ) : null}
+              <ol className="note-history" aria-label={`검토 이력 ${entryCount}건, 최신순`}>
+                {entries.map((entry) => (
+                  <HistoryItem key={entry.version} entry={entry} timezone={timezone} />
+                ))}
+              </ol>
+            </>
           )}
         </section>
       </div>

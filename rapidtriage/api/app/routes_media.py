@@ -5,7 +5,7 @@ from __future__ import annotations
 import mimetypes
 import sqlite3
 from pathlib import Path
-from typing import Any
+from typing import Annotated, Any
 from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
@@ -15,6 +15,7 @@ from fastapi.responses import (
 )
 
 from ...core.archive_entry import ArchiveEntry, ArchiveEntryError, list_archive_entries
+from ...core.evidence_text import plain_text
 from ...core.jobs import RunJobStore
 from ...core.pst.errors import PstError
 from ...core.sqlite_wal import SqliteWalPreviewError, build_sqlite_wal_preview
@@ -42,6 +43,7 @@ from .email.attachment_file import (
     file_attachment,
     mailbox_attachment,
 )
+from .evidence_response import EvidencePath
 from .helpers import (
     get_job,
     is_image_preview_candidate,
@@ -222,7 +224,7 @@ def _register_content_routes(router: APIRouter, store: RunJobStore) -> None:
     @router.get("/api/runs/{run_id}/source-file")
     def download_source_file(
         run_id: str,
-        path: str = Query(..., min_length=1),
+        path: Annotated[EvidencePath, Query(min_length=1)],
         row_ref: AnalysisRowRef = Depends(analysis_row_ref),
         range_header: str | None = Header(default=None, alias="Range"),
     ) -> Response:
@@ -235,16 +237,16 @@ def _register_content_routes(router: APIRouter, store: RunJobStore) -> None:
                 response.headers["content-type"] = "application/octet-stream"
             return response
         if isinstance(source, MailboxItemFile):
-            disposition = f"attachment; filename*=UTF-8''{quote(source.name)}"
+            disposition = f"attachment; filename*=UTF-8''{quote(plain_text(source.name))}"
             return Response(content=source.data, media_type="message/rfc822", headers={"Content-Disposition": disposition})
-        return FileResponse(source, filename=source.name, media_type=source_file_media_type(source.name))
+        return FileResponse(source, filename=plain_text(source.name), media_type=source_file_media_type(source.name))
 
 
     @router.get("/api/runs/{run_id}/source-thumbnail")
     def source_thumbnail(
         request: Request,
         run_id: str,
-        path: str = Query(..., min_length=1),
+        path: Annotated[EvidencePath, Query(min_length=1)],
         row_ref: AnalysisRowRef = Depends(analysis_row_ref),
         size: int = Query(THUMBNAIL_DEFAULT_SIZE, ge=16, le=THUMBNAIL_MAX_SIZE),
     ) -> Response:
@@ -254,7 +256,7 @@ def _register_content_routes(router: APIRouter, store: RunJobStore) -> None:
     @router.get("/api/runs/{run_id}/source-preview")
     def preview_source_file(
         run_id: str,
-        path: str = Query(..., min_length=1),
+        path: Annotated[EvidencePath, Query(min_length=1)],
         row_ref: AnalysisRowRef = Depends(analysis_row_ref),
     ) -> dict[str, object]:
         return source_preview(store, run_id, path, row_ref)
@@ -263,7 +265,7 @@ def _register_content_routes(router: APIRouter, store: RunJobStore) -> None:
     @router.get("/api/runs/{run_id}/source-text")
     def source_text(
         run_id: str,
-        path: str = Query(..., min_length=1),
+        path: Annotated[EvidencePath, Query(min_length=1)],
         row_ref: AnalysisRowRef = Depends(analysis_row_ref),
         max_bytes: int = Query(SOURCE_TEXT_MAX_BYTES, ge=1, le=SOURCE_TEXT_MAX_BYTES),
     ) -> dict[str, object]:
@@ -275,7 +277,7 @@ def _register_content_routes(router: APIRouter, store: RunJobStore) -> None:
     @router.get("/api/runs/{run_id}/source-hex-range")
     def source_hex_range(
         run_id: str,
-        path: str = Query(..., min_length=1),
+        path: Annotated[EvidencePath, Query(min_length=1)],
         row_ref: AnalysisRowRef = Depends(analysis_row_ref),
         offset: int = Query(0, ge=0),
         length: int = Query(256, ge=1, le=HEX_RANGE_EXPORT_MAX_BYTES),
@@ -294,7 +296,7 @@ def _register_content_routes(router: APIRouter, store: RunJobStore) -> None:
     @router.get("/api/runs/{run_id}/source-archive-entries")
     def source_archive_entries(
         run_id: str,
-        path: str = Query(..., min_length=1),
+        path: Annotated[EvidencePath, Query(min_length=1)],
         row_ref: AnalysisRowRef = Depends(analysis_row_ref),
         offset: int = Query(0, ge=0),
         limit: int = Query(200, ge=1, le=1000),
@@ -324,7 +326,7 @@ def _register_sqlite_routes(router: APIRouter, store: RunJobStore) -> None:
     @router.get("/api/runs/{run_id}/source-sqlite-table")
     def source_sqlite_table(
         run_id: str,
-        path: str = Query(..., min_length=1),
+        path: Annotated[EvidencePath, Query(min_length=1)],
         row_ref: AnalysisRowRef = Depends(analysis_row_ref),
         table: str = Query(..., min_length=1),
         offset: int = Query(0, ge=0),
@@ -352,7 +354,7 @@ def _register_sqlite_routes(router: APIRouter, store: RunJobStore) -> None:
     @router.get("/api/runs/{run_id}/source-sqlite-wal-preview")
     def source_sqlite_wal_preview(
         run_id: str,
-        path: str = Query(..., min_length=1),
+        path: Annotated[EvidencePath, Query(min_length=1)],
         row_ref: AnalysisRowRef = Depends(analysis_row_ref),
         max_frames: int = Query(20, ge=1, le=100),
     ) -> dict[str, object]:
@@ -399,7 +401,7 @@ def _register_media_routes(router: APIRouter, store: RunJobStore) -> None:
     @router.get("/api/runs/{run_id}/source-email-attachment")
     def source_email_attachment(
         run_id: str,
-        path: str = Query(..., min_length=1),
+        path: Annotated[EvidencePath, Query(min_length=1)],
         row_ref: AnalysisRowRef = Depends(analysis_row_ref),
         message_index: int = Query(1, ge=1),
         attachment_index: int = Query(1, ge=1),
@@ -446,7 +448,7 @@ def _register_media_routes(router: APIRouter, store: RunJobStore) -> None:
     @router.get("/api/runs/{run_id}/source-image-gallery")
     def source_image_gallery(
         run_id: str,
-        path: str = Query(..., min_length=1),
+        path: Annotated[EvidencePath, Query(min_length=1)],
         row_ref: AnalysisRowRef = Depends(analysis_row_ref),
         offset: int = Query(0, ge=0),
         limit: int = Query(IMAGE_GALLERY_DEFAULT_LIMIT, ge=1, le=IMAGE_GALLERY_MAX_ITEMS),
@@ -465,7 +467,7 @@ def _register_media_routes(router: APIRouter, store: RunJobStore) -> None:
     @router.get("/api/runs/{run_id}/source-media-cue")
     def source_media_cue(
         run_id: str,
-        path: str = Query(..., min_length=1),
+        path: Annotated[EvidencePath, Query(min_length=1)],
         row_ref: AnalysisRowRef = Depends(analysis_row_ref),
         sidecar_index: int = Query(1, ge=1),
         cue_index: int = Query(1, ge=1),
@@ -490,7 +492,7 @@ def _register_ocr_routes(router: APIRouter, store: RunJobStore) -> None:
     @router.get("/api/runs/{run_id}/source-ocr-queue")
     def source_ocr_queue(
         run_id: str,
-        path: str = Query(..., min_length=1),
+        path: Annotated[EvidencePath, Query(min_length=1)],
         row_ref: AnalysisRowRef = Depends(analysis_row_ref),
         max_items: int = Query(SOURCE_OCR_QUEUE_DEFAULT_MAX_ITEMS, ge=1, le=1000),
         retry_failures: bool = False,
@@ -507,7 +509,7 @@ def _register_ocr_routes(router: APIRouter, store: RunJobStore) -> None:
     @router.get("/api/runs/{run_id}/source-ocr-translation")
     def source_ocr_translation(
         run_id: str,
-        path: str = Query(..., min_length=1),
+        path: Annotated[EvidencePath, Query(min_length=1)],
         row_ref: AnalysisRowRef = Depends(analysis_row_ref),
         include_text: bool = True,
     ) -> dict[str, object]:
@@ -527,7 +529,7 @@ def _register_metadata_routes(router: APIRouter, store: RunJobStore) -> None:
     @router.get("/api/runs/{run_id}/source-metadata")
     def source_metadata(
         run_id: str,
-        path: str = Query(..., min_length=1),
+        path: Annotated[EvidencePath, Query(min_length=1)],
         row_ref: AnalysisRowRef = Depends(analysis_row_ref),
         hash: bool = False,
     ) -> dict[str, object]:

@@ -138,7 +138,7 @@ export function EvidenceCard({
         <dt>항목 수</dt>
         <dd>
           {items !== undefined
-            ? `${formatCount(items)} (파일 ${formatCount(counts?.files ?? 0)} + 아티팩트 ${formatCount(counts?.artifacts ?? 0)})`
+            ? `${formatCount(items)} (파일 후보 ${formatCount(counts?.files ?? 0)} + 아티팩트 ${formatCount(counts?.artifacts ?? 0)})`
             : "처리 작업이 완료되면 표시됩니다"}
         </dd>
         <dt>선택 파티션</dt>

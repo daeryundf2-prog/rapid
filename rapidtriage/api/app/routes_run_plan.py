@@ -13,7 +13,7 @@ import json
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Query, Request
-from fastapi.responses import JSONResponse, Response
+from fastapi.responses import Response
 
 from ...core.jobs import RunControlConflict, RunJobStore, progress_belongs_to_job
 from ...core.report_text import message_text
@@ -26,6 +26,7 @@ from ...core.run.plan import (
     utc_now,
 )
 from ...core.run.profiles import RUN_PROFILES
+from .evidence_response import EvidenceJSONResponse
 from .helpers import get_job, run_progress_payload, server_actor
 from .models import RunPlanControlRequest
 
@@ -117,7 +118,7 @@ def _etag(payload: dict[str, Any]) -> str:
         sort_keys=True,
         default=str,
     )
-    return '"' + hashlib.sha256(stamp.encode("utf-8")).hexdigest()[:32] + '"'
+    return '"' + hashlib.sha256(stamp.encode("utf-8", "backslashreplace")).hexdigest()[:32] + '"'
 
 
 def build_run_plan_router(store: RunJobStore) -> APIRouter:
@@ -144,7 +145,7 @@ def build_run_plan_router(store: RunJobStore) -> APIRouter:
         etag = _etag(payload)
         if request.headers.get("if-none-match") == etag:
             return Response(status_code=304, headers={"ETag": etag})
-        return JSONResponse(payload, headers={"ETag": etag, "Cache-Control": "no-cache"})
+        return EvidenceJSONResponse(payload, headers={"ETag": etag, "Cache-Control": "no-cache"})
 
     @router.post("/api/runs/{run_id}/plan/control", status_code=202)
     def control_run_plan(run_id: str, body: RunPlanControlRequest) -> dict[str, Any]:

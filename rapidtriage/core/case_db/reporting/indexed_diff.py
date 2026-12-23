@@ -20,7 +20,7 @@ def indexed_trusted_diff(
         for key in sorted(set(rapid_index).intersection(trusted_index))
         if rapid_index[key] != trusted_index[key]
     ]
-    status = "pass" if not missing and not unexpected and not mismatched else "fail"
+    status = "pass" if trusted_index and not missing and not unexpected and not mismatched else "fail"
     return {
         "profile": profile,
         "item_number": item_number,

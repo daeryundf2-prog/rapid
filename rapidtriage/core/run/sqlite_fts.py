@@ -8,6 +8,7 @@ from collections.abc import Mapping
 from pathlib import Path
 
 from ..audit import compute_sha256
+from ..validation_state import move_unrecorded_slots
 from .constants import (
     LARGE_SQLITE_FTS_GAP_ID,
     LARGE_SQLITE_FTS_REPORT_GRADE_BLOCKERS,
@@ -50,7 +51,7 @@ def build_sqlite_fts_run_optimization_manifest(*, outputs: Mapping[str, Path]) -
         "commercial_claim_allowed": False,
         "tracked_outputs": tracked_outputs,
         "tracked_output_row_count": len(tracked_outputs),
-        "tracked_output_row_head_hash": hashlib.sha256("\n".join(row_hashes).encode("utf-8")).hexdigest(),
+        "tracked_output_row_head_hash": hashlib.sha256("\n".join(row_hashes).encode("utf-8", "surrogatepass")).hexdigest(),
         "missing_outputs": missing_outputs,
         "optimization_policy": {
             "case_db_wal_pragmas_expected": True,
@@ -73,10 +74,10 @@ def build_sqlite_fts_run_optimization_manifest(*, outputs: Mapping[str, Path]) -
         ],
     }
     manifest_core["tracked_output_head_hash"] = hashlib.sha256(
-        json.dumps(tracked_outputs, sort_keys=True).encode("utf-8")
+        json.dumps(tracked_outputs, sort_keys=True).encode("utf-8", "backslashreplace")
     ).hexdigest()
     manifest_core["manifest_hash"] = hashlib.sha256(
-        json.dumps(manifest_core, sort_keys=True).encode("utf-8")
+        json.dumps(manifest_core, sort_keys=True).encode("utf-8", "backslashreplace")
     ).hexdigest()
     validation_plan = sqlite_fts_report_grade_validation_plan(optimization_manifest=manifest_core)
     return {
@@ -98,7 +99,7 @@ def sqlite_fts_report_grade_validation_plan(*, optimization_manifest: Mapping[st
     tracked_row_head_hash = str(optimization_manifest.get("tracked_output_row_head_hash") or "")
     tracked_output_head_hash = str(optimization_manifest.get("tracked_output_head_hash") or "")
     tracked_output_count = int(optimization_manifest.get("tracked_output_row_count") or 0)
-    policy_hash = hashlib.sha256(json.dumps(dict(optimization_policy), sort_keys=True).encode("utf-8")).hexdigest()
+    policy_hash = hashlib.sha256(json.dumps(dict(optimization_policy), sort_keys=True).encode("utf-8", "backslashreplace")).hexdigest()
     ready_slots: list[dict[str, object]] = [
         {
             "slot_id": "run-optimization-manifest",
@@ -185,6 +186,7 @@ def sqlite_fts_report_grade_validation_plan(*, optimization_manifest: Mapping[st
             "required_evidence": "index maintenance, PRAGMA optimize, and vacuum/rebuild regression run logs",
         },
     ]
+    move_unrecorded_slots(ready_slots, blocking_slots)
     plan_core = {
         "profile_version": LARGE_SQLITE_FTS_REPORT_GRADE_VALIDATION_PLAN_VERSION,
         "item_number": 74,
@@ -217,7 +219,7 @@ def sqlite_fts_report_grade_validation_plan(*, optimization_manifest: Mapping[st
         "ready_for_court_report": False,
         "report_use_warning": "Use as Mac-local SQLite/FTS optimization evidence only until trusted query-plan, WAL/deleted-row, and 10M-row regression evidence are attached.",
     }
-    validation_plan_hash = hashlib.sha256(json.dumps(plan_core, sort_keys=True).encode("utf-8")).hexdigest()
+    validation_plan_hash = hashlib.sha256(json.dumps(plan_core, sort_keys=True).encode("utf-8", "backslashreplace")).hexdigest()
     return {
         **plan_core,
         "validation_plan_hash": validation_plan_hash,
@@ -242,5 +244,5 @@ def sqlite_fts_tracked_output_row(
     }
     return {
         **row_core,
-        "row_hash": hashlib.sha256(json.dumps(row_core, sort_keys=True).encode("utf-8")).hexdigest(),
+        "row_hash": hashlib.sha256(json.dumps(row_core, sort_keys=True).encode("utf-8", "backslashreplace")).hexdigest(),
     }

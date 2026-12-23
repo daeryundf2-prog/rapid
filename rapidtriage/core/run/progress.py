@@ -786,7 +786,7 @@ class RunProgress:
         tmp_path = self.path.with_name(self.path.name + ".tmp")
         try:
             text = json.dumps(self._payload, ensure_ascii=False, indent=2, default=json_default)
-            tmp_path.write_text(text + "\n", encoding="utf-8")
+            tmp_path.write_text(text + "\n", encoding="utf-8", errors="backslashreplace")
             for attempt in range(REPLACE_ATTEMPTS):
                 try:
                     os.replace(tmp_path, self.path)
@@ -809,7 +809,7 @@ class RunProgress:
         try:
             tmp_path.write_text(
                 json.dumps(self._plan, ensure_ascii=False, indent=2, default=json_default) + "\n",
-                encoding="utf-8",
+                encoding="utf-8", errors="backslashreplace",
             )
             os.replace(tmp_path, path)
         except Exception as exc:  # the plan file must never fail the run
@@ -821,7 +821,7 @@ def read_run_progress(output_dir: Path) -> dict[str, object] | None:
     """Return the parsed progress file for ``output_dir`` or ``None``."""
     path = Path(output_dir) / RUN_PROGRESS_FILE_NAME
     try:
-        payload = json.loads(path.read_text(encoding="utf-8"))
+        payload = json.loads(path.read_text(encoding="utf-8", errors="backslashreplace"))
     except (OSError, ValueError):
         return None
     return payload if isinstance(payload, dict) else None

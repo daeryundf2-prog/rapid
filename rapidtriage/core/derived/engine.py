@@ -719,7 +719,7 @@ def _write_outputs(
             offset = 0
             for row in rows:
                 line = json.dumps(row, ensure_ascii=False, separators=(",", ":"), default=json_default) + "\n"
-                size = len(line.encode("utf-8"))
+                size = len(line.encode("utf-8", "backslashreplace"))
                 handle.write(line)
                 index["offsets"].append(offset)
                 index["lengths"].append(size)

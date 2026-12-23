@@ -90,7 +90,7 @@ def _native_rows(path: Path, source_sha256: str, external_failure: str) -> Itera
         status=status,
         reason=reason,
         reader=READER_BUILTIN,
-        counts=mailbox.counts,
+        counts={**dict.fromkeys(("messages", "attachments", "events", "contacts", "errors"), 0), **mailbox.counts} if mailbox.store is not None else None,
         facts=native_facts(mailbox),
     )
 

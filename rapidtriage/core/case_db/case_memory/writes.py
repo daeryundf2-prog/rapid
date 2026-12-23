@@ -9,6 +9,7 @@ import sqlite3
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
 
+from ...evidence_text import plain_text
 from ...textnorm import normalize_nfc
 from ..base import now_iso
 from ..citations import next_citation_id_for_connection
@@ -242,7 +243,7 @@ def write_entries(
                 "kind": kind,
                 "claim_level": claim_level,
                 "text": text,
-                "text_sha256": hashlib.sha256(text.encode("utf-8")).hexdigest(),
+                "text_sha256": hashlib.sha256(plain_text(text).encode("utf-8")).hexdigest(),
                 "valid_from": valid_from,
                 "valid_to": valid_to,
                 "author_kind": author_kind,

@@ -435,8 +435,9 @@ def web_request_basename_sources(uri_samples: Sequence[object]) -> dict[str, dic
 def is_web_server_log_path(path: Path) -> bool:
     if path.suffix.lower() not in {".log", ".txt"}:
         return False
-    lowered = str(path).lower()
-    return any(token in lowered for token in ("inetpub", "logfiles", "apache", "nginx"))
+    lowered = path.as_posix().lower()
+    # WHY: evidence: pfirewall.log below LogFiles\Firewall has W3C fields too, but no web request.
+    return "logfiles/firewall/" not in lowered and any(token in lowered for token in ("inetpub", "logfiles", "apache", "nginx"))
 
 
 def web_log_source_ip(row: Mapping[str, str]) -> str:

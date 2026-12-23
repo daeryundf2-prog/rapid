@@ -30,6 +30,10 @@ UNKNOWN = "알 수 없음(기록 없음)"
 
 IMAGE_SOURCE_TYPES = {kind: SOURCE_KIND_LABELS[kind] for kind in ("e01", "raw-image", "virtual-disk", "archive-image")}
 ENGINE_NAMES = {"rust": "Rust", "python": "Python", "mixed": "Rust·Python 혼용"}
+HASH_STATUS_TEXT = {
+    "deferred-large-source": "파일이 커서 처리할 때 계산하지 않았습니다.",
+    "unavailable": "계산하지 못했습니다.",
+}
 
 
 def load_run_audit(output_dir: Path) -> dict[str, object] | None:
@@ -66,12 +70,18 @@ def load_run_records(summary_path: Path) -> tuple[dict[str, object], dict[str, o
     return summary, load_run_audit(summary_path.parent)
 
 
-def tool_facts(run_audit: Mapping[str, object] | None) -> list[tuple[str, str]]:
+def used_tool_version(run_summary: Mapping[str, object], run_audit: Mapping[str, object] | None) -> object:
+    """The version that analysed the evidence: from the audit, else from the run summary."""
+    return tool_build(run_audit).get("version") or run_summary.get("tool_version")
+
+
+def tool_facts(run_summary: Mapping[str, object], run_audit: Mapping[str, object] | None) -> list[tuple[str, str]]:
     """Label and encoded value of each row of the tool table."""
     build = tool_build(run_audit)
+    version = used_tool_version(run_summary, run_audit)
     writer = package_source_identity()
     facts = [
-        ("분석 프로그램", f"Rapid {markdown_text(build['version'])}" if build.get("version") else UNKNOWN),
+        ("분석 프로그램", f"Rapid {markdown_text(version)}" if version else UNKNOWN),
         ("프로그램 해시", recorded(build.get("package_source_sha256"))),
         ("Python", recorded(build.get("python_version"))),
         ("처리 엔진", _engine_text(run_audit)),

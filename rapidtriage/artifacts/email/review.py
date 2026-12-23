@@ -27,13 +27,15 @@ def email_risk_flags(subject: str, body: str, attachments: list[dict[str, object
     return flags
 
 
-def email_validation_matrix(source_format: str, checks: dict[str, object]) -> list[dict[str, object]]:
+def email_validation_matrix(
+    source_format: str, checks: dict[str, object], source_hashes: Mapping[str, object]
+) -> list[dict[str, object]]:
     native_container = source_format in {"pst", "ost", "msg"}
     return [
         {
             "id": "source-hash-and-basic-parse",
             "label": "Source is hashed and basic email/mailbox fields are extracted",
-            "passed": True,
+            "passed": bool(source_hashes.get("sha256")),
             "severity": "critical",
         },
         {
@@ -66,7 +68,7 @@ def email_mailbox_strategy_profile(
     source_format: str,
     *,
     source_path: Path,
-    message_count: int,
+    message_count: int | None,
     attachment_count: int,
     validation_checks: Mapping[str, object],
 ) -> dict[str, object]:
@@ -95,12 +97,12 @@ def email_mailbox_strategy_profile(
         "selected_track": EMAIL_MAILBOX_STRATEGY_TRACKS.get(source_format, "generic-mailbox-inventory-validation"),
         "native_object_decode_available": bool(profile["native_decode"]),
         "bounded_inventory_only": native_container,
-        "message_count": int(message_count),
+        "message_count": message_count,
         "attachment_count": int(attachment_count),
         "required_tools": EMAIL_REQUIRED_TOOLS_BY_FORMAT.get(source_format, ["format-specific trusted parser/export"]),
         "message_content_reportable": False,
         "deleted_item_recovery_complete": False,
-        "folder_hierarchy_complete": not native_container and source_format not in {"emlx", "maildir"},
+        "folder_hierarchy_complete": False if native_container or source_format in {"emlx", "maildir"} else None,
         "commercial_parser_validated": bool(validation_checks.get("commercial_parser_validated")),
         "blockers": blockers,
         "required_before_report": [

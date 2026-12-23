@@ -205,7 +205,7 @@ class JsonlArtifactStreamWriter:
             return
         self.output_path.parent.mkdir(parents=True, exist_ok=True)
         self.manifest_path.parent.mkdir(parents=True, exist_ok=True)
-        self._handle = self.output_path.open("w", encoding="utf-8")
+        self._handle = self.output_path.open("w", encoding="utf-8", errors="backslashreplace")
 
     def write(self, record: Mapping[str, object]) -> None:
         if self._closed:
@@ -321,7 +321,7 @@ def write_jsonl_artifact_manifest(
         "storage_role": "worker-jsonl-staging-before-parquet",
         "errors": errors[:100],
     }
-    manifest_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2, default=json_default) + "\n", encoding="utf-8")
+    manifest_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2, default=json_default) + "\n", encoding="utf-8", errors="backslashreplace")
     return result
 
 
@@ -730,7 +730,7 @@ def artifact_content_digest(
         "details": stable_details,
     }
     encoded = json.dumps(material, ensure_ascii=False, sort_keys=True, default=json_default, separators=(",", ":"))
-    return hashlib.sha256(encoded.encode("utf-8", errors="surrogatepass")).hexdigest()
+    return hashlib.sha256(encoded.encode("utf-8", "backslashreplace")).hexdigest()
 
 
 def stable_artifact_id(

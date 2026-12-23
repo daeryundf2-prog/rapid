@@ -5,6 +5,7 @@
 // routes_reports.py `BookmarkCreateRequest`). Only fields the viewer reads are
 // typed; the payloads carry many more profile fields.
 
+import { pathArgument } from "../contracts/evidenceText";
 import { api, apiResponse, type DownloadedFile, downloadFileWithDigest } from "./client";
 
 // ---------------------------------------------------------------------------
@@ -41,6 +42,7 @@ export interface SqliteColumnDetail {
 export interface SqlitePreviewTable {
   name: string;
   row_count?: number | null;
+  rows_status?: "read" | "time-budget-exceeded" | "error";
   column_count?: number;
   columns?: string[];
   column_details?: SqliteColumnDetail[];
@@ -319,7 +321,7 @@ export interface SqliteWalPreview {
   wal: {
     exists?: boolean;
     status?: string;
-    header?: { page_size?: number; checkpoint_sequence?: number };
+    header?: { page_size?: number; checkpoint_sequence?: number; checksum_valid?: boolean };
     estimated_frame_count?: number;
     preview_frame_count?: number;
     frames?: Array<{
@@ -327,6 +329,8 @@ export interface SqliteWalPreview {
       page_number: number;
       is_commit_frame?: boolean;
       salt_matches_header?: boolean;
+      /** WHY: SQLite file format 4.2: a frame counts only when its running checksum and all before it hold. */
+      checksum_valid?: boolean;
     }>;
   };
   recovery_scope?: { deleted_record_candidate_count?: number; schema_mapped_record_count?: number };
@@ -418,7 +422,7 @@ function query(params: Record<string, string | number | boolean | undefined>): s
   const search = new URLSearchParams();
   for (const [key, value] of Object.entries(params)) {
     if (value === undefined) continue;
-    search.set(key, String(value));
+    search.set(key, pathArgument(String(value)));
   }
   return search.toString();
 }

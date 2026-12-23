@@ -32,7 +32,7 @@ from ..extraction_failures.deleted_listing import (
 from ..extraction_failures.stage_files import DELETED_SWEEP_DIR, extended_length_path
 from ..filetime import FILETIME_UNIX_OFFSET_TICKS, unix_ns_to_iso
 from ..ntfs_unalloc import NtfsUnallocError
-from ..ntfs_volume import apply_fixups
+from ..ntfs_volume import apply_fixups, ntfs_name
 from .media import NativeImageError
 from .ntfs_streams import (
     _DOS_NAMESPACE,
@@ -49,8 +49,8 @@ from .ntfs_volume_facts import (
     _COPY_BYTES,
     _MAX_ATTRIBUTE_LIST_BYTES,
     _Attribute,
-    _record_attributes,
     _restorable_times,
+    record_attributes,
 )
 from .output_names import _safe_component
 
@@ -94,7 +94,7 @@ def _names(attributes: list[_Attribute]) -> list[_Name]:
         value = attribute.value() if attribute.type_code == _ATTR_FILE_NAME and attribute.resident else b""
         if len(value) >= 66 and value[64]:
             parent, sequence = _reference(value, 0)
-            text = value[66 : 66 + 2 * value[64]].decode("utf-16-le", "replace")
+            text = ntfs_name(value[66 : 66 + 2 * value[64]])
             found.append(_Name(value[65], parent, sequence, text, value[8:40]))
     return sorted(found, key=lambda name: name.namespace)
 
@@ -177,7 +177,7 @@ class DeletedFiles:
         self._volume = volume
         self._mft = mft
         self._extract_dir = extract_dir
-        self._record_size = volume._record_size
+        self._record_size = volume.record_size
         self._clusters = _ClusterUse(volume)
         self.folder = lru_cache(maxsize=PARENT_CACHE_RECORDS)(self._read_folder)
         self._written = dict(scan_deleted_folder(extract_dir))
@@ -236,7 +236,7 @@ class DeletedFiles:
 
     def all_attributes(self, number: int, record: bytes) -> tuple[list[_Attribute], bool]:
         """The attributes of a record and its extension records, and whether all of them are still there."""
-        attributes = list(_record_attributes(record))
+        attributes = list(record_attributes(record))
         listing = next((a for a in attributes if a.type_code == _ATTR_ATTRIBUTE_LIST), None)
         if listing is None:
             return attributes, True
@@ -263,7 +263,7 @@ class DeletedFiles:
             if other is None or base != number or not _was_freed_from(sequence, base_sequence):
                 whole = False
             else:
-                attributes += _record_attributes(other)
+                attributes += record_attributes(other)
         return attributes, whole
 
     def _content(self, attributes: list[_Attribute], whole: bool) -> dict[str, object]:
@@ -283,7 +283,7 @@ class DeletedFiles:
         if valid < size:
             facts["valid_size"] = valid
         unknown: dict[str, object] = {**facts, "content": CONTENT_UNKNOWN}
-        needed = -(-valid // self._volume._cluster_size)
+        needed = -(-valid // self._volume.cluster_size)
         vcn = total = used = 0
         try:
             for part in parts:
@@ -370,7 +370,7 @@ class DeletedFiles:
         for _number, raw in self._records():
             record = apply_fixups(raw) if raw[0x16] & _IN_USE else None
             if record is not None and folders.search(record):
-                found.update((name.parent, name.text.casefold()) for name in _names(list(_record_attributes(record))))
+                found.update((name.parent, name.text.casefold()) for name in _names(list(record_attributes(record))))
         return found & wanted
 
 

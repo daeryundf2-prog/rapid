@@ -15,6 +15,7 @@ import os
 from pathlib import Path
 
 from .collect_plan import WINDOWS_TARGETS
+from .evidence_volumes import windows_volumes
 from .link_safe_walk import lstat_is_link
 
 __all__ = ["scan_unclaimed_app_data"]
@@ -54,19 +55,17 @@ def _app_folder(parts: tuple[str, ...]) -> str | None:
 def scan_unclaimed_app_data(
     root: Path, *, max_entries: int = MAX_SCAN_ENTRIES, max_depth: int = MAX_SCAN_DEPTH
 ) -> dict[str, int]:
-    """``{app folder: unclaimed store count}`` under ``root/Users/*/AppData``.
+    """``{app folder: unclaimed store count}`` under ``Users/*/AppData`` of every volume in ``root``.
 
     Bounded: stops once ``max_entries`` files have been looked at, and does not
-    descend past ``max_depth`` path segments below ``root``. ``{}`` when
-    ``root/Users`` does not exist.
+    descend past ``max_depth`` path segments below the volume. ``{}`` when
+    no volume holds a ``Users`` folder.
     """
-    users_root = Path(root) / "Users"
     counts: dict[str, int] = {}
-    if not users_root.is_dir():
-        return counts
     scanned = 0
-    for dirpath, dirnames, filenames in os.walk(users_root):
-        rel_dir = Path(dirpath).relative_to(root)
+    walks = ((volume.path, entry) for volume in windows_volumes(Path(root)) for entry in os.walk(volume.path / "Users"))
+    for volume, (dirpath, dirnames, filenames) in walks:
+        rel_dir = Path(dirpath).relative_to(volume)
         if len(rel_dir.parts) >= max_depth:
             dirnames[:] = []
             continue

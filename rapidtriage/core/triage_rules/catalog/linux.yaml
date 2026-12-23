@@ -223,9 +223,10 @@ families:
 # artifacts/linux.py:692-720 (collect_systemd_units) + parse_systemd_unit (linux.py:723-748):
 # unit_name, exec_start, exec_start_pre, user, description, wanted_by, risk_flags, risk_score.
 - id: linux-systemd-unit
-  label: Linux systemd 서비스
+  label: Linux systemd 서비스·타이머
   types:
   - linux-systemd-service
+  - linux-systemd-timer
   core_columns:
   - key: unit_name
     label: 유닛 이름
@@ -234,6 +235,9 @@ families:
     label: 실행 명령 (ExecStart)
     format: mono
     width: 420
+  - key: schedule
+    label: 시작 조건 (타이머)
+    format: mono
   - key: user
     semantic: account
     label: 실행 계정
@@ -250,6 +254,29 @@ families:
     label: 유닛 파일 경로
     format: path
   aux_columns:
+  - key: activates
+    label: 타이머가 시작하는 유닛
+    format: mono
+  - key: persistent
+    label: 놓친 실행 보충 (Persistent)
+  - key: exec_start_post
+    label: 사후 실행 명령 (ExecStartPost)
+    format: mono
+  - key: drop_in_files
+    label: 덮어쓴 설정 파일 (drop-in)
+  - key: overridden_by
+    label: 이 파일 대신 쓰이는 유닛 파일
+    format: path
+  - key: unit_file_found
+    label: 유닛 파일 있음
+  - key: unit_scope
+    label: 적용 범위
+    value_labels:
+      system: 시스템
+      user: 사용자 세션
+  - key: unit_owner
+    semantic: account
+    label: 유닛 소유 계정
   - key: risk_flags
     label: 위험 표시
   - key: risk_score
@@ -325,8 +352,11 @@ families:
       remove: 제거
       purge: 완전 제거
       status: 상태 변경
+      downgrade: 이전 버전 설치
+      reinstall: 다시 설치
+      replaced: 새 버전으로 교체됨
   - key: timestamp
-    label: 변경 시각(로컬 시각, 시간대 미기록)
+    label: 변경 시각(원문에 시간대가 없으면 현지 시각)
     format: time
     ts_kind: event
     width: 200
@@ -341,6 +371,26 @@ families:
   - key: description
     label: 설명
   aux_columns:
+  - key: previous_version
+    label: 이전 버전
+    format: mono
+  - key: command_line
+    label: 패키지 명령줄
+    format: mono
+    width: 320
+  - key: requested_by
+    semantic: account
+    label: 요청 계정
+  - key: installed_automatically
+    label: 의존성으로 설치
+  - key: transaction_end
+    label: 작업 종료 시각(현지 시각)
+    format: mono
+  - key: transaction_error
+    label: 작업 오류
+  - key: timestamp_hint
+    label: 로그 시각(원문)
+    format: mono
   - key: maintainer
     label: 관리자
   - key: raw_preview
@@ -419,7 +469,33 @@ families:
   - key: gecos
     semantic: person
     label: 계정 설명 (GECOS)
+  - key: password_status
+    label: 암호 상태
+    value_labels:
+      set: 설정됨
+      locked: 잠김
+      empty: 암호 없이 로그인
+      no-password: 암호 로그인 불가
+  - key: password_last_changed_on
+    label: 암호 변경일
+    format: time
+    ts_kind: password-last-set
   aux_columns:
+  - key: password_hash_method
+    label: 암호 해시 방식
+    format: mono
+  - key: account_expires_on
+    label: 계정 만료일
+    format: time
+    ts_kind: account-expires
+  - key: password_max_days
+    label: 암호 최대 사용일
+    format: number
+  - key: password_change_required
+    label: 다음 로그인 때 암호 변경
+  - key: shadow_source_line
+    label: shadow 줄 번호
+    format: number
   - key: coverage_status
     label: 수집 상태
     value_labels:

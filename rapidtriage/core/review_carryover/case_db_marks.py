@@ -88,7 +88,7 @@ def _carry_case_db_marks(
                     entry["reason"] = f"output-missing: {output_name}"
                     continue
                 if location["collection"] == "artifacts" and not _matches_indexed_artifact(
-                    source, target_id, original, Path(translated[output_name]), pointer,
+                    source, indexes[case_id].links.current(target_type, target_id), original, Path(translated[output_name]), pointer,
                 ):
                     entry["reason"] = "original-case-db-row-stale"
                     continue
@@ -103,7 +103,7 @@ def _carry_case_db_marks(
                     entry["reason"] = "replay-row-not-in-case-db"
                     continue
                 if location["collection"] == "artifacts" and not _matches_indexed_artifact(
-                    replay_connection, resolved[1], replay, Path(str(replay_outputs[output_name])), new_pointer,
+                    replay_connection, replay_index.links.current(*resolved), replay, Path(str(replay_outputs[output_name])), new_pointer,
                 ):
                     entry["reason"] = "replay-case-db-row-stale"
                     continue

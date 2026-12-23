@@ -3,7 +3,6 @@ from __future__ import annotations
 import hashlib
 from collections.abc import Mapping, Sequence
 from pathlib import Path
-from urllib.parse import quote
 
 from fastapi import HTTPException
 
@@ -13,6 +12,7 @@ from ...core.archive_entry import (
     open_source,
     source_size,
 )
+from ...core.evidence_text import quote_path as quote
 from ...core.forensic_accuracy import build_accuracy_gate
 from ...core.report_grade import validation_slot
 from .constants import (
@@ -350,7 +350,7 @@ def build_hex_range_citation_package(
     rows = build_hex_rows(data, base_offset=offset)
     end_exclusive = offset + len(data)
     citation_id = hashlib.sha256(
-        f"{run_id}|{source_path}|{size}|{offset}|{end_exclusive}|{range_hashes['sha256']}".encode()
+        f"{run_id}|{source_path}|{size}|{offset}|{end_exclusive}|{range_hashes['sha256']}".encode("utf-8", "surrogatepass")
     ).hexdigest()[:16]
     source_hashes: dict[str, str] = {}
     if include_source_hashes:

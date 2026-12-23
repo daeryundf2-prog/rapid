@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from .audit_chain import build_audit_integrity_chain
+from .audit_chain import build_audit_integrity_chain, record_audit_heads
 from .legal_limitations import (
     build_legal_limitations_assessment,
     build_report_item_legal_limitations,
@@ -16,4 +16,5 @@ __all__ = [
     "build_report_item_legal_limitations",
     "build_report_item_validation_assessment",
     "build_report_reproducibility_manifest",
+    "record_audit_heads",
 ]

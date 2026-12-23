@@ -39,7 +39,7 @@ def recovered_inventory_fingerprint(manifest: Mapping[str, object]) -> dict[str,
         "file_count": len(rows),
         "unhashed_file_count": unhashed,
         "covers_all_file_bytes": bool(rows) and unhashed == 0,
-        "fingerprint_sha256": hashlib.sha256(canonical.encode("utf-8")).hexdigest(),
+        "fingerprint_sha256": hashlib.sha256(canonical.encode("utf-8", "backslashreplace")).hexdigest(),
     }
 
 

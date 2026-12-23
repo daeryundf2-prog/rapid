@@ -504,7 +504,7 @@ def _write_stats(extract_dir: Path, provider: ProjectedTree, base: Mapping[str, 
     payload = {key: int((base or {}).get(key, 0)) + value for key, value in counts.items()}
     target = extract_dir.parent / STATS_FILE_NAME
     temporary = target.with_name(target.name + ".tmp")
-    temporary.write_text(json.dumps(payload), encoding="utf-8")
+    temporary.write_text(json.dumps(payload), encoding="utf-8", errors="backslashreplace")
     os.replace(temporary, target)
 
 

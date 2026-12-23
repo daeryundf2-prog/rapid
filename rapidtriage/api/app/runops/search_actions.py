@@ -4,7 +4,8 @@ from __future__ import annotations
 
 from collections.abc import Mapping, MutableMapping
 from pathlib import Path
-from urllib.parse import quote
+
+from ....core.evidence_text import quote_path as quote
 
 
 def attach_search_result_source_actions(payload: MutableMapping[str, object], run_id: str) -> None:

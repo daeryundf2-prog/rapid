@@ -1,3 +1,4 @@
+import { pathArgument } from "../contracts/evidenceText";
 import { api } from "./client";
 
 export interface BrowseEntry {
@@ -40,7 +41,7 @@ export function browseDirectory(
   scope?: BrowseScope | null,
 ): Promise<BrowseListing> {
   const params = new URLSearchParams();
-  if (path) params.set("path", path);
+  if (path) params.set("path", pathArgument(path));
   if (showHidden) params.set("show_hidden", "true");
   if (scope) {
     params.set("scope", scope.name);

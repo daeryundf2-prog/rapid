@@ -39,10 +39,17 @@ function CountCell({
 }) {
   const result = state?.result;
   if (!result) {
-    return <td>{state?.counting ? <Icon name="spinner" size={12} label={`${label} 세는 중`} /> : "-"}</td>;
+    return state?.counting ? (
+      <td>
+        <Icon name="spinner" size={12} label={`${label} 세는 중`} />
+      </td>
+    ) : (
+      <td title="검색 색인이 없거나 요청이 실패해 세지 못했습니다">-</td>
+    );
   }
   if (result.count === null) return <td title={result.error ?? "시간 안에 세지 못했습니다"}>-</td>;
-  if (result.count === 0) return <td className="search-compare-zero">0</td>;
+  // WHY: an inexact 0 left evidence unchecked: it is a lower bound, not "none".
+  if (result.count === 0) return <td className="search-compare-zero">{result.exact ? "0" : "0+"}</td>;
   return (
     <td>
       <button
@@ -58,18 +65,41 @@ function CountCell({
   );
 }
 
+/** WHY: the evidence of one domain is unknown until the search is counted, a lower bound when the count stopped early. */
+function DomainCell({
+  state,
+  domain,
+  search,
+  onOpen,
+}: {
+  state: SearchCountState | undefined;
+  domain: string;
+  search: string;
+  onOpen: () => void;
+}) {
+  const result = state?.result;
+  if (!result || result.count === null) {
+    return <CountCell state={state} label={`${search}, ${domainLabel(domain)}`} onOpen={onOpen} />;
+  }
+  const count = result.byDomain.find(([id]) => id === domain)?.[1] ?? 0;
+  return (
+    <CountCell
+      state={{ counting: false, result: { ...result, count } }}
+      label={`${search}, ${domainLabel(domain)}`}
+      onOpen={onOpen}
+    />
+  );
+}
+
 /** Domains the searches hit, largest total first. */
-function topDomains(totals: readonly (SearchCountState | undefined)[]): string[] {
+function rankedDomains(totals: readonly (SearchCountState | undefined)[]): string[] {
   const sums = new Map<string, number>();
   for (const total of totals) {
     for (const [domain, count] of total?.result?.byDomain ?? []) {
       sums.set(domain, (sums.get(domain) ?? 0) + count);
     }
   }
-  return [...sums]
-    .sort((a, b) => b[1] - a[1])
-    .slice(0, DOMAIN_COLUMNS)
-    .map(([domain]) => domain);
+  return [...sums].sort((a, b) => b[1] - a[1]).map(([domain]) => domain);
 }
 
 export function SearchCompare({ id, runId, searches, totals, indexQuery, onShow }: SearchCompareProps) {
@@ -86,7 +116,8 @@ export function SearchCompare({ id, runId, searches, totals, indexQuery, onShow 
   ]);
   const pairCount = (a: string, b: string) =>
     counted[searches.length + pairs.findIndex((pair) => pair.includes(a) && pair.includes(b))];
-  const domains = topDomains(totals);
+  const ranked = rankedDomains(totals);
+  const domains = ranked.slice(0, DOMAIN_COLUMNS);
   return (
     <section id={id} className="search-compare" aria-label="검색 비교" data-testid="search-compare">
       <table>
@@ -109,7 +140,9 @@ export function SearchCompare({ id, runId, searches, totals, indexQuery, onShow 
             </th>
             {domains.length ? (
               <th scope="colgroup" colSpan={domains.length}>
-                영역별
+                {ranked.length > domains.length
+                  ? `영역별 (${ranked.length}개 중 많은 순 ${domains.length}개)`
+                  : "영역별"}
               </th>
             ) : null}
           </tr>
@@ -152,25 +185,15 @@ export function SearchCompare({ id, runId, searches, totals, indexQuery, onShow 
                   />
                 ),
               )}
-              {domains.map((domain) => {
-                const count = totals[row]?.result?.byDomain.find(([id]) => id === domain)?.[1] ?? 0;
-                return count === 0 ? (
-                  <td key={domain} className="search-compare-zero">
-                    0
-                  </td>
-                ) : (
-                  <td key={domain}>
-                    <button
-                      type="button"
-                      className="search-compare-open num"
-                      aria-label={`${search}, ${domainLabel(domain)} ${formatCount(count)}건 보기`}
-                      onClick={() => onShow([`(${search}) AND in:${domain}`], "any")}
-                    >
-                      {formatCount(count)}
-                    </button>
-                  </td>
-                );
-              })}
+              {domains.map((domain) => (
+                <DomainCell
+                  key={domain}
+                  state={totals[row]}
+                  domain={domain}
+                  search={search}
+                  onOpen={() => onShow([`(${search}) AND in:${domain}`], "any")}
+                />
+              ))}
             </tr>
           ))}
         </tbody>

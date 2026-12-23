@@ -23,6 +23,7 @@ from ..e01_lazy import (
 )
 from ..extraction_failures.deleted_listing import deleted_log_path
 from ..extraction_failures.existing_listing import existing_log_path
+from .damaged_files import container_damage_report
 from .fat_extraction import (
     DISC_FILESYSTEMS,
     WALKED_FILESYSTEMS,
@@ -40,6 +41,7 @@ from .media import (
     EwfSectorReader,
     NativeImageError,
     RawMediaHandle,
+    ewf_sector_size,
     open_ewf_segments,
     reference_engine_problem,
     require_ntfs_engine,
@@ -257,6 +259,14 @@ def _unsupported_filesystem(selected: Mapping[str, Any], boot: bytes, partitions
     )
 
 
+def _damage_fields(handle: Any, volume: NtfsMetadataStreams | None, byte_offset: int) -> dict[str, object]:
+    """``container_damage`` of an EWF image, read after every copy so that it covers each chunk read; nothing for a raw one."""
+    if not hasattr(handle, "damage"):
+        return {}
+    report = container_damage_report(handle, volume, byte_offset=byte_offset, sector_size=ewf_sector_size(handle))
+    return {"container_damage": report}
+
+
 def extract_e01_native(
     source_path: Path,
     segments: list[Path],
@@ -294,20 +304,22 @@ def extract_e01_native(
         filesystem = selected.get("filesystem_guess")
         if filesystem in WALKED_FILESYSTEMS:
             stats = _new_extract_stats(0, guard)
+            extracted = extract_fat_partition(
+                open_fat_volume(handle, byte_offset, partition_size, str(filesystem)),
+                extract_dir,
+                stats,
+                guard=guard,
+                include_deleted=include_deleted,
+                on_progress=on_progress,
+                system_dir=system_dir,
+            )
             return {
                 **image_facts,
+                **_damage_fields(handle, None, byte_offset),
                 "stats": stats,
                 "materialization": {"mode": "full", "reason": "only NTFS is served from the image"},
                 "reader_tool": DISC_READER_TOOL if filesystem in DISC_FILESYSTEMS else FAT_READER_TOOL,
-                **extract_fat_partition(
-                    open_fat_volume(handle, byte_offset, partition_size, str(filesystem)),
-                    extract_dir,
-                    stats,
-                    guard=guard,
-                    include_deleted=include_deleted,
-                    on_progress=on_progress,
-                    system_dir=system_dir,
-                ),
+                **extracted,
             }
         reader = EwfSectorReader(handle, base=byte_offset, size=partition_size)
         if filesystem != "ntfs":
@@ -377,6 +389,7 @@ def extract_e01_native(
         if system_dir is not None:
             write_vss_volume_copy(extract_dir, lambda: contextlib.nullcontext(reader))
         named_streams = recover_named_streams(volume, extract_dir.parent)
+        damage_fields = _damage_fields(handle, volume, byte_offset)
         if lazy:
             # WHY: the on-demand tree lists and reads the evidence with the Rust engine, whatever was requested.
             extract_engine = {**extract_engine, "active": "rust"}
@@ -387,6 +400,7 @@ def extract_e01_native(
         return {
             **engine_fields,
             **image_facts,
+            **damage_fields,
             "stats": stats,
             # Records written under another name than their own (or not at all) because the name
             # was taken: source path and MFT identity per entry (first 1,000; stats count all).

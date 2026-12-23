@@ -242,6 +242,7 @@ _CAP_LIST = re.compile(r"상한/절단 적용 — 결과가 전수가 아님: (.
 _CUT_SHORT = "상한에 걸려 일부만 남겼습니다"
 _SKIPPED_RULES = re.compile(r"규칙 (\d+)개는 지원하지 않는 구문이 있어 적용하지 않음 — (.*)")
 NOT_CHOSEN = "선택하지 않은 처리입니다."
+_CASE_DB_FAILED = re.compile(r"케이스 DB를 만들지 못했습니다\((.*)\)\.( 이전 실행의 케이스 DB는 그대로 두었습니다\.)? 검색은 .*", re.DOTALL)
 _MESSAGES = (
     (re.compile(r"문서 (\d+)건: 비인쇄 문자 비율 초과로 본문 미색인.*"), "문서 {0}건은 글자가 아닌 내용이 많아 본문을 검색 색인에 넣지 않았습니다."),
     (re.compile(r"문서 (\d+)건: 크기 상한 초과로 본문 미추출.*"), "문서 {0}건은 크기 상한을 넘어 본문을 추출하지 않았습니다."),
@@ -255,6 +256,14 @@ _MESSAGES = (
     (re.compile(r".*deepfake_lens.*"), "합성 미디어 선별 모듈이 설치되어 있지 않아 실행하지 않았습니다."),
     (re.compile(r"(?:[\w-]+ )?수집 건너뜀: (.*?) \(\d+\)"), "건너뛰었습니다. 사유: {0}"),
     (re.compile(r"누락 위험 점검: [\w-]+: 파서 오류가 있습니다\..*"), ""),
+    # WHY: RunDisclosures names the build of evidence rows that another build wrote.
+    (re.compile(r"다른 빌드가 만든 산출물을 재사용했습니다\..*"), ""),
+    (
+        re.compile(r"케이스 DB의 행 전체 색인을 만들지 못했습니다\((.*)\)\. 파일의 .*", re.DOTALL),
+        "케이스 DB의 전체 색인을 만들지 못해({0}) 파일의 시각·크기·분류와 타임라인의 상세 값은 검색되지 않습니다.",
+    ),
+    (re.compile(r"읽지 못한 산출물이 있어 그 행은 케이스 DB에 없습니다: (.*)"), "처리 결과 일부를 읽지 못해 케이스 DB에 넣지 못했습니다({0})."),
+    (re.compile(r"이전 판정·북마크 ([\d,]+)건은 .*"), "이전 판정·북마크 {0}건은 새 결과에서 같은 증거를 찾지 못해 표시되지 않습니다."),
 )
 
 
@@ -273,6 +282,9 @@ def message_sentences(message: str, step: str) -> tuple[list[str], list[str]]:
     if skipped:
         # WHY: the reason names a construct of the YARA rule format in English, so it goes to the appendix as recorded.
         return [f"탐지 규칙 {skipped[1]}개는 지원하지 않는 구문이 있어 적용하지 않았습니다."], [skipped[2]]
+    failed = _CASE_DB_FAILED.fullmatch(message)
+    if failed:
+        return [f"케이스 DB를 만들지 못했습니다({message_text(failed[1])}).{failed[2] or ''} 검색 결과가 일부만 나올 수 있습니다."], []
     for pattern, text in _MESSAGES:
         found = pattern.fullmatch(message)
         if found:

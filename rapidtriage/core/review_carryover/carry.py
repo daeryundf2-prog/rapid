@@ -48,7 +48,7 @@ def carry_review_decisions(
         "case_bookmarks": bookmarks,
         "case_memory": memory,
     }
-    (replay_output / CARRYOVER_FILE_NAME).write_text(json.dumps(record, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    (replay_output / CARRYOVER_FILE_NAME).write_text(json.dumps(record, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", errors="backslashreplace")
     return record
 
 

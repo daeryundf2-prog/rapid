@@ -1,4 +1,5 @@
 import type { ServerSort } from "../../contracts/collection";
+import { pathArgument } from "../../contracts/evidenceText";
 import { api } from "../client";
 import { type ArtifactKindPage, sortStateOf } from "./artifactRequests";
 import { type FlagFilter, flagQueryString, hasConditions, textAndValuesQuery } from "./listingFilters";
@@ -99,7 +100,7 @@ export interface FilesPathFilter {
 export function filesPathQueryString(filter: FilesPathFilter | undefined): string {
   const params = new URLSearchParams();
   if (filter?.dir !== undefined) {
-    params.set("path_prefix", filter.dir);
+    params.set("path_prefix", pathArgument(filter.dir));
     if (filter.recursive) params.set("recursive", "1");
   }
   if (filter?.special) params.set("special", filter.special);

@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
+from ..ewf_chunks import overlap
 from .media import EwfSectorReader, open_image_media
 from .partitions import extended_boot_records, read_gpt
 
@@ -97,6 +98,10 @@ def compute_partition_gaps(
             nonzero, first_nz, last_nz, unread = _gap_data_scan(
                 reader, gap_start, gap_count, sector_size, chunk_sectors or GAP_SCAN_CHUNK_SECTORS, table_sectors
             )
+            damage = getattr(handle, "damage", None)
+            if damage is not None:
+                # WHY: libewf gives zeros for a damaged chunk of the evidence image; they do not show an empty area.
+                unread += overlap(damage.damaged_sectors(), gap_start, gap_count)
             results.append(
                 {
                     "start_sector": gap_start,

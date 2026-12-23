@@ -225,7 +225,7 @@ def build_run_input_fingerprint(
             validation_ids=[
                 "input fingerprint emitted",
                 "path/size/mtime metadata captured",
-                "bounded per-file content hashes captured",
+                *(["bounded per-file content hashes captured"] if hash_counts["hashed"] else []),
                 "truncation disclosure",
                 "per-file reindex limitation warning",
             ],

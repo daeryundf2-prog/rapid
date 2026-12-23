@@ -41,7 +41,6 @@ from .ntfs_streams import (
     ROOT_RECORD,
     USN_JOURNAL_NAME,
     NtfsMetadataStreams,
-    _attribute_name,
 )
 from .ntfs_volume_facts import (
     _ATTR_DATA,
@@ -62,7 +61,7 @@ class _Place(NamedTuple):
 
 
 def _stream_size(attributes: list[_Attribute], name: str = "") -> int:
-    parts = [a for a in attributes if a.type_code == _ATTR_DATA and a.named == bool(name) and (not name or _attribute_name(a) == name)]
+    parts = [a for a in attributes if a.type_code == _ATTR_DATA and a.named == bool(name) and (not name or a.name() == name)]
     if not parts:
         return 0
     first = min(parts, key=lambda part: 0 if part.resident else int.from_bytes(part.raw[0x10:0x18], "little"))
@@ -199,7 +198,7 @@ def extract_usn_journal(
         stream = volume.open_stream(number, USN_STREAM_NAME)
         if stream is None:
             return {"status": "absent"}
-        stored = sum(count for lcn, count in stream.runs if lcn is not None) * volume._cluster_size
+        stored = sum(count for lcn, count in stream.runs if lcn is not None) * volume.cluster_size
         if stored > volume._volume_bytes:
             raise NativeImageError("저널이 볼륨보다 크게 적혀 있습니다")
         if not guard.allows(stored):

@@ -134,7 +134,7 @@ def _build_reviewer_bundle(
             detail="보고서 포함으로 지정된 검토 항목이 없어 리뷰어 번들을 만들지 않았습니다. 항목을 북마크하거나 검토 표시에서 보고서 포함을 지정하세요.",
         )
     bundle_dir = default_reviewer_bundle_dir_path(store, run_id)
-    linked = linked_case(workspace.intake, run_id)
+    linked = linked_case(workspace.intake, run_id, job.summary)
     try:
         return build_submission_bundle(
             case_json=default_case_path(store, run_id),
@@ -150,6 +150,7 @@ def _build_reviewer_bundle(
             run_audit=load_run_audit(served_run_output_dir(job)),
             report_details=linked.details,
             intake_evidence=linked.evidence,
+            acquisitions=linked.acquisitions,
         )
     except BundleError as exc:
         raise HTTPException(status_code=409, detail=str(exc))
@@ -170,7 +171,7 @@ def generate_case_report(
         report_path = default_case_report_path(store, run_id)
         generated_by = recorded_actor()
         with run_deliverable_lock(run_id):
-            draft = build_run_case_report(store, run_id, request, linked_case(workspace.intake, run_id))
+            draft = build_run_case_report(store, run_id, request, workspace.intake)
             # The report it replaces (with its audit record naming its author) stays as a version.
             previous = keep_previous_version(
                 [*case_report_export_paths(report_path).values(), audit_path_for(report_path)],
@@ -211,7 +212,7 @@ def case_report_file(store: RunJobStore, run_id: str, format_name: str, workspac
         # is missing now. An explicit POST, not a download, can replace that generation.
         if not any(os.path.lexists(path) for path in (*export_paths.values(), audit_path_for(report_path))):
             request = CaseReportCreateRequest()
-            draft = build_run_case_report(store, run_id, request, linked_case(workspace.intake, run_id))
+            draft = build_run_case_report(store, run_id, request, workspace.intake)
             actor = recorded_actor()
             write_case_report_exports(draft.markdown, report_path, generated_by=actor)
             write_case_report_audit(store, run_id, report_path, request, generated_by=actor)

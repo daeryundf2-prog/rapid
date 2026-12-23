@@ -362,6 +362,7 @@ def import_frametrace_package(
                 indent=2,
             ),
             encoding="utf-8",
+        errors="backslashreplace",
         )
         artifact_rows: list[dict[str, object]] = [
             video_artifact_row(video, package_dir, index) for index, video in enumerate(videos)
@@ -379,6 +380,7 @@ def import_frametrace_package(
         artifacts_json.write_text(
             json.dumps({"artifacts": artifact_rows}, ensure_ascii=False, indent=2),
             encoding="utf-8",
+        errors="backslashreplace",
         )
         run_summary: dict[str, object] = {
             "source": {

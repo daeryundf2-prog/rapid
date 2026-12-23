@@ -31,6 +31,7 @@ from .stage_json import (
     build_stage_reuse_binding,
     load_or_build_json,
     load_reusable_json,
+    other_build_producer,
     reusable_json_max_bytes,
     stage_reuse_binding_matches,
 )
@@ -57,6 +58,7 @@ __all__ = [
     "incremental_indexing_core_accuracy_gates",
     "load_or_build_json",
     "load_reusable_json",
+    "other_build_producer",
     "refresh_incremental_fingerprint_manifest",
     "reusable_json_max_bytes",
     "stage_reuse_binding_matches",

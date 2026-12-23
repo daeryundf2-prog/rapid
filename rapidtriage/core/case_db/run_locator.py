@@ -41,6 +41,7 @@ from ..json_stream import JsonStreamError, iter_array_items
 from ..zip_members import ARCHIVED_SOURCE_SEPARATOR
 from .constants import ANALYSIS_ID_RE, ANALYSIS_ROW_TARGET
 from .helpers import normalize_path_for_db
+from .row_links import RowLinks
 from .run_case import find_run_case
 
 ARTIFACT_LOCATOR_KEY = "source_locator"
@@ -259,6 +260,7 @@ class RunLocatorIndex:
             main_path = connection.execute("SELECT file FROM pragma_database_list WHERE name = 'main'").fetchone()[0]
             if Path(main_path).resolve() == Path(str(previous_db)).resolve():
                 self.evidence_source_id = None
+        self.links = RowLinks(connection)
         self._first: dict[str, int | None] = {}
         self._analysis_counts: dict[str, int] = {}
         self._docs_results: list[str] | None = None
@@ -388,7 +390,11 @@ class RunLocatorIndex:
     # -- public -------------------------------------------------------------
 
     def resolve(self, collection: str, locator: str, kind: str = "") -> tuple[str, str] | None:
-        """Run-output locator -> (target_type, target_id), or None."""
+        """Run-output locator -> (target_type, target_id), or None. The id is the one marks of an earlier import use."""
+        found = self._resolve(collection, locator, kind)
+        return found and (found[0], self.links.named(*found))
+
+    def _resolve(self, collection: str, locator: str, kind: str) -> tuple[str, str] | None:
         if collection.strip() == "analysis":
             record_index = _ordinal(locator, "/rows/")
             if record_index is None or not self._analysis_row(kind, record_index):
@@ -457,7 +463,7 @@ class RunLocatorIndex:
             return {"collection": "analysis", "kind": analysis_id, "locator": f"/rows/{index}"}
         if self.evidence_source_id is None or not target_id.isdigit():
             return None
-        row_id = int(target_id)
+        row_id = int(self.links.current(target_type, target_id))
         if target_type == "file_record":
             first = self._first_id("file_record")
             if first is None or not self._exists("file_record", row_id):

@@ -28,7 +28,6 @@ from .constants import (
 from .manifests import attach_record_review
 from .mft_attributes import mft_data_size
 from .mft_paths import (
-    mft_own_path_string,
     mft_path_reconstruction_profile,
     mft_preferred_file_name_entry,
 )
@@ -271,7 +270,7 @@ def build_native_mft_record(
     parent_reference = primary_file_name.get("parent_reference_raw")
     record_number_int = int(record.get("record_number_candidate") or 0)
     bounded_parent_path = dict((bounded_path_cache or {}).get(record_number_int) or {})
-    file_path = mft_own_path_string(record) or str(primary_file_name.get("file_name") or "")
+    file_path = str(primary_file_name.get("file_name") or "")
     if bounded_parent_path.get("complete_within_bounded_scan") or not file_path:
         file_path = str(bounded_parent_path.get("path") or file_path)
     timestamp_stomping = mft_timestamp_stomping_analysis(standard_information, file_name_entries, set_back, journal_read=journal_read)

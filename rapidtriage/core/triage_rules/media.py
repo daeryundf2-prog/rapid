@@ -298,6 +298,7 @@ class LivePhotoOrphan(Rule):
     """HEIC whose same-name MOV (Live Photo pair) is missing from the same folder of the file listing."""
 
     selector = IMAGES
+    needs = "file-listing"
 
     def apply(self, row: RowView, ctx: FlagContext) -> RuleResult | None:
         if not ctx.file_paths_known or extension(row.path()) not in {"heic", "heif"}:
@@ -314,7 +315,10 @@ class LivePhotoOrphan(Rule):
 
 @register("media.metadata_conflict")
 class MetadataConflict(Rule):
-    """EXIF DateTimeOriginal / DateTimeDigitized / XMP CreateDate / IPTC DateCreated disagree by more than ``tolerance_minutes``."""
+    """EXIF DateTimeOriginal / DateTimeDigitized / XMP CreateDate / IPTC dates disagree by more than ``tolerance_minutes``.
+
+    An IPTC date without a time is compared as a day.
+    """
 
     selector = IMAGES
 
@@ -324,8 +328,14 @@ class MetadataConflict(Rule):
             "exif_datetime_digitized": parse_local_time(row.get("exif_datetime_digitized")),
             "xmp_create_date": parse_local_time(row.get("xmp_create_date", "xmp_createdate")),
             "iptc_date_created": parse_local_time(row.get("iptc_date_created")),
+            "iptc_digital_creation_date": parse_local_time(row.get("iptc_digital_creation_date")),
         }
         present = {key: value for key, value in values.items() if value is not None}
+        days = {value.date() for value in present.values()}
+        for key in ("iptc_date_created", "iptc_digital_creation_date"):
+            day = parse_local_time(f"{row.text(key)}T00:00:00") if key not in present else None
+            if day is not None and days and day.date() not in days:
+                present[key] = day
         if len(present) < 2:
             return None
         spread = (max(present.values()) - min(present.values())).total_seconds()

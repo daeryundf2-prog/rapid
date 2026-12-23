@@ -18,6 +18,7 @@ from ..json_stream import LazyArray, LazyObject, Scalar, file_mentions, open_jso
 from ..provider_progress import stage_tick
 from .field_policy import (
     EVIDENCE_HASH_KEYS,
+    EVIDENCE_NAMED_MAPS,
     EVIDENCE_PAYLOAD_MEMBERS,
     INDICATOR_EXCLUDED_ARTIFACT_TYPES,
     PROVENANCE_LEAF_KEYS,
@@ -26,10 +27,10 @@ from .field_policy import (
     PROVENANCE_SUBTREE_PREFIX,
     PROVENANCE_SUBTREE_SUFFIXES,
     is_evidence_hash_field,
+    is_evidence_named_map,
     is_payload_head,
     is_provenance_leaf,
     is_provenance_subtree,
-    is_source_path_map,
     pointer_field_key,
 )
 from .row_walk import (
@@ -156,6 +157,7 @@ NATIVE_FIELD_POLICY = FieldPolicy(
     evidence_hash_keys=EVIDENCE_HASH_KEYS,
     leaf_suffixes=PROVENANCE_LEAF_SUFFIXES,
     context_keys=CONTEXT_KEYS,
+    evidence_named_maps=EVIDENCE_NAMED_MAPS,
 )
 
 
@@ -356,9 +358,9 @@ def _iter_stream_events(
             continue
         if isinstance(child, Scalar):
             scalars[key] = child.value
-            if not is_provenance_leaf(str(key)):
+            if not is_provenance_leaf(str(key)) or is_evidence_named_map(pointer):
                 scalar_order.append(key)
-        elif key != "ioc_hits" and is_provenance_subtree(str(key)) and not is_source_path_map(pointer):
+        elif key != "ioc_hits" and is_provenance_subtree(str(key)) and not is_evidence_named_map(pointer):
             continue  # lazy child is skipped by the members() cursor
         elif key == "ioc_hits" and isinstance(child, LazyArray):
             for index, hit in enumerate(child.items()):

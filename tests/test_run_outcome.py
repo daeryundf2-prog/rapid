@@ -98,7 +98,7 @@ class RunOutcomeTests(unittest.TestCase):
         self.assertEqual(groups["step-failed"]["items"][0]["message"], "저장할 드라이브의 공간이 부족합니다 (OperationalError)")
         task = find_task(client.get(f"/api/runs/{run_id}/plan").json(), "persist")
         self.assertEqual((task["status"], task["message"]), ("failed", "저장할 드라이브의 공간이 부족합니다 (OperationalError)"))
-        self.assertRegex(build_case_report_markdown(run_summary=summary, case_payload={}, submission_manifest={}), r"케이스 DB: 끝까지 처리하지 못했습니다\. .*공간이 부족합니다")
+        self.assertRegex(build_case_report_markdown(run_summary=summary, case_payload={}, submission_manifest={}), r"케이스 DB: 케이스 DB를 만들지 못했습니다\(.*공간이 부족합니다")
 
     def test_a_failed_analysis_stage_is_a_failed_task_also_in_records_that_called_it_completed(self) -> None:
         summary = self.run_stages(mock.patch.object(triage_stage, "TriageInputs", side_effect=RuntimeError("synthetic")))

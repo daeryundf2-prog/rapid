@@ -6,11 +6,11 @@ import base64
 import hashlib
 from collections.abc import Mapping, Sequence
 from pathlib import Path
-from urllib.parse import quote
 
 from fastapi import HTTPException
 
 from ....artifacts.email import attachment_payloads
+from ....core.evidence_text import quote_path as quote
 from ..constants import EMAIL_ATTACHMENT_EXPORT_MAX_BYTES, VIEWER_WORKFLOW_GAP_IDS
 from ..helpers import (
     compute_hashes_for_bytes,
@@ -107,7 +107,7 @@ def build_email_attachment_package(
             content_b64 = base64.b64encode(payload).decode("ascii")
             content_status = "included-base64"
     citation_id = hashlib.sha256(
-        f"{run_id}|{source_path}|{message_index}|{attachment_index}|{hashes['sha256']}".encode()
+        f"{run_id}|{source_path}|{message_index}|{attachment_index}|{hashes['sha256']}".encode("utf-8", "surrogatepass")
     ).hexdigest()[:16]
     proof_manifest = build_email_attachment_proof_manifest(
         source_path=source_path,

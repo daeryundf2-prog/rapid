@@ -35,8 +35,8 @@ from .report_run_record import (
     engine_fallback_reasons,
     mapping,
     rows,
-    tool_build,
     tool_facts,
+    used_tool_version,
 )
 from .report_text import (
     CATEGORY_LABELS,
@@ -210,7 +210,7 @@ def _record_limits(
         limits.append("증거에 설정된 시간대를 확인하지 못했습니다. 한국 표준시로 바꿔 적은 시각은 UTC 시각과 함께 보아야 합니다.")
     if not any(digest for _path, _size, digest in source_parts(run_summary, run_audit)):
         limits.append("증거 원본의 해시 기록이 없어 취득 당시와 같은 자료인지 이 보고서로 확인할 수 없습니다.")
-    if not tool_build(run_audit).get("version"):
+    if not used_tool_version(run_summary, run_audit):
         limits.append("분석에 쓴 프로그램 버전의 기록이 없어 같은 조건으로 재현할 수 있는지 확인할 수 없습니다.")
     if mapping(run_summary.get("validation")).get("validation_required") is True:
         limits.append("처리 기록이 결과를 다른 도구나 원본과 대조하도록 요구합니다.")
@@ -337,6 +337,8 @@ def check_result(run_summary: Mapping[str, object]) -> str:
     report = mapping(run_summary.get("silent_failure_detection"))
     step = next((row for row in rows(run_summary.get("steps")) if row.get("name") == SILENT_STEP), {})
     count = report.get("risk_check_count", mapping(step).get("risk_check_count"))
+    if not count and report.get("check_count") == 0:
+        return "점검 기록 없음"
     if not isinstance(count, int):
         return ""
     return f"확인 필요 {count}건" if count else "이상 없음"
@@ -366,7 +368,10 @@ def settings_facts(run_summary: Mapping[str, object]) -> list[Fact]:
         ("추출 크기 상한", cap("max_extract_size_bytes", "바이트")),
         ("추출 파일 수 상한", cap("max_file_count", "개")),
         ("메모리 상한", cap("memory_cap_bytes", "바이트")),
-        ("읽기 전용 실행", option(mapping(run_summary.get("safety")).get("read_only"))),
+        (
+            "읽기 전용 실행",
+            f"{option(mapping(run_summary.get('safety')).get('read_only'))}{LINE_BREAK}추출한 사본을 저장하지 않는 설정이며 쓰기방지 장치가 아닙니다.",
+        ),
         ("시험 실행", option(processing.get("dry_run"))),
         ("다시 쓴 결과", markdown_text(", ".join(step_label(name) for name in reused)) if isinstance(reused, list) else ""),
         ("처리 경고 수", f"{processing.get('warning_count', 0)}건"),
@@ -405,11 +410,12 @@ def reviewed_pivots(case_payload: Mapping[str, object]) -> list[str]:
     return ["### 검토한 지표와 파일 비교", "", *table(("종류", "내용", "판정", "보고서 포함", "메모"), body)] if body else []
 
 
-def tool_section(run_audit: Mapping[str, object] | None) -> list[str]:
+def tool_section(run_summary: Mapping[str, object], run_audit: Mapping[str, object] | None) -> list[str]:
+    unread = "프로그램 해시" if used_tool_version(run_summary, run_audit) else "프로그램 버전"
     missing = (
-        ["처리 작업의 감사 기록을 읽지 못해 분석에 쓴 프로그램 버전과 엔진, 원본 해시를 확인하지 못했습니다.", ""] if run_audit is None else []
+        [f"처리 작업의 감사 기록을 읽지 못해 분석에 쓴 {unread}, 엔진, 원본 해시를 확인하지 못했습니다.", ""] if run_audit is None else []
     )
-    return [*missing, *fact_table(tool_facts(run_audit))]
+    return [*missing, *fact_table(tool_facts(run_summary, run_audit))]
 
 
 def hash_section(items: Sequence[ReportItem], number: str) -> list[str]:

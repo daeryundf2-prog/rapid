@@ -200,6 +200,8 @@ export interface CaseNotes {
   count: number;
   deleted_count: number;
   history: CaseNoteHistory[];
+  /** WHY: every history record of the case; `history` holds at most the newest 500 of this evidence log. */
+  history_count: number;
 }
 
 /** Arrays always present (older servers / partial payloads). */
@@ -355,6 +357,7 @@ export async function listCaseNotes(caseId: string): Promise<CaseNotes> {
     count: raw?.count ?? raw?.notes?.length ?? 0,
     deleted_count: raw?.deleted_count ?? 0,
     history: raw?.history ?? [],
+    history_count: raw?.history_count ?? raw?.history?.length ?? 0,
   };
 }
 

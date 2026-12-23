@@ -47,7 +47,7 @@ from .artifact_processes import (
 )
 from .artifact_processes import init_worker as init_artifact_worker
 from .artifact_processes import worker_state as artifact_worker_state
-from .incremental_indexing import stage_reuse_binding_matches
+from .incremental_indexing import other_build_producer, stage_reuse_binding_matches
 from .parser_isolation import isolated_parser_error_payload
 from .progress import RunProgress
 from .scheduler import (
@@ -186,7 +186,9 @@ class _ArtifactStage:
                 if (resume or delta is not None)
                 else None
             )
-            same_input = reusable is not None and (binding is None or stage_reuse_binding_matches(reusable, binding))
+            same_input = reusable is not None and (
+                binding is None or stage_reuse_binding_matches(reusable, binding, same_producer=False)
+            )
             if same_input and resume and (progress is None or progress.task_should_run(kind)):
                 self.results[kind] = (reusable, path, True, False)
                 if progress is not None:
@@ -198,9 +200,10 @@ class _ArtifactStage:
                 self._record_event(
                     kind, path, reusable, status="reused", reused=True, started_at=None, completed_at=None, duration_ms=0
                 )
-            elif reusable is not None and delta is not None and not (
+            elif reusable is not None and delta is not None and other_build_producer(reusable) is None and not (
                 kind == "media-image" and media_delta_needs_source_tree(delta)
             ):
+                # WHY: rows of two builds in one artifact output could not be told apart, so only this build's are merged.
                 self.delta_pending.append(_QueuedKind("delta", kind, path, reusable))
             else:
                 self.pending.append(_QueuedKind("full", kind, path, None))

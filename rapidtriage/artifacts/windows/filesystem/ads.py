@@ -240,6 +240,8 @@ def collect_recovered_ads_artifacts(root: Path) -> Iterable[ArtifactRecord]:
             "source_id": source_id,
             "source_hashes": {"sha256": str(row.get("sha256") or "")},
             "source_size": int(row.get("size") or 0),
+            "listing_size": row.get("listing_size"),
+            "content_status": str(row.get("status") or ""),
             "mft_ref": row.get("inode"),
             "attribute_type": row.get("attr_type"),
             "attribute_id": row.get("attr_id"),

@@ -399,6 +399,7 @@ BRIEFING_MAX_LINES = 20
 GRADE_SEVERITY = {"A": "경고", "B": "주의", "C": "정보"}
 SEVERITY_RANK = {"경고": 0, "주의": 1, "정보": 2, "정상": 3}
 NO_ISSUES_TEXT = "분석 완료 — 오류 없음"
+NO_FLAG_SET_TEXT = "특이사항을 계산한 결과가 없음"
 
 
 def _family_kind(catalog: Catalog, family_id: str | None) -> str | None:
@@ -458,8 +459,13 @@ def build_run_briefing(store: RunJobStore, run_id: str, job: RunJob) -> dict[str
         lines.append({"severity": "경고", "text": f"처리 오류 {error_count}건", "route": {"collection": "process"}})
     if warning_count:
         lines.append({"severity": "주의", "text": f"처리 경고 {warning_count}건", "route": {"collection": "process"}})
+    if section is None:
+        lines.append({"severity": "주의", "text": NO_FLAG_SET_TEXT, "route": None})
     if not lines:
         lines.append({"severity": "정상", "text": NO_ISSUES_TEXT, "route": None})
+    unjudged = section.get("not_evaluated") if section is not None else None
+    if unjudged:
+        lines.append({"severity": "정보", "text": f"판정하지 않은 특이사항 지표 {len(unjudged)}종(입력 없음)", "route": None})
     lines.sort(key=lambda item: SEVERITY_RANK.get(str(item["severity"]), len(SEVERITY_RANK)))
     if len(lines) > BRIEFING_MAX_LINES:
         kept = BRIEFING_MAX_LINES - 1

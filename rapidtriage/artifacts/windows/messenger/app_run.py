@@ -204,4 +204,4 @@ def _fingerprint(app_id: str, user: str, candidate: Candidate, extra: Mapping[st
     else:
         parts = (fields.get("contact_id"), fields.get("email"), fields.get("contact_name"))
     material = json.dumps([app_id, user, candidate.artifact_type, *[str(item or "") for item in parts]], ensure_ascii=False)
-    return hashlib.sha256(material.encode("utf-8")).hexdigest()
+    return hashlib.sha256(material.encode("utf-8", "backslashreplace")).hexdigest()

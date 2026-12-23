@@ -86,7 +86,7 @@ def ssh_client_rows(source: KeySource) -> Iterable[DepthRow]:
                         "host": match.group("host") if match else name,
                         "port": int(match.group("port")) if match else None,
                         "key_type": match.group("type") if match else "",
-                        "key_sha256": hashlib.sha256(material.encode("utf-8")).hexdigest() if material else "",
+                        "key_sha256": hashlib.sha256(material.encode("utf-8", "surrogatepass")).hexdigest() if material else "",
                         "fingerprint_sha256": "",
                         "value_name": name,
                         "evidence_note": "SSH 서버에 처음 접속할 때 저장한 서버 공개키입니다(접속 이력). 시각은 키 단위 마지막 기록입니다.",

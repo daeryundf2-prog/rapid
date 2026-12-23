@@ -131,7 +131,9 @@ def external_tool_rows(
                 reader=READER_EXTERNAL,
                 tool=tool,
                 tools_checked=tools_checked,
-                counts=counts_out,
+                counts=counts_out
+                if inventory_status == "normalized"
+                else {"truncated": counts.get("truncated"), "oversize": counts.get("oversize", 0), "limit_exceeded": limit},
             )
         )
         return records

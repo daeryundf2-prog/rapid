@@ -17,8 +17,8 @@ from .constants import (
 
 
 def matrix_ids(validation_matrix: Sequence[Mapping[str, object]], *, passed: bool) -> list[str]:
-    """Ids of the validation checks that passed (or failed), in matrix order."""
-    return [str(item.get("id")) for item in validation_matrix if bool(item.get("passed")) is passed]
+    """Ids of the validation checks that passed (or failed), in matrix order; ``passed: None`` was not checked."""
+    return [str(item.get("id")) for item in validation_matrix if item.get("passed") is not None and bool(item["passed"]) is passed]
 
 
 def registry_core_accuracy_gates(details: Mapping[str, object]) -> list[dict[str, object]]:
@@ -284,30 +284,30 @@ def registry_key_tree_validation_matrix(
         {
             "id": "root-reachability",
             "label": "Root-cell reachability",
-            "passed": False,
+            "passed": None,
             "severity": "high",
-            "detail": "root=0 cell=0",
+            "detail": "not-checked: the lists and links of a free cell are not resolved",
         },
         {
             "id": "child-parent-backlinks",
             "label": "Child parent backlinks",
-            "passed": True,
+            "passed": None,
             "severity": "medium",
-            "detail": "missing=0",
+            "detail": "not-checked: the lists and links of a free cell are not resolved",
         },
         {
             "id": "subkey-list-resolution",
             "label": "Subkey list resolution",
-            "passed": True,
+            "passed": None,
             "severity": "medium",
-            "detail": "missing=0",
+            "detail": "not-checked: the lists and links of a free cell are not resolved",
         },
         {
             "id": "value-list-resolution",
             "label": "Value list resolution",
-            "passed": True,
+            "passed": None,
             "severity": "medium",
-            "detail": "missing=0",
+            "detail": "not-checked: the lists and links of a free cell are not resolved",
         },
         {
             "id": "last-write-timestamp",

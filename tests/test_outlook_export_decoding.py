@@ -315,7 +315,7 @@ class ContainerRunTests(unittest.TestCase):
         rows = self.collect(lambda command, **_kwargs: subprocess.CompletedProcess(command, 3, "", "file is damaged"))
         inventory = rows.of("email-container-inventory")[0]
         # WHY: the built-in reader takes over after the tool, and this file is only the header of a mailbox format.
-        self.assertEqual((inventory["status"], inventory["message_count"]), ("blocked", 0))
+        self.assertEqual((inventory["status"], inventory["message_count"]), ("blocked", None))
         self.assertIn("3", inventory["reason"])
         self.assertIn("file is damaged", inventory["reason"])
 

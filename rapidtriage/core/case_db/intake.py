@@ -20,6 +20,7 @@ from collections.abc import Callable, Iterable, Mapping
 from contextlib import AbstractContextManager
 from dataclasses import dataclass
 
+from ..evidence_text import json_text
 from .base import CaseDatabaseError, normalize_identifier, now_iso
 from .constants import CITATION_KIND_PREFIXES, CITATION_WIDTH
 
@@ -294,7 +295,7 @@ def _audit(
             target_type,
             target_id,
             timestamp,
-            json.dumps(dict(params or {}), ensure_ascii=False, sort_keys=True),
+            json_text(dict(params or {}), sort_keys=True),
         ),
     )
     connection.execute("UPDATE case_record SET updated_at = ? WHERE case_id = ?", (timestamp, case_id))
@@ -615,30 +616,21 @@ class CaseIntake:
         the match compares.
         """
         digests = digests or {}
+        # WHY: hash_checked_at is the time of the last finished hash, so the digests beside it are the ones that hash
+        # gave; an earlier digest stays in its own audit event. A hash that starts or is cut off changes neither.
+        finished = status in ("matched", "computed", "mismatched", "failed")
         with self.connect() as connection:
             row = connection.execute(
                 "SELECT case_id FROM evidence_source WHERE citation_id = ?", (citation_id,)
             ).fetchone()
             if row is None:
                 return
+            columns = {"hash_status": status, "hash_message": message, "hash_algorithm": algorithm, "hash_reference": reference}
+            if finished:
+                columns.update({f"hash_{name}": digests.get(name) for name in ("md5", "sha1", "sha256")})
             connection.execute(
-                """
-                UPDATE evidence_source
-                SET hash_status = ?, hash_message = ?, hash_algorithm = ?, hash_reference = ?,
-                    hash_md5 = COALESCE(?, hash_md5), hash_sha1 = COALESCE(?, hash_sha1),
-                    hash_sha256 = COALESCE(?, hash_sha256)
-                WHERE citation_id = ?
-                """,
-                (
-                    status,
-                    message,
-                    algorithm,
-                    reference,
-                    digests.get("md5"),
-                    digests.get("sha1"),
-                    digests.get("sha256"),
-                    citation_id,
-                ),
+                f"UPDATE evidence_source SET {', '.join(f'{name} = ?' for name in columns)} WHERE citation_id = ?",
+                (*columns.values(), citation_id),
             )
             if status not in ("hashing",):
                 params: dict[str, object] = {"status": status, "message": message, **dict(digests)}
@@ -728,7 +720,7 @@ class CaseIntake:
                 "INSERT INTO processing_snapshot (run_id, case_id, evidence_citation_id, captured_at, snapshot_json) "
                 "VALUES (?, ?, ?, ?, ?)",
                 (run_id, case_id, evidence_citation_id, captured_at,
-                 json.dumps(dict(snapshot), ensure_ascii=False, sort_keys=True)),
+                 json_text(dict(snapshot), sort_keys=True)),
             )
             _audit(
                 connection, case_id, action, target_type="run", target_id=run_id, actor=actor,
@@ -850,12 +842,16 @@ class CaseIntake:
             history = connection.execute(
                 "SELECT * FROM case_note_history WHERE case_id = ? ORDER BY id DESC LIMIT 500", (case_id,)
             ).fetchall()
+            history_count = connection.execute(
+                "SELECT COUNT(*) FROM case_note_history WHERE case_id = ?", (case_id,)
+            ).fetchone()[0]
         notes = [self._note_payload(row) for row in rows]
         active = [note for note in notes if not note["deleted_at"]]
         return {
             "notes": notes if include_deleted else active,
             "count": len(active),
             "deleted_count": len(notes) - len(active),
+            "history_count": int(history_count),
             "history": [
                 {
                     "id": int(row["id"]),

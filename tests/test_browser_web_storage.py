@@ -23,6 +23,7 @@ from rapidtriage.artifacts.windows.browser import (
 from rapidtriage.artifacts.windows.browser_webstorage import (
     INDEXEDDB,
     LOCAL_STORAGE,
+    MAX_WEB_STORAGE_V8_STRINGS,
     MAX_WEB_STORAGE_VALUE_CHARS,
     SESSION_STORAGE,
     WebStorageBudget,
@@ -207,6 +208,28 @@ class IndexedDbDecodeTests(unittest.TestCase):
         self.assertEqual(entry["value_encoding"], "v8-string-scan")
         self.assertIn("비밀 회의는 3시입니다", str(entry["value_text"]))
 
+    def test_header_bytes_of_a_value_are_not_read_as_string_tags(self) -> None:
+        """leveldb_coding_scheme.md: a record value is a VarInt version and the serialized value; 0x22, 0x53 and 0x63 are
+        also V8 string tags. trailer_reader.cc: 0xFE, a 64-bit offset and a 32-bit size may follow the Blink version."""
+        text = "Jim Cloudy," * 300
+        body = fx.v8_serialize({"data": text})
+        trailer = b"\xfe" + (0x22).to_bytes(8, "big") + (0x53).to_bytes(4, "big")
+        for head in (b"\x22\xff\x12", b"\x53\xff\x12", b"\x63\xff\x12", b"\xa2\x22\xff\x12", b"\x01\xff\x15" + trailer):
+            with self.subTest(head=head.hex()), tempfile.TemporaryDirectory() as tmp:
+                directory = indexeddb_store(Path(tmp), "https_drive.google.com_0.indexeddb.leveldb", [(b"\x00\x01", 1, head + body)])
+                entry, = decode(directory, INDEXEDDB).entries
+                self.assertEqual((entry["value_text"], entry["value_encoding"]), (f"data {text}", "v8-string-scan"))
+
+    def test_strings_beyond_the_scan_limit_are_reported_as_truncated(self) -> None:
+        """The module promises a flag for every cap; Google Docs keeps font lists of several hundred strings in one value."""
+        for count, cut in ((MAX_WEB_STORAGE_V8_STRINGS // 2, False), (MAX_WEB_STORAGE_V8_STRINGS // 2 + 1, True)):
+            body = fx.v8_serialize({f"k{index}": f"v{index}" for index in range(count)})
+            with self.subTest(count=count), tempfile.TemporaryDirectory() as tmp:
+                directory = indexeddb_store(Path(tmp), "https_docs.google.com_0.indexeddb.leveldb", [(b"\x00\x01", 1, body)])
+                entry, = decode(directory, INDEXEDDB).entries
+                self.assertEqual(entry["value_text_truncated"], cut)
+                self.assertEqual(len(str(entry["value_text"]).split()), min(2 * count, MAX_WEB_STORAGE_V8_STRINGS))
+
     def test_unparsable_store_directory_keeps_the_rows_as_candidates(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             directory = indexeddb_store(Path(tmp), "Strange.indexeddb.leveldb", [(b"k", 1, b"\x01value")])
@@ -282,6 +305,26 @@ class SessionStorageDecodeTests(unittest.TestCase):
         self.assertEqual(entry["session_storage_map_id"], "7")
         self.assertEqual(entry["storage_key"], "draft")
         self.assertEqual(entry["value_text"], "tab draft text")
+
+    def test_namespace_guid_with_underscores_and_reference_counts(self) -> None:
+        """Chromium session_storage_metadata.cc: "Example area key: namespace-dabc53e1_8291_4de5_824f_dab8aa69c846-origin2";
+        session_storage_database.cc (56.0.2915.0): "map-1- | 2 (refcount, start of map-1-* keys)"."""
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = session_storage_store(
+                Path(tmp),
+                [
+                    (b"namespace-dabc53e1_8291_4de5_824f_dab8aa69c846-", 1, b""),
+                    (b"namespace-dabc53e1_8291_4de5_824f_dab8aa69c846-https://weather.example/", 2, b"104"),
+                    (b"map-104-", 3, b"12"),
+                    (b"map-104-trc_cache", 4, "값".encode("utf-16-le")),
+                    (b"map-105-", 5, "빈 키".encode("utf-16-le")),
+                ],
+            )
+            result = decode(directory, SESSION_STORAGE)
+        self.assertEqual(
+            [(e["session_storage_map_id"], e["origin"], e["storage_key"], e["value_text"]) for e in result.entries],
+            [("104", "https://weather.example/", "trc_cache", "값"), ("105", "", "", "빈 키")],
+        )
 
     def test_map_rows_without_a_namespace_stay_unresolved(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

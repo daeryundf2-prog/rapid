@@ -11,7 +11,14 @@ from ..constants import (
     MOBILE_ACTOR_REPORT_GRADE_VALIDATION_PLAN_VERSION,
     MOBILE_CORRELATION_TRUSTED_DIFF_BLOCKERS,
 )
-from ..helpers import sha256_text, stable_mobile_sha256, unique_non_empty
+from ..helpers import (
+    is_email_address,
+    is_phone_number,
+    sha256_text,
+    stable_mobile_sha256,
+    timestamp_order,
+    unique_non_empty,
+)
 from ..validation_plans import seal_manifest, validation_slot_blockers
 
 
@@ -43,12 +50,12 @@ def build_unified_contact_call_sms_view(
         return actor
 
     def update_seen(actor: dict[str, object], timestamp: str) -> None:
-        if not timestamp:
+        if timestamp_order(timestamp) is None:
             return
         first = optional_text(actor.get("first_seen_at"))
         last = optional_text(actor.get("last_seen_at"))
-        actor["first_seen_at"] = min(first, timestamp) if first else timestamp
-        actor["last_seen_at"] = max(last, timestamp) if last else timestamp
+        actor["first_seen_at"] = min(first, timestamp, key=timestamp_order) if first else timestamp
+        actor["last_seen_at"] = max(last, timestamp, key=timestamp_order) if last else timestamp
 
     for contact in contact_rows:
         identifiers = unique_non_empty(
@@ -75,9 +82,9 @@ def build_unified_contact_call_sms_view(
                 continue
             actor = actor_for(participant)
             actor["message_count"] = int(actor["message_count"]) + 1
-            if "@" in participant:
+            if is_email_address(participant):
                 actor["emails"].add(participant)
-            else:
+            elif is_phone_number(participant):
                 actor["phones"].add(participant)
             if message.get("service"):
                 actor["services"].add(optional_text(message.get("service")))
@@ -89,7 +96,8 @@ def build_unified_contact_call_sms_view(
             continue
         actor = actor_for(identifier)
         actor["call_count"] = int(actor["call_count"]) + 1
-        actor["phones"].add(identifier)
+        if call.get("phone_number"):
+            actor["phones"].add(identifier)
         if call.get("contact_name"):
             actor["contact_names"].add(optional_text(call.get("contact_name")))
         update_seen(actor, optional_text(call.get("timestamp")))

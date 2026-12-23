@@ -5,7 +5,6 @@ from __future__ import annotations
 import datetime as dt
 import mimetypes
 from pathlib import Path
-from urllib.parse import quote
 
 from fastapi import HTTPException
 
@@ -23,6 +22,7 @@ from ....core.docs import (
     extract_redacted_text,
     redact_document_text,
 )
+from ....core.evidence_text import quote_path as quote
 from ....core.hash_cache import compute_hashes_fresh, hash_cache_assessment
 from ....core.pst.errors import PstError
 from ....core.source_reader import SourceReadError, build_source_locator

@@ -28,7 +28,8 @@ from .strings import (
 )
 from .values import source_details, unique_preserve_order
 
-BITS_QMGR_SCAN_LIMIT = 2 * 1024 * 1024
+BITS_QMGR_SCAN_LIMIT = 16 * 1024 * 1024
+BITS_QMGR_CANDIDATE_LIMIT = 200
 BITS_QMGR_SQLITE_TABLE_LIMIT = 20
 BITS_QMGR_SQLITE_ROW_LIMIT = 100
 BITS_QMGR_NAMES = {"qmgr0.dat", "qmgr1.dat", "qmgr.db", "qmgr.dat"}
@@ -57,8 +58,9 @@ def collect_bits_qmgr_artifacts(root: Path) -> Iterable[ArtifactRecord]:
                 continue
             blob, citation = source.read(), {"source_hashes": source.hashes}
         strings = unique_strings([*extract_ascii_strings(blob), *extract_utf16_strings(blob)])
-        urls = regex_candidates(strings, URL_RE)[:30]
-        paths = regex_candidates(strings, WINDOWS_PATH_RE)[:30]
+        all_urls = regex_candidates(strings, URL_RE)
+        all_paths = regex_candidates(strings, WINDOWS_PATH_RE)
+        urls, paths = all_urls[:BITS_QMGR_CANDIDATE_LIMIT], all_paths[:BITS_QMGR_CANDIDATE_LIMIT]
         yield ArtifactRecord(
             provider=PROVIDER_NAME,
             artifact_type="bits-qmgr-transfer-candidate",
@@ -72,8 +74,11 @@ def collect_bits_qmgr_artifacts(root: Path) -> Iterable[ArtifactRecord]:
                 "timestamp": isoformat_from_timestamp(stat_result.st_mtime),
                 "timestamp_source": "qmgr_file_modified_at",
                 "scan_bytes": len(blob),
+                "scan_truncated": stat_result.st_size > len(blob),
                 "url_candidates": urls,
                 "path_candidates": paths,
+                "url_candidate_count": len(all_urls),
+                "path_candidate_count": len(all_paths),
                 "extracted_string_count": len(strings),
                 "string_samples": strings[:50],
                 "bits_qmgr_sqlite_profile": sqlite_profile,
@@ -228,7 +233,7 @@ def bits_qmgr_row_candidate(table_name: str, selected: list[str], row: sqlite3.R
             {"table": table_name, "rowid": rowid, "values": row_values},
             ensure_ascii=False,
             sort_keys=True,
-        ).encode("utf-8")
+        ).encode("utf-8", "backslashreplace")
     ).hexdigest()
     return {
         "table": table_name,

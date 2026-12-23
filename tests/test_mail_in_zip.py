@@ -16,6 +16,7 @@ from rapidtriage.artifacts.cloud.provider import CloudExportProvider
 from rapidtriage.artifacts.email import EmailArtifactsProvider
 from rapidtriage.artifacts.email_clients import EmailClientsProvider
 from rapidtriage.cli import main
+from rapidtriage.core.case_db.run_search_rows import IMPORT_REVISION, import_revision
 from rapidtriage.core.docs import extract_document_text, run_docs_search
 from rapidtriage.core.timeline.artifact_events import extract_artifact_events
 from rapidtriage.core.timeline.stats import TimelineStats
@@ -226,6 +227,8 @@ class MailInZipTests(unittest.TestCase):
             stored = connection.execute(
                 "SELECT f.path, d.body FROM indexed_document d JOIN file_record f ON f.id = d.file_record_id"
             ).fetchall()
+            source_id = connection.execute("SELECT MAX(id) FROM evidence_source").fetchone()[0]
+            self.assertEqual(import_revision(connection, source_id), IMPORT_REVISION)
         connection.close()
         self.assertEqual([path for path, _ in stored], [f"{archive}::하위/m.eml"])
         self.assertIn("비밀유지 조항", stored[0][1])

@@ -137,7 +137,7 @@ def build_run_validation_package(store: RunJobStore, run_id: str) -> dict[str, o
         "commercial_grade_blockers": commercial_grade_blockers,
     }
     manifest_hash = hashlib.sha256(
-        json.dumps(package_core, ensure_ascii=False, sort_keys=True).encode("utf-8")
+        json.dumps(package_core, ensure_ascii=False, sort_keys=True).encode("utf-8", "backslashreplace")
     ).hexdigest()
     return {
         **package_core,

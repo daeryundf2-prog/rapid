@@ -12,6 +12,7 @@ from ..audit import keep_previous_version
 from ..case import load_case_payload
 from ..case_report import build_case_report_markdown, write_case_report_exports
 from ..docs import write_result
+from ..evidence_text import PLAIN_ERRORS
 from ..hash_cache import compute_hashes_fresh
 from ..moved_run import evidence_locator
 from ..submission import (
@@ -116,6 +117,7 @@ def build_submission_bundle(
     run_audit: Mapping[str, object] | None = None,
     report_details: Mapping[str, object] | None = None,
     intake_evidence: Mapping[str, object] | None = None,
+    acquisitions: Sequence[Mapping[str, object]] = (),
 ) -> dict[str, object]:
     """Reviewer bundle of the case's report candidates.
 
@@ -125,8 +127,8 @@ def build_submission_bundle(
     manifest cannot carry stops the bundle (:class:`BundleError`).
 
     ``run_summary`` and ``run_audit`` are the records of the run the evidence came from; without
-    them the report states tool, source and processing limits as unknown. ``report_details`` and
-    ``intake_evidence`` fill the report cover and the acquisition hash (:func:`build_case_report_markdown`).
+    them the report states tool, source and processing limits as unknown. ``report_details``,
+    ``intake_evidence`` and ``acquisitions`` fill the report cover and the evidence table (:func:`build_case_report_markdown`).
 
     ``generated_by`` (the web server's actor) is recorded in the bundle audit and
     manifests. With ``history_dir`` an existing bundle folder and archive move into
@@ -173,11 +175,12 @@ def build_submission_bundle(
         submission_manifest=manifest,
         metadata={**(report_details or {}), "title": title},
         intake_evidence=intake_evidence,
+        acquisitions=acquisitions,
         attachments=BUNDLE_MEMBERS,
         attachments_note=BUNDLE_CONTENT_NOTE,
     )
     report_exports = write_case_report_exports(report_markdown, report_path, generated_by=generated_by)
-    reviewer_path.write_text(render_reviewer_html(manifest, run_summary or {}), encoding="utf-8")
+    reviewer_path.write_text(render_reviewer_html(manifest, run_summary or {}), encoding="utf-8", errors=PLAIN_ERRORS)
     outputs = {
         "manifest": str(manifest_path),
         "selected_evidence": str(selected_path),

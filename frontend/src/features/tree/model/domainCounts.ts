@@ -211,7 +211,7 @@ export function domainNodeCount(target: DomainTarget, input: TreeModelInput): Do
     const keys = mergedKindNode(tree, "windows-registry")?.artifact_type_counts?.["registry-key-tree-node"];
     return typeof keys === "number" && keys > 0
       ? { count: keys }
-      : { count: 0, disabledReason: NO_REGISTRY_TREE_REASON };
+      : { count: 0, disabledReason: registryTreeReason(mergedKindNode(tree, "windows-registry")) };
   }
   if (target.collection === "derived") {
     // 통합 보기: distinct values of the table (`/tree` `derived:<table>`); no set yet → hidden with the reason.
@@ -367,5 +367,11 @@ function known(count: number | undefined, loaded: boolean, emptyReason = NO_DATA
 }
 
 /** 레지스트리 탐색기 without key-tree rows. */
-export const NO_REGISTRY_TREE_REASON =
-  "이 처리 작업에는 레지스트리 키 트리 행이 없습니다(레지스트리 하이브 미수집)";
+export const NO_REGISTRY_TREE_REASON = "이 처리 작업에는 레지스트리 키 트리 행이 없습니다";
+
+/** WHY: missing evidence is explained with the registry collector's own state, when it recorded one. */
+function registryTreeReason(kindNode: TreeNode | undefined): string {
+  if (!kindNode) return NO_REGISTRY_TREE_REASON;
+  const why = zeroReason(kindNode);
+  return why === NO_DATA_REASON ? NO_REGISTRY_TREE_REASON : `${NO_REGISTRY_TREE_REASON} · ${why}`;
+}

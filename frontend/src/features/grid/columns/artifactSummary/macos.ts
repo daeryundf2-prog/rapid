@@ -36,6 +36,18 @@ export function macosSummary(type: string, details: Details, name: string): Arti
       ),
     };
   }
+  if (type === "macos-login-item") {
+    return {
+      title: firstStr(details, ["item_name", "program"]) ?? name,
+      detail: dot(clip(str(details.program)), str(details.user), str(details.developer_name)),
+    };
+  }
+  if (type === "macos-install-history") {
+    return {
+      title: [str(details.name), str(details.version)].filter(Boolean).join(" ") || name,
+      detail: str(details.process_name),
+    };
+  }
   if (
     type === "macos-apfs-snapshot-hint" ||
     type === "macos-unified-log-file" ||

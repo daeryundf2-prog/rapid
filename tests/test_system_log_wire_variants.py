@@ -56,6 +56,15 @@ class RenderTests(unittest.TestCase):
             with self.subTest(template=template, value=value):
                 self.assertEqual(self.message(f"a {template} b", integers(value)), (f"a {expected} b", "rendered"))
 
+    def test_a_double_is_eight_bytes(self) -> None:
+        bits = int.from_bytes(struct.pack("<d", 2.5), "little")
+        self.assertEqual(self.message("%.2f", integers((bits, 8))), ("2.50", "rendered"))
+
+    def test_a_text_that_the_writer_cut_keeps_its_start(self) -> None:
+        """macos-UnifiedLogs firehose_log.rs: the descriptor holds the full size, the entry what fitted into it."""
+        items = b"\x00\x01\x22\x04" + struct.pack("<HH", 2, 9) + b"short"
+        self.assertEqual(self.message("%s", items), ("ort", "rendered-truncated"))
+
     def test_percent_sign_takes_no_argument(self) -> None:
         self.assertEqual(self.message("%d%% of %d", integers((50, 4), (7, 4))), ("50% of 7", "rendered"))
 
@@ -66,12 +75,12 @@ class RenderTests(unittest.TestCase):
 
     def test_unreadable_formats_give_no_text(self) -> None:
         for template, items, status in (
-            ("%d %d", integers((1, 4)), "damaged-entry"),
-            ("%.2f", integers((1, 8)), "unsupported-format-conversion"),
-            ("%{uuid_t}s", integers((1, 4)), "unsupported-format-annotation"),
+            ("%d %d", integers((1, 4)), "missing-argument"),
+            ("%{uuid_t}s", integers((1, 4)), "unsupported-argument-conversion"),
+            ("%{mask.hash}s", integers((1, 4)), "unsupported-format-annotation"),
             ("%s", integers((1, 4)), "unsupported-argument-conversion"),
-            ("%d", b"\x00\x01\xf2\x04abcd", "unsupported-argument-type"),
-            ("%s", b"\x00\x01\x22\x04" + struct.pack("<HH", 2, 9) + b"short", "damaged-entry"),
+            ("%d", b"\x00\x01\x50\x04abcd", "unsupported-argument-type"),
+            ("%s", b"\x00\x01\x22\x04" + struct.pack("<HH", 9, 2) + b"short", "damaged-entry"),
         ):
             with self.subTest(template=template):
                 rows = decode(template, entry(4, 0, 2, 0x100, 1, struct.pack("<I", 0) + items), entry(4, 0, 2, 0x100, 2, struct.pack("<I", 0) + integers((9, 4), (9, 4))))
@@ -207,7 +216,7 @@ class JournalDamageTests(unittest.TestCase):
         data, offsets = make_journal([[b"MESSAGE=one"], [b"MESSAGE=two"], [b"MESSAGE=three"]])
         struct.pack_into("<Q", data, offsets["arrays"][1] + 24, offsets["entries"][0])
         rows = self.rows(data)
-        self.assertEqual([r["fields"]["MESSAGE"] if "fields" in r else r["reason"] for r in rows], ["one", "invalid-entry-order", "three"])
+        self.assertEqual([r["fields"]["MESSAGE"] if "fields" in r else r["reason"] for r in rows], ["invalid-entry-order", "one", "three"])
 
     def test_damaged_field_objects_leave_the_entry_readable(self) -> None:
         """DATA object: type at 0, compression flag at 1, size at 8, payload at 64 (``NAME=value``)."""

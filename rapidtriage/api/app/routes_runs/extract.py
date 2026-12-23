@@ -104,7 +104,7 @@ def extract_rows(store: RunJobStore, run_id: str, request: RunExtractRequest) ->
     # Who exported originals (the server's actor; GAP-5); the manifest is the export's record.
     manifest["requested_by"] = server_actor() or "local-user"
     (target / DEFAULT_EXTRACT_MANIFEST_NAME).write_text(
-        json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8"
+        json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8", errors="backslashreplace"
     )
     manifest["name"] = name
     manifest["download_url"] = f"/api/runs/{run_id}/extract/{name}/file"

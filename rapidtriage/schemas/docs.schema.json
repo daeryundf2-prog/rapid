@@ -230,6 +230,7 @@
                     "artifact_type": {
                       "type": "string"
                     },
+                    "name_invalid_unicode": { "const": true },
                     "path": {
                       "type": "string"
                     },
@@ -260,6 +261,7 @@
           "modified_at"
         ],
         "properties": {
+          "name_invalid_unicode": { "const": true },
           "path": {
             "type": "string"
           },
@@ -345,6 +347,7 @@
           "size"
         ],
         "properties": {
+          "name_invalid_unicode": { "const": true },
           "title": {
             "type": "string",
             "$comment": "Mail and Outlook items: the subject, else the stored name; empty when neither exists"

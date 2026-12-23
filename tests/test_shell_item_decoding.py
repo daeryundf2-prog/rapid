@@ -138,6 +138,9 @@ class FileEntryTests(unittest.TestCase):
         body = b"\x74\x00" + struct.pack("<H", len(inner) + 8) + b"CFSF" + struct.pack("<H", len(inner)) + inner + b"\x00\x00" + delegate
         decoded = decode_shell_item_entry(item(body + beef0004(9, "Downloads", CREATED, ACCESSED)))
         self.assertEqual((decoded["item_kind"], decoded["name"], decoded["created_at"]), ("delegate", "Downloads", "2019-12-31T01:02:04+00:00"))
+        # WHY: libfwsi "Delegate folder": size, FAT time and attributes of the inner entry belong to the folder.
+        self.assertEqual((decoded["modified_at"], decoded["file_attributes"]), ("2024-02-29T23:58:56+00:00", 0x10))
+        self.assertEqual(decoded["short_name"], "DOWNLO~1")
         without_block = decode_shell_item_entry(item(body))
         self.assertEqual((without_block["name"], without_block["decode_method"]), ("DOWNLO~1", "delegate-ansi"))
 
@@ -148,6 +151,9 @@ class VirtualFolderTests(unittest.TestCase):
         self.assertEqual((letter["item_kind"], letter["name"]), ("volume", "E:\\"))
         by_guid = decode_shell_item_entry(item(b"\x2e\x80" + guid(UNKNOWN_FOLDER)))
         self.assertEqual((by_guid["item_kind"], by_guid["name"]), ("volume", "{" + UNKNOWN_FOLDER + "}"))
+        # WHY: public sample UsrClass.dat of regipy, BagMRU\4\0: 0x3A, the first GUID byte, is also ":".
+        desktop = decode_shell_item_entry(item(b"\x2e\x80" + guid("b4bfcc3a-db2c-424c-b029-7fe99a87c641")))
+        self.assertEqual((desktop["name"], desktop["decode_method"]), ("Desktop", "volume-guid"))
 
     def test_unlisted_root_folder_keeps_its_guid(self) -> None:
         decoded = decode_shell_item_entry(item(b"\x1f\x50" + guid(UNKNOWN_FOLDER)))

@@ -12,6 +12,7 @@ from pathlib import Path
 
 from ..artifacts.media import MEDIA_HASH_PROFILES
 from ..core.cross_tool import iter_rows as iter_cross_tool_rows
+from ..core.evidence_text import PLAIN_ERRORS, json_text
 from ..core.spreadsheet_cells import spreadsheet_csv_cell
 
 
@@ -25,7 +26,7 @@ def optional_path(value: str | None) -> Path | None:
 
 
 def print_json(payload: object) -> None:
-    print(json.dumps(payload, ensure_ascii=False, indent=2))
+    print(json_text(payload, indent=2))
 
 
 def add_media_hash_argument(command: argparse.ArgumentParser) -> None:
@@ -222,7 +223,7 @@ def write_kakaotalk_message_residue_csv(payload: dict[str, object], output: Path
         "attachment_length",
         "attachment_sha256",
     ]
-    with output.open("w", encoding="utf-8-sig", newline="") as handle:
+    with output.open("w", encoding="utf-8-sig", errors=PLAIN_ERRORS, newline="") as handle:
         writer = csv.DictWriter(handle, fieldnames=fieldnames, extrasaction="ignore")
         writer.writeheader()
         for row in rows if isinstance(rows, list) else []:

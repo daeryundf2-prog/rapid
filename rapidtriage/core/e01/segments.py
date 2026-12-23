@@ -8,11 +8,15 @@ from pathlib import Path
 
 from ..audit import compute_sha256
 from ..e01_native.media import is_ewf_file
+from ..ewf_chunks import acquisition_error_facts
 from .contract import (
     DIRECT_IMAGE_HASH_LIMIT_BYTES,
     E01_SUFFIXES,
     stable_manifest_sha256,
 )
+
+# WHY: an EWF file format 1 section list runs forward from the start: about 1 TB of evidence in one segment file.
+_PROFILE_SECTIONS = 6000
 
 
 def is_e01_path(path: Path) -> bool:
@@ -72,6 +76,7 @@ def build_e01_segment_set_profile(source_path: Path) -> dict[str, object]:
             warnings.append(f"EWF split sequence starts at {min(numbers)}; select the first segment or confirm earlier segments are absent.")
     if _expects_next_segment(segments[-1]):
         warnings.append(f"EWF split sequence has a missing segment after {segments[-1].name}: its last section is 'next', not 'done'.")
+    acquisition_errors = acquisition_error_facts(segments, max_sections=_PROFILE_SECTIONS)
     if source_path.resolve() != segments[0].resolve():
         warnings.append(f"Selected segment is not the first discovered EWF segment: first={segments[0].name}")
     return {
@@ -92,6 +97,7 @@ def build_e01_segment_set_profile(source_path: Path) -> dict[str, object]:
             }
             for path in segments
         ],
+        **acquisition_errors,
         "warnings": warnings,
         "validation_status": "review-required" if warnings else "sequence-contiguous",
         "commercial_note": "This is filename/segment-order provenance, not native EWF segment-table decoding.",

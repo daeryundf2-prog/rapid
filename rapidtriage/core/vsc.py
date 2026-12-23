@@ -891,4 +891,4 @@ def file_sha256(path: Path) -> str:
 
 def stable_json_hash(payload: dict[str, object]) -> str:
     redacted = {key: value for key, value in payload.items() if key != "manifest_sha256"}
-    return hashlib.sha256(json.dumps(redacted, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")).hexdigest()
+    return hashlib.sha256(json.dumps(redacted, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8", "backslashreplace")).hexdigest()

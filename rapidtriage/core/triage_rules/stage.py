@@ -65,6 +65,7 @@ SUMMARY_STATE_KEYS = (
     "suppressed",
     "rule_limits",
     "rule_errors",
+    "not_evaluated",
     "elapsed_s",
     "limitation",
 )
@@ -77,7 +78,7 @@ def _utc_now() -> str:
 def _write_state(path: Path, state: Mapping[str, object]) -> None:
     tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
     try:
-        tmp.write_text(json.dumps(state, ensure_ascii=False, indent=2, default=json_default) + "\n", encoding="utf-8")
+        tmp.write_text(json.dumps(state, ensure_ascii=False, indent=2, default=json_default) + "\n", encoding="utf-8", errors="backslashreplace")
         replace_with_retry(tmp, path)
     except BaseException:
         tmp.unlink(missing_ok=True)
@@ -208,6 +209,7 @@ def run_triage_stage(
             "coverage": "complete" if summary.get("status") != "partial" else "partial",
             "flagged_rows": summary.get("flagged_rows"),
             "flag_count": summary.get("flag_count"),
+            "rules_not_evaluated_count": len(summary.get("not_evaluated") or []),
             "rows_by_best_grade": summary.get("rows_by_best_grade"),
             "catalog_version": summary.get("catalog_version"),
             "elapsed_seconds": elapsed,

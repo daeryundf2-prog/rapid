@@ -1,12 +1,12 @@
 import { artifactTypeLabel } from "../../../filters/typeLabels";
-import { baseName, str } from "../common";
+import { baseName, joinList, str } from "../common";
 import { type ArtifactSummary, clip, type Details, firstInList, firstStr, num } from "./values";
 
 export function systemLogSummary(type: string, details: Details, name: string): ArtifactSummary | undefined {
   // Linux rows: one file yields thousands of them (.bash_history, auth.log, audit.log), so the
   // title has to be the line itself. The generic branch below finds none of these keys and falls
   // back to the path basename, which made every row in the 항목 column read `.bash_history`.
-  if (type === "linux-shell-history") {
+  if (type === "linux-shell-history" || type === "macos-shell-history") {
     return {
       title: clip(str(details.command) || name),
       detail: [str(details.user), str(details.shell_history)].filter(Boolean).join(" · "),
@@ -32,6 +32,22 @@ export function systemLogSummary(type: string, details: Details, name: string): 
     return {
       title: str(details.unit_name) || name,
       detail: clip(firstInList(details, ["exec_start"]) ?? str(details.description)),
+    };
+  }
+  if (type === "linux-systemd-timer") {
+    return {
+      title: str(details.unit_name) || name,
+      detail: [joinList(details.schedule), firstInList(details, ["exec_start"]) ?? str(details.activates)]
+        .filter(Boolean)
+        .join(" · "),
+    };
+  }
+  if (type === "linux-package-event") {
+    return {
+      title: [str(details.package), str(details.version)].filter(Boolean).join(" ") || name,
+      detail: [str(details.action), str(details.requested_by), clip(str(details.command_line))]
+        .filter(Boolean)
+        .join(" · "),
     };
   }
   // KnowledgeC: every row comes out of one knowledgeC.db. The stream and the subject app are what

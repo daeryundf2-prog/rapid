@@ -7,6 +7,7 @@ from collections.abc import Mapping
 
 from ....core.forensic_accuracy import build_accuracy_gate
 from ....core.independent_reference import not_validated
+from ....core.validation_state import move_unrecorded_slots
 from ..constants import (
     FUNCTIONAL_UI_BATCH_ID,
     UI_VIRTUALIZATION_REPORT_GRADE_BLOCKERS,
@@ -206,6 +207,7 @@ def build_ui_virtualization_report_grade_validation_plan(
             "blocker": "cross-client-virtualization-compatibility-required",
         },
     ]
+    move_unrecorded_slots(ready_slots, blocking_slots)
     plan_core = {
         "profile": UI_VIRTUALIZATION_REPORT_GRADE_VALIDATION_PLAN_VERSION,
         "profile_version": UI_VIRTUALIZATION_REPORT_GRADE_VALIDATION_PLAN_VERSION,
@@ -346,7 +348,7 @@ def build_ui_virtualization_trusted_diff(
         for field in compared_fields
         if rapid_metadata.get(field) != trusted_metadata.get(field)
     ]
-    status = "pass" if not mismatches and trusted_tool in UI_VIRTUALIZATION_TRUSTED_TOOLS else "fail"
+    status = "pass" if trusted_metadata and not mismatches and trusted_tool in UI_VIRTUALIZATION_TRUSTED_TOOLS else "fail"
     return {
         "status": status,
         "trusted_tool": trusted_tool,

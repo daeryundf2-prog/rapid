@@ -128,6 +128,21 @@ describe("API row -> GridRow mapping", () => {
     expect(map("docs", { path: "C:/ev/old.pdf", text_length: 12 }, 0).fields.textLength).toBe(12);
   });
 
+  it.each([
+    ["ok", "", "키워드 일치 없음"],
+    ["no-text", "추출 가능한 텍스트 없음", "키워드 일치 없음 (본문 없음)"],
+    ["encrypted", "암호", "본문을 읽지 못해 키워드를 찾지 못한 문서 (암호화)"],
+    ["no-text", "이미지 전용 페이지 3: OCR 필요", "본문을 읽지 못해 키워드를 찾지 못한 문서 (이미지만)"],
+  ])("docs: an unmatched %s document (%s) reads %s", (status, reason, expected) => {
+    const row = map(
+      "docs",
+      { path: "C:/ev/a.pdf", matched: false, text_status: status, text_reason: reason },
+      0,
+    );
+    const column = COLLECTIONS.docs.columns.find((c) => c.id === "matched");
+    expect(column?.tooltip?.(row)).toBe(expected);
+  });
+
   it("timeline: /events/{index}, summary is the title", () => {
     const row = map(
       "timeline",

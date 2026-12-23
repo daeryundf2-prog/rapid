@@ -160,6 +160,156 @@ families:
       inventory: 목록만
   rules:
   - antiforensics.launch_agent_runs_something_changeable
+- id: macos-login-item
+  label: macOS 로그인·백그라운드 항목
+  types:
+  - macos-login-item
+  core_columns:
+  - key: item_name
+    label: 항목 이름
+  - key: program
+    semantic: path
+    label: 실행 대상
+    format: path
+  - key: item_kinds
+    label: 종류
+    value_labels:
+      user-item: 사용자 항목
+      app: 앱
+      login-item: 로그인 항목
+      agent: 에이전트(로그인 시)
+      daemon: 데몬(부팅 시)
+      developer: 개발자 묶음
+      spotlight: Spotlight 확장
+      quicklook: 훑어보기 확장
+      legacy: launchd plist
+      curated: Apple 등재
+  - key: item_states
+    label: 상태
+    value_labels:
+      enabled: 켜짐
+      allowed: 허용됨
+      hidden: 숨김
+      notified: 사용자에게 알림
+  - key: user
+    semantic: account
+    label: 사용자
+  - key: developer_name
+    label: 개발자
+  - key: item_modified_at
+    label: 항목 변경 시각
+    format: time
+    ts_kind: item-modified
+  - key: executable_modified_at
+    label: 실행 파일 수정 시각
+    format: time
+    ts_kind: target-modified
+  aux_columns:
+  - key: arguments
+    label: 실행 인자
+  - key: url
+    semantic: url
+    label: 등록 위치 (URL)
+    format: url
+  - key: target_created_at
+    label: 대상 생성 시각
+    format: time
+    ts_kind: target-created
+  - key: bundle_identifier
+    label: 번들 ID
+    format: mono
+  - key: team_identifier
+    label: 팀 ID
+    format: mono
+  - key: container
+    label: 상위 항목
+    format: mono
+  - key: volume_name
+    label: 볼륨 이름
+  - key: uid
+    label: 사용자 ID (UID)
+    format: mono
+  - key: user_uuid
+    label: 사용자 UUID
+    format: mono
+  - key: source_format
+    label: 원본 형식
+    value_labels:
+      btm: BackgroundItems-v*.btm (macOS 13 이후)
+      backgrounditems: backgrounditems.btm (macOS 10.13~12)
+      loginitems-plist: com.apple.loginitems.plist (macOS 10.12 이전)
+  - key: source_path
+    semantic: path
+    label: 원본 경로
+    format: path
+  rules: []
+- id: macos-install-history
+  label: macOS 설치 이력
+  types:
+  - macos-install-history
+  core_columns:
+  - key: installed_at
+    label: 설치 시각
+    format: time
+    ts_kind: installed
+  - key: name
+    label: 설치 항목
+  - key: version
+    label: 버전
+    format: mono
+  - key: process_name
+    label: 설치한 프로그램
+  - key: package_identifiers
+    label: 패키지 ID
+  aux_columns:
+  - key: content_type
+    label: 내용 종류
+    format: mono
+  - key: source_path
+    semantic: path
+    label: 원본 경로
+    format: path
+  - key: source_index
+    label: 기록 순번(0부터)
+    format: number
+  rules: []
+- id: macos-shell-history
+  label: macOS 셸 명령 이력
+  types:
+  - macos-shell-history
+  core_columns:
+  - key: command
+    label: 실행 명령어
+    format: mono
+    width: 420
+  - key: user
+    semantic: account
+    label: 계정
+  - key: timestamp
+    label: 실행 시각
+    format: time
+    ts_kind: run
+  - key: shell_history
+    label: 이력 파일
+    format: mono
+  - key: session_id
+    label: 터미널 세션 ID
+    format: mono
+  aux_columns:
+  - key: source_path
+    semantic: path
+    label: 원본 경로
+    format: path
+  - key: source_offset
+    label: 이력 줄 번호
+    format: number
+  - key: risk_flags
+    label: 위험 표시
+  - key: risk_score
+    label: 위험 점수
+    format: number
+  rules:
+  - antiforensics.shell_history_fetched_and_ran_something
 - id: macos-user-profile
   label: macOS 사용자 계정
   types:

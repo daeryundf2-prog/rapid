@@ -45,10 +45,10 @@ def build_incremental_indexing_manifest(fingerprint_payload: Mapping[str, object
         "file_record_count": len(files),
         "file_record_head_hash": incremental_file_records_head_hash(files),
         "content_hash_policy_hash": hashlib.sha256(
-            json.dumps(dict(policy), sort_keys=True).encode("utf-8")
+            json.dumps(dict(policy), sort_keys=True).encode("utf-8", "backslashreplace")
         ).hexdigest(),
         "reuse_plan_hash": hashlib.sha256(
-            json.dumps(dict(reuse_plan), sort_keys=True).encode("utf-8")
+            json.dumps(dict(reuse_plan), sort_keys=True).encode("utf-8", "backslashreplace")
         ).hexdigest()
         if reuse_plan
         else "",
@@ -67,7 +67,7 @@ def build_incremental_indexing_manifest(fingerprint_payload: Mapping[str, object
     }
     return {
         **manifest_core,
-        "manifest_hash": hashlib.sha256(json.dumps(manifest_core, sort_keys=True).encode("utf-8")).hexdigest(),
+        "manifest_hash": hashlib.sha256(json.dumps(manifest_core, sort_keys=True).encode("utf-8", "backslashreplace")).hexdigest(),
     }
 
 
@@ -103,7 +103,7 @@ def build_incremental_reuse_decision_manifest(
                     {
                         **row_core,
                         "row_hash": hashlib.sha256(
-                            json.dumps(row_core, sort_keys=True).encode("utf-8")
+                            json.dumps(row_core, sort_keys=True).encode("utf-8", "backslashreplace")
                         ).hexdigest(),
                     }
                 )
@@ -117,7 +117,7 @@ def build_incremental_reuse_decision_manifest(
         rows.append(
             {
                 **row_core,
-                "row_hash": hashlib.sha256(json.dumps(row_core, sort_keys=True).encode("utf-8")).hexdigest(),
+                "row_hash": hashlib.sha256(json.dumps(row_core, sort_keys=True).encode("utf-8", "backslashreplace")).hexdigest(),
             }
         )
     row_hashes = [str(row["row_hash"]) for row in rows]
@@ -157,7 +157,7 @@ def build_incremental_reuse_decision_manifest(
     }
     return {
         **manifest_core,
-        "manifest_hash": hashlib.sha256(json.dumps(manifest_core, sort_keys=True).encode("utf-8")).hexdigest(),
+        "manifest_hash": hashlib.sha256(json.dumps(manifest_core, sort_keys=True).encode("utf-8", "backslashreplace")).hexdigest(),
     }
 
 
@@ -176,9 +176,10 @@ def build_incremental_indexing_validation_plan(
     )
 
     def slot_hash(slot_core: Mapping[str, object]) -> str:
-        return hashlib.sha256(json.dumps(dict(slot_core), sort_keys=True).encode("utf-8")).hexdigest()
+        return hashlib.sha256(json.dumps(dict(slot_core), sort_keys=True).encode("utf-8", "backslashreplace")).hexdigest()
 
     ready_slots: list[dict[str, object]] = []
+    blocking_slots: list[dict[str, object]] = []
     for slot_id, evidence_ref, evidence_hash, report_use in (
         (
             "incremental-input-fingerprint",
@@ -214,21 +215,22 @@ def build_incremental_indexing_validation_plan(
             "incremental-safety-rebuild-policy",
             "incremental_reuse_decision_manifest.decision_policy",
             hashlib.sha256(
-                json.dumps(dict(decision_manifest.get("decision_policy") or {}), sort_keys=True).encode("utf-8")
+                json.dumps(dict(decision_manifest.get("decision_policy") or {}), sort_keys=True).encode("utf-8", "backslashreplace")
             ).hexdigest(),
             "Confirms changed inputs force rebuild instead of stale-output reuse.",
         ),
     ):
         slot_core = {
             "slot_id": slot_id,
-            "status": "ready" if evidence_hash else "ready-empty",
+            "status": "ready" if evidence_hash else "not-recorded",
             "evidence_ref": evidence_ref,
             "evidence_hash": evidence_hash,
             "report_use": report_use,
+            **({} if evidence_hash else {"blocker": f"{slot_id}-not-recorded"}),
         }
-        ready_slots.append({**slot_core, "slot_hash": slot_hash(slot_core)})
+        slots = ready_slots if evidence_hash else blocking_slots
+        slots.append({**slot_core, "slot_hash": slot_hash(slot_core)})
 
-    blocking_slots: list[dict[str, object]] = []
     for slot_id, blocker, required_evidence in (
         (
             "incremental-full-large-file-content-delta",
@@ -289,7 +291,9 @@ def build_incremental_indexing_validation_plan(
         "blocking_slots": blocking_slots,
         "ready_slot_count": len(ready_slots),
         "blocking_slot_count": len(blocking_slots),
-        "blockers": list(INCREMENTAL_INDEXING_REPORT_GRADE_BLOCKERS),
+        "blockers": list(
+            dict.fromkeys([*INCREMENTAL_INDEXING_REPORT_GRADE_BLOCKERS, *(str(slot["blocker"]) for slot in blocking_slots)])
+        ),
         "commercial_claim_allowed": False,
         "report_use_warning": (
             "Use this as evidence of bounded fingerprint-controlled whole-stage reuse only; "
@@ -298,7 +302,7 @@ def build_incremental_indexing_validation_plan(
     }
     return {
         **plan_core,
-        "validation_plan_hash": hashlib.sha256(json.dumps(plan_core, sort_keys=True).encode("utf-8")).hexdigest(),
+        "validation_plan_hash": hashlib.sha256(json.dumps(plan_core, sort_keys=True).encode("utf-8", "backslashreplace")).hexdigest(),
     }
 
 
@@ -306,7 +310,7 @@ def incremental_file_records_head_hash(records: Sequence[object]) -> str:
     row_hashes: list[str] = []
     for record in records:
         if isinstance(record, Mapping):
-            row_hashes.append(hashlib.sha256(json.dumps(dict(record), sort_keys=True).encode("utf-8")).hexdigest())
+            row_hashes.append(hashlib.sha256(json.dumps(dict(record), sort_keys=True).encode("utf-8", "backslashreplace")).hexdigest())
     return hashlib.sha256("\n".join(row_hashes).encode("ascii")).hexdigest()
 
 
@@ -358,7 +362,7 @@ def incremental_indexing_assessment(
             validation_ids=[
                 "input fingerprint emitted",
                 "path/size/mtime metadata captured",
-                "bounded per-file content hashes captured",
+                *(["bounded per-file content hashes captured"] if content_hashed_files else []),
                 "incremental indexing report-grade validation plan emitted",
                 "incremental indexing report-grade ready slots emitted",
                 "per-file reindex limitation warning",
@@ -403,7 +407,7 @@ def build_incremental_indexing_trusted_diff(
         for key in sorted(set(rapid_value).union(trusted_value))
         if rapid_value.get(key) != trusted_value.get(key)
     ]
-    status = "pass" if not mismatched else "fail"
+    status = "pass" if trusted_fingerprint and not mismatched else "fail"
     return {
         "profile": "incremental-indexing-trusted-reuse-diff-v1",
         "item_number": 68,

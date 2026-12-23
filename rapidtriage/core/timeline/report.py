@@ -7,6 +7,7 @@ from collections import Counter
 from collections.abc import Iterable, Iterator, Mapping
 from pathlib import Path
 
+from ..evidence_text import JSON_ERRORS, PLAIN_ERRORS
 from ..filetime import LOCAL_TIMEZONE_LABELS
 from ..report_grade import as_mapping
 from ..report_text import TIME_ORIGIN_LABELS, event_text, label, row_limits
@@ -20,7 +21,7 @@ def build_timeline_report(payload: Mapping[str, object]) -> str:
 
 
 def write_timeline_report(payload: Mapping[str, object], output: Path) -> None:
-    with output.open("w", encoding="utf-8") as handle:
+    with output.open("w", encoding="utf-8", errors=PLAIN_ERRORS) as handle:
         for line in _report_lines(payload):
             handle.write(line)
             handle.write("\n")
@@ -209,7 +210,7 @@ def write_timeline_result(payload: Mapping[str, object], output: Path) -> None:
     events: Iterable[object] = payload.get("events") or ()
     encoded = events.encoded() if isinstance(events, EventSpool) else map(encode_event, events)
     head_text = json.dumps(head, ensure_ascii=False, indent=2, default=str)
-    with output.open("w", encoding="utf-8", newline="\n", buffering=4 * 1024 * 1024) as handle:
+    with output.open("w", encoding="utf-8", errors=JSON_ERRORS, newline="\n", buffering=4 * 1024 * 1024) as handle:
         handle.write(head_text[:-1].rstrip())
         handle.write(',\n  "events": [')
         for index, text in enumerate(encoded):

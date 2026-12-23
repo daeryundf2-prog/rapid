@@ -362,6 +362,12 @@ def _add_indicators(found: RunDisclosures, indicators: Mapping[str, object]) -> 
 
 
 def _add_reading_notes(found: RunDisclosures, recorded: Mapping[str, object]) -> None:
+    for name, builds in mapping(recorded.get("reused_from_other_builds")).items():
+        shown = ", ".join(
+            f"{str(build['package_source_sha256'])[:12]} (Python {build.get('python_version')})" if build.get("package_source_sha256") else "기록 없음"
+            for build in rows(builds)
+        )
+        found.add(f"다른 버전의 프로그램이 만든 결과를 다시 썼습니다. 만든 빌드 {shown}", str(name))
     for note in recorded.get("image_extraction_notes") or ():  # type: ignore[union-attr]
         found.add(re.sub(r"\s*목록은 \S+에 있습니다\.", "", str(note)), "image-extract")
     if recorded.get("acquisition_copy_note"):

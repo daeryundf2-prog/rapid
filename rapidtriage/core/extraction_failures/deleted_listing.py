@@ -15,6 +15,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from ..evidence_text import JSON_ERRORS
 from .stage_files import (
     DELETED_SWEEP_DIR,
     E01_EXTRACT_DIR_NAME,
@@ -65,7 +66,7 @@ def open_file_log(path: Path, version: str, source: str) -> Iterator[Callable[[M
     path.unlink(missing_ok=True)
     partial = path.with_suffix(".tmp")
     encode = json.JSONEncoder(ensure_ascii=False).encode
-    with partial.open("w", encoding="utf-8", newline="\n") as log:
+    with partial.open("w", encoding="utf-8", errors=JSON_ERRORS, newline="\n") as log:
         log.write(encode({"log": version, "source": source}) + "\n")
         yield lambda row: log.write(encode(row) + "\n")
     partial.replace(path)

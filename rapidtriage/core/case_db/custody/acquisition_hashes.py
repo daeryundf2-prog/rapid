@@ -8,6 +8,7 @@ import sqlite3
 from collections.abc import Mapping, Sequence
 
 from ...trusted_diff import missing_trusted_diff
+from ...validation_state import move_unrecorded_slots
 from ..constants import (
     ACQUISITION_HASH_GAP_ID,
     ACQUISITION_HASH_REPORT_GRADE_VALIDATION_PLAN_VERSION,
@@ -36,7 +37,7 @@ def attach_acquisition_hash_row_hash(row: Mapping[str, object]) -> dict[str, obj
         "calculated_at": str(row.get("calculated_at") or ""),
     }
     output["acquisition_hash_row_hash"] = hashlib.sha256(
-        json.dumps(hash_core, ensure_ascii=False, sort_keys=True).encode("utf-8")
+        json.dumps(hash_core, ensure_ascii=False, sort_keys=True).encode("utf-8", "backslashreplace")
     ).hexdigest()
     return output
 
@@ -76,7 +77,7 @@ def build_acquisition_hash_manifest(hashes: Sequence[Mapping[str, object]]) -> d
         "commercial_claim_allowed": False,
     }
     manifest_hash = hashlib.sha256(
-        json.dumps(manifest_core, ensure_ascii=False, sort_keys=True).encode("utf-8")
+        json.dumps(manifest_core, ensure_ascii=False, sort_keys=True).encode("utf-8", "backslashreplace")
     ).hexdigest()
     return {**manifest_core, "manifest_hash": manifest_hash}
 
@@ -251,6 +252,7 @@ def build_acquisition_hash_report_grade_validation_plan(
             ),
         ]
     )
+    move_unrecorded_slots(ready_slots, blocking_slots)
     plan_core: dict[str, object] = {
         "profile_version": ACQUISITION_HASH_REPORT_GRADE_VALIDATION_PLAN_VERSION,
         "item_number": 87,

@@ -167,9 +167,15 @@ def event_data_tree(names: list[str | None], first_index: int = SYSTEM_VALUE_COU
 
 
 def user_data_tree(wrapper: str, names: list[str], first_index: int = SYSTEM_VALUE_COUNT) -> El:
+    """``name`` is an element with a text value, ``name@attribute`` an element with the value in that attribute."""
+
+    def leaf(name: str, value: Sub) -> El:
+        element, _, attribute = name.partition("@")
+        return El(element, attrs=[(attribute, value)]) if attribute else El(element, children=[value])
+
     return El(
         "UserData",
-        children=[El(wrapper, children=[El(name, children=[Sub(first_index + i, 0x01)]) for i, name in enumerate(names)])],
+        children=[El(wrapper, children=[leaf(name, Sub(first_index + i, 0x01)) for i, name in enumerate(names)])],
     )
 
 
@@ -618,6 +624,25 @@ class NativeEvtxDecodeTests(unittest.TestCase):
         self.assertEqual(cleared["user_name"], "관리자")
         self.assertEqual(cleared["event_category"], "audit-log-cleared")
 
+    def test_attributes_of_user_data_elements_are_values(self) -> None:
+        """Microsoft-Windows-CAPI2/Operational writes ``<EventAuxInfo ProcessName="Setup.exe"/>`` (public sample
+        "...CAPI2%4Operational.evtx" of omerbenamram/evtx; dissect.eventlog gives EventAuxInfo_ProcessName). The row had an
+        empty EventAuxInfo and no process name."""
+        event = Event(
+            record_id=11,
+            provider="Microsoft-Windows-CAPI2",
+            event_id=10,
+            channel="Microsoft-Windows-CAPI2/Operational",
+            when=filetime(BASE_TIME),
+            user_data=("CertGetCertificateChainStart", [("EventAuxInfo@ProcessName", wstr("Setup.exe")), ("Text", wstr("t"))]),
+        )
+        details = self._single(event)
+        self.assertEqual(
+            details["binxml_user_data_fields"],
+            {"UserData.EventAuxInfo.ProcessName": "Setup.exe", "UserData.EventAuxInfo": "", "UserData.Text": "t"},
+        )
+        self.assertEqual(details["binxml_event_data_sequence"][0]["path"], "Event/UserData/EventAuxInfo/@ProcessName")
+
     def test_filetime_keeps_100ns_and_raw_value(self) -> None:
         raw = filetime(BASE_TIME, 4109)
         details = self._single(logon_event(1, raw, user="alice", logon_id=1))
@@ -735,6 +760,25 @@ class ProviderKeyedCategoryTests(unittest.TestCase):
 
 
 class SlackAndRangeTests(unittest.TestCase):
+    def test_records_behind_a_damaged_live_record_stay_live(self) -> None:
+        """libevtx, "Event chunk": the free space offset ends the event records of the chunk. The public sample
+        ``sample-with-zero-data-size-event.evtx`` (omerbenamram/evtx, 450 records) has size 0 in record 3 of 117; the 114
+        records behind it were called "slack-recovered"."""
+        writer = EvtxWriter()
+        when = filetime(BASE_TIME)
+        live = [logon_event(record_id, when + record_id, user=f"user{record_id}", logon_id=record_id) for record_id in range(10, 15)]
+        records = writer.build_chunk(live, slack=[logon_event(12, when, user="old", logon_id=5)])
+        damaged = 512 + len(records[0]) + len(records[1])
+        struct.pack_into("<I", writer.chunks[-1], damaged + 4, 0)
+        with tempfile.TemporaryDirectory() as tmp:
+            rows, _stats = collect(write_evtx(Path(tmp) / "Security.evtx", writer), structure_rows=True)
+        self.assertEqual(
+            [(item["record_id"], item["evtx_record_state"]) for item in events_of(rows)],
+            [("10", "live"), ("11", "live"), ("13", "live"), ("14", "live"), ("12", "slack-recovered")],
+        )
+        [broken] = [row.details for row in rows if row.artifact_type == "eventlog-record-candidate"]
+        self.assertEqual(broken["evtx_record_offset"], 4096 + damaged)
+
     def test_slack_copy_of_live_record_is_not_an_event(self) -> None:
         writer = EvtxWriter()
         when = filetime(BASE_TIME)

@@ -419,7 +419,7 @@ def extract_ntfs_metadata(
         "complete" if len(required) == 2 and not required & set(incomplete) else ("partial" if required else "blocked")
     )
     manifest_path = out_dir / "rapidtriage-ntfs-meta.json"
-    manifest_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
+    manifest_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8", errors="backslashreplace")
     manifest["manifest_path"] = str(manifest_path)
     return manifest
 
@@ -465,6 +465,7 @@ def extract_ntfs_metadata_native(
 
     Raises ``core.e01_native.NativeImageError`` (Korean) when no NTFS boot sector can be read; a stream
     that cannot be read is listed in ``skipped``."""
+    from .e01.damage_warnings import container_damage_warnings
     from .e01.partitions import _enrich_native_partitions
     from .e01_native import (
         EwfSectorReader,
@@ -472,7 +473,8 @@ def extract_ntfs_metadata_native(
         dump_boot_sector,
         native_partition_table,
     )
-    from .e01_native.media import open_image_media
+    from .e01_native.damaged_files import container_damage_report
+    from .e01_native.media import ewf_sector_size, open_image_media
     from .e01_native.ntfs_streams import LOGFILE_RECORD, NtfsMetadataStreams, NtfsStream
     from .ntfs_unalloc import NtfsUnallocError
 
@@ -482,6 +484,7 @@ def extract_ntfs_metadata_native(
     partition: dict[str, object] = boot.pop("partition")  # type: ignore[assignment]
     outputs: dict[str, object] = {}
     skipped: list[dict[str, object]] = []
+    damage: dict[str, object] = {}
 
     def journal(volume: NtfsMetadataStreams) -> tuple[int, NtfsStream | None]:
         number = volume.find_usn_journal()
@@ -521,6 +524,10 @@ def extract_ntfs_metadata_native(
                 skipped.append({"target": target, "reason": str(entry.get("incomplete_reason") or "스트림이 비어 있습니다")})
                 continue
             outputs[target] = {"inode": number, **entry}
+        if hasattr(handle, "damage"):
+            damage = container_damage_report(
+                handle, volume, byte_offset=int(partition["byte_offset"]), sector_size=ewf_sector_size(handle)  # type: ignore[call-overload]
+            )
     required = [outputs[name] for name in ("mft", "usn_journal") if name in outputs]
     complete = len(required) == 2 and not any("incomplete_reason" in entry for entry in required)
     manifest: dict[str, object] = {
@@ -536,9 +543,11 @@ def extract_ntfs_metadata_native(
         "limitations": [
             "The copies are content streams of the metadata files, not a forensic acquisition; acquisition integrity remains the source image hash chain.",
             "$Boot holds the first sector of the partition only.",
+            *container_damage_warnings(damage),
         ],
+        **({"container_damage": damage} if damage else {}),
     }
     manifest_path = out_dir / "rapidtriage-ntfs-meta.json"
-    manifest_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
+    manifest_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8", errors="backslashreplace")
     manifest["manifest_path"] = str(manifest_path)
     return manifest

@@ -13,6 +13,7 @@ from . import collection_index
 from .forensic_accuracy import build_accuracy_gate
 from .provider_progress import raise_if_stage_cancelled
 from .stream_digest import update_digests
+from .validation_state import move_unrecorded_slots
 
 HASH_ALGORITHMS = ("md5", "sha1", "sha256")
 HASH_CACHE_GAP_ID = "#76"
@@ -304,7 +305,7 @@ def append_hash_cache_event(action: str, path: Path, key: tuple[str, int, int, i
     _HASH_CACHE_EVENTS.append(
         {
             "action": action,
-            "path_hash": hashlib.sha256(str(path).encode("utf-8")).hexdigest(),
+            "path_hash": hashlib.sha256(str(path).encode("utf-8", "surrogatepass")).hexdigest(),
             "name": path.name,
             "size": key[1],
             "mtime_ns": key[2],
@@ -324,7 +325,7 @@ def build_hash_cache_manifest(*, max_entries: int = 100, max_events: int = 100) 
         path = Path(path_text)
         entries.append(
             {
-                "path_hash": hashlib.sha256(path_text.encode("utf-8")).hexdigest(),
+                "path_hash": hashlib.sha256(path_text.encode("utf-8", "surrogatepass")).hexdigest(),
                 "name": path.name,
                 "size": size,
                 "mtime_ns": mtime_ns,
@@ -335,8 +336,8 @@ def build_hash_cache_manifest(*, max_entries: int = 100, max_events: int = 100) 
             }
         )
     recent_events = _HASH_CACHE_EVENTS[-max_events:]
-    entries_head_hash = hashlib.sha256(json.dumps(entries, sort_keys=True).encode("utf-8")).hexdigest()
-    events_head_hash = hashlib.sha256(json.dumps(recent_events, sort_keys=True).encode("utf-8")).hexdigest()
+    entries_head_hash = hashlib.sha256(json.dumps(entries, sort_keys=True).encode("utf-8", "backslashreplace")).hexdigest()
+    events_head_hash = hashlib.sha256(json.dumps(recent_events, sort_keys=True).encode("utf-8", "backslashreplace")).hexdigest()
     persistence_manifest = build_hash_cache_persistence_manifest(max_entries=max_entries)
     manifest_core = {
         "profile": "hash-cache-manifest-v1",
@@ -380,7 +381,7 @@ def build_hash_cache_manifest(*, max_entries: int = 100, max_events: int = 100) 
     if any(len(hashes) < len(HASH_ALGORITHMS) for hashes in cached_digests):
         counts = Counter(name for hashes in cached_digests for name in hashes)
         manifest_core.update(algorithms=sorted(counts), algorithm_entry_counts=dict(counts))
-    manifest_hash = hashlib.sha256(json.dumps(manifest_core, sort_keys=True).encode("utf-8")).hexdigest()
+    manifest_hash = hashlib.sha256(json.dumps(manifest_core, sort_keys=True).encode("utf-8", "backslashreplace")).hexdigest()
     return {**manifest_core, "manifest_hash": manifest_hash}
 
 
@@ -390,7 +391,7 @@ def build_hash_cache_persistence_manifest(*, max_entries: int = 100) -> dict[str
         path_text, size, mtime_ns, inode, device = key
         row_core = {
             "content_address_key": hashes.get("sha256", ""),
-            "path_hash": hashlib.sha256(path_text.encode("utf-8")).hexdigest(),
+            "path_hash": hashlib.sha256(path_text.encode("utf-8", "surrogatepass")).hexdigest(),
             "name": Path(path_text).name,
             "size": size,
             "mtime_ns": mtime_ns,
@@ -404,7 +405,7 @@ def build_hash_cache_persistence_manifest(*, max_entries: int = 100) -> dict[str
         rows.append(
             {
                 **row_core,
-                "row_hash": hashlib.sha256(json.dumps(row_core, sort_keys=True).encode("utf-8")).hexdigest(),
+                "row_hash": hashlib.sha256(json.dumps(row_core, sort_keys=True).encode("utf-8", "backslashreplace")).hexdigest(),
             }
         )
     row_hashes = [str(row["row_hash"]) for row in rows]
@@ -417,7 +418,7 @@ def build_hash_cache_persistence_manifest(*, max_entries: int = 100) -> dict[str
         "content_address_key": "sha256",
         "cache_key_fields": ["path", "size", "mtime_ns", "inode", "device"],
         "row_count": len(rows),
-        "row_head_hash": hashlib.sha256("\n".join(row_hashes).encode("utf-8")).hexdigest(),
+        "row_head_hash": hashlib.sha256("\n".join(row_hashes).encode("utf-8", "surrogatepass")).hexdigest(),
         "rows": rows,
         "automatic_on_disk_cache": False,
         "large_case_hit_ratio_validated": False,
@@ -425,7 +426,7 @@ def build_hash_cache_persistence_manifest(*, max_entries: int = 100) -> dict[str
     }
     return {
         **manifest_core,
-        "manifest_hash": hashlib.sha256(json.dumps(manifest_core, sort_keys=True).encode("utf-8")).hexdigest(),
+        "manifest_hash": hashlib.sha256(json.dumps(manifest_core, sort_keys=True).encode("utf-8", "backslashreplace")).hexdigest(),
     }
 
 
@@ -454,9 +455,9 @@ def export_hash_cache_snapshot(path: Path, *, max_entries: int = 1000) -> dict[s
     }
     snapshot = {
         **snapshot_core,
-        "snapshot_hash": hashlib.sha256(json.dumps(snapshot_core, sort_keys=True).encode("utf-8")).hexdigest(),
+        "snapshot_hash": hashlib.sha256(json.dumps(snapshot_core, sort_keys=True).encode("utf-8", "backslashreplace")).hexdigest(),
     }
-    snapshot_path.write_text(json.dumps(snapshot, ensure_ascii=False, indent=2, sort_keys=True), encoding="utf-8")
+    snapshot_path.write_text(json.dumps(snapshot, ensure_ascii=False, indent=2, sort_keys=True), encoding="utf-8", errors="backslashreplace")
     return {
         "profile_version": "hash-cache-snapshot-export-report-v1",
         "path": str(snapshot_path),
@@ -604,7 +605,7 @@ def hash_cache_report_grade_validation_plan(
         "stale_entry_invalidation": str(policy.get("stale_entry_invalidation") or ""),
         "path_disclosure": str(policy.get("path_disclosure") or ""),
     }
-    key_policy_hash = hashlib.sha256(json.dumps(key_policy, sort_keys=True).encode("utf-8")).hexdigest()
+    key_policy_hash = hashlib.sha256(json.dumps(key_policy, sort_keys=True).encode("utf-8", "backslashreplace")).hexdigest()
     counter_profile = {
         "entries": int(manifest.get("entry_count") or 0),
         "events": int(manifest.get("event_count") or 0),
@@ -613,7 +614,7 @@ def hash_cache_report_grade_validation_plan(
         "invalidations": int(stats.get("invalidations") or 0),
         "same_path_invalidation_events": int(invalidation_proof.get("same_path_invalidation_events") or 0),
     }
-    counter_profile_hash = hashlib.sha256(json.dumps(counter_profile, sort_keys=True).encode("utf-8")).hexdigest()
+    counter_profile_hash = hashlib.sha256(json.dumps(counter_profile, sort_keys=True).encode("utf-8", "backslashreplace")).hexdigest()
     snapshot_contract = {
         "snapshot_format": str(persistence_manifest.get("snapshot_format") or ""),
         "persistence_mode": str(persistence_manifest.get("persistence_mode") or ""),
@@ -622,7 +623,7 @@ def hash_cache_report_grade_validation_plan(
         "export_import_contract_declared": bool(policy.get("export_import_contract_declared")),
     }
     snapshot_contract_hash = hashlib.sha256(
-        json.dumps(snapshot_contract, sort_keys=True).encode("utf-8")
+        json.dumps(snapshot_contract, sort_keys=True).encode("utf-8", "backslashreplace")
     ).hexdigest()
     ready_slots: list[dict[str, object]] = [
         {
@@ -664,9 +665,9 @@ def hash_cache_report_grade_validation_plan(
             "slot_id": "same-path-invalidation-proof",
             "status": "ready",
             "evidence_ref": "invalidation_proof_hash",
-            "evidence_hash": hashlib.sha256(
-                json.dumps(invalidation_proof, sort_keys=True).encode("utf-8")
-            ).hexdigest(),
+            "evidence_hash": hashlib.sha256(json.dumps(invalidation_proof, sort_keys=True).encode("utf-8", "backslashreplace")).hexdigest()
+            if counter_profile["same_path_invalidation_events"]
+            else "",
             "description": "Same-path stale entry invalidation evidence is hashed for regression review.",
         },
     ]
@@ -708,6 +709,7 @@ def hash_cache_report_grade_validation_plan(
             "required_evidence": "multi-run corpus proving stale entries are invalidated without false cache hits",
         },
     ]
+    move_unrecorded_slots(ready_slots, blocking_slots)
     trusted_status = str((trusted_diff or {}).get("status") or "missing")
     plan_core = {
         "profile_version": HASH_CACHE_REPORT_GRADE_VALIDATION_PLAN_VERSION,
@@ -741,7 +743,7 @@ def hash_cache_report_grade_validation_plan(
         "ready_for_court_report": False,
         "report_use_warning": "Use as process-local hash-cache evidence with explicit snapshots only; do not claim automatic large-case cache acceleration until blocker slots are satisfied.",
     }
-    validation_plan_hash = hashlib.sha256(json.dumps(plan_core, sort_keys=True).encode("utf-8")).hexdigest()
+    validation_plan_hash = hashlib.sha256(json.dumps(plan_core, sort_keys=True).encode("utf-8", "backslashreplace")).hexdigest()
     return {
         **plan_core,
         "validation_plan_hash": validation_plan_hash,
@@ -800,7 +802,7 @@ def build_hash_cache_trusted_diff(
                         "trusted": trusted_manifest.get(field),
                     }
                 )
-    status = "pass" if not mismatches and trusted_tool in HASH_CACHE_TRUSTED_TOOLS else "fail"
+    status = "pass" if trusted_assessment and not mismatches and trusted_tool in HASH_CACHE_TRUSTED_TOOLS else "fail"
     return {
         "status": status,
         "trusted_tool": trusted_tool,

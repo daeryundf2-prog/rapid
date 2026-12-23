@@ -4,11 +4,12 @@ import datetime as dt
 import plistlib
 import re
 import sqlite3
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from pathlib import Path
 from xml.parsers.expat import ExpatError
 
 from ..core.collector_errors import classify_collector_error
+from ..core.evidence_volumes import unix_volume_roots
 from ..core.models import ArtifactRecord
 from ..core.sqlite_snapshot import DatabaseCopy, SqliteSourceChangedError
 from ._coverage import (
@@ -26,6 +27,12 @@ from ._shared import (
 )
 from ._walk import iter_evidence_paths, sorted_evidence_files
 from .fsevents import decode_fsevents
+from .macos_history import (
+    collect_install_history,
+    collect_shell_histories,
+    root_home,
+)
+from .macos_login_items import collect_background_items, collect_user_login_items
 from .windows.browser import (
     build_browser_artifacts,
     build_browser_storage_only_artifacts,
@@ -125,22 +132,49 @@ class MacOsSystemArtifactsProvider:
         return without_repeated_refusals(self.collect_records(root))
 
     def collect_records(self, root: Path) -> Iterable[ArtifactRecord]:
-        if not looks_like_macos_evidence(root):
+        volumes = [volume for volume in unix_volume_roots(root) if looks_like_macos_evidence(volume)]
+        for volume in volumes:
+            # WHY: only the evidence root can be an extracted home; the folder name of a collection is no user.
+            yield from self.collect_volume(volume, extracted_home=volume == root)
+        if not volumes:
             return
-        yield from collect_homes(self.name, root / "Users", lambda: macos_home_candidates(root), collect_macos_home)
-        system_tcc = root.joinpath(*SYSTEM_TCC_DB)
         for collector, collect in (
-            ("tcc", lambda: collect_tcc_permissions(system_tcc, owner="system", scope="system")),
-            ("launch-agents", lambda: collect_system_launch_agents(root)),
             ("native-inventory", lambda: collect_macos_native_inventory(root)),
             (
                 "ai-service-exports",
                 lambda: collect_ai_service_export_artifacts(root, provider=self.name, parser_version=PARSER_VERSION),
             ),
         ):
-            yield from isolated_rows(
-                self.name, root, collect, subject_ko=f"macOS 시스템 항목({collector})을", collector=collector
-            )
+            yield from isolated_system_rows(root, collector, collect)
+
+    def collect_volume(self, volume: Path, *, extracted_home: bool) -> Iterable[ArtifactRecord]:
+        yield from collect_homes(
+            self.name,
+            volume / "Users",
+            lambda: macos_home_candidates(volume, extracted_home=extracted_home),
+            collect_macos_home,
+        )
+        system_tcc = volume.joinpath(*SYSTEM_TCC_DB)
+        for collector, collect in (
+            ("tcc", lambda: collect_tcc_permissions(system_tcc, owner="system", scope="system")),
+            ("launch-agents", lambda: collect_system_launch_agents(volume)),
+            ("shell-history", lambda: (row for home in root_home(volume) for row in collect_shell_histories(home, self.name))),
+            ("install-history", lambda: collect_install_history(volume, self.name)),
+            ("login-items", lambda: collect_background_items(volume, self.name)),
+        ):
+            yield from isolated_system_rows(volume, collector, collect)
+
+
+def isolated_system_rows(
+    root: Path, collector: str, collect: Callable[[], Iterable[ArtifactRecord]]
+) -> Iterable[ArtifactRecord]:
+    return isolated_rows(
+        MacOsSystemArtifactsProvider.name,
+        root,
+        collect,
+        subject_ko=f"macOS 시스템 항목({collector})을",
+        collector=collector,
+    )
 
 
 def looks_like_macos_evidence(root: Path) -> bool:
@@ -156,14 +190,14 @@ def _has_library(home: Path) -> bool:
         return False
 
 
-def macos_home_candidates(root: Path) -> list[Path]:
-    """Entries of ``Users`` (or ``root`` itself when it is one home), not checked to be folders."""
+def macos_home_candidates(root: Path, *, extracted_home: bool = True) -> list[Path]:
+    """Entries of ``Users``, not checked to be folders; without one ``root`` itself when it can be an ``extracted_home``."""
     users_dir = root / "Users"
     if users_dir.is_dir():
         return sorted(
             (item for item in users_dir.iterdir() if item.name.lower() not in SKIP_USERS), key=lambda item: item.name.lower()
         )
-    return [root] if (root / "Library").is_dir() else []
+    return [root] if extracted_home and (root / "Library").is_dir() else []
 
 
 def collect_macos_home(user_root: Path) -> Iterable[ArtifactRecord]:
@@ -174,6 +208,8 @@ def collect_macos_home(user_root: Path) -> Iterable[ArtifactRecord]:
         ("quarantine", lambda: collect_quarantine_events(user_root)),
         ("tcc", lambda: collect_tcc_permissions(user_tcc, owner=user_root.name, scope="user")),
         ("launch-agents", lambda: collect_launch_agents(user_root)),
+        ("shell-history", lambda: collect_shell_histories(user_root, MacOsSystemArtifactsProvider.name)),
+        ("login-items", lambda: collect_user_login_items(user_root, MacOsSystemArtifactsProvider.name)),
     ):
         yield from isolated_rows(
             MacOsSystemArtifactsProvider.name,
@@ -332,12 +368,19 @@ def extract_safari_history(
                 title = "i.title"
             elif "title" in table_columns(connection, "history_visits"):
                 title = "v.title"
+            # WHY: format: Safari keeps the number of visits here and drops old rows of history_visits.
+            visit_count = "COUNT(v.id) OVER (PARTITION BY i.id)"
+            if "visit_count" in table_columns(connection, "history_items"):
+                visit_count = f"COALESCE(i.visit_count, {visit_count})"
             rows = []
             for row in connection.execute(
                 f"""
                 SELECT url, title, visit_count, last_visit_time FROM (
-                    SELECT i.url, {title} AS title, v.visit_time AS last_visit_time,
-                           COUNT(v.id) OVER (PARTITION BY i.id) AS visit_count,
+                    SELECT i.url, v.visit_time AS last_visit_time,
+                           FIRST_VALUE({title}) OVER (
+                               PARTITION BY i.id ORDER BY COALESCE({title}, '') = '', v.visit_time DESC, v.id DESC
+                           ) AS title,
+                           {visit_count} AS visit_count,
                            ROW_NUMBER() OVER (
                                PARTITION BY i.id ORDER BY v.visit_time DESC, v.id DESC
                            ) AS visit_rank

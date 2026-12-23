@@ -298,6 +298,7 @@
           "reasons"
         ],
         "properties": {
+          "name_invalid_unicode": { "const": true },
           "path": {
             "type": "string"
           },

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import bisect
+import codecs
 import contextlib
 import importlib.metadata
 import io
@@ -20,7 +21,9 @@ from ..e01_extract_engine import (
     E01_RUST_EXTRACT_ENGINE_LABEL,
     load_extract_extension,
 )
+from ..ewf_chunks import ChunkDamageLog
 from ..native_engines import AUTO, PYTHON, RUST, module_version, requested_engine
+from ..ntfs_volume import ntfs_name
 
 try:  # optional native decoders
     import pyewf  # type: ignore[import-not-found]
@@ -29,8 +32,18 @@ except ImportError:  # pragma: no cover - environment dependent
 
 try:
     from dissect.ntfs import NTFS  # type: ignore[import-not-found]
+    from dissect.ntfs.c_ntfs import c_ntfs  # type: ignore[import-not-found]
 except ImportError:  # pragma: no cover - environment dependent
     NTFS = None
+else:
+    # WHY: strict decoding of one FILE_NAME with an unpaired surrogate lost the evidence of its whole folder;
+    # this codec (encoding) gives the name the spelling of the Rust engine.
+    codecs.register(
+        lambda name: codecs.CodecInfo(codecs.utf_16_le_encode, lambda raw, *_: (ntfs_name(bytes(raw)), len(raw)), name=name)
+        if name == "rapidtriage_ntfs_name"
+        else None
+    )
+    c_ntfs.wchar.__encoding_map__ = dict.fromkeys("@=<>!", "rapidtriage_ntfs_name")
 
 NATIVE_NTFS_MIN_VERSION = (3, 10)
 REFERENCE_ENGINE_INSTALL_KO = (
@@ -150,6 +163,11 @@ class EwfSectorReader(io.RawIOBase):
     def readable(self) -> bool:
         return True
 
+    @property
+    def damage(self) -> ChunkDamageLog | None:
+        """The media's log of damaged chunks; None for a raw image."""
+        return getattr(self._handle, "damage", None)
+
     def writable(self) -> bool:
         return False
 
@@ -180,12 +198,38 @@ class EwfSectorReader(io.RawIOBase):
         return n
 
 
-def open_ewf_segments(segments: list[Path]) -> Any:
+class EwfMediaHandle:
+    """An open pyewf handle that notes in ``damage`` the chunks libewf replaced with zeros."""
+
+    def __init__(self, handle: Any, segments: Sequence[Path]) -> None:
+        self._handle = handle
+        self.damage = ChunkDamageLog(
+            segments,
+            chunk_size=int(handle.get_chunk_size()),
+            media_size=int(handle.get_media_size()),
+            sector_size=ewf_sector_size(handle),
+        )
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._handle, name)
+
+    def read(self, size: int) -> bytes:
+        position = self._handle.tell()
+        data = self._handle.read(size)
+        self.damage.note(position, data)
+        return data
+
+    def close(self) -> None:
+        self.damage.close()
+        self._handle.close()
+
+
+def open_ewf_segments(segments: Sequence[Path]) -> Any:
     if pyewf is None:
         raise RuntimeError("pyewf is not importable")
     handle = pyewf.handle()
     handle.open([str(s) for s in segments])
-    return handle
+    return EwfMediaHandle(handle, segments)
 
 
 class RawMediaHandle:

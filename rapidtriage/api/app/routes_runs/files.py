@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
+from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 
@@ -15,6 +16,7 @@ from ..artifact_filter import (
     filter_files_by_category,
 )
 from ..deleted_files import DELETED_SCOPE, deleted_file_rows
+from ..evidence_response import EvidencePath
 from ..files_ntfs import join_files_page, ntfs_si_modified_resolver
 from ..fs_tree import (
     FS_INDEX_CACHE,
@@ -406,7 +408,7 @@ def register_file_routes(router: APIRouter, store: RunJobStore) -> None:
         flag: list[str] = Query(default=[]),
         flag_grade: str | None = Query(default=None),
         sort: str | None = Query(default=None),
-        path_prefix: str | None = Query(default=None),
+        path_prefix: Annotated[EvidencePath | None, Query()] = None,
         recursive: str | None = Query(default=None),
         special: str | None = Query(default=None),
         time_from: str | None = Query(default=None, alias="from"),

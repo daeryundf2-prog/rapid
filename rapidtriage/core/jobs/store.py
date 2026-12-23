@@ -594,7 +594,7 @@ class RunJobStore:
             memory.extend(records)
             return
         log_path.parent.mkdir(parents=True, exist_ok=True)
-        payload = "".join(json.dumps(record, ensure_ascii=False) + "\n" for record in records).encode("utf-8")
+        payload = "".join(json.dumps(record, ensure_ascii=False) + "\n" for record in records).encode("utf-8", "backslashreplace")
         with log_path.open("a+b") as handle:
             if handle.seek(0, os.SEEK_END) > 0:
                 handle.seek(-1, os.SEEK_END)

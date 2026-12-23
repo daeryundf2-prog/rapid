@@ -148,7 +148,7 @@ def append_control_request(
         requests.append(request)
         payload = {"version": CONTROL_VERSION, "requests": requests}
         tmp = path.with_name(f"{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
-        tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2, default=json_default) + "\n", encoding="utf-8")
+        tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2, default=json_default) + "\n", encoding="utf-8", errors="backslashreplace")
         for attempt in range(REPLACE_ATTEMPTS):
             try:
                 os.replace(tmp, path)

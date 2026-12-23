@@ -13,7 +13,7 @@ from ..constants import (
     MOBILE_TIMELINE_REPORT_GRADE_BLOCKERS,
     MOBILE_TIMELINE_REPORT_GRADE_VALIDATION_PLAN_VERSION,
 )
-from ..helpers import sha256_text, stable_mobile_sha256
+from ..helpers import sha256_text, stable_mobile_sha256, timestamp_order
 from ..validation_plans import seal_manifest, validation_slot_blockers
 
 
@@ -138,7 +138,12 @@ def build_mobile_timeline_correlation_profile(
             optional_text(call.get("call_type") or "call"),
         )
 
-    events.sort(key=lambda event: (not bool(event.get("timestamp")), str(event.get("timestamp")), str(event.get("event_type"))))
+    def event_order(event: Mapping[str, object]) -> tuple[bool, float, str, str]:
+        timestamp = str(event.get("timestamp"))
+        order = timestamp_order(timestamp)
+        return order is None, order or 0.0, timestamp, str(event.get("event_type"))
+
+    events.sort(key=event_order)
     unresolved_link_count = sum(
         1 for link in message_media_links if link.get("validation_status") == "unresolved-candidate"
     )

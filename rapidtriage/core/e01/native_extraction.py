@@ -39,6 +39,7 @@ from .checkpoint import (
 )
 from .context import ExtractionContext
 from .contract import E01ExtractionError
+from .damage_warnings import container_damage_warnings
 from .partitions import (
     _enrich_native_partitions,
     build_partition_selection_metadata,
@@ -208,6 +209,7 @@ def native_recovered_manifest(
         # Records whose output name another record already took: tagged name (or none), source
         # path and MFT segment/sequence of each (first 1,000; stats count all).
         "native_output_name_collisions": list(result.get("output_name_collisions") or []),
+        **({"container_damage": result["container_damage"]} if result.get("container_damage") else {}),
         "native_uninitialized_tails": list(result.get("uninitialized_tails") or []),
         **({"fat_extraction": dict(fat_extraction)} if isinstance(fat_extraction, Mapping) else {}),
         **({"deleted_files": deleted_files} if deleted_files else {}),
@@ -228,11 +230,13 @@ def native_extraction_warnings(
 ) -> list[str]:
     notes = [str(note) for note in manifest.get("extraction_notes_ko") or ()]
     fat_extraction = result.get("fat_extraction")
+    damage = container_damage_warnings(dict(result.get("container_damage") or {}))
     if isinstance(fat_extraction, Mapping):
         return [
             f"외부 도구 없이 내장 판독기({engine_label})로 {fat_extraction.get('filesystem')} 파티션의 파일을 추출했습니다. "
             "보고에 쓰기 전에 신뢰할 수 있는 다른 도구의 결과와 비교하십시오.",
             *notes,
+            *damage,
         ]
     warnings = [
         _native_lead_warning(engine_note, engine_label),
@@ -245,7 +249,7 @@ def native_extraction_warnings(
         warnings.append(str(extract_engine["notice_ko"]))
     named_streams = dict(result.get("named_streams") or {})
     notes.extend(str(item) for item in named_streams.get("warnings") or ())
-    return [*warnings, *notes, *_native_coverage_warnings(dict(result.get("stats") or {}))]
+    return [*warnings, *notes, *_native_coverage_warnings(dict(result.get("stats") or {})), *damage]
 
 
 def _catalog_status(

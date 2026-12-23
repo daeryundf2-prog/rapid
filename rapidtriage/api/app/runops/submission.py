@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import sqlite3
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -19,6 +19,7 @@ from ....core.jobs import RunJobStore
 from ....core.moved_run import evidence_locator
 from ....core.report_run_record import load_run_audit
 from ....core.review_submission import review_mark_bookmarks, with_review_marks
+from ....core.source_handling import acquisition_records
 from ....core.submission import (
     bookmarks_here,
     build_submission_manifest,
@@ -106,16 +107,18 @@ class CaseReportDraft:
 
 @dataclass(frozen=True, slots=True)
 class LinkedCase:
-    """What the case of a run records for its report: the cover fields and the registered evidence."""
+    """What the case of a run records for its report: the cover fields, the registered evidence and its acquisition."""
 
     details: Mapping[str, object] = field(default_factory=dict)
     evidence: Mapping[str, object] | None = None
+    acquisitions: Sequence[Mapping[str, object]] = ()
 
 
-def linked_case(intake: CaseIntake, run_id: str) -> LinkedCase:
+def linked_case(intake: CaseIntake, run_id: str, summary: Mapping[str, object]) -> LinkedCase:
+    acquisitions = acquisition_records(*canonical_run_case(summary, run_id))
     snapshot = intake.get_snapshot(run_id)
     if snapshot is None:
-        return LinkedCase()
+        return LinkedCase(acquisitions=acquisitions)
     case_id, citation = str(snapshot["case_id"]), str(snapshot["evidence_citation_id"] or "")
     case = intake.get_case(case_id)
     details = {
@@ -125,14 +128,15 @@ def linked_case(intake: CaseIntake, run_id: str) -> LinkedCase:
         "requester": case["requester"],
         "organization": case["organization"],
     }
-    return LinkedCase({key: value for key, value in details.items() if value}, intake.get_evidence(case_id, citation) if citation else None)
+    evidence = intake.get_evidence(case_id, citation) if citation else None
+    return LinkedCase({key: value for key, value in details.items() if value}, evidence, acquisitions)
 
 
 def build_run_case_report(
     store: RunJobStore,
     run_id: str,
     request: CaseReportCreateRequest,
-    linked: LinkedCase,
+    intake: CaseIntake,
 ) -> CaseReportDraft:
     """Case report markdown of the run's review payload.
 
@@ -140,6 +144,7 @@ def build_run_case_report(
     candidate cannot be carried: a report never leaves a marked item out.
     Empty request fields are filled from the linked case, then from the dashboard case notes."""
     job = get_finished_job(store, run_id)
+    linked = linked_case(intake, run_id, job.summary)
     case_path = default_case_path(store, run_id)
     case_payload = load_run_review_payload(store, run_id)
     manifest = build_run_submission_manifest(
@@ -170,6 +175,7 @@ def build_run_case_report(
         metadata=metadata,
         run_audit=load_run_audit(served_run_output_dir(job)),
         intake_evidence=linked.evidence,
+        acquisitions=linked.acquisitions,
     )
     if request.include_case_memory:
         markdown = markdown.rstrip("\n") + "\n\n" + run_case_memory_appendix(store, run_id, job.summary) + "\n"

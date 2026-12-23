@@ -16,19 +16,17 @@ from .profile_attribution import ProfileAttributions, windows_user_profile_attri
 from .sqlite_inventory import TIMELINE_ROW_LIMIT, sqlite_schema_inventory
 from .values import safe_child_names, source_details, unique_preserve_order
 
+INVENTORY_SAMPLE_LIMIT = 10
+
 
 def collect_activity_notification_uwp_artifacts(root: Path) -> Iterable[ArtifactRecord]:
     attributions = ProfileAttributions(root)
     for path in sorted(iter_evidence_paths(root, "*"), key=lambda item: str(item).lower()):
         name = path.name.lower()
         if path.is_file() and name == "activitiescache.db":
-            record = build_activity_style_record(path, "activities-cache-db", "connected-devices-activities", root)
-            yield record
-            yield from build_activity_style_row_records(record)
+            yield from build_activity_style_records(path, "activities-cache-db", "connected-devices-activities", root)
         elif path.is_file() and name in {"wpndatabase.db", "notifications.db"}:
-            record = build_activity_style_record(path, "notification-database", "windows-notifications", root)
-            yield record
-            yield from build_activity_style_row_records(record)
+            yield from build_activity_style_records(path, "notification-database", "windows-notifications", root)
         elif path.is_dir() and path.parent.name.lower() == "packages" and "appdata" in str(path).lower():
             stat_result = path.stat()
             child_names = safe_child_names(path)
@@ -64,6 +62,18 @@ def collect_activity_notification_uwp_artifacts(root: Path) -> Iterable[Artifact
                     ],
                 },
             )
+
+
+def build_activity_style_records(
+    path: Path, artifact_type: str, source_format: str, root: Path
+) -> Iterable[ArtifactRecord]:
+    """The inventory row of the database, with the first rows of each table, then one row per activity or notification."""
+    record = build_activity_style_record(path, artifact_type, source_format, root)
+    rows = list(build_activity_style_row_records(record))
+    for table in mapping_field(record.details, "sqlite_schema_inventory").get("tables") or []:
+        table["normalized_timeline_samples"] = table["normalized_timeline_samples"][:INVENTORY_SAMPLE_LIMIT]
+    yield record
+    yield from rows
 
 
 def build_activity_style_record(path: Path, artifact_type: str, source_format: str, root: Path) -> ArtifactRecord:

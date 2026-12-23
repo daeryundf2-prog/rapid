@@ -90,6 +90,7 @@ deleted_file_count?: number
 inventory_note?: (string | null)
 }
 candidates: {
+name_invalid_unicode?: true
 path: string
 name: string
 extension: string

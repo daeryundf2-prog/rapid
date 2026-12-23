@@ -93,7 +93,7 @@ def sqlite_table_payload(
         "returned_row_count": len(normalized_rows),
         "total_matching_rows": total_rows,
         "where_column": where_column or "",
-        "where_contains_sha256": hashlib.sha256(where_contains.encode("utf-8")).hexdigest()
+        "where_contains_sha256": hashlib.sha256(where_contains.encode("utf-8", "surrogatepass")).hexdigest()
         if where_contains is not None
         else "",
         "row_hashes": [row["row_hash"] for row in normalized_rows],

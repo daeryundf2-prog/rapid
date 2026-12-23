@@ -307,9 +307,10 @@ export function summaryNotes(job: AnalysisState): string[] {
 
 export function formatDuration(seconds: number | null | undefined): string {
   if (typeof seconds !== "number" || !Number.isFinite(seconds) || seconds < 0) return "—";
-  if (seconds < 60) return `${seconds.toFixed(seconds < 10 ? 1 : 0)}초`;
-  const m = Math.floor(seconds / 60);
-  const s = Math.round(seconds % 60);
+  if (seconds < 59.5) return `${seconds.toFixed(seconds < 10 ? 1 : 0)}초`;
+  const whole = Math.round(seconds);
+  const m = Math.floor(whole / 60);
+  const s = whole % 60;
   if (m < 60) return `${m}분 ${s}초`;
   return `${Math.floor(m / 60)}시간 ${m % 60}분`;
 }

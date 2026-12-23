@@ -89,6 +89,7 @@ from .schema import (
     write_meta,
 )
 from .staleness import (
+    drop_skipped_fields,
     index_meta,
     merge_skipped_fields,
     read_index_meta,
@@ -305,8 +306,7 @@ def build_search_index(
         hooks.advance("지표 후보를 색인했습니다")
         indexed: list[dict[str, object]] = []
         for analysis in analyses:
-            written = _write_analysis(writer, ctx, analysis, hooks)
-            indexed.append({**analysis, "doc_count": written})
+            indexed.append(_index_analysis(writer, ctx, analysis, hooks))
             hooks.advance(f"분석 {analysis['analysis_id']} 결과를 색인했습니다")
         writer.flush()
         hooks.check_cancel()
@@ -324,6 +324,7 @@ def build_search_index(
             "skipped": dict(ctx.skipped),
             "skipped_fields": skipped_fields_payload(ctx.skipped_fields),
             "truncated_by_domain": truncated_by_domain(connection),
+            "shared_values": ctx.shared_values,
             "tokenizer": tokenizer,
         }
         write_meta(
@@ -411,6 +412,20 @@ def _terminal_checkpoint_unread(output_dir: Path, analysis_id: str) -> bool:
     return not isinstance(state, Mapping) or state.get("status") not in TERMINAL_STATUSES
 
 
+def _index_analysis(writer: IndexWriter, ctx: BuildContext, analysis: Mapping[str, object], hooks: BuildHooks) -> dict[str, object]:
+    """Write one analysis's rows; its ``analyses_indexed`` entry, with the cuts of its own rows when it has any."""
+    totals, total_fields = ctx.skipped, ctx.skipped_fields
+    ctx.skipped, ctx.skipped_fields = Counter(), {}
+    entry: dict[str, object] = {**analysis, "doc_count": _write_analysis(writer, ctx, analysis, hooks)}
+    if ctx.skipped:
+        entry.update(skipped=dict(ctx.skipped), skipped_fields=skipped_fields_payload(ctx.skipped_fields))
+    totals.update(ctx.skipped)
+    for reason, counter in ctx.skipped_fields.items():
+        total_fields.setdefault(reason, Counter()).update(counter)
+    ctx.skipped, ctx.skipped_fields = totals, total_fields
+    return entry
+
+
 def _delete_analysis_rows(connection: sqlite3.Connection, analysis_id: str) -> None:
     """Remove one analysis's rows from the documents, the full-text index, the fields and the hashes."""
     removed = connection.execute(
@@ -469,15 +484,16 @@ def _build_incremental(
             indexed = json.loads(meta.get("analyses_indexed") or "[]")
         except ValueError:
             indexed = []
-        indexed = [item for item in indexed if isinstance(item, dict) and item.get("analysis_id") not in wanted]
+        indexed = [item for item in indexed if isinstance(item, dict)]
+        replaced = [item for item in indexed if item.get("analysis_id") in wanted]
+        indexed = [item for item in indexed if item.get("analysis_id") not in wanted]
         connection.execute("BEGIN IMMEDIATE")
         for analysis_id in wanted:
             hooks.check_cancel()
             _delete_analysis_rows(connection, analysis_id)
             analysis = available[analysis_id]
-            written = _write_analysis(writer, ctx, analysis, hooks)
+            indexed.append(_index_analysis(writer, ctx, analysis, hooks))
             writer.flush()
-            indexed.append({**analysis, "doc_count": written})
             hooks.advance(f"분석 {analysis_id} 결과를 색인했습니다")
         counts = Counter({str(domain): int(count) for domain, count in connection.execute("SELECT domain, COUNT(*) FROM search_doc WHERE doc_id = group_id GROUP BY domain")})
         try:
@@ -487,12 +503,16 @@ def _build_incremental(
         previous = previous if isinstance(previous, dict) else {}
         skipped = Counter({str(key): int(value) for key, value in (previous.get("skipped") or {}).items() if isinstance(value, int)})
         skipped.update(ctx.skipped)
+        skipped_fields = merge_skipped_fields(previous.get("skipped_fields"), ctx.skipped_fields)
+        for item in replaced:
+            skipped -= Counter(item.get("skipped") or {})
+            skipped_fields = drop_skipped_fields(skipped_fields, item.get("skipped_fields") or {})
         build_summary = {
             **previous,
             "doc_count": sum(counts.values()),
             "by_domain": dict(sorted(counts.items())),
             "skipped": dict(skipped),
-            "skipped_fields": merge_skipped_fields(previous.get("skipped_fields"), ctx.skipped_fields),
+            "skipped_fields": skipped_fields,
             "truncated_by_domain": truncated_by_domain(connection),
             "tokenizer": meta.get("tokenizer") or "",
         }

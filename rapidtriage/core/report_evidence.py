@@ -8,7 +8,7 @@ from pathlib import Path
 
 from ..artifacts.windows.registry.timezone import TIME_ZONE_KO_LABELS
 from .report_markdown import LINE_BREAK, markdown_code, markdown_text
-from .report_run_record import UNKNOWN, mapping, rows
+from .report_run_record import HASH_STATUS_TEXT, UNKNOWN, mapping, rows
 from .report_text import SOURCE_KIND_LABELS
 from .report_times import time_cell
 from .run_summary_file import recorded_path_here
@@ -146,10 +146,12 @@ def _hash_facts(
 ) -> list[tuple[str, str]]:
     if kind in ("folder", "directory") and not parts:
         return [("SHA-256", _NO_IMAGE_HASH), *_inventory_facts(run_audit)]
+    integrity = mapping(run_summary.get("source")).get("source_integrity")
+    put_off = {str(item.get("path") or "").casefold(): item.get("hash_status") for item in rows(integrity if isinstance(integrity, list) else [integrity])}
     facts = []
     for path, _size, digest in parts or [("", None, "")]:
         label = "SHA-256" if len(parts) < 2 else f"SHA-256 ({markdown_text(file_name(path))})"
-        facts.append((label, markdown_code(digest) if digest else UNKNOWN))
+        facts.append((label, markdown_code(digest) if digest else HASH_STATUS_TEXT.get(str(put_off.get(path.casefold())), UNKNOWN)))
     status = str(intake.get("hash_status") or "")
     algorithm = str(intake.get("hash_compared_algorithm") or "").upper().replace("SHA", "SHA-").replace("--", "-")
     reference = "이미지에 저장된 취득 해시" if intake.get("hash_reference") == "ewf_embedded" else "의뢰 때 받은 해시"

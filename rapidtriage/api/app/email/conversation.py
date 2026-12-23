@@ -29,7 +29,7 @@ def build_email_threads(messages: list[dict[str, object]]) -> list[dict[str, obj
         root = next((row for row in rows if str(row.get("message_id") or "").strip() == key), rows[0])
         threads.append(
             {
-                "thread_id": hashlib.sha256(key.encode("utf-8")).hexdigest()[:16],
+                "thread_id": hashlib.sha256(key.encode("utf-8", "surrogatepass")).hexdigest()[:16],
                 "subject": root.get("subject") or "(no subject)",
                 "message_count": len(rows),
                 "participants": sorted(

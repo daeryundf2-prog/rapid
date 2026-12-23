@@ -66,7 +66,7 @@ NO_REGISTRY_REASON = "이 처리 작업에는 레지스트리 키 트리 행(reg
 
 
 def hive_id(path: str) -> str:
-    return hashlib.sha1(path.casefold().encode("utf-8")).hexdigest()[:12]
+    return hashlib.sha1(path.casefold().encode("utf-8", "surrogatepass")).hexdigest()[:12]
 
 
 def _fold(text: str) -> str:

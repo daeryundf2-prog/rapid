@@ -55,7 +55,7 @@ def source_search_source_digest(source_path: Path) -> str:
 
 def source_search_keywords_digest(keywords: Sequence[str]) -> str:
     normalized = sorted(str(item).strip().lower() for item in keywords if str(item).strip())
-    return hashlib.sha256(json.dumps(normalized, ensure_ascii=False).encode("utf-8")).hexdigest()
+    return hashlib.sha256(json.dumps(normalized, ensure_ascii=False).encode("utf-8", "backslashreplace")).hexdigest()
 
 
 def snippet_around(text: str, index: int, length: int, *, context: int) -> str:

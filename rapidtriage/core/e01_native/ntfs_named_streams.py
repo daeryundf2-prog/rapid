@@ -17,21 +17,18 @@ from ..extraction_failures.stage_files import (
     ADS_DIR_NAME,
     ADS_MAP_NAME,
     GAP_RECOVERY_PROFILE_VERSION,
+    SIZE_MISMATCH_STATUS,
     _write_json,
 )
 from ..ntfs_unalloc import NtfsUnallocError
 from .media import NativeImageError
-from .ntfs_streams import (
-    FIRST_USER_RECORD,
-    NtfsMetadataStreams,
-    _attribute_name,
-)
+from .ntfs_streams import FIRST_USER_RECORD, NtfsMetadataStreams
 from .ntfs_volume_facts import (
     _ATTR_DATA,
     _ATTR_STANDARD_INFORMATION,
     _FILETIME_UNIX_EPOCH_TICKS,
     _Attribute,
-    _record_attributes,
+    record_attributes,
 )
 
 ZONE_IDENTIFIER = "zone.identifier"
@@ -44,10 +41,10 @@ def _named_streams(volume: NtfsMetadataStreams) -> Iterator[tuple[int, str, int]
         base = int.from_bytes(record[0x20:0x26], "little") or number
         if base < FIRST_USER_RECORD:
             continue
-        for attribute in _record_attributes(record):
-            first_part = attribute.resident or attribute.raw[0x10:0x18] == bytes(8)
+        for attribute in record_attributes(record):
+            first_part = attribute.resident or attribute.first_cluster() == 0
             if attribute.type_code == _ATTR_DATA and attribute.named and first_part:
-                yield base, _attribute_name(attribute), int.from_bytes(attribute.raw[14:16], "little")
+                yield base, attribute.name(), int.from_bytes(attribute.raw[14:16], "little")
 
 
 def _timestamps(attributes: list[_Attribute]) -> dict[str, str | None]:
@@ -85,16 +82,20 @@ def recover_named_streams(
     streams = sorted(found, key=lambda item: (item[1].casefold() != ZONE_IDENTIFIER, item))
     rows = [row for item in streams[:max_streams] if (row := _recover(volume, stage, item, max_stream_bytes)) is not None]
     unread = sum(1 for row in rows if row["status"] == "read-failed")
+    cut = sum(1 for row in rows if row["status"] == SIZE_MISMATCH_STATUS)
     if len(streams) > max_streams:
         warnings.append(f"대체 스트림이 {len(streams):,}개여서 {max_streams:,}개만 복구했습니다.")
     if unread:
         warnings.append(f"대체 스트림 {unread:,}개를 읽지 못했습니다. 이유는 {ADS_MAP_NAME}에 있습니다.")
+    if cut:
+        warnings.append(f"대체 스트림 {cut:,}개는 앞부분만 읽었습니다. 사본의 해시는 원본의 해시가 아닙니다.")
     payload: dict[str, object] = {
         "profile_version": GAP_RECOVERY_PROFILE_VERSION,
         "source_id": NATIVE_ADS_SOURCE_ID,
         "stream_count": len(rows) + max(len(streams) - max_streams, 0),
         "recovered_count": sum(1 for row in rows if row["status"] == "recovered"),
         "zone_identifier_count": sum(1 for _record, name, _id in streams if name.casefold() == ZONE_IDENTIFIER),
+        "size_mismatch_count": cut,
         "skipped_size_cap_count": sum(1 for row in rows if row["status"] == "skipped-size-cap"),
         "read_failed_count": unread,
         "caps": {"max_stream_bytes": max_stream_bytes, "max_streams": max_streams},
@@ -140,5 +141,5 @@ def _recover(
         return {**row, "status": "read-failed", "error": str(exc)}
     row.update(recovered_path=str(target), size=copied["size_bytes"], sha256=copied["sha256"])
     if copied.get("incomplete_reason"):
-        return {**row, "status": "read-failed", "error": copied["incomplete_reason"]}
+        return {**row, "status": SIZE_MISMATCH_STATUS if copied["size_bytes"] else "read-failed", "error": copied["incomplete_reason"]}
     return {**row, "status": "recovered"}

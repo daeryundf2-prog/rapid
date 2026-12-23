@@ -29,6 +29,8 @@ import string
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 
+from .evidence_text import INVALID_UNICODE_FIELD, is_invalid_unicode, plain_text
+
 ASCII_PUNCTUATION = frozenset(string.punctuation)
 # WHY: a character is escaped only where CommonMark (https://spec.commonmark.org/0.31.2/) gives it a meaning, so
 # ordinary evidence text stays readable in the .md file. "_" and "~" mean emphasis only at a word edge or doubled.
@@ -51,9 +53,11 @@ def markdown_code(value: object) -> str:
     longest = max((len(run) for run in re.findall(r"`+", text)), default=0)
     fence = "`" * (longest + 1)
     pad = ""
+    mark = f" ({INVALID_UNICODE_FIELD})" if is_invalid_unicode(text) else ""
+    text = plain_text(text)
     if text.startswith("`") or text.endswith("`") or (text.startswith(" ") and text.endswith(" ") and text.strip(" ")):
         pad = " "
-    return f"{fence}{pad}{text}{pad}{fence}"
+    return f"{fence}{pad}{text}{pad}{fence}{mark}"
 
 
 def markdown_text(value: object) -> str:

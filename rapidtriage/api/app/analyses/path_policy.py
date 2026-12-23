@@ -10,6 +10,7 @@ from pathlib import Path
 
 from fastapi import HTTPException
 
+from ....core.evidence_text import path_from_argument
 from ....core.jobs import is_relative_to
 from ....core.local_paths import (
     ANALYSIS_OUTPUT_ROOTS_ENV,
@@ -226,7 +227,7 @@ def same_folder_spelling(lexical: Path, roots: list[Path]) -> Path:
 def confine_path(raw: str, roots: list[Path], *, label: str, scope: str) -> Path:
     """Lexical form check, root check (by components, else by folder identity), lexical link walk,
     then resolve and re-check."""
-    lexical = same_folder_spelling(Path(lexical_absolute_path(raw, label=label)), roots)
+    lexical = same_folder_spelling(Path(lexical_absolute_path(path_from_argument(raw), label=label)), roots)
     if not _under_any(lexical, roots):
         raise HTTPException(status_code=403, detail=f"{label} 경로가 허용 범위({scope}) 밖에 있습니다: {lexical}")
     precheck_links(lexical, roots, label=label, scope=scope)

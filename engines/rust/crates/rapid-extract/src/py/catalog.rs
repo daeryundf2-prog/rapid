@@ -12,6 +12,7 @@ use pyo3::types::{PyBytes, PyDict};
 use super::media::{open_catalog_source, CatalogMedia};
 use crate::extract::{catch_panic, Options};
 use crate::ntfs::Ntfs;
+use crate::pypath::{paths, PyPath};
 
 fn open_catalog_ntfs(
     segments: &[PathBuf],
@@ -60,14 +61,15 @@ fn catalog_options(include_deleted: bool) -> Options<'static> {
 #[allow(clippy::too_many_arguments)]
 pub(super) fn catalog(
     py: Python<'_>,
-    segments: Vec<PathBuf>,
+    segments: Vec<PyPath>,
     partition_offset: u64,
     partition_size: u64,
-    out_path: PathBuf,
+    out_path: PyPath,
     threads: usize,
     include_deleted: bool,
     hash_limit: Option<u64>,
 ) -> PyResult<Py<PyDict>> {
+    let segments = paths(segments);
     let stats = py
         .allow_threads(move || {
             catch_panic(move || {
@@ -76,7 +78,7 @@ pub(super) fn catalog(
                 crate::catalog::run(
                     &ntfs,
                     &options,
-                    &out_path,
+                    &out_path.0,
                     threads,
                     hash_limit.map(i128::from),
                 )
@@ -102,13 +104,14 @@ pub(super) fn catalog(
 #[allow(clippy::too_many_arguments)]
 pub(super) fn read_cataloged(
     py: Python<'_>,
-    segments: Vec<PathBuf>,
+    segments: Vec<PyPath>,
     partition_offset: u64,
     partition_size: u64,
     relative_path: String,
     offset: u64,
     length: usize,
 ) -> PyResult<Py<PyBytes>> {
+    let segments = paths(segments);
     let data = py
         .allow_threads(move || {
             catch_panic(move || {
@@ -160,11 +163,12 @@ impl CatalogImage {
     #[pyo3(signature = (segments, partition_offset, partition_size, include_deleted=false))]
     fn new(
         py: Python<'_>,
-        segments: Vec<PathBuf>,
+        segments: Vec<PyPath>,
         partition_offset: u64,
         partition_size: u64,
         include_deleted: bool,
     ) -> PyResult<Self> {
+        let segments = paths(segments);
         // WHY: planning walks the whole NTFS volume (minutes); other Python threads, such as the
         // catalog pass this open overlaps, keep running meanwhile.
         py.allow_threads(move || {
@@ -236,11 +240,12 @@ impl CatalogImage {
 
     /// Write the volume's `$MFT` data stream (record 0) to `path`, as `NtfsVolumeFacts.dump_mft`
     /// does, stopping at the first short read; returns the bytes written.
-    fn write_mft(&self, py: Python<'_>, path: PathBuf) -> PyResult<u64> {
+    fn write_mft(&self, py: Python<'_>, path: PyPath) -> PyResult<u64> {
         py.allow_threads(|| -> Result<u64, String> {
             let state = self.locked()?;
             let ntfs = &state.ntfs;
-            let mut out = std::io::BufWriter::new(File::create(&path).map_err(|e| e.to_string())?);
+            let mut out =
+                std::io::BufWriter::new(File::create(&path.0).map_err(|e| e.to_string())?);
             let mut position: i128 = 0;
             while position < ntfs.mft.size {
                 let want = (ntfs.mft.size - position).min(8 << 20);

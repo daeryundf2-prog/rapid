@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 from pathlib import Path
 
+from ....core.evidence_volumes import windows_root_notes
 from ....core.models import ArtifactRecord
 from ..._coverage import isolated_rows, without_repeated_refusals
 from ..pca import collect_pca_text_files
@@ -30,6 +31,7 @@ class WindowsExecutionProvider:
         return True
 
     def collect(self, root: Path) -> Iterable[ArtifactRecord]:
+        self.collection_notes = windows_root_notes(root)
         summary = ExecutionSummaryBuilder()
         for record in without_repeated_refusals(self._collect_rows(root)):
             summary.observe(record)

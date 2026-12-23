@@ -77,13 +77,15 @@ def amcache_schema_row_fields(row: Mapping[str, object]) -> dict[str, str]:
 
 
 def amcache_legacy_file_times(row: Mapping[str, object]) -> dict[str, str]:
-    """File system times that a Root\\File row stores as FILETIME numbers (values ``11`` and ``12``)."""
+    """File system times that a Root\\File row stores as FILETIME numbers (values ``11``, ``12`` and ``17``)."""
     if row.get("section") != "File":
         return {}
     values = row.get("values") if isinstance(row.get("values"), Mapping) else {}
     return {
         "file_modified_at": filetime_to_iso_ticks(values.get("11")),  # type: ignore[union-attr]
         "file_created_at": filetime_to_iso_ticks(values.get("12")),  # type: ignore[union-attr]
+        # WHY: format: most rows of a Windows 10 hive have only 17, a second last-modified time.
+        "file_modified_second_at": filetime_to_iso_ticks(values.get("17")),  # type: ignore[union-attr]
     }
 
 

@@ -71,7 +71,7 @@ def run_stage_reuse_bindings(
     """
     rules = (
         hashlib.sha256(
-            json.dumps(asdict(rule_set), sort_keys=True, ensure_ascii=False, default=str).encode("utf-8")
+            json.dumps(asdict(rule_set), sort_keys=True, ensure_ascii=False, default=str).encode("utf-8", "backslashreplace")
         ).hexdigest()
         if rule_set is not None
         else None
@@ -153,7 +153,8 @@ def load_reusable_artifact_payload(
 
     With ``reuse_binding`` the payload must come from the same evidence and
     options; its input fingerprint may differ (evidence-delta merge), so a
-    whole-output reuse also checks ``stage_reuse_binding_matches``.
+    whole-output reuse also checks ``stage_reuse_binding_matches``. Another
+    build may have collected the rows: the run summary names it.
     """
     payload = load_reusable_json(
         artifact_path,
@@ -161,6 +162,7 @@ def load_reusable_artifact_payload(
         required_keys=("summary", "artifacts"),
         reuse_binding=reuse_binding,
         same_input=False,
+        same_producer=False,
     )
     if payload is None:
         return None

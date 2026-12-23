@@ -9,6 +9,7 @@ from fastapi import HTTPException
 
 from ...core.artifact_profiles import payload_record_count
 from ...core.docs.formats import HTML_EXTS, TEXT_EXTS
+from ...core.validation_state import move_unrecorded_slots
 from .constants import (
     PAGINATION_CURSOR_REPORT_GRADE_VALIDATION_PLAN_VERSION,
     PAGINATION_TRUSTED_DIFF_BLOCKER_78,
@@ -186,7 +187,7 @@ def build_pagination_cursor_manifest(
         "has_more": bool(has_more),
     }
     page_window_id = ascii_json_sha256(page_window_core)
-    endpoint_id = hashlib.sha256(f"pagination:{collection_name}".encode()).hexdigest()
+    endpoint_id = hashlib.sha256(f"pagination:{collection_name}".encode("utf-8", "surrogatepass")).hexdigest()
     manifest_core = {
         "profile": "pagination-cursor-manifest-v1",
         "profile_version": "pagination-cursor-manifest-v1",
@@ -195,9 +196,9 @@ def build_pagination_cursor_manifest(
         "page_window_id": page_window_id,
         **page_window_core,
         "cursor_token_hashes": {
-            "cursor": hashlib.sha256(str(cursor).encode("utf-8")).hexdigest() if cursor else "",
-            "next_cursor": hashlib.sha256(str(next_cursor).encode("utf-8")).hexdigest() if next_cursor else "",
-            "previous_cursor": hashlib.sha256(str(previous_cursor).encode("utf-8")).hexdigest()
+            "cursor": hashlib.sha256(str(cursor).encode("utf-8", "surrogatepass")).hexdigest() if cursor else "",
+            "next_cursor": hashlib.sha256(str(next_cursor).encode("utf-8", "surrogatepass")).hexdigest() if next_cursor else "",
+            "previous_cursor": hashlib.sha256(str(previous_cursor).encode("utf-8", "surrogatepass")).hexdigest()
             if previous_cursor
             else "",
         },
@@ -244,7 +245,7 @@ def build_pagination_cursor_report_grade_validation_plan(
             "slot_id": "page-window-id",
             "status": "ready",
             "evidence_ref": "pagination_manifest.page_window_id",
-            "evidence_hash": hashlib.sha256(page_window_id.encode("utf-8")).hexdigest() if page_window_id else "",
+            "evidence_hash": hashlib.sha256(page_window_id.encode("utf-8", "surrogatepass")).hexdigest() if page_window_id else "",
             "description": "Offset, limit, returned, total, and cursor boundary fields are collapsed into a deterministic page-window ID.",
         },
         {
@@ -267,7 +268,7 @@ def build_pagination_cursor_report_grade_validation_plan(
                         "has_more": bool(has_more),
                     },
                     sort_keys=True,
-                ).encode("utf-8")
+                ).encode("utf-8", "backslashreplace")
             ).hexdigest(),
             "description": "Returned rows are bounded and the last-page has_more contract is explicit.",
         },
@@ -324,6 +325,7 @@ def build_pagination_cursor_report_grade_validation_plan(
             "required_evidence": "CLI, API, and browser E2E cursor compatibility proof using the same page-window manifests.",
         },
     ]
+    move_unrecorded_slots(ready_slots, blocking_slots)
     blockers = [
         str(slot["blocker"])
         for slot in blocking_slots
@@ -455,7 +457,7 @@ def build_pagination_trusted_diff(
         for field in compared_fields
         if rapid_pagination.get(field) != trusted_pagination.get(field)
     ]
-    status = "pass" if not mismatches and trusted_tool in PAGINATION_TRUSTED_TOOLS else "fail"
+    status = "pass" if trusted_page and not mismatches and trusted_tool in PAGINATION_TRUSTED_TOOLS else "fail"
     return {
         "status": status,
         "trusted_tool": trusted_tool,
