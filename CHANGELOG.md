@@ -59,6 +59,26 @@
   the report says which zone the copies' file times were read in. Damaged entries (looping or shared
   cluster chains, sizes past the volume, unreadable sectors) are skipped, counted and named in the
   warnings. A BitLocker To Go stick is named as encrypted: only its unencrypted reader files are there.
+- Mails that Windows Search indexed are read from `Windows.edb` (Windows 7 to 10) and `Windows.db`
+  (Windows 11), so a mail deleted from the mailbox can still be found: subject, sender, recipients,
+  sent and received time, folder, conversation, attachment names and sizes, and the beginning of the
+  body (up to 1,024 characters). The rows are ordinary mail rows with their own node,
+  이메일 사본(Windows 검색 색인), and say that they come from the index; the same mail in a PST or OST
+  is not hidden and not matched. Calendar items and contacts of the index are counted, not listed.
+  What could not be read of an index is counted in the notes of the collector.
+- Files and folders that Windows Search indexed are listed one by one instead of as text fragments:
+  path, size, created, modified and accessed time, time of indexing, owner, kind and the beginning of
+  the text. When the evidence is a whole volume, files that are no longer in it get a node of their
+  own, 지금 증거에 없는 파일, and only their times go on the timeline. Other volumes, folders left empty,
+  triage collections and incomplete extractions are not judged. Web pages (Internet Explorer, Edge)
+  and Sticky Notes of the index are listed too. Text fragments of `Windows.edb` appear only when its
+  table cannot be read. At most 50,000 files that the evidence still holds and 100,000 other files
+  are listed per index, and the notes give the number left out.
+- The log of the older Google Drive client (`sync_log.log` of Google Drive and Backup and Sync, with
+  rotated files) gives rows for account sign-in and sign-out, files appearing, renamed or deleted in
+  the sync folder, finished uploads, downloads and deletions, share requests, and uploads without a
+  recorded end, with the log's own time zone, the file's MD5 and modified time where logged. Lines in
+  an unknown format are counted on the client's inventory row.
 - The run report names the partitions of an image that were not extracted. An image with NTFS and
   FAT partitions still extracts the NTFS one unless a start sector is given.
 - Alternate data streams of NTFS images are recovered without Sleuth Kit, up to 1 MB each and

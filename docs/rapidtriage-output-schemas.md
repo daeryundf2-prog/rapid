@@ -545,7 +545,7 @@ Desktop cloud sync client rows (R2 M4, kind `cloud-sync`):
 - `cloud-sync-clients`
   - `cloud-sync-account`
   - `cloud-sync-file`
-  - `cloud-sync-event`
+  - `cloud-sync-event` (Google Drive `sync_log.log`: `sync_state` `detected`/`started`/`completed`/`requested`, `source_offset` of the log line, `previous_path`, `content_hash` MD5)
   - `cloud-sync-inventory`
 
 Current cloud rows carry `parser`, `parser_version`, `source_path`, `source_format`, `source_index`, `source_hashes`, `commercial_grade_ready=false`, `service`, `event_type`, normalized timestamps, activity titles/products, account profile fields, location latitude/longitude/accuracy, mail subject/from/to/message/body-preview fields, file ID/name/mime/owner/URL fields, OneDrive/SharePoint permission/version/deleted-state review pivots, Teams/chat message IDs and text hashes, Teams reply/attachment/reaction review pivots, collaboration-SaaS workspace/channel/thread/message pivots plus attachment/reaction review profile fields, audit operation/actor/IP/user-agent fields, `validation_checks`, `commercial_grade_blockers`, `risk_flags`, and the original row under `raw`. ZIP archive mail rows additionally carry `archive_entry_name`, `archive_entry_index`, `archive_entry_crc32`, `archive_entry_size`, `archive_entry_modified_at`, and `archive_message_index`; ZIP JSON/CSV rows carry `archive_json_row_index` or `archive_csv_row_index`, and standalone CSV rows carry `csv_row_index` so the viewer/report flow can cite the exact member or row without extracting the archive.
@@ -604,8 +604,12 @@ The `manifest-windows-artifacts.json` sample also fixes the current artifact row
   - `usn-journal-file`
 - `windows-search-index`
   - `windows-search-index-entry`
+  - `email-message`, `email-attachment` (mail copies of the index: `recovery_method` `search-index`, `body_excerpt`, `index_item_id`, `index_gathered_at`, `source_locator`; the read counts are in `index_read` of the database row)
+  - `windows-search-missing-file`, `windows-search-indexed-file` (one file or folder of the index: `item_path`, `size`, `created_at`, `modified_at`, `accessed_at`, `index_gathered_at`, `owner`, `body_excerpt`; `present_in_evidence` is `false` for the first type and `true` or `null` with a reason in `presence_note_ko` for the second)
+  - `windows-search-indexed-page` (`url`, `title`, `visited_at` in UTC or `visited_local`, `visit_count`)
+  - `windows-search-indexed-note` (`body_excerpt`, `modified_at`)
   - `windows-search-edb-file`
-  - `windows-search-edb-pivot`
+  - `windows-search-edb-pivot` (this and the other candidates only when the table cannot be decoded)
   - `windows-search-edb-table-candidate`
   - `windows-search-index-summary`
 - `windows-remote-access`

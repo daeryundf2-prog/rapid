@@ -1,0 +1,241 @@
+"""Mail copies in the Windows Search index: Windows.edb of both layouts and Windows.db (synthetic databases)."""
+
+from __future__ import annotations
+
+import sqlite3
+import tempfile
+import unittest
+from datetime import datetime, timezone
+from pathlib import Path
+
+from rapidtriage.artifacts.windows.search_index import WindowsSearchIndexProvider
+from rapidtriage.artifacts.windows.search_index.property_store import (
+    PackedTextError,
+    decode_packed_text,
+)
+from rapidtriage.core.filetime import datetime_to_filetime
+from tests.test_ese_default_and_record_containment import (
+    ODD_MULTI_VALUE,
+    PAGE_ROOT_LEAF_NEW_RECORD,
+    catalog_with_tagged,
+    image,
+    page,
+    record,
+)
+from tests.xpress_huffman_encoder import compress
+
+STORE = "mapi15://{S-1-5-21-1-2-3-1001}/kim@example.com($1a2b3c4d)/0"
+SENT = datetime(2024, 5, 2, 1, 30, 5, 250_000, tzinfo=timezone.utc)
+RECEIVED = datetime(2024, 5, 2, 1, 30, 9, tzinfo=timezone.utc)
+MODIFIED = datetime(2024, 5, 1, 8, 0, tzinfo=timezone.utc)
+LONG_TEXT, LONG_BINARY, BINARY, LONG, BIT = 12, 11, 9, 4, 1
+FIXED = {"System_DateModified": (2, BINARY, 8)}
+TAGGED = {
+    name: (256 + index, coltyp)
+    for index, (name, coltyp) in enumerate(
+        {
+            "System_ItemUrl": LONG_TEXT, "System_Kind": LONG_TEXT, "System_MIMEType": LONG_TEXT,
+            "System_ItemFolderPathDisplay": LONG_TEXT, "System_Subject": LONG_TEXT, "System_FileName": LONG_TEXT,
+            "System_Message_FromName": LONG_TEXT, "System_Message_FromAddress": LONG_TEXT,
+            "System_Message_ToName": LONG_TEXT, "System_Message_ToAddress": LONG_TEXT,
+            "System_Message_DateSent": BINARY, "System_Message_DateReceived": BINARY, "System_Size": BINARY,
+            "System_Message_AttachmentNames": LONG_TEXT, "System_Message_ConversationID": LONG_TEXT,
+            "System_Message_Flags": LONG, "System_Search_AutoSummary": LONG_BINARY,
+            "System_Link_TargetUrl": LONG_TEXT, "System_Link_DateVisited": BINARY,
+        }.items()
+    )
+}  # fmt: skip
+
+
+def packed(method: int, body: bytes) -> bytes:
+    """Windows 7 text: compression method, body, then the obfuscation (its own inverse)."""
+    plain = bytes([method]) + body
+    mask = (0x05000113 ^ len(plain)).to_bytes(4, "little")
+    return bytes(value ^ mask[index % 4] ^ (index % 256) for index, value in enumerate(plain))
+
+
+def runs(text: str) -> bytes:
+    """One run per character: count 1, high byte, low byte."""
+    return b"".join(bytes([1, *char.encode("utf-16-be")]) for char in text)
+
+
+def mail(name: str, folder: str, **values: object) -> dict[str, object]:
+    return {
+        "System_ItemUrl": f"{STORE}/{folder}/{name}", "System_Kind": "email", "System_MIMEType": "MAPI/IPM.Note.Read",
+        "System_ItemFolderPathDisplay": f"/kim@example.com/{folder}", **values,
+    }  # fmt: skip
+
+
+def index_image(table: str, prefix: str, order: str, items: list[dict[str, object]], *, broken: bool = False) -> bytes:
+    id_column = "DocID" if order == "big" else "WorkID"
+    columns = [(1, id_column, LONG, 4)]
+    columns += [(identifier, f"{prefix}{name}", coltyp, size) for name, (identifier, coltyp, size) in FIXED.items()]
+    columns += [(identifier, f"{prefix}{name}", coltyp, 0) for name, (identifier, coltyp) in TAGGED.items()]
+    catalog = [catalog_with_tagged({2: 1, 3: 2, 4: 5}, table)]
+    for identifier, name, coltyp, size in columns:
+        catalog.append(catalog_with_tagged({1: 2, 2: 2, 3: identifier, 4: coltyp, 5: size, 7: 1200}, name))
+
+    def stored(value: object) -> bytes:
+        if isinstance(value, datetime):
+            return datetime_to_filetime(value).to_bytes(8, order)
+        if isinstance(value, int):
+            return value.to_bytes(4, "little")
+        return value if isinstance(value, bytes) else str(value).encode("utf-16-le")
+
+    rows = []
+    for number, item in enumerate(items, start=1):
+        fixed = number.to_bytes(4, "little") + datetime_to_filetime(MODIFIED).to_bytes(8, order)
+        tagged = sorted((TAGGED[name][0], 0, stored(value)) for name, value in item.items())
+        rows.append(record(2, fixed, [], tagged))
+    if broken:
+        rows.append(record(2, bytes(12), [], ODD_MULTI_VALUE))
+    return image(catalog, [page(PAGE_ROOT_LEAF_NEW_RECORD, rows)])
+
+
+def collect(name: str, data: bytes) -> tuple[list, dict[str, object], list[str]]:
+    with tempfile.TemporaryDirectory() as tmp:
+        (Path(tmp) / name).write_bytes(data)
+        provider = WindowsSearchIndexProvider()
+        rows = list(provider.collect(Path(tmp)))
+    inventory = next(row for row in rows if "index_read" in row.details)
+    found = [row for row in rows if row.artifact_type in ("email-message", "email-attachment")]
+    return found, inventory.details["index_read"], provider.collection_notes
+
+
+class PackedTextTests(unittest.TestCase):
+    def test_every_compression_method_gives_the_text(self) -> None:
+        latin = "Quarterly numbers, quarterly numbers, quarterly numbers"
+        korean = "견적서 초안입니다. 견적서 초안입니다."
+        for method, text, body in ((1, latin, latin.encode("latin-1")), (0, korean, runs(korean))):
+            with self.subTest(method=method):
+                self.assertEqual(decode_packed_text(packed(method, body)), text)
+                squeezed = len(body).to_bytes(2, "little") + compress(body)
+                self.assertEqual(decode_packed_text(packed(method | 2, squeezed)), text)
+
+    def test_damage_and_unknown_methods_are_refused(self) -> None:
+        self.assertEqual(decode_packed_text(b""), "")
+        for method, body in ((4, b"abc"), (0, b"\x05\x00ab"), (0, b"\x01"), (2, b"\x01"), (3, b"\x05\x00abc")):
+            with self.subTest(method=method, body=body), self.assertRaises(ValueError):
+                decode_packed_text(packed(method, body))
+        self.assertTrue(issubclass(PackedTextError, ValueError))
+
+
+class SearchIndexMailTests(unittest.TestCase):
+    def test_windows_7_index_gives_mails_attachments_and_says_what_it_left_out(self) -> None:
+        inbox = mail(
+            "A1", "받은 편지함", System_Subject="견적서 송부", System_Message_FromName="이영희",
+            System_Message_FromAddress="0123ABCD-LEE", System_Message_ToName="김철수",
+            System_Message_ToAddress="kim@example.com", System_Message_DateSent=SENT,
+            System_Message_DateReceived=RECEIVED, System_Message_Flags=0,
+            System_Message_ConversationID="00112233445566778899AABBCCDDEEFF",
+            System_Search_AutoSummary=packed(0, runs("내일까지 보내 주세요")),
+        )  # fmt: skip
+        sent = mail(
+            "B2", "지운 편지함", System_Subject="RE: 도면", System_Message_DateSent=SENT, System_Message_Flags=1,
+            System_Message_AttachmentNames="drawing.zip", System_Search_AutoSummary=packed(9, b"?"),
+        )  # fmt: skip
+        attachment = mail(
+            "B2/at=1:drawing.zip", "지운 편지함", System_Kind="compressed", System_MIMEType="application/zip",
+            System_FileName="drawing.zip", System_Size=(4096).to_bytes(8, "big"),
+            System_Search_AutoSummary=packed(1, b"plan.dwg"),
+        )  # fmt: skip
+        orphan = mail(
+            "GONE/at=1:list.xlsx", "받은 편지함", System_Kind="document", System_FileName="list.xlsx",
+            System_Subject="list.xlsx (명단)", System_Message_DateSent=SENT,
+        )  # fmt: skip
+        folder = mail("", "받은 편지함", System_Kind="folder", System_MIMEType="MAPI/IPM.Folder")
+        event = mail("C3", "일정", System_Kind="calendar", System_MIMEType="MAPI/IPM.Appointment")
+        file_item = {"System_ItemUrl": "file:C:/Users/kim/mail.txt", "System_Kind": "document"}
+        data = index_image(
+            "SystemIndex_0A", "", "big", [inbox, sent, attachment, orphan, folder, event, file_item], broken=True
+        )
+
+        rows, summary, notes = collect("Windows.edb", data)
+
+        self.assertEqual([row.artifact_type for row in rows], ["email-message", "email-message", "email-attachment", "email-attachment"])
+        self.assertEqual({row.provider for row in rows}, {"windows-search-index"})
+        first, second, stored, left_over = (row.details for row in rows)
+        self.assertEqual(first["subject"], "견적서 송부")
+        self.assertEqual((first["from"], first["to"]), ("이영희", "김철수 <kim@example.com>"))
+        self.assertEqual(first["sender_x500_address"], "0123ABCD-LEE")
+        self.assertEqual(first["sent_at"], "2024-05-02T01:30:05.250000+00:00")
+        self.assertEqual(first["delivery_time"], "2024-05-02T01:30:09+00:00")
+        self.assertEqual(first["body_excerpt"], "내일까지 보내 주세요")
+        self.assertEqual((first["folder"], first["read_state"]), ("/kim@example.com/받은 편지함", "읽지 않음"))
+        self.assertEqual((first["account"], first["user_sid"]), ("kim@example.com", "S-1-5-21-1-2-3-1001"))
+        self.assertEqual((first["recovery_method"], first["deleted_state"]), ("search-index", "index-copy"))
+        self.assertEqual(first["index_item_id"], 1)
+        self.assertIn("메일함", first["index_note_ko"])
+
+        self.assertEqual((second["deleted_state"], second["attachment_count"], second["body_excerpt"]), ("deleted-folder", 1, ""))
+        self.assertEqual((stored["filename"], stored["size"], stored["message_subject"]), ("drawing.zip", 4096, "RE: 도면"))
+        self.assertEqual((stored["body_excerpt"], stored["modified_at"]), ("plan.dwg", "2024-05-01T08:00:00+00:00"))
+        self.assertTrue(stored["not_stored"])
+        self.assertEqual((left_over["filename"], left_over["parent_message_missing"]), ("list.xlsx", True))
+
+        self.assertEqual((summary["status"], summary["indexed_items"]), ("partial", 8))
+        self.assertEqual((summary["mail_rows"], summary["attachment_rows"], summary["other_outlook_items"]), (2, 2, 1))
+        self.assertEqual((summary["unreadable_items"], summary["unreadable_values"]), (1, {"System_Search_AutoSummary": 1}))
+        self.assertTrue(any("읽지 못한 색인 항목 1개, 값 1개" in note for note in notes), notes)
+
+    def test_later_property_store_uses_numbered_columns_and_little_endian_values(self) -> None:
+        item = mail(
+            "A1", "Inbox", System_Kind="communication\0email".encode("utf-16-le"), System_Subject="Plan",
+            System_Message_DateSent=SENT, System_Search_AutoSummary="본문 앞부분".encode("utf-16-le"),
+        )  # fmt: skip
+        rows, summary, _notes = collect("Windows.edb", index_image("SystemIndex_PropertyStore", "4447-", "little", [item]))
+        self.assertEqual([(row.details["subject"], row.details["body_excerpt"]) for row in rows], [("Plan", "본문 앞부분")])
+        self.assertEqual(rows[0].details["sent_at"], "2024-05-02T01:30:05.250000+00:00")
+        self.assertEqual((summary["status"], summary["table"]), ("read", "SystemIndex_PropertyStore"))
+
+    def test_windows_11_database_with_the_indexers_own_collation(self) -> None:
+        values: dict[str, object] = {
+            "System.ItemUrl": f"{STORE}/Inbox/A1", "System.Kind": "email\0communication".encode("utf-16-le"),
+            "System.Subject": "회의 자료", "System.Message.FromName": "박민수".encode("utf-16-le"),
+            "System.Message.FromAddress": "park@example.net".encode("utf-16-le"),
+            "System.Message.ToName": "김철수\0이영희".encode("utf-16-le"),
+            "System.Message.ToAddress": "kim@example.com\0lee@example.com".encode("utf-16-le"),
+            "System.Message.DateSent": datetime_to_filetime(SENT).to_bytes(8, "little"),
+            "System.Message.DateReceived": datetime_to_filetime(RECEIVED),
+            "System.Search.AutoSummary": "첨부를 확인해 주세요",
+            "System.ItemFolderPathDisplay": "/kim@example.com/Inbox",
+        }  # fmt: skip
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "Windows.db"
+            connection = sqlite3.connect(path)
+            connection.create_collation("UNICODE_en-US", lambda left, right: (left > right) - (left < right))
+            connection.execute(
+                'CREATE TABLE SystemIndex_1_PropertyStore_Metadata (Id INTEGER PRIMARY KEY, Name TEXT COLLATE "UNICODE_en-US")'
+            )
+            connection.execute(
+                "CREATE TABLE SystemIndex_1_PropertyStore (WorkId INTEGER, ColumnId INTEGER, "
+                'Value BLOB COLLATE "UNICODE_en-US", PRIMARY KEY (WorkId, ColumnId)) WITHOUT ROWID'
+            )
+            for number, (name, value) in enumerate(values.items(), start=1):
+                connection.execute("INSERT INTO SystemIndex_1_PropertyStore_Metadata VALUES (?, ?)", (number, name))
+                connection.execute("INSERT INTO SystemIndex_1_PropertyStore VALUES (7, ?, ?)", (number, value))
+            connection.execute("INSERT INTO SystemIndex_1_PropertyStore VALUES (8, 1, 'file:C:/Users/kim/a.txt')")
+            connection.commit()
+            connection.close()
+            data = path.read_bytes()
+
+        rows, summary, _notes = collect("Windows.db", data)
+
+        self.assertEqual(len(rows), 1)
+        details = rows[0].details
+        self.assertEqual((details["subject"], details["from"]), ("회의 자료", "박민수 <park@example.net>"))
+        self.assertEqual(details["to"], "김철수 <kim@example.com>, 이영희 <lee@example.com>")
+        self.assertEqual((details["submit_time"], details["delivery_time"]), ("2024-05-02T01:30:05.250000+00:00", "2024-05-02T01:30:09+00:00"))
+        self.assertEqual((details["body_excerpt"], details["index_item_id"]), ("첨부를 확인해 주세요", 7))
+        self.assertEqual((summary["status"], summary["indexed_items"]), ("read", 2))
+
+    def test_an_index_that_cannot_be_read_is_named_not_silent(self) -> None:
+        for name, data in (("Windows.edb", b"\x00" * 9000), ("Windows.edb", b""), ("Windows.db", b"SQLite format 3\x00" + b"\xff" * 4096)):
+            with self.subTest(name=name, size=len(data)):
+                rows, summary, notes = collect(name, data)
+                self.assertEqual((rows, summary["status"]), ([], "error"))
+                self.assertTrue(any("읽지 못함" in note for note in notes), notes)
+
+
+if __name__ == "__main__":
+    unittest.main()

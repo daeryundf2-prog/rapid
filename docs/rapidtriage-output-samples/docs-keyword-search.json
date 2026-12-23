@@ -364,7 +364,7 @@
       },
       {
         "name": "windows-search-index",
-        "description": "Windows Search index EDB inventory and CSV/JSON export imports",
+        "description": "Windows Search index: files, mail copies, EDB inventory and CSV/JSON export imports",
         "target_platform": "windows",
         "supported": true,
         "artifact_count": 0
