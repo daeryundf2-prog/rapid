@@ -113,7 +113,8 @@ class RunOutcomeTests(unittest.TestCase):
 
     def test_a_record_without_a_plan_is_partial_when_a_step_failed_outright(self) -> None:
         steps = [{"name": "artifacts-browser", "status": "failed_isolated", "artifact_count": 0},
-                 {"name": "artifacts-email", "status": "failed_isolated", "artifact_count": 3}]
+                 {"name": "artifacts-email", "status": "failed_isolated", "artifact_count": 3},
+                 {"name": "silent-failure-detector", "status": "failed"}]
         settled = settled_run_plan({"steps": steps})
         self.assertEqual([task["id"] for task in settled["groups"][0]["tasks"]], ["browser"])
         self.assertIsNone(settled_run_plan({"steps": [{"name": "docs", "status": "completed"}]}))

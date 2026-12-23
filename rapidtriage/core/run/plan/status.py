@@ -171,6 +171,7 @@ def settled_run_plan(summary: Mapping[str, object]) -> dict[str, object] | None:
     """The plan of a finished run's ``summary`` with the outcome its stages support.
 
     A run from before run plans gets one that holds its failed steps only; ``None`` when it has neither.
+    The silent-failure step is left out: its status is what the check found, not whether it ran.
     """
     plan = summary.get("plan")
     steps = summary.get("steps")
@@ -178,6 +179,7 @@ def settled_run_plan(summary: Mapping[str, object]) -> dict[str, object] | None:
         str(step.get("name")).removeprefix("artifacts-")
         for step in (steps if isinstance(steps, list) else [])
         if isinstance(step, Mapping)
+        and step.get("name") != "silent-failure-detector"
         and (step.get("status") == "failed" or (step.get("status") == "failed_isolated" and not step.get("artifact_count")))
     }
     if not isinstance(plan, Mapping):
