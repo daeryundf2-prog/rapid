@@ -33,6 +33,23 @@
   restored by identity, viewer history survives a grid refresh, deleting a case
   no longer reports an error, the case wizard keeps processing groups, detections
   open their event, and stopped runs show what they finished.
+- A run in which a stage failed or was cut short is 일부 완료 everywhere: run list, console, reports and
+  the command line, also after the run is reopened, resumed or imported. One sentence names the stage
+  and what the results lack, for example that the browser traces are missing or that search works
+  without an index. Runs recorded before this change are read the same way. A missing optional tool
+  stays a notice. `rapidtriage run` still exits 0 for such a run (130 after a cancel, 1 for a carve step
+  that skipped input); scripts read `outcome` in `rapidtriage-run-plan.json`. Resuming after a failed
+  collector now rebuilds the timeline and indicators that lacked its rows.
+- A finished run folder can be opened from another path or under another name: its files are read from
+  where it is now, and verdicts and notes made on it are shown. They follow what the folder itself
+  records, so verdicts of a different run are never attached; the intake page names verdicts in the
+  folder that could not be assigned (`other_cases` in `GET /api/runs/{id}/review-counts`).
+- A single case can be removed from the case list (케이스 지우기, `DELETE /api/cases/{id}`). Only the case
+  record and its links to runs go; the dialog lists the evidence and result folders that stay, the
+  runs keep their verdicts, and the removal is written to the case audit trail. A case with a run or
+  an evidence hash in progress is not removed.
+- Step messages, problem details and plan notes that older runs recorded in English, and common file
+  and database errors, are shown in Korean. The recorded files keep their text.
 - FAT12, FAT16, FAT32 and exFAT partitions of E01 and raw images (USB sticks, SD cards, dashcam
   cards) are extracted without Sleuth Kit, also when the media has no partition table or the raw
   image is split into parts. Raw images with an NTFS partition no longer need Sleuth Kit either.
