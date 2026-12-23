@@ -138,7 +138,6 @@ class LevelTests(OutputCheckCase):
                 check = check_run_output(image, output)
                 self.assertEqual(check.level, "warn")
                 self.assertIn("84.0 GB 이상", check.message)
-            # The reader of an image leaves 20 GB free: with less, nothing would come out of the image.
             with self.disk(20 * GIB):
                 check = check_run_output(image, output)
                 self.assertEqual(check.level, "block")

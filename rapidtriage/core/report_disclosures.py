@@ -29,6 +29,7 @@ from .run.summary.disclosures import cut_row_counts
 SILENT_STEP = "silent-failure-detector"
 FINISHED_STATUSES = frozenset({"completed", "reused", "ok"})
 _NOT_RUN = frozenset({"skipped", "cancelled", "queued"})
+_PLAN_NOTE = re.compile(r".+ (?:건너뜀|취소|일부 완료): ")
 _CAP_MESSAGE = "상한/절단 적용"
 _CHECK_MESSAGE = "누락 위험 점검"
 _ACTORS = {"cli": "명령줄"}
@@ -108,16 +109,23 @@ def absent_sentence(kinds: list[str]) -> str:
     """The collectors that found nothing, in one sentence; the developer tools are one group."""
     if not kinds:
         return ""
+    return f"다음 {len(kinds)}개 항목은 확인했으나 증거에서 해당 기록을 찾지 못했습니다: {_task_names(kinds)}."
+
+
+def _task_names(kinds: list[str]) -> str:
     names = [step_label(kind) for kind in kinds if kind not in AI_AGENT_LABELS]
     agents = sum(kind in AI_AGENT_LABELS for kind in kinds)
-    if agents:
-        names.append(f"AI 코딩 도구 사용 기록({agents}종)")
-    return f"다음 {len(kinds)}개 항목은 확인했으나 증거에서 해당 기록을 찾지 못했습니다: {', '.join(names)}."
+    return ", ".join([*names, *([f"AI 코딩 도구 사용 기록({agents}종)"] if agents else [])])
 
 
 def _plan_tasks(run_summary: Mapping[str, object]) -> dict[str, Mapping[str, object]]:
     plan = settled_run_plan(run_summary)
     return {str(task.get("id")): task for task in iter_tasks(plan)} if plan else {}
+
+
+def stopped_tasks(run_summary: Mapping[str, object]) -> list[str]:
+    """The tasks the examiner stopped before they gave anything."""
+    return [task_id for task_id, task in _plan_tasks(run_summary).items() if task.get("status") == "cancelled"]
 
 
 def step_kind(name: object) -> str:
@@ -158,6 +166,8 @@ def _add_step(
         if message.startswith(_CAP_MESSAGE) and step.get("cap_disclosures"):
             continue
         if found.checks_to_review and message.startswith(_CHECK_MESSAGE):
+            continue
+        if _PLAN_NOTE.match(message) and planned.get(kind, {}).get("requested_by"):
             continue
         if counted_rows and "행 단위 절단" in message or counted_documents and message.startswith("문서 ") and "건: " in message:
             continue
@@ -237,6 +247,7 @@ def _add_unfinished_tasks(
 ) -> None:
     """Tasks of the plan that did not finish and have no step row of their own."""
     named = {step_kind(step.get("name")) for step in rows(run_summary.get("steps"))}
+    stopped: dict[str, list[str]] = {}
     for task_id, task in planned.items():
         status = str(task.get("status") or "")
         requested = mapping(task.get("requested_by"))
@@ -262,15 +273,31 @@ def _add_unfinished_tasks(
             text, reason = NOT_CHOSEN, ""
         if status == "skipped" and reason:
             text, reason = reason, ""
+        if status == "cancelled":
+            stopped.setdefault(f"{f' 사유: {reason}.' if reason else ''}{asked}".replace("..", "."), []).append(task_id)
+            continue
         finding = Finding(f"{text}{kept_text}{f' 사유: {reason}' if reason else ''}{asked}", task_id)
         if status == "skipped":
             found.left_out = [item for item in found.left_out if step_kind(item.step) != task_id] + [finding]
         elif finding not in found.affecting:
             found.affecting.append(finding)
+    for said_once, tasks in stopped.items():
+        found.add(f"사용자가 멈춰 처리하지 않은 항목이 {len(tasks):,}개 있습니다: {_task_names(tasks)}.{said_once}")
+
+
+def failure_checks(run_summary: Mapping[str, object]) -> list[Mapping[str, object]]:
+    """The checks for missed records, without those an unfinished task explains: it did not run, so nothing was missed."""
+    planned = _plan_tasks(run_summary)
+    stopped = {task_id for task_id, task in planned.items() if task.get("status") in ("cancelled", "skipped")}
+    if planned.get("image-extract", {}).get("status") == "partial":
+        stopped.add("files")
+    explained = {f"artifact-yield-{task_id}" for task_id in stopped} | ({"files-scanned"} if "files" in stopped else set())
+    checks = rows(mapping(run_summary.get("silent_failure_detection")).get("checks"))
+    return [check for check in checks if str(check.get("id") or "") not in explained]
 
 
 def _add_checks(found: RunDisclosures, run_summary: Mapping[str, object]) -> None:
-    for check in rows(mapping(run_summary.get("silent_failure_detection")).get("checks")):
+    for check in failure_checks(run_summary):
         if check.get("level") not in ("warning", "failed"):
             continue
         said, unknown = message_sentences(str(check.get("message") or ""), "")

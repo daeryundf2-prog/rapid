@@ -1,13 +1,3 @@
-/**
- * 처리 계획표 (R4 V1, plan run-model-p2 §3.7 U-P2-1/2): the run's groups → tasks as a treegrid.
- * Group rows: progress bar + "3/5", state, row counts, duration and one × button (건너뛰기
- * while every remaining task is queued, 취소 while one runs). Task rows: state, rows (live
- * `rows_so_far` and a ticking elapsed clock while running), duration, message, the reason of a
- * partial / cancelled / skipped task, and their own × button. "모두 취소" and "지금까지로 마치기"
- * sit above the table. Keyboard: ↑/↓ move, →/← expand / collapse (or go to child / parent),
- * Enter / Space toggle, Home / End.
- */
-
 import { type KeyboardEvent, useMemo, useRef, useState } from "react";
 import { isPlanPolling, type RunPlan } from "../../api/runPlan";
 import { normalizeRunStatus } from "../../api/runs";

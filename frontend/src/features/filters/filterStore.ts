@@ -83,18 +83,14 @@ function rememberList(types: readonly string[], opened: boolean): void {
   else lists.delete(listKey(types));
   try {
     sessionStorage.setItem(LIST_TYPES_KEY, JSON.stringify([...lists]));
-  } catch {
-    // Without session storage the types show as a condition.
-  }
+  } catch {}
 }
 
-/** Open a list of the tree or the overview: its types are what the list is, not a condition the user set. */
 export function openList(route: Route): void {
   if (route.types?.length) rememberList(route.types, true);
   useAppStore.getState().navigate(route);
 }
 
-/** The filters the user set: without the types the open list consists of. */
 export function userFilters(filters: FilterState): FilterState {
   return filters.types.length && openedLists().has(listKey(filters.types))
     ? { ...filters, types: [] }

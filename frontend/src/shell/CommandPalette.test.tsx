@@ -98,7 +98,6 @@ describe("CommandPalette", () => {
     expect(document.activeElement).toBe(input());
     const listbox = screen.getByRole("listbox");
     expect(input().getAttribute("aria-controls")).toBe(listbox.id);
-    // Nothing typed: only what can be done now, so the disabled 처리 작업 취소 waits for its name.
     expect(screen.getAllByRole("group").length).toBe(1);
     expect(screen.queryByText("처리 작업 취소")).toBeNull();
     expect(activeOption()?.getAttribute("aria-selected")).toBe("true");

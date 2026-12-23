@@ -16,9 +16,6 @@ export function formatElapsed(ms: number): string {
 /** Heartbeat age after which a running run reads "응답 없음" (the server's `stale` threshold). */
 export const STALE_HEARTBEAT_MS = 90_000;
 
-/**
- * Run-plan progress (R4 V1): "19/36 · 실행 중: 이벤트 로그(12,340행) · 건너뜀 3".
- */
 export function planProgressText(progress: RunWithProgress["progress"]): string {
   const counts = progress?.plan_counts;
   if (!counts || typeof counts.tasks !== "number") return "";

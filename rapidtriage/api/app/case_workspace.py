@@ -300,7 +300,6 @@ class CaseWorkspace:
         self._hash_threads: dict[str, threading.Thread] = {}
         # Citation ids whose hash worker this process started (running or finished).
         self._hash_started: set[str] = set()
-        # Citation id -> (start on the monotonic clock, part done).
         self._hash_progress: dict[str, tuple[float, float]] = {}
         self._readiness: dict[tuple[str, int, int], tuple[bool, str]] = {}
         # Rows saved as `hashing` before this server started have no worker any more.

@@ -17,7 +17,6 @@ const AI_TOOL_KINDS: ReadonlySet<string> = new Set([
   "orca-bots",
 ]);
 
-/** The collectors of AI coding tools in one row per plain state; one that runs or went wrong keeps its own row. */
 export function groupedTasks(tasks: readonly PlanTask[]): Array<PlanTask & { members?: string[] }> {
   const rows: Array<PlanTask & { members?: string[] }> = [];
   const merged = new Map<string, PlanTask & { members: string[] }>();

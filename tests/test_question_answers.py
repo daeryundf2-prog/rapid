@@ -21,7 +21,7 @@ from rapidtriage.core.docs.formats import LISTED_DOC_EXTS
 from rapidtriage.core.files.categories import CATEGORY_RULES
 from rapidtriage.core.files.deleted_rows import deleted_positions
 from rapidtriage.core.jobs import RunJobStore
-from rapidtriage.core.report_disclosures import collect_disclosures
+from rapidtriage.core.report_disclosures import collect_disclosures, failure_checks
 from rapidtriage.core.run import run_triage_mode
 from tests import ntfs_volume_gen as gen
 from tests.search_index_fixture import build_fixture_run, write_kind
@@ -229,4 +229,6 @@ def test_an_image_that_could_not_be_copied_whole_is_never_reported_as_complete(t
         summary = run_triage_mode(image, mode="fraud", output_dir=tmp_path / "out")
     assert summary["plan"]["outcome"] == "partial"
     limits = "\n".join(finding.text for finding in collect_disclosures(summary).affecting)
+    assert summary["source"]["extraction_left_out"] > 0
+    assert "files-scanned" not in {check["id"] for check in failure_checks(summary)}
     assert "출력 드라이브의 남은 공간이" in limits and "꺼내지 못했습니다" in limits

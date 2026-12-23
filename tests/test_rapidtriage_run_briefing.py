@@ -131,7 +131,7 @@ class RunBriefingTests(unittest.TestCase):
     def test_no_findings_and_no_problems_is_one_ok_line(self) -> None:
         run_id = self.write_run_summary()
         payload = self.client.get(f"/api/runs/{run_id}/briefing").json()
-        self.assertEqual(payload["lines"], [{"severity": "정상", "text": "분석 완료 — 오류 없음", "route": None}])
+        self.assertEqual(payload["lines"], [{"severity": "정상", "text": "분석 완료: 오류 없음", "route": None}])
 
     def test_parser_errors_and_step_warnings_become_process_lines(self) -> None:
         run_id = self.write_run_summary(

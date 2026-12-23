@@ -69,7 +69,6 @@ export function buildPaletteGroups(
     const score = fuzzyScore(query, `${command.label} ${command.id}`);
     if (score === null) continue;
     const disabledReason = reasonOf(command);
-    // Before anything is typed: what can be done now. Every list and every disabled command is found by its name.
     if (!query && (disabledReason || LISTED_BY_NAME.test(command.id))) continue;
     items.push({
       key: command.id,

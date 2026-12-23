@@ -37,7 +37,6 @@ export interface CaseEvidence {
   hash_status: string;
   hash_status_label: string;
   hash_message: string;
-  /** While hashing: how far, and the time left once it can be told. */
   hash_progress?: { percent: number; remaining_seconds: number | null } | null;
   /** WHY: The compared digest may use any of MD5, SHA-1 or SHA-256; null means no comparison was made. */
   hash_compared_algorithm?: "md5" | "sha1" | "sha256" | null;

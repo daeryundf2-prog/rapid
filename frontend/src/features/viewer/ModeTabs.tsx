@@ -39,7 +39,6 @@ const NOT_THIS_KIND: ReadonlySet<string | undefined> = new Set([
   REASONS.notArchive,
 ]);
 
-/** Why this row shows less than its kind could; that a document is not a picture needs no words. */
 export function unusableReasons(modes: readonly ViewerModeState[]): string[] {
   const reasons = modes.flatMap((m) => (m.available || NOT_THIS_KIND.has(m.reason) ? [] : (m.reason ?? [])));
   return [...new Set(reasons)];

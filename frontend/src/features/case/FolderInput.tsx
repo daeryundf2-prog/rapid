@@ -2,14 +2,12 @@ import type { InputHTMLAttributes } from "react";
 import { useState } from "react";
 import { BrowsePanel } from "./BrowsePanel";
 
-/** A folder path: typed, or picked from the drives of this PC. */
 export function FolderInput({
   name,
   value,
   onChange,
   ...input
 }: {
-  /** What the folder is for, in the name of the browse button. */
   name: string;
   value: string;
   onChange: (path: string) => void;

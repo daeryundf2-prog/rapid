@@ -4,13 +4,13 @@ import type { CaseEvidence, RunProblems } from "../../api/cases";
 import type { CanonicalCounts, RunTree } from "../../api/runs";
 import { sealState } from "../case/integrity";
 import { buildTreeModel } from "../tree/model";
+import { planTaskStates } from "../tree/model/questions";
 import type { TimelineHistogramPayload } from "../views/histogram";
 import { figureColumns } from "./Overview";
 import {
   activityBars,
   evidenceBriefing,
   isEmptyRun,
-  planTaskStates,
   problemCount,
   questionCards,
   relevantNotInReport,

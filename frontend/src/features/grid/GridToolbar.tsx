@@ -63,7 +63,6 @@ export function DocsMatchedToggle({ on, onChange }: { on: boolean; onChange: (on
 }
 
 export interface ColumnMenuProps {
-  /** What the hidden columns hold, shown in the column menu. */
   columnNote?: ReactNode;
   /** The preset in effect (AXIOM two-line rows); it is chosen in the 조건 panel. */
   preset: GridPreset;

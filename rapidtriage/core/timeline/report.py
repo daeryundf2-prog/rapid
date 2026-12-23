@@ -183,7 +183,7 @@ class ActivityCounts:
             )
         if recycle:
             lines.append(
-                f"- 휴지통($I) 항목: {sum(recycle.values())}건: 대응 $R 본문 있음 {recycle['present']}건,"
+                f"- 휴지통($I) 항목: {sum(recycle.values())}건. 대응 $R 본문 있음 {recycle['present']}건,"
                 f" 대응 본문 없음 {recycle['missing']}건"
                 + (f", 확인 불가 {recycle['unknown']}건" if recycle["unknown"] else "")
             )
