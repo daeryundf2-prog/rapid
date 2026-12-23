@@ -29,8 +29,7 @@ if sys.platform == "win32":
         found = _stdlib_which(cmd, mode, os.pathsep.join([folders, os.curdir]))
         return None if found is not None and os.path.dirname(found) == os.curdir else found
 
-    if sys.version_info < (3, 12):
-        shutil.which = _which
+    shutil.which = _which
 
 __all__ = ["cli"]
 __version__ = "0.2.0"
