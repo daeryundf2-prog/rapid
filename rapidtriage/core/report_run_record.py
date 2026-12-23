@@ -27,6 +27,10 @@ UNKNOWN = "알 수 없음(기록 없음)"
 
 IMAGE_SOURCE_TYPES = {kind: SOURCE_KIND_LABELS[kind] for kind in ("e01", "raw-image", "virtual-disk", "archive-image")}
 ENGINE_NAMES = {"rust": "Rust", "python": "Python", "mixed": "Rust·Python 혼용"}
+HASH_STATUS_TEXT = {
+    "deferred-large-source": "계산하지 않음(파일이 커서 처리 작업이 미룸)",
+    "unavailable": "계산하지 못함",
+}
 FINISHED_STATUSES = frozenset({"completed", "reused", "ok"})
 
 
@@ -72,7 +76,7 @@ def run_record_sections(
         "",
         f"### {number}.1 도구·엔진·원본 기록",
         "",
-        *tool_identity_lines(run_audit),
+        *tool_identity_lines(run_summary, run_audit),
         *source_identity_lines(run_summary, run_audit),
         *timezone_lines(run_summary),
         "",
@@ -89,18 +93,24 @@ def run_record_sections(
     ]
 
 
-def tool_identity_lines(run_audit: Mapping[str, object] | None) -> list[str]:
+def used_tool_version(run_summary: Mapping[str, object], run_audit: Mapping[str, object] | None) -> object:
+    """The version that analysed the evidence: from the audit, else from the run summary."""
+    return tool_build(run_audit).get("version") or run_summary.get("tool_version")
+
+
+def tool_identity_lines(run_summary: Mapping[str, object], run_audit: Mapping[str, object] | None) -> list[str]:
     build = tool_build(run_audit)
+    version = used_tool_version(run_summary, run_audit)
     writer = package_source_identity()
     lines = []
     if run_audit is None:
         lines.append(
-            f"- 실행 감사 기록({markdown_code(RUN_AUDIT_NAME)})이 없거나 읽을 수 없어 분석에 쓴 도구 버전·엔진·원본 해시를 확인하지 못함. "
+            f"- 실행 감사 기록({markdown_code(RUN_AUDIT_NAME)})이 없거나 읽을 수 없어 분석에 쓴 {'도구의 소스 해시' if version else '도구 버전'}·엔진·원본 해시를 확인하지 못함. "
             "원래 처리 작업 폴더에서 보고서를 다시 생성하면 기록된 값이 들어감"
         )
     return [
         *lines,
-        f"- 분석에 쓴 Rapid 버전: {recorded(build.get('version'))}",
+        f"- 분석에 쓴 Rapid 버전: {recorded(version)}",
         f"- 분석에 쓴 Rapid 소스 해시(SHA-256): {recorded(build.get('package_source_sha256'))}",
         f"- 분석에 쓴 Python 버전: {recorded(build.get('python_version'))}",
         f"- 이 보고서를 만든 Rapid 버전: {recorded(writer['version'])}, "
@@ -125,12 +135,14 @@ def source_identity_lines(run_summary: Mapping[str, object], run_audit: Mapping[
     integrity = source.get("source_integrity")
     for part in rows(integrity if isinstance(integrity, list) else [integrity]):
         if str(part.get("path")).casefold() not in known:
-            hashed.append((part.get("path"), part.get("sha256")))
+            hashed.append((part.get("path"), part.get("sha256") or HASH_STATUS_TEXT.get(str(part.get("hash_status")))))
     recorded_image = mapping(mapping(provenance.get("options")).get("source_image"))
     if recorded_image:
         hashed.append((recorded_image.get("path"), recorded_image.get("sha256")))
     for path, digest in hashed:
-        lines.append(f"- 원본 이미지 SHA-256 ({recorded(path)}): {recorded(digest)}")
+        lines.append(
+            f"- 원본 이미지 SHA-256 ({recorded(path)}): {digest if digest in HASH_STATUS_TEXT.values() else recorded(digest)}"
+        )
     if hashed:
         lines.append(
             "- 위 값은 표시된 파일 하나하나의 해시임. 표시되지 않은 분할 이미지 조각과 E01 내부에 저장된 취득 해시는 이 기록에 없음"

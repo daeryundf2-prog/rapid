@@ -6,6 +6,7 @@ import json
 import sqlite3
 from collections.abc import Mapping
 
+from ...evidence_text import json_text
 from ..audit_events import insert_audit_event
 from ..base import now_iso
 from ..citations import next_citation_id_for_connection
@@ -52,9 +53,9 @@ def insert_review_history(
         version,
         changed_at,
         actor,
-        json.dumps(changed_fields, ensure_ascii=False, sort_keys=True),
-        json.dumps(previous_review, ensure_ascii=False, sort_keys=True),
-        json.dumps(current_review, ensure_ascii=False, sort_keys=True),
+        json_text(changed_fields, sort_keys=True),
+        json_text(previous_review, sort_keys=True),
+        json_text(current_review, sort_keys=True),
     )
     columns = (
         "case_id, review_citation_id, target_type, target_id, version, "
@@ -187,7 +188,7 @@ def merge_duplicate_review_marks(connection: sqlite3.Connection) -> int:
             (
                 newest["status"],
                 newest["verification_status"],
-                json.dumps(tags, ensure_ascii=False),
+                json_text(tags),
                 json.dumps(tag_ids),
                 newest["note"],
                 newest["include_in_report"],
@@ -224,14 +225,13 @@ def merge_duplicate_review_marks(connection: sqlite3.Connection) -> int:
             target_type=target_type,
             target_id=target_id,
             timestamp=timestamp,
-            params_json=json.dumps(
+            params_json=json_text(
                 {
                     "dropped_tags": dropped_tags,
                     "kept_citation_id": citation_id,
                     "removed_citation_ids": removed,
                     "tags": tags,
                 },
-                ensure_ascii=False,
                 sort_keys=True,
             ),
         )

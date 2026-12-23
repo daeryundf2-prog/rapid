@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import mimetypes
 from pathlib import Path
-from urllib.parse import quote
 
+from ....core.evidence_text import quote_path as quote
 from ....core.forensic_accuracy import build_accuracy_gate
 from ..constants import VIEWER_WORKFLOW_GAP_IDS
 from ..helpers import stable_payload_sha256
@@ -290,13 +290,8 @@ def source_compare_workflow_metadata() -> dict[str, object]:
     core_accuracy_gates = [
         build_accuracy_gate(
             52,
-            satisfied_checks=[
-                "A/B/C baseline compare",
-                "hash comparison",
-                "bounded text diff",
-                "status counts",
-                "specialized diff limitation warning",
-            ],
+            # WHY: this block goes with every preview; no evidence was compared when it is built.
+            satisfied_checks=["specialized diff limitation warning"],
             evidence_refs=["source-preview:compare_workflow", "command:compare"],
         )
     ]

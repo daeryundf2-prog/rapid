@@ -165,6 +165,17 @@ class InnerHandoffTests(_Sandbox):
         self.assertNotIn(SECRET, dumped)
         self.assertNotIn(SECRET, json.dumps(index, ensure_ascii=False))
 
+    def test_databases_of_the_device_protected_storage(self) -> None:
+        """AOSP FullBackup.java: d_* and nb are the domains of device-protected storage and no_backup. The text messages of a
+        phone (mmssms.db of com.android.providers.telephony) lie in device-protected storage."""
+        name = "apps/com.android.providers.telephony/{}/mmssms.db"
+        self.write_ab("phone.ab", ab(tar_bytes([(name.format(domain), app_db()) for domain in ("d_db", "nb", "d_nb", "d_f")]), compressed=True))
+        rows = self.collect()
+        members = {row.details["backup_domain"]: row.details for row in rows if row.artifact_type == "android-backup-member"}
+        self.assertEqual({domain for domain, row in members.items() if row.get("inner_path")}, {"d_db", "nb", "d_nb", "d_f"})
+        self.assertEqual(members["d_db"]["backup_domain_label"], "데이터베이스(기기 보호 저장소)")
+        self.assertEqual(sum(row.artifact_type == "android-app-data" for row in rows), 4)
+
     def test_compressed_backup(self) -> None:
         self.check(compressed=True)
 

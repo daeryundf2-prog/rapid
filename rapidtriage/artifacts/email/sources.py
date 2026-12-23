@@ -16,7 +16,12 @@ from ...core.mail_decoding import MAIL_POLICY
 from ...core.models import ArtifactRecord
 from .._coverage import failed_source_record, truncated_source_record
 from .._mbox import MESSAGE_PARSE_ERRORS, MboxReader
-from .._shared import SNAPSHOT_MEMORY_LIMIT, hashed_source_or_refusal, read_prefix
+from .._shared import (
+    SNAPSHOT_MEMORY_LIMIT,
+    hashed_source_or_refusal,
+    plist_date_text,
+    read_prefix,
+)
 from ..email_pst import collect_outlook_container
 from .constants import (
     CACHE_LIKE_DIRS,
@@ -218,7 +223,8 @@ def collect_mail_container(
         path,
         source_hashes,
         source_format=source_format,
-        message_count=0,
+        # WHY: evidence: the messages of a PST, OST or MSG container are not decoded here; 0 would call it empty.
+        message_count=None,
         validation_checks={
             "bounded_scan_bytes": min(len(blob), CONTAINER_SCAN_LIMIT),
             "email_candidate_count": len(emails),
@@ -294,7 +300,7 @@ def json_safe_plist(value: object, left: list[int]) -> object:
         return {"bytes_hex": value[:EMAIL_ATTACHMENT_PREVIEW_BYTES].hex(), "length": len(value)}
     if isinstance(value, (str, int, float, bool)):
         return value
-    return value.isoformat() if isinstance(value, datetime) else str(value)
+    return plist_date_text(value) if isinstance(value, datetime) else str(value)
 
 
 def is_maildir_message(path: Path) -> bool:

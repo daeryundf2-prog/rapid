@@ -68,7 +68,7 @@ def dry_run_request_row(
         "service": prepared["service"],
         "method": prepared["method"],
         "url": redact_url(str(prepared["url"]), placeholder=REDACTED_VALUE),
-        "url_sha256": hashlib.sha256(str(prepared["url"]).encode("utf-8")).hexdigest(),
+        "url_sha256": hashlib.sha256(str(prepared["url"]).encode("utf-8", "surrogatepass")).hexdigest(),
         "dry_run": True,
         "headers": redact_headers(prepared["headers"]),
         "credential_handling": request_credential_handling(prepared),
@@ -368,6 +368,6 @@ def run_cloud_api_collection(
     output_path = output_dir / (
         "rapidtriage-cloud-collect.dry-run.json" if dry_run else "rapidtriage-cloud-collect.json"
     )
-    output_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    output_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", errors="backslashreplace")
     payload["output"] = str(output_path.resolve())
     return payload

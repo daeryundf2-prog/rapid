@@ -896,7 +896,7 @@ def build_stable_bookmark_key(
     if row_sha256:
         identity["row_sha256"] = row_sha256
     serialized = json.dumps(identity, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
-    digest = hashlib.sha256(serialized.encode("utf-8")).hexdigest()[:16]
+    digest = hashlib.sha256(serialized.encode("utf-8", "backslashreplace")).hexdigest()[:16]
     return f"bookmark-{digest}"
 
 
@@ -904,7 +904,7 @@ def source_row_sha256(item: object) -> str:
     """SHA-256 of the bookmarked row's canonical JSON (sorted keys, compact): the
     row's own content, so rows equal in path, instant and type stay distinct."""
     serialized = json.dumps(item, ensure_ascii=False, sort_keys=True, separators=(",", ":"), default=str)
-    return hashlib.sha256(serialized.encode("utf-8")).hexdigest()
+    return hashlib.sha256(serialized.encode("utf-8", "backslashreplace")).hexdigest()
 
 
 def build_bookmark_summary(item: Mapping[str, object], source_path: str | None, source_pointer: str) -> str:

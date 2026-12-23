@@ -140,7 +140,7 @@ def redact_secret(value: str) -> str:
 
 
 def compute_text_sha256(value: str) -> str:
-    return hashlib.sha256(value.encode("utf-8")).hexdigest()
+    return hashlib.sha256(value.encode("utf-8", "surrogatepass")).hexdigest()
 
 
 def is_printf_template(value: str) -> bool:

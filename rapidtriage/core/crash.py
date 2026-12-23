@@ -555,7 +555,7 @@ def crash_report_core_accuracy_gates(
 
 
 def stable_crash_sha256(payload: object) -> str:
-    return hashlib.sha256(json.dumps(payload, ensure_ascii=False, sort_keys=True, default=str).encode("utf-8")).hexdigest()
+    return hashlib.sha256(json.dumps(payload, ensure_ascii=False, sort_keys=True, default=str).encode("utf-8", "backslashreplace")).hexdigest()
 
 
 def build_crash_export_evidence_manifest(

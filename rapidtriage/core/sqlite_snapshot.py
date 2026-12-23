@@ -274,7 +274,7 @@ def sqlite_snapshot_reference(provenance: object) -> dict[str, object]:
         separators=(",", ":"),
     )
     return {
-        "snapshot_id": hashlib.sha256(identity.encode("utf-8")).hexdigest(),
+        "snapshot_id": hashlib.sha256(identity.encode("utf-8", "backslashreplace")).hexdigest(),
         "files": files,
         "wal_included": bool(provenance.get("wal_included")),
         "hash_scope": str(provenance.get("hash_scope") or ""),

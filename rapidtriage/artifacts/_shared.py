@@ -369,6 +369,12 @@ def plist_text(value: object) -> str:
     return "" if isinstance(value, (dict, list)) else optional_text(value)
 
 
+def plist_date_text(value: dt.datetime) -> str:
+    """A property-list date as ISO text."""
+    # WHY: a property list stores UTC, but plistlib returns a naive date that evidence readers would take for local time.
+    return value.replace(tzinfo=dt.timezone.utc).isoformat()
+
+
 def normalize_key(value: object) -> str:
     """Lower-case letters and digits of a field name; any script's letters are kept."""
     return "".join(ch for ch in str(value).lower() if ch.isalnum())
@@ -393,9 +399,9 @@ def trusted_field_reader(row: Mapping[str, object]) -> Callable[..., str]:
 
 
 def stable_json_sha256(value: object) -> str:
-    """SHA-256 of compact, key-sorted JSON; text with a lone surrogate raises ``UnicodeEncodeError``."""
+    """SHA-256 of compact, key-sorted JSON; a lone surrogate is hashed as its escape."""
     encoded = json.dumps(value, ensure_ascii=False, sort_keys=True, default=str, separators=(",", ":"))
-    return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+    return hashlib.sha256(encoded.encode("utf-8", "backslashreplace")).hexdigest()
 
 
 def stable_json_sha256_lossy(value: object) -> str:
@@ -423,7 +429,7 @@ def bounded_review_value(value: object) -> object:
         return value
     return {
         "truncated_json_preview": text[:2000],
-        "sha256": hashlib.sha256(text.encode("utf-8")).hexdigest(),
+        "sha256": hashlib.sha256(text.encode("utf-8", "backslashreplace")).hexdigest(),
     }
 
 

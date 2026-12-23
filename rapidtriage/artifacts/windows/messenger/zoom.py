@@ -46,7 +46,7 @@ def parse_zoom_chat_log(text: str, *, max_messages: int = 20_000) -> list[dict[s
                 messages.append(current)
             elif current is not None and stripped[:1] in ("\t", " ") and stripped.strip():
                 current["text"] = (str(current["text"]) + "\n" + stripped.strip()).strip()
-        offset += len(line.encode("utf-8"))
+        offset += len(line.encode("utf-8", "surrogatepass"))
         if len(messages) >= max_messages:
             break
     return [message for message in messages if str(message["text"]).strip()]

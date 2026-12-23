@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use pyo3::exceptions::PyOSError;
 use pyo3::prelude::*;
 
+use crate::pypath::{paths, PyPath};
 use crate::{list_dir, map_batch};
 
 type StatRow = (Option<PyObject>, Option<i32>);
@@ -162,11 +163,12 @@ mod unix {
 #[pyfunction]
 pub fn list_entries(
     py: Python<'_>,
-    directories: Vec<PathBuf>,
+    directories: Vec<PyPath>,
     threads: usize,
 ) -> PyResult<Vec<Directory>> {
+    let directories = paths(directories);
     let groups = py.allow_threads(|| map_batch(&directories, threads, |dir| list_dir(dir)))?;
-    let paths: Vec<_> = directories
+    let entries: Vec<_> = directories
         .iter()
         .zip(&groups)
         .flat_map(|(dir, (names, _))| names.iter().map(|name| dir.join(name)))
@@ -177,13 +179,13 @@ pub fn list_entries(
     let stats = {
         let stat_type = os.getattr("stat_result")?;
         if unix::supported(&stat_type)? {
-            unix::stats(py, &stat_type, &lstat, &paths, threads)?
+            unix::stats(py, &stat_type, &lstat, &entries, threads)?
         } else {
-            python_stats(py, &lstat, &paths, threads)?
+            python_stats(py, &lstat, &entries, threads)?
         }
     };
     #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-    let stats = python_stats(py, &lstat, &paths, threads)?;
+    let stats = python_stats(py, &lstat, &entries, threads)?;
     let mut stats = stats.into_iter();
     Ok(groups
         .into_iter()

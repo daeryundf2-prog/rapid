@@ -8,6 +8,7 @@ import mimetypes
 from collections.abc import Mapping
 from pathlib import Path
 
+from ..validation_state import move_unrecorded_slots
 from .constants import (
     PREVIEW_SANDBOX_GAP_ID,
     PREVIEW_SANDBOX_REPORT_GRADE_BLOCKERS,
@@ -48,7 +49,7 @@ def build_preview_sandbox_run_policy_manifest(*, outputs: Mapping[str, Path]) ->
         for index, (name, path) in enumerate(previewable_output_items, start=1)
     ]
     row_hashes = [str(row["row_hash"]) for row in policy_rows]
-    row_head_hash = hashlib.sha256("\n".join(row_hashes).encode("utf-8")).hexdigest()
+    row_head_hash = hashlib.sha256("\n".join(row_hashes).encode("utf-8", "surrogatepass")).hexdigest()
     manifest_core: dict[str, object] = {
         "profile_version": "preview-sandbox-run-policy-manifest-v1",
         "item_number": 73,
@@ -83,10 +84,10 @@ def build_preview_sandbox_run_policy_manifest(*, outputs: Mapping[str, Path]) ->
         ],
     }
     manifest_core["policy_hash"] = hashlib.sha256(
-        json.dumps(manifest_core["policy"], sort_keys=True).encode("utf-8")
+        json.dumps(manifest_core["policy"], sort_keys=True).encode("utf-8", "backslashreplace")
     ).hexdigest()
     manifest_core["manifest_hash"] = hashlib.sha256(
-        json.dumps(manifest_core, sort_keys=True).encode("utf-8")
+        json.dumps(manifest_core, sort_keys=True).encode("utf-8", "backslashreplace")
     ).hexdigest()
     validation_plan = preview_sandbox_report_grade_validation_plan(policy_manifest=manifest_core)
     return {
@@ -112,7 +113,7 @@ def preview_sandbox_report_grade_validation_plan(*, policy_manifest: Mapping[str
         "original_file_opening": str(policy.get("original_file_opening") or ""),
     }
     no_exec_contract_hash = hashlib.sha256(
-        json.dumps(no_exec_contract, sort_keys=True).encode("utf-8")
+        json.dumps(no_exec_contract, sort_keys=True).encode("utf-8", "backslashreplace")
     ).hexdigest()
     ready_slots: list[dict[str, object]] = [
         {
@@ -155,7 +156,7 @@ def preview_sandbox_report_grade_validation_plan(*, policy_manifest: Mapping[str
             "status": "ready",
             "evidence_ref": "source_preview_endpoint",
             "evidence_hash": hashlib.sha256(
-                str(policy_manifest.get("source_preview_endpoint") or "").encode("utf-8")
+                str(policy_manifest.get("source_preview_endpoint") or "").encode("utf-8", "surrogatepass")
             ).hexdigest(),
             "description": "The source-preview endpoint contract is recorded for audit/replay.",
         },
@@ -198,6 +199,7 @@ def preview_sandbox_report_grade_validation_plan(*, policy_manifest: Mapping[str
             "required_evidence": "browser E2E evidence that preview pages do not execute active content or contact networks",
         },
     ]
+    move_unrecorded_slots(ready_slots, blocking_slots)
     plan_core = {
         "profile_version": PREVIEW_SANDBOX_REPORT_GRADE_VALIDATION_PLAN_VERSION,
         "item_number": 73,
@@ -225,7 +227,7 @@ def preview_sandbox_report_grade_validation_plan(*, policy_manifest: Mapping[str
         "ready_for_court_report": False,
         "report_use_warning": "Use preview output only as bounded triage rendering until OS renderer sandbox and trusted no-exec corpus evidence are attached.",
     }
-    validation_plan_hash = hashlib.sha256(json.dumps(plan_core, sort_keys=True).encode("utf-8")).hexdigest()
+    validation_plan_hash = hashlib.sha256(json.dumps(plan_core, sort_keys=True).encode("utf-8", "backslashreplace")).hexdigest()
     return {
         **plan_core,
         "validation_plan_hash": validation_plan_hash,
@@ -258,5 +260,5 @@ def preview_sandbox_run_output_policy_row(name: str, path: Path, *, sequence: in
     }
     return {
         **row_core,
-        "row_hash": hashlib.sha256(json.dumps(row_core, sort_keys=True).encode("utf-8")).hexdigest(),
+        "row_hash": hashlib.sha256(json.dumps(row_core, sort_keys=True).encode("utf-8", "backslashreplace")).hexdigest(),
     }

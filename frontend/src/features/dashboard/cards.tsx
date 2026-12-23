@@ -113,6 +113,9 @@ export function CaseNotesCard({ runId, notes }: { runId: string; notes: CaseNote
   );
 }
 
+/** WHY: evidence rows one card lists; the rest is counted under the list. */
+const ISSUE_LIST_LIMIT = 100;
+
 // --- 증거 소스 ---------------------------------------------------------------
 
 export function EvidenceCard({
@@ -141,7 +144,7 @@ export function EvidenceCard({
         <dt>항목 수</dt>
         <dd>
           {items !== undefined
-            ? `${formatCount(items)} (파일 ${formatCount(counts?.files ?? 0)} + 아티팩트 ${formatCount(counts?.artifacts ?? 0)})`
+            ? `${formatCount(items)} (파일 후보 ${formatCount(counts?.files ?? 0)} + 아티팩트 ${formatCount(counts?.artifacts ?? 0)})`
             : "처리 작업이 완료되면 표시됩니다"}
         </dd>
         <dt>선택 파티션</dt>
@@ -330,7 +333,7 @@ export function DisclosuresCard({ items, warnings }: { items: DisclosureItem[]; 
         <details className="dash-details">
           <summary>{warningsSummary(warnings)}</summary>
           <ul className="dash-issues">
-            {warnings.slice(0, 100).map((warning, index) => (
+            {warnings.slice(0, ISSUE_LIST_LIMIT).map((warning, index) => (
               // biome-ignore lint/suspicious/noArrayIndexKey: static read-only list
               <li key={index} data-level={warning.level || undefined}>
                 <span className="mono">{warning.step ? stepNameLabel(String(warning.step)) : ""}</span>{" "}
@@ -338,6 +341,9 @@ export function DisclosuresCard({ items, warnings }: { items: DisclosureItem[]; 
                 {String(warning.message ?? "")}
               </li>
             ))}
+            {warnings.length > ISSUE_LIST_LIMIT ? (
+              <li>외 {formatCount(warnings.length - ISSUE_LIST_LIMIT)}건이 더 있습니다</li>
+            ) : null}
           </ul>
         </details>
       ) : null}

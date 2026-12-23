@@ -88,7 +88,14 @@ def _generic_tables(run: AppRun, path: Path, connection: sqlite3.Connection, low
         if not interesting:
             continue
         tables_read += 1
-        for index, record in enumerate(_capped_select(run, connection, table, tuple(columns))):
+        records = _capped_select(run, connection, table, tuple(columns))
+        receivers: dict[object, list[str]] = {}
+        if skype_transfer:
+            for record in records:
+                if record.get("parent_id") and record.get("partner_handle"):
+                    receivers.setdefault(record["parent_id"], []).append(str(record["partner_handle"]))
+        receiver_text = {parent: ", ".join(partners)[:512] for parent, partners in receivers.items()}
+        for index, record in enumerate(records):
             if table.lower() == "messages" and record.get("body_xml") == "" and record.get("edited_timestamp"):
                 record["deleted"] = True  # Skype empties body_xml and stamps edited_timestamp on delete
             if skype_transfer:
@@ -97,7 +104,7 @@ def _generic_tables(run: AppRun, path: Path, connection: sqlite3.Connection, low
                 record.setdefault("to", record.get("partner_handle"))
             for candidate in classify_object(record, max_text_chars=run.limits.max_text_chars, owner=run.owner):
                 if skype_transfer and candidate.artifact_type == "chat-attachment":
-                    _apply_skype_transfer(candidate, record, run.owner)
+                    _apply_skype_transfer(candidate, record, run.owner, receiver_text.get(record.get("pk_id"), ""))
                 if candidate.artifact_type in ("chat-message", "chat-attachment"):
                     title = conversations.get(str(record.get("convo_id")))
                     if title:
@@ -119,9 +126,12 @@ def _generic_tables(run: AppRun, path: Path, connection: sqlite3.Connection, low
     return tables_read
 
 
-def _apply_skype_transfer(candidate: Candidate, record: Mapping[str, object], owner: str) -> None:
-    """Sides, status and start time of a Skype ``Transfers`` row."""
+def _apply_skype_transfer(candidate: Candidate, record: Mapping[str, object], owner: str, receivers: str) -> None:
+    """Sides, status and start time of a Skype ``Transfers`` row; ``receivers`` are the partners of its child rows."""
     partner = str(record.get("partner_handle") or "")
+    if receivers and partner.lower() == owner.lower():
+        # WHY: format: the sender's own row names the sender; its receivers are in the rows whose parent_id is its pk_id.
+        partner = receivers
     if candidate.fields.get("direction") == "incoming":  # type 1: the partner sent it to the owner
         candidate.fields.update({"sender": partner, "recipient": owner})
     else:  # type 2: the owner sent it to the partner

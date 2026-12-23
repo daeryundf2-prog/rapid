@@ -156,7 +156,7 @@ class SearchApiTests(unittest.TestCase):
         self.assertIn("바뀐 출력 파일", status["stale_reason"])
         result = self.query("급여대장")
         self.assertTrue(result["index"]["stale"])
-        self.assertTrue(any("오래되었습니다" in warning for warning in result["query"]["parsed"]["warnings"]))
+        self.assertTrue(any(status["stale_reason"] in warning and "다시 만드세요" in warning for warning in result["query"]["parsed"]["warnings"]))
 
     def test_build_validation_and_conflicts(self) -> None:
         response = self.client.post(self.url("/search/index/build"), json={"mode": "weird"})

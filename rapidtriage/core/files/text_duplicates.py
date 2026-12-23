@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 from .. import collection_index, textdup_engine
+from ..doc_text.decoding import decode_text_bytes
 from ..models import FileCandidate
 from ..native_engines import PYTHON as PYTHON_ENGINE
 from ..native_engines import RUST as RUST_ENGINE
@@ -21,6 +22,7 @@ from ..provider_progress import (
     raise_if_stage_cancelled,
     stage_cancelled,
 )
+from ..textnorm import normalize_nfc
 from .duplicate_groups import DEDUPLICATE_CONTENT_GAP_ID, _duplicate_report_path
 
 FUZZY_TEXT_MAX_BYTES = 256 * 1024
@@ -101,7 +103,7 @@ def build_fuzzy_text_duplicate_groups(
                 "candidate": candidate,
                 "normalized": normalized,
                 "tokens": tokens,
-                "normalized_sha256": hashlib.sha256(normalized.encode("utf-8")).hexdigest(),
+                "normalized_sha256": hashlib.sha256(normalized.encode("utf-8", "surrogatepass")).hexdigest(),
             }
         )
     comparison_cancelled = bool(skipped_cancelled)
@@ -128,7 +130,7 @@ def build_fuzzy_text_duplicate_groups(
             "normalized_sha256_values": [item["normalized_sha256"] for item in members],
             "min_similarity": min_similarity,
         }
-        group_fingerprint = hashlib.sha256(json.dumps(group_core, sort_keys=True).encode("utf-8")).hexdigest()
+        group_fingerprint = hashlib.sha256(json.dumps(group_core, sort_keys=True).encode("utf-8", "backslashreplace")).hexdigest()
         representative = members[0]["candidate"]
         groups.append(
             {
@@ -386,7 +388,7 @@ def python_near_duplicate_pairs(
 
 def normalized_text_for_duplicate_candidate(path: Path, *, max_text_bytes: int) -> str:
     raw = collection_index.read_current_head(path, max_text_bytes)
-    text = raw.decode("utf-8", errors="ignore").lower()
+    text = normalize_nfc(decode_text_bytes(raw)).lower()
     normalized_chars = [char if char.isalnum() else " " for char in text]
     return " ".join("".join(normalized_chars).split())
 

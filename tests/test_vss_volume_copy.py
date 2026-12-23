@@ -171,6 +171,7 @@ class VssOfAnImageTests(unittest.TestCase):
         catalogs, copies, notes = self.rows(root)
         self.assertEqual(copies, [])
         self.assertEqual(catalogs[0]["catalog_parse_status"], "content-all-zero")
+        self.assertIsNone(catalogs[0]["shadow_copy_count"])
         self.assertIn("원본 디스크 이미지", catalogs[0]["catalog_unread_reason"])
         self.assertEqual(len(notes), 1)
 

@@ -136,7 +136,7 @@ class ShellHistoryFetchedAndRanSomething(Rule):
     것만 증거에 적는다.
     """
 
-    selector = select(types={"linux-shell-history"})
+    selector = select(types={"linux-shell-history", "macos-shell-history"})
 
     def apply(self, row: RowView, ctx: FlagContext) -> RuleResult | None:
         flags = {str(flag) for flag in as_list(row.get("risk_flags"))}

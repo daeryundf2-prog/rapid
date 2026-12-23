@@ -46,5 +46,5 @@ def mapping_or_empty(payload: Mapping[str, object], key: str) -> Mapping[str, ob
 
 def stable_manifest_sha256(payload: Mapping[str, object]) -> str:
     redacted = {key: value for key, value in payload.items() if key != "manifest_sha256"}
-    encoded = json.dumps(redacted, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+    encoded = json.dumps(redacted, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8", "backslashreplace")
     return hashlib.sha256(encoded).hexdigest()

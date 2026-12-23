@@ -49,7 +49,7 @@ class QuestionPackError(ValueError):
 
 
 def stable_question_pack_sha256(payload: object) -> str:
-    return hashlib.sha256(json.dumps(payload, ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest()
+    return hashlib.sha256(json.dumps(payload, ensure_ascii=False, sort_keys=True).encode("utf-8", "backslashreplace")).hexdigest()
 
 
 def normalize_question_pack(raw: Mapping[str, object], *, source_ref: str) -> dict[str, object]:

@@ -62,14 +62,14 @@ def _upload_fields(
             body = HashSetJsonBody.model_validate(json.loads(raw.decode("utf-8")))
         except (ValueError, UnicodeDecodeError) as exc:
             raise HTTPException(status_code=400, detail=f"요청 본문이 올바른 해시 세트 JSON이 아닙니다: {exc}") from exc
-        return body.name, body.label, body.filename, body.lines.encode("utf-8")
+        return body.name, body.label, body.filename, body.lines.encode("utf-8", "surrogatepass")
     if content_type.startswith("multipart/form-data"):
         fields = _parse_multipart(raw, content_type)
         if "file" not in fields:
             raise HTTPException(status_code=400, detail="multipart 본문에 file 항목이 없습니다")
         data, filename = fields["file"]
         name = (fields.get("name", (b"", ""))[0].decode("utf-8", "replace").strip() or name or filename or "").strip()
-        label = fields.get("label", (label.encode("utf-8"), ""))[0].decode("utf-8", "replace").strip() or label
+        label = fields.get("label", (label.encode("utf-8", "surrogatepass"), ""))[0].decode("utf-8", "replace").strip() or label
         return name, label, filename, data
     return name, label, filename, raw
 

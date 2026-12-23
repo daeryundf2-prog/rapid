@@ -19,6 +19,7 @@ from ..analyses import ANALYSIS_RUNNER, TERMINAL_HOOKS, AnalysisOwner
 from ..body_limit import HASH_SET_UPLOAD_MAX_BYTES, RequestBodyLimit, max_body_bytes
 from ..case_access import case_access_dependency
 from ..case_workspace import CaseWorkspace
+from ..evidence_response import DEFAULT_RESPONSE, install_evidence_errors
 from ..helpers import (
     job_output_dir,
     resolve_case_catalog_path,
@@ -168,6 +169,7 @@ def create_app(
         version=__version__,
         lifespan=_lifespan(store, analysis_owner, run_waits),
         telemetry={"tracing": False, "metrics": False, "logs": False, "operation_spans": False, "auto_configure": False},
+        **DEFAULT_RESPONSE,
     )
     api.state.analysis_owner = analysis_owner
     api.state.run_waits = run_waits
@@ -181,6 +183,7 @@ def create_app(
             TERMINAL_HOOKS.append(auto_incremental_after_analysis)
 
     _install_validation_errors(api)
+    install_evidence_errors(api)
     auth = _resolve_auth(auth_token, require_auth, tokens_file)
     case_access_path = os.environ.get(CASE_ACCESS_ENV)
     if case_access_path and auth.user_tokens is None:

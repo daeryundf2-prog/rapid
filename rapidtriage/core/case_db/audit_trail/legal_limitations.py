@@ -7,6 +7,7 @@ import json
 from collections.abc import Mapping, Sequence
 
 from ...trusted_diff import missing_trusted_diff
+from ...validation_state import move_unrecorded_slots
 from ..constants import (
     LEGAL_LIMITATION_GAP_ID,
     LEGAL_LIMITATION_REPORT_GRADE_BLOCKERS,
@@ -108,7 +109,7 @@ def build_legal_limitation_manifest(
     manifest_core["limitation_wording_matrix"] = wording_matrix
     manifest_core["limitation_wording_matrix_hash"] = stable_payload_sha256(wording_matrix)
     manifest_hash = hashlib.sha256(
-        json.dumps(manifest_core, ensure_ascii=False, sort_keys=True).encode("utf-8")
+        json.dumps(manifest_core, ensure_ascii=False, sort_keys=True).encode("utf-8", "backslashreplace")
     ).hexdigest()
     return {**manifest_core, "manifest_hash": manifest_hash}
 
@@ -255,6 +256,7 @@ def build_legal_limitation_report_grade_validation_plan(
             ),
         ]
     )
+    move_unrecorded_slots(ready_slots, blocking_slots)
     plan_core: dict[str, object] = {
         "profile_version": LEGAL_LIMITATION_REPORT_GRADE_VALIDATION_PLAN_VERSION,
         "item_number": 93,

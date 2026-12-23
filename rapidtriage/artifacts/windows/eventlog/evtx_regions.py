@@ -285,7 +285,10 @@ def native_evtx_chunk_free_space_offset(chunk: bytes) -> int:
 
 
 def iter_evtx_chunk_record_slots(chunk: bytes, *, active: bool) -> Iterable[EvtxRecordSlot]:
-    """Live records (header walk up to the free-space offset), then slack hits.
+    """Live records (header walk up to the free-space offset), then the records behind the first break of that walk.
+
+    Behind the break a record is still live when it lies before the free-space offset and continues the record
+    identifiers that the chunk header declares; every other one is a slack hit.
 
     ``active`` is False for chunks past the file header's chunk count; their
     records are labelled ``inactive-chunk``.
@@ -295,6 +298,7 @@ def iter_evtx_chunk_record_slots(chunk: bytes, *, active: bool) -> Iterable[Evtx
     walk_end = min(free_space, limit) if free_space >= EVTX_CHUNK_HEADER_SIZE else EVTX_CHUNK_HEADER_SIZE
     state = EVTX_RECORD_STATE_LIVE if active else EVTX_RECORD_STATE_INACTIVE
     position = EVTX_CHUNK_HEADER_SIZE
+    previous_id = max(0, read_u64(chunk, 24) - 1)
     while position + EVTX_RECORD_HEADER_SIZE <= walk_end:
         if chunk[position : position + 4] != EVTX_RECORD_MAGIC:
             break
@@ -303,7 +307,9 @@ def iter_evtx_chunk_record_slots(chunk: bytes, *, active: bool) -> Iterable[Evtx
             break
         yield EvtxRecordSlot(position, size, True, "record-size-plausible", state)
         position += size
+        previous_id = read_u64(chunk, position - size + 8)
     cursor = position
+    last_id = read_u64(chunk, 32)
     while True:
         hit = chunk.find(EVTX_RECORD_MAGIC, cursor, limit)
         if hit < 0 or hit + 8 > limit:
@@ -316,7 +322,13 @@ def iter_evtx_chunk_record_slots(chunk: bytes, *, active: bool) -> Iterable[Evtx
         elif read_u32(chunk, hit + size - 4) != size:
             reason = "trailing-size-mismatch"
         else:
-            yield EvtxRecordSlot(hit, size, True, "record-size-plausible", EVTX_RECORD_STATE_SLACK)
+            record_id = read_u64(chunk, hit + 8)
+            # WHY: format: the free-space offset ends the records of a chunk; damage to one of them (declared size 0) does
+            # not make the later ones deleted.
+            in_use = hit + size <= walk_end and previous_id < record_id <= last_id
+            if in_use:
+                previous_id = record_id
+            yield EvtxRecordSlot(hit, size, True, "record-size-plausible", state if in_use else EVTX_RECORD_STATE_SLACK)
             cursor = hit + size
             continue
         yield EvtxRecordSlot(hit, size, False, reason, EVTX_RECORD_STATE_SLACK)
@@ -344,7 +356,7 @@ def iter_native_evtx_regions(blob: bytes | mmap.mmap) -> Iterable[tuple[str, int
 
 
 def native_evtx_live_record_ids(blob: bytes | mmap.mmap, declared_chunks: int) -> set[int]:
-    """Pass 1: record ids of live records (active chunks, header walk only)."""
+    """Pass 1: record ids of live records (active chunks only)."""
     live: set[int] = set()
     for kind, index, offset in iter_native_evtx_regions(blob):
         if kind != "chunk" or index >= declared_chunks:
@@ -352,6 +364,6 @@ def native_evtx_live_record_ids(blob: bytes | mmap.mmap, declared_chunks: int) -
         chunk = bytes(blob[offset : offset + EVTX_CHUNK_SIZE])
         for slot in iter_evtx_chunk_record_slots(chunk, active=True):
             if slot.state != EVTX_RECORD_STATE_LIVE:
-                break
+                continue
             live.add(read_u64(chunk, slot.relative_offset + 8))
     return live

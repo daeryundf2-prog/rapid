@@ -4,6 +4,7 @@ import datetime as dt
 from collections.abc import Callable, Iterable, Iterator
 from pathlib import Path
 
+from ...core.evidence_volumes import folder_present, windows_volumes
 from ...core.models import ArtifactRecord
 from ...core.sqlite_snapshot import (
     open_sqlite_snapshot,  # noqa: F401 - re-exported for artifact modules.
@@ -20,37 +21,56 @@ WINDOWS_PROFILE_PARENTS = frozenset({"users", "documents and settings"})
 WINDOWS_PROFILE_APPDATA = frozenset({"appdata", "application data", "local settings"})
 
 
-def _user_home_candidates(root: Path) -> list[Path]:
-    """Entries of the profile folder (or ``root`` itself when it is one profile), not checked to be folders."""
-    users_dir = root / WINDOWS_USERS_DIRNAME
-    if not users_dir.is_dir():
-        users_dir = root / "Documents and Settings"
-    if users_dir.is_dir():
-        return sorted(users_dir.iterdir(), key=lambda item: item.name.lower())
-    if (root / "AppData").is_dir() or (root / "Application Data").is_dir():
-        return [root]
-    return []
+def _profile_parents(root: Path) -> list[Path]:
+    """The folder of the user profiles of every Windows volume in ``root``."""
+    parents = []
+    for volume in windows_volumes(root):
+        for name in (WINDOWS_USERS_DIRNAME, "Documents and Settings"):
+            if folder_present(volume.path / name):
+                parents.append(volume.path / name)
+                break
+    return parents
+
+
+def _is_profile(root: Path) -> bool:
+    return (root / "AppData").is_dir() or (root / "Application Data").is_dir()
+
+
+def _entries(folder: Path) -> list[Path]:
+    return sorted(folder.iterdir(), key=lambda item: item.name.lower())
 
 
 def iter_windows_user_homes(root: Path) -> Iterator[Path]:
-    """User profile folders of ``root``; one that cannot be checked is left out.
+    """Profile folders of every Windows volume in ``root``, or ``root`` itself when it is one; an unreadable one is left out.
 
     A collector that yields rows uses :func:`collect_user_homes`, which reports it instead.
     """
-    for candidate in _user_home_candidates(root):
+    parents = _profile_parents(root)
+    if not parents and _is_profile(root):
+        yield root
+    for parent in parents:
         try:
-            is_home = candidate.is_dir()
+            candidates = _entries(parent)
         except OSError:
             continue
-        if is_home:
-            yield candidate
+        for candidate in candidates:
+            try:
+                is_home = candidate.is_dir()
+            except OSError:
+                continue
+            if is_home:
+                yield candidate
 
 
 def collect_user_homes(
     provider: str, root: Path, collect_home: Callable[[Path], Iterable[ArtifactRecord]]
 ) -> Iterator[ArtifactRecord]:
     """``collect_home`` rows of every Windows profile; an unreadable profile gives one row and the next user follows."""
-    return collect_homes(provider, root / WINDOWS_USERS_DIRNAME, lambda: _user_home_candidates(root), collect_home)
+    parents = _profile_parents(root)
+    if not parents and _is_profile(root):
+        yield from collect_homes(provider, root, lambda: [root], collect_home)
+    for parent in parents:
+        yield from collect_homes(provider, parent, lambda parent=parent: _entries(parent), collect_home)
 
 
 def evidence_profile_folder(path: Path, root: Path) -> Path | None:

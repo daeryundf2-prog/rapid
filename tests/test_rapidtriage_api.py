@@ -3447,8 +3447,8 @@ class RapidTriageApiTests(unittest.TestCase):
             pagination_manifest=pagination_manifest,
         )
         self.assertEqual(pagination_plan["profile_version"], "pagination-cursor-report-grade-validation-plan-v1")
-        self.assertEqual(pagination_plan["ready_slot_count"], 6)
-        self.assertEqual(pagination_plan["blocking_slot_count"], 6)
+        self.assertEqual(pagination_plan["ready_slot_count"], 5)
+        self.assertEqual(pagination_plan["blocking_slot_count"], 7)
         pagination_gate = pagination_core_accuracy_gates(
             "candidates",
             total=5,

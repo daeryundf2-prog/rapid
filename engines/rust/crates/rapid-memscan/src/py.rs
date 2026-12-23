@@ -5,8 +5,8 @@ use std::any::Any;
 use std::fs::File;
 use std::io;
 use std::panic::{catch_unwind, AssertUnwindSafe};
-use std::path::PathBuf;
 
+use crate::pypath::PyPath;
 use pyo3::exceptions::{PyOSError, PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::PyBytes;
@@ -68,8 +68,8 @@ struct ResidueReader {
 impl ResidueReader {
     /// pagefile.sys / swapfile.sys / a large process dump.
     #[staticmethod]
-    fn raw(py: Python<'_>, path: PathBuf, size: u64, segment_bytes: u64) -> PyResult<Self> {
-        let file = py.allow_threads(|| File::open(path)).map_err(os_error)?;
+    fn raw(py: Python<'_>, path: PyPath, size: u64, segment_bytes: u64) -> PyResult<Self> {
+        let file = py.allow_threads(|| File::open(path.0)).map_err(os_error)?;
         Ok(ResidueReader {
             reader: Reader::Raw(RawReader::new(file, size, segment_bytes)),
             failed_read: None,
@@ -82,14 +82,14 @@ impl ResidueReader {
     #[pyo3(signature = (path, size, segment_bytes, is_32bit, restore_sets, threads = 1))]
     fn hiberfil(
         py: Python<'_>,
-        path: PathBuf,
+        path: PyPath,
         size: u64,
         segment_bytes: u64,
         is_32bit: bool,
         restore_sets: Vec<(u64, u64)>,
         threads: usize,
     ) -> PyResult<Self> {
-        let file = py.allow_threads(|| File::open(path)).map_err(os_error)?;
+        let file = py.allow_threads(|| File::open(path.0)).map_err(os_error)?;
         Ok(ResidueReader {
             reader: Reader::Hiber(Box::new(HiberReader::new(
                 file,

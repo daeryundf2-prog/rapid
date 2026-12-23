@@ -10,6 +10,7 @@ from pathlib import Path
 from fastapi.testclient import TestClient
 
 from rapidtriage.api.app import artifact_sort, create_app, tree
+from rapidtriage.api.app.text_filter import parse_text_query, row_matches_text
 from rapidtriage.core.jobs import RunJobStore
 from tests import crash_log_sandbox  # noqa: F401 - crash reports stay in a temp dir
 
@@ -212,6 +213,16 @@ class ServerFilterApiTests(unittest.TestCase):
         body = cross.json()
         self.assertEqual(body["cross_kind"]["matched"], 1)
         self.assertEqual(body["cross_kind"]["order"], [["browser", 8]])
+
+    def test_a_value_of_a_grid_column_read_from_a_nested_field_is_found(self) -> None:
+        for collection in ("artifacts", "analysis"):
+            row = {
+                "artifact_type": "linux-journal-entry",
+                "details": {"fields": {"MESSAGE": "세션 열림 for kim", "_COMM": "sshd"}, "event_data": {"ClientAddress": "198.51.100.7"}, "review": {"note": "숨은값"}},
+            }
+            for text, expected in (("세션", True), ("sshd", True), ("198.51.100.7", True), ("숨은값", False)):
+                with self.subTest(collection=collection, text=text):
+                    self.assertEqual(row_matches_text(row, parse_text_query(text) or (), collection=collection), expected)
 
     def test_files_server_type_extension_and_quick_filter(self) -> None:
         by_ext = self.client.get(f"{self.url}/files?limit=2&extension=pdf")

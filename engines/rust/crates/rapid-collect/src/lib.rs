@@ -18,6 +18,8 @@ mod media;
 #[cfg(feature = "python")]
 mod py;
 #[cfg(feature = "python")]
+mod pypath;
+#[cfg(feature = "python")]
 mod stat;
 
 const HEAD_BYTES: usize = 4096;

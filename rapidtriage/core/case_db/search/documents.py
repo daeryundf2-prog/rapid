@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import itertools
 import sqlite3
 from collections.abc import Mapping
 
@@ -27,7 +28,7 @@ def search_indexed_documents(
             for row in _document_rows(connection, case_id, DOCUMENT_TRIGRAM_TABLE, build_fts_query(long_terms), limit):
                 if row["target_id"] not in seen:
                     seen.add(str(row["target_id"]))
-                    results.append(_document_match(row, keywords))
+                    results.append(_document_match(connection, row, keywords))
         if short_terms:
             # Parser-quality r2: trigram cannot match 1-2 character terms and
             # unicode61 prefix terms miss them inside words ("근로계약서" for
@@ -64,7 +65,7 @@ def search_indexed_documents(
             "target_id": str(row["id"]),
             "title": str(row["title"]),
             "kind": str(row["field_name"]),
-            "matched_keywords": matched_keywords(str(row["snippet"]), keywords),
+            "matched_keywords": _document_keywords(connection, row["id"], str(row["snippet"]), keywords),
             "preview": str(row["snippet"]),
         }
         for row in rows
@@ -74,6 +75,17 @@ def search_indexed_documents(
 # Documents scanned by the short-term substring fallback (newest rows past
 # the budget are not scanned; the match rows say so in ``recall_note``).
 DOCUMENT_SUBSTRING_SCAN_BUDGET = 200_000
+
+
+def _letter_case_spellings(term: str) -> list[str]:
+    """Every upper/lower-case spelling of a short ``term``, A-Z in lower case.
+
+    WHY: SQLite lower() folds A-Z only, so other letters must be compared in each case they can have in a document.
+    """
+    if not term:
+        return []
+    choices = [{char.lower()} if char.isascii() else {char, char.lower(), char.upper()} for char in term]
+    return sorted("".join(chars) for chars in itertools.product(*choices))
 
 
 def _document_substring_matches(
@@ -94,14 +106,15 @@ def _document_substring_matches(
     matches: list[dict[str, object]] = []
     seen: set[str] = set()
     for term in terms:
-        needle = normalize_nfc(term.strip())
-        if not needle:
+        spellings = _letter_case_spellings(normalize_nfc(term.strip()))
+        if not spellings:
             continue
-        lowered = needle.lower()
+        found_in = " OR ".join(f"instr(lower({column}), ?) > 0" for column in ("body", "title") for _ in spellings)
+        first_hit = ", ".join("instr(lower(body), ?) - 40" for _ in spellings)
         rows = connection.execute(
-            """
+            f"""
             SELECT id, citation_id, field_name, title,
-                   substr(body, max(1, instr(lower(body), ?) - 40), 120) AS snippet
+                   substr(body, max(1, {first_hit}), 120) AS snippet
             FROM (
                 SELECT id, citation_id, field_name, title, body
                 FROM indexed_document
@@ -109,11 +122,11 @@ def _document_substring_matches(
                 ORDER BY id
                 LIMIT ?
             )
-            WHERE instr(lower(body), ?) > 0 OR instr(lower(title), ?) > 0
+            WHERE {found_in}
             ORDER BY id
             LIMIT ?
             """,
-            (lowered, case_id, budget, lowered, lowered, limit or -1),
+            (*spellings, case_id, budget, *spellings, *spellings, limit or -1),
         ).fetchall()
         for row in rows:
             target_id = str(row["id"])
@@ -129,7 +142,7 @@ def _document_substring_matches(
                     "target_id": target_id,
                     "title": str(row["title"]),
                     "kind": str(row["field_name"]),
-                    "matched_keywords": matched_keywords(snippet, keywords) or [term],
+                    "matched_keywords": _document_keywords(connection, target_id, snippet, keywords) or [term],
                     "preview": snippet,
                     "match_method": "substring-scan",
                     "recall_note": note,
@@ -175,7 +188,16 @@ def _document_rows(
     ]
 
 
-def _document_match(row: Mapping[str, object], keywords: list[str]) -> dict[str, object]:
+def _document_keywords(connection: sqlite3.Connection, target_id: object, preview: str, keywords: list[str]) -> list[str]:
+    """The ``keywords`` in the whole document (read only when the preview does not show them all)."""
+    hits = matched_keywords(preview, keywords)
+    if len(hits) == len(keywords):
+        return hits
+    row = connection.execute("SELECT title, body FROM indexed_document WHERE id = ?", (target_id,)).fetchone()
+    return matched_keywords(f"{row['title']}\n{row['body']}", keywords)
+
+
+def _document_match(connection: sqlite3.Connection, row: Mapping[str, object], keywords: list[str]) -> dict[str, object]:
     return {
         "source": "documents",
         "citation_id": str(row["citation_id"]),
@@ -183,7 +205,7 @@ def _document_match(row: Mapping[str, object], keywords: list[str]) -> dict[str,
         "target_id": str(row["target_id"]),
         "title": str(row["title"]),
         "kind": str(row["kind"]),
-        "matched_keywords": matched_keywords(str(row["snippet"]), keywords),
+        "matched_keywords": _document_keywords(connection, row["target_id"], str(row["snippet"]), keywords),
         "preview": str(row["snippet"]),
     }
 

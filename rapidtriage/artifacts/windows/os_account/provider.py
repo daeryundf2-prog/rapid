@@ -6,6 +6,7 @@ import datetime as dt
 from collections.abc import Iterable
 from pathlib import Path
 
+from ....core.evidence_volumes import windows_root_notes, windows_volumes
 from ....core.models import ArtifactRecord
 from ..._coverage import collect_homes, unreadable_path_record
 from ..._shared import file_hashes, hashed_source_or_refusal
@@ -36,7 +37,9 @@ class WindowsOsAccountProvider:
         return True
 
     def collect(self, root: Path) -> Iterable[ArtifactRecord]:
-        yield from collect_user_profiles(root)
+        self.collection_notes = windows_root_notes(root)
+        for volume in windows_volumes(root):
+            yield from collect_user_profiles(volume.path)
         yield from collect_registry_export_hints(root)
         yield from collect_sam_hive_candidates(root)
 

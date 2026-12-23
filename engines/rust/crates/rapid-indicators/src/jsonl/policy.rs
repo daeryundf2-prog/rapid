@@ -42,6 +42,7 @@ pub struct Policy {
     evidence_hash_keys: HashSet<Vec<u8>>,
     leaf_suffixes: Vec<Vec<u8>>,
     pub(super) context_keys: Vec<Vec<u8>>,
+    evidence_named_maps: HashSet<Vec<u8>>,
 }
 
 impl Policy {
@@ -64,12 +65,18 @@ impl Policy {
             evidence_hash_keys: set(table()?),
             leaf_suffixes: table()?,
             context_keys: table()?,
+            evidence_named_maps: set(table()?),
         };
         let mut rest = [0; 1];
         if input.read(&mut rest)? != 0 {
             return Err(invalid("trailing policy bytes"));
         }
         Ok(policy)
+    }
+
+    /// `is_evidence_named_map` for the object under `key`.
+    pub(super) fn evidence_named_map(&self, key: &[u8]) -> bool {
+        self.evidence_named_maps.contains(key)
     }
 
     /// `is_provenance_subtree`.

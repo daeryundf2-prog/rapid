@@ -14,17 +14,20 @@ pub(super) fn u64_at(data: &[u8], off: usize) -> u64 {
     u64::from_le_bytes(data[off..off + 8].try_into().unwrap())
 }
 
-pub fn utf16_strict(bytes: &[u8]) -> Res<String> {
-    if !bytes.len().is_multiple_of(2) {
-        return Err("utf-16-le: truncated data".into());
+/// `ntfs_name`: an NTFS name with each unpaired surrogate as `%ud800`.
+///
+/// WHY: NTFS stores names as unchecked UTF-16 units; refusing one name cost every other entry of
+/// its folder.
+pub fn utf16_name(bytes: &[u8]) -> String {
+    let units = bytes.as_chunks::<2>().0;
+    let mut name = String::with_capacity(units.len());
+    for unit in char::decode_utf16(units.iter().map(|pair| u16::from_le_bytes(*pair))) {
+        match unit {
+            Ok(char) => name.push(char),
+            Err(lone) => name.push_str(&format!("%u{:x}", lone.unpaired_surrogate())),
+        }
     }
-    let units: Vec<u16> = bytes
-        .as_chunks::<2>()
-        .0
-        .iter()
-        .map(|pair| u16::from_le_bytes(*pair))
-        .collect();
-    String::from_utf16(&units).map_err(|_| "utf-16-le: invalid surrogate".to_string())
+    name
 }
 
 /// `util.apply_fixup`.

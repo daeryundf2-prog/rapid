@@ -8,6 +8,7 @@ import json
 import sqlite3
 from collections.abc import Iterable, Iterator
 
+from ...evidence_text import json_text
 from ..query import QueryError
 from .budget import Budget
 from .compiler import Driver, SearchOptions
@@ -28,17 +29,16 @@ SORTS = ("relevance", "ts", "-ts", "path")
 
 
 def query_hash(q: str, options: SearchOptions, collapse: bool, build_id: str) -> str:
-    payload = json.dumps({"q": q.strip(), "options": options.cache_key(), "collapse": collapse, "build": build_id}, sort_keys=True, ensure_ascii=False)
-    return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:16]
+    payload = json_text({"q": q.strip(), "options": options.cache_key(), "collapse": collapse, "build": build_id}, sort_keys=True)
+    return hashlib.sha256(payload.encode("utf-8", "backslashreplace")).hexdigest()[:16]
 
 
 def encode_cursor(qhash: str, sort: str, effective: str, key: object, row_id: int, direction: str) -> str:
-    payload = json.dumps(
+    payload = json_text(
         {"v": CURSOR_VERSION, "qhash": qhash, "sort": sort, "es": effective, "last": [key, row_id], "dir": direction},
         separators=(",", ":"),
-        ensure_ascii=False,
     )
-    return base64.urlsafe_b64encode(payload.encode("utf-8")).decode("ascii").rstrip("=")
+    return base64.urlsafe_b64encode(payload.encode("utf-8", "backslashreplace")).decode("ascii").rstrip("=")
 
 
 def _sql_int(value: object) -> bool:

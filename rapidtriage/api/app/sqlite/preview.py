@@ -6,8 +6,8 @@ import hashlib
 import sqlite3
 from collections.abc import Mapping, Sequence
 from pathlib import Path
-from urllib.parse import quote
 
+from ....core.evidence_text import quote_path as quote
 from ....core.source_reader.sqlite_tables import (
     is_sqlite_text_type,
     quote_sqlite_identifier,

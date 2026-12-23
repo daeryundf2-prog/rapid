@@ -21,6 +21,9 @@ pub mod xpress_lz77;
 
 #[cfg(feature = "python")]
 mod py;
+#[cfg(feature = "python")]
+#[path = "../../rapid-collect/src/pypath.rs"]
+mod pypath;
 
 /// Bumped whenever the Python-facing API changes; must equal `MEMSCAN_NATIVE_ABI_VERSION` in
 /// `rapidtriage/core/memscan.py`.

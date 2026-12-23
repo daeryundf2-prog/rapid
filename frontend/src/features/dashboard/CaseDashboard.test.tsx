@@ -184,7 +184,7 @@ describe("CaseDashboard (접수)", () => {
     const evidence = card("증거 소스");
     await waitFor(() => expect(evidence.textContent).toContain("case1.E01"));
     expect(evidence.textContent).toContain("2.0 GB");
-    expect(evidence.textContent).toContain("155 (파일 30 + 아티팩트 125)");
+    expect(evidence.textContent).toContain("155 (파일 후보 30 + 아티팩트 125)");
     expect(evidence.textContent).toContain("파티션 2 (NTFS, 1.0 GB)");
   });
 
@@ -324,7 +324,7 @@ describe("CaseDashboard 사건 개요 (F6/F7/F9)", () => {
       ...overviewRoutes,
       "GET /api/runs/r1/problems": { run_id: "r1", total: 1, by_level: { notice: 1 }, limit: 20, groups: [] },
     });
-    await within(card("분석 못 한 데이터")).findByText("분석 못 한 데이터 없음");
+    await within(card("분석 못 한 데이터")).findByText("읽지 못했다고 기록된 데이터 없음");
     expect(screen.queryByTestId("dash-status")).toBeNull();
     cleanup();
     await renderDashboard({
@@ -409,7 +409,7 @@ describe("CaseDashboard 사건 개요 (F6/F7/F9)", () => {
     expect(window.location.hash).toBe("#/case/r1/explore/artifacts/eventlog?types=eventlog-logon-session");
     const busiest = within(overview).getByTestId("overview-figures.button.busiest");
     await waitFor(() => expect(busiest.textContent).toContain("01:00~01:59"));
-    expect(busiest.textContent).toContain("10-12 (월) · 6건 (전체 9건의 67%)");
+    expect(busiest.textContent).toContain("10-12 (월) · 6건 (시각이 확정된 9건의 67%)");
     fireEvent.click(busiest);
     const route = useAppStore.getState().route;
     expect([route.collection, route.from]).toEqual(["timeline", "2026-10-12T01:00:00.000Z"]);

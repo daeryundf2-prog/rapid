@@ -4,6 +4,7 @@ import contextlib
 import datetime as dt
 import hashlib
 import json
+import logging
 import os
 import shutil
 import sqlite3
@@ -11,7 +12,8 @@ import tempfile
 from collections.abc import Mapping
 from pathlib import Path, PureWindowsPath
 
-from .case_db import SCHEMA_VERSION
+from .case_db import SCHEMA_VERSION, CaseDatabase, CaseDatabaseError
+from .case_db.audit_trail import record_audit_heads
 from .forensic_accuracy import build_accuracy_gate
 from .hash_cache import compute_hashes_fresh
 from .sqlite_files import (
@@ -24,6 +26,9 @@ from .sqlite_files import (
     sidecar,
 )
 from .trusted_diff import canonical_mismatches, trusted_diff_result
+from .validation_state import move_unrecorded_slots
+
+LOGGER = logging.getLogger(__name__)
 
 
 class BackupError(ValueError):
@@ -47,14 +52,18 @@ BACKUP_RESTORE_REPORT_GRADE_BLOCKERS = [
 FUNCTIONAL_OPS_BATCH_ID = "commercial-uplift-061-065"
 
 
-def _inspect_database(path: Path, *, subject: str) -> dict[str, object]:
-    """Content digest of a sound database; ``BackupError`` when it is damaged or no SQLite file."""
+def _inspect_database(path: Path, *, subject: str, damaged_allowed: bool = False) -> dict[str, object]:
+    """Content digest of a sound database; ``BackupError`` when it is damaged or no SQLite file.
+
+    With ``damaged_allowed`` a damaged database gives the finding instead of a digest."""
     try:
         with contextlib.closing(open_read_only(path)) as connection:
             problem = integrity_problem(connection)
             digest = content_digest(connection) if problem is None else ""
     except sqlite3.DatabaseError as exc:
         problem, digest = str(exc), ""
+    if problem is not None and damaged_allowed:
+        return {"algorithm": CONTENT_DIGEST_ALGORITHM, "sha256": "", "integrity_check": problem}
     if problem is not None:
         raise BackupError(
             f"{subject}이(가) 손상됐거나 SQLite DB가 아닙니다: {path} (검사 결과: {problem}). "
@@ -122,6 +131,7 @@ def build_case_backup(
     destination = destination_dir / source.name
     if _same_file(source, destination):
         raise BackupError(f"백업 폴더가 원본 DB가 있는 폴더입니다: {destination_dir}. 다른 폴더를 지정하세요.")
+    audit_heads = _record_backup_audit_heads(source)
     destination_dir.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix=".rapidtriage-backup-", dir=destination_dir) as staging:
         staged = Path(staging) / source.name
@@ -177,6 +187,8 @@ def build_case_backup(
         ),
         "copied_count": len(copied),
         "files": copied,
+        # WHY: a digest kept outside the evidence database it covers still shows a change after someone rewrote that database.
+        "audit_heads": audit_heads,
         "restore_guidance": "Run rapidtriage case-restore BACKUP_MANIFEST --output restored-case.db, then verify hashes.",
     }
     _attach_report_grade_evidence(
@@ -189,8 +201,19 @@ def build_case_backup(
         restored=False,
         hash_verified=False,
     )
-    (destination_dir / BACKUP_MANIFEST_NAME).write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    (destination_dir / BACKUP_MANIFEST_NAME).write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", errors="backslashreplace")
     return manifest
+
+
+def _record_backup_audit_heads(source: Path) -> list[dict[str, object]]:
+    """The audit chain heads of ``source``, stored in it as well, so the backup holds them too."""
+    try:
+        with CaseDatabase(source).connect(preserve_journal_mode=True) as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            return record_audit_heads(connection, reason="case-backup")
+    except (sqlite3.Error, CaseDatabaseError) as exc:
+        LOGGER.warning("audit chain heads were not recorded for the backup of %s: %s", source, exc)
+        return []
 
 
 def restore_case_backup(
@@ -198,8 +221,10 @@ def restore_case_backup(
     manifest_path: Path,
     output_path: Path,
     overwrite: bool = False,
+    force: bool = False,
     trusted_diff: Mapping[str, object] | None = None,
 ) -> dict[str, object]:
+    """Restore a backup whose bytes match its manifest; ``force`` restores one that does not (``hash_verified`` false)."""
     manifest_file = manifest_path.expanduser().resolve()
     try:
         manifest = json.loads(manifest_file.read_text(encoding="utf-8"))
@@ -218,18 +243,18 @@ def restore_case_backup(
         raise BackupError(f"백업 파일 자신에게는 복원할 수 없습니다: {destination}. 다른 경로를 지정하세요.")
     destination.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix=".rapidtriage-restore-", dir=destination.parent) as staging:
-        staged, content = _stage_backup(entries, manifest_file, Path(staging))
+        staged, content, matched = _stage_backup(entries, manifest_file, Path(staging), force=force)
         _replace_database(staged, destination, overwrite=overwrite)
     hashes = compute_hashes_fresh(destination)
     source_hashes = dict(database_file.get("hashes", {}))
-    restored_content = _inspect_database(destination, subject="복원한 케이스 DB")
+    restored_content = _inspect_database(destination, subject="복원한 케이스 DB", damaged_allowed=force)
     if trusted_diff is None:
         trusted_diff = missing_backup_restore_trusted_diff()
     blockers = []
     if trusted_diff.get("status") != "pass":
         blockers.append(BACKUP_RESTORE_TRUSTED_DIFF_BLOCKER_111)
     schema = inspect_case_database_schema(destination)
-    hash_verified = restored_content == content
+    hash_verified = matched and restored_content == content
     payload = {
         "command": "case-restore",
         "generated_at": dt.datetime.now(dt.timezone.utc).isoformat(),
@@ -284,14 +309,17 @@ def _backup_file(entry: Mapping[str, object], manifest_file: Path) -> Path:
 
 
 def _stage_backup(
-    entries: Mapping[str, Mapping[str, object]], manifest_file: Path, staging: Path
-) -> tuple[Path, dict[str, object]]:
-    """The backup as one checked database file in ``staging``, and its content digest.
+    entries: Mapping[str, Mapping[str, object]], manifest_file: Path, staging: Path, *, force: bool
+) -> tuple[Path, dict[str, object], bool]:
+    """The backup as one database file in ``staging``, its content digest and whether it matches the manifest.
+
+    A backup that does not match is refused unless ``force``.
 
     A backup of an earlier version may hold the ``-wal`` as a second file: committed changes
     that are not in the main file yet. Both are copied first, so the backup itself is only read.
     """
     staged = staging / "case.db"
+    matched = True
     for label, suffix in (("case_database", ""), ("wal", "-wal")):
         entry = entries.get(label)
         if entry is None:
@@ -301,10 +329,12 @@ def _stage_backup(
         shutil.copyfile(path, copy)
         expected = dict(entry.get("hashes") or {}).get("sha256")
         if compute_hashes_fresh(copy).get("sha256") != expected:
-            raise BackupError(
-                f"백업 파일이 백업할 때와 다릅니다(SHA-256 불일치): {path}. 복원하지 않았습니다. "
-                "다른 백업을 쓰거나 백업 매체를 확인하세요."
-            )
+            if not force:
+                raise BackupError(
+                    f"백업 파일이 백업할 때와 다릅니다(SHA-256 불일치): {path}. 복원하지 않았습니다. "
+                    "다른 백업을 쓰거나 백업 매체를 확인하세요. 그래도 복원하려면 --force를 쓰세요."
+                )
+            matched = False
     recorded = entries["case_database"].get("sqlite_content")
     if recorded is None:
         merged = staging / "merged.db"
@@ -315,10 +345,14 @@ def _stage_backup(
                 f"백업한 DB와 변경 기록(-wal)을 합치지 못했습니다: {exc}. 복원하지 않았습니다. 다른 백업을 쓰세요."
             ) from exc
         staged = merged
-    content = _inspect_database(staged, subject="백업 파일")
+    content = _inspect_database(staged, subject="백업 파일", damaged_allowed=force)
     if recorded is not None and recorded != content:
-        raise BackupError("백업한 DB의 내용이 백업 기록과 다릅니다. 복원하지 않았습니다. 다른 백업을 쓰세요.")
-    return staged, content
+        if not force:
+            raise BackupError(
+                "백업한 DB의 내용이 백업 기록과 다릅니다. 복원하지 않았습니다. 다른 백업을 쓰세요. 그래도 복원하려면 --force를 쓰세요."
+            )
+        matched = False
+    return staged, content, matched
 
 
 def _attach_report_grade_evidence(
@@ -427,9 +461,7 @@ def build_migration_readiness(path: Path) -> dict[str, object]:
             build_accuracy_gate(
                 111,
                 satisfied_checks=[
-                    "backup manifest generated",
-                    "database hashes captured",
-                    "schema inventory captured",
+                    *(["schema inventory captured"] if schema.get("table_count") is not None else []),
                     "migration rehearsal requirement recorded",
                 ],
                 evidence_refs=[f"current_schema_version:{current}", f"expected_schema_version:{expected}"],
@@ -635,7 +667,7 @@ def build_backup_restore_report_grade_validation_plan(
             "slot_id": "backup-restore-file-hash-inventory",
             "status": "ready",
             "evidence_ref": f"{command}.backup_restore_continuity_manifest.file_hashes",
-            "evidence_hash": stable_backup_sha256(file_hashes),
+            "evidence_hash": stable_backup_sha256(file_hashes) if file_hashes else "",
         },
         {
             "slot_id": "backup-restore-schema-migration-readiness",
@@ -713,6 +745,7 @@ def build_backup_restore_report_grade_validation_plan(
                 "required_evidence": required_evidence,
             }
         )
+    move_unrecorded_slots(ready_slots, blocking_slots)
     blockers = sorted({str(slot["blocker"]) for slot in blocking_slots if slot.get("blocker")})
     plan: dict[str, object] = {
         "profile_version": BACKUP_RESTORE_REPORT_GRADE_VALIDATION_PLAN_VERSION,
@@ -747,7 +780,7 @@ def build_backup_restore_report_grade_validation_plan(
 
 
 def stable_backup_sha256(payload: object) -> str:
-    return hashlib.sha256(json.dumps(payload, ensure_ascii=False, sort_keys=True, default=str).encode("utf-8")).hexdigest()
+    return hashlib.sha256(json.dumps(payload, ensure_ascii=False, sort_keys=True, default=str).encode("utf-8", "backslashreplace")).hexdigest()
 
 
 def build_backup_restore_continuity_manifest(

@@ -283,6 +283,12 @@ class RapidTriageEmailArtifactsTests(unittest.TestCase):
             self.assertIn("alice@example.test", pst["details"]["email_candidates"])
             self.assertIn("mailbox-container-candidate", pst["details"]["risk_flags"])
             self.assertFalse(pst["details"]["validation_checks"]["native_mailbox_decoding_available"])
+            # WHY: evidence of the CFReDS 2015 PC image: the 16 MB Outlook OST has 12 published messages, but its row said "message_count": 0.
+            self.assertIsNone(pst["details"]["message_count"])
+            for inventory in (row["details"] for row in payload["artifacts"] if row["artifact_type"] == "email-container-inventory"):
+                self.assertNotEqual(inventory["status"], "normalized")
+                self.assertEqual({inventory[f"{name}_count"] for name in ("message", "attachment", "calendar_event", "contact")}, {None})
+            self.assertIn("message_count=not-decoded", pst["details"]["forensic_review"]["primary_evidence"])
             self.assertTrue(pst["details"]["validation_checks"]["mapi_container_review_profile_emitted"])
             self.assertTrue(pst["details"]["validation_checks"]["bounded_candidate_inventory_present"])
             self.assertIn("#36", pst["details"]["commercial_gap_ids"])

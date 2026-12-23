@@ -93,7 +93,7 @@ def _parse_pca_bytes(filename: str, data: bytes) -> tuple[list[dict[str, object]
                     "message": message[:MAX_PCA_MESSAGE_CHARS],
                     "message_length": len(message),
                     "message_truncated": len(message) > MAX_PCA_MESSAGE_CHARS,
-                    "message_sha256": hashlib.sha256(message.encode("utf-8")).hexdigest(),
+                    "message_sha256": hashlib.sha256(message.encode("utf-8", "surrogatepass")).hexdigest(),
                     "source_line": number,
                 }
             )

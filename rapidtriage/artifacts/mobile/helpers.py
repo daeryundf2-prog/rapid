@@ -262,11 +262,11 @@ def mobile_health_review_profile(metric_type: str, metric_value: str) -> dict[st
     }
 
 
-def mobile_screen_time_review_profile(app_name: str, duration: str, screen_event: str) -> dict[str, object]:
+def mobile_screen_time_review_profile(app_name: str, duration_present: bool, screen_event: str) -> dict[str, object]:
     return {
         "profile_version": "mobile-screen-time-review-profile-v1",
         "app_name_present": bool(app_name),
-        "duration_present": bool(duration),
+        "duration_present": duration_present,
         "screen_event_present": bool(screen_event),
         "values_are_candidates": True,
         "source_viewer_hint": "Correlate screen/app usage with notifications, app databases, and device lock/unlock events.",
@@ -324,6 +324,30 @@ def first_value(row: Mapping[str, object], keys: Iterable[str]) -> object:
     return ""
 
 
+_PHONE_NUMBER_RE = re.compile(r"\+?[\d\s().-]{3,24}")
+
+
+def is_phone_number(value: str) -> bool:
+    return bool(_PHONE_NUMBER_RE.fullmatch(value)) and sum(character.isdigit() for character in value) >= 3
+
+
+def is_email_address(value: str) -> bool:
+    """An address of a person's mail account; a WhatsApp JID has the same shape but is no mail address."""
+    return bool(re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", value)) and not is_whatsapp_jid(value)
+
+
+def timestamp_order(value: str) -> float | None:
+    """Sort key of an ISO time (one without a zone counts as UTC); ``None`` for text that is no ISO time.
+
+    WHY: rows of the evidence carry different offsets and unparsed vendor text, whose spelling does not sort by time.
+    """
+    try:
+        moment = dt.datetime.fromisoformat(value)
+    except ValueError:
+        return None
+    return (moment if moment.tzinfo else moment.replace(tzinfo=dt.timezone.utc)).timestamp()
+
+
 def first_truthy(*values: object) -> object:
     for value in values:
         if value:
@@ -354,6 +378,40 @@ def csv_message_timestamp(value: object) -> dict[str, str]:
         "timestamp_status": "compact-calendar-zone-unrecorded",
         "timestamp_timezone": "local-unknown",
     }
+
+
+def duration_fields(row: Mapping[str, object], keys: Iterable[str], unitless_keys: Iterable[str] = ()) -> dict[str, str]:
+    """``duration_seconds`` of a number under ``keys`` or of any ``H:MM:SS`` text; other text only as ``duration_raw``.
+
+    A number under ``unitless_keys`` has no recorded unit (Android's UsageStats counts milliseconds), so it is not called seconds.
+    """
+    unitless = tuple(unitless_keys)
+    for key in (*keys, *unitless):
+        text = optional_text(first_value(row, (key,))).strip()
+        if not text:
+            continue
+        clock = re.fullmatch(r"(\d{1,4}):([0-5]\d):([0-5]\d)(\.\d{1,9})?", text)
+        if clock:
+            seconds = int(clock[1]) * 3600 + int(clock[2]) * 60 + int(clock[3])
+            return {"duration_seconds": f"{seconds}{(clock[4] or '').rstrip('0').rstrip('.')}", "duration_raw": text}
+        if key not in unitless and re.fullmatch(r"\d+(\.\d+)?", text):
+            return {"duration_seconds": text}
+        return {"duration_seconds": "", "duration_raw": text, "duration_status": "unit-unrecorded"}
+    return {"duration_seconds": ""}
+
+
+_DIRECTION_RE = re.compile(
+    r"\b(?:in|out|incoming|outgoing|inbound|outbound|inbox|outbox|sent|received|draft)\b|수신|발신|받은|보낸"
+)
+
+
+def message_direction(row: Mapping[str, object]) -> str:
+    """The direction column, else a type or status that states one (``Status: Sent``); ``Read`` or ``message`` does not."""
+    direction = optional_text(first_value(row, ("direction",)))
+    if direction:
+        return direction
+    values = (optional_text(first_value(row, (key,))) for key in ("type", "messagetype", "status"))
+    return next((text for text in values if _DIRECTION_RE.search(text.lower())), "")
 
 
 def source_format_for(path: Path) -> str:
@@ -463,12 +521,13 @@ def mobile_validation_matrix(
     artifact_type: str,
     source_tool: str,
     validation_checks: Mapping[str, object],
+    source_hashes: Mapping[str, object],
 ) -> list[dict[str, object]]:
     return [
         {
             "id": "source-hash-present",
             "label": "Source export or database hash is recorded",
-            "passed": True,
+            "passed": bool(source_hashes.get("sha256")),
             "severity": "critical",
         },
         {
@@ -480,7 +539,7 @@ def mobile_validation_matrix(
         {
             "id": "core-fields-normalized",
             "label": "Core artifact fields are normalized into reviewable output",
-            "passed": bool(validation_checks.get("has_required_field_candidate", True)),
+            "passed": bool(validation_checks.get("has_required_field_candidate")),
             "severity": "high",
         },
         {

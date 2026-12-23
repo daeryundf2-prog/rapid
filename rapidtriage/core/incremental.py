@@ -733,7 +733,7 @@ def build_evidence_delta_manifest(
         "commercial_claim_allowed": False,
     }
     manifest["manifest_hash"] = hashlib.sha256(
-        json.dumps(manifest, sort_keys=True).encode("utf-8")
+        json.dumps(manifest, sort_keys=True).encode("utf-8", "backslashreplace")
     ).hexdigest()
     write_result(manifest, output_dir / EVIDENCE_DELTA_MANIFEST_NAME)
     return manifest

@@ -96,14 +96,14 @@ def attach_validation_diff_outputs(
         ],
     }
     attachment_manifest["manifest_hash"] = hashlib.sha256(
-        json.dumps(attachment_manifest, ensure_ascii=False, sort_keys=True).encode("utf-8")
+        json.dumps(attachment_manifest, ensure_ascii=False, sort_keys=True).encode("utf-8", "backslashreplace")
     ).hexdigest()
     manifest_path = attachment_dir / "validation-diff-attachments.json"
-    manifest_path.write_text(json.dumps(attachment_manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    manifest_path.write_text(json.dumps(attachment_manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", errors="backslashreplace")
     outputs["validation_diff_manifest"] = str(manifest_path)
     summary["outputs"] = outputs
     summary["validation_diff_attachments"] = attachment_manifest
-    summary_path.write_text(json.dumps(summary, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    summary_path.write_text(json.dumps(summary, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", errors="backslashreplace")
     summary_sha256 = compute_sha256(summary_path)
     audit_path = summary_path.with_name("rapidtriage-run-validation-diff-attachments.audit.json")
     audit_payload = {
@@ -118,7 +118,7 @@ def attach_validation_diff_outputs(
         "manifest_hash": attachment_manifest["manifest_hash"],
         "summary_sha256": summary_sha256,
     }
-    audit_path.write_text(json.dumps(audit_payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    audit_path.write_text(json.dumps(audit_payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", errors="backslashreplace")
     return {
         "command": "run-attach-validation-diff",
         "summary_path": str(summary_path),

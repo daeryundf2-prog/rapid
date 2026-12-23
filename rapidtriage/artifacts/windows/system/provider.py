@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 from pathlib import Path
 
+from ....core.evidence_volumes import windows_root_notes, windows_volumes
 from ....core.models import ArtifactRecord
 from ..antiforensics import collect_bitlocker_recovery_key_files
 from ..system_extras import collect_system_extras
@@ -38,12 +39,19 @@ class WindowsSystemArtifactsProvider:
         return True
 
     def collect(self, root: Path) -> Iterable[ArtifactRecord]:
-        yield from collect_task_scheduler(root)
+        self.collection_notes = windows_root_notes(root)
+        volumes = [volume.path for volume in windows_volumes(root)]
+        for volume in volumes:
+            yield from collect_task_scheduler(volume)
         yield from collect_defender_policy_artifacts(root)
-        yield from collect_defender_support(root)
-        yield from collect_firewall_logs(root)
-        yield from collect_wer_reports(root)
-        yield from collect_wmi_repository(root)
+        for volume in volumes:
+            yield from collect_defender_support(volume)
+        for volume in volumes:
+            yield from collect_firewall_logs(volume)
+        for volume in volumes:
+            yield from collect_wer_reports(volume)
+        for volume in volumes:
+            yield from collect_wmi_repository(volume)
         yield from collect_print_spooler_artifacts(root)
         yield from collect_bits_qmgr_artifacts(root)
         yield from collect_setupapi_usb_artifacts(root)
@@ -60,4 +68,5 @@ class WindowsSystemArtifactsProvider:
         yield from collect_system_extras(root, self.name)
         # hosts 파일: 이름 해석을 가로채는 가장 단순한 수단이고 디스크에 남는다. 지금까지
         # 어느 수집기도 읽지 않았다.
-        yield from collect_hosts_file(root)
+        for volume in volumes:
+            yield from collect_hosts_file(volume)

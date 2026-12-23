@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 from collections.abc import Callable, Mapping, Sequence
 
+from ..trusted_diff import compare_trusted_rows
 from .contract import mapping_or_empty
 
 IMAGE_WORKFLOW_TRUSTED_TOOLS = {
@@ -44,57 +45,34 @@ def build_image_workflow_trusted_diff(
     blocker = IMAGE_WORKFLOW_TRUSTED_DIFF_BLOCKERS.get(number, "image-workflow-trusted-diff-required")
     rapid_index = index_image_workflow_rows(rapid_rows)
     trusted_index = index_image_workflow_rows(trusted_rows)
-    recognized = trusted_tool.strip().lower().replace(" ", "") in {
-        item.replace(" ", "").lower() for item in IMAGE_WORKFLOW_TRUSTED_TOOLS
-    }
-    common = sorted(set(rapid_index) & set(trusted_index))
-    missing = sorted(set(rapid_index) - set(trusted_index))
-    extra = sorted(set(trusted_index) - set(rapid_index))
-    mismatches: list[dict[str, object]] = []
-    for key in common:
-        for field_name, rapid_value in rapid_index[key].items():
-            trusted_value = trusted_index[key].get(field_name, "")
-            if rapid_value and trusted_value and rapid_value != trusted_value:
-                mismatches.append(
-                    {
-                        "image_workflow_key": key,
-                        "field": field_name,
-                        "rapid_value": rapid_value,
-                        "trusted_value": trusted_value,
-                    }
-                )
-                break
+    diff = compare_trusted_rows(
+        rapid_index,
+        trusted_index,
+        trusted_tool=trusted_tool,
+        recognized_tools=IMAGE_WORKFLOW_TRUSTED_TOOLS,
+        mode="image-workflow-trusted-diff-v1",
+        key_label="image_workflow_key",
+        failed_decision="do-not-use-image-workflow-output-as-final",
+        blockers=[blocker],
+        identity=_DIFF_KEY_FIELDS,
+        gap_id=f"#{number}",
+    )
     # WHY: rows behind the row cap were never compared, so matching evidence rows before it prove nothing about them.
     cap_blockers = [
         *(["rapid-output-row-cap-truncated"] if rapid_truncated else []),
         *(["reference-output-row-cap-truncated"] if trusted_truncated else []),
     ]
-    status = "pass" if recognized and common and not missing and not extra and not mismatches else "diffs-present"
-    if status == "pass" and cap_blockers:
-        status = "incomplete-row-cap-reached"
-    return {
-        "mode": "image-workflow-trusted-diff-v1",
-        "gap_id": f"#{number}",
-        "status": status,
-        "trusted_tool": trusted_tool,
-        "trusted_tool_recognized": recognized,
-        "rapid_indexed_count": len(rapid_index),
-        "trusted_indexed_count": len(trusted_index),
-        "matched_count": len(common) - len(mismatches),
-        "mismatch_count": len(mismatches),
-        "missing_in_trusted_count": len(missing),
-        "extra_in_trusted_count": len(extra),
-        "mismatches": mismatches[:25],
-        "missing_in_trusted_sample": missing[:25],
-        "extra_in_trusted_sample": extra[:25],
-        "rapid_truncated": rapid_truncated,
-        "trusted_truncated": trusted_truncated,
-        "commercial_grade_evidence": status == "pass",
-        "reportability_decision": {
-            "decision": "trusted-diff-passed" if status == "pass" else "do-not-use-image-workflow-output-as-final",
-            "blockers": [] if status == "pass" else [blocker, *cap_blockers],
-        },
-    }
+    if cap_blockers:
+        passed = diff["status"] == "pass"
+        diff.update(
+            status="incomplete-row-cap-reached" if passed else diff["status"],
+            commercial_grade_evidence=False,
+            reportability_decision={
+                "decision": "do-not-use-image-workflow-output-as-final",
+                "blockers": [blocker, *cap_blockers],
+            },
+        )
+    return {**diff, "rapid_truncated": rapid_truncated, "trusted_truncated": trusted_truncated}
 
 
 def index_image_workflow_rows(rows: Sequence[Mapping[str, object]]) -> dict[str, dict[str, str]]:

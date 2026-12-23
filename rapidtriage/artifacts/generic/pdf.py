@@ -94,9 +94,11 @@ def pdf_profile_from_bytes(data: bytes | mmap.mmap) -> dict[str, object]:
         flags.append("document-timestamp-metadata")
     if encrypted:
         flags.append("document-encrypted")
+    updates = pdf_incremental_update_count(data)
     return {
         "profile_version": "document-metadata-risk-profile-v2",
         "analysis_status": "parsed" if raw_info or encrypted else "pdf-info-not-found",
+        **({"incremental_update_count": updates} if updates is not None else {}),
         "document_family": "pdf",
         "container_format": "pdf",
         "pdf_version": version,
@@ -158,42 +160,61 @@ def pdf_dictionary_at(data: bytes | mmap.mmap, start: int, limit: int = 1 << 20)
     return b""
 
 
+def pdf_trailer_at(data: bytes | mmap.mmap, offset: int) -> bytes:
+    """Trailer dictionary of the cross-reference table or stream at ``offset``; empty when there is none."""
+    if offset < 0 or offset >= len(data):
+        return b""
+    window = data[offset : offset + 32].lstrip()
+    if window.startswith(b"xref"):
+        keyword = find_bytes(data, b"trailer", offset)
+        if keyword < 0:
+            return b""
+        start = find_bytes(data, b"<<", keyword)
+        return pdf_dictionary_at(data, start) if start >= 0 else b""
+    header = re.match(rb"\s*\d+\s+\d+\s+obj\s*", data[offset : offset + 64])
+    return pdf_dictionary_at(data, offset + header.end()) if header else b""
+
+
+def pdf_xref_chain(data: bytes | mmap.mmap) -> tuple[list[bytes], bool]:
+    """Trailers from the last ``startxref`` back over ``/Prev``, newest first, and whether the chain reached its end."""
+    trailers: list[bytes] = []
+    seen_offsets: set[int] = set()
+    startxref = data.rfind(b"startxref")
+    match = re.match(rb"startxref\s+(\d+)", data[startxref : startxref + 40]) if startxref >= 0 else None
+    offset = int(match.group(1)) if match else -1
+    for _ in range(64):
+        if offset < 0 or offset in seen_offsets:
+            break
+        seen_offsets.add(offset)
+        trailer = pdf_trailer_at(data, offset)
+        if not trailer:
+            break
+        trailers.append(trailer)
+        previous = re.search(rb"/Prev\s+(\d+)", trailer)
+        if previous is None:
+            return trailers, True
+        offset = int(previous.group(1))
+    return trailers, False
+
+
+def pdf_incremental_update_count(data: bytes | mmap.mmap) -> int | None:
+    """Updates appended after the first save (ISO 32000-1 7.5.6): cross-reference sections beyond the original one,
+    which a linearized file (Annex F) already splits in two. ``None`` when the chain is broken."""
+    trailers, complete = pdf_xref_chain(data)
+    if not complete:
+        return None
+    return max(len(trailers) - (2 if pdf_is_linearized(data) else 1), 0)
+
+
+def pdf_is_linearized(data: bytes | mmap.mmap) -> bool:
+    return b"/Linearized" in data[:2048]
+
+
 def pdf_trailer_dictionaries(data: bytes | mmap.mmap) -> list[tuple[str, bytes]]:
     """Trailer dictionaries in authority order: the ``startxref`` chain (newest first, then
     ``/Prev``), then the linearized first-page trailer, then any other trailer / XRef stream dict."""
-    ordered: list[tuple[str, bytes]] = []
-    seen_offsets: set[int] = set()
-
-    def trailer_at(offset: int) -> bytes:
-        if offset < 0 or offset >= len(data):
-            return b""
-        window = data[offset : offset + 32].lstrip()
-        if window.startswith(b"xref"):
-            keyword = find_bytes(data, b"trailer", offset)
-            if keyword < 0:
-                return b""
-            start = find_bytes(data, b"<<", keyword)
-            return pdf_dictionary_at(data, start) if start >= 0 else b""
-        header = re.match(rb"\s*\d+\s+\d+\s+obj\s*", data[offset : offset + 64])
-        if header:
-            return pdf_dictionary_at(data, offset + header.end())
-        return b""
-
-    startxref = data.rfind(b"startxref")
-    if startxref >= 0:
-        match = re.match(rb"startxref\s+(\d+)", data[startxref : startxref + 40])
-        offset = int(match.group(1)) if match else -1
-        for _ in range(64):
-            if offset < 0 or offset in seen_offsets:
-                break
-            seen_offsets.add(offset)
-            trailer = trailer_at(offset)
-            if not trailer:
-                break
-            ordered.append(("startxref-chain", trailer))
-            previous = re.search(rb"/Prev\s+(\d+)", trailer)
-            offset = int(previous.group(1)) if previous else -1
-    linearized = b"/Linearized" in data[:2048]
+    ordered: list[tuple[str, bytes]] = [("startxref-chain", trailer) for trailer in pdf_xref_chain(data)[0]]
+    linearized = pdf_is_linearized(data)
     others: list[tuple[int, str, bytes]] = []
     for match in re.finditer(rb"trailer\s*<<", data):
         trailer = pdf_dictionary_at(data, match.end() - 2)

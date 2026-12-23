@@ -19,7 +19,7 @@ from rapidtriage.core.case_db import open_case_database
 def _notes(path: Path) -> list[str]:
     with contextlib.closing(sqlite3.connect(path)) as connection:
         assert connection.execute("PRAGMA integrity_check").fetchone() == ("ok",)
-        return [row[0] for row in connection.execute("SELECT action FROM audit_event ORDER BY id")]
+        return [row[0] for row in connection.execute("SELECT action FROM audit_event WHERE action != 'audit.head-recorded' ORDER BY id")]
 
 
 @contextlib.contextmanager
@@ -120,3 +120,25 @@ def test_restore_hash_check_reads_the_stored_bytes(tmp_path: Path) -> None:
     with pytest.raises(backup.BackupError, match="SHA-256"):
         backup.restore_case_backup(manifest_path=manifest, output_path=target, overwrite=True)
     assert target.read_bytes() == bytes(data)
+    forced = backup.restore_case_backup(manifest_path=manifest, output_path=target, overwrite=True, force=True)
+    assert forced["hash_verified"] is False
+
+
+@pytest.mark.parametrize("recorded", ["other", None])
+def test_a_backup_that_does_not_match_its_manifest_replaces_nothing(tmp_path: Path, recorded: str | None) -> None:
+    source, target = tmp_path / "case.db", tmp_path / "target.db"
+    with _open_case(source):
+        backup.build_case_backup(database_path=source, output_dir=tmp_path / "b")
+    manifest = tmp_path / "b" / backup.BACKUP_MANIFEST_NAME
+    payload = json.loads(manifest.read_text(encoding="utf-8"))
+    payload["files"][0]["hashes"] = {"sha256": "0" * 64} if recorded else {}
+    manifest.write_text(json.dumps(payload), encoding="utf-8")
+    target.write_bytes(b"the case in use")
+
+    with pytest.raises(backup.BackupError, match="SHA-256"):
+        backup.restore_case_backup(manifest_path=manifest, output_path=target, overwrite=True)
+
+    assert target.read_bytes() == b"the case in use"
+    assert sorted(path.name for path in tmp_path.glob("*target*")) == ["target.db"]
+    assert backup.restore_case_backup(manifest_path=manifest, output_path=target, overwrite=True, force=True)["hash_verified"] is False
+    assert _notes(target) == ["first"]

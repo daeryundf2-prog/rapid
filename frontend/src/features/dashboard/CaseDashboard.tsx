@@ -66,6 +66,7 @@ export function CaseDashboard({ runId }: { runId: string }) {
       });
   };
 
+  const evidenceLines = evidenceBriefing(briefing.data?.lines ?? []);
   return (
     <div className="dash" data-testid="intake-pane">
       <div className="dash-head">
@@ -97,7 +98,8 @@ export function CaseDashboard({ runId }: { runId: string }) {
       />
 
       <Briefing
-        lines={evidenceBriefing(briefing.data?.lines ?? [])}
+        lines={evidenceLines}
+        processLines={(briefing.data?.lines.length ?? 0) - evidenceLines.length}
         ready={runFinished && briefing.data !== undefined}
         onOpen={(route) => {
           emit(intakeCardOpened(runId, "briefing"));

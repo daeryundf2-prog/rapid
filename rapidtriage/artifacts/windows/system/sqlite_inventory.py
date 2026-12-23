@@ -26,10 +26,15 @@ SQLITE_NUMERIC_TIMES = (
     ("unix-seconds", 0, 0, 1),
 )
 # WHY: evidence row limit of one database; the inventory says when it (or the per-table sample limit) cuts.
-TIMELINE_ROW_LIMIT = 100
+TIMELINE_ROW_LIMIT = 5_000
+# WHY: evidence: tables whose rows are the activities or notifications themselves; the others describe or refer to them.
+TIMELINE_EVENT_TABLES = frozenset({"activity", "activityoperation", "notification"})
 
 
-def sqlite_schema_inventory(path: Path, *, max_tables: int = 40, max_columns: int = 80) -> dict[str, object]:
+def sqlite_schema_inventory(
+    path: Path, *, max_tables: int = 40, max_columns: int = 80
+) -> dict[str, object]:
+    """Tables, columns and first rows; of the ``TIMELINE_EVENT_TABLES`` up to ``TIMELINE_ROW_LIMIT`` rows."""
     inventory: dict[str, object] = {
         "profile_version": "windows-system-sqlite-schema-inventory-v1",
         "opened_readonly": False,
@@ -57,7 +62,8 @@ def sqlite_schema_inventory(path: Path, *, max_tables: int = 40, max_columns: in
                 row_count = sqlite_row_count(connection, table_name)
                 if isinstance(row_count, int):
                     total_rows += row_count
-                samples = sqlite_normalized_timeline_samples(connection, table_name, columns)
+                limit = TIMELINE_ROW_LIMIT if table_name.lower() in TIMELINE_EVENT_TABLES else 10
+                samples = sqlite_normalized_timeline_samples(connection, table_name, columns, limit=limit)
                 tables.append(
                     {
                         "name": table_name,
@@ -113,11 +119,13 @@ def safe_sqlite_identifier(value: str) -> bool:
     return bool(re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,127}", value))
 
 
-# Event-time preference for timeline samples: arrival/creation/start first, then generic
+# WHY: evidence time preference for timeline samples: arrival/start, creation, last change, then generic
 # time/date and update columns; expiry/expiration columns are future deadlines (a
 # notification's ExpiryTime is typically days after it arrived) and are never the event time.
 SQLITE_TIME_COLUMN_PRIORITY = (
-    ("arrival", "created", "creation", "start", "lastmodified", "lastupdated"),
+    ("arrival", "start"),
+    ("created", "creation"),
+    ("lastmodified", "lastupdated"),
     ("time", "date"),
     ("updated", "modified"),
 )

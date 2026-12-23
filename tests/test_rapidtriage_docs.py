@@ -1190,8 +1190,8 @@ class RapidTriageDocsTests(unittest.TestCase):
         self.assertEqual(limited["summary"]["matched_document_count"], 5)
         self.assertTrue(limited["summary"]["truncated"])
         self.assertEqual(limited["summary"]["missing_terms"], ["missing"])
-        self.assertEqual(search_docs_index_payload(payload, keywords, limit=1)["summary"]["missing_terms"],
-                         ["계약", "missing"])
+        # WHY: a term of the evidence that only rows behind the limit hold was found, so it is not missing.
+        self.assertEqual(search_docs_index_payload(payload, keywords, limit=1)["summary"]["missing_terms"], ["missing"])
 
     def test_write_result_streams_json_without_single_dumps_call(self) -> None:
         payload = {

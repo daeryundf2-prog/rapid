@@ -1,3 +1,4 @@
+import { plainText } from "../contracts/evidenceText";
 import { pathDisplayParts } from "../utils/pathDisplay";
 
 /**
@@ -20,10 +21,10 @@ export function MiddlePath({
   /** Show the whole path (grid cells, an evidence root), not its parent folder (viewer header). */
   whole?: boolean;
 }) {
-  const parts = pathDisplayParts(display || path, !whole);
+  const parts = pathDisplayParts(plainText(display || path || ""), !whole);
   if (!parts || !path) return null;
   return (
-    <span className={`mid-path${className ? ` ${className}` : ""}`} title={path}>
+    <span className={`mid-path${className ? ` ${className}` : ""}`} title={plainText(path)}>
       {parts.head ? <span className="mid-path-head">{parts.head}</span> : null}
       <span className="mid-path-end">
         {parts.dirs ? (

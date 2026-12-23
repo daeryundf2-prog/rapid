@@ -22,6 +22,7 @@ import uuid
 from collections import Counter
 from pathlib import Path
 
+from ..evidence_text import json_text
 from ..files import HASH_TOKEN_RE, parse_known_good_hash_feed
 from ..files.known_good import nsrl_malicious_hashes
 from .textutil import normalize_hash
@@ -166,7 +167,7 @@ def create_hash_set(*, name: str, label: str, data: bytes, filename: str = "", u
         connection.execute("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
         connection.execute("CREATE TABLE hash_entry (algorithm TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY (algorithm, value)) WITHOUT ROWID")
         connection.executemany("INSERT INTO hash_entry VALUES (?, ?)", unique)
-        connection.execute("INSERT INTO meta VALUES ('summary', ?)", (json.dumps(summary, ensure_ascii=False),))
+        connection.execute("INSERT INTO meta VALUES ('summary', ?)", (json_text(summary),))
         connection.commit()
     finally:
         connection.close()
@@ -232,6 +233,6 @@ def delete_hash_set(hash_set_id: str, *, deleted_by: str = "") -> None:
         summary = {"id": hash_set_id}
     summary.pop("rejected_lines", None)
     record = {**summary, "deleted_at": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"), "deleted_by": deleted_by or None}
-    with (path.parent / DELETION_LOG).open("a", encoding="utf-8") as handle:
-        handle.write(json.dumps(record, ensure_ascii=False) + "\n")
+    with (path.parent / DELETION_LOG).open("a", encoding="utf-8", errors="backslashreplace") as handle:
+        handle.write(json_text(record) + "\n")
     path.unlink()

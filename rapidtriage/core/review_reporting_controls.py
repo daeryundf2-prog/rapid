@@ -6,7 +6,7 @@ from collections.abc import Mapping, Sequence
 
 
 def stable_review_qc_sha256(payload: object) -> str:
-    return hashlib.sha256(json.dumps(payload, ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest()
+    return hashlib.sha256(json.dumps(payload, ensure_ascii=False, sort_keys=True).encode("utf-8", "backslashreplace")).hexdigest()
 
 
 def build_evidence_tray_state_contract(*, selected_count: int = 0, pinned_count: int = 0, compared_count: int = 0, report_candidate_count: int = 0) -> dict[str, object]:

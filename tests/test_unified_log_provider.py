@@ -116,6 +116,24 @@ class UnifiedLogProviderTests(unittest.TestCase):
             self.assertTrue(all("timestamp" not in r.details and not r.details["process"]
                                 and r.details["message_status"] == "missing-format" for r in rows))
 
+    def test_newest_files_come_first_and_the_limit_tells_the_range(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            store = Path(tmp) / "case.logarchive"
+            write_fixture(store, store)
+            (store / "Persist/sample.tracev3").rename(store / "Persist/0000000000000009.tracev3")
+            for name in ("Persist/000000000000000a", "Special/000000000000000a", "logdata.LiveData"):
+                path = store / f"{name}.tracev3"
+                path.parent.mkdir(exist_ok=True)
+                path.write_bytes(make_trace())
+            self.assertEqual(list(dict.fromkeys(Path(r.path).relative_to(store.resolve()).as_posix() for r in records(store))), [
+                "logdata.LiveData.tracev3", "Persist/000000000000000a.tracev3", "Special/000000000000000a.tracev3",
+                "Persist/0000000000000009.tracev3"])
+            with patch.object(unified_log, "MAX_ROWS", 3):
+                notice = records(store)[-1].details
+            self.assertEqual((notice["reason"], notice["row_limit"], notice["unread_trace_files"]), ("row-limit", 3, 3))
+            self.assertEqual((notice["earliest_event_read"], notice["latest_event_read"]),
+                             ("2020-09-13T12:26:42.000000041Z", "2020-09-13T12:26:42.000000125Z"))
+
     def test_global_and_file_limits_have_citations(self):
         with tempfile.TemporaryDirectory() as tmp:
             archive = Path(tmp) / "bounded.logarchive"

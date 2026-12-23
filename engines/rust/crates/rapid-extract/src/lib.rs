@@ -16,6 +16,9 @@ pub mod windows_listing;
 
 #[cfg(feature = "python")]
 mod py;
+#[cfg(feature = "python")]
+#[path = "../../rapid-collect/src/pypath.rs"]
+mod pypath;
 
 /// Contract version checked by `rapidtriage.core.e01_extract_engine`.
 pub const ABI_VERSION: u32 = 8;

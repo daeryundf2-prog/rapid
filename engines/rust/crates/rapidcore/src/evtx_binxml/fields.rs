@@ -85,10 +85,22 @@ fn dict_set<V>(entries: &mut Vec<(&'static str, V)>, key: &'static str, item: V)
     }
 }
 
-fn leaf_fields(element: &Element, output: &mut Vec<(String, ValueRef, bool)>) {
+/// `(name, path, value, omitted)` of the attributes and the text of `element` and the elements below it.
+fn leaf_fields(element: &Element, output: &mut Vec<(String, String, ValueRef, bool)>) {
+    for (attribute, found) in &element.attrs {
+        if &**attribute != "xmlns" && !attribute.starts_with("xmlns:") {
+            output.push((
+                format!("{}.{attribute}", element.name),
+                format!("{}/@{attribute}", element.name),
+                found.clone(),
+                element.omitted,
+            ));
+        }
+    }
     let mut children = element.elements().peekable();
     if children.peek().is_none() {
         output.push((
+            element.name.to_string(),
             element.name.to_string(),
             element.text_value(),
             element.omitted,
@@ -127,8 +139,8 @@ fn system_fields(system: &Element) -> SystemFields {
 
 /// `(name, value, path, omitted)` of every leaf below `section`, before names are made unique.
 fn section_values(section_name: &str, section: &Element) -> Vec<(String, ValueRef, String, bool)> {
-    let with_path = |(name, found, omitted): (String, ValueRef, bool)| {
-        let path = ["Event/", section_name, "/", &name].concat();
+    let with_path = |(name, path, found, omitted): (String, String, ValueRef, bool)| {
+        let path = ["Event/", section_name, "/", &path].concat();
         (name, found, path, omitted)
     };
     let mut leaves = Vec::new();
@@ -137,7 +149,12 @@ fn section_values(section_name: &str, section: &Element) -> Vec<(String, ValueRe
             leaf_fields(child, &mut leaves);
         }
         if section.elements().next().is_none() {
-            leaves.push((section_name.to_string(), section.text_value(), false));
+            leaves.push((
+                section_name.to_string(),
+                section_name.to_string(),
+                section.text_value(),
+                false,
+            ));
         }
         return leaves.into_iter().map(with_path).collect();
     }

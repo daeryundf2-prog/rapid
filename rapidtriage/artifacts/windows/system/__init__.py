@@ -24,6 +24,7 @@ from .remote_control import (
     remote_control_product_for_path,
     remote_control_risk_flags,
     remote_control_session_profile,
+    teamviewer_connection_sessions,
 )
 from .review import system_core_accuracy_gates
 from .setupapi_usb import collect_setupapi_usb_artifacts, parse_setupapi_usb_entries
@@ -105,6 +106,7 @@ __all__ = [
     "sqlite_normalized_timeline_samples",
     "sqlite_schema_inventory",
     "system_core_accuracy_gates",
+    "teamviewer_connection_sessions",
     "unique_strings",
     "web_request_basename_sources",
     "webshell_semantic_profile",

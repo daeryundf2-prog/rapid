@@ -169,6 +169,23 @@ class SafariTests(_Temp):
         path.write_bytes(wrecked)
         self.assertEqual(macos.extract_safari_history(path), [])
 
+    def test_the_stored_visit_count_and_the_last_known_title(self) -> None:
+        """Safari History.db of the dissect.target test data: ``history_items.visit_count`` is 2 with one visit row left, and the
+        newest visit of a page has no title. plaso ``safari_history`` reads the count from the same column."""
+        path = self.sqlite(
+            "History.db",
+            """
+            CREATE TABLE history_items (id INTEGER PRIMARY KEY, url TEXT, visit_count INTEGER);
+            CREATE TABLE history_visits (id INTEGER PRIMARY KEY, history_item INTEGER, visit_time REAL, title TEXT);
+            INSERT INTO history_items VALUES (1, 'https://a.example/', 2), (2, 'https://b.example/', 3);
+            INSERT INTO history_visits VALUES (1, 1, 30, 'A'), (2, 2, 10, 'old'), (3, 2, 20, 'B'), (4, 2, 25, NULL);
+            """,
+        )
+        self.assertEqual(
+            [(r["url"], r["visit_count"], r["title"]) for r in macos.extract_safari_history(path)],
+            [("https://a.example/", 2, "A"), ("https://b.example/", 3, "B")],
+        )
+
     def test_only_web_downloads_of_safari_count_as_safari_downloads(self) -> None:
         """LSQuarantineEvent.LSQuarantineTimeStamp is CFAbsoluteTime; every app that sets the quarantine flag writes here."""
         path = self.sqlite(

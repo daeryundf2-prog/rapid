@@ -19,6 +19,7 @@ from .case_db.base import CaseDatabaseError, normalize_identifier
 from .case_db.helpers import count_rows, parse_json_object
 from .case_db.schema import artifact_row_data_json, get_schema_version
 from .docs import write_result
+from .evidence_text import flagged, stored_path
 from .filetime import LOCAL_TIMEZONE_LABELS
 
 __all__ = [
@@ -492,9 +493,11 @@ def build_case_uco_document(
         "evidence_source": _select_rows(
             connection, "evidence_source", normalized_case_id, "id ASC", limit
         ),
-        "file_record": _select_rows(
-            connection, "file_record", normalized_case_id, "id ASC", limit
-        ),
+        "file_record": [
+            flagged({**row, "path": path}, path)
+            for row in _select_rows(connection, "file_record", normalized_case_id, "id ASC", limit)
+            for path in (stored_path(str(row["path"] or ""), str(row["normalized_path"])),)
+        ],
         "artifact": _select_rows(
             connection, "artifact", normalized_case_id, "id ASC", limit
         ),

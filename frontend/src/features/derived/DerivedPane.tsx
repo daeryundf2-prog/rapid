@@ -228,7 +228,7 @@ function DerivedTablePane() {
                 onClick={() => navigate({ runId, collection: "derived", kind: id })}
               >
                 {DERIVED_TABLE_LABELS[id]}
-                <span className="derived-tab-count">{(entry?.rows ?? 0).toLocaleString("ko-KR")}</span>
+                <span className="derived-tab-count">{entry ? entry.rows.toLocaleString("ko-KR") : "—"}</span>
               </button>
             );
           })}

@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 from pathlib import Path
 
+from ....core.evidence_volumes import windows_volumes
 from ....core.models import ArtifactRecord
 from ..._coverage import isolated_rows
 from ..._shared import read_prefix
@@ -84,10 +85,14 @@ def collect_startup_folder_items(root: Path, provider: str) -> Iterable[Artifact
     yield from collect_user_homes(
         provider, root, lambda home: _startup_folder_rows(home.joinpath(*USER_STARTUP), "user", home.name, provider)
     )
-    machine = root.joinpath(*MACHINE_STARTUP)
-    yield from isolated_rows(
-        provider, machine, lambda: _startup_folder_rows(machine, "machine", "", provider), subject_ko="시작프로그램 폴더를"
-    )
+    for volume in windows_volumes(root):
+        machine = volume.path.joinpath(*MACHINE_STARTUP)
+        yield from isolated_rows(
+            provider,
+            machine,
+            lambda folder=machine: _startup_folder_rows(folder, "machine", "", provider),
+            subject_ko="시작프로그램 폴더를",
+        )
 
 
 def _startup_folder_rows(folder: Path, scope: str, user: str, provider: str) -> Iterable[ArtifactRecord]:

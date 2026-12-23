@@ -7,6 +7,7 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 from ...core.forensic_accuracy import build_accuracy_gate
+from ...core.trusted_diff import compare_trusted_rows
 from .._shared import mapping_field
 from .constants import (
     MEDIA_NATIVE_CAPABILITIES,
@@ -277,37 +278,19 @@ def build_media_trusted_diff(
     blocker = MEDIA_TRUSTED_DIFF_BLOCKERS.get(number, "media-trusted-diff-required")
     rapid_index = index_media_trusted_rows(number, rapid_rows)
     trusted_index = index_media_trusted_rows(number, trusted_rows)
-    missing = sorted(set(rapid_index) - set(trusted_index))
-    extra = sorted(set(trusted_index) - set(rapid_index))
-    mismatches: list[dict[str, object]] = []
-    for key in sorted(set(rapid_index) & set(trusted_index)):
-        for field, rapid_value in rapid_index[key].items():
-            trusted_value = trusted_index[key].get(field, "")
-            if rapid_value and trusted_value and rapid_value != trusted_value:
-                mismatches.append({"row_key": key, "field": field, "rapid_value": rapid_value, "trusted_value": trusted_value})
-    recognized = trusted_tool.strip().lower().replace(" ", "") in {item.replace(" ", "").lower() for item in MEDIA_TRUSTED_TOOLS}
-    status = "pass" if recognized and rapid_index and trusted_index and not missing and not extra and not mismatches else "diffs-present"
-    return {
-        "mode": "media-trusted-diff-v1",
-        "gap_id": f"#{number}",
-        "status": status,
-        "trusted_tool": trusted_tool,
-        "trusted_tool_recognized": recognized,
-        "rapid_indexed_count": len(rapid_index),
-        "trusted_indexed_count": len(trusted_index),
-        "matched_count": len(set(rapid_index) & set(trusted_index)) - len(mismatches),
-        "mismatch_count": len(mismatches),
-        "missing_in_trusted_count": len(missing),
-        "extra_in_trusted_count": len(extra),
-        "mismatches": mismatches[:25],
-        "missing_in_trusted_sample": missing[:25],
-        "extra_in_trusted_sample": extra[:25],
-        "commercial_grade_evidence": status == "pass",
-        "reportability_decision": {
-            "decision": "trusted-diff-passed" if status == "pass" else "do-not-use-media-output-as-report-grade-finding",
-            "blockers": [] if status == "pass" else [blocker],
-        },
-    }
+    return compare_trusted_rows(
+        rapid_index,
+        trusted_index,
+        trusted_tool=trusted_tool,
+        recognized_tools=MEDIA_TRUSTED_TOOLS,
+        mode="media-trusted-diff-v1",
+        key_label="row_key",
+        failed_decision="do-not-use-media-output-as-report-grade-finding",
+        blockers=[blocker],
+        identity=(),
+        gap_id=f"#{number}",
+        every_field=True,
+    )
 
 
 def index_media_trusted_rows(number: int, rows: Sequence[Mapping[str, object]]) -> dict[str, dict[str, str]]:

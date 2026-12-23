@@ -258,7 +258,7 @@ def render_run_markdown_report(report_context: Mapping[str, object]) -> str:
         "",
         f"- 검색 키워드: {', '.join(profile['keywords']) or '없음'}",
         f"- 파일 스캔 범주: {labels(CATEGORY_LABELS, profile['file_scan_categories'])}",
-        f"- 읽기 전용 실행: {yes_no(processing['read_only'])}",
+        f"- 읽기 전용 실행: {yes_no(processing['read_only'])} (추출 사본을 저장하지 않는 설정이며 쓰기 방지 장치가 아님)",
         f"- 시험 실행: {yes_no(processing['dry_run'])}",
         f"- 이전 결과 재사용: {yes_no(processing['resume'])} ({processing['reused_output_count']}건 재사용)",
         f"- 추출 크기 상한: {cap_text(caps.get('max_extract_size_bytes'), '바이트')}",
@@ -346,7 +346,10 @@ def append_processing_sections(lines: list[str], processing: Mapping[str, object
     if isinstance(silent_failure, Mapping):
         risk_checks = [item for item in silent_failure.get("risk_checks") or [] if isinstance(item, Mapping)]
         lines.extend(["", "### 누락 위험 점검", ""])
-        lines.append(f"- 점검 {silent_failure.get('check_count', 0)}건 중 확인이 필요한 항목 {len(risk_checks)}건")
+        if risk_checks or silent_failure.get("check_count"):
+            lines.append(f"- 점검 {silent_failure.get('check_count', 0)}건 중 확인이 필요한 항목 {len(risk_checks)}건")
+        else:
+            lines.append("- 점검 기록이 없음")
         lines.extend(
             f"- [{label(LEVEL_LABELS, item.get('level'))}] {message_text(item.get('message'))} ({detail_text(item.get('detail'))})"
             for item in risk_checks[:RISK_CHECK_LIMIT]

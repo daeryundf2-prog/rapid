@@ -81,7 +81,7 @@ def run_carve(ctx: AnalysisContext) -> None:
     walk_stats = WalkStats()
     spool = ctx.directory / "carve-sources.staging.jsonl"
     source_count = 0
-    with spool.open("w", encoding="utf-8") as out:
+    with spool.open("w", encoding="utf-8", errors="backslashreplace") as out:
         for path in iter_evidence_files(ctx, root, walk_stats):
             if allowed and path.suffix.lower() not in allowed:
                 continue

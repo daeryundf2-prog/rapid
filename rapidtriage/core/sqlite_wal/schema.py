@@ -145,7 +145,7 @@ def sqlite_schema_profile(database_path: Path) -> dict[str, object]:
                     "name": row["name"],
                     "table_name": row["tbl_name"],
                     "rootpage": row["rootpage"],
-                    "sql_sha256": hashlib.sha256((row["sql"] or "").encode("utf-8")).hexdigest(),
+                    "sql_sha256": hashlib.sha256((row["sql"] or "").encode("utf-8", "surrogatepass")).hexdigest(),
                 }
                 if row["type"] == "table":
                     entry["columns"] = sqlite_table_columns(connection, row["name"])

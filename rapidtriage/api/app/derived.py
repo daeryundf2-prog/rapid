@@ -391,7 +391,7 @@ def parse_sort(raw: str | None) -> str:
 
 def encode_cursor(analysis_id: str, sort: str, normalized: str) -> str:
     payload = json.dumps({"a": analysis_id, "s": sort, "v": normalized}, ensure_ascii=False, separators=(",", ":"))
-    return base64.urlsafe_b64encode(payload.encode("utf-8")).decode("ascii").rstrip("=")
+    return base64.urlsafe_b64encode(payload.encode("utf-8", "backslashreplace")).decode("ascii").rstrip("=")
 
 
 def decode_cursor(raw: str) -> dict[str, str]:

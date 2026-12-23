@@ -15,6 +15,9 @@ from .e01 import (
     is_e01_path,
     stable_manifest_sha256,
 )
+from .e01_native.media import EwfMediaHandle
+from .evidence_text import PLAIN_ERRORS
+from .ewf_chunks import acquisition_error_rows, damaged_chunk_rows
 
 try:
     import pyewf  # type: ignore[import-not-found]
@@ -54,6 +57,7 @@ def compute_ewf_media_hash(
         filenames = pyewf.glob(str(segment_paths[0]))
         handle = pyewf.handle()
         handle.open(filenames)
+        handle = EwfMediaHandle(handle, [Path(name) for name in filenames])
     except Exception as exc:
         return _media_hash_unavailable(f"EWF 이미지를 열 수 없어 매체 해시를 계산하지 못했습니다: {exc}")
     try:
@@ -75,6 +79,7 @@ def compute_ewf_media_hash(
             # WHY: the acquisition hash covers the whole media, so a digest of a part is no media hash.
             return _media_hash_unavailable(f"EWF 매체 {media_size:,}바이트 중 {bytes_read:,}바이트만 읽어 매체 해시를 계산하지 못했습니다")
         digests = {name: hasher.hexdigest() for name, hasher in hashers.items()}
+        damage = {**damaged_chunk_rows(handle.damage), **acquisition_error_rows(handle.damage.container)}
     except OSError as exc:
         return _media_hash_unavailable(f"EWF 매체를 끝까지 읽지 못해 매체 해시를 계산하지 못했습니다(세그먼트 누락 또는 손상): {exc}")
     finally:
@@ -86,11 +91,17 @@ def compute_ewf_media_hash(
         "digests": digests,
         "media_size_bytes": media_size,
         "bytes_hashed": bytes_read,
+        **damage,
     }
 
 
 class E01StreamingHashError(ValueError):
     """Raised when E01 streaming hash input is invalid."""
+
+
+def _file_state(path: Path) -> tuple[int, int]:
+    state = path.stat()
+    return state.st_size, state.st_mtime_ns
 
 
 def _hash_segments(
@@ -171,7 +182,8 @@ def run_e01_streaming_hash(
     is_e01 = is_e01_path(source_path)
     segment_profile = build_e01_segment_set_profile(source_path) if is_e01 else {}
     segment_paths = tuple(discover_e01_segments(source_path)) if is_e01 else (source_path,)
-    segment_sizes = {path: path.stat().st_size for path in segment_paths}
+    states = {path: _file_state(path) for path in segment_paths}
+    segment_sizes = {path: size for path, (size, _modified) in states.items()}
     segment_set_size = sum(segment_sizes.values())
     stat = source_path.stat()
     save_checkpoint = partial(
@@ -190,6 +202,16 @@ def run_e01_streaming_hash(
         checkpoint_interval_bytes=checkpoint_interval_bytes,
         save_checkpoint=save_checkpoint,
     )
+    duration = time.perf_counter() - started
+    digest_rows = {name: hasher.hexdigest() for name, hasher in hashers.items()}
+    media = compute_ewf_media_hash(segment_paths) if is_e01 else _media_hash_unavailable("not an EWF image")
+    changed = [path.name for path, state in states.items() if _file_state(path) != state]
+    if changed or bytes_hashed != segment_set_size:
+        # WHY: a digest of bytes read before and after a change belongs to no state of the evidence file.
+        raise E01StreamingHashError(
+            f"해시를 계산하는 동안 원본 파일이 바뀌었습니다: {', '.join(changed or [source_path.name])}. "
+            "수집이나 복사가 끝난 뒤 다시 계산하십시오"
+        )
     checkpoint_count += 1
     save_checkpoint(
         bytes_hashed=bytes_hashed,
@@ -198,9 +220,6 @@ def run_e01_streaming_hash(
         current_segment=str(segment_paths[-1]),
         segments_completed=len(segment_paths),
     )
-    duration = time.perf_counter() - started
-    digest_rows = {name: hasher.hexdigest() for name, hasher in hashers.items()}
-    media = compute_ewf_media_hash(segment_paths) if is_e01 else _media_hash_unavailable("not an EWF image")
     payload_core: dict[str, object] = {
         "command": "e01-streaming-hash",
         "profile_version": E01_STREAMING_HASH_VERSION,
@@ -260,7 +279,7 @@ def run_e01_streaming_hash(
     }
     payload = {**payload_core, "manifest_sha256": stable_manifest_sha256(payload_core)}
     write_result(payload, json_path)
-    markdown_path.write_text(render_e01_streaming_hash_markdown(payload), encoding="utf-8")
+    markdown_path.write_text(render_e01_streaming_hash_markdown(payload), encoding="utf-8", errors=PLAIN_ERRORS)
     return payload
 
 
@@ -321,6 +340,19 @@ def render_e01_streaming_hash_markdown(payload: dict[str, object]) -> str:
     ]
     lines.extend(f"- {name}: `{value}`" for name, value in digests.items())
     lines.append("")
+    media = payload.get("media") if isinstance(payload.get("media"), dict) else {}
+    if media.get("available"):
+        lines.extend(
+            [
+                "## EWF Media",
+                "",
+                f"- Sectors in damaged chunks (read as zeros): `{media['damaged_sector_count']}`",
+                *(f"  - {row['start_sector']} + {row['sector_count']}" for row in media["damaged_sector_ranges"]),
+                f"- Sectors the acquisition could not read (zeros): `{media['acquisition_error_sector_count']}`",
+                *(f"  - {row['start_sector']} + {row['sector_count']}" for row in media["acquisition_error_ranges"]),
+                "",
+            ]
+        )
     if segment_rows:
         lines.append("## Segment Digests")
         lines.append("")
