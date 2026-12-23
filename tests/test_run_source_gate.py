@@ -7,6 +7,7 @@ A path is accepted only when the engine can read it: folders, and images whose t
 
 from __future__ import annotations
 
+import importlib.util
 import os
 import tempfile
 import unittest
@@ -15,15 +16,12 @@ from unittest import mock
 
 from rapidtriage.core.approved_inputs import approve_path
 
-try:
+HAS_FASTAPI = importlib.util.find_spec("fastapi") is not None
+if HAS_FASTAPI:
     from fastapi import HTTPException
 
     from rapidtriage.api.app import helpers
     from rapidtriage.api.app.helpers import validate_run_evidence_source
-
-    HAS_FASTAPI = True
-except ModuleNotFoundError:  # pragma: no cover - optional dependency
-    HAS_FASTAPI = False
 
 
 @unittest.skipUnless(HAS_FASTAPI, "fastapi is required for API tests")

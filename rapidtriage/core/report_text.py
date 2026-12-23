@@ -108,7 +108,7 @@ SKIP_REASON_LABELS = {
 }
 TIME_ORIGIN_LABELS = {
     "filesystem": "원본 파일시스템",
-    "listing": "이미지 목록(fls/MFT)",
+    "listing": "이미지 목록(fls/MFT/FAT)",
     "acquisition-copy": "취득 사본",
     "ntfs-si": "NTFS $SI",
     "unknown": "알 수 없음",

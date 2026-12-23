@@ -370,6 +370,7 @@ size: (number | null)
 modified_at: (string | null)
 fs_modified_at?: (string | null)
 modified_at_origin?: (string | null)
+fs_timezone?: string
 }[]
 large_file_candidates: {
 path: string
@@ -378,6 +379,7 @@ size: (number | null)
 modified_at: (string | null)
 fs_modified_at?: (string | null)
 modified_at_origin?: (string | null)
+fs_timezone?: string
 }[]
 preferred_location_candidates: {
 path: string
@@ -386,6 +388,7 @@ size: (number | null)
 modified_at: (string | null)
 fs_modified_at?: (string | null)
 modified_at_origin?: (string | null)
+fs_timezone?: string
 }[]
 }
 rule_set?: {

@@ -114,12 +114,17 @@ class FileCandidate:
     fs_created_at: str | None = None
     fs_accessed_at: str | None = None
     fs_changed_at: str | None = None
+    # WHY: evidence times: zone label of ``fs_*`` texts without an offset (``filetime.LOCAL_TIMEZONE_LABELS``); "" when all are UTC.
+    fs_timezone: str = ""
     attributes: list[str] = field(default_factory=list)
     attributes_origin: str = ""
     is_deleted: bool | None = None
 
     def to_dict(self) -> dict[str, object]:
-        return flagged(asdict(self), self.path)
+        row = asdict(self)
+        if not self.fs_timezone:
+            del row["fs_timezone"]
+        return flagged(row, self.path)
 
 
 @dataclass

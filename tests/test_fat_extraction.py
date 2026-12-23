@@ -7,6 +7,7 @@ import datetime as dt
 import json
 import os
 import random
+import struct
 import tempfile
 import unittest
 import uuid
@@ -23,13 +24,17 @@ from rapidtriage.core.e01 import extract_e01_to_directory
 from rapidtriage.core.e01_native import NativeImageError, RawMediaHandle
 from rapidtriage.core.e01_native.fat_volume import SKIP_REASONS, ClusterMap
 from rapidtriage.core.evidence import identify_evidence
+from rapidtriage.core.files import run_files_scan
+from rapidtriage.core.timeline.file_events import extract_file_events
 from tests import ntfs_volume_gen
 from tests.ewf_writer import write_e01
 from tests.fat_volume_gen import (
     STAMP,
     ExfatBuilder,
     FatBuilder,
+    extended_mbr,
     mbr,
+    quick_format,
 )
 
 KOREAN = "블랙박스 영상_2024년 5월 1일 오전 (전방 카메라).mp4"
@@ -141,8 +146,9 @@ class FatTests(ExtractionCase):
         volume.add(volume.root, "지운 영상.mp4", whole, deleted=True)
         partial = volume.add(volume.root, "half.bin", half, deleted=True)
         gone = volume.add(volume.root, "gone.bin", lost, deleted=True)
-        volume.add(volume.root, "new.bin", b"N" * 512, clusters=[partial.clusters[2]])
-        volume.add(volume.root, "newer.bin", b"M" * 512, clusters=[gone.clusters[0]])
+        later = STAMP + dt.timedelta(hours=1)
+        volume.add(volume.root, "new.bin", b"N" * 512, clusters=[partial.clusters[2]], moment=later)
+        volume.add(volume.root, "newer.bin", b"M" * 512, clusters=[gone.clusters[0]], moment=later)
         folder = volume.mkdir(volume.root, "지운 폴더", deleted=True)
         volume.add(folder, "안쪽.txt", inner, clusters=volume.take(4))
         for cluster in range(volume._next - 4, volume._next):
@@ -164,6 +170,67 @@ class FatTests(ExtractionCase):
         self.assertIn("확인되지 않았습니다", notes)
         self.extract(image, include_deleted=False)
         self.assertEqual(set(self.files()), {"new.bin", "newer.bin"})
+
+    def test_a_cluster_an_older_file_holds_is_passed_over(self) -> None:
+        volume = FatBuilder(16, 5000)
+        around = volume.take(6)
+        volume.add(volume.root, "older.bin", b"O" * 1024, clusters=around[2:4], moment=STAMP - dt.timedelta(days=1))
+        body = content(4 * 512, 1)
+        volume.add(volume.root, "gone.bin", body, clusters=[*around[:2], *around[4:]], deleted=True)
+        result = self.extract(volume.image())
+        row = self.log()["gone.bin"]
+        self.assertEqual(self.files()[row["output_path"]], body)
+        self.assertEqual((row["method"], result["stats"]["deleted_gap_files"]), ("next-free-assumed", 1))
+
+    def test_a_quick_formatted_card_still_gives_its_folders(self) -> None:
+        volume = FatBuilder(32, 66_000)
+        top = volume.mkdir(volume.root, "secret")
+        inner = volume.mkdir(top, "설계 도면")
+        body = content(3000, 5)
+        volume.add(inner, "도면.pptx", body)
+        volume.add(top, "notes.txt", b"note")
+        earlier = volume.mkdir(volume.root, "earlier")
+        volume.add(earlier, "old.jpg", content(700, 6))
+        # WHY: the "." entry of a folder of another format carries a cluster number of that format.
+        struct.pack_into("<H", earlier.entries, 26, 9999)
+        quick_format(volume)
+        stats = self.extract(volume.image())["stats"]
+        rows = self.log()
+        orphan = f"(이름 없는 삭제 폴더 {top.clusters[0]})"
+        drawing = rows[f"{orphan}/설계 도면/도면.pptx"]
+        self.assertEqual(self.files()[drawing["output_path"]], body)
+        self.assertEqual((drawing["orphan"], drawing["start_cluster_doubtful"]), (True, False))
+        self.assertEqual(self.files()[rows[f"{orphan}/notes.txt"]["output_path"]], b"note")
+        foreign = rows[f"(이전 포맷의 폴더 {earlier.clusters[0]})/old.jpg"]
+        self.assertEqual((foreign["status"], foreign["size"], foreign.get("output_path")), ("deleted-earlier-format", 700, None))
+        self.assertEqual((stats["fat_orphan_folders"], stats["fat_foreign_folders"], stats["deleted_files"]), (1, 1, 2))
+
+    def test_an_entry_left_by_a_rename_is_not_a_deleted_file(self) -> None:
+        volume = FatBuilder(16, 5000)
+        body = content(900, 1)
+        placed = volume.add(volume.root, "계약서.hwp", body)
+        volume.add(volume.root, "이전 이름.hwp", body, clusters=placed.clusters, deleted=True)
+        result = self.extract(volume.image())
+        self.assertEqual(self.files(), {"계약서.hwp": body})
+        self.assertEqual(self.log()["이전 이름.hwp"]["current_path"], "계약서.hwp")
+        self.assertEqual((result["stats"]["deleted_moved"], result["stats"]["deleted_overwritten"]), (1, 0))
+
+    def test_content_behind_a_volume_label_entry_is_extracted(self) -> None:
+        volume = FatBuilder(16, 5000)
+        folder = volume.mkdir(volume.root, "sub")
+        for place, name in ((volume.root, b"MY CARD    "), (folder, b"HIDDEN  DLL")):
+            volume.add(place, name, b"hidden " + name).patch(11, "<B", 0x08)
+        result = self.extract(volume.image())
+        self.assertEqual(result["volume_name"], "MY CARD")
+        self.assertEqual(self.files(), {"MY CARD": b"hidden MY CARD    ", "sub/HIDDEN.DLL": b"hidden HIDDEN  DLL"})
+        self.assertIn("볼륨 이름 항목 2개", "\n".join(e01_native.fat_extraction_notes(result["fat_extraction"], result["stats"])))
+
+    def test_short_names_keep_the_case_their_entry_records(self) -> None:
+        volume = FatBuilder(16, 5000)
+        for flags, name in ((0x18, b"SUMMER  TXT"), (0x08, b"WINTER  TXT"), (0x10, b"SPRING  TXT")):
+            volume.add(volume.root, name, b"x").patch(12, "<B", flags)
+        self.extract(volume.image())
+        self.assertEqual(set(self.files()), {"summer.txt", "winter.TXT", "SPRING.txt"})
 
     def test_damaged_chains_cost_their_entry_only(self) -> None:
         volume = FatBuilder(16, 5000)
@@ -285,7 +352,7 @@ class ExfatTests(ExtractionCase):
         self.assertEqual(rows["nozone.txt"]["modified"], "2024-05-01T12:34:56.500000")
         self.assertEqual(result["stats"]["fat_zoneless_time_files"], 1)
 
-    def test_deleted_entries_need_a_valid_checksum(self) -> None:
+    def test_deleted_entries_need_a_valid_checksum_or_name_hash(self) -> None:
         volume = ExfatBuilder(600)
         body = content(9000, 3)
         volume.add(volume.root, "지운 사진.jpg", body, deleted=True)
@@ -293,7 +360,7 @@ class ExfatTests(ExtractionCase):
         chained = content(3 * 4096, 4)
         volume.add(volume.root, "chained.bin", chained, clusters=[far[8], far[1], far[5]], deleted=True)
         damaged = volume.add(volume.root, "damaged.bin", b"d", deleted=True)
-        damaged.patch(33, "<B", 0)
+        damaged.patch(32 + 4, "<H", 0)
         folder = volume.mkdir(volume.root, "지운 폴더", deleted=True)
         volume.add(folder, "안쪽.txt", b"inner", deleted=True)
         result = self.extract(volume.image())
@@ -310,6 +377,25 @@ class ExfatTests(ExtractionCase):
                 "지운 폴더/안쪽.txt": "contiguous-recorded",
             },
         )
+
+    def test_a_deleted_set_changed_after_its_checksum_keeps_its_name_and_times(self) -> None:
+        volume = ExfatBuilder(600, label="Authorized USB")
+        lock = volume.add(volume.root, "~$보고서 Draft.docx", b"owner" * 33, deleted=True)
+        lock.patch(32 + 20, "<I", 0)
+        result = self.extract(volume.image())
+        row = self.log()["~$보고서 Draft.docx"]
+        self.assertEqual((row["status"], row["size"]), ("deleted-location-lost", 165))
+        self.assertEqual(row["modified"], "2024-05-01T12:34:56.500000+09:00")
+        self.assertEqual((result["volume_name"], result["stats"]["errors"]), ("Authorized USB", 0))
+
+    def test_a_folder_no_entry_leads_to_is_found_by_its_checksums(self) -> None:
+        volume = ExfatBuilder(600)
+        folder = volume.mkdir(volume.root, "사진", deleted=True)
+        volume.add(folder, "a.jpg", content(9000, 3), deleted=True)
+        del volume.root.entries[96:]
+        self.extract(volume.image())
+        row = self.log()[f"(이름 없는 삭제 폴더 {folder.clusters[0]})/a.jpg"]
+        self.assertEqual(self.files()[row["output_path"]], content(9000, 3))
 
     def test_damaged_entries_cost_themselves_only(self) -> None:
         volume = ExfatBuilder(600)
@@ -396,7 +482,7 @@ class ImageRouteTests(ExtractionCase):
             source, self.base / "stage", tool_resolver=no_tools, on_progress=lambda stats: progress.append(stats["files"])
         )
         self.assertEqual((result.extract_dir / KOREAN).read_bytes(), content(20_000, 2))
-        self.assertEqual(progress, [1])
+        self.assertEqual(set(progress), {1})
         manifest = result.recovered_root_manifest
         self.assertEqual(manifest["engine"], "pyewf+rapid-fat(python)")
         self.assertEqual(manifest["native_extraction_stats"]["files"], 1)
@@ -436,6 +522,56 @@ class ImageRouteTests(ExtractionCase):
         self.assertEqual([path.name for path in result.extract_dir.iterdir()], ["kept.bin"])
         self.assertTrue(any("벗어난 항목 2개" in warning for warning in result.warnings))
         self.assertTrue(result.split_part_warnings)
+
+    def test_logical_drives_of_an_extended_partition_can_be_extracted(self) -> None:
+        volumes = []
+        for number in range(3):
+            volume = FatBuilder(16, 5000)
+            volume.add(volume.root, f"drive {number}.txt", b"x")
+            volumes.append(volume.image())
+        source = self.base / "disk.raw"
+        source.write_bytes(extended_mbr(volumes[0], volumes[1:]))
+        with contextlib.closing(RawMediaHandle(source)) as handle:
+            rows, _size = e01_native.native_partition_table(handle)
+        sectors = len(volumes[0]) // 512
+        self.assertEqual([row["start_sector"] for row in rows], [64, 128 + sectors, 192 + 2 * sectors])
+        for number, row in enumerate(rows):
+            result = extract_raw_image_to_directory(
+                source, self.base / f"stage{number}", partition_start_sector=row["start_sector"], tool_resolver=no_tools
+            )
+            self.assertEqual([path.name for path in result.extract_dir.iterdir()], [f"drive {number}.txt"])
+
+    def test_the_run_lists_deleted_files_as_deleted_with_their_times(self) -> None:
+        volume = FatBuilder(16, 5000)
+        folder = volume.mkdir(volume.root, b"DCIM".ljust(11))
+        volume.add(folder, "지금.jpg", b"now")
+        volume.add(folder, "지운 사진.jpg", content(900, 2), deleted=True)
+        lost = volume.add(folder, "덮인 문서.docx", content(900, 3), deleted=True)
+        volume.add(folder, "새 파일.docx", b"new", clusters=lost.clusters[:1], moment=STAMP + dt.timedelta(hours=1))
+        source = self.base / "card.raw"
+        source.write_bytes(volume.image())
+        root = extract_raw_image_to_directory(source, self.base / "stage", tool_resolver=no_tools).extract_dir
+        payload = run_files_scan(root, inventory_all_files=True)
+        rows = {Path(row["path"]).name.partition("-")[2] or Path(row["path"]).name: row for row in payload["candidates"]}
+        self.assertEqual(
+            {name: (row["is_deleted"], row["recovery"]["deletion_state"], row["recovery"]["candidate_kind"]) for name, row in rows.items()},
+            {
+                "지금.jpg": (False, "allocated", "existing"),
+                "새 파일.docx": (False, "allocated", "existing"),
+                "지운 사진.jpg": (True, "deleted", "deleted-entry"),
+                "덮인 문서.docx": (True, "deleted", "partial-corrupt"),
+            },
+        )
+        for name in ("지운 사진.jpg", "덮인 문서.docx"):
+            row = rows[name]
+            self.assertEqual(row["recovery"]["original_relative_path"], f"DCIM/{name}")
+            self.assertEqual(
+                (row["fs_modified_at"], row["fs_accessed_at"], row["fs_timezone"], row["size"]),
+                ("2024-05-01T12:34:56", "2024-05-01", "local-unknown", 900),
+            )
+        events = [event for event in extract_file_events(payload, root) if "지운 사진" in event["path"]]
+        self.assertEqual({(event["timezone"], event["details"]["is_deleted"]) for event in events}, {("local-unknown", True)})
+        self.assertIn("날짜만 기록됨", next(event["summary"] for event in events if event["timestamp_kind"] == "accessed"))
 
     def test_raw_ntfs_runs_without_sleuth_kit(self) -> None:
         if e01_native.ntfs_engine_choice()[0] is None:

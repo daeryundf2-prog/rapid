@@ -46,7 +46,7 @@ REQUEST_VALUE = r"\s*\(?\s*request\b"
 EXECUTION_PRIMITIVES = {
     name: re.compile(pattern, re.IGNORECASE)
     for name, pattern in (
-        ("eval", rf"\beval(?:\s*\((?!\s*([\"'])[\w.\[\] ]+\1\s*[,)])|{REQUEST_VALUE})"),
+        ("eval", rf"(?<!databinder\.)\beval(?:\s*\((?!\s*([\"'])[\w.\[\] ]+\1\s*[,)])|{REQUEST_VALUE})"),
         ("execute", rf"(?<![\w.>])execute{REQUEST_VALUE}|\bexecuteglobal\b"),
         ("assert", r"(?<![\w.>])assert\s*\("),
         ("system", r"(?<![\w.>])system\s*\("),

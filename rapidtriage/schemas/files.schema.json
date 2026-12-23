@@ -569,6 +569,9 @@
               "null"
             ]
           },
+          "fs_timezone": {
+            "type": "string"
+          },
           "attributes": {
             "type": "array"
           },

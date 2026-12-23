@@ -255,12 +255,16 @@ class UsnBasicInfoChange(_UsnMftJoin):
 
 @register("ntfs.time_inversion")
 class TimeInversion(Rule):
-    """$SI Modified earlier than $SI Created (typical of copies, also of manipulation)."""
+    """$SI Modified earlier than $SI Created (typical of copies, also of manipulation).
+
+    The $MFT rows of the collector are an inventory of the volume, where a third of the files can be such copies; its
+    ``mft-file`` row holds their number.
+    """
 
     selector = MFT_ROWS
 
     def apply(self, row: RowView, ctx: FlagContext) -> RuleResult | None:
-        if row_source(row) != "mft":
+        if row_source(row) != "mft" or (row.collection == "artifacts" and row.text("parser") != IMPORT_PARSER):
             return None
         times = mft_times(row)
         created, modified = times["si_created_at"], times["si_modified_at"]

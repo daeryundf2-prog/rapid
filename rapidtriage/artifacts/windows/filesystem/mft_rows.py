@@ -37,7 +37,7 @@ from .mft_records import (
     repaired_mft_blob,
     unreadable_mft_slots,
 )
-from .mft_timestamps import mft_timestamp_stomping_analysis
+from .mft_timestamps import mft_timestamp_stomping_analysis, si_modified_before_created
 from .review import (
     mft_full_parser_profile,
     ntfs_commercial_uplift_evidence,
@@ -132,6 +132,7 @@ def build_mft_inventory_record(
             "record_validation_counts": record_validation_counts,
             "sequence_validation_counts": count_values(sequence_statuses),
             "timestamp_validation_counts": count_values(timestamp_statuses),
+            "si_modified_before_created_count": sum(map(si_modified_before_created, mft_records)),
             "native_attribute_type_counts": attribute_type_counts,
             "record_header_samples": mft_records[:50],
             "extracted_string_count": len(strings),
