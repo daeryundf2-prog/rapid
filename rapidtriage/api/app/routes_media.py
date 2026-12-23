@@ -5,6 +5,7 @@ from __future__ import annotations
 import mimetypes
 import sqlite3
 from pathlib import Path
+from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from fastapi.responses import (
@@ -48,6 +49,11 @@ from .image import (
     build_image_gallery_page,
     build_source_ocr_queue,
     build_source_ocr_translation_package,
+)
+from .mailbox_items import (
+    MailboxItemFile,
+    describe_mailbox_item,
+    refuse_omitted_attachment,
 )
 from .media import (
     build_media_cue_package,
@@ -168,6 +174,8 @@ def source_preview(store: RunJobStore, run_id: str, path: str, row_ref: Analysis
         entry = resolve_allowed_source_target(store, run_id, path, **row_ref)
         if isinstance(entry, ArchiveEntry):
             return build_archived_source_api_preview(run_id, entry.archive_path, entry.entry_name)
+        if isinstance(entry, MailboxItemFile):
+            return describe_mailbox_item(build_source_preview(run_id, entry), entry)
     source_path = resolve_allowed_source_file(store, run_id, path, allow_directory=True, **row_ref)
     if source_path.is_dir():
         return build_directory_preview(run_id, source_path)
@@ -208,13 +216,17 @@ def _register_content_routes(router: APIRouter, store: RunJobStore) -> None:
         row_ref: AnalysisRowRef = Depends(analysis_row_ref),
         range_header: str | None = Header(default=None, alias="Range"),
     ) -> Response:
-        """The original's bytes as a download; an `archive.zip::entry` path streams that member, ranges included."""
+        """The original's bytes as a download; an `archive.zip::entry` path streams that member, ranges included,
+        and a `mail.pst::folder/0x200024` path gives the item as a mail rebuilt from its properties."""
         source = resolve_allowed_source_target(store, run_id, path, **row_ref)
         if isinstance(source, ArchiveEntry):
             response = archive_entry_response(source, range_header)
             if source_file_media_type(source.name) == "application/octet-stream":
                 response.headers["content-type"] = "application/octet-stream"
             return response
+        if isinstance(source, MailboxItemFile):
+            disposition = f"attachment; filename*=UTF-8''{quote(source.name)}"
+            return Response(content=source.data, media_type="message/rfc822", headers={"Content-Disposition": disposition})
         return FileResponse(source, filename=source.name, media_type=source_file_media_type(source.name))
 
 
@@ -366,6 +378,8 @@ def _register_media_routes(router: APIRouter, store: RunJobStore) -> None:
         source_path = resolve_allowed_source_target(store, run_id, path, **row_ref)
         if isinstance(source_path, ArchiveEntry):
             source_path = entry_in_memory(source_path)
+        elif isinstance(source_path, MailboxItemFile):
+            refuse_omitted_attachment(source_path, attachment_index)
         suffix = source_path.suffix.lower()
         if suffix not in {".eml", ".mbox"}:
             raise HTTPException(status_code=400, detail="source file is not a supported EML/MBOX email preview")
