@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 from pathlib import Path
 
+from ....core.evidence_volumes import windows_root_notes
 from ....core.models import ArtifactRecord
 from ..pca import collect_pca_text_files
 from .amcache import collect_native_amcache_hives
@@ -29,6 +30,7 @@ class WindowsExecutionProvider:
         return True
 
     def collect(self, root: Path) -> Iterable[ArtifactRecord]:
+        self.collection_notes = windows_root_notes(root)
         records = [
             *collect_execution_reg_exports(root),
             *collect_native_amcache_hives(root),

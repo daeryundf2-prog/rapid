@@ -7,6 +7,7 @@ from collections.abc import Iterable
 from pathlib import Path
 
 from ....core.appid import appid_candidates
+from ....core.evidence_volumes import windows_volumes
 from ..common import iter_windows_user_homes
 from ..filesystem import extract_utf16_strings
 from .constants import RECENT_ROOT
@@ -61,8 +62,11 @@ def iter_appid_executable_paths(root: Path) -> Iterable[str]:
     전체 경로다 — 바로가기가 없어도 남는다.
     """
     yield from iter_appid_shortcut_targets(root)
-    yield from iter_appid_prefetch_paths(root)
-    yield from iter_appid_amcache_paths(root)
+    volumes = windows_volumes(root)
+    for volume in volumes:
+        yield from iter_appid_prefetch_paths(volume.path)
+    for volume in volumes:
+        yield from iter_appid_amcache_paths(volume.path)
 
 
 def iter_appid_shortcut_targets(root: Path) -> Iterable[str]:
@@ -134,12 +138,13 @@ def iter_appid_amcache_paths(root: Path) -> Iterable[str]:
 
 def iter_appid_source_shortcuts(root: Path) -> Iterable[Path]:
     """AppID 역매칭에 쓸 바로가기: 시작 메뉴·바탕화면 등 설치된 앱을 가리키는 것들."""
-    start_menu = root / "ProgramData" / "Microsoft" / "Windows" / "Start Menu"
-    if start_menu.is_dir():
-        yield from sorted(
-            (path for path in start_menu.rglob("*.lnk") if path.is_file()),
-            key=lambda item: str(item).lower(),
-        )
+    for volume in windows_volumes(root):
+        start_menu = volume.path / "ProgramData" / "Microsoft" / "Windows" / "Start Menu"
+        if start_menu.is_dir():
+            yield from sorted(
+                (path for path in start_menu.rglob("*.lnk") if path.is_file()),
+                key=lambda item: str(item).lower(),
+            )
     for user_root in iter_windows_user_homes(root):
         recent_root = user_root.joinpath(*RECENT_ROOT)
         for candidate in iter_profile_shortcuts(user_root, recent_root):

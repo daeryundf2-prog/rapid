@@ -8,6 +8,7 @@ import stat
 from collections.abc import Iterator
 from pathlib import Path
 
+from ..core.evidence_volumes import unix_volume_roots
 from ..core.models import ArtifactRecord
 from ..core.sqlite_snapshot import open_sqlite_snapshot, sqlite_snapshot_reference
 from .macos import isoformat_from_macos_absolute
@@ -46,13 +47,17 @@ class KnowledgeCProvider:
         root = root.absolute()
         if root.is_symlink():
             return
-        yield from _collect_database(root, root / SYSTEM_DB, "system", "system")
-        users = root / "Users"
+        for volume in unix_volume_roots(root):
+            yield from self.collect_volume(root, volume)
+
+    def collect_volume(self, root: Path, volume: Path) -> Iterator[ArtifactRecord]:
+        yield from _collect_database(root, volume / SYSTEM_DB, "system", "system")
+        users = volume / "Users"
         if not users.is_symlink() and users.is_dir():
             for home in sorted(users.iterdir()):
                 if not home.is_symlink() and home.is_dir():
                     yield from _collect_database(root, home / USER_DB, "user", home.name)
-        else:
+        elif volume == root:
             # The selected evidence may itself be an extracted home directory.
             yield from _collect_database(root, root / USER_DB, "user", root.name)
 

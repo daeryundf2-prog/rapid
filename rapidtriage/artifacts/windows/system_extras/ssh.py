@@ -11,6 +11,7 @@ from collections.abc import Iterable
 from pathlib import Path
 from urllib.parse import unquote_to_bytes
 
+from ....core.evidence_volumes import windows_volumes
 from ....core.models import ArtifactRecord
 from ..._shared import guarded_records, read_prefix
 from ..common import iter_windows_user_homes
@@ -138,8 +139,9 @@ def collect_ssh_files(root: Path, provider: str) -> Iterable[ArtifactRecord]:
         yield from guarded_records(provider, ssh_dir, _ssh_directory(ssh_dir, provider, user=home.name, scope="user"))
         ini = home.joinpath(*APPDATA_ROAMING, "WinSCP.ini")
         yield from guarded_records(provider, ini, _home_winscp(ini, provider, user=home.name))
-    program_ssh = root / "ProgramData" / "ssh"
-    yield from guarded_records(provider, program_ssh, _ssh_directory(program_ssh, provider, user="", scope="machine"))
+    for volume in windows_volumes(root):
+        program_ssh = volume.path / "ProgramData" / "ssh"
+        yield from guarded_records(provider, program_ssh, _ssh_directory(program_ssh, provider, user="", scope="machine"))
 
 
 def _home_winscp(ini: Path, provider: str, *, user: str) -> Iterable[ArtifactRecord]:

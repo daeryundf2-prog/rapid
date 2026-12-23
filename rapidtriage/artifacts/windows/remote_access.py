@@ -6,6 +6,7 @@ from pathlib import Path
 
 from ...core import collection_index
 from ...core.audit import compute_sha256
+from ...core.evidence_volumes import windows_root_notes
 from ...core.models import ArtifactRecord
 from .._shared import hashed_source_or_refusal, regex_candidates
 from .._walk import iter_evidence_paths, sorted_evidence_files
@@ -51,6 +52,7 @@ class WindowsRemoteAccessProvider:
         return True
 
     def collect(self, root: Path) -> Iterable[ArtifactRecord]:
+        self.collection_notes = windows_root_notes(root)
         yield from collect_rdp_config_files(root)
         yield from collect_rdp_cache_files(root)
         yield from collect_rdp_registry_exports(root)
