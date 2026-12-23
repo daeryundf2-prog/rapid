@@ -1,4 +1,4 @@
-"""Appointment and contact fields of a stored Outlook item ([MS-OXOCAL], [MS-OXOCNTC])."""
+"""Appointment, contact and task fields of a stored Outlook item ([MS-OXOCAL], [MS-OXOCNTC], [MS-OXOTASK])."""
 
 from __future__ import annotations
 
@@ -8,13 +8,14 @@ from ...core.filetime import filetime_to_datetime
 from ...core.pst import items as pst_items
 from ...core.pst.calendar import read_recurrence, time_zone_name
 from ...core.pst.errors import VALUE_UNREADABLE, PstError
-from ...core.pst.items import PstItem
+from ...core.pst.items import StoredItem
 from ...core.pst.ltp import split_multiple
 from ...core.pst.named import (
     PSETID_ADDRESS,
     PSETID_APPOINTMENT,
     PSETID_COMMON,
     PSETID_MEETING,
+    PSETID_TASK,
 )
 from .calendar import fallback_utc_offset
 from .constants import WINDOWS_TZ_NAMES
@@ -33,6 +34,9 @@ _PHONES = {
 }  # fmt: skip
 _EMAIL_ADDRESSES = (0x8083, 0x8093, 0x80A3)
 _LIST_MEMBERS = 0x8054
+_TASK_STATES = {0: "not-started", 1: "in-progress", 2: "complete", 3: "waiting", 4: "deferred"}
+_TASK_STATUS, _TASK_PERCENT, _TASK_START, _TASK_DUE, _TASK_COMPLETED = 0x8101, 0x8102, 0x8104, 0x8105, 0x810F
+_TASK_OWNER, _TASK_ASSIGNER = 0x811F, 0x8121
 
 
 def _local_offset(zone: str, moment: dt.datetime) -> dt.timedelta | None:
@@ -60,7 +64,7 @@ def _event_time(ticks: int, *, all_day: bool, zone: str) -> str:
     return iso(moment)
 
 
-def event_fields(item: PstItem) -> dict[str, object]:
+def event_fields(item: StoredItem) -> dict[str, object]:
     """An event of :func:`.records.calendar_record` from an appointment or a changed occurrence of one."""
     values = item.values
 
@@ -103,7 +107,7 @@ def event_fields(item: PstItem) -> dict[str, object]:
             event["rrule"] = recurrence.rule
             event["exdates"] = [{"time": date, "all_day": True, "timezone_status": "all-day"} for date in recurrence.deleted_dates]
         except PstError as exc:
-            item.ndb.problems.note(VALUE_UNREADABLE, f"{item.where} 반복 규칙: {exc}")
+            item.problems.note(VALUE_UNREADABLE, f"{item.where} 반복 규칙: {exc}")
     replaced = values.filetime(named(_REPLACED_TIME))
     if replaced:
         event["recurrence_id"] = {"time": _utc(replaced), "all_day": False, "timezone_status": "utc"}
@@ -115,7 +119,31 @@ def _utc(ticks: int) -> str:
     return iso(moment) if moment is not None else ""
 
 
-def contact_card(item: PstItem) -> dict[str, object]:
+def task_fields(item: StoredItem) -> dict[str, object]:
+    """State, dates, owner and progress of a task; what the task does not hold is left out."""
+    values = item.values
+
+    def named(number: int) -> int:
+        return item.named(PSETID_TASK, number)
+
+    def date(number: int) -> str:
+        # WHY: the format stores task dates as midnight in the user's own time zone, not in UTC ([MS-OXOTASK] 2.2.2.2.4, 2.2.2.2.5).
+        return _utc(values.filetime(named(number))).removesuffix("T00:00:00Z")
+
+    progress = values.real(named(_TASK_PERCENT))
+    fields: dict[str, object] = {
+        "task_status": _TASK_STATES.get(values.integer(named(_TASK_STATUS), -1), ""),
+        "task_start": date(_TASK_START),
+        "task_due": date(_TASK_DUE),
+        "task_completed": date(_TASK_COMPLETED),
+        "task_owner": values.text(named(_TASK_OWNER)),
+        "task_assigner": values.text(named(_TASK_ASSIGNER)),
+        "task_percent_complete": round(progress * 100) if progress is not None and 0 <= progress <= 1 else "",
+    }
+    return {key: value for key, value in fields.items() if value != ""}
+
+
+def contact_card(item: StoredItem) -> dict[str, object]:
     """A card of :func:`.records.contact_record`; a distribution list gives the addresses of its members."""
     values = item.values
     given, surname = values.text(0x3A06), values.text(0x3A11)
@@ -131,7 +159,7 @@ def contact_card(item: PstItem) -> dict[str, object]:
     }
 
 
-def _list_members(item: PstItem) -> list[str]:
+def _list_members(item: StoredItem) -> list[str]:
     """Addresses in the one-off entry ids of a distribution list ([MS-OXOCNTC] 2.2.2.2.2, [MS-OXCDATA] 2.2.5.1)."""
     found = item.values.raw(item.named(PSETID_ADDRESS, _LIST_MEMBERS))
     members: list[str] = []

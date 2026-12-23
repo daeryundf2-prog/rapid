@@ -50,7 +50,7 @@ ENTRY_KIND_SUFFIXES: dict[str, frozenset[str]] = {
             ".hwp", ".hwpx", ".odt", ".ods", ".odp", ".rtf", ".txt", ".csv", ".md",
         }
     ),
-    "email": frozenset({".eml", ".msg", ".pst", ".ost", ".mbox", ".emlx"}),
+    "email": frozenset({".eml", ".msg", ".oft", ".pst", ".ost", ".mbox", ".emlx"}),
     "executable": frozenset({".exe", ".dll", ".sys", ".msi", ".bat", ".cmd", ".ps1", ".vbs", ".js", ".scr"}),
     "database": frozenset({".db", ".sqlite", ".sqlite3", ".edb", ".mdb", ".accdb", ".realm"}),
 }

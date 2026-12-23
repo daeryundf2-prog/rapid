@@ -19,7 +19,7 @@ from ..pst.items import (
     PR_MESSAGE_SIZE,
     PR_MODIFICATION_TIME,
     Attachment,
-    PstItem,
+    StoredItem,
 )
 from ..pst.mail import item_text
 from ..pst.mailbox import MAIL_KINDS, MailboxItems, entry_name, item_kind
@@ -90,14 +90,14 @@ class MailboxScan:
         }
 
 
-def extract_item_text(item: PstItem, read_file: ReadFile, *, max_bytes: int, max_depth: int) -> DocumentText:
+def extract_item_text(item: StoredItem, read_file: ReadFile, *, max_bytes: int, max_depth: int) -> DocumentText:
     """The text of an item followed by the text of its attached documents and embedded messages."""
     texts, entries = _item_texts(item, read_file, max_bytes, max_depth)
     text = "\n\n".join(part for part in texts if part)
     return replace(finalize_document_text(text, method="outlook-item"), attachments=entries)
 
 
-def _item_texts(item: PstItem, read_file: ReadFile, max_bytes: int, depth: int) -> tuple[list[str], list[dict[str, object]]]:
+def _item_texts(item: StoredItem, read_file: ReadFile, max_bytes: int, depth: int) -> tuple[list[str], list[dict[str, object]]]:
     texts = [item_text(item, is_mail=item_kind(item.message_class) in MAIL_KINDS)]
     entries: list[dict[str, object]] = []
     for attachment in item.attachments:

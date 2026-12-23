@@ -10,6 +10,7 @@ from datetime import timezone
 from email import policy
 from email.message import EmailMessage
 from email.utils import getaddresses, parseaddr
+from pathlib import PurePath
 
 from ...core.mail_decoding import (
     MAIL_POLICY,
@@ -18,7 +19,9 @@ from ...core.mail_decoding import (
     part_content,
     raw_mail_date,
 )
+from ...core.pst.msg import MAX_ATTACHED_MSG_BYTES, MSG_SUFFIXES
 from .._shared import sha256_text
+from ..email_pst import enclosed_msg
 from .constants import (
     EMAIL_ATTACHMENT_PREVIEW_BYTES,
     ENCLOSED_MESSAGE_TYPES,
@@ -159,6 +162,8 @@ def _attachment_summaries(
         }
         if is_enclosed_message(part):
             entry.update(enclosed_message_summary(part.get_payload(0), raw, raw_offset, stored, depth=depth))
+        elif PurePath(str(entry["filename"])).suffix.lower() in MSG_SUFFIXES and 0 < len(payload) <= MAX_ATTACHED_MSG_BYTES:
+            entry.update(enclosed_msg(str(entry["filename"]), payload))
         attachments.append(entry)
     return attachments
 

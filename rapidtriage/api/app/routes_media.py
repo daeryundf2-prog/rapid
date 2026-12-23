@@ -15,6 +15,7 @@ from fastapi.responses import (
 
 from ...core.archive_entry import ArchiveEntry, ArchiveEntryError, list_archive_entries
 from ...core.jobs import RunJobStore
+from ...core.pst.errors import PstError
 from ...core.sqlite_wal import SqliteWalPreviewError, build_sqlite_wal_preview
 from .analyses import AnalysisRowRef, analysis_row_ref
 from .archive_entries import (
@@ -53,6 +54,8 @@ from .image import (
 from .mailbox_items import (
     MailboxItemFile,
     describe_mailbox_item,
+    is_msg_file,
+    msg_item_file,
     refuse_omitted_attachment,
 )
 from .media import (
@@ -376,13 +379,18 @@ def _register_media_routes(router: APIRouter, store: RunJobStore) -> None:
         include_content: bool = False,
     ) -> dict[str, object]:
         source_path = resolve_allowed_source_target(store, run_id, path, **row_ref)
-        if isinstance(source_path, ArchiveEntry):
-            source_path = entry_in_memory(source_path)
-        elif isinstance(source_path, MailboxItemFile):
-            refuse_omitted_attachment(source_path, attachment_index)
         suffix = source_path.suffix.lower()
+        if is_msg_file(source_path):
+            try:
+                source_path, suffix = msg_item_file(source_path), ".eml"
+            except (PstError, OSError) as exc:
+                raise HTTPException(status_code=422, detail=f"MSG 파일을 읽지 못했습니다: {exc}") from exc
+        elif isinstance(source_path, ArchiveEntry):
+            source_path = entry_in_memory(source_path)
+        if isinstance(source_path, MailboxItemFile):
+            refuse_omitted_attachment(source_path, attachment_index)
         if suffix not in {".eml", ".mbox"}:
-            raise HTTPException(status_code=400, detail="source file is not a supported EML/MBOX email preview")
+            raise HTTPException(status_code=400, detail="source file is not a supported EML/MBOX/MSG email preview")
         return build_email_attachment_package(
             run_id=run_id,
             source_path=source_path,

@@ -330,6 +330,7 @@ SIGNATURE_EXPECTED_KINDS_BY_EXTENSION: dict[str, frozenset[str]] = {
     ".xls": frozenset({"ole-cfb"}),
     ".ppt": frozenset({"ole-cfb"}),
     ".msg": frozenset({"ole-cfb"}),
+    ".oft": frozenset({"ole-cfb"}),
     ".msi": frozenset({"ole-cfb"}),
     ".hwp": frozenset({"ole-cfb", "hwp-v3"}),
     ".rar": frozenset({"rar"}),

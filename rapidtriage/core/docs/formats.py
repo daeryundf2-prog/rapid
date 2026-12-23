@@ -33,6 +33,7 @@ SUPPORTED_DOC_EXTS = {
     ".md",
     ".mbox",
     ".msg",
+    ".oft",
     ".odp",
     ".ods",
     ".odt",

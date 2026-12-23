@@ -33,7 +33,7 @@ SIGNATURE_RULES: tuple[dict[str, object], ...] = (
     {"id": "png", "extensions": (".png",), "magics": (b"\x89PNG\r\n\x1a\n",)},
     {"id": "jpeg", "extensions": (".jpg", ".jpeg"), "magics": (b"\xff\xd8\xff",)},
     {"id": "gif", "extensions": (".gif",), "magics": (b"GIF87a", b"GIF89a")},
-    {"id": "ole-cfb", "extensions": (".doc", ".xls", ".ppt", ".msg"), "magics": (b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1",)},
+    {"id": "ole-cfb", "extensions": (".doc", ".xls", ".ppt", ".msg", ".oft"), "magics": (b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1",)},
     {"id": "7z", "extensions": (".7z",), "magics": (b"7z\xbc\xaf\x27\x1c",)},
     {"id": "rar", "extensions": (".rar",), "magics": (b"Rar!\x1a\x07\x00", b"Rar!\x1a\x07\x01\x00")},
     {"id": "gzip", "extensions": (".gz", ".gzip", ".tgz"), "magics": (b"\x1f\x8b",)},

@@ -24,6 +24,7 @@ from ....core.docs import (
     redact_document_text,
 )
 from ....core.hash_cache import compute_hashes_fresh, hash_cache_assessment
+from ....core.pst.errors import PstError
 from ....core.source_reader import SourceReadError, build_source_locator
 from ....core.source_reader import (
     build_archived_source_preview as build_archived_source_read_preview,
@@ -40,6 +41,7 @@ from ..email import build_email_preview
 from ..helpers import dt_from_epoch, is_probably_binary, is_sqlite_candidate
 from ..hex import build_hex_preview
 from ..image import build_image_preview
+from ..mailbox_items import describe_rebuilt_mail, is_msg_file, msg_item_file
 from ..media import build_media_preview
 from ..previews import (
     build_json_preview,
@@ -228,6 +230,8 @@ def build_archived_source_api_preview(run_id: str, archive_path: Path, entry_nam
         mail = entry_in_memory(resolve_entry_or_raise(archive_path, displayed_entry))
         payload.update(build_email_preview(mail, suffix, run_id=run_id))
         payload["viewer_metadata"].update(entry_metadata)
+    if is_msg_file(entry_path) and _add_msg_preview(payload, run_id, resolve_entry_or_raise(archive_path, displayed_entry)):
+        payload["viewer_metadata"].update(entry_metadata)
     if suffix in {".json", ".jsonl", ".ndjson"} and preview.get("preview_type") == "text":
         # The entry's own text: the JSON builder masks it (and its parsed strings) and sets `redacted`.
         payload.update(build_json_preview_from_text(entry_text, suffix, path=entry_path))
@@ -238,6 +242,19 @@ def build_archived_source_api_preview(run_id: str, archive_path: Path, entry_nam
             }
         )
     return payload
+
+
+def _add_msg_preview(payload: dict[str, object], run_id: str, source: SourceFile) -> bool:
+    """Show the item of a .msg file as a mail; ``False``, with the reason in ``payload``, when it cannot be read."""
+    try:
+        held = msg_item_file(source)
+    except (PstError, OSError) as exc:
+        reason = f"MSG 파일을 메일로 읽지 못했습니다: {exc}"
+        payload["viewer_limitations"] = [reason, *payload["viewer_limitations"]]
+        return False
+    payload.update(build_email_preview(held, ".eml", run_id=run_id))
+    describe_rebuilt_mail(payload, held)
+    return True
 
 
 def build_source_preview(run_id: str, source_path: Path, *, max_chars: int = 20000) -> dict[str, object]:
@@ -290,6 +307,8 @@ def build_source_preview(run_id: str, source_path: Path, *, max_chars: int = 200
         return payload
     if suffix in {".eml", ".mbox"}:
         payload.update(build_email_preview(source_path, suffix, run_id=run_id))
+        return payload
+    if is_msg_file(source_path) and _add_msg_preview(payload, run_id, source_path):
         return payload
     if mime_type.startswith(("audio/", "video/")):
         payload.update(build_media_preview(source_path, mime_type=mime_type, run_id=run_id))

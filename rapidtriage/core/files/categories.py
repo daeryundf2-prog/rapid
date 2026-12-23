@@ -80,7 +80,7 @@ CATEGORY_RULES: dict[str, dict[str, tuple[str, ...]]] = {
         "qualifying_path_segments": (),
     },
     "emails": {
-        "extensions": (".eml", ".msg", ".pst", ".ost", ".mbox"),
+        "extensions": (".eml", ".msg", ".oft", ".pst", ".ost", ".mbox"),
         "names": (),
         "magics": (),
         "path_segments": ("mail", "outlook", "thunderbird"),

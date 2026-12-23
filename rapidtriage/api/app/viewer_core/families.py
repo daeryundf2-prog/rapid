@@ -6,6 +6,7 @@ from pathlib import Path
 from urllib.parse import quote
 
 from ....core.docs import SUPPORTED_DOC_EXTS
+from ....core.pst.msg import MSG_SUFFIXES
 from ..constants import (
     DOCUMENT_PREVIEW_MAX_BYTES,
     EMAIL_PREVIEW_MAX_BYTES,
@@ -24,7 +25,7 @@ def source_viewer_family(source_path: Path, *, suffix: str, mime_type: str) -> s
         return "json-structured-preview"
     if suffix == ".xml":
         return "xml-structured-preview"
-    if suffix in {".eml", ".mbox"}:
+    if suffix in {".eml", ".mbox"} | MSG_SUFFIXES:
         return "email-thread-preview"
     if mime_type.startswith(("audio/", "video/")):
         return "media-preview"

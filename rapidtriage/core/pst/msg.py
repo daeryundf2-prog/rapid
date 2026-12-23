@@ -265,8 +265,8 @@ class MsgItem(StoredItem):
         number = self.values.integer(PR_MESSAGE_CODE_PAGE)
         if number > 0 and number not in (1200, 1201):
             return CodePage(number, "message")
-        # WHY: the 8-bit strings of a .msg are in the code page of the saving PC; the Internet code page describes the
-        # body as it was sent ([MS-OXCMSG] 2.2.1.56.6), so the locale is asked first.
+        # WHY: in this format the Internet code page is that of the body as it was sent ([MS-OXPROPS] PidTagInternetCodepage), often
+        # UTF-8, while the 8-bit strings are in the encoding of the PC that saved the file; its locale says more about them.
         number = locale_code_page(self.values.integer(PR_LOCALE))
         if number:
             return CodePage(number, "locale")
@@ -298,7 +298,7 @@ class MsgItem(StoredItem):
 class MsgFile:
     """An opened .msg or .oft file: its one ``item`` and what of the file is damaged (``problems``)."""
 
-    def __init__(self, source: bytes | BinaryIO, *, problems: ProblemLog | None = None, where: str = "항목") -> None:
+    def __init__(self, source: bytes | BinaryIO, *, problems: ProblemLog | None = None, where: str = "MSG") -> None:
         self.problems = ProblemLog() if problems is None else problems
         try:
             ole = OleFile(source)
@@ -306,19 +306,19 @@ class MsgFile:
             raise PstFormatError("Outlook 항목 파일(.msg)이 아님: OLE 복합 문서가 아니거나 머리글이 손상됨") from exc
         root = ole.members()
         if _PROPERTIES not in root and not any(map(_VALUE.fullmatch, root)):
-            raise PstFormatError("Outlook 항목 파일(.msg)이 아님: 항목의 속성이 없음")
+            damage = f"({'; '.join(ole.problems[:3])})" if ole.problems else ""
+            raise PstFormatError(f"Outlook 항목 파일(.msg)이 아님: 항목의 속성이 없음{damage}")
         for text in ole.problems:
-            self.problems.note(FILE_STRUCTURE, f"{where}: {text}" if problems else text)
-        self.format_name = f"MSG ({ole.sector_size:,}-byte sectors)"
-        self.item = MsgItem(ole, 0, _FILE_HEADER, where, self.problems, self._names(ole, root))
+            self.problems.note(FILE_STRUCTURE, f"{where}: {text}")
+        self.item = MsgItem(ole, 0, _FILE_HEADER, where, self.problems, self._names(ole, root, where))
 
-    def _names(self, ole: OleFile, root: dict[str, int]) -> dict[tuple[uuid.UUID, int], int]:
+    def _names(self, ole: OleFile, root: dict[str, int], where: str) -> dict[tuple[uuid.UUID, int], int]:
         try:
             if _NAMES not in root:
                 raise PstError("이름 목록 저장소가 없음")
-            values = MsgProperties(ole, root[_NAMES], 0, "이름 목록", self.problems)
+            values = MsgProperties(ole, root[_NAMES], 0, f"{where} 이름 목록", self.problems)
             guids, entries = values.find(GUID_STREAM), values.find(ENTRY_STREAM)
         except PstError as exc:
-            self.problems.note(NAMED_PROPERTIES, f"{exc}")
+            self.problems.note(NAMED_PROPERTIES, f"{where}: {exc}")
             return {}
         return parse_name_map(guids[1] if guids else b"", entries[1] if entries else b"")

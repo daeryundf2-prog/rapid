@@ -15,7 +15,7 @@ from ..filetime import filetime_to_datetime
 from ..mail_decoding import MAIL_POLICY, parse_mail_date, raw_mail_date
 from . import items as props
 from .errors import PstError
-from .items import Attachment, PstItem
+from .items import Attachment, StoredItem
 from .mailbox import MAIL_KINDS, item_kind
 
 MAX_EML_DEPTH = 8
@@ -59,7 +59,7 @@ class MailHeaders:
         return self.submitted or self.delivered or parse_mail_date(raw_mail_date(self.parsed))
 
 
-def mail_headers(item: PstItem) -> MailHeaders:
+def mail_headers(item: StoredItem) -> MailHeaders:
     """The transport headers where the mail has them, else what Outlook stored in the item's own properties."""
     text = item.values.text
     raw = text(props.PR_TRANSPORT_HEADERS)
@@ -105,7 +105,7 @@ def mail_headers(item: PstItem) -> MailHeaders:
     )
 
 
-def item_text(item: PstItem, *, is_mail: bool) -> str:
+def item_text(item: StoredItem, *, is_mail: bool) -> str:
     """Searchable text: the headers and body of a mail; every stored text of an appointment, contact, note or task."""
     body = item.body()[0]
     if not is_mail:
@@ -123,7 +123,7 @@ def _one_line(value: str) -> str:
     return " ".join(re.sub(r"[\x00-\x1f\x7f]", " ", value).split())
 
 
-def to_message(item: PstItem, *, attachment_limit: int, depth: int = 0) -> EmailMessage:
+def to_message(item: StoredItem, *, attachment_limit: int, depth: int = 0) -> EmailMessage:
     """The item as a mail for the mail viewer: built from its properties, so it is no copy of the bytes once sent.
 
     An attachment that is over ``attachment_limit`` bytes, unreadable or not stored is an empty part whose

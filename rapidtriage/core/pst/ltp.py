@@ -121,6 +121,10 @@ class Values:
     def boolean(self, prop: int) -> bool:
         return self.integer(prop) != 0
 
+    def real(self, prop: int) -> float | None:
+        found = self.raw(prop)
+        return struct.unpack("<d", found[1])[0] if found is not None and found[0] == FLOAT64 and len(found[1]) == 8 else None
+
     def filetime(self, prop: int) -> int:
         found = self.raw(prop)
         return int.from_bytes(found[1], "little") if found is not None and found[0] == FILETIME and len(found[1]) == 8 else 0
