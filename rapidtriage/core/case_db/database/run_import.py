@@ -7,7 +7,7 @@ import json
 import os
 import sqlite3
 from collections.abc import Callable, Iterable, Mapping
-from contextlib import nullcontext
+from contextlib import AbstractContextManager, nullcontext
 from pathlib import Path
 
 from ...artifact_profiles import iter_artifact_output_row_views
@@ -35,6 +35,7 @@ from ..bulk_import import (
 )
 from ..citations import CitationAllocator, next_citation_id_for_connection
 from ..fts import (
+    batched_fts_rows,
     sync_fts_row_nfc,
 )
 from ..helpers import (
@@ -100,8 +101,11 @@ def _insert_artifact(
     parser_name: str,
     parser_version: str,
     confidence: float | None = None,
+    search_rows: list[tuple[object, ...]] | None = None,
 ) -> tuple[int, str]:
-    """Store one whole artifact row with its search index row; returns ``(artifact id, title)``."""
+    """Store one whole artifact row with its search index row; returns ``(artifact id, title)``.
+
+    ``search_rows`` (:func:`batched_fts_rows`) takes the index row instead."""
     title = artifact_title(artifact)
     summary = artifact_summary(artifact)
     data_json = json.dumps(artifact, ensure_ascii=False, sort_keys=True)
@@ -128,7 +132,10 @@ def _insert_artifact(
         ),
     )
     artifact_id = int(cursor.lastrowid)
-    sync_artifact_fts_nfc(connection, artifact_id, title, summary, data_json)
+    if search_rows is not None:
+        search_rows.append((artifact_id, normalize_nfc(title), normalize_nfc(summary), normalize_nfc(data_json)))
+    else:
+        sync_artifact_fts_nfc(connection, artifact_id, title, summary, data_json)
     return artifact_id, title
 
 
@@ -139,9 +146,16 @@ class RunImports:
         if self._import_progress is not None and (force or count % IMPORT_PROGRESS_INTERVAL == 0):
             self._import_progress(phase, count)
 
-    def _commit_periodically(self, connection: sqlite3.Connection, count: int, citations: CitationAllocator) -> None:
+    def _batched_fts_rows(
+        self, connection: sqlite3.Connection, source_table: str
+    ) -> AbstractContextManager[list[tuple[object, ...]] | None]:
+        """:func:`batched_fts_rows`, ``None`` for an import that commits between its rows and keeps its triggers."""
+        return batched_fts_rows(connection, source_table) if self._import_connection is not None else nullcontext()
+
+    def _commit_periodically(self, connection: sqlite3.Connection, count: int, *citations: CitationAllocator) -> None:
         if self._import_connection is None and count % IMPORT_COMMIT_INTERVAL == 0:
-            citations.flush()
+            for allocator in citations:
+                allocator.flush()
             connection.commit()
 
     def import_run_output(
@@ -405,7 +419,12 @@ class RunImports:
         )
         count = 0
         self._report_import("files", 0, force=True)
-        with self.connect() as connection, CitationAllocator(connection, case_id, "file") as citations:
+        with (
+            self.connect() as connection,
+            CitationAllocator(connection, case_id, "file") as citations,
+            CitationAllocator(connection, case_id, "hash") as hash_citations,
+            self._batched_fts_rows(connection, "file_record") as search_rows,
+        ):
             for row, inventory_only in rows:
                 if not isinstance(row, Mapping):
                     continue
@@ -459,7 +478,7 @@ class RunImports:
                         VALUES (?, ?, 'file_record', ?, 'file-content', ?, ?, ?)
                         """,
                         (
-                            next_citation_id_for_connection(connection, case_id, "hash"),
+                            hash_citations.next(),
                             case_id,
                             str(file_id),
                             algorithm,
@@ -468,14 +487,14 @@ class RunImports:
                         ),
                     )
                     self._hash_record_count += 1
-                sync_fts_row_nfc(
-                    connection,
-                    "file_record_fts",
-                    int(cursor.lastrowid),
-                    {"path": path, "extension": str(row.get("extension") or "")},
-                )
+                extension = str(row.get("extension") or "")
+                if search_rows is not None:
+                    recorded = " ".join(hashes.get(name) or "" for name in ("md5", "sha1", "sha256")).strip(" ")
+                    search_rows.append((file_id, normalize_nfc(path), normalize_nfc(extension), recorded))
+                else:
+                    sync_fts_row_nfc(connection, "file_record_fts", file_id, {"path": path, "extension": extension})
                 count += 1
-                self._commit_periodically(connection, count, citations)
+                self._commit_periodically(connection, count, citations, hash_citations)
                 self._report_import("files", count)
         return count
 
@@ -825,7 +844,11 @@ class RunImports:
         if not isinstance(indicator_rows, list) and not isinstance(scanner_rows, list):
             return 0
         count = 0
-        with self.connect() as connection, CitationAllocator(connection, case_id, "artifact") as citations:
+        with (
+            self.connect() as connection,
+            CitationAllocator(connection, case_id, "artifact") as citations,
+            self._batched_fts_rows(connection, "artifact") as search_rows,
+        ):
             for rows, to_artifact, default_type in (
                 (indicator_rows, indicator_artifact_row, "indicator"),
                 (scanner_rows, ioc_scanner_artifact_row, "indicator-ioc-scanner-hit"),
@@ -844,6 +867,7 @@ class RunImports:
                         artifact_type=str(artifact.get("artifact_type") or default_type),
                         parser_name=str(details.get("parser") or "rapidtriage-indicators"),
                         parser_version=str(details.get("parser_version") or "1"),
+                        search_rows=search_rows,
                     )
                     count += 1
                     self._commit_periodically(connection, count, citations)
