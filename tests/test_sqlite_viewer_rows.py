@@ -13,6 +13,7 @@ import tempfile
 import unittest
 from contextlib import closing
 from pathlib import Path
+from unittest import mock
 
 try:
     from fastapi import HTTPException
@@ -30,7 +31,9 @@ try:
         build_sqlite_table_page,
         search_sqlite_file,
         sqlite_wal_sidecar_info,
+        viewer_snapshot,
     )
+    from rapidtriage.api.app.sqlite import preview as sqlite_preview
     from rapidtriage.core.source_reader.search import (
         search_preview_text,
         search_sqlite_source,
@@ -187,6 +190,33 @@ class KeywordSearchTests(_DatabaseCase):
         matches, _ = search_plain_text_file(plain, ["needle"], limit=9, context=0)
         self.assertEqual([(m["line"], m["offset"], m["snippet"].strip(".")) for m in matches],
                          [(2, line_offsets[0], "Needle"), (2, line_offsets[1], "needle")])
+
+    def test_a_view_that_cannot_be_read_does_not_hide_the_other_tables(self) -> None:
+        """https://www.sqlite.org/lang_with.html: a recursive view without a stop never ends; a view of a dropped table fails."""
+        endless = "WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM n) SELECT x FROM n WHERE x < 0"
+        self.create(
+            "CREATE TABLE a_notes (body TEXT); INSERT INTO a_notes VALUES ('first'); CREATE TABLE gone (x);"
+            f"CREATE VIEW b_broken AS SELECT x FROM gone; CREATE VIEW c_endless AS {endless};"
+            "CREATE TABLE z_notes (body TEXT); INSERT INTO z_notes VALUES ('last'); DROP TABLE gone",
+        )
+        for request_seconds in (15.0, 0.2):
+            with (
+                self.subTest(request_seconds=request_seconds),
+                mock.patch.object(viewer_snapshot, "SQLITE_VIEWER_BUDGET_SECONDS", request_seconds),
+                mock.patch.object(sqlite_preview, "SQLITE_VIEWER_ROWS_SECONDS", 0.3),
+            ):
+                result = build_sqlite_preview(self.path)
+                self.assertEqual(result["preview_type"], "sqlite")
+                tables = {table["name"]: table for table in result["sqlite"]["tables"]}
+                self.assertEqual(
+                    [(name, table["rows_status"], table["row_count"]) for name, table in tables.items()][:3],
+                    [("a_notes", "read", 1), ("b_broken", "error", None), ("c_endless", "time-budget-exceeded", None)],
+                )
+                self.assertIn("gone", tables["b_broken"]["rows_error"])
+                self.assertIn("CREATE VIEW", tables["b_broken"]["schema_sql"])
+                self.assertEqual([row["values"] for row in tables["z_notes"]["rows"]], [{"body": "last"}])
+                recorded = result["sqlite"]["sqlite_preview_manifest"]["tables"]
+                self.assertEqual([table.get("rows_status") for table in recorded], [None, "error", "time-budget-exceeded", None])
 
     def test_every_column_with_text_affinity_is_searched(self) -> None:
         """https://www.sqlite.org/datatype3.html 3.1: CHAR, CLOB or TEXT anywhere in the type; Chromium's urls.url is LONGVARCHAR."""

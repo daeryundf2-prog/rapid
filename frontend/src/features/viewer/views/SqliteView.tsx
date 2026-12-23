@@ -162,7 +162,9 @@ export function SqliteView({ runId, preview, highlight, record }: SqliteViewProp
                     }}
                   >
                     <span>{item.name}</span>
-                    <small>{item.row_count ?? "?"}행</small>
+                    <small>
+                      {(item.rows_status ?? "read") === "read" ? `${item.row_count ?? "?"}행` : "읽지 못함"}
+                    </small>
                   </button>
                 </li>
               ))}
