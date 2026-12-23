@@ -42,6 +42,7 @@ export interface SqliteColumnDetail {
 export interface SqlitePreviewTable {
   name: string;
   row_count?: number | null;
+  rows_status?: "read" | "time-budget-exceeded" | "error";
   column_count?: number;
   columns?: string[];
   column_details?: SqliteColumnDetail[];

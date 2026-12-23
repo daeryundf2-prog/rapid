@@ -55,6 +55,15 @@ const sqlitePreview = (sidecar: Record<string, unknown> = {}) =>
   });
 
 describe("SqliteView", () => {
+  it("names a table whose rows were not read", () => {
+    installFetch({ "source-sqlite-table": tablePage });
+    const source = sqlitePreview();
+    source.sqlite?.tables?.push({ name: "loop", row_count: null, rows_status: "time-budget-exceeded" });
+    render(<SqliteView runId="r1" preview={source} />);
+    expect(screen.getByRole("button", { name: /loop/ }).textContent).toBe("loop읽지 못함");
+    expect(screen.getByRole("button", { name: /handles/ }).textContent).toBe("handles3행");
+  });
+
   it("lists tables and pages rows 200 at a time", async () => {
     const calls = installFetch({ "source-sqlite-table": tablePage });
     render(<SqliteView runId="r1" preview={sqlitePreview()} />);
