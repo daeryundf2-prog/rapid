@@ -262,7 +262,7 @@ class PathTextTests(unittest.TestCase):
 
         for text in UNC_FORMS:
             with self.subTest(text), self.assertRaises(HTTPException) as refused:
-                _extract_items(RunExtractRequest(rows=[{"path": text}]), [self.root])
+                _extract_items(RunExtractRequest(rows=[{"path": text}]), [self.root], str)
             self.assertEqual(refused.exception.status_code, 403)
         self.assertEqual(self.opened, [])
 

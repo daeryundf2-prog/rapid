@@ -5,7 +5,7 @@ from __future__ import annotations
 import datetime as dt
 import json
 import re
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -17,6 +17,7 @@ from ....core.extract import DEFAULT_EXTRACT_MANIFEST_NAME, ExtractError, run_ex
 from ....core.extract_zip import ExtractZipError, verified_extract_zip
 from ....core.jobs import RunJobStore, confined_run_output_dir
 from ....core.local_paths import lexically_within, names_remote_or_device
+from ....core.moved_run import evidence_locator
 from ..finished_runs import get_finished_job
 from ..helpers import allowed_source_roots, served_run_output_dir, server_actor
 from ..models import RunExtractRequest
@@ -26,7 +27,7 @@ EXTRACT_NAME_PATTERN = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 
 
 def _extract_items(
-    request: RunExtractRequest, roots: Sequence[Path]
+    request: RunExtractRequest, roots: Sequence[Path], locate: Callable[[str], str]
 ) -> tuple[list[dict[str, object]], dict[str, list[dict[str, str]]]]:
     """The files to extract and the selected records per file; a path outside ``roots`` is a 403."""
     items: list[dict[str, object]] = []
@@ -35,9 +36,10 @@ def _extract_items(
         raise HTTPException(status_code=422, detail="선택 행은 한 번에 10,000개까지 가능합니다.")
     for row in request.rows:
         # WHY: a path in an evidence row is compared by its spelling first and looked up only below a root of the run.
-        local = not names_remote_or_device(row.path) or any(lexically_within(row.path, str(root)) for root in roots)
+        path = locate(row.path)
+        local = not names_remote_or_device(path) or any(lexically_within(path, str(root)) for root in roots)
         try:
-            resolved = Path(row.path).expanduser().resolve() if local else None
+            resolved = Path(path).expanduser().resolve() if local else None
         except OSError as exc:
             raise HTTPException(status_code=400, detail=str(exc))
         if resolved is None or not any(resolved.is_relative_to(root) for root in roots):
@@ -59,7 +61,7 @@ def extract_rows(store: RunJobStore, run_id: str, request: RunExtractRequest) ->
     job = get_finished_job(store, run_id)
     output_dir = served_run_output_dir(job)
     roots = allowed_source_roots(job.summary, job=job)
-    items, requested = _extract_items(request, roots)
+    items, requested = _extract_items(request, roots, evidence_locator(job.summary))
     name = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%S%f")
     if request.output_name:
         if not EXTRACT_NAME_PATTERN.fullmatch(request.output_name):

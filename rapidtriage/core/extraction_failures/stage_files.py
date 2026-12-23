@@ -12,6 +12,7 @@ from pathlib import Path
 E01_EXTRACT_DIR_NAME = "fs"
 E01_LEGACY_EXTRACT_DIR_NAMES = ("filesystem",)
 E01_STAGE_STATUS_NAME = "rapidtriage-e01-stage-status.json"
+RAW_IMAGE_STAGE_STATUS_NAME = "rapidtriage-raw-image-stage-status.json"
 SYSTEM_DIR_NAME = "_system"
 DELETED_SWEEP_DIR = "_deleted_mft"
 """Folder below the extraction root that holds only deleted files, as ``<record>-<name>``."""

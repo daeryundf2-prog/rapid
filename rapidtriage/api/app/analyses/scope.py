@@ -10,6 +10,7 @@ from fastapi import HTTPException
 
 from ....core.jobs import RunJob, RunJobStore
 from ....core.local_paths import ANALYSIS_OUTPUT_ROOTS_ENV
+from ....core.moved_run import evidence_locator
 from ..helpers import allowed_source_roots, get_job, served_run_output_dir
 from .path_policy import (
     _root_forms,
@@ -40,20 +41,26 @@ class RunScope:
         source = self.summary.get("source")
         return source if isinstance(source, Mapping) else {}
 
+    def locate(self, recorded: str) -> str:
+        """Where a path the run recorded is now (its folder may have been moved)."""
+        return evidence_locator(self.summary)(recorded)
+
     def source_path(self) -> Path | None:
         value = self.source.get("source_path") or self.summary.get("root")
-        return Path(str(value)).expanduser().resolve() if value else None
+        return Path(self.locate(str(value))).expanduser().resolve() if value else None
 
     def scan_root(self) -> Path:
         for value in (self.summary.get("scan_scope_root"), self.source.get("analysis_root"), self.summary.get("root")):
             if isinstance(value, str) and value:
-                return Path(value).expanduser().resolve()
+                return Path(self.locate(value)).expanduser().resolve()
         raise AnalysisFailure("처리 작업 요약에 스캔 루트가 없습니다")
 
     def input_roots(self) -> list[Path]:
         run_inputs = [self.summary.get(key) for key in ("root", "scan_scope_root")]
         run_inputs += [self.source.get(key) for key in ("analysis_root", "source_path")]
         run_outputs = [self.summary.get("output_dir"), self.source.get("stage_dir")]
+        run_inputs = [self.locate(value) if isinstance(value, str) else None for value in run_inputs]
+        run_outputs = [self.locate(value) if isinstance(value, str) else None for value in run_outputs]
         inputs, outputs = confine_run_roots(_root_forms(run_inputs), _root_forms(run_outputs))
         roots = _root_forms([*inputs, *outputs, *allowed_source_roots(self.summary, job=self.job)])
         roots.extend(root for root in extra_analysis_roots() if root not in roots)
@@ -67,7 +74,7 @@ class RunScope:
 
     def resolve_input_path(self, raw: str, *, label: str) -> Path:
         """Resolve an input path option; 403 unless under the run's allowed roots."""
-        return confine_path(raw, self.input_roots(), label=label, scope=INPUT_SCOPE)
+        return confine_path(self.locate(raw), self.input_roots(), label=label, scope=INPUT_SCOPE)
 
     def resolve_output_path(self, raw: str, *, label: str) -> Path:
         """Resolve an output path option; 403 unless under the run output dir or server output roots."""

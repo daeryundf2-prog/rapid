@@ -15,9 +15,9 @@ from typing import NamedTuple
 
 from ....core.collection_index import scandir
 from ....core.collection_index.listing import _data_reparse_directory
-from ....core.disk_image.contract import RAW_IMAGE_STAGE_CHECKPOINT_NAME
 from ....core.e01.contract import E01_STAGE_CHECKPOINT_NAME
 from ....core.e01_native.output_names import _safe_component
+from ....core.extraction_failures.stage_files import RAW_IMAGE_STAGE_STATUS_NAME
 from ....core.link_safe_walk import info_is_link
 from .constants import SEARCH_EDB_PATH
 
@@ -124,7 +124,7 @@ def _folder_entries(directory: str) -> dict[str, os.DirEntry] | None:
 
 def _extraction_manifest(root: Path) -> Mapping[str, object] | None:
     """What the image extraction beside ``root`` recorded; ``None`` when the tree is not an extracted image."""
-    for name in (E01_STAGE_CHECKPOINT_NAME, RAW_IMAGE_STAGE_CHECKPOINT_NAME):
+    for name in (E01_STAGE_CHECKPOINT_NAME, RAW_IMAGE_STAGE_STATUS_NAME):
         checkpoint = root.parent / name
         if checkpoint.is_file():
             try:

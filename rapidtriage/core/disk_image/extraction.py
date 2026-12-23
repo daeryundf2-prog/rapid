@@ -35,6 +35,7 @@ from ..e01.external_extraction import run_e01_extraction_gap_stage
 from ..e01.workflow_records import sector_offset_arguments
 from ..e01_native import ExtractProgress, partition_gap_facts
 from ..extraction_failures import StreamRunner, default_stream_runner
+from ..extraction_failures.stage_files import RAW_IMAGE_STAGE_STATUS_NAME
 from ..failures import missing_tools_error
 from ..process_bounds import run_bounded_command
 from ..vsc import build_vsc_image_workflow_handoff
@@ -42,7 +43,6 @@ from .contract import (
     RAW_IMAGE_NATIVE_CAPABILITIES,
     RAW_IMAGE_REPORT_GRADE_BLOCKERS,
     RAW_IMAGE_REQUIRED_TOOLS,
-    RAW_IMAGE_STAGE_CHECKPOINT_NAME,
     RAW_IMAGE_STAGE_CHECKPOINT_VERSION,
     DiskImageExtractionError,
 )
@@ -345,7 +345,7 @@ def extract_raw_image_to_directory(
     stage.mkdir(parents=True, exist_ok=True)
     extract_dir.mkdir(parents=True, exist_ok=True)
 
-    checkpoint_path = stage / RAW_IMAGE_STAGE_CHECKPOINT_NAME
+    checkpoint_path = stage / RAW_IMAGE_STAGE_STATUS_NAME
     source_signature = raw_image_source_signature(image_paths)
     checkpoint = load_e01_stage_checkpoint(checkpoint_path)
     if raw_image_checkpoint_resume_ready(
