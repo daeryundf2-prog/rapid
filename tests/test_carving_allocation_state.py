@@ -26,7 +26,7 @@ class CarvedAllocationTests(unittest.TestCase):
     def setUp(self) -> None:
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
-        self.base = Path(temp.name)
+        self.base = Path(temp.name).resolve()
 
     def carve(self, root: Path, *names: str) -> dict[str, str]:
         for name in names:

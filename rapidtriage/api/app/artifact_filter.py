@@ -339,7 +339,7 @@ def kind_matches(
     ``scan_cap`` rows, more matches than the cache keeps, or the file changed during the scan)."""
     try:
         revision = open_file_revision(records_path)
-    except OSError:
+    except FileNotFoundError:
         return None
     key = (*key, revision)
     with _KIND_MATCH_LOCK:

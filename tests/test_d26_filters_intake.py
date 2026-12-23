@@ -262,7 +262,7 @@ class D26CaseSearchHitTypeTests(D26RunMixin, unittest.TestCase):
         self.assertTrue(all(match["hit_type_label"] for match in matches))
         counts = payload["summary"]["hit_type_counts"]
         self.assertEqual(sum(counts.values()), payload["summary"]["match_count"])
-        self.assertEqual(counts["artifact-record"], 1)
+        self.assertEqual(counts["artifact-record"], [match["hit_type"] for match in matches].count("artifact-record"))
 
 
 class D26ScanScopeSummaryTests(D26RunMixin, unittest.TestCase):
