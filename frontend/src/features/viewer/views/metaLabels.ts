@@ -628,6 +628,7 @@ export const META_KEYED_VALUE_LABELS: Record<string, Record<string, string>> = {
   detected_signature_kind: SIGNATURE_KINDS,
   expected_signature_kinds: SIGNATURE_KINDS,
   status: VALIDITY,
+  state: VALIDITY,
   signature_status: VALIDITY,
   metadata_status: VALIDITY,
   validation_status: VALIDITY,
@@ -691,8 +692,10 @@ export function metaValueLabel(value: unknown, key?: string): string | null {
     ?.split(".")
     .at(-1)
     ?.replace(/\[\d+\]$/, "");
-  const keyed = last ? META_KEYED_VALUE_LABELS[last]?.[value] : undefined;
+  const readings = last ? META_KEYED_VALUE_LABELS[last] : undefined;
+  const keyed = readings?.[value];
   if (keyed) return keyed;
+  if (readings && value.includes(", ")) return metaValueLabel(value.split(", "), key);
   if (last === "artifact_type" || last === "profile_ref") return artifactTypeLabel(value);
   const direct = META_VALUE_LABELS[value] ?? META_VALUE_LABELS[value.toLowerCase()];
   if (direct) return direct;

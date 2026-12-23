@@ -177,24 +177,32 @@ export function CaseWizard({
                 처리 작업은 시작하지 않습니다.
               </p>
             ) : null}
-            <table className="data-table dash-table" aria-label="증거 요약" style={{ whiteSpace: "nowrap" }}>
+            <table className="data-table dash-table" aria-label="증거 요약">
               <thead>
                 <tr>
-                  <th scope="col">증거 번호</th>
-                  <th scope="col">종류</th>
-                  <th scope="col">경로</th>
-                  <th scope="col">해시</th>
-                  <th scope="col">처리 작업</th>
+                  <th scope="col" style={{ whiteSpace: "nowrap" }}>
+                    증거 번호
+                  </th>
+                  <th scope="col" style={{ whiteSpace: "nowrap" }}>
+                    종류
+                  </th>
+                  <th scope="col" style={{ whiteSpace: "nowrap" }}>
+                    경로
+                  </th>
+                  <th scope="col" style={{ whiteSpace: "nowrap" }}>
+                    해시
+                  </th>
+                  <th scope="col" style={{ whiteSpace: "nowrap" }}>
+                    처리 작업
+                  </th>
                 </tr>
               </thead>
               <tbody>
                 {sortedDrafts.map((draft) => (
                   <tr key={draft.key}>
                     <td>{draft.evidenceNumber.trim()}</td>
-                    <td style={{ whiteSpace: "normal" }}>{EVIDENCE_TYPE_LABEL[draft.sourceType]}</td>
-                    <td className="mono break-all" style={{ whiteSpace: "normal" }}>
-                      {draft.path.trim()}
-                    </td>
+                    <td>{EVIDENCE_TYPE_LABEL[draft.sourceType]}</td>
+                    <td className="mono break-all">{draft.path.trim()}</td>
                     <td>
                       {draft.verifyHash ? (draft.expectedHash.trim() ? "기대값 비교" : "계산") : "안 함"}
                     </td>
