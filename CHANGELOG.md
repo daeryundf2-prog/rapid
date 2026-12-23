@@ -836,6 +836,8 @@
 ### Fixed
 
 - Rapid starts from a folder with Korean characters in its path on Python 3.11.
+- Opening, previewing and extracting a hit of the search index works again. The index stores paths from the evidence root (`\Users\…`),
+  and the server refused them as outside the evidence (403). `POST /search/query` rows also carry the full `source_path`.
 - One user folder that cannot be read no longer ends a collector: the next user is collected and
   the folder is reported.
 - Mails appear in the timeline. Mail headers and bodies stored as Korean bytes without a charset
