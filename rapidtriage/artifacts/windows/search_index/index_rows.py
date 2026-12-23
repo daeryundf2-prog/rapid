@@ -31,6 +31,7 @@ ROWS_PARSER_VERSION = "windows-search-index-rows-v2"
 PRESENT_FILE_LIMIT = 50_000
 _MAIL, _FILE, _PAGE, _NOTE = "mail", "file", "page", "note"
 _KIND_KO = {_MAIL: "메일", _FILE: "파일·폴더", _PAGE: "웹 페이지", _NOTE: "메모"}
+_NOT_CHECKED = Presence(None)
 _STORE_KIND = {"file": _FILE, "csc": _FILE, "iehistory": _PAGE, "winrt": _PAGE, "stickynotes": _NOTE}
 _STORE_KO = {
     "csc": "오프라인 파일 폴더", "iehistory": "방문 기록 폴더", "mapi15": "Outlook 폴더", "stickynotes": "메모 폴더",
@@ -44,7 +45,7 @@ class _Selection:
 
     tree: EvidenceTree
     kind: str = ""
-    presence: Presence = Presence(None)
+    presence: Presence = _NOT_CHECKED
     accepted: Counter[str] = field(default_factory=Counter)
     present_files: int = 0
     left_out: Counter[str] = field(default_factory=Counter)
@@ -150,8 +151,12 @@ def search_index_notes(path: Path, summary: Mapping[str, object]) -> list[str]:
             "(본문은 앞부분만, 메일함에는 이미 없을 수 있음)"
         )
     if summary["file_rows"]:
-        absent = f", 그중 {summary['files_absent_from_evidence']:,}개는 지금 증거에 없음" if summary["files_absent_from_evidence"] else ""
-        notes.append(f"{path.name}: 검색 색인에서 파일·폴더 {summary['file_rows']:,}개를 읽음{absent}")
+        note = f"{path.name}: 검색 색인에서 파일·폴더 {summary['file_rows']:,}개를 읽음"
+        if summary["files_absent_from_evidence"]:
+            note += f", 그중 {summary['files_absent_from_evidence']:,}개는 지금 증거에 없음"
+        if summary["files_presence_unknown"] and not summary["presence_unknown_reason_ko"]:
+            note += f", {summary['files_presence_unknown']:,}개는 있는지 확인하지 못함(다른 볼륨, 빈 폴더 등)"
+        notes.append(note)
         if summary["presence_unknown_reason_ko"]:
             notes.append(f"{path.name}: 색인의 파일이 지금 증거에 있는지 확인하지 못함({summary['presence_unknown_reason_ko']})")
     if summary["other_outlook_items"]:

@@ -9,7 +9,10 @@ from collections.abc import Callable
 from pathlib import Path
 from unittest import mock
 
-from rapidtriage.artifacts.windows.search_index import WindowsSearchIndexProvider, index_rows
+from rapidtriage.artifacts.windows.search_index import (
+    WindowsSearchIndexProvider,
+    index_rows,
+)
 from rapidtriage.core.e01.contract import E01_STAGE_CHECKPOINT_NAME
 from rapidtriage.core.timeline.detail_events import iter_artifact_detail_events
 from tests.test_search_index_mail import SENT, index_image, mail, packed, runs
@@ -22,6 +25,23 @@ MISSING, FILE = "windows-search-missing-file", "windows-search-indexed-file"
 
 def indexed(url: str, kind: str = "document", **values: object) -> dict[str, object]:
     return {"System_ItemUrl": url, "System_Kind": kind, **values}
+
+
+ITEMS = [
+    indexed("file:C:/Users/kim/Desktop/계획.docx"),
+    indexed(
+        "file:C:/Users/kim/Desktop/temp/unit price.xlsx",
+        System_Size=(2048).to_bytes(8, "big"),
+        System_Search_AutoSummary=packed(0, runs("단가표 초안")),
+    ),
+    indexed("file:C:/Users/KIM/Desktop", "folder"),
+    indexed("file:C:/Users/kim/Desktop/temp", "folder"),
+    indexed("file:C:/Users/lee/secret.txt"),
+    indexed("file:D:/backup/a.zip"),
+    indexed(f"csc://{SID}/server/share/b.pdf"),
+    indexed(f"csc://{SID}", "folder"),
+]
+HELD = (*SYSTEM, "Users/kim/Desktop/계획.docx")
 
 
 def collect(
@@ -56,24 +76,8 @@ def extracted(**stats: int) -> Callable[[Path], None]:
 
 
 class SearchIndexFileTests(unittest.TestCase):
-    ITEMS = [
-        indexed("file:C:/Users/kim/Desktop/계획.docx"),
-        indexed(
-            "file:C:/Users/kim/Desktop/temp/unit price.xlsx",
-            System_Size=(2048).to_bytes(8, "big"),
-            System_Search_AutoSummary=packed(0, runs("단가표 초안")),
-        ),
-        indexed("file:C:/Users/KIM/Desktop", "folder"),
-        indexed("file:C:/Users/kim/Desktop/temp", "folder"),
-        indexed("file:C:/Users/lee/secret.txt"),
-        indexed("file:D:/backup/a.zip"),
-        indexed(f"csc://{SID}/server/share/b.pdf"),
-        indexed(f"csc://{SID}", "folder"),
-    ]
-    HELD = (*SYSTEM, "Users/kim/Desktop/계획.docx")
-
     def test_a_volume_copy_names_the_files_that_are_gone(self) -> None:
-        rows, summary, notes = collect(self.ITEMS, held=self.HELD)
+        rows, summary, notes = collect(ITEMS, held=HELD)
 
         self.assertEqual(
             presence(rows),
@@ -97,7 +101,7 @@ class SearchIndexFileTests(unittest.TestCase):
         self.assertTrue(any("7개를 읽음, 그중 1개는 지금 증거에 없음" in note for note in notes), notes)
 
     def test_only_missing_files_reach_the_timeline(self) -> None:
-        rows, _summary, _notes = collect(self.ITEMS[:2], held=self.HELD)
+        rows, _summary, _notes = collect(ITEMS[:2], held=HELD)
         events = {
             row.artifact_type: [event["timestamp_kind"] for event in iter_artifact_detail_events(row.artifact_type, row.details)]
             for row in rows
@@ -107,19 +111,19 @@ class SearchIndexFileTests(unittest.TestCase):
 
     def test_an_extracted_image_answers_only_when_nothing_was_left_out(self) -> None:
         gone = "C:\\Users\\lee\\secret.txt"
-        whole, _summary, _notes = collect(self.ITEMS, held=self.HELD, prepare=extracted(files=9, errors=0, truncated=0))
+        whole, _summary, _notes = collect(ITEMS, held=HELD, prepare=extracted(files=9, errors=0, truncated=0))
         self.assertIs(presence(whole)[gone], False)
         self.assertIsNone(presence(whole)["C:\\Users\\kim\\Desktop\\temp"], "an extraction keeps no empty folder")
-        some_unread, _summary, _notes = collect(self.ITEMS, held=self.HELD, prepare=extracted(files=9, errors=3))
+        some_unread, _summary, _notes = collect(ITEMS, held=HELD, prepare=extracted(files=9, errors=3))
         note = next(row.details["presence_note_ko"] for row in some_unread if row.details.get("item_path") == gone)
         self.assertIn("추출하지 못한 항목이 3개", note)
         for prepare in (extracted(files=9, truncated=4), extracted(files=9, disk_space_skips=1), extracted()):
-            rows, summary, _notes = collect(self.ITEMS, held=self.HELD, prepare=prepare)
+            rows, summary, _notes = collect(ITEMS, held=HELD, prepare=prepare)
             self.assertEqual(set(presence(rows).values()), {None})
             self.assertTrue(summary["presence_unknown_reason_ko"])
 
     def test_a_triage_folder_and_an_index_out_of_place_claim_nothing(self) -> None:
-        rows, summary, notes = collect(self.ITEMS, held=self.HELD[1:])
+        rows, summary, notes = collect(ITEMS, held=HELD[1:])
         self.assertEqual((set(presence(rows).values()), summary["files_absent_from_evidence"]), ({None}, 0))
         self.assertTrue(any("일부 파일만 모은 증거" in note for note in notes), notes)
 
@@ -167,8 +171,8 @@ class SearchIndexFileTests(unittest.TestCase):
             text = "C:\\Users\\kim\\Desktop\\plan.docx".encode("utf-16-le")
             (volume / INDEX).write_bytes(b"\x00\x00\x00\x00\xef\xcd\xab\x89" + bytes(4000) + text + bytes(4000))
 
-        decoded, _summary, _notes = collect(self.ITEMS, held=self.HELD)
-        damaged, summary, _notes = collect(self.ITEMS, held=self.HELD, prepare=damage)
+        decoded, _summary, _notes = collect(ITEMS, held=HELD)
+        damaged, summary, _notes = collect(ITEMS, held=HELD, prepare=damage)
         self.assertEqual((candidates(decoded), summary["table_decoded"]), ([], False))
         self.assertTrue(candidates(damaged))
 

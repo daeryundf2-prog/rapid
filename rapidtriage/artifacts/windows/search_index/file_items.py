@@ -54,7 +54,7 @@ def indexed_file_path(item: IndexItem) -> str:
 
 def is_folder(item: IndexItem) -> bool:
     attributes = item.integer("System_FileAttributes")
-    # WHY: Windows 7 stores System_IsFolder as false for every folder.
+    # WHY: the Windows 7 index format stores System_IsFolder as false for every folder.
     return bool(attributes & _DIRECTORY) if attributes is not None else item.texts("System_Kind") == ["folder"]
 
 

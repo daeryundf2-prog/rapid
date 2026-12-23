@@ -48,7 +48,10 @@ export function systemLogSummary(type: string, details: Details, name: string): 
   if (type === "windows-search-missing-file" || type === "windows-search-indexed-file") {
     return {
       title: clip(firstStr(details, ["item_path", "file_name"]) ?? name),
-      detail: [type === "windows-search-missing-file" ? "지금 증거에 없는 파일" : "", clip(str(details.body_excerpt))]
+      detail: [
+        type === "windows-search-missing-file" ? "지금 증거에 없는 파일" : "",
+        clip(str(details.body_excerpt)),
+      ]
         .filter(Boolean)
         .join(" · "),
     };

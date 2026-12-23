@@ -604,9 +604,12 @@ The `manifest-windows-artifacts.json` sample also fixes the current artifact row
   - `usn-journal-file`
 - `windows-search-index`
   - `windows-search-index-entry`
-  - `email-message`, `email-attachment` (mail copies of the index: `recovery_method` `search-index`, `body_excerpt`, `index_item_id`, `index_gathered_at`, `source_locator`; the read counts are in `index_mail` of the database row)
+  - `email-message`, `email-attachment` (mail copies of the index: `recovery_method` `search-index`, `body_excerpt`, `index_item_id`, `index_gathered_at`, `source_locator`; the read counts are in `index_read` of the database row)
+  - `windows-search-missing-file`, `windows-search-indexed-file` (one file or folder of the index: `item_path`, `size`, `created_at`, `modified_at`, `accessed_at`, `index_gathered_at`, `owner`, `body_excerpt`; `present_in_evidence` is `false` for the first type and `true` or `null` with a reason in `presence_note_ko` for the second)
+  - `windows-search-indexed-page` (`url`, `title`, `visited_at` in UTC or `visited_local`, `visit_count`)
+  - `windows-search-indexed-note` (`body_excerpt`, `modified_at`)
   - `windows-search-edb-file`
-  - `windows-search-edb-pivot`
+  - `windows-search-edb-pivot` (this and the other candidates only when the table cannot be decoded)
   - `windows-search-edb-table-candidate`
   - `windows-search-index-summary`
 - `windows-remote-access`

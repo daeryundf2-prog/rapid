@@ -742,6 +742,7 @@ families:
   - key: page_list
     label: 목록
   - key: user_sid
+    semantic: account
     label: 사용자 SID
     format: sid
   aux_columns:
@@ -772,6 +773,7 @@ families:
   - key: note_app
     label: 앱
   - key: user_sid
+    semantic: account
     label: 사용자 SID
     format: sid
   aux_columns:

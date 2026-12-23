@@ -1,5 +1,5 @@
 {
- "version": "26933c7e7ecf56c3",
+ "version": "b8cebe0dec5ecfbb",
  "families": [
   {
    "id": "sam-account",
@@ -17244,6 +17244,7 @@
     },
     {
      "key": "user_sid",
+     "semantic": "account",
      "label": "사용자 SID",
      "format": "sid"
     }
@@ -17297,6 +17298,7 @@
     },
     {
      "key": "user_sid",
+     "semantic": "account",
      "label": "사용자 SID",
      "format": "sid"
     }

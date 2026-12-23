@@ -431,3 +431,24 @@ On 2026-12-23 `Windows.edb` and `sync_log.log` of the CFReDS Data Leakage PC ima
 - The answer sheet swaps the modified times of the two deleted files. The log lines it quotes give 2015-01-29 20:35:14 UTC for `happy_holiday.jpg` and 2015-01-30 16:49:20 UTC for `do_u_wanna_build_a_snow_man.mp3`; Rapid follows the log.
 - Property values of later indexes were compared with the reports in the SIDR repository (Apache-2.0): 19,175 of 19,175 for its Windows 11 `Windows.db`, 6,972 of 6,973 for its Windows 10 `Windows.edb`. The one difference is a summary cut in the middle of a character pair: SIDR writes a replacement character, Rapid the two bytes. Neither index holds mail, so mail rows of these versions are covered by synthetic tests only.
 - The log reader was also run on the Backup and Sync 3.38 log of the plaso repository (Apache-2.0): 17 events, no line in an unknown format.
+
+## Files, pages and notes in the Windows Search index
+
+On 2026-12-23 every item of the same `Windows.edb` was read as a row. The image was extracted with the built-in reader (80,997 files, 5 of them unreadable) and the paths were checked against the Sleuth Kit `fls -rpl` listing.
+
+| Check | Before | After |
+| --- | ---: | ---: |
+| File and folder items as rows | 0 of 364 | 364 of 364 |
+| Files of the index that `fls` does not list, marked 지금 증거에 없는 파일 | 0 of 28 | 28 of 28 |
+| Files that `fls` lists, marked missing by mistake | - | 0 of 241 |
+| Published Internet Explorer addresses of the index with their visit time | 0 of 46 | 46 of 46 |
+| Published Sticky Note text | 0 of 1 | 1 of 1 |
+| Values equal to dissect.esedb 3.18 (NIST index) | - | 4,916 of 4,916 |
+
+- Among the missing files are the seven secret project documents that were on the desktop, with the first 1,024 characters of their text.
+- Fifteen folders stay open because an extracted image keeps no empty folders: 12 are in `fls` and 3 are not.
+- In a folder that `tsk_recover` wrote, the same 28 files are marked, and 4 registry log files of zero bytes too, because that tool does not write empty files.
+- The published times are rounded to the second; Rapid's differ by at most one second.
+- The remaining items are 48 Outlook items (18 in mail rows, 30 folders) and 5 folders that stand for a store.
+- Three other public indexes agree as well: the plaso test file (3,868 of 3,868 values), the Windows 10 index of the SIDR repository (13,186 of 13,186) and the LoneWolf Windows 10 index (11,686 of 11,686), all with dissect.esedb. Against the SIDR reports, 10,342 of 10,343 values of file and page items agree; the one difference is the cut summary named above.
+- Summaries of Windows 7 indexes were not compared with dissect.esedb, which returns them packed.

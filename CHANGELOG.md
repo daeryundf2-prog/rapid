@@ -49,6 +49,14 @@
   이메일 사본(Windows 검색 색인), and say that they come from the index; the same mail in a PST or OST
   is not hidden and not matched. Calendar items and contacts of the index are counted, not listed.
   What could not be read of an index is counted in the notes of the collector.
+- Files and folders that Windows Search indexed are listed one by one instead of as text fragments:
+  path, size, created, modified and accessed time, time of indexing, owner, kind and the beginning of
+  the text. When the evidence is a whole volume, files that are no longer in it get a node of their
+  own, 지금 증거에 없는 파일, and only their times go on the timeline. Other volumes, folders left empty,
+  triage collections and incomplete extractions are not judged. Web pages (Internet Explorer, Edge)
+  and Sticky Notes of the index are listed too. Text fragments of `Windows.edb` appear only when its
+  table cannot be read. At most 50,000 files that the evidence still holds and 100,000 files in all
+  are listed per index, and the notes give the number left out.
 - The log of the older Google Drive client (`sync_log.log` of Google Drive and Backup and Sync, with
   rotated files) gives rows for account sign-in and sign-out, files appearing, renamed or deleted in
   the sync folder, finished uploads, downloads and deletions, share requests, and uploads without a

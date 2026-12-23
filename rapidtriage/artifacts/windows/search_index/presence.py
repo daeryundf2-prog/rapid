@@ -25,14 +25,14 @@ from .constants import SEARCH_EDB_PATH
 SYSTEM_FILES = (("Windows", "explorer.exe"), ("Windows", "System32", "kernel32.dll"), ("Windows", "System32", "ntoskrnl.exe"))
 SYSTEM_DRIVE = "C:"
 CACHED_FOLDERS = 1024
-# WHY: a copy of a live volume misses whole profiles (C:\\Users\\kim) and top folders its user could not open.
+# WHY: evidence copied from a live volume misses whole profiles (C:\Users\kim) and top folders its user could not open.
 PROFILE_DEPTH = 2
 ABSENT_KO = "지금 증거의 폴더에 이 경로가 없습니다. 지웠거나 옮겼거나 이름을 바꾼 파일일 수 있습니다."
 NO_VOLUME_KO = "색인이 원래 위치에 있지 않아 볼륨을 알 수 없음"
 OLD_WINDOWS_KO = "이전 Windows(Windows.old)의 색인이라 파일이 새 위치로 옮겨졌을 수 있음"
 PARTIAL_KO = "볼륨 전체가 아니라 일부 파일만 모은 증거"
 CUT_EXTRACTION_KO = "이미지 추출이 파일 수 상한이나 디스크 공간에 걸려 끝까지 되지 않음"
-EXTERNAL_EXTRACTION_KO = "외부 도구로 추출한 이미지라 빠진 파일이 있는지 알 수 없음"
+UNCOUNTED_EXTRACTION_KO = "이미지 추출 기록에 빠진 파일 수가 없어 알 수 없음"
 NO_EMPTY_FOLDERS_KO = "추출한 증거에는 빈 폴더가 남지 않음"
 NO_PROFILE_KO = "사용자 폴더나 최상위 폴더 전체가 복사되지 않은 증거"
 LINK_KO = "상위 폴더가 다른 위치를 가리키는 링크"
@@ -71,10 +71,10 @@ class EvidenceTree:
         if extraction is not None:
             stats = extraction.get("native_extraction_stats")
             if not isinstance(stats, Mapping):
-                self.unknown_ko = EXTERNAL_EXTRACTION_KO
+                self.unknown_ko = UNCOUNTED_EXTRACTION_KO
             elif any(stats.get(key) for key in ("truncated", "disk_space_skips", "depth_skips", "refused_reads")):
                 self.unknown_ko = CUT_EXTRACTION_KO
-            elif failed := int(stats.get("errors") or 0) + int(stats.get("name_collisions_unresolved") or 0):
+            elif failed := int(stats.get("errors") or 0) - int(stats.get("deleted_read_errors") or 0):
                 self.caveat_ko = f" 다만 이미지에서 추출하지 못한 항목이 {failed:,}개 있으니 원본 이미지에서 확인하십시오."
         elif os.path.ismount(root):
             self._lists_empty_folders = True
@@ -106,7 +106,7 @@ class EvidenceTree:
                 return Presence(False, ABSENT_KO + self.caveat_ko)
             if depth < len(parts):
                 info = entry.stat(follow_symlinks=False)
-                # WHY: OneDrive folders and the folders of an on-demand image tree carry reparse tags but hold their own files.
+                # WHY: OneDrive folders and those of an on-demand evidence tree carry reparse tags but hold their own files.
                 if info_is_link(info) and not _data_reparse_directory(info):
                     return Presence(None, LINK_KO)
                 directory = entry.path

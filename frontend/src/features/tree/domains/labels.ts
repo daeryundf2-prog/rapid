@@ -90,7 +90,7 @@ export const SEARCH_INDEX_MAIL_LABELS: Readonly<Record<string, string>> = {
   "email-message": "메일 사본(검색 색인)",
   "email-attachment": "메일 첨부 사본(검색 색인)",
 };
-/** Decoded items of the Windows Search index (artifacts/windows/search_index/file_items.py) → Korean. */
+// WHY: the missing files are a type of their own because the index is the only evidence left of them.
 export const SEARCH_INDEX_ITEM_LABELS: Readonly<Record<string, string>> = {
   "windows-search-missing-file": "지금 증거에 없는 파일(검색 색인)",
   "windows-search-indexed-file": "검색 색인의 파일·폴더",
