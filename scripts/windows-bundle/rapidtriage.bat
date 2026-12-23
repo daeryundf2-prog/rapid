@@ -1,2 +1,2 @@
 @echo off
-"%~dp0app\python\python.exe" -B -m rapidtriage %*
+"%~dp0app\python\python.exe" -P -B -m rapidtriage %*

@@ -1,5 +1,6 @@
 @echo off
 setlocal
+set "NoDefaultCurrentDirectoryInExePath=1"
 chcp 65001 >nul
 title RapidTriage
 set "BUNDLE_PYTHON=%~dp0app\python\python.exe"
