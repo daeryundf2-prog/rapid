@@ -1301,7 +1301,6 @@ def app_database_risk(
 
 def binary_hits_from_chunk(data: bytes, data_offset: int, seen: set[tuple[str, int, str]]) -> list[dict[str, object]]:
     hits: list[dict[str, object]] = []
-    lowered_data = data.lower()
     for term in KAKAO_TERMS:
         utf16_needles = {
             term.encode("utf-16le"),
@@ -1314,7 +1313,7 @@ def binary_hits_from_chunk(data: bytes, data_offset: int, seen: set[tuple[str, i
             if not needle:
                 continue
             start = 0
-            lowered = lowered_data if encoding == "ascii" else data
+            lowered = data.lower() if encoding == "ascii" else data
             search_needle = needle.lower() if encoding == "ascii" else needle
             while True:
                 index = lowered.find(search_needle, start)

@@ -47,6 +47,18 @@ RUN_PROCESS_MEMORY_BYTES = 300 * 1024 * 1024
 MINIMUM_RUN_MEMORY_BYTES = 2 * 1024 * 1024 * 1024
 
 
+# WHY: seconds with eight workers on the evidence of a Windows 7 image: 406, 377, 203, 126, 82, 79; every other
+# collector took 41 or less. One of these started last would run alone at the end.
+SLOWEST_COLLECTORS = (
+    "kakaotalk-memory", "windows-filesystem", "windows-registry", "kakaotalk-windows", "media-image", "memory-volatility",
+)
+
+
+def slowest_first(kind: str) -> int:
+    """Sort key of a worker process queue; collectors of no known length keep their order."""
+    return SLOWEST_COLLECTORS.index(kind) if kind in SLOWEST_COLLECTORS else len(SLOWEST_COLLECTORS)
+
+
 def run_memory_budget_bytes(memory_cap_bytes: int = 0) -> int:
     """Memory a run may plan to use with its workers: a quarter of the RAM, at least 2 GB, never more than
     the run's memory cap or what this PC has free now."""

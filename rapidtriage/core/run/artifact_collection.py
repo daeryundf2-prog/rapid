@@ -41,6 +41,7 @@ from .artifact_processes import (
     collect_in_worker,
     forward_reports,
     merge_scope_records,
+    slowest_first,
     worker_context,
     worker_process_count,
 )
@@ -227,6 +228,8 @@ class _ArtifactStage:
                 self._merge_delta(item, None, started_at=None, completed_at=None, duration_ms=0)
         if self.progress is not None:
             queue.sort(key=lambda item: self.progress.task_order(item.kind))
+        if self.use_processes:
+            queue.sort(key=lambda item: slowest_first(item.kind))
         while queue and self.use_processes:
             lost = self._drain_processes(queue, workers=self.max_workers)
             if lost and not self.worker_started:

@@ -74,7 +74,6 @@ ARTIFACT_ID_ENGINE_PROVENANCE_PREFIXES = (
 # reading it moves its access time, so two runs of one image never agree on these.
 COPY_HOST_TIME_KEYS: Mapping[str, frozenset[str]] = {
     "webshell_timeline_correlation": frozenset({"source_accessed_at", "source_metadata_changed_at"}),
-    "file_times": frozenset({"accessed_at", "changed_at"}),
 }
 """Per block of a row's ``details``: the members that hold the access or creation time of the file that was read."""
 

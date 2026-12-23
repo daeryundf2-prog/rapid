@@ -68,7 +68,6 @@ DEFAULT_MEMORY_SQLITE_MAX_CARVE_BYTES = 64 * 1024 * 1024
 DEFAULT_MEMORY_MESSAGE_RESIDUE_LIMIT = 200
 KEY_MATERIAL_SCAN_LIMIT = 256 * 1024 * 1024
 KEY_MATERIAL_CHUNK_SIZE = 1024 * 1024
-PK_PRAGMA_CHARACTERS = 86
 PK_PATTERN = re.compile(rb"(?<![A-Za-z0-9+/])([A-Za-z0-9+/]{86}==)([0-9]{3,20})(?![0-9A-Za-z+/])")
 DEVICEINFO_FIELDS = ("sys_uuid", "hdd_model", "hdd_serial")
 DEVICEINFO_FIELD_ALIASES = {
@@ -5786,20 +5785,9 @@ def scan_pk_candidates_from_file(path: Path) -> list[dict[str, object]]:
     return candidates[:20]
 
 
-def _pk_matches(data: bytes) -> Iterator[re.Match[bytes]]:
-    """``PK_PATTERN.finditer(data)``, tried only where ``==`` can close the 86 characters of a pragma."""
-    # WHY: the pattern alone tries every byte offset; bytes.find skips to the few places that can match.
-    padding = data.find(b"==", PK_PRAGMA_CHARACTERS)
-    while padding >= 0:
-        match = PK_PATTERN.match(data, padding - PK_PRAGMA_CHARACTERS)
-        if match is not None:
-            yield match
-        padding = data.find(b"==", padding + 1)
-
-
 def pk_candidates_from_bytes(data: bytes, data_offset: int, path: Path, *, encoding: str) -> list[dict[str, object]]:
     candidates: list[dict[str, object]] = []
-    for match in _pk_matches(data):
+    for match in PK_PATTERN.finditer(data):
         pragma = match.group(1).decode("ascii", errors="ignore")
         uid = match.group(2).decode("ascii", errors="ignore")
         pk_value = pragma + uid

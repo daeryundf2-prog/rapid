@@ -12,7 +12,6 @@ from rapidtriage.artifacts.memory.pivot_values import (
     fold_case,
     is_environment_block_value,
 )
-from rapidtriage.core.kakaotalk import PK_PATTERN, _pk_matches
 
 
 class ResidueScanShortcutTests(unittest.TestCase):
@@ -42,19 +41,6 @@ class ResidueScanShortcutTests(unittest.TestCase):
                 -1,
             )
             self.assertEqual(first_non_environment_index("cmd.exe", text, fold_case(text)), expected, text)
-
-    def test_pk_search_equals_the_pattern(self) -> None:
-        rng = random.Random(11)
-        found = 0
-        for _ in range(4000):
-            data = b"".join(
-                rng.choice([b"A" * 86, b"A" * 86 + b"==123", b"A" * 85, b"A", b"==", b"=", b"4", b"+", b" ", b"9" * 20])
-                for _ in range(rng.randrange(1, 14))
-            )
-            expected = [(match.span(), match.groups()) for match in PK_PATTERN.finditer(data)]
-            self.assertEqual([(match.span(), match.groups()) for match in _pk_matches(data)], expected, data)
-            found += len(expected)
-        self.assertGreater(found, 100)
 
 
 if __name__ == "__main__":

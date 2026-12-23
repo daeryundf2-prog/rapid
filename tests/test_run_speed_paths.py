@@ -12,6 +12,8 @@ from pathlib import Path
 from unittest import mock
 
 from rapidtriage.core import artifact_store, audit, hash_cache
+from rapidtriage.core.artifacts.collection import run_artifact_collection
+from rapidtriage.core.input_root import InputRoot
 from rapidtriage.core.provider_progress import CountMessage
 from rapidtriage.core.review_carryover.rows import _Rows
 from rapidtriage.core.run import artifact_processes
@@ -107,6 +109,13 @@ class WorkerProcessCountTests(unittest.TestCase):
         self.assertEqual(self.count(32 * GIB, cap=2 * GIB), 2)
         self.assertEqual(self.count(0), 0)
 
+    def test_the_slowest_collectors_start_first_and_the_others_keep_their_order(self) -> None:
+        kinds = ["browser", "windows-registry", "eventlog", "windows-filesystem", "email"]
+        self.assertEqual(
+            sorted(kinds, key=artifact_processes.slowest_first),
+            ["windows-filesystem", "windows-registry", "browser", "eventlog", "email"],
+        )
+
     def test_small_evidence_and_the_setting(self) -> None:
         self.assertEqual(self.count(32 * GIB, large=False), 0)
         self.assertEqual(self.count(32 * GIB, setting="0"), 0)
@@ -118,44 +127,52 @@ class WorkerProcessCountTests(unittest.TestCase):
 class CopyTimeTests(unittest.TestCase):
     """Two runs of one image: only the access and creation time of the extracted copy differ."""
 
-    def rows(self, stamp: str) -> list[dict[str, object]]:
-        return [
-            {
-                "artifact_type": "webshell-candidate", "path": "C:/e/a.aspx",
-                "details": {
-                    "score": 3,
-                    "webshell_timeline_correlation": {
-                        "source_modified_at": "2015-03-22", "source_accessed_at": stamp, "source_metadata_changed_at": stamp,
-                    },
-                },
-            },
-            {
-                "artifact_type": "memory-dump", "path": "C:/e/pagefile.sys",
-                "details": {"file_times": {"modified_at": "2015-03-22", "accessed_at": stamp, "changed_at": stamp}},
-            },
-        ]
+    def row(self, stamp: str, *, modified: str = "2015-03-22") -> dict[str, object]:
+        times = {"source_modified_at": modified, "source_accessed_at": stamp, "source_metadata_changed_at": stamp}
+        return {
+            "artifact_type": "webshell-candidate", "path": "C:/e/a.aspx",
+            "details": {"score": 3, "webshell_timeline_correlation": times},
+        }
 
-    def ids(self, rows: list[dict[str, object]]) -> list[str]:
-        payload = artifact_store.attach_artifact_record_contracts({"artifacts": rows}, kind="windows-system", root="C:/e")
-        return [row["artifact_record"]["artifact_id"] for row in payload["artifacts"]]
+    def artifact_id(self, row: dict[str, object]) -> str:
+        payload = artifact_store.attach_artifact_record_contracts({"artifacts": [row]}, kind="windows-system", root="C:/e")
+        return payload["artifacts"][0]["artifact_record"]["artifact_id"]
 
-    def test_ids_do_not_depend_on_them_but_on_the_modification_time(self) -> None:
-        self.assertEqual(self.ids(self.rows("2026-12-01")), self.ids(self.rows("2026-12-02")))
-        changed = self.rows("2026-12-01")
-        changed[0]["details"]["webshell_timeline_correlation"]["source_modified_at"] = "2015-03-23"  # type: ignore[index]
-        self.assertNotEqual(self.ids(changed)[0], self.ids(self.rows("2026-12-01"))[0])
+    def test_the_id_does_not_depend_on_them_but_on_the_modification_time(self) -> None:
+        first = self.artifact_id(self.row("2026-12-01"))
+        self.assertEqual(self.artifact_id(self.row("2026-12-02")), first)
+        self.assertNotEqual(self.artifact_id(self.row("2026-12-01", modified="2015-03-23")), first)
 
     def test_a_decision_of_an_earlier_run_finds_its_row(self) -> None:
+        old, new = self.row("2026-12-01"), self.row("2026-12-02")
+        old["artifact_record"] = {"artifact_id": "artifact-stored-by-content-sha256-v3"}
+        new["artifact_record"] = {"artifact_id": "artifact-of-this-run"}
+        del new["details"]["webshell_timeline_correlation"]["source_accessed_at"]  # type: ignore[index]
         with tempfile.TemporaryDirectory() as temp:
-            runs = [_Rows(Path(temp) / name, str(Path(temp) / name), "C:/e") for name in ("old", "new")]
-            for old, new in zip(self.rows("2026-12-01"), self.rows("2026-12-02"), strict=True):
-                old["artifact_record"] = {"artifact_id": "artifact-stored-by-content-sha256-v3"}
-                new["artifact_record"] = {"artifact_id": "artifact-of-this-run"}
-                with self.subTest(artifact_type=old["artifact_type"]):
-                    self.assertEqual(runs[0].identity(old), runs[1].identity(new, like=old))
-                    self.assertEqual(
-                        *(run.comparison_digest(run.normalized(row)) for run, row in zip(runs, (old, new), strict=True))
-                    )
+            earlier, replay = (_Rows(Path(temp) / name, str(Path(temp) / name), "C:/e") for name in ("old", "new"))
+            self.assertEqual(earlier.identity(old), replay.identity(new, like=old))
+            self.assertEqual(
+                earlier.comparison_digest(earlier.normalized(old)), replay.comparison_digest(replay.normalized(new))
+            )
+
+    def test_only_files_extracted_from_an_image_lose_their_access_time(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp).resolve() / "evidence"
+            root.mkdir()
+            (root / "page.aspx").write_text("<p>hello</p>", encoding="utf-8")
+            records = root.parent / "rows.jsonl"
+            for input_kind, shown in (("e01-derived", False), ("disk-image-derived", False), ("folder", True), ("mounted-image", True)):
+                for records_path in (None, records):
+                    with self.subTest(input_kind=input_kind, streamed=records_path is not None):
+                        payload = run_artifact_collection(
+                            InputRoot(str(root), root, input_kind), kind="windows-system", records_path=records_path, use_cache=False
+                        )
+                        (times,) = [
+                            row["details"]["webshell_timeline_correlation"]
+                            for row in payload["artifacts"] if "webshell_timeline_correlation" in row["details"]
+                        ]
+                        self.assertEqual("source_accessed_at" in times, shown)
+                        self.assertIn("source_modified_at", times)
 
 
 if __name__ == "__main__":

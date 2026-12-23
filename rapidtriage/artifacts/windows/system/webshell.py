@@ -13,6 +13,7 @@ from itertools import islice
 from pathlib import Path
 
 from ....core.audit import compute_sha256
+from ....core.collection_scope import image_copy
 from ....core.models import ArtifactRecord
 from ....core.safe_xml import UnsafeXmlError, safe_xml_parse
 from ..._shared import mapping_field, stable_json_sha256_lossy
@@ -526,7 +527,6 @@ def correlate_webshell_to_web_logs(
 
 def webshell_timeline_correlation(stat_result, web_log_correlation: Mapping[str, object]) -> dict[str, object]:
     modified_at = isoformat_from_timestamp(stat_result.st_mtime)
-    accessed_at = isoformat_from_timestamp(stat_result.st_atime)
     created_at = isoformat_from_timestamp(stat_result.st_ctime)
     first_seen = web_log_correlation.get("first_seen")
     last_seen = web_log_correlation.get("last_seen")
@@ -550,7 +550,8 @@ def webshell_timeline_correlation(stat_result, web_log_correlation: Mapping[str,
     return {
         "profile_version": "webshell-filesystem-log-timeline-v1",
         "source_modified_at": modified_at,
-        "source_accessed_at": accessed_at,
+        # WHY: the access time of a file extracted from an image is when this program read it, not evidence.
+        **({} if image_copy.get() else {"source_accessed_at": isoformat_from_timestamp(stat_result.st_atime)}),
         "source_metadata_changed_at": created_at,
         "first_log_seen": first_seen,
         "last_log_seen": last_seen,

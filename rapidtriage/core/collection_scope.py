@@ -89,6 +89,21 @@ scopes: ContextVar[tuple[CollectionScope, ...]] = ContextVar("collection_scopes"
 evidence_scratch: ContextVar[tuple[Path, Path | None] | None] = ContextVar("evidence_scratch", default=None)
 
 
+IMAGE_COPY_INPUT_KINDS = frozenset({"e01-derived", "disk-image-derived", "archive-image-derived"})
+image_copy: ContextVar[bool] = ContextVar("image_copy", default=False)
+"""Whether the collectors read files a run extracted from an image; their access times are the run's own reads."""
+
+
+@contextmanager
+def evidence_of(input_kind: str) -> Iterator[None]:
+    """Collect from an input root of ``input_kind`` (:data:`image_copy`)."""
+    token = image_copy.set(input_kind in IMAGE_COPY_INPUT_KINDS)
+    try:
+        yield
+    finally:
+        image_copy.reset(token)
+
+
 def current_scope() -> CollectionScope | None:
     stack = scopes.get()
     return stack[-1] if stack and stack[-1].active else None
