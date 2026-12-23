@@ -38,6 +38,19 @@ class MobileRowAttributionTests(unittest.TestCase):
         self.addCleanup(directory.cleanup)
         self.root = Path(directory.name)
 
+    def test_null_fields_are_no_evidence_of_a_message_or_page(self) -> None:
+        """RFC 8259 null is no value. Files of the public ALEAPP cases knownDataLogger and copilot: every line of the action log
+        has the message fields, null for a system event, and every chat session has ``"url": null``."""
+        event = {"kind": "system_event", "action": "profile_snapshot", "content": None, "direction": None, "conversation_id": None}
+        self.assertEqual(detect_artifact_type(normalize_keys(event), Path("actions-live.jsonl")), "")
+        session = {"id": "FdFAMafCb3dBngeDDl2HC", "title": "Sample title 1", "type": "chat", "url": None}
+        self.assertEqual(detect_artifact_type(normalize_keys(session), Path("offline_sessions.json")), "")
+        for row in ({**event, "content": "Lunch", "direction": "in"}, {**event, "direction": "in"}, {"body": None, "sender": "+15550102030"}):
+            with self.subTest(row=row):
+                self.assertEqual(detect_artifact_type(normalize_keys(row), Path("actions-live.jsonl")), "mobile-message")
+        # A short CSV line lacks its last cells; it stays the message row that the header makes it.
+        self.assertEqual(detect_artifact_type(normalize_keys({"body": "hi", "sender": None}), Path("export.csv")), "mobile-message")
+
     def test_the_words_of_a_message_do_not_name_its_service(self) -> None:
         """Android Telephony.TextBasedSmsColumns: ``address`` and ``body`` are free text; services send their login codes
         by text message under their own name (3GPP TS 23.040, 9.1.2.5: alphanumeric sender)."""
