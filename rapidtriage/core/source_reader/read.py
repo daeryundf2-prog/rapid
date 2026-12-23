@@ -7,7 +7,7 @@ import json
 from collections.abc import Mapping
 from pathlib import Path
 
-from ..pst.mailbox import split_item_path
+from ..pst.mailbox import split_item_path, split_mailbox_path
 from ..source_paths import is_relative_to
 from ..submission import compute_hashes
 from ..zip_members import ARCHIVED_SOURCE_SEPARATOR, SourceReadError
@@ -53,7 +53,9 @@ def run_source_read(
     summary = load_summary_or_raise(run_summary)
     source = summary_source(summary)
     analysis_root = source_analysis_root(source)
-    mailbox_path, _separator, mailbox_item = raw_path.partition(ARCHIVED_SOURCE_SEPARATOR) if split_item_path(raw_path) else ("", "", "")
+    item = split_item_path(raw_path)
+    mailbox_path, mailbox_member = split_mailbox_path(item[0]) if item else ("", "")
+    mailbox_item = raw_path[len(str(item[0])) + len(ARCHIVED_SOURCE_SEPARATOR) :] if item else ""
     archive_request = None if mailbox_item else parse_archived_source_request(raw_path)
     source_path = resolve_source_read_path(
         mailbox_path if mailbox_item else archive_request["archive_path"] if archive_request else raw_path,
@@ -72,7 +74,8 @@ def run_source_read(
     if sqlite_table and (archive_request or mailbox_item):
         raise SourceReadError("sqlite table preview is not supported for archived source entries")
     if mailbox_item:
-        preview, archive_entry = build_mailbox_item_preview(source_path, mailbox_item, max_chars=max_chars)
+        mailbox = Path(f"{source_path}{ARCHIVED_SOURCE_SEPARATOR}{mailbox_member}") if mailbox_member else source_path
+        preview, archive_entry = build_mailbox_item_preview(mailbox, mailbox_item, max_chars=max_chars)
     elif archive_request:
         preview, archive_entry = build_archived_source_preview(
             source_path,

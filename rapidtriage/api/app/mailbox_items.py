@@ -14,7 +14,7 @@ from ...core.memory_file import MemoryFile
 from ...core.pst.errors import PROBLEM_LABELS, PstError
 from ...core.pst.items import Attachment, StoredItem
 from ...core.pst.mail import to_message
-from ...core.pst.mailbox import MailboxItems
+from ...core.pst.mailbox import MailboxItems, split_mailbox_path
 from ...core.pst.msg import MSG_SUFFIXES, MsgFile
 from ...core.zip_members import ARCHIVED_SOURCE_SEPARATOR
 
@@ -104,9 +104,10 @@ def refuse_omitted_attachment(source: MailboxItemFile, attachment_index: int) ->
 
 def describe_mailbox_item(payload: dict[str, object], source: MailboxItemFile) -> dict[str, object]:
     """:func:`describe_rebuilt_mail` with the mailbox the item is in."""
-    payload["container_path"] = str(source.container)
-    payload["container_size"] = source.container.stat().st_size
-    payload["metadata_url"] = str(payload["metadata_url"]).partition("?")[0] + f"?path={quote(str(source.container))}&hash=true"
+    file = split_mailbox_path(source.container)[0]
+    payload["container_path"] = file
+    payload["container_size"] = Path(file).stat().st_size
+    payload["metadata_url"] = str(payload["metadata_url"]).partition("?")[0] + f"?path={quote(file)}&hash=true"
     return describe_rebuilt_mail(payload, source)
 
 

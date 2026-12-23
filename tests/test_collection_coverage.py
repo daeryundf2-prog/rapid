@@ -281,7 +281,7 @@ class ArchiveMemberTests(EvidenceCase):
         self.assertGreaterEqual(len(errors), 2)
 
     def test_encrypted_and_unparsed_members_are_named(self) -> None:
-        path = self.takeout({"Takeout/a.mbox": mail(0), "Takeout/mail.pst": b"!BDN", "Takeout/odd.json": b'{"zz": 1}'})
+        path = self.takeout({"Takeout/a.mbox": mail(0), "Takeout/cal.ics": b"BEGIN", "Takeout/odd.json": b'{"zz": 1}'})
         real = zipfile.ZipFile.infolist
 
         def encrypted(archive: zipfile.ZipFile) -> list[zipfile.ZipInfo]:
@@ -297,7 +297,7 @@ class ArchiveMemberTests(EvidenceCase):
         self.assertEqual(error["encrypted_entry_count"], 1)
         notes = " ".join(provider.collection_notes)
         self.assertIn(f"{path.name}/Takeout/odd.json", notes)
-        self.assertIn(".pst 1개", notes)
+        self.assertIn(".ics 1개", notes)
 
     def test_unopenable_takeout_archive_is_reported_but_other_zips_stay_silent(self) -> None:
         self.write(TAKEOUT_NAME, b"PK\x03\x04 cut download")

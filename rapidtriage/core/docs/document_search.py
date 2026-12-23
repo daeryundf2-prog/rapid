@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import datetime as dt
 from collections import Counter
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from pathlib import Path
 
 from .. import collection_index
@@ -55,7 +55,7 @@ def scan_document_candidates(
     mailbox_scan: MailboxScan | None = None,
 ) -> list[DocumentCandidate]:
     """Every document below ``root``, every document inside its ZIP files (``archive.zip::member``) and every item of
-    its Outlook mailboxes (``mail.pst::folder/0x200024``)."""
+    its Outlook mailboxes (``mail.pst::folder/0x200024``), also of those inside a ZIP file."""
     archives = archives if archives is not None else ContainerDocuments()
     with archives:
         return _scan_candidates(root, limit, on_progress, archives, archive_scan or ArchiveScan(), mailbox_scan or MailboxScan())
@@ -109,10 +109,11 @@ def _scan_candidates(
             except OSError:
                 continue
             if suffix == ".zip":
-                for candidate in archive_scan.candidates(path, archives):
-                    candidates.append(candidate)
-                    if limit and len(candidates) >= limit:
-                        return candidates
+                for member in archive_scan.candidates(path, archives):
+                    for candidate in _member_candidates(member, archives, mailbox_scan):
+                        candidates.append(candidate)
+                        if limit and len(candidates) >= limit:
+                            return candidates
                 continue
             if suffix in MAILBOX_SUFFIXES and not change_reason:
                 unreadable = mailbox_scan.unreadable_count
@@ -136,6 +137,18 @@ def _scan_candidates(
             if limit and len(candidates) >= limit:
                 return candidates
     return candidates
+
+
+def _member_candidates(
+    member: DocumentCandidate, archives: ContainerDocuments, mailbox_scan: MailboxScan
+) -> Iterator[DocumentCandidate]:
+    """The items of a mailbox inside a ZIP file; the member itself when it is another document or cannot be read."""
+    if f".{member.kind}" in MAILBOX_SUFFIXES:
+        unreadable = mailbox_scan.unreadable_count
+        yield from mailbox_scan.candidates(Path(member.path), archives.mailboxes)
+        if mailbox_scan.unreadable_count == unreadable:
+            return
+    yield member
 
 
 # Keyword hits that only occur inside Windows shell boilerplate: desktop.ini
