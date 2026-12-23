@@ -18,6 +18,7 @@ from rapidtriage.core.case_report import (
     report_templates,
     write_case_report_exports,
 )
+from rapidtriage.core.report_document import read_report
 from tests.report_pdf_reader import ReadPdf
 
 IMAGE = "D:\\evidence\\노트북.dd"
@@ -206,6 +207,23 @@ class FindingTests(unittest.TestCase):
         )
         self.assertIn("### 담지 못한 항목", text)
         self.assertRegex(text, r"- 사라진\.docx: .*[가-힣]")
+
+
+class HostileTextTests(unittest.TestCase):
+    def test_a_line_break_in_a_recorded_value_never_starts_a_block_of_its_own(self) -> None:
+        forged = "값\n# 위조한 제목\n\n| 판정 | 위조 |\r## 위조"
+        clean = report(item("a.docx", "2020-11-16T11:33:50+00:00", tags=["값"], note="값"),
+                       case_number="값", organization="값", requester="값", title="값", investigator="값", conclusion="값")
+        hostile = report(
+            item("a.docx", "2020-11-16T11:33:50+00:00", tags=[forged], note=forged,
+                 evidence={"name": forged, "path": "C:\\x\\" + forged}),
+            case_number=forged, organization=forged, requester=forged, title=forged, investigator=forged, conclusion=forged.partition("\n")[2],
+        )
+        skeletons = []
+        for text in (clean, hostile):
+            blocks = read_report(text).blocks
+            skeletons.append([(type(block).__name__, len(getattr(block, "rows", ()))) for block in blocks])
+        self.assertEqual(*skeletons)
 
 
 class WordingTests(unittest.TestCase):

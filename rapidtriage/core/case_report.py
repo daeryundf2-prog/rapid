@@ -20,7 +20,13 @@ from .report_docx import write_report_docx
 from .report_evidence import evidence_facts
 from .report_html import render_report_html, report_export_csp
 from .report_items import ReportItem, included_items
-from .report_markdown import markdown_code, markdown_lines, markdown_text
+from .report_markdown import (
+    markdown_code,
+    markdown_line,
+    markdown_lines,
+    markdown_prose,
+    markdown_text,
+)
 from .report_pdf import render_report_pdf
 from .report_run_record import IMAGE_SOURCE_TYPES, engine_table, mapping, rows
 from .report_sections import (
@@ -157,7 +163,7 @@ class _CaseReport:
         title = self._given("title") or (_own_name(self.case.get("title"))) or DEFAULT_TITLE
         case_number = self._case_number()
         lines = [meta_line(title="감정서" if self.template == EXPERT_TEMPLATE else title, case_number=case_number, report_id=self._report_id()), ""]
-        lines += [f"# {'감 정 서' if self.template == EXPERT_TEMPLATE else markdown_text(title)}", ""]
+        lines += [f"# {'감 정 서' if self.template == EXPERT_TEMPLATE else markdown_line(title)}", ""]
         lines += fact_table(self._cover(title, case_number), blanks=True)
         if self.template == EXPERT_TEMPLATE:
             lines += ["> 감정인이 검토하고 서명하기 전의 초안이며, 그 전에는 감정서로서 효력이 없습니다.", ""]
@@ -203,7 +209,7 @@ class _CaseReport:
     def _chapters(self) -> list[tuple[str, list[str]]]:
         evidence = fact_table(evidence_facts(self.summary, self.audit, self.intake))
         limits = limits_section(self.limits, self.disclosures, appendix="부록 3")
-        opinion = markdown_lines(self._given("conclusion")) or OPINION_HINT.format("감정인" if self.template == EXPERT_TEMPLATE else "분석관")
+        opinion = markdown_prose(self._given("conclusion")) or OPINION_HINT.format("감정인" if self.template == EXPERT_TEMPLATE else "분석관")
         if self.template == "hash-only":
             return [("분석 대상", evidence), ("파일 해시", [*hash_section(self.items, "2"), *skipped_items(self.manifest)]), ("한계", limits)]
         if self.template != EXPERT_TEMPLATE:
@@ -213,7 +219,7 @@ class _CaseReport:
                 ("한계", limits),
                 ("결론 및 의견", [opinion, ""]),
             ]
-        scope = markdown_lines(self._given("scope")) or "> 의뢰 기관이 감정을 요청한 사항을 적는 곳입니다."
+        scope = markdown_prose(self._given("scope")) or "> 의뢰 기관이 감정을 요청한 사항을 적는 곳입니다."
         return [
             ("감정 사항", [scope, ""]),
             ("감정물", evidence),

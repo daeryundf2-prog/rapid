@@ -56,12 +56,23 @@ def markdown_text(value: object) -> str:
     return "".join(out)
 
 
+def markdown_line(value: object) -> str:
+    """:func:`markdown_text` for a value that must stay on its line: control characters show as pictures."""
+    return markdown_text(str(value).translate(CONTROL_PICTURES))
+
+
 LINE_BREAK = "<br>"
 
 
 def markdown_lines(value: object) -> str:
     """The lines of ``value`` as one inline text; an empty line at either end is dropped."""
     return LINE_BREAK.join(markdown_text(line) for line in str(value).strip().splitlines())
+
+
+def markdown_prose(value: object) -> str:
+    """:func:`markdown_lines` as a paragraph of its own; the text cannot start a heading, a list, a quote or a table."""
+    text = markdown_lines(value)
+    return f"\\{text}" if text.startswith(("#", ">", "|", "+", "-")) else text
 
 
 def inline_segments(value: str) -> list[tuple[str, str]]:

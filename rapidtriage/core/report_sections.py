@@ -25,6 +25,7 @@ from .report_items import ReportItem
 from .report_markdown import (
     LINE_BREAK,
     markdown_code,
+    markdown_line,
     markdown_lines,
     markdown_table,
     markdown_text,
@@ -81,7 +82,7 @@ def table(header: Sequence[str], body: Sequence[Sequence[str]]) -> list[str]:
 
 
 def bullets(lines: Iterable[str]) -> list[str]:
-    listed = [f"- {markdown_text(line)}" for line in lines if line]
+    listed = [f"- {markdown_line(line)}" for line in lines if line]
     return [*listed, ""] if listed else []
 
 
@@ -113,8 +114,8 @@ def item_blocks(items: Sequence[ReportItem], number: str, *, detail: str, first_
         if tagged and tag != group:
             group = tag
             count = sum(1 for other in items if (other.tags[0] if other.tags else "") == tag)
-            lines += [f"### {markdown_text(f'태그: {tag}' if tag else '태그 없음')} ({count}건)", ""]
-        lines += [f"{'####' if tagged else '###'} {number}.{index} {markdown_text(item.title)}", "", *fact_table(_item_facts(item, detail))]
+            lines += [f"### {markdown_line(f'태그: {tag}' if tag else '태그 없음')} ({count}건)", ""]
+        lines += [f"{'####' if tagged else '###'} {number}.{index} {markdown_line(item.title)}", "", *fact_table(_item_facts(item, detail))]
         if item.picture:
             pictures.append(item.picture)
             lines += [image_line(item.title, first_picture + len(pictures) - 1), ""]
@@ -152,8 +153,8 @@ def skipped_items(manifest: Mapping[str, object]) -> list[str]:
         "### 담지 못한 항목",
         "",
         *(
-            f"- {markdown_text(item.get('summary') or item.get('path') or item.get('bookmark_id'))}:"
-            f" {markdown_text(label(SKIP_REASON_LABELS, item.get('reason', '')))}"
+            f"- {markdown_line(item.get('summary') or item.get('path') or item.get('bookmark_id'))}:"
+            f" {markdown_line(label(SKIP_REASON_LABELS, item.get('reason', '')))}"
             for item in skipped
         ),
         "",
