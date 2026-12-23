@@ -20,9 +20,12 @@ export interface RunFailure {
   action: string;
 }
 
+/** The state every screen shows: a run that ended is 완료 only when each of its stages ended completely. */
 export function shownRunStatus(run: { status?: unknown; plan_outcome?: string | null }): string {
   const status = normalizeRunStatus(run.status);
-  return status === "completed" && run.plan_outcome === "partial" ? "partial" : status;
+  const outcome = normalizeRunStatus(run.plan_outcome);
+  if (status !== "completed" || outcome === "" || outcome === "complete") return status;
+  return outcome === "cancelled" ? "cancelled" : "partial";
 }
 
 export interface RunRequest {

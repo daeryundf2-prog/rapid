@@ -145,7 +145,7 @@ export function buildCaseCommands(facts: CaseCommandFacts): Command[] {
     },
     {
       id: "case.delete",
-      label: "현재 케이스 삭제…",
+      label: "현재 처리 작업 삭제…",
       group: "case",
       disabledReason: (ctx) =>
         !ctx.runId ? NO_CASE : ctx.runIsActive ? "실행 중인 처리 작업은 먼저 취소해야 합니다" : undefined,

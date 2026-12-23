@@ -20,6 +20,7 @@ import {
   type RunProblems,
   type UnanalyzedSummary,
 } from "../../api/cases";
+import { shownRunStatus } from "../../api/runs";
 import { CommandButton } from "../../commands/CommandButton";
 import { StatusBadge } from "../../components/Badge";
 import { ToneChip } from "../../components/ToneChip";
@@ -181,7 +182,7 @@ export function CaseEvidenceCard({ detail, currentRunId }: { detail: CaseDetail;
                             {run.run_id.slice(0, 8)}
                           </a>{" "}
                           {run.exists ? (
-                            <StatusBadge status={run.status} />
+                            <StatusBadge status={shownRunStatus(run)} />
                           ) : (
                             <span className="dash-note">제거됨</span>
                           )}

@@ -10,6 +10,8 @@ export interface ReviewCounts {
   include_in_report: number;
   case_json: { bookmarks: number; include_in_report: number };
   report_candidates: number;
+  /** Cases of the same DB whose verdicts or notes are not shown: another run's, or unproven. */
+  other_cases?: { case_id: string; marks: number; notes: number; same_run: boolean }[];
 }
 
 export function getReviewCounts(runId: string): Promise<ReviewCounts> {
