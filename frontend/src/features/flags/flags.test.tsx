@@ -173,7 +173,7 @@ describe("catalogue columns (U-F3)", () => {
     });
     const r = row({ details });
     expect(ip.format?.(r)).toBe("203.0.113.7");
-    expect(ip.tooltip?.(r)).toBe("203.0.113.7 — event_data.IpAddress");
+    expect(ip.tooltip?.(r)).toBe("203.0.113.7: event_data.IpAddress");
     expect(ip.mono).toBe(true);
     const logon = catalogColumn({
       key: "logon_type",
@@ -336,7 +336,7 @@ describe("특이사항 (U-F4)", () => {
     const banner = screen.getByTestId("viewer-flag-banner") as HTMLDetailsElement;
     expect(banner.open).toBe(true);
     expect(banner.querySelector("summary")?.getAttribute("aria-label")).toBe(
-      "특이사항 A 1건, B 1건: 로그 삭제, RDP 활성화 — 근거 보기",
+      "특이사항 A 1건, B 1건: 로그 삭제, RDP 활성화: 근거 보기",
     );
     cleanup();
     render(<FlagBanner row={row({ flags: [RAW_FLAGS[0]] })} />);

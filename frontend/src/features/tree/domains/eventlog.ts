@@ -67,7 +67,7 @@ export const EVENTLOG_CHANNELS_GROUP: DomainNodeDef = {
     kind: "eventlog",
     cf: [{ col: CHANNEL_GROUP_FILTER_COLUMN, op: ":", value: EVENTLOG_PARTITION_GROUPS.join("|") }],
   },
-  note: "이벤트 로그 채널 그룹별 보기 — 하위 노드의 행 수는 /tree 채널 그룹 건수(서버 channel_group= 필터)입니다",
+  note: "이벤트 로그 채널 그룹별 보기: 하위 노드의 행 수는 /tree 채널 그룹 건수(서버 channel_group= 필터)입니다",
   children: [...EVENTLOG_CHANNEL_NODES],
 };
 

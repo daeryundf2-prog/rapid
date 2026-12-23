@@ -111,7 +111,7 @@ def test_the_workbook_names_the_evidence_first_and_this_computer_last() -> None:
     pairs = with_evidence_paths(infer_header_pairs({"path": "", "name": "", "timestamp_utc": ""}), extracted=True)
     assert [header for _, header in pairs] == ["증거 경로", "시각(UTC)", "이름", "추출 사본 위치"]
     assert with_evidence_paths([("path", "경로")], extracted=False)[-1] == ("path", "이 PC의 위치")
-    [row] = rows_with_evidence_paths([{"path": stored, "name": "a.docx", "details": {"source_path": stored, "count": 1}}], display)
+    [row] = rows_with_evidence_paths([{"path": stored, "name": "a.docx", "details": {"source_path": stored, "count": 1, "stream": "D:\\out\\_disk_image\\ads\\31.bin"}}], display)
     assert (row[EVIDENCE_PATH_KEY], row["path"]) == ("kim.dd › \\Users\\kim\\a.docx", stored)
     assert "D:" not in str(row["details"]) and "'count': 1" in str(row["details"])
 

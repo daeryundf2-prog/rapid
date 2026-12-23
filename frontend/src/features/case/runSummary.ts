@@ -86,7 +86,7 @@ const FIELDS: Record<string, { label: string; format: (value: unknown) => string
   },
   memory_residue: { label: "메모리 잔류 흔적 분석", format: (v) => (v == null ? "모드 기본값" : yesNo(v)) },
   skip_tasks: {
-    label: "건너뛸 태스크",
+    label: "건너뛸 항목",
     format: (v) => (Array.isArray(v) && v.length ? v.join(", ") : "없음"),
   },
 };
@@ -94,7 +94,10 @@ const FIELDS: Record<string, { label: string; format: (value: unknown) => string
 const SKIPPED = new Set(["root", "wait", "evidence_citation_id", "approved_root", "approved_inputs"]);
 
 /** One row per request key, in the order of FIELDS (unknown keys last, raw). */
-export function summarizeRunRequest(request: Record<string, unknown> | null | undefined): SummaryRow[] {
+export function summarizeRunRequest(
+  request: Record<string, unknown> | null | undefined,
+  names: ReadonlyMap<string, string> = new Map(),
+): SummaryRow[] {
   if (!request) return [];
   const keys = Object.keys(request).filter((key) => !SKIPPED.has(key));
   const known = Object.keys(FIELDS).filter((key) => keys.includes(key));
@@ -102,7 +105,12 @@ export function summarizeRunRequest(request: Record<string, unknown> | null | un
   return [
     ...known.map((key) => {
       const field = FIELDS[key] as { label: string; format: (value: unknown) => string };
-      return { key, label: field.label, value: field.format(request[key]) };
+      const value = request[key];
+      const named =
+        (key === "skip_groups" || key === "skip_tasks") && Array.isArray(value)
+          ? value.map((id) => names.get(String(id)) ?? id)
+          : value;
+      return { key, label: field.label, value: field.format(named) };
     }),
     ...unknown.map((key) => ({ key, label: key, value: JSON.stringify(request[key]) })),
   ];

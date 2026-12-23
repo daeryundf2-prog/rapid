@@ -530,7 +530,7 @@ describe("summary rules (§4.3)", () => {
       ).detail,
     ).toBe("dori · @reboot");
   });
-  it('systemd: exec_start is a list — the command, never `["…"]` or `[]`', () => {
+  it('systemd: exec_start is a list: the command, never `["…"]` or `[]`', () => {
     expect(
       summarizeArtifact(
         "linux-systemd-service",

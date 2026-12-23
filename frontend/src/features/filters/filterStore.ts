@@ -65,6 +65,42 @@ interface FilterStoreState {
   setReport: (report: FilterReport | null) => void;
 }
 
+const LIST_TYPES_KEY = "rapidtriage.listTypes";
+
+const listKey = (types: readonly string[]) => [...types].sort().join(",");
+
+function openedLists(): Set<string> {
+  try {
+    return new Set(JSON.parse(sessionStorage.getItem(LIST_TYPES_KEY) ?? "[]") as string[]);
+  } catch {
+    return new Set();
+  }
+}
+
+function rememberList(types: readonly string[], opened: boolean): void {
+  const lists = openedLists();
+  if (opened) lists.add(listKey(types));
+  else lists.delete(listKey(types));
+  try {
+    sessionStorage.setItem(LIST_TYPES_KEY, JSON.stringify([...lists]));
+  } catch {
+    // Without session storage the types show as a condition.
+  }
+}
+
+/** Open a list of the tree or the overview: its types are what the list is, not a condition the user set. */
+export function openList(route: Route): void {
+  if (route.types?.length) rememberList(route.types, true);
+  useAppStore.getState().navigate(route);
+}
+
+/** The filters the user set: without the types the open list consists of. */
+export function userFilters(filters: FilterState): FilterState {
+  return filters.types.length && openedLists().has(listKey(filters.types))
+    ? { ...filters, types: [] }
+    : filters;
+}
+
 function writeRoute(next: FilterState): void {
   useAppStore.getState().patchRoute(filtersToRoutePatch(next), { replace: true });
 }
@@ -88,11 +124,16 @@ export const useFilterStore = create<FilterStoreState>((set, get) => ({
   setFilters: (next) => {
     const clean: FilterState = { ...next, ext: next.ext.map(normalizeExt).filter(Boolean) };
     if (filtersEqual(clean, get().filters)) return;
+    if (listKey(clean.types) !== listKey(get().filters.types)) rememberList(clean.types, false);
     set({ filters: clean }); // immediate; the route subscription re-confirms it
     writeRoute(clean);
   },
   patchFilters: (patch) => get().setFilters({ ...get().filters, ...patch }),
-  clearFilters: () => get().setFilters(EMPTY_FILTERS),
+  clearFilters: () => {
+    const { filters } = get();
+    const types = userFilters(filters).types.length ? [] : filters.types;
+    get().setFilters({ ...EMPTY_FILTERS, types });
+  },
   setReport: (report) => {
     const prev = get().report;
     if (prev === report || (prev && report && JSON.stringify(prev) === JSON.stringify(report))) return;

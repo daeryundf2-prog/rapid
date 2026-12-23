@@ -136,17 +136,14 @@ export function MapView() {
           <h3 id="map-clusters-title" className="map-title">
             근접 묶음 (0.01° 격자)
           </h3>
-          <ul
-            className="map-cluster-list"
-            aria-label="근접 묶음 — 선택하면 그 위치의 행만 열 보기로 거릅니다"
-          >
+          <ul className="map-cluster-list" aria-label="근접 묶음: 선택하면 그 위치의 행만 열 보기로 거릅니다">
             {clusters.map((cluster) => (
               <li key={cluster.id}>
                 <button
                   type="button"
                   className="map-cluster"
                   aria-pressed={picked === cluster.id}
-                  aria-label={`${formatCoordinates(cluster.lat, cluster.lon)} 부근 ${cluster.count}건, 처음 ${time(cluster.first)}, 마지막 ${time(cluster.last)} — 이 위치로 거르기`}
+                  aria-label={`${formatCoordinates(cluster.lat, cluster.lon)} 부근 ${cluster.count}건, 처음 ${time(cluster.first)}, 마지막 ${time(cluster.last)}: 이 위치로 거르기`}
                   onClick={() => filterCluster(cluster)}
                 >
                   <span className="map-cluster-coord mono">

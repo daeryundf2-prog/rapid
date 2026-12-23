@@ -178,8 +178,8 @@ class ExifStripped(Rule):
 # ``color_check`` evidence of media.phash_dup_cross_folder: what the 2×2 colour comparison says,
 # never a verdict (documents and templates agree even when different; derived copies differ).
 COLOR_CHECK_READINGS: dict[bool | None, str] = {
-    True: "색 분포 일치(2×2 평균 — 문서·템플릿은 다른 이미지도 일치, 검증 필요)",
-    False: "색 분포 다름(흑백·세피아·색 보정 사본이거나 다른 이미지 — 검증 필요)",
+    True: "색 분포 일치(2×2 평균: 문서·템플릿은 다른 이미지도 일치, 검증 필요)",
+    False: "색 분포 다름(흑백·세피아·색 보정 사본이거나 다른 이미지: 검증 필요)",
     None: "색 미비교(pHash만, 검증 필요)",
 }
 

@@ -38,12 +38,12 @@ function errorText(error: unknown): string {
 export function graphNodeName(node: GraphNode, timezone: string): string {
   if (node.type === "row") {
     const time = node.time ? `, ${formatGridTime(node.time, timezone)}` : "";
-    return `원본 행: ${familyLabel(node.family)} · ${kindLabel(node.kind)} #${node.record_index}${time} — 열기`;
+    return `원본 행: ${familyLabel(node.family)} · ${kindLabel(node.kind)} #${node.record_index}${time}: 열기`;
   }
   const count = node.count !== null ? `, 건수 ${node.count.toLocaleString("ko-KR")}` : "";
   const shared = node.rows ? `, 연결 행 ${node.rows}` : "";
   if (node.center) return `중심 값: ${node.table_label} ${node.label}${count}`;
-  const open = node.in_table ? " — 통합 보기 표에서 열기" : " — 표에 없는 값(상한)";
+  const open = node.in_table ? ": 통합 보기 표에서 열기" : ": 표에 없는 값(상한)";
   return `${node.table_label} 값: ${node.label}${count}${shared}${open}`;
 }
 

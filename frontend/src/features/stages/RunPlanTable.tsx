@@ -12,7 +12,7 @@ import { type KeyboardEvent, useMemo, useRef, useState } from "react";
 import { isPlanPolling, type RunPlan } from "../../api/runPlan";
 import { normalizeRunStatus } from "../../api/runs";
 import { PlanGroupRow, type PlanRowProps, PlanTaskRow } from "./RunPlanRows";
-import { durationText, planSummaryText, type RowRef, rowKey, startedMs } from "./runPlanModel";
+import { durationText, groupedTasks, planSummaryText, type RowRef, rowKey, startedMs } from "./runPlanModel";
 import { useNow } from "./useNow";
 import { useRunPlanControl, useRunPlanTransitions } from "./useRunPlanControl";
 
@@ -32,7 +32,8 @@ export function RunPlanTable({ runId, plan }: { runId: string; plan: RunPlan }) 
     const out: RowRef[] = [];
     for (const group of plan.groups) {
       out.push({ kind: "group", group });
-      if (expanded.has(group.id)) for (const task of group.tasks) out.push({ kind: "task", group, task });
+      if (expanded.has(group.id))
+        for (const task of groupedTasks(group.tasks)) out.push({ kind: "task", group, task });
     }
     return out;
   }, [plan.groups, expanded]);
@@ -112,7 +113,7 @@ export function RunPlanTable({ runId, plan }: { runId: string; plan: RunPlan }) 
       case "ArrowRight":
         if (row.kind === "group") {
           if (!expanded.has(row.group.id) && row.group.tasks.length) toggle(row.group.id);
-          else if (row.group.tasks[0]) focusRow(`t:${row.group.tasks[0].id}`);
+          else if (row.group.tasks[0]) focusRow(`t:${groupedTasks(row.group.tasks)[0]?.id}`);
           else focusRowAction(key);
         } else focusRowAction(key);
         break;

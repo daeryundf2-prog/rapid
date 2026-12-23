@@ -118,9 +118,9 @@ describe("layoutGraph", () => {
   it("names nodes in Korean", () => {
     const [center, row, , value, missing] = GRAPH.nodes;
     expect(graphNodeName(center as never, "utc")).toBe("중심 값: 사람 식별자 USER1, 건수 8");
-    expect(graphNodeName(row as never, "utc")).toMatch(/^원본 행: .* #0, 2024-05-01 10:00:00.* — 열기$/);
+    expect(graphNodeName(row as never, "utc")).toMatch(/^원본 행: .* #0, 2024-05-01 10:00:00.*: 열기$/);
     expect(graphNodeName(value as never, "utc")).toBe(
-      "장치 식별자 값: 10.0.0.5, 건수 7, 연결 행 1 — 통합 보기 표에서 열기",
+      "장치 식별자 값: 10.0.0.5, 건수 7, 연결 행 1: 통합 보기 표에서 열기",
     );
     expect(graphNodeName(missing as never, "utc")).toMatch(/표에 없는 값/);
   });

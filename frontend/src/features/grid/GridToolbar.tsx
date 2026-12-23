@@ -5,6 +5,8 @@ import type { GridRow, ReviewStatus } from "../../contracts/collection";
 import { Icon } from "../../icons";
 import { FilterBar, type FilterBarVariant } from "../filters/FilterBar";
 import type { DisplaySettings } from "../filters/FilterPopover";
+import { fieldLabel } from "../viewer/fieldSheets/keyLabels";
+import { isGovernanceKey } from "../viewer/fieldSheets/keys";
 import { useToolbarLead } from "../views/toolbarSlot";
 import { lockedColumnId } from "./columns";
 import { setAxiomMode } from "./columns/axiom";
@@ -50,7 +52,7 @@ export function DocsMatchedToggle({ on, onChange }: { on: boolean; onChange: (on
       aria-pressed={on}
       data-testid="docs-matched-toggle"
       title={
-        on ? "키워드 일치 문서만 표시 중 — 누르면 전체 문서" : "전체 문서 표시 중 — 누르면 키워드 일치 문서만"
+        on ? "키워드 일치 문서만 표시 중: 누르면 전체 문서" : "전체 문서 표시 중: 누르면 키워드 일치 문서만"
       }
       onClick={() => onChange(!on)}
     >
@@ -61,6 +63,8 @@ export function DocsMatchedToggle({ on, onChange }: { on: boolean; onChange: (on
 }
 
 export interface ColumnMenuProps {
+  /** What the hidden columns hold, shown in the column menu. */
+  columnNote?: ReactNode;
   /** The preset in effect (AXIOM two-line rows); it is chosen in the 조건 panel. */
   preset: GridPreset;
   columns: ColumnSpec[];
@@ -109,7 +113,10 @@ function FieldPicker({ rows, columns, promoted, onToggle }: FieldPickerProps) {
   const titleId = useId();
   const descPrefix = useId();
   // Computed only while the picker is open; memoised on the loaded rows' identity.
-  const fields = useMemo(() => discoverFields(rows, columns), [rows, columns]);
+  const fields = useMemo(
+    () => discoverFields(rows, columns).filter((field) => !isGovernanceKey(field.key)),
+    [rows, columns],
+  );
   const entries = fieldMenuEntries(fields, promoted, search);
   const shown = entries.slice(0, FIELD_LIST_MAX);
   return (
@@ -132,12 +139,12 @@ function FieldPicker({ rows, columns, promoted, onToggle }: FieldPickerProps) {
           </p>
         ) : (
           shown.map((field, index) => {
-            const label = FIELD_LABELS[field.key];
+            const label = FIELD_LABELS[field.key] ?? fieldLabel(field.key);
             const descId = `${descPrefix}-${index}`;
             const checkbox = (
               <input
                 type="checkbox"
-                aria-label={field.key}
+                aria-label={label}
                 aria-describedby={descId}
                 checked={promoted.includes(field.key)}
                 onChange={(event) => {
@@ -156,8 +163,7 @@ function FieldPicker({ rows, columns, promoted, onToggle }: FieldPickerProps) {
                 ) : (
                   checkbox
                 )}
-                <span className="mono">{field.key}</span>
-                {label ? <span aria-hidden="true">{label}</span> : null}
+                <span title={field.key}>{label}</span>
                 <span className="grid-note" aria-hidden="true">
                   {field.count > 0 ? `${field.count}행` : field.present ? "빈 값" : ""}
                   {field.list ? " · 목록" : ""}
@@ -230,7 +236,7 @@ export function ColumnMenu(props: ColumnMenuProps) {
         aria-haspopup="dialog"
         aria-expanded={open}
         aria-controls={open ? popoverId : undefined}
-        title={`${props.collectionLabel} 열 설정 — 표시할 열·열 필터`}
+        title={`${props.collectionLabel} 열 설정: 표시할 열·열 필터`}
         data-testid="grid-column-menu"
         onClick={() => setOpen((value) => !value)}
       >
@@ -302,6 +308,7 @@ export function ColumnMenu(props: ColumnMenuProps) {
           </div>
         ) : null}
 
+        {props.columnNote}
         <fieldset className="popover-section grid-popover" aria-label="표시할 열">
           <legend className="popover-title">표시할 열</legend>
           {props.columns.map((column) => {
@@ -317,7 +324,7 @@ export function ColumnMenu(props: ColumnMenuProps) {
                 {column.header}
               </label>
             );
-            if (!auto) return item;
+            if (auto !== "width") return item;
             return (
               <div key={column.id} className="grid-popover-row" data-testid={`grid-autohidden-${column.id}`}>
                 {item}
@@ -327,7 +334,7 @@ export function ColumnMenu(props: ColumnMenuProps) {
                   aria-label={`${column.header} 표시 (${AUTO_HIDE_LABEL[auto]})`}
                   onClick={() => props.onToggleColumn(column.id, true)}
                 >
-                  {AUTO_HIDE_LABEL[auto]} — 표시
+                  {AUTO_HIDE_LABEL[auto]}: 표시
                 </button>
               </div>
             );

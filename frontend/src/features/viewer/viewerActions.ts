@@ -101,7 +101,7 @@ export function viewerActions({
         announce(
           sha || !target.sourcePath
             ? "인용을 복사했습니다."
-            : `인용을 해시 없이 복사했습니다${hashFailure ? ` — 해시 계산 실패: ${hashFailure}` : ""}.`,
+            : `인용을 해시 없이 복사했습니다${hashFailure ? ` (해시 계산 실패: ${hashFailure})` : ""}.`,
         );
       } catch (error) {
         announce(`인용 복사 실패: ${errorText(error)}`);

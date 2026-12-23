@@ -65,7 +65,7 @@ describe("landing card (visual-polish S10)", () => {
           {
             case_id: "c1",
             case_number: "2026-1",
-            name: "회계 부정 내부 감사 — 재무팀 공용 PC 두 대와 메일함 사본",
+            name: "회계 부정 내부 감사: 재무팀 공용 PC 두 대와 메일함 사본",
             evidence: [{ citation_id: "e1", evidence_number: "E-01", runs: [{ run_id: "run-linked01" }] }],
           },
         ],
@@ -98,7 +98,7 @@ describe("landing card (visual-polish S10)", () => {
     const title = first.querySelector(".landing-case-title") as HTMLElement;
     // The title is the row's first child: number, then the whole name (wraps, no ellipsis).
     expect(first.firstElementChild).toBe(title);
-    expect(title.textContent).toBe("2026-1회계 부정 내부 감사 — 재무팀 공용 PC 두 대와 메일함 사본");
+    expect(title.textContent).toBe("2026-1회계 부정 내부 감사: 재무팀 공용 PC 두 대와 메일함 사본");
     expect(first.querySelector(".landing-case-meta")?.textContent).toContain("마지막 활동");
     expect(first.querySelector(".landing-case-meta")?.textContent).toContain("문서·부정 조사");
     expect(first.querySelector(".landing-case-evidence")?.textContent).toContain("E-01");

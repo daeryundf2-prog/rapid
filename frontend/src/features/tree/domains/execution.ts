@@ -32,7 +32,7 @@ export const EXECUTION_DOMAIN: DomainDef = {
       id: "exec-superfetch",
       label: "SuperFetch(Ag*.db)",
       target: a("windows-prefetch", ["superfetch-db"]),
-      note: "SysMain이 Prefetch 폴더에 남기는 비공개 포맷 파일입니다 — 파일 인벤토리와 경계 있는 문자열 후보만 보여 줍니다",
+      note: "SysMain이 Prefetch 폴더에 남기는 비공개 포맷 파일입니다. 파일 인벤토리와 경계 있는 문자열 후보만 보여 줍니다",
     },
     {
       id: "exec-superfetch-candidates",
@@ -215,7 +215,7 @@ export const EXECUTION_DOMAIN: DomainDef = {
       id: "exec-recent-apps",
       label: "RecentApps 실행 프로그램",
       target: { ...a("windows-registry", ["recent-apps-entry"]), cols: ["details.user"] },
-      note: "Windows 10 1607~1709에서만 기록되는 키입니다 — 이후 버전 이미지의 값은 남아 있는 과거 기록입니다",
+      note: "Windows 10 1607~1709에서만 기록되는 키입니다. 이후 버전 이미지의 값은 남아 있는 과거 기록입니다",
     },
     {
       id: "exec-recent-apps-items",

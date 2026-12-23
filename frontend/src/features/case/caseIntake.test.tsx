@@ -178,7 +178,6 @@ describe("CaseWizard (Q-X1)", () => {
     expect(items).toHaveLength(2);
     fill("증거 경로", "D:\\ev\\a.E01", items[0] as HTMLElement);
     expect(within(items[0] as HTMLElement).getByRole("switch", { name: /^해시 계산/ })).toBeTruthy();
-    fireEvent.click(within(items[0] as HTMLElement).getByRole("switch"));
     fill("증거 경로", "D:\\ev\\b.E01", items[1] as HTMLElement);
     fireEvent.click(screen.getByRole("button", { name: "증거 E-02 삭제" }));
     expect(within(step2).getAllByTestId("wizard-evidence")).toHaveLength(1);

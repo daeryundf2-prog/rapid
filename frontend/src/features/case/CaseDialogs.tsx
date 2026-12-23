@@ -174,7 +174,7 @@ export function LinkCaseDialog({
           {pathDiffers && chosenEvidence ? (
             <div className="case-field" data-testid="link-force">
               <p className="case-error">
-                처리 작업 경로가 증거 경로와 다릅니다 — 처리 작업:{" "}
+                처리 작업 경로가 증거 경로와 다릅니다. 처리 작업:{" "}
                 <span className="mono break-all">{runRoot || "(없음)"}</span> · 증거{" "}
                 {chosenEvidence.evidence_number}:{" "}
                 <span className="mono break-all">{chosenEvidence.path}</span>

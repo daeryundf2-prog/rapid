@@ -74,7 +74,7 @@ export const META_LABELS: Record<string, string> = {
   timestamp_source: "시각 출처",
   timestamp_status: "시각 상태",
   // Time kind (수정) and basis named; the value shows with its zone (TimeValue: KST+09:00 · UTC …).
-  source_file_mtime: "파일 수정 시각(파일 시스템 mtime, 분석한 파일 기준 — 사본이면 복사 시각일 수 있음)",
+  source_file_mtime: "파일 수정 시각(파일 시스템 mtime, 분석한 파일 기준: 사본이면 복사 시각일 수 있음)",
   source_row_id: "원본 행 ID",
   source_table: "원본 테이블",
   sourceRecord: "원본 레코드 위치",
@@ -266,7 +266,7 @@ export const META_LABELS: Record<string, string> = {
   translation_plan: "번역 계획",
   thumbnail_preview: "썸네일 미리보기",
   visual_classification: "자동 분류(규칙 기반 추정)",
-  similarity_bucket: "유사도 묶음(pHash 앞 8자리 — 검증 필요)",
+  similarity_bucket: "유사도 묶음(pHash 앞 8자리: 검증 필요)",
   color_signature: "색 분포 서명(2×2 평균 RGB)",
   color_signature_method: "색 분포 서명 방식",
   gallery_review_mode: "갤러리 검토 방식",

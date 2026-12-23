@@ -58,7 +58,7 @@ def checked_run_output_dir(output_dir: str | None, *, root: str, mode: str | Non
         except HTTPException as exc:
             raise HTTPException(
                 status_code=422,
-                detail=f"{exc.detail} — 출력 폴더(output_dir)를 {ANALYSIS_OUTPUT_ROOTS_ENV} 안으로 지정하세요",
+                detail=f"{exc.detail} 출력 폴더(output_dir)를 {ANALYSIS_OUTPUT_ROOTS_ENV} 안으로 지정하세요",
             ) from exc
     return None
 

@@ -147,8 +147,8 @@ export function EvidenceFields({
       </label>
       {draft.verifyHash && draft.sourceType === "e01" ? (
         <p className="case-reason">
-          E01은 이미지 파일(컨테이너) 바이트의 해시를 계산해 기록합니다. 획득 기록의 매체 해시와는 값이 달라
-          비교하지 않습니다.
+          이미지에 저장된 획득 해시와 비교합니다. 처리와 함께 진행하고, 남은 시간은 접수 화면의 증거 목록에
+          나옵니다.
         </p>
       ) : null}
       {draft.verifyHash && draft.sourceType !== "e01" ? (

@@ -48,57 +48,10 @@
   display: inline-flex;
   align-items: center;
   margin-left: auto;
-}
-
-.viewer-tabs-unavailable > summary {
-  display: inline-flex;
-  align-items: center;
-  height: var(--row-h-roomy);
   padding: 0 var(--space-2);
   color: var(--text-muted);
-  cursor: pointer;
-  white-space: nowrap;
 }
 
-.viewer-tabs-unavailable > summary:hover {
-  color: var(--text);
-}
-
-.viewer-tabs-unavailable > summary:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: -2px;
-}
-
-.viewer-tabs-unavailable > ul {
-  position: absolute;
-  top: 100%;
-  right: 0;
-  z-index: 20;
-  width: min(22rem, 80vw);
-  margin: 0;
-  padding: var(--space-2) var(--space-3);
-  list-style: none;
-  background: var(--bg-popover);
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  box-shadow: var(--shadow-pop);
-  white-space: normal;
-}
-
-.viewer-tabs-unavailable li + li {
-  margin-top: var(--space-1);
-}
-
-.viewer-tabs-unavailable li > strong {
-  margin-right: var(--space-2);
-  color: var(--text);
-}
-
-.viewer-tabs-unavailable li > span {
-  color: var(--text-muted);
-}
-
-/* Tabs + the 쓸 수 없는 보기 disclosure share the strip's line and its bottom rule. */
 .viewer-tabs-row {
   display: flex;
   align-items: center;
@@ -240,9 +193,3 @@
 }
 
 /* 누를 수 없는 피벗은 칩 대신 이 접힘 하나로 모은다 (사유는 펼치면 그대로 읽힌다). */
-.viewer-pivot-why {
-  flex: 0 1 auto;
-  min-width: 0;
-  padding-top: 2px;
-  font-size: var(--fs-table-aux);
-}

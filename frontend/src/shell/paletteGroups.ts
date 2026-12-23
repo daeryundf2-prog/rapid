@@ -30,6 +30,8 @@ export const GROUP_LABEL: Record<CommandGroup, string> = {
 const HIDDEN_IN_PALETTE =
   /^(app\.(palette|close)|viewer\.mark\..+|grid\.batch\.(relevant|needs-review|excluded|bookmark|include-in-report))$/;
 
+const LISTED_BY_NAME = /^(tree\.goto|navigate|case\.open|analysis|derived)\./;
+
 export interface PaletteItem {
   key: string;
   label: string;
@@ -66,13 +68,16 @@ export function buildPaletteGroups(
     seen.add(dedupeKey);
     const score = fuzzyScore(query, `${command.label} ${command.id}`);
     if (score === null) continue;
+    const disabledReason = reasonOf(command);
+    // Before anything is typed: what can be done now. Every list and every disabled command is found by its name.
+    if (!query && (disabledReason || LISTED_BY_NAME.test(command.id))) continue;
     items.push({
       key: command.id,
       label: command.label,
       group: command.group,
       icon: command.icon,
       shortcut: command.shortcut,
-      disabledReason: reasonOf(command),
+      disabledReason,
       score,
       perform: () => {
         void runCommand(command.id);

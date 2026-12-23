@@ -117,7 +117,7 @@ async function show(
   return calls;
 }
 
-describe("Viewer — empty state and toolbar", () => {
+describe("Viewer: empty state and toolbar", () => {
   it("shows one sentence with the Enter hint and disables every toolbar command with a reason", () => {
     render(
       <>
@@ -131,9 +131,8 @@ describe("Viewer — empty state and toolbar", () => {
       expect(tool(id).getAttribute("data-disabled-reason")).toBe("뷰어에 표시된 행이 없습니다.");
     }
     expect(tool("viewer.mark.relevant").getAttribute("aria-disabled")).toBe("true");
-    // No row: no mode is usable, so there is no tab — one folded list says why (F25).
     expect(screen.queryAllByRole("tab")).toHaveLength(0);
-    expect(screen.getByTestId("viewer-unusable-modes").textContent).toContain("쓸 수 없는 보기 9");
+    expect(screen.queryByTestId("viewer-unusable-modes")).toBeNull();
   });
 
   it("registers the toolbar actions as commands that report disabledReason", async () => {
@@ -187,7 +186,7 @@ describe("Viewer — empty state and toolbar", () => {
   });
 });
 
-describe("Viewer — loading, modes, focus", () => {
+describe("Viewer: loading, modes, focus", () => {
   it("sets aria-busy while loading and announces one sentence when done", async () => {
     // `Promise.withResolvers` is not in this project's TS lib target, so the executor form stands.
     let release: ((value: Response) => void) | null = null;
@@ -296,20 +295,11 @@ describe("Viewer — loading, modes, focus", () => {
     expect(screen.getAllByRole("tabpanel")).toHaveLength(1);
   });
 
-  it("folds the modes this row cannot show into one 쓸 수 없는 보기 n list with text reasons (F25)", async () => {
+  it("shows only the tabs this kind of file has and says nothing about the others", async () => {
     await show({ preview_type: "text", extension: ".txt", text: "hi" });
-    // Unusable modes are not tabs (no dimmed 2.65:1 tab, no tooltip-only reason).
     expect(screen.queryByRole("tab", { name: "SQLite" })).toBeNull();
     expect(screen.getAllByRole("tab").map((t) => t.textContent)).toEqual(["원본", "헥스", "메타"]);
-    const folded = screen.getByTestId("viewer-unusable-modes");
-    expect(folded.querySelector("summary")?.textContent).toBe("쓸 수 없는 보기 6");
-    const sqlite = folded.querySelector('[data-mode="sqlite"]');
-    expect(sqlite?.textContent).toContain("SQLite 데이터베이스가 아닙니다.");
-    // The reasons never land in the tab panel.
-    const panel = screen.getByRole("tabpanel");
-    for (const reason of ["SQLite 데이터베이스가 아닙니다.", "이미지 파일이 아닙니다."]) {
-      expect(panel.textContent).not.toContain(reason);
-    }
+    expect(screen.queryByTestId("viewer-unusable-modes")).toBeNull();
   });
 
   it("uses no banner landmark and no local live region (S5 announcer only)", async () => {
@@ -420,7 +410,7 @@ describe("Viewer — loading, modes, focus", () => {
   });
 });
 
-describe("Viewer — toolbar actions", () => {
+describe("Viewer: toolbar actions", () => {
   it("copies the path and the hash", async () => {
     await show({ preview_type: "text", extension: ".txt", text: "hi" });
     fireEvent.click(tool("viewer.copy-path"));
@@ -623,7 +613,7 @@ describe("Viewer — toolbar actions", () => {
   });
 });
 
-describe("Viewer — history and navigation", () => {
+describe("Viewer: history and navigation", () => {
   it("Alt+← / Alt+→ walk previously shown targets", async () => {
     routes(preview({ preview_type: "text", extension: ".txt", text: "hi" }));
     render(
@@ -712,7 +702,7 @@ const EVTX_ROW: GridRow = {
   },
 };
 
-describe("Viewer — decoded artifact rows (F2)", () => {
+describe("Viewer: decoded artifact rows (F2)", () => {
   const artifactTarget = () => target({ ref: EVTX_ROW.ref, sourcePath: "C:/evidence/Application.evtx" });
 
   it("prefers 메타 and renders the decoded record first, grouped", async () => {
@@ -871,7 +861,7 @@ describe("특이사항 banner per row (review #11)", () => {
   });
 });
 
-describe("Viewer — ensureSha256 stale response guard", () => {
+describe("Viewer: ensureSha256 stale response guard", () => {
   it("aborts the previous file's hash request and ignores late resolve/reject responses for the current file", async () => {
     const SHA_A = "1".repeat(64);
     const SHA_C = "3".repeat(64);

@@ -36,7 +36,7 @@ const ZIP_BLOCKED = {
   ok: true,
   problem: "",
   runnable: false,
-  run_blocked_reason: "바로 처리할 수 없는 형식입니다 (zip) — 증거로 등록만 됩니다.",
+  run_blocked_reason: "바로 처리할 수 없는 형식입니다 (zip): 증거로 등록만 됩니다.",
 };
 
 function evidenceRow(over: Partial<CaseEvidence>): CaseEvidence {

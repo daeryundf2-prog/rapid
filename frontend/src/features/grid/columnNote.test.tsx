@@ -121,7 +121,7 @@ describe("files copy time (F27)", () => {
     const { container } = render(modifiedCell(copy, "2026-11-26 07:35:56 KST"));
     const cell = container.querySelector("[data-testid=files-copy-time]") as HTMLElement;
     expect(cell.querySelector(".grid-copy-mark")?.textContent).toBe("사본");
-    expect(cell.getAttribute("title")).toBe("취득 사본의 시각 — 원본 시각 아님");
+    expect(cell.getAttribute("title")).toBe("취득 사본의 시각: 원본 시각 아님");
     expect(cell.textContent).toContain("원본 시각 아님");
   });
 });

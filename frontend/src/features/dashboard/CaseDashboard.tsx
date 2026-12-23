@@ -4,6 +4,7 @@ import { RunFailureNote } from "../../components/RunFailure";
 import type { CollectionId, ReviewStatus } from "../../contracts/collection";
 import { useRoute } from "../../state/hooks";
 import { emit, intakeCardOpened } from "../../telemetry/telemetry";
+import { openList } from "../filters/filterStore";
 import { useCardLayout } from "./Card";
 import { DEFAULT_COLLAPSED_CARDS } from "./cardCatalog";
 import { DashboardSkeleton } from "./DashboardSkeleton";
@@ -121,7 +122,7 @@ export function CaseDashboard({ runId }: { runId: string }) {
         error={summary.isError ? String(summary.error?.message ?? "") : null}
         onOpenNode={(node) => {
           emit(intakeCardOpened(runId, "overview"));
-          navigate({ runId, ...(node.target ?? node.route) });
+          openList({ runId, ...(node.target ?? node.route) });
         }}
         onOpenReview={(status) => {
           emit(intakeCardOpened(runId, "overview"));

@@ -735,6 +735,17 @@ export function DataGrid(props: DataGridProps = {}) {
       columns={columns}
       visibility={visibility}
       onToggleColumn={toggleColumn}
+      columnNote={
+        <ColumnNote
+          notes={columnNotes}
+          scope={columnNoteScope(cq.loadedRows.length, cq.total)}
+          hint={columnHint}
+          onShow={(id) => {
+            toggleColumn(id, true);
+            announce(`${specById.get(id)?.header ?? id} 열을 다시 표시했습니다.`);
+          }}
+        />
+      }
       autoHidden={autoHidden}
       collectionLabel={def.label}
       auxColumns={
@@ -869,16 +880,6 @@ export function DataGrid(props: DataGridProps = {}) {
           </button>
         </div>
       ) : null}
-
-      <ColumnNote
-        notes={columnNotes}
-        scope={columnNoteScope(cq.loadedRows.length, cq.total)}
-        hint={columnHint}
-        onShow={(id) => {
-          toggleColumn(id, true);
-          announce(`${specById.get(id)?.header ?? id} 열을 다시 표시했습니다.`);
-        }}
-      />
 
       <div className="grid-frame" style={{ "--grid-head-height": `${gridHeadHeight}px` } as CSSProperties}>
         <div

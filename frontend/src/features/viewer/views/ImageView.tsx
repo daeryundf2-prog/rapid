@@ -22,7 +22,7 @@ const RENDITION_SIZE = 512;
 /** Caption notes of pixels the server did not read on purpose (not a damaged file). */
 const UNDECODED_NOTES: Record<string, string> = {
   "decoder-unavailable": " · 썸네일 꺼짐(Pillow 없음)",
-  "decoder-pixel-limit": " · 픽셀 수 상한 초과 — 디코딩 안 함(메타데이터만)",
+  "decoder-pixel-limit": " · 픽셀 수 상한 초과: 디코딩 안 함(메타데이터만)",
 };
 
 interface ImageViewProps {
@@ -107,7 +107,7 @@ export function ImageView({ runId, preview, onOpenPath, onOpenOriginal }: ImageV
               <details className="viewer-details image-extra">
                 <summary>검사 정보</summary>
                 {[
-                  image.similarity_bucket ? `유사 묶음 ${image.similarity_bucket}(pHash만 — 검증 필요)` : "",
+                  image.similarity_bucket ? `유사 묶음 ${image.similarity_bucket}(pHash만: 검증 필요)` : "",
                   image.perceptual_hash ? `지각 해시 ${image.perceptual_hash}` : "",
                   classification ? `분류 ${classification}` : "",
                 ]

@@ -56,22 +56,22 @@ const STATE_READINGS: Record<string, { title: string; detail: string; tone: Bann
   "slack-recovered": {
     tone: "warning",
     title: "슬랙 영역에서 복구한 레코드",
-    detail: "할당된 레코드가 아닙니다 — 같은 레코드 ID의 할당 레코드와 비교하세요.",
+    detail: "할당된 레코드가 아닙니다. 같은 레코드 ID의 할당 레코드와 비교하세요.",
   },
   "inactive-chunk": {
     tone: "warning",
     title: "비활성 청크의 레코드",
-    detail: "파일 헤더가 가리키는 범위 밖의 청크에서 읽었습니다 — 잔존 데이터일 수 있습니다.",
+    detail: "파일 헤더가 가리키는 범위 밖의 청크에서 읽었습니다. 잔존 데이터일 수 있습니다.",
   },
   "outside-chunk": {
     tone: "warning",
     title: "청크 밖에서 찾은 레코드",
-    detail: "청크 구조 밖에서 복구했습니다 — 원본 위치를 헥스로 확인하세요.",
+    detail: "청크 구조 밖에서 복구했습니다. 원본 위치를 헥스로 확인하세요.",
   },
   slack: {
     tone: "warning",
     title: "슬랙 영역에서 복구한 레코드",
-    detail: "할당된 레코드가 아닙니다 — 같은 레코드 ID의 할당 레코드와 비교하세요.",
+    detail: "할당된 레코드가 아닙니다. 같은 레코드 ID의 할당 레코드와 비교하세요.",
   },
   "slack-duplicate": {
     tone: "warning",
@@ -81,7 +81,7 @@ const STATE_READINGS: Record<string, { title: string; detail: string; tone: Bann
   "stale-below-first": {
     tone: "warning",
     title: "첫 레코드 번호보다 오래된 잔존 레코드",
-    detail: "청크 헤더의 첫 레코드보다 앞선 레코드입니다 — 덮어쓰기 이전 잔존 데이터일 수 있습니다.",
+    detail: "청크 헤더의 첫 레코드보다 앞선 레코드입니다. 덮어쓰기 이전 잔존 데이터일 수 있습니다.",
   },
   carved: {
     tone: "warning",
@@ -101,7 +101,7 @@ export function recordBanners(row: GridRow | null): RecordBanner[] {
     out.push({
       id: "string-candidate",
       tone: "danger",
-      title: "문자열 후보 — 증거 아님",
+      title: "문자열 후보: 증거 아님",
       detail: "구조 해석 없이 바이트에서 찾은 문자열입니다. 원본 구조로 확인하기 전에는 보고에 쓰지 마세요.",
       keys: ["artifact_type", "coverage_status"],
     });
@@ -111,7 +111,7 @@ export function recordBanners(row: GridRow | null): RecordBanner[] {
     out.push({
       id: "invalid-content",
       tone: "danger",
-      title: "내용 불일치 — 아티팩트로 해석되지 않음",
+      title: "내용 불일치: 아티팩트로 해석되지 않음",
       detail: [
         label ? `이 파일의 내용은 ${label}입니다.` : "파일 내용이 이 아티팩트 형식이 아닙니다.",
         text(fields.note),
@@ -144,7 +144,7 @@ export function recordBanners(row: GridRow | null): RecordBanner[] {
       id: "duplicate-of-live",
       tone: "info",
       title: "할당 레코드의 중복 사본",
-      detail: "같은 내용의 할당(live) 레코드가 있습니다 — 그 레코드를 인용하세요.",
+      detail: "같은 내용의 할당(live) 레코드가 있습니다. 그 레코드를 인용하세요.",
       keys: ["duplicate_of_live_record"],
     });
   }
@@ -163,8 +163,7 @@ export function recordBanners(row: GridRow | null): RecordBanner[] {
       id: "template-undecoded",
       tone: "warning",
       title: "EventData 이름 미해석(template-undecoded)",
-      detail:
-        "템플릿의 이름을 읽지 못해 data_N 이름으로 표시합니다 — 값의 의미는 원본 템플릿으로 확인하세요.",
+      detail: "템플릿의 이름을 읽지 못해 data_N 이름으로 표시합니다. 값의 의미는 원본 템플릿으로 확인하세요.",
       keys: ["event_data_key_status"],
     });
   }
@@ -204,7 +203,7 @@ export function recordBanners(row: GridRow | null): RecordBanner[] {
       id: "truncated",
       tone: "warning",
       title: "목록·값 일부만 포함(상한)",
-      detail: `${names.join(", ")}이(가) 상한에서 잘렸습니다${totals.length ? ` — ${totals.join(", ")}` : ""}. 전체는 원본에서 확인하세요.`,
+      detail: `${names.join(", ")}이(가) 상한에서 잘렸습니다${totals.length ? `: ${totals.join(", ")}` : ""}. 전체는 원본에서 확인하세요.`,
       keys: truncated,
     });
   }
@@ -277,7 +276,7 @@ function confidenceContradiction(row: GridRow, fields: Record<string, unknown>):
     id: "confidence",
     tone: "info",
     title: "신뢰도 값이 서로 다릅니다",
-    detail: `레코드 신뢰도 ${text(rowConfidence)} · 파서 신뢰도 ${text(parserConfidence)} — 출처의 파서 신뢰도(parser_confidence)를 기준으로 보세요.`,
+    detail: `레코드 신뢰도 ${text(rowConfidence)} · 파서 신뢰도 ${text(parserConfidence)}: 출처의 파서 신뢰도(parser_confidence)를 기준으로 보세요.`,
     keys: ["confidence", "parser_confidence"],
   };
 }

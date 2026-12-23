@@ -129,7 +129,7 @@ describe("artifact_type across kinds: cursor paging (after=next_after)", () => {
     expect(later.every((q) => q.getAll("artifact_type").join() === "web-server-log")).toBe(true);
   });
 
-  it("follows truncated (scan-capped) windows — even ones that return 0 rows — until the page is full", async () => {
+  it("follows truncated (scan-capped) windows: even ones that return 0 rows: until the page is full", async () => {
     // eventlog-logon-session style: the first kind has no match, every window scans 2 rows.
     const records: Record<string, Rec[]> = {
       "windows-system": Array.from({ length: 6 }, (_, i) => ({

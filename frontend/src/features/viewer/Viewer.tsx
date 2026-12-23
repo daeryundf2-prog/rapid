@@ -316,7 +316,7 @@ export function Viewer({ drawer = false }: { drawer?: boolean } = {}) {
             className="viewer-icon-button"
             aria-label="뷰어를 새 창으로 (Ctrl+Shift+V)"
             aria-keyshortcuts="Control+Shift+V"
-            title="뷰어를 새 창으로 (Ctrl+Shift+V) — 듀얼 모니터"
+            title="뷰어를 새 창으로 (Ctrl+Shift+V): 듀얼 모니터"
             data-testid="viewer-popout"
             onClick={() => void runShellCommand(POPOUT_COMMAND_ID)}
           >
@@ -384,7 +384,7 @@ export function Viewer({ drawer = false }: { drawer?: boolean } = {}) {
               <Icon name="eye" />
             </span>
             <p>
-              그리드에서 행을 선택하면 원본이 여기에 표시됩니다 — <kbd>Enter</kbd> 키로 뷰어로 이동하세요.
+              그리드에서 행을 선택하면 원본이 여기에 표시됩니다. <kbd>Enter</kbd> 키로 뷰어로 이동하세요.
             </p>
           </div>
         ) : (

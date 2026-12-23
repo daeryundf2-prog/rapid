@@ -72,7 +72,7 @@ describe("event summary sentence (Q-X7)", () => {
       eventSummaryKo(
         security("4624", { target_user_name: "alice", logon_type: "10", source_ip: "203.0.113.7" }),
       ),
-    ).toBe("계정 alice 로그온 성공 (로그온 유형 10 — 원격 대화형(RDP)), 원격 203.0.113.7");
+    ).toBe("계정 alice 로그온 성공 (로그온 유형 10: 원격 대화형(RDP)), 원격 203.0.113.7");
     expect(
       eventSummaryKo(
         security("4625", {
@@ -80,7 +80,7 @@ describe("event summary sentence (Q-X7)", () => {
         }),
       ),
     ).toBe(
-      "계정 bob 로그온 실패 (로그온 유형 3 — 네트워크), 원격 10.0.0.9 — 상태 잘못된 사용자 이름 또는 인증 정보(0xc000006d)",
+      "계정 bob 로그온 실패 (로그온 유형 3: 네트워크), 원격 10.0.0.9: 상태 잘못된 사용자 이름 또는 인증 정보(0xc000006d)",
     );
     expect(eventSummaryKo(security("4672", { subject_user_name: "SYSTEM" }))).toBe(
       "계정 SYSTEM 로그온에 특수 권한 할당",
@@ -95,7 +95,7 @@ describe("event summary sentence (Q-X7)", () => {
           },
         }),
       ),
-    ).toBe("프로세스 생성: C:\\Windows\\System32\\cmd.exe (부모 C:\\x\\explorer.exe) — 계정 alice");
+    ).toBe("프로세스 생성: C:\\Windows\\System32\\cmd.exe (부모 C:\\x\\explorer.exe): 계정 alice");
     // Missing fields read as unknown, never "undefined".
     expect(eventSummaryKo(security("4624"))).toBe("계정 (계정 미상) 로그온 성공");
   });
@@ -144,7 +144,7 @@ describe("event summary sentence (Q-X7)", () => {
         provider_name: "Microsoft-Windows-Eventlog",
         SubjectUserName: "alice",
       }),
-    ).toBe("보안 로그 지움 — 계정 alice");
+    ).toBe("보안 로그 지움: 계정 alice");
   });
 
   it("falls back to the backend's own event name / description, never a bare 요약 없음", () => {
@@ -210,7 +210,7 @@ describe("RDP direction · EXIF state · auto logon", () => {
     expect(deriveColumn("auto_logon", {}, "windows-sam-account")).toEqual({ missing: AUTO_LOGON_REASON });
   });
 
-  it("the catalogue's derived columns render the value or '없음 — 사유' (backend YAML)", () => {
+  it("the catalogue's derived columns render the value or '없음: 사유' (backend YAML)", () => {
     setCatalog(FALLBACK_CATALOG, "server");
     try {
       const sam = familyById("sam-account");

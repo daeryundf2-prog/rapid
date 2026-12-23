@@ -68,6 +68,11 @@ export function itemSealWord(item: CaseEvidence): string {
     const reference = referenceLabel(item);
     return reference ? `${word} · ${reference}` : word;
   }
+  if (item.hash_status === "hashing" && item.hash_progress) {
+    const { percent, remaining_seconds: left } = item.hash_progress;
+    const time = left === null ? "" : left < 60 ? ", 1분 안에 끝남" : `, 약 ${Math.round(left / 60)}분 남음`;
+    return `계산 중 ${percent}%${time}`;
+  }
   return word;
 }
 

@@ -393,7 +393,7 @@ def build_export_history(store: RunJobStore, run_id: str, job: RunJob) -> list[d
 BRIEFING_MAX_LINES = 20
 GRADE_SEVERITY = {"A": "경고", "B": "주의", "C": "정보"}
 SEVERITY_RANK = {"경고": 0, "주의": 1, "정보": 2, "정상": 3}
-NO_ISSUES_TEXT = "분석 완료 — 오류 없음"
+NO_ISSUES_TEXT = "분석 완료: 오류 없음"
 
 
 def _family_kind(catalog: Catalog, family_id: str | None) -> str | None:

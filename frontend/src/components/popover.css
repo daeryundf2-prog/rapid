@@ -28,6 +28,10 @@
   padding: var(--space-3);
 }
 
+.popover > * {
+  flex-shrink: 0;
+}
+
 .popover:focus-visible {
   outline: none;
 }

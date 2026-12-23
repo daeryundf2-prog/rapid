@@ -67,7 +67,7 @@ describe("#1 url-carve image-unallocated hits in a container image", () => {
     const details = row.fields.details as Record<string, unknown>;
     expect(details).toMatchObject({ offset: 1_048_576, cluster: 200, partition_start_sector: 2048 });
     expect(details.offset_basis_note).toBe(MEDIA_OFFSET_NOTE);
-    expect(MEDIA_OFFSET_NOTE).toBe("E01 미디어 오프셋 — 파일 위치가 아님");
+    expect(MEDIA_OFFSET_NOTE).toBe("E01 미디어 오프셋: 파일 위치가 아님");
     expect(buildViewerTarget("run", row).highlight).toBeUndefined();
     expect(metaLabel("offset_basis_note")).toBe("오프셋 기준");
     expect(metaLabel("cluster")).toBe("클러스터 번호(NTFS)");
@@ -147,7 +147,7 @@ describe("#3 ntfs-meta $Boot-only (metadata streams unreadable)", () => {
     for (const id of ["fs-mft", "fs-timestamp-mismatch", "fs-logfile"]) {
       const state = domainNodeCount(node("filesystem", id).target, { analyses: [bootOnly] });
       expect(state.count).toBe(0);
-      expect(emptyNodeReason(state)).toContain("추출 안 됨 — MFT 레코드 #0을 읽지 못했습니다");
+      expect(emptyNodeReason(state)).toContain("추출 안 됨: MFT 레코드 #0을 읽지 못했습니다");
     }
     const volume = domainNodeCount(node("filesystem", "fs-volume-info-analysis").target, {
       analyses: [bootOnly],
@@ -165,7 +165,7 @@ describe("#3 ntfs-meta $Boot-only (metadata streams unreadable)", () => {
       ...node("filesystem", "fs-mft").target,
       cf: [{ col: "f:source", op: ":" as const, value: "usn" }],
     };
-    expect(analysisEmptyReason(usnOnly, partial)).toBe("USN 저널($UsnJrnl:$J) 추출 안 됨 — $UsnJrnl:$J 없음");
+    expect(analysisEmptyReason(usnOnly, partial)).toBe("USN 저널($UsnJrnl:$J) 추출 안 됨: $UsnJrnl:$J 없음");
   });
 });
 

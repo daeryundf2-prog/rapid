@@ -857,7 +857,7 @@ rules:
 - id: ntfs.zone_identifier
   family: zone
   grade: C
-  label_ko: 인터넷 다운로드 표시(ZoneId=3)
+  label_ko: 내려받은 주소가 남은 파일
   rationale_ko: 'Zone.Identifier ZoneId=3과 HostUrl: 파일의 다운로드 출처.'
   false_positive_ko: 해당 없음(출처 정보).
   sources: *id001

@@ -136,8 +136,12 @@ export function TopBar() {
         <Slot name="integrity-seal" />
       </div>
       <div className="topbar-search">
-        {hasCase ? <GlobalSearch /> : null}
-        <PaletteButton />
+        {hasCase ? (
+          <>
+            <GlobalSearch />
+            <PaletteButton />
+          </>
+        ) : null}
       </div>
       <div className="topbar-actions">
         <SettingsMenu />

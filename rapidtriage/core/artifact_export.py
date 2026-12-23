@@ -366,18 +366,18 @@ def with_evidence_paths(pairs: Sequence[tuple[str, str]], *, extracted: bool) ->
 def rows_with_evidence_paths(rows: Iterable[Mapping[str, object]], display: EvidenceDisplay) -> Iterator[Mapping[str, object]]:
     """Each row with :data:`EVIDENCE_PATH_KEY`; paths in its other values start at the evidence too, ``path`` stays."""
     # WHY: a nested value is written as its Python text, in which a backslash of the evidence path is doubled.
-    prefixes = [str([root])[2:-2] for root in display.roots]
+    prefixes = [(str([root])[2:-2], f"{display.evidence}{EVIDENCE_SEPARATOR}") for root in display.roots]
+    if display.stage:
+        # WHY: a hidden stream is extracted next to the file system, at a place that is not in the evidence.
+        prefixes.append((str([display.stage])[2:-2], "추출 사본"))
     for row in rows:
         shown = dict(row)
         for key, value in row.items():
             if key == "path" or not isinstance(value, (str, dict, list)):
                 continue
-            if isinstance(value, str):
-                shown[key] = display.show(value)
-                continue
-            text = str(value)
-            for prefix in prefixes:
-                text = text.replace(prefix, f"{display.evidence}{EVIDENCE_SEPARATOR}")
+            text = display.show(value) if isinstance(value, str) else str(value)
+            for prefix, place in prefixes:
+                text = text.replace(prefix, place)
             shown[key] = text
         shown[EVIDENCE_PATH_KEY] = display.show(str(row["path"])) if row.get("path") else ""
         yield shown

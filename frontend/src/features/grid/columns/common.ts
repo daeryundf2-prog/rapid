@@ -345,8 +345,8 @@ export function assumedUtcText(wallClock: string, zone: string | null | undefine
   if (!candidates) return "";
   const basis = `가정: 증거 시간대 ${zone}`;
   if (candidates.length === 1) return `${candidates[0]} (${basis})`;
-  if (candidates.length === 0) return `환산 불가 — 일광절약시간 전환으로 없는 현지 시각 (${basis})`;
-  return `${candidates.join(" 또는 ")} — 일광절약시간 해제로 두 번 있는 현지 시각, 후보 ${candidates.length}개 (${basis})`;
+  if (candidates.length === 0) return `환산 불가: 일광절약시간 전환으로 없는 현지 시각 (${basis})`;
+  return `${candidates.join(" 또는 ")}: 일광절약시간 해제로 두 번 있는 현지 시각, 후보 ${candidates.length}개 (${basis})`;
 }
 
 export function fieldStr(row: GridRow, key: string): string {

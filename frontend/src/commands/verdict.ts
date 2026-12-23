@@ -230,14 +230,14 @@ function advanceAfter(
 }
 
 /** Said when the list stopped at its loaded end (more rows exist below). */
-export const UNLOADED_END = "불러온 마지막 행 — 아래로 스크롤해 더 불러오기";
+export const UNLOADED_END = "불러온 마지막 행: 아래로 스크롤해 더 불러오기";
 
 /** Why the list did not move after a verdict ("" when it moved). */
 export function advanceStopText(result: RowFocusResult, mode: AdvanceMode): string {
   if (result === "moved") return "";
   if (mode === "next-unreviewed") {
     return result === "unloaded"
-      ? "불러온 행 중 미판정 없음 — 아래로 스크롤해 더 불러오기"
+      ? "불러온 행 중 미판정 없음: 아래로 스크롤해 더 불러오기"
       : "다음 미판정 행 없음";
   }
   return result === "unloaded" ? UNLOADED_END : "마지막 행";

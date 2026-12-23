@@ -104,7 +104,7 @@ describe("API row -> GridRow mapping", () => {
       const column = COLLECTIONS.docs.columns.find((c) => c.id === "textLength");
       expect(column?.value(row)).toBeNull();
       expect(column?.format?.(row)).toBe("모름");
-      expect(column?.tooltip?.(row)).toBe(`본문을 추출하지 못해 글자 수를 모릅니다 — ${label}: ${reason}`);
+      expect(column?.tooltip?.(row)).toBe(`본문을 추출하지 못해 글자 수를 모릅니다. ${label}: ${reason}`);
       // The suggested 글자 수 filter (cf=textLength>500) keeps it: an unread document is not a hollow one.
       const resolve = (id: string) => COLLECTIONS.docs.columns.find((c) => c.id === id);
       const stub = map(

@@ -16,7 +16,7 @@ import { useAppStore } from "../../state/store";
 import { installFetch, jsonResponse } from "../grid/testSupport";
 import { ProcessPage } from "./ProcessStage";
 import { RunPlanTable } from "./RunPlanTable";
-import { groupAriaLabel, planSummaryText } from "./runPlanModel";
+import { groupAriaLabel, groupedTasks, planSummaryText } from "./runPlanModel";
 
 configure({ asyncUtilTimeout: 5000 });
 
@@ -477,4 +477,17 @@ describe("처리 page with a plan", () => {
     // A 404 is "no plan" (older run): no error note.
     expect(screen.queryByTestId("run-plan-error")).toBeNull();
   });
+});
+
+it("lists the collectors of AI coding tools in one row, but never hides one that failed", () => {
+  const ai = (id: string, status: string, artifact_count = 0) =>
+    task({ id, group: "execution", label: id, status, artifact_count });
+  const rows = groupedTasks([
+    ai("windows-execution", "completed"),
+    ai("artifacts-claude-code", "completed", 2),
+    ai("orca-bots", "completed", 1),
+    ai("codex-cli", "failed"),
+  ]);
+  expect(rows.map((row) => row.label)).toEqual(["windows-execution", "AI 코딩 도구 기록 2종", "codex-cli"]);
+  expect(rows[1]).toMatchObject({ artifact_count: 3, members: ["artifacts-claude-code", "orca-bots"] });
 });

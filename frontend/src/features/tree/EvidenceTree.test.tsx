@@ -215,7 +215,7 @@ describe("EvidenceTree (탐색 domain tree)", () => {
     );
   });
 
-  it("dims zero-count nodes (is-empty, no strong badge) — visual-polish B2 #6", async () => {
+  it("dims zero-count nodes (is-empty, no strong badge): visual-polish B2 #6", async () => {
     await renderTree();
     const zero = screen
       .getAllByRole("treeitem")

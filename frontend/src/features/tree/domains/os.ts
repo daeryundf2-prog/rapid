@@ -272,7 +272,7 @@ export const OS_DOMAIN: DomainDef = {
       id: "os-credential-stores",
       label: "저장된 자격 증명(존재만)",
       target: a("windows-system", ["credential-store-presence"]),
-      note: "정책상 DPAPI 복호·blob 내용 해석은 하지 않습니다 — Credentials·Vault·Protect 파일의 존재·크기·GUID만 보여 줍니다",
+      note: "정책상 DPAPI 복호·blob 내용 해석은 하지 않습니다. Credentials·Vault·Protect 파일의 존재·크기·GUID만 보여 줍니다",
     },
   ],
 };

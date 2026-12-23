@@ -33,6 +33,7 @@ from rapidtriage.core.case_db.intake import (
     intake_schema_present,
 )
 from rapidtriage.core.case_db.schema import register_case_db_functions
+from rapidtriage.core.e01_hash import run_e01_streaming_hash
 from rapidtriage.core.jobs import (
     RunJob,
     RunJobStore,
@@ -271,6 +272,32 @@ class CaseIntakeApiTests(unittest.TestCase):
         self.assertEqual(row["hash_compared_algorithm"], "md5")
         self.assertEqual(row["hash_reference"], "ewf_embedded")
         self.assertEqual(row["hashes"]["md5"], media_md5)
+
+    def test_a_running_evidence_hash_tells_how_far_it_is(self) -> None:
+        case = self.create_case()
+        workspace = self.client.app.state.case_workspace
+        url = f"/api/cases/{case['case_id']}/evidence"
+        half, release = threading.Event(), threading.Event()
+        real = run_e01_streaming_hash
+
+        def paused(**options):
+            result = real(**options)
+            options["on_progress"](0.5)
+            half.set()
+            release.wait(10)
+            return result
+
+        with patch("rapidtriage.api.app.case_workspace.run_e01_streaming_hash", paused):
+            self.client.post(url, json={
+                "evidence_number": "E-21", "source_type": "e01", "path": str(self.image), "verify_hash": True})
+            self.assertTrue(half.wait(10), self.client.get(url).text)
+            [running] = self.client.get(url).json()["evidence"]
+            release.set()
+            workspace.join_hash_jobs()
+        self.assertEqual((running["hash_status"], running["hash_progress"]["percent"]), ("hashing", 50))
+        [done] = self.client.get(url).json()["evidence"]
+        self.assertEqual(done["hash_status"], "computed")
+        self.assertNotIn("hash_progress", done)
 
     def test_evidence_hash_ewf_embedded_hash_mismatched(self) -> None:
         case = self.create_case()

@@ -78,7 +78,7 @@ export function MetaView({
       ) : null}
       {directory ? (
         <p className="meta-notice" data-testid="directory-info">
-          디렉터리입니다 — 미리보기와 해시가 없습니다. 디렉터리 안의 파일을 선택하세요. 경로:{" "}
+          디렉터리입니다. 미리보기와 해시가 없습니다. 디렉터리 안의 파일을 선택하세요. 경로:{" "}
           <span className="mono viewer-break">
             {target.sourcePath ? shownPath(target.sourcePath, target.runId) : ""}
           </span>

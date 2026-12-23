@@ -124,7 +124,7 @@ export function PlanTaskRow({
   busy,
   send,
 }: PlanRowState & {
-  task: PlanTask;
+  task: PlanTask & { members?: string[] };
   now: number;
 }) {
   const { timezone } = useTimezone();
@@ -185,7 +185,11 @@ export function PlanTaskRow({
             data-action={action ?? "none"}
             onClick={() => {
               if (!action) return;
-              void send(action, [{ task: task.id }], `${task.label} ${verb}`);
+              void send(
+                action,
+                (task.members ?? [task.id]).map((id) => ({ task: id })),
+                `${task.label} ${verb}`,
+              );
             }}
           >
             <Icon name="close" />

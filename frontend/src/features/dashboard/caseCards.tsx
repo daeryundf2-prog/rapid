@@ -20,6 +20,7 @@ import {
   type RunProblems,
   type UnanalyzedSummary,
 } from "../../api/cases";
+import type { RunPlan } from "../../api/runPlan";
 import { shownRunStatus } from "../../api/runs";
 import { CommandButton } from "../../commands/CommandButton";
 import { StatusBadge } from "../../components/Badge";
@@ -231,7 +232,7 @@ export function CaseEvidenceCard({ detail, currentRunId }: { detail: CaseDetail;
 const ORIGIN_NOTE: Record<string, string> = {
   "case-run": "처리 작업 시작 시 케이스에 고정된 처리 옵션입니다.",
   "linked-run": "케이스에 연결할 때 처리 작업 기록에서 옮긴 처리 옵션입니다.",
-  "run-request": "케이스 없이 실행된 처리 작업 — 처리 작업 요청 기준입니다 (케이스에 고정되지 않음).",
+  "run-request": "케이스 없이 실행된 처리 작업: 처리 작업 요청 기준입니다 (케이스에 고정되지 않음).",
 };
 
 /** One-line reading of the snapshot (the full table folds under 설정 전체 보기). */
@@ -246,10 +247,13 @@ export function snapshotSummary(snapshot: ProcessingSnapshot, timezone: string):
   return `${parts.join(", ")} (${formatTimestamp(snapshot.captured_at, timezone)}에 기록)`;
 }
 
-export function SnapshotCard({ snapshot }: { snapshot: ProcessingSnapshot }) {
+export function SnapshotCard({ snapshot, plan }: { snapshot: ProcessingSnapshot; plan?: RunPlan }) {
   const { timezone } = useTimezone();
   const body = snapshot.snapshot;
-  const rows = summarizeRunRequest(body.request ?? null);
+  const names = new Map(
+    plan?.groups.flatMap((group) => [group, ...group.tasks]).map((item) => [item.id, item.label] as const),
+  );
+  const rows = summarizeRunRequest(body.request ?? null, names);
   const keywords = body.profile?.keywords ?? [];
   const kinds = body.profile?.artifacts_kinds ?? [];
   // The full table renders only while open: the folded card reads one line (and one copy of each

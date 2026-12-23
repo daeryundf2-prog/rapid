@@ -278,3 +278,12 @@ describe("sealState (F8)", () => {
     expect(seal.counts).toEqual({ broken: 0, unverified: 0, hashing: 0, computed: 1, matched: 1 });
   });
 });
+
+it("tells how far a running hash is and how long it still takes, once that is known", () => {
+  const word = (percent: number, remaining_seconds: number | null) =>
+    itemSealWord(evidence({ hash_status: "hashing", hash_progress: { percent, remaining_seconds } }));
+  expect(word(3, null)).toBe("계산 중 3%");
+  expect(word(40, 610)).toBe("계산 중 40%, 약 10분 남음");
+  expect(word(98, 20)).toBe("계산 중 98%, 1분 안에 끝남");
+  expect(itemSealWord(evidence({ hash_status: "hashing" }))).toBe("검증 중");
+});
