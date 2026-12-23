@@ -21,16 +21,17 @@ if sys.platform == "win32":
     _stdlib_which = shutil.which
 
     def _which(cmd, mode=os.F_OK | os.X_OK, path=None):
-        """``shutil.which`` with the lookup rule of Python 3.12."""
+        """``shutil.which`` in the absolute folders of the search path."""
         if os.path.dirname(cmd):
             return _stdlib_which(cmd, mode, path)
-        folders = os.environ.get("PATH", os.defpath) if path is None else path
-        # WHY: Python 3.11 adds the working folder (often the evidence) first unless the path names it: name it last, refuse a hit there.
-        found = _stdlib_which(cmd, mode, os.pathsep.join([folders, os.curdir]))
+        search = os.environ.get("PATH", os.defpath) if path is None else path
+        folders = [folder for folder in search.split(os.pathsep) if os.path.isabs(folder)]
+        # WHY: a relative or empty entry means the working folder, often the evidence, in every Python version. Python 3.11
+        # also adds that folder first unless the path names it: name it last, refuse a hit there.
+        found = _stdlib_which(cmd, mode, os.pathsep.join([*folders, os.curdir]))
         return None if found is not None and os.path.dirname(found) == os.curdir else found
 
-    if sys.version_info < (3, 12):
-        shutil.which = _which
+    shutil.which = _which
 
 __all__ = ["cli"]
 __version__ = "0.2.0"

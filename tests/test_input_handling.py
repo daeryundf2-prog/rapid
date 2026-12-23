@@ -83,16 +83,20 @@ class LookupTests(unittest.TestCase):
         system = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32"
         shutil.copy(system / "cmd.exe", self.folder / "rtprobe.exe")
         shutil.copy(system / "version.dll", self.folder / "rtprobe.dll")
-        (self.folder / "fls.cmd").write_text("@echo local\n", encoding="ascii")
+        for name in ("", "relative", "tools"):
+            (self.folder / name).mkdir(exist_ok=True)
+            (self.folder / name / "fls.cmd").write_text("@echo local\n", encoding="ascii")
         result = self.run_python(
             "-c",
             "import ctypes, rapidtriage, shutil, subprocess\n"
             "print(shutil.which('rtprobe'), shutil.which('fls', path='relative;.'), bool(shutil.which('cmd')))\n"
+            "import os; tools = os.path.abspath('tools')\n"
+            "print(all(shutil.which('fls', path=p + tools) == os.path.join(tools, 'fls.CMD') for p in ('.;', ';', 'relative;')))\n"
             "print(bool(ctypes.windll.kernel32.LoadLibraryW('rtprobe.dll')))\n"
             "try: subprocess.run(['rtprobe', '/c', 'echo local'])\n"
             "except FileNotFoundError: print('not found')\n",
         )
-        self.assertEqual(result.stdout.split(), ["None", "None", "True", "False", "not", "found"], result.stderr[-500:])
+        self.assertEqual(result.stdout.split(), ["None", "None", "True", "True", "False", "not", "found"], result.stderr[-500:])
 
     @unittest.skipUnless(sys.version_info >= (3, 11), "worker processes need Python 3.11")
     def test_worker_processes(self) -> None:
