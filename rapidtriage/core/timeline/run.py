@@ -17,6 +17,7 @@ from .artifact_events import iter_artifact_events
 from .builder import TimelineBuilder
 from .field_map import BUILD_STAMP_NOTE
 from .file_events import (
+    ListedMftRecords,
     extract_docs_events,
     extract_document_candidate_events,
     iter_file_events,
@@ -65,16 +66,21 @@ def run_timeline(
     builder = TimelineBuilder(stats, store)
     file_times: dict[str, str] = {}
     deleted_files: dict[str, str] = {}
+    mft_records = ListedMftRecords()
     file_time_origin = ""
     if normalized_files:
         for input_path in normalized_files:
             payload = load_input_payload(input_path, expected_command="files", input_payloads=input_payloads)
             file_time_origin = file_time_origin or str(_summary(payload).get("time_origin") or "")
-            builder.extend(iter_file_events(payload, input_path, stats=stats, file_times=file_times, deleted_files=deleted_files))
+            builder.extend(iter_file_events(
+                payload, input_path, stats=stats, file_times=file_times, deleted_files=deleted_files, mft_records=mft_records
+            ))
     else:
         payload = run_files_scan(input_root, rule_set=rule_set)
         file_time_origin = str(_summary(payload).get("time_origin") or "")
-        builder.extend(iter_file_events(payload, Path("generated:files"), stats=stats, file_times=file_times, deleted_files=deleted_files))
+        builder.extend(iter_file_events(
+            payload, Path("generated:files"), stats=stats, file_times=file_times, deleted_files=deleted_files, mft_records=mft_records
+        ))
 
     if normalized_docs:
         for input_path in normalized_docs:
@@ -92,11 +98,11 @@ def run_timeline(
                 unread_inputs += 1
                 continue
             payload = load_input_payload(input_path, expected_command="artifacts", input_payloads=input_payloads)
-            builder.extend(iter_artifact_events(payload, input_path, stats=stats))
+            builder.extend(iter_artifact_events(payload, input_path, stats=stats, mft_records=mft_records))
     else:
         for kind in SUPPORTED_ARTIFACT_KINDS:
             payload = run_artifact_collection(input_root, kind=kind, rule_set=rule_set)
-            builder.extend(iter_artifact_events(payload, Path(f"generated:artifacts:{kind}"), stats=stats))
+            builder.extend(iter_artifact_events(payload, Path(f"generated:artifacts:{kind}"), stats=stats, mft_records=mft_records))
 
     event_type_counts: Counter[str] = Counter()
     source_counts: Counter[str] = Counter()

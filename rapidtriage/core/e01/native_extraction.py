@@ -26,6 +26,7 @@ from ..e01_native import (
     ExtractProgress,
     default_native_partition,
     deleted_file_notes,
+    existing_file_notes,
     fat_extraction_notes,
     ntfs_engine_choice,
     ntfs_engine_label,
@@ -195,7 +196,8 @@ def native_recovered_manifest(
     if isinstance(fat_extraction, Mapping):
         notes.extend(fat_extraction_notes(fat_extraction, stats))
     deleted_files = dict(result.get("deleted_files") or {})
-    notes.extend(deleted_file_notes(deleted_files))
+    existing_files, usn_journal = dict(result.get("existing_files") or {}), dict(result.get("usn_journal") or {})
+    notes.extend([*deleted_file_notes(deleted_files), *existing_file_notes(existing_files, usn_journal)])
     return {
         **build_recovered_root_manifest(extract_dir),
         "native_extraction_stats": stats,
@@ -209,6 +211,8 @@ def native_recovered_manifest(
         "native_uninitialized_tails": list(result.get("uninitialized_tails") or []),
         **({"fat_extraction": dict(fat_extraction)} if isinstance(fat_extraction, Mapping) else {}),
         **({"deleted_files": deleted_files} if deleted_files else {}),
+        **({"existing_files": existing_files} if existing_files else {}),
+        **({"usn_journal": usn_journal} if usn_journal else {}),
         "extraction_notes_ko": notes,
     }
 

@@ -20,6 +20,7 @@ from .field_map import (
     TIMELINE_AGGREGATE_TYPES,
     TIMELINE_BUILD_STAMP_FIELDS,
 )
+from .file_events import ListedMftRecords
 from .inventory import MAX_SUMMARY_LENGTH, InventoryKeyTimes
 from .stats import TimelineStats
 from .times import normalize_event_time
@@ -46,6 +47,7 @@ def iter_artifact_events(
     input_path: Path,
     *,
     stats: TimelineStats | None = None,
+    mft_records: ListedMftRecords | None = None,
 ) -> Iterator[dict[str, object]]:
     inventory = InventoryKeyTimes()
     kind = str(payload.get("kind", ""))
@@ -94,6 +96,10 @@ def iter_artifact_events(
             if normalized is None:
                 continue
             timestamp, timezone, source_timezone = normalized
+            listed = None
+            if mft_records is not None and artifact_type == "mft-record":
+                listed = mft_records.same_event(artifact_path, details.get("record_number"), timestamp)
+                timestamp = listed[1] if listed else timestamp
             if detail_event.get("scope") == "inventory":
                 inventory.add(
                     artifact_type=artifact_type,
@@ -139,7 +145,7 @@ def iter_artifact_events(
                 "path": artifact_path,
                 "summary": _short(build_artifact_summary(artifact_type, artifact_path, context), MAX_SUMMARY_LENGTH),
                 "details": event_details,
-                "record_key": f"{artifact_path}|{identity}|{element_identity}",
+                "record_key": listed[0] if listed else f"{artifact_path}|{identity}|{element_identity}",
                 "_scope": detail_event.get("scope") or "row",
             }
             if detail_event.get("scope") == "key":

@@ -10,7 +10,7 @@ from __future__ import annotations
 import os
 import re
 from collections import Counter
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from functools import lru_cache
 from pathlib import Path
 from typing import BinaryIO, NamedTuple
@@ -27,9 +27,7 @@ from ..extraction_failures.deleted_listing import (
     PATH_PARENT_GONE,
     PATH_PARENT_REUSED,
     PATH_UNNAMED,
-    SOURCE_MFT,
     scan_deleted_folder,
-    write_deleted_log,
 )
 from ..extraction_failures.stage_files import DELETED_SWEEP_DIR, extended_length_path
 from ..filetime import FILETIME_UNIX_OFFSET_TICKS, unix_ns_to_iso
@@ -60,7 +58,8 @@ BITMAP_RECORD = 6
 _IN_USE, _DIRECTORY = 1, 2
 _BITMAP_CHUNK_BYTES = 1 << 20
 _BITMAP_CHUNKS = 32
-_PARENT_CACHE_RECORDS = 65_536
+PARENT_CACHE_RECORDS = 65_536
+_RECENT_TIMES = 16_384
 _TIME_NAMES = ("created", "modified", "changed", "accessed")
 
 
@@ -100,8 +99,14 @@ def _names(attributes: list[_Attribute]) -> list[_Name]:
     return sorted(found, key=lambda name: name.namespace)
 
 
+@lru_cache(maxsize=_RECENT_TIMES)
 def _iso(ticks: int) -> str | None:
     return unix_ns_to_iso((ticks - FILETIME_UNIX_OFFSET_TICKS) * 100) if ticks else None
+
+
+def iso_times(raw: bytes) -> dict[str, str | None]:
+    """The four times at the start of ``raw``, in the order both attributes store them."""
+    return {name: _iso(int.from_bytes(raw[8 * index : 8 * index + 8], "little")) for index, name in enumerate(_TIME_NAMES)}
 
 
 def _times(attributes: list[_Attribute], names: list[_Name]) -> dict[str, object]:
@@ -110,18 +115,15 @@ def _times(attributes: list[_Attribute], names: list[_Name]) -> dict[str, object
     raw, source = (standard, "$STANDARD_INFORMATION") if len(standard) >= 36 else (b"", "")
     if not raw and names:
         raw, source = names[0].times, "$FILE_NAME"
-    times = {
-        name: _iso(int.from_bytes(raw[8 * index : 8 * index + 8], "little")) if raw else None
-        for index, name in enumerate(_TIME_NAMES)
+    facts: dict[str, object] = {
+        **iso_times(raw),
+        "time_source": source,
+        "attributes": int.from_bytes(standard[32:36], "little"),
     }
-    facts: dict[str, object] = {**times, "time_source": source, "attributes": int.from_bytes(standard[32:36], "little")}
     written = [ticks for index in (0, 1, 3) if (ticks := int.from_bytes(standard[8 * index : 8 * index + 8], "little"))]
     if names and any(ticks < FILETIME_UNIX_OFFSET_TICKS for ticks in written):
         # WHY: cleaners set the $STANDARD_INFORMATION timestamps to 1601 before deleting; the name keeps older ones.
-        facts["name_times"] = {
-            name: _iso(int.from_bytes(names[0].times[8 * index : 8 * index + 8], "little"))
-            for index, name in enumerate(_TIME_NAMES)
-        }
+        facts["name_times"] = iso_times(names[0].times)
     return facts
 
 
@@ -163,16 +165,21 @@ class _ClusterUse:
         return used
 
 
-class _DeletedFiles:
-    """Rows of the deleted files, read from the ``$MFT`` copy ``mft`` and the volume it came from."""
+class DeletedFiles:
+    """Rows of the deleted files, read from the ``$MFT`` copy ``mft`` and the volume it came from.
 
-    def __init__(self, volume: NtfsMetadataStreams, mft: BinaryIO, extract_dir: Path) -> None:
+    ``on_existing`` gets the number and the raw record of everything that is not deleted on the way."""
+
+    def __init__(
+        self, volume: NtfsMetadataStreams, mft: BinaryIO, extract_dir: Path, on_existing: Callable[[int, bytes], object]
+    ) -> None:
+        self._on_existing = on_existing
         self._volume = volume
         self._mft = mft
         self._extract_dir = extract_dir
         self._record_size = volume._record_size
         self._clusters = _ClusterUse(volume)
-        self._folder = lru_cache(maxsize=_PARENT_CACHE_RECORDS)(self._read_folder)
+        self.folder = lru_cache(maxsize=PARENT_CACHE_RECORDS)(self._read_folder)
         self._written = dict(scan_deleted_folder(extract_dir))
         self.counts: Counter[str] = Counter()
 
@@ -198,7 +205,7 @@ class _DeletedFiles:
         if record is None:
             return None
         # WHY: NTFS lets a folder with an $ATTRIBUTE_LIST keep its $FILE_NAME in another MFT record.
-        names = [name for name in _names(self._all_attributes(number, record)[0]) if name.namespace != _DOS_NAMESPACE]
+        names = [name for name in _names(self.all_attributes(number, record)[0]) if name.namespace != _DOS_NAMESPACE]
         flags = int.from_bytes(record[0x16:0x18], "little")
         sequence = int.from_bytes(record[0x10:0x12], "little")
         return _Folder(bool(flags & _IN_USE), bool(flags & _DIRECTORY), sequence, names[0] if names else None)
@@ -209,7 +216,7 @@ class _DeletedFiles:
         for _ in range(_MAX_PATH_DEPTH):
             if name.parent == ROOT_RECORD:
                 return "/".join(reversed(parts)), PATH_COMPLETE
-            folder = self._folder(name.parent)
+            folder = self.folder(name.parent)
             if folder is None or (folder.is_dir and folder.name is None):
                 state = PATH_PARENT_GONE
             elif folder.is_dir and (
@@ -227,7 +234,7 @@ class _DeletedFiles:
             return "/".join([f"(상위 폴더 {name.parent}번 {why})", *reversed(parts)]), state
         return "/".join(["(상위 폴더 기록이 서로를 가리킴)", *reversed(parts)]), PATH_PARENT_GONE
 
-    def _all_attributes(self, number: int, record: bytes) -> tuple[list[_Attribute], bool]:
+    def all_attributes(self, number: int, record: bytes) -> tuple[list[_Attribute], bool]:
         """The attributes of a record and its extension records, and whether all of them are still there."""
         attributes = list(_record_attributes(record))
         listing = next((a for a in attributes if a.type_code == _ATTR_ATTRIBUTE_LIST), None)
@@ -308,11 +315,12 @@ class _DeletedFiles:
         indexed: dict[tuple[int, str], dict[str, object]] = {}
         for number, raw in self._records():
             if raw[0x16] & (_IN_USE | _DIRECTORY):
+                self._on_existing(number, raw)
                 continue
             record = apply_fixups(raw)
             if record is None:
                 continue
-            attributes, whole = self._all_attributes(number, record)
+            attributes, whole = self.all_attributes(number, record)
             names = _names(attributes)
             if not names and number not in self._written:
                 continue
@@ -364,14 +372,6 @@ class _DeletedFiles:
             if record is not None and folders.search(record):
                 found.update((name.parent, name.text.casefold()) for name in _names(list(_record_attributes(record))))
         return found & wanted
-
-
-def write_ntfs_deleted_log(volume: NtfsMetadataStreams, mft_path: Path, extract_dir: Path) -> dict[str, object]:
-    """Log every deleted file of the volume next to ``extract_dir``; counts by path and content state."""
-    with mft_path.open("rb") as mft:
-        files = _DeletedFiles(volume, mft, extract_dir)
-        write_deleted_log(extract_dir.parent, SOURCE_MFT, files.rows())
-    return {"profile_version": "ntfs-deleted-files-v1", "counts": dict(files.counts)}
 
 
 def deleted_file_notes(facts: dict[str, object]) -> list[str]:

@@ -342,6 +342,8 @@ def apply_listing_times(candidate: FileCandidate, listing: Mapping[str, object])
     if modified:
         candidate.modified_at = modified
         candidate.modified_at_origin = TIME_ORIGIN_LISTING
+        if not has_wall_clock({"mtime": modified}):
+            candidate.modified_epoch = max(0.0, iso_to_epoch(modified))
     deleted = listing.get("deleted")
     if not isinstance(deleted, bool):
         deleted = listing.get("is_deleted")
@@ -406,6 +408,19 @@ def apply_fat_entry(candidate: FileCandidate, row: Mapping[str, object]) -> None
     )
 
 
+def _logged_times(row: Mapping[str, object]) -> dict[str, object]:
+    """Times and attribute names of a row of the NTFS file logs, as ``apply_listing_times`` takes them."""
+    bits = int(str(row.get("attributes") or 0))
+    times = {f"{name}_at": row.get(name) for name in ("created", "modified", "accessed", "changed")}
+    return {**times, "attributes": [name for bit, name in WINDOWS_FILE_ATTRIBUTE_NAMES if bits & bit]}
+
+
+def apply_existing_file(candidate: FileCandidate, row: Mapping[str, object]) -> None:
+    """Fill the times, attributes and MFT record of a file that exists on the volume from its log."""
+    apply_listing_times(candidate, {**_logged_times(row), "deleted": False})
+    candidate.recovery["mft_ref"] = row["record"]
+
+
 _DELETED_CONTENT_NOTES = {
     CONTENT_RESIDENT: "내용이 MFT 레코드 안에 남아 있어 그대로 복구했습니다.",
     CONTENT_EMPTY: "크기가 0이어서 내용이 없습니다.",
@@ -442,10 +457,7 @@ def apply_deleted_file(candidate: FileCandidate, row: Mapping[str, object], sour
     """Fill times, original path and what is left of the content from the log of deleted files.
 
     ``written``: the candidate is an extracted copy, not only a name from the log."""
-    bits = int(str(row.get("attributes") or 0))
-    times = {f"{name}_at": row.get(name) for name in ("created", "modified", "accessed", "changed")}
-    attributes = [name for bit, name in WINDOWS_FILE_ATTRIBUTE_NAMES if bits & bit]
-    apply_listing_times(candidate, {**times, "deleted": True, "attributes": attributes})
+    apply_listing_times(candidate, {**_logged_times(row), "deleted": True})
     content, path_state = str(row["content"]), str(row["path_state"])
     notes = _DELETED_CONTENT_NOTES if source == SOURCE_MFT else {**_DELETED_CONTENT_NOTES, **_FLS_CONTENT_NOTES}
     valid = row.get("valid_size")

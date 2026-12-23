@@ -50,10 +50,29 @@ def _location_bound(key: str, copy_times: bool) -> bool:
     return copy_times and key in ("modified_at", "modified_epoch")
 
 
+_FILE_ATTRIBUTE_KEYS = ("attributes", "attributes_origin")
+
+
+def _copy_time_form(row: object) -> dict[str, object] | None:
+    """A row of an existing file as a run that had only the extracted copy's times recorded it."""
+    # WHY: the built-in NTFS reader wrote no log of existing files at first; the verdict was on the same evidence file.
+    if not isinstance(row, Mapping) or row.get("modified_at_origin") != "listing" or row.get("time_origin") != "acquisition-copy":
+        return None
+    form = {key: None if key.startswith("fs_") else value for key, value in row.items() if key != "mft_ref"}
+    form["modified_at_origin"] = "acquisition-copy"
+    if isinstance(form.get("recovery"), Mapping):
+        form["recovery"] = {key: value for key, value in form["recovery"].items() if key != "mft_ref"}
+    return form
+
+
 def _without_keys_added_since(row: object, original: object) -> object:
     """Ignore only documented diagnostics that the original run did not record."""
     if not isinstance(row, Mapping):
         return row
+    if isinstance(original, Mapping) and original.get("modified_at_origin") == "acquisition-copy":
+        form = _copy_time_form(row)
+        if form is not None:
+            return {**form, **{key: original[key] for key in _FILE_ATTRIBUTE_KEYS if key in original}}
     details = row.get("details")
     if not isinstance(details, Mapping):
         return row

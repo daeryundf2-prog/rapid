@@ -43,6 +43,7 @@ from .deleted_listing import (
     is_extraction_root,
     load_deleted_listing,
 )
+from .existing_listing import ExistingListing, open_existing_listing
 from .fat_listing import (
     CONTENT_LOST_STATUSES,
     FAT_ENTRY_SOURCE_ID,
@@ -138,6 +139,7 @@ __all__ = [
     "ZERO_BYTE_LISTING_NAME",
     "ZERO_BYTE_SOURCE_ID",
     "DeletedListing",
+    "ExistingListing",
     "ExtractedFile",
     "FlsEntry",
     "PrefixSet",
@@ -164,6 +166,7 @@ __all__ = [
     "load_fat_listing",
     "match_extracted_to_listing",
     "normalize_relative_key",
+    "open_existing_listing",
     "parse_fls_line",
     "parse_fls_listing_bytes",
     "parse_tsk_recover_stderr",

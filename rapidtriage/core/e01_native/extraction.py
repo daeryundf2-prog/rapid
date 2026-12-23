@@ -22,6 +22,7 @@ from ..e01_lazy import (
     project_catalog_tree,
 )
 from ..extraction_failures.deleted_listing import deleted_log_path
+from ..extraction_failures.existing_listing import existing_log_path
 from .fat_extraction import (
     DISC_FILESYSTEMS,
     WALKED_FILESYSTEMS,
@@ -43,7 +44,7 @@ from .media import (
     reference_engine_problem,
     require_ntfs_engine,
 )
-from .ntfs_deleted import write_ntfs_deleted_log
+from .ntfs_existing import extract_usn_journal, write_ntfs_file_logs
 from .ntfs_named_streams import recover_named_streams
 from .ntfs_streams import NtfsMetadataStreams
 from .ntfs_volume_facts import NtfsVolumeFacts
@@ -212,16 +213,32 @@ def _dump_mft(volume: NtfsVolumeFacts, mft_path: Path, stats: dict[str, int], *,
     return True
 
 
-def _log_deleted_files(
-    volume: NtfsMetadataStreams, mft_path: Path, extract_dir: Path, system_artifacts: dict[str, str]
-) -> dict[str, object]:
-    """Record what the deleted files were; a volume too damaged for it keeps its extracted files."""
+def _log_files(
+    volume: NtfsMetadataStreams,
+    mft_path: Path,
+    extract_dir: Path,
+    system_artifacts: dict[str, str],
+    collisions: list[dict[str, object]],
+    guard: ExtractSpaceGuard,
+    *,
+    include_deleted: bool,
+) -> dict[str, dict[str, object]]:
+    """Record what the existing and the deleted files are and copy the change journal; a volume too damaged for
+    it keeps its extracted files."""
     try:
-        facts = write_ntfs_deleted_log(volume, mft_path, extract_dir)
+        existing, deleted, journal = write_ntfs_file_logs(
+            volume, mft_path, extract_dir, collisions, include_deleted=include_deleted
+        )
     except (NativeImageError, OSError, ValueError) as exc:
-        return {"error": str(exc)}
-    system_artifacts["deleted_files"] = str(deleted_log_path(extract_dir.parent))
-    return facts
+        error: dict[str, object] = {"error": str(exc)}
+        return {"existing_files": error, "deleted_files": error if include_deleted else {}, "usn_journal": {}}
+    system_artifacts["existing_files"] = str(existing_log_path(extract_dir.parent))
+    if include_deleted:
+        system_artifacts["deleted_files"] = str(deleted_log_path(extract_dir.parent))
+    copied = extract_usn_journal(volume, journal, extract_dir, guard)
+    if "path" in copied:
+        system_artifacts["usn_journal"] = str(copied["path"])
+    return {"existing_files": existing, "deleted_files": deleted, "usn_journal": copied}
 
 
 def _unsupported_filesystem(selected: Mapping[str, Any], boot: bytes, partitions: list[dict[str, object]]) -> NativeImageError:
@@ -346,7 +363,7 @@ def extract_e01_native(
             )
             collisions, uninitialized = names.report, names.uninitialized
         system_artifacts: dict[str, str] = {}
-        deleted_files: dict[str, object] = {}
+        file_logs: dict[str, dict[str, object]] = {"deleted_files": {}}
         if system_dir is not None:
             # Dump $MFT (record 0) outside the recovered tree so reference-diff
             # tooling can compare the native view with ils/fls -rp output.
@@ -354,8 +371,9 @@ def extract_e01_native(
             # WHY: the on-demand plan already wrote the $MFT stream through the Rust EWF reader.
             if _dump_mft(volume, mft_path, stats, already_written=materialization.get("mft_bytes") is not None):
                 system_artifacts["mft"] = str(mft_path)
-                if include_deleted:
-                    deleted_files = _log_deleted_files(volume, mft_path, extract_dir, system_artifacts)
+                file_logs = _log_files(
+                    volume, mft_path, extract_dir, system_artifacts, collisions, guard, include_deleted=include_deleted
+                )
         if system_dir is not None:
             write_vss_volume_copy(extract_dir, lambda: contextlib.nullcontext(reader))
         named_streams = recover_named_streams(volume, extract_dir.parent)
@@ -375,7 +393,7 @@ def extract_e01_native(
             "output_name_collisions": collisions,
             "uninitialized_tails": uninitialized,
             "system_artifacts": system_artifacts,
-            "deleted_files": deleted_files,
+            **file_logs,
             "named_streams": {key: value for key, value in named_streams.items() if key != "streams"},
             "materialization": materialization,
             "volume_name": volume.volume_name,

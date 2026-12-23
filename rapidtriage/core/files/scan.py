@@ -16,6 +16,7 @@ from ..extraction_failures import (
     CONTENT_LOST_STATUSES,
     DELETED_SWEEP_DIR,
     NATIVE_ADS_SOURCE_ID,
+    PATH_COMPLETE,
     ZERO_BYTE_SOURCE_ID,
     SidecarFile,
     extraction_stage_for_root,
@@ -27,6 +28,7 @@ from ..extraction_failures import (
     load_extraction_inode_index,
     load_fat_listing,
     normalize_relative_key,
+    open_existing_listing,
 )
 from ..hash_cache import (
     HASH_CACHE_GAP_ID,
@@ -43,6 +45,7 @@ from ..rules import RuleSet, annotate_files_payload
 from .candidates import (
     TIME_ORIGIN_ACQUISITION_COPY,
     apply_deleted_file,
+    apply_existing_file,
     apply_fat_entry,
     apply_listing_times,
     build_fat_lost_candidate,
@@ -123,11 +126,13 @@ def run_files_scan(
     hide_known_good: bool = False,
     known_good_max_hash_bytes: int = DEFAULT_KNOWN_GOOD_MAX_HASH_BYTES,
     inventory_all_files: bool = False,
+    keep_deleted_files: bool = False,
     duplicate_report_root: Path | None = None,
     inventory_spool: RowSpool | None = None,
 ) -> dict[str, object]:
     """Scan files; ``inventory_all_files`` also records every non-candidate
-    file in ``inventory`` (lightweight rows for the case DB file_record).
+    file in ``inventory`` (lightweight rows for the case DB file_record);
+    ``keep_deleted_files`` lets deleted files through ``path_contains``.
     With an ``inventory_spool`` those rows stay in it instead of a list
     (``payload["inventory"]`` is the spool)."""
     input_root = resolve_input_root(root, kind=input_kind)
@@ -168,6 +173,7 @@ def run_files_scan(
         exclusions=exclusions,
         inventory=inventory,
         signature_sink=signature_sink,
+        keep_deleted_files=keep_deleted_files,
     )
 
     known_good_index = load_known_good_hash_feeds(known_good_hash_feeds or [], archived=known_good_feed_records)
@@ -227,6 +233,7 @@ def run_files_scan(
             "categories": list(selected_categories),
             "name_contains": normalized_name_filters,
             "path_contains": normalized_path_filters,
+            **({"keep_deleted_files": True} if keep_deleted_files else {}),
             "extensions": normalized_extensions,
             "modified_after": modified_after_dt.isoformat() if modified_after_dt else None,
             "modified_before": modified_before_dt.isoformat() if modified_before_dt else None,
@@ -485,6 +492,7 @@ def scan_file_candidates(
     exclusions: dict[str, object] | None = None,
     inventory: list[dict[str, object]] | RowSpool | None = None,
     signature_sink: dict[str, SignatureScan] | None = None,
+    keep_deleted_files: bool = False,
 ) -> tuple[list[FileCandidate], int]:
     """Walk ``root`` and return profile-matched candidates plus the scanned count.
 
@@ -511,8 +519,12 @@ def scan_file_candidates(
         time_origin=time_origin,
         inventory=inventory,
         signature_sink=signature_sink,
+        keep_deleted_files=keep_deleted_files,
     )
-    walk.scan_tree()
+    try:
+        walk.scan_tree()
+    finally:
+        walk.existing_listing.close()
     if walk.extraction_stage is not None:
         walk.add_sidecar_files()
     walk.add_lost_fat_files()
@@ -527,7 +539,9 @@ def scan_file_candidates(
 class _ListedFile(NamedTuple):
     path: Path
     stat: os.stat_result
-    relative_key: str
+    key: str
+    """``normalize_relative_key`` of the path below the extraction root."""
+    root: Path
 
 
 class _CandidateWalk:
@@ -547,6 +561,7 @@ class _CandidateWalk:
         time_origin: str,
         inventory: list[dict[str, object]] | RowSpool | None,
         signature_sink: dict[str, SignatureScan] | None,
+        keep_deleted_files: bool,
     ) -> None:
         self.root = root
         self.categories = categories
@@ -560,6 +575,7 @@ class _CandidateWalk:
         self.time_origin = time_origin
         self.inventory = inventory
         self.signature_sink = signature_sink
+        self.keep_deleted_files = keep_deleted_files
         self.signature_outcomes: dict[str, SignatureScan] = {}
         self.candidates: list[FileCandidate] = []
         self.scanned_files = 0
@@ -569,15 +585,18 @@ class _CandidateWalk:
         self.not_selected_counts: Counter[str] = Counter()
         # E01 extraction roots carry sidecars (inode map, long-path/zero-byte/ADS
         # recoveries) written by the extraction gap stage; plain folders do not.
-        self.extraction_stage = extraction_stage_for_root(root)
-        extracted = self.extraction_stage is not None
-        self.inode_index = load_extraction_inode_index(root) if extracted else {}
-        self.listing_times = load_listing_time_index(root) if extracted else {}
-        self.fat_rows = load_fat_listing(root)
-        # WHY: a run profile can list one folder of the extracted evidence tree; the log names files from its root.
+        # WHY: a run profile can list one folder of the extracted evidence tree; the logs name files from its root.
         inside = is_extraction_root(root.parent)
-        self.deleted_prefix = f"{normalize_relative_key(root.name)}/" if inside else ""
-        self.deleted_listing = load_deleted_listing(root.parent if inside else root)
+        tree = self.tree_root = root.parent if inside else root
+        self.prefix = f"{root.name}/" if inside else ""
+        self.key_prefix = f"{normalize_relative_key(root.name)}/" if inside else ""
+        self.extraction_stage = extraction_stage_for_root(tree)
+        extracted = self.extraction_stage is not None
+        self.inode_index = load_extraction_inode_index(tree) if extracted else {}
+        self.listing_times = load_listing_time_index(tree) if extracted else {}
+        self.fat_rows = load_fat_listing(tree)
+        self.deleted_listing = load_deleted_listing(tree)
+        self.existing_listing = open_existing_listing(tree)
         self.on_disk_keys: set[str] | None = (
             set() if extracted or self.fat_rows or self.deleted_listing.source else None
         )
@@ -617,22 +636,50 @@ class _CandidateWalk:
                             self.reason_counts["stat-error"] += 1
                             continue
                         self.scanned_files += 1
-                        relative_key = ""
+                        key = ""
                         if self.on_disk_keys is not None:
-                            relative_key = normalize_relative_key(entry.path[len(root_text) :])
-                            self.on_disk_keys.add(relative_key)
-                        yield _ListedFile(Path(entry.path), entry_stat, relative_key)
+                            key = self.key_prefix + normalize_relative_key(entry.path[len(root_text) :])
+                            self.on_disk_keys.add(key)
+                        yield _ListedFile(Path(entry.path), entry_stat, key, self.root)
             except (FileNotFoundError, NotADirectoryError, PermissionError):
                 self.reason_counts["directory-unreadable"] += 1
                 continue
+        if self.prefix and self.on_disk_keys is not None:
+            yield from self._deleted_files_of_folder(self.on_disk_keys)
+
+    def _deleted_files_of_folder(self, on_disk_keys: set[str]) -> Iterator[_ListedFile]:
+        """The deleted files that were in the listed folder; their copies are in a folder beside it."""
+        for rows in (self.deleted_listing.rows, self.fat_rows):
+            for key, line in rows.items():
+                if not key.startswith(f"{DELETED_SWEEP_DIR}/") or key in on_disk_keys:
+                    continue
+                row = json.loads(line)
+                if not self._was_in_scope(row):
+                    continue
+                if stage_tick("파일 목록 만드는 중 · 파일", self.scanned_files):
+                    return
+                path = self.tree_root / str(row["output_path"])
+                try:
+                    status = path.stat()
+                except OSError:
+                    continue
+                self.scanned_files += 1
+                on_disk_keys.add(key)
+                yield _ListedFile(path, status, key, self.tree_root)
+
+    def _was_in_scope(self, row: Mapping[str, object]) -> bool:
+        """Whether a deleted file was below the scan root, or could have been: its folder is not known any more."""
+        unknown = row.get("path_state", PATH_COMPLETE) != PATH_COMPLETE or bool(row.get("orphan"))
+        return unknown or normalize_relative_key(str(row["source_path"])).startswith(self.key_prefix)
 
     def add_sidecar_files(self) -> None:
         """Add the files the extraction recovered or listed outside the tree."""
-        root = self.root
         on_disk_inodes = {self.inode_index[key] for key in self.on_disk_keys or () if key in self.inode_index}
-        for sidecar in iter_extraction_sidecar_files(root):
+        for sidecar in iter_extraction_sidecar_files(self.tree_root):
             if stage_tick("파일 목록 만드는 중 · 파일", self.scanned_files):
                 return
+            if not normalize_relative_key(sidecar.relative_path).startswith(self.key_prefix):
+                continue
             if sidecar.source_id == ZERO_BYTE_SOURCE_ID:
                 # Prefer inode identity; fall back to case-insensitive relative path
                 # because listing names are code-page decoded and may be lossy.
@@ -643,7 +690,9 @@ class _CandidateWalk:
             self._add_listed_file(Path(sidecar.relative_path), sidecar.size, partial(self._sidecar_candidate, sidecar))
 
     def _sidecar_candidate(self, sidecar: SidecarFile, categories: Sequence[str]) -> FileCandidate | None:
-        candidate = build_sidecar_file_candidate(self.root, sidecar, categories)
+        candidate = build_sidecar_file_candidate(self.tree_root, sidecar, categories)
+        if candidate is not None:
+            candidate.relative_path = candidate.relative_path[len(self.prefix) :]
         if candidate is not None and sidecar.source_id == NATIVE_ADS_SOURCE_ID:
             candidate.is_deleted = False
             sync_deletion_state(candidate)
@@ -656,18 +705,18 @@ class _CandidateWalk:
 
     def add_lost_fat_files(self) -> None:
         """Add the deleted FAT/exFAT files whose content could not be recovered."""
-        for row in iter_fat_entries(self.root):
-            if row["status"] not in CONTENT_LOST_STATUSES:
+        for row in iter_fat_entries(self.tree_root):
+            if row["status"] not in CONTENT_LOST_STATUSES or not self._was_in_scope(row):
                 continue
             if stage_tick("파일 목록 만드는 중 · 파일", self.scanned_files):
                 return
             self._add_listed_file(
-                Path(str(row["source_path"])), int(str(row["size"])), partial(build_fat_lost_candidate, self.root, row)
+                Path(str(row["source_path"])), int(str(row["size"])), partial(build_fat_lost_candidate, self.tree_root, row)
             )
 
     def add_unwritten_deleted_files(self) -> None:
         """Add the deleted files the log names that are not in the tree."""
-        if self.deleted_prefix or self.on_disk_keys is None:
+        if self.on_disk_keys is None:
             return
         for key, line in self.deleted_listing.rows.items():
             if key in self.on_disk_keys:
@@ -675,10 +724,12 @@ class _CandidateWalk:
             if stage_tick("파일 목록 만드는 중 · 파일", self.scanned_files):
                 return
             row = json.loads(line)
+            if not self._was_in_scope(row):
+                continue
             self._add_listed_file(
                 Path(row["source_path"]),
                 int(row["size"] or 0),
-                partial(build_unwritten_deleted_candidate, self.root, row, self.deleted_listing.source),
+                partial(build_unwritten_deleted_candidate, self.tree_root, row, self.deleted_listing.source),
             )
 
     def _add_listed_file(self, path: Path, size: int, build: Callable[[Sequence[str]], FileCandidate | None]) -> None:
@@ -717,57 +768,59 @@ class _CandidateWalk:
     def _visit_file(
         self, file: _ListedFile, classified: tuple[FileClassification, SignatureScan | None] | None
     ) -> None:
-        path, entry_stat, relative_key = file
         if self.limit_reached:
             self._count_limit_exclusion(
-                path, entry_stat.st_size,
-                partial(build_file_candidate, path, entry_stat, self.categories, root=self.root, time_origin=self.time_origin),
+                file.path, file.stat.st_size, partial(self._recorded_candidate, file, self.categories, None)
             )
             return
         classification, scan = classified or self._classify(file)
-        candidate = build_file_candidate(
-            path,
-            entry_stat,
-            self.categories,
-            root=self.root,
-            time_origin=self.time_origin,
-            classification=classification,
-        )
+        candidate = self._recorded_candidate(file, self.categories, classification)
         if candidate is None:
             self.reason_counts[EXCLUSION_CATEGORY_NOT_SELECTED] += 1
             for category in classification[0]:
                 if category not in self.selected:
                     self.not_selected_counts[category] += 1
-            self._add_inventory(path, entry_stat, classification, EXCLUSION_CATEGORY_NOT_SELECTED, relative_key, scan)
+            self._add_inventory(file, classification, EXCLUSION_CATEGORY_NOT_SELECTED, scan)
             return
         if self.signature_sink is not None and scan is not None:
             self.signature_sink[candidate.path] = scan
         reason = self._filter_reason(candidate)
         if reason is not None:
             self.reason_counts[reason] += 1
-            self._add_inventory(path, entry_stat, classification, reason, relative_key, scan)
+            self._add_inventory(file, classification, reason, scan)
             return
-        if self.inode_index:
-            inode = self.inode_index.get(relative_key)
-            if inode is not None:
-                candidate.recovery["mft_ref"] = inode
-                listing = self.listing_times.get(inode)
-                if listing:
-                    apply_listing_times(candidate, listing)
-        self._apply_entry_log(candidate, relative_key)
         self._add_candidate(candidate)
 
-    def _apply_entry_log(self, candidate: FileCandidate, relative_key: str) -> None:
+    def _recorded_candidate(
+        self, file: _ListedFile, categories: Sequence[str], classification: FileClassification | None
+    ) -> FileCandidate | None:
+        """The candidate of a file with what the extraction recorded about it."""
+        candidate = build_file_candidate(
+            file.path, file.stat, categories, root=file.root, time_origin=self.time_origin, classification=classification
+        )
+        if candidate is None:
+            return None
+        inode = self.inode_index.get(file.key)
+        if inode is not None:
+            candidate.recovery["mft_ref"] = inode
+            listing = self.listing_times.get(inode)
+            if listing:
+                apply_listing_times(candidate, listing)
+        self._apply_entry_log(candidate, file.key)
+        return candidate
+
+    def _apply_entry_log(self, candidate: FileCandidate, key: str) -> None:
         """What the extraction recorded about this file: whether it was deleted, and its original path and times."""
-        fat_line = self.fat_rows.get(relative_key)
-        key = self.deleted_prefix + relative_key
+        fat_line = self.fat_rows.get(key)
         deleted_line = self.deleted_listing.rows.get(key)
         if fat_line is not None:
             apply_fat_entry(candidate, json.loads(fat_line))
         elif deleted_line is not None:
             apply_deleted_file(candidate, json.loads(deleted_line), self.deleted_listing.source, written=True)
-        elif key.startswith(f"{DELETED_SWEEP_DIR}/") and is_extraction_root(self.root):
+        elif key.startswith(f"{DELETED_SWEEP_DIR}/") and is_extraction_root(self.tree_root):
             mark_unlisted_deleted_file(candidate)
+        elif (existing := self.existing_listing.find(self.prefix + candidate.relative_path)) is not None:
+            apply_existing_file(candidate, existing)
         elif self.deleted_listing.covers_volume:
             candidate.is_deleted = False
             sync_deletion_state(candidate)
@@ -785,12 +838,13 @@ class _CandidateWalk:
                 magic_id, scan = scan_file_head(path, path.name, extension)
                 scan = self.signature_outcomes.setdefault(repr(scan), scan)
                 return classify_file_categories(
-                    path, root=self.root, magic_probe=lambda _path, _extension: magic_id
+                    path, root=file.root, magic_probe=lambda _path, _extension: magic_id
                 ), scan
-        return classify_file_categories(path, root=self.root), None
+        return classify_file_categories(path, root=file.root), None
 
     def _filter_reason(self, candidate: FileCandidate) -> str | None:
-        if normalized_path_mismatch(candidate.path, self.path_contains):
+        kept = self.keep_deleted_files and candidate.is_deleted is True
+        if not kept and normalized_path_mismatch(candidate.path, self.path_contains):
             return "path-filter"
         if normalized_name_mismatch(candidate.name, self.name_contains):
             return "name-filter"
@@ -798,8 +852,7 @@ class _CandidateWalk:
             return "extension-filter"
         # Date filters use the filesystem time when one is known; an
         # acquisition copy's host time is the copy time.
-        epoch = iso_to_epoch(candidate.fs_modified_at) if candidate.fs_modified_at else candidate.modified_epoch
-        modified_dt = _naive_local_datetime(epoch)
+        modified_dt = _filter_time(candidate)
         if self.modified_after and modified_dt < self.modified_after:
             return "modified-filter"
         if self.modified_before and modified_dt > self.modified_before:
@@ -812,27 +865,13 @@ class _CandidateWalk:
             self.limit_reached = True
 
     def _add_inventory(
-        self, path: Path, entry_stat: os.stat_result, classification: FileClassification, reason: str,
-        relative_key: str, scan: SignatureScan | None,
+        self, file: _ListedFile, classification: FileClassification, reason: str, scan: SignatureScan | None
     ) -> None:
         if self.inventory is None:
             return
-        record = build_file_candidate(
-            path,
-            entry_stat,
-            list(classification[0]) or [OTHER_CATEGORY],
-            root=self.root,
-            time_origin=self.time_origin,
-            classification=classification,
-        )
+        record = self._recorded_candidate(file, list(classification[0]) or [OTHER_CATEGORY], classification)
         if record is None:
             return
-        if self.inode_index:
-            inode = self.inode_index.get(relative_key)
-            listing = self.listing_times.get(inode) if inode is not None else None
-            if listing:
-                apply_listing_times(record, listing)
-        self._apply_entry_log(record, relative_key)
         if self.signature_sink is not None and scan is not None:
             self.signature_sink[record.path] = scan
         self.inventory.append(file_inventory_record(record, reason=reason))
@@ -843,6 +882,15 @@ class _CandidateWalk:
             candidate = build()
             if candidate is not None and self._filter_reason(candidate) is None:
                 self.limit_text_file_count += 1
+
+
+def _filter_time(candidate: FileCandidate) -> dt.datetime:
+    """The modification time to compare with the date bounds, on the analyst's wall clock."""
+    if not candidate.fs_modified_at:
+        return _naive_local_datetime(candidate.modified_epoch)
+    if candidate.fs_timezone:
+        return dt.datetime.fromisoformat(candidate.fs_modified_at)
+    return _naive_local_datetime(iso_to_epoch(candidate.fs_modified_at))
 
 
 def _naive_local_datetime(epoch: float) -> dt.datetime:

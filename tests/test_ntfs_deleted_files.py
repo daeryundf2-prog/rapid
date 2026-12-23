@@ -69,6 +69,7 @@ class NativeDeletedFileTests(unittest.TestCase):
             "parent-reused": deleted("밖.txt", b"outer", links=[gen.Link(taken, "밖.txt", parent_sequence=4)]),
             "parent-gone": deleted("고아.txt", b"orphan", links=[gen.Link(12, "고아.txt", parent_sequence=1)]),
             "erased": deleted("지운 시각.txt", b"wiped", times=(ERASED, ERASED, gen.BASE_TIME, ERASED)),
+            "elsewhere": deleted("서버 기록.txt", b"log", folder=builder.makedirs("Windows")),
         }
         # WHY: a saved-over document leaves a deleted record of the same name, size and timestamp beside the existing one.
         again = builder.add_file(docs, "같은 이름.txt", b"existing one")
@@ -189,13 +190,19 @@ class NativeDeletedFileTests(unittest.TestCase):
             folder: {row["is_deleted"] for name, row in rows.items() if name.startswith("_deleted_mft/") is folder and ":" not in name}
             for folder in (True, False)
         }
-        self.assertEqual(states, {True: {True}, False: {None}})
+        # WHY: the log of the existing files is still there; it does not name the one the stale NTFS folder index led to.
+        self.assertEqual(states, {True: {True}, False: {False, None}})
+        self.assertIsNone(rows["Users/alice/Documents/stale-entry.tmp"]["is_deleted"])
 
     def test_a_run_that_lists_one_folder_uses_the_same_record(self) -> None:
         payload = run_files_scan(self.root / "Users", inventory_all_files=True)
         rows = [*payload["candidates"], *payload["inventory"]]
-        self.assertEqual({row["name"] for row in rows if row["is_deleted"]}, {"stale-entry.tmp"})
+        deleted = {row["relative_path"].partition("-")[2]: row for row in rows if row["is_deleted"]}
         self.assertEqual({row["is_deleted"] for row in rows}, {True, False})
+        # WHY: the copies of deleted NTFS files are beside the listed folder; those that were in it, or may have been, belong to it.
+        self.assertLessEqual({"견적서.txt", "안쪽.txt", "고아.txt", "밖.txt", "stale-entry.tmp"}, set(deleted))
+        self.assertTrue(Path(deleted["견적서.txt"]["path"]).is_file())
+        self.assertNotIn("서버 기록.txt", deleted)
 
 
 STAMP = "2024-10-07 22:23:30 (UTC)"

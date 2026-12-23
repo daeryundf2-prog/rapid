@@ -1,0 +1,93 @@
+"""The log of the files and folders that exist on an extracted NTFS volume, as the files stage uses it.
+
+``e01_native.ntfs_existing`` writes one JSON line per name next to the extraction root, with the keys of
+the log of deleted files. It covers the volume, also what a limit kept from being extracted: the tree
+says which files are there.
+"""
+
+from __future__ import annotations
+
+import json
+from array import array
+from bisect import bisect_left
+from pathlib import Path
+from typing import BinaryIO
+
+from .deleted_listing import is_extraction_root
+from .stage_files import SYSTEM_DIR_NAME, normalize_relative_key
+
+EXISTING_FILE_LOG_NAME = "existing_files.jsonl"
+EXISTING_FILE_LOG_VERSION = "existing-files-v1"
+
+_HASH_MASK = (1 << 64) - 1
+_POSITION_BITS = 48
+
+
+def existing_log_path(stage: Path) -> Path:
+    return stage / SYSTEM_DIR_NAME / EXISTING_FILE_LOG_NAME
+
+
+class ExistingListing:
+    """Finds the log row of an extracted file by its path below the extraction root.
+
+    WHY: a volume can hold a million files; this keeps a hash and a byte offset (16 bytes) per file
+    and reads the row from the log."""
+
+    def __init__(self, log: BinaryIO | None) -> None:
+        self._log = log
+        packed: list[int] = []
+        position = len(log.readline()) if log is not None else 0
+        for line in log or ():
+            try:
+                row = json.loads(line)
+            except ValueError:
+                break
+            if not row.get("folder"):
+                key = hash(normalize_relative_key(row["output_path"])) & _HASH_MASK
+                packed.append(key << _POSITION_BITS | position)
+            position += len(line)
+        packed.sort()
+        self._hashes = array("Q", (item >> _POSITION_BITS for item in packed))
+        self._positions = array("Q", (item & ((1 << _POSITION_BITS) - 1) for item in packed))
+
+    def __len__(self) -> int:
+        return len(self._hashes)
+
+    def find(self, relative_path: str) -> dict[str, object] | None:
+        """The row of the file at ``relative_path``; ``None`` where the log has none or several files for it."""
+        if self._log is None:
+            return None
+        key = normalize_relative_key(relative_path)
+        wanted = hash(key) & _HASH_MASK
+        rows = []
+        index = bisect_left(self._hashes, wanted)
+        while index < len(self._hashes) and self._hashes[index] == wanted:
+            self._log.seek(self._positions[index])
+            row = json.loads(self._log.readline())
+            if normalize_relative_key(row["output_path"]) == key:
+                rows.append(row)
+            index += 1
+        rows = [row for row in rows if row["output_path"] == relative_path] or rows
+        return rows[0] if len({row["record"] for row in rows}) == 1 else None
+
+    def close(self) -> None:
+        if self._log is not None:
+            self._log.close()
+            self._log = None
+
+
+def open_existing_listing(root: Path) -> ExistingListing:
+    """The log of the extraction ``root``; empty when none was written."""
+    path = existing_log_path(root.parent)
+    if not is_extraction_root(root) or not path.is_file():
+        return ExistingListing(None)
+    log = path.open("rb")
+    try:
+        header = json.loads(log.readline() or b"{}")
+        log.seek(0)
+        if header.get("log") == EXISTING_FILE_LOG_VERSION:
+            return ExistingListing(log)
+    except ValueError:
+        pass
+    log.close()
+    return ExistingListing(None)

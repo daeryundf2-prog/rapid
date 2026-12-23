@@ -4,12 +4,13 @@ from __future__ import annotations
 
 import contextlib
 import os
+import re
 from pathlib import Path
 from typing import Any
 
 from ..extraction_failures.stage_files import DELETED_SWEEP_DIR
 
-_INVALID_NAME_CHARS = '<>:"/\\|?*'
+_INVALID_NAME_CHARS = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
 _WINDOWS_DEVICE_NAMES = frozenset(
     {"CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$", *(f"{port}{n}" for port in ("COM", "LPT") for n in "0123456789¹²³")}
 )
@@ -22,8 +23,7 @@ def _is_windows_device_name(name: str) -> bool:
 
 
 def _safe_component(name: str) -> str:
-    cleaned = "".join("_" if ch in _INVALID_NAME_CHARS or ord(ch) < 0x20 else ch for ch in name)
-    cleaned = cleaned.rstrip(" .") or "_"
+    cleaned = _INVALID_NAME_CHARS.sub("_", name).rstrip(" .") or "_"
     if os.name == "nt" and _is_windows_device_name(cleaned):
         cleaned = "_" + cleaned
     return cleaned[:180]

@@ -10,7 +10,8 @@ from __future__ import annotations
 
 import json
 import os
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -57,18 +58,26 @@ def deleted_log_path(stage: Path) -> Path:
     return stage / SYSTEM_DIR_NAME / DELETED_FILE_LOG_NAME
 
 
-def write_deleted_log(stage: Path, source: str, rows: Iterable[Mapping[str, object]]) -> int:
-    """Write the log of ``stage`` and return its row count; an interrupted write leaves no log."""
-    path = deleted_log_path(stage)
+@contextmanager
+def open_file_log(path: Path, version: str, source: str) -> Iterator[Callable[[Mapping[str, object]], object]]:
+    """Gives a function that adds a row to the log ``path``; an interrupted write leaves no log."""
     path.parent.mkdir(parents=True, exist_ok=True)
+    path.unlink(missing_ok=True)
     partial = path.with_suffix(".tmp")
-    count = 0
+    encode = json.JSONEncoder(ensure_ascii=False).encode
     with partial.open("w", encoding="utf-8", newline="\n") as log:
-        log.write(json.dumps({"log": DELETED_FILE_LOG_VERSION, "source": source}) + "\n")
-        for row in rows:
-            log.write(json.dumps(row, ensure_ascii=False) + "\n")
-            count += 1
+        log.write(encode({"log": version, "source": source}) + "\n")
+        yield lambda row: log.write(encode(row) + "\n")
     partial.replace(path)
+
+
+def write_deleted_log(stage: Path, source: str, rows: Iterable[Mapping[str, object]]) -> int:
+    """Write the log of ``stage`` and return its row count."""
+    count = 0
+    with open_file_log(deleted_log_path(stage), DELETED_FILE_LOG_VERSION, source) as write:
+        for row in rows:
+            write(row)
+            count += 1
     return count
 
 

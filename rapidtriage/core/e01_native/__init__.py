@@ -49,6 +49,7 @@ from .media import (
     reference_engine_problem,
 )
 from .ntfs_deleted import deleted_file_notes
+from .ntfs_existing import existing_file_notes
 from .ntfs_volume_facts import NtfsVolumeFacts
 from .ntfs_walk import (
     ExtractProgress,
@@ -102,6 +103,7 @@ __all__ = [
     "default_native_partition",
     "deleted_file_notes",
     "dump_boot_sector",
+    "existing_file_notes",
     "extract_e01_native",
     "fat_extraction_notes",
     "format_partition_gap_lines",

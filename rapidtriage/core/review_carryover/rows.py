@@ -18,7 +18,9 @@ from ..json_stream import iter_jsonl_lines
 from ..submission import iter_reference_rows
 from .comparison import (
     _COMPARISON_DETAIL_KEYS,
+    _FILE_ATTRIBUTE_KEYS,
     _canonical_json,
+    _copy_time_form,
     _event_payload_field,
     _legacy_display_form,
     _location_bound,
@@ -100,8 +102,9 @@ class _Rows:
         for position, row in self.iter_rows(path, collection):
             rows += 1
             digests = {self.comparison_digest(self.normalized(row))}
-            if (display := _legacy_display_form(row)) is not None:
-                digests.add(self.comparison_digest(self.normalized(display)))
+            for form in (_legacy_display_form(row), _copy_time_form(row)):
+                if form is not None:
+                    digests.add(self.comparison_digest(self.normalized(form)))
             for digest in digests:
                 held = index.get(digest)
                 if held is None:
@@ -140,6 +143,8 @@ class _Rows:
                     for item in sidecars
                 ]
             normalized = {**normalized, self.details_key: kept}
+        if isinstance(normalized, dict) and normalized.get("time_origin") == "acquisition-copy":
+            normalized = {key: value for key, value in normalized.items() if key not in _FILE_ATTRIBUTE_KEYS}
         return hashlib.sha256(_canonical_json(normalized).encode("utf-8", "surrogatepass")).digest()
 
     def local(self, raw: str) -> Path:
