@@ -99,7 +99,10 @@ class StageCancelRunTests(unittest.TestCase):
 
     def test_docs_cancel_keeps_read_documents_and_lists_the_rest(self) -> None:
         extract = self.cancel_after(3, document_search._extract_candidate_text, self.cancel_task("docs"))
-        with mock.patch.object(document_search, "_extract_candidate_text", extract):
+        with (
+            mock.patch.object(document_search, "_extract_candidate_text", extract),
+            mock.patch.object(document_search, "READERS", 1),
+        ):
             summary = self.run_mode(docs_index=True)
         docs = self.output("docs")
         validate(docs, load_schema("docs.schema.json"))

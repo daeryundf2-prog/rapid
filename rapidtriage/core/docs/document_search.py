@@ -20,9 +20,10 @@ from ..provider_progress import (
     stage_cancelled,
 )
 from ..pst.mailbox import MAILBOX_SUFFIXES, split_item_path
+from ..read_ahead import READERS, read_ahead
 from ..rules import RuleSet, annotate_docs_payload
 from ..textnorm import locate_normalized, normalize_nfc, normalize_search_text
-from .archive_members import ArchiveScan, ContainerDocuments
+from .archive_members import ArchiveScan, ContainerDocuments, split_member_path
 from .extraction import DOCUMENT_READ_ERRORS, extract_document_text
 from .formats import (
     MAX_EXTRACT_TEXT_BYTES,
@@ -39,6 +40,9 @@ from .result_writer import write_result
 
 DocsProgress = Callable[[int, str], None]
 """``(documents extracted so far, Korean phase message)`` of a docs search (run progress)."""
+
+READ_AHEAD_MAX_BYTES = 4 * 1024 * 1024
+"""Largest document read before its turn, so that waiting texts stay a small part of the run's memory."""
 
 TEXT_STATUS_CANCELLED = "cancelled"
 """``text_status`` of a listed document whose text a cancelled docs stage did not read."""
@@ -159,9 +163,10 @@ def keyword_noise_hint(haystack: str, keywords: Sequence[str]) -> str:
     return ""
 
 
-def _extract_candidate_text(
-    candidate: DocumentCandidate, archives: ContainerDocuments
-) -> tuple[DocumentText, str, dict[str, object] | None]:
+CandidateText = tuple[DocumentText, str, dict[str, object] | None]
+
+
+def _extract_candidate_text(candidate: DocumentCandidate, archives: ContainerDocuments) -> CandidateText:
     """``(text and status, exception text, skipped-document record)``; the last two are empty for a readable document."""
     try:
         path = Path(candidate.path)
@@ -227,8 +232,20 @@ def run_docs_search(
     extraction_errors: list[dict[str, object]] = []
     status_counts: Counter[str] = Counter()
     method_counts: Counter[str] = Counter()
-    for done, candidate in enumerate(candidates):
+
+    def read_file(candidate: DocumentCandidate) -> CandidateText | None:
+        """The text of an ordinary file of moderate size, ``None`` once the stage is cancelled and for
+        every other document, which the loop reads itself."""
         if stage_cancelled():
+            return None
+        if candidate.size > READ_AHEAD_MAX_BYTES or split_member_path(candidate.path) or split_item_path(candidate.path):
+            return None
+        return _extract_candidate_text(candidate, archives)
+
+    for done, (candidate, read_text) in enumerate(
+        read_ahead(candidates, read_file, batch_rows=1, batches_ahead=READERS)
+    ):
+        if read_text is None and stage_cancelled():
             candidate.text_status = TEXT_STATUS_CANCELLED
             candidate.text_reason = CANCELLED_TEXT_REASON
             status_counts[TEXT_STATUS_CANCELLED] += 1
@@ -238,7 +255,7 @@ def run_docs_search(
             continue
         if on_progress is not None:
             on_progress(done, CountMessage("문서 텍스트 추출 중 ·", done, len(candidates)))
-        result, extraction_error, error_record = _extract_candidate_text(candidate, archives)
+        result, extraction_error, error_record = read_text or _extract_candidate_text(candidate, archives)
         if error_record is not None:
             extraction_errors.append(error_record)
             mailbox_scan.unread_item_count += split_item_path(candidate.path) is not None
