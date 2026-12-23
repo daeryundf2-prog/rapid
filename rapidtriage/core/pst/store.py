@@ -1,0 +1,199 @@
+"""The mailbox: message store, folder tree and the items of every folder ([MS-PST] 2.4)."""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+from dataclasses import dataclass, field
+from typing import BinaryIO
+
+from .encoding import CRYPT_NAMES
+from .errors import (
+    FOLDER_UNREADABLE,
+    ITEM_LISTED_TWICE,
+    ProblemLog,
+    PstError,
+)
+from .items import PR_DISPLAY_NAME, PstItem
+from .ltp import PropertyContext, TableContext, TableRow
+from .named import read_named_properties
+from .ndb import NodeDatabase
+from .strings import CodePage
+
+STORE_NID, ROOT_FOLDER_NID = 0x21, 0x122
+NID_FOLDER, NID_MESSAGE = 0x02, 0x04
+NID_HIERARCHY, NID_CONTENTS, NID_ASSOCIATED = 0x0D, 0x0E, 0x0F
+PR_STORE_CODE_PAGE = 0x66C3
+PR_PST_PASSWORD = 0x67FF
+PR_CONTAINER_CLASS = 0x3613
+STATE_ORPHAN = "orphan"
+STATE_UNLISTED = "folder-table-damaged"
+_PAGE_BITS = 16
+
+
+class _NidSet:
+    """Node ids as bits: 16 MB at most, whatever the number of items (node indexes have 27 bits)."""
+
+    def __init__(self) -> None:
+        self._pages: dict[int, bytearray] = {}
+
+    def add(self, nid: int) -> bool:
+        """Add ``nid``; ``False`` when it was there."""
+        index = nid >> 5
+        page = self._pages.setdefault(index >> _PAGE_BITS, bytearray(1 << _PAGE_BITS - 3))
+        position, mask = (index & (1 << _PAGE_BITS) - 1) >> 3, 1 << (index & 7)
+        known = page[position] & mask
+        page[position] |= mask
+        return not known
+
+    def __contains__(self, nid: int) -> bool:
+        index = nid >> 5
+        page = self._pages.get(index >> _PAGE_BITS)
+        return page is not None and bool(page[(index & (1 << _PAGE_BITS) - 1) >> 3] & 1 << (index & 7))
+
+
+@dataclass(frozen=True)
+class Folder:
+    nid: int
+    path: tuple[str, ...]
+    container_class: str = ""
+
+
+@dataclass
+class ItemEntry:
+    """An item of a folder's contents table (``state`` empty) or one that only the node index still has.
+
+    ``orphan``: its folder's table is intact and does not list it. ``folder-table-damaged``: it may well be listed there.
+    """
+
+    nid: int
+    folder: Folder
+    state: str = ""
+    row: TableRow | None = field(default=None, repr=False)
+
+
+class PstStore:
+    """A PST/OST opened for reading. Not thread-safe: all reads move the one stream."""
+
+    def __init__(self, stream: BinaryIO, size: int) -> None:
+        self.problems = ProblemLog()
+        self.ndb = NodeDatabase(stream, size, self.problems)
+        self.names = read_named_properties(self.ndb)
+        self.folder_count = 0
+        self.unlinked_folder_count = 0
+        self.associated_item_count = 0
+        self.has_password = False
+        self._damaged_tables: set[int] = set()
+        self.display_name, number = "", 0
+        try:
+            node = self.ndb.node(STORE_NID)
+            if node is None:
+                raise PstError("노드가 없음")
+            store = PropertyContext(self.ndb, node, "메일 저장소")
+            self.display_name = store.text(PR_DISPLAY_NAME)
+            number = store.integer(PR_STORE_CODE_PAGE)
+            self.has_password = store.integer(PR_PST_PASSWORD) != 0
+        except PstError as exc:
+            self.problems.note(FOLDER_UNREADABLE, f"메일 저장소: {exc}")
+        self.code_page = CodePage(number, "store") if number > 0 else CodePage()
+
+    @property
+    def format_name(self) -> str:
+        ndb = self.ndb
+        return f"{ndb.file_type} {ndb.layout.name} (wVer {ndb.version}, {CRYPT_NAMES[ndb.crypt_method]})"
+
+    def item(self, nid: int) -> PstItem:
+        node = self.ndb.node(nid)
+        if node is None:
+            raise PstError(f"노드 0x{nid:X}이 노드 색인에 없음")
+        return PstItem(self.ndb, node, self.names, self.code_page)
+
+    def entries(self, *, with_rows: bool = False) -> Iterator[ItemEntry]:
+        """Every item: folder by folder from the root, then folders and messages only the node index knows.
+
+        ``with_rows`` adds the contents table row (subject, times, size) without opening the item itself.
+        """
+        seen_folders, seen_items = _NidSet(), _NidSet()
+        parents: dict[int, Folder] = {}
+        yield from self._folder_entries(ROOT_FOLDER_NID, (), seen_folders, seen_items, parents, with_rows)
+        # WHY: the format also keeps every folder in the node index with its parent's id, which survives a damaged table.
+        for node in self.ndb.nodes():
+            if node.nid & 0x1F == NID_FOLDER and node.nid not in seen_folders:
+                parent = parents.get(node.parent_nid)
+                self.unlinked_folder_count += 1
+                yield from self._folder_entries(
+                    node.nid, parent.path if parent else (), seen_folders, seen_items, parents, with_rows
+                )
+        for node in self.ndb.nodes():
+            if node.nid & 0x1F == NID_MESSAGE and seen_items.add(node.nid):
+                state = STATE_UNLISTED if node.parent_nid in self._damaged_tables else STATE_ORPHAN
+                yield ItemEntry(node.nid, parents.get(node.parent_nid) or Folder(node.parent_nid, ()), state)
+
+    def _folder_entries(
+        self, root: int, path: tuple[str, ...], seen_folders: _NidSet, seen_items: _NidSet, parents: dict[int, Folder], with_rows: bool
+    ) -> Iterator[ItemEntry]:
+        stack = [(root, path)]
+        while stack:
+            nid, parent_path = stack.pop()
+            if not seen_folders.add(nid):
+                self.problems.note(FOLDER_UNREADABLE, f"폴더 0x{nid:X}이 두 번 나옴")
+                continue
+            folder = self._folder(nid, parent_path)
+            parents[nid] = folder
+            yield from self._contents(folder, seen_items, with_rows)
+            children = [child for child in self._table_ids(folder, NID_HIERARCHY) if child & 0x1F == NID_FOLDER]
+            stack.extend((child, folder.path) for child in reversed(children))
+
+    def _folder(self, nid: int, parent_path: tuple[str, ...]) -> Folder:
+        self.folder_count += 1
+        name = container_class = ""
+        try:
+            node = self.ndb.node(nid)
+            if node is None:
+                raise PstError("노드가 없음")
+            values = PropertyContext(self.ndb, node, f"폴더 0x{nid:X}", self.code_page)
+            name, container_class = values.text(PR_DISPLAY_NAME), values.text(PR_CONTAINER_CLASS)
+        except PstError as exc:
+            self.problems.note(FOLDER_UNREADABLE, f"폴더 0x{nid:X}: {exc}")
+        if nid == ROOT_FOLDER_NID:
+            return Folder(nid, (), container_class)
+        return Folder(nid, (*parent_path, name or f"0x{nid:X}"), container_class)
+
+    def _table(self, folder: Folder, table_type: int) -> TableContext | None:
+        node = self.ndb.node(folder.nid & ~0x1F | table_type)
+        if node is None or node.data_bid == 0:
+            return None
+        return TableContext(self.ndb, node, f"폴더 0x{folder.nid:X}", self.code_page)
+
+    def _table_ids(self, folder: Folder, table_type: int) -> list[int]:
+        """Row ids of a folder's table; the ones before a damaged part are kept."""
+        found: list[int] = []
+        try:
+            table = self._table(folder, table_type)
+            if table is not None:
+                found.extend(table.row_ids())
+        except PstError as exc:
+            self._note_table(folder, exc)
+        return found
+
+    def _contents(self, folder: Folder, seen_items: _NidSet, with_rows: bool) -> Iterator[ItemEntry]:
+        try:
+            associated = self._table(folder, NID_ASSOCIATED)
+            if associated is not None:
+                self.associated_item_count += sum(1 for _ in associated.row_ids())
+        except PstError as exc:
+            self._note_table(folder, exc)
+        try:
+            table = self._table(folder, NID_CONTENTS)
+            if table is None:
+                return
+            for nid, cells in table.rows() if with_rows else ((nid, None) for nid in table.row_ids()):
+                if not seen_items.add(nid):
+                    self.problems.note(ITEM_LISTED_TWICE, f"항목 0x{nid:X}(폴더 0x{folder.nid:X})")
+                    continue
+                yield ItemEntry(nid, folder, "", cells)
+        except PstError as exc:
+            self._damaged_tables.add(folder.nid)
+            self._note_table(folder, exc)
+
+    def _note_table(self, folder: Folder, exc: PstError) -> None:
+        self.problems.note(FOLDER_UNREADABLE, f"폴더 0x{folder.nid:X}({'/'.join(folder.path)})의 목록: {exc}")
