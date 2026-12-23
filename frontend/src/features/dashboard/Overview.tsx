@@ -241,7 +241,12 @@ function FigureList({
   const names = (listed: QuestionCard[]) =>
     listed.map((card) => ({
       id: card.id,
-      label: card.gap === "partial" ? `${card.label}(일부만 처리)` : card.label,
+      label: [
+        card.label,
+        ...[card.gap === "partial" ? "일부만 처리" : "", card.node.remark ?? ""]
+          .filter(Boolean)
+          .map((part) => `(${part})`),
+      ].join(""),
       reason: card.node.disabledReason,
       onOpen: () => onOpenNode(card.node),
     }));

@@ -271,6 +271,9 @@
             "null"
           ]
         },
+        "deleted_file_count": {
+          "type": "integer"
+        },
         "inventory_note": {
           "type": [
             "string",

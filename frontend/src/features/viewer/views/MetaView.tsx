@@ -1,7 +1,9 @@
-import { useId } from "react";
+import { useEffect, useId } from "react";
+import { announce } from "../../../a11y/announcer";
 import type { SourceMetadata, SourcePreview } from "../../../api/viewer";
 import type { GridRow } from "../../../contracts/collection";
 import type { ViewerTarget } from "../../../contracts/viewer";
+import { shownPath } from "../../../state/evidenceView";
 import { useTimezone } from "../../../state/hooks";
 import { evidenceTime } from "../../../utils/time";
 import { REVIEW_LABELS, rowTimeZone } from "../../grid/columns/common";
@@ -53,6 +55,9 @@ export function MetaView({
   };
   const directory = isDirectoryTarget(target, preview) || metadata?.is_directory === true;
   const sourceMissing = !directory && Boolean(target.sourcePath) && isSourceMissing(metadataError);
+  useEffect(() => {
+    if (sourceMissing) announce("원본 파일이 이 PC에 없습니다", { politeness: "assertive" });
+  }, [sourceMissing]);
   const hashes = metadata?.hashes;
   const ntfs = ntfsProvenance(row, formatTime);
   const ntfsHintId = useId();
@@ -66,14 +71,17 @@ export function MetaView({
     <div className="meta-view">
       <RecordBanners row={row} />
       {sourceMissing ? (
-        <p className="meta-notice" role="alert" data-testid="source-missing">
-          소스를 찾을 수 없습니다 — 원본 경로: <span className="mono viewer-break">{target.sourcePath}</span>
+        <p className="meta-notice" data-testid="source-missing">
+          원본 파일이 이 PC의 다음 위치에 없습니다:{" "}
+          <span className="mono viewer-break">{target.sourcePath}</span>
         </p>
       ) : null}
       {directory ? (
         <p className="meta-notice" data-testid="directory-info">
           디렉터리입니다 — 미리보기와 해시가 없습니다. 디렉터리 안의 파일을 선택하세요. 경로:{" "}
-          <span className="mono viewer-break">{target.sourcePath}</span>
+          <span className="mono viewer-break">
+            {target.sourcePath ? shownPath(target.sourcePath, target.runId) : ""}
+          </span>
         </p>
       ) : null}
       {hasRecord ? (

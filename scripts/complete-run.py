@@ -52,7 +52,6 @@ from rapidtriage.core.json_stream import (
 )
 from rapidtriage.core.run import (
     RUN_PROFILES,
-    build_markdown_report,
     build_preview_sandbox_run_policy_manifest,
     build_run_source_record,
     build_run_summary,
@@ -60,6 +59,7 @@ from rapidtriage.core.run import (
     record_run_checkpoint,
     write_run_checkpoints,
 )
+from rapidtriage.core.run_report import build_run_report
 from rapidtriage.core.timeline import build_timeline_report, run_timeline
 
 STREAM_THRESHOLD_BYTES = 1 << 30  # 1 GiB — stream outputs larger than this
@@ -514,13 +514,11 @@ def main() -> int:
     if isinstance(memory_cap_manifest, dict) and memory_cap_manifest:
         write_result(memory_cap_manifest, memory_cap_ledger_path)
     report_path.write_text(
-        build_markdown_report(
+        build_run_report(
             summary_payload,
             docs_payload=docs_payload,
-            files_payload=files_payload,
             docs_extract_payload=docs_extract_payload,
             files_extract_payload=files_extract_payload,
-            artifact_payloads=artifact_payloads,
             timeline_payload=timeline_payload,
             indicators_payload=indicators_payload,
         ),

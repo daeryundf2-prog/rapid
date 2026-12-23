@@ -103,6 +103,12 @@
   color: var(--text-subtle);
 }
 
+.case-tree-remark {
+  color: var(--text-muted);
+  font-size: var(--fs-aux);
+  font-weight: 400;
+}
+
 .case-tree-marker {
   flex: none;
   padding-inline: var(--space-1);

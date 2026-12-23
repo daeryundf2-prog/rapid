@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DEFAULT_SEARCH_OPTIONS, searchQueryString } from "../../api/keywordPacks";
+import { setReviewer } from "../review/author";
 import { CasePicker, DeleteCaseDialog } from "./CasePicker";
 import { buildCaseCommands } from "./commands";
 import { useCaseDialogs } from "./dialogs";
@@ -316,20 +317,45 @@ describe("ReportDialog / export commands", () => {
     });
     URL.createObjectURL = vi.fn(() => "blob:x");
     URL.revokeObjectURL = vi.fn();
-    renderWithQuery(<ReportDialog runId="r1" runIsActive={false} onClose={() => undefined} />);
+    setReviewer("홍길동");
+    const onClose = vi.fn();
+    renderWithQuery(<ReportDialog runId="r1" runIsActive={false} onClose={onClose} />);
     await screen.findByText("보고서 포함 3건");
     fireEvent.change(screen.getByLabelText("파일 형식"), { target: { value: "docx" } });
     fireEvent.change(screen.getByLabelText(/보고서 제목/), { target: { value: "최종" } });
+    expect((screen.getByLabelText(/분석관/) as HTMLInputElement).value).toBe("홍길동");
     fireEvent.click(screen.getByRole("button", { name: "내보내기" }));
     await waitFor(() => expect(calls.some((c) => c.url.endsWith("/case-report/file/docx"))).toBe(true));
     expect(calls.find((c) => c.method === "POST")?.body).toEqual({
       template: "legal-handoff",
       title: "최종",
       case_number: null,
-      investigator: null,
+      investigator: "홍길동",
       include_all: false,
       max_items: 5000,
     });
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+    setReviewer("");
+  });
+
+  it("names the examiner of the case notes before the reviewer, and stays open when the export fails", async () => {
+    mockFetch({
+      "GET /api/runs/r1/review-counts": review(1),
+      "GET /api/runs/r1/case-notes": { examiner: "김분석", summary: "" },
+      "GET /api/whoami": { actor: "서버 이름", source: "env" },
+      "POST /api/runs/r1/case-report": new Response(JSON.stringify({ detail: "디스크 공간 부족" }), {
+        status: 500,
+      }),
+    });
+    const onClose = vi.fn();
+    renderWithQuery(<ReportDialog runId="r1" runIsActive={false} onClose={onClose} />);
+    const name = (await screen.findByLabelText(/분석관/)) as HTMLInputElement;
+    await waitFor(() => expect(name.value).toBe("김분석"));
+    fireEvent.change(name, { target: { value: "" } });
+    expect(name.value).toBe("");
+    fireEvent.click(screen.getByRole("button", { name: "내보내기" }));
+    await screen.findByText(/디스크 공간 부족/);
+    expect(onClose).not.toHaveBeenCalled();
   });
 
   it("offers the 감정서 template with the limits the server states and sends its own fields", async () => {
@@ -348,21 +374,23 @@ describe("ReportDialog / export commands", () => {
         ],
       },
       "POST /api/runs/r1/case-report": { report_path: "/o/r.md", exports: {} },
-      "GET /api/runs/r1/case-report/file/html": new Response("x", { status: 200 }),
+      "GET /api/runs/r1/case-report/file/pdf": new Response("x", { status: 200 }),
     });
     URL.createObjectURL = vi.fn(() => "blob:x");
     URL.revokeObjectURL = vi.fn();
     renderWithQuery(<ReportDialog runId="r1" runIsActive={false} onClose={() => undefined} />);
     await screen.findByText("검토용 초안");
-    expect(screen.queryByLabelText(/감정기관/)).toBeNull();
+    fireEvent.change(screen.getByLabelText(/의뢰인/), { target: { value: "합성 의뢰인" } });
+    expect(screen.getByLabelText(/소속 기관/)).toBeTruthy();
     fireEvent.change(screen.getByLabelText("보고서 양식"), { target: { value: "korean-expert" } });
     expect(screen.getByTestId("report-template-limits").textContent).toContain("서명 전에는 효력 없음");
-    fireEvent.change(screen.getByLabelText(/감정기관/), { target: { value: "합성 기관" } });
+    fireEvent.change(screen.getByLabelText(/감정 기관/), { target: { value: "합성 기관" } });
     fireEvent.click(screen.getByRole("button", { name: "내보내기" }));
-    await waitFor(() => expect(calls.some((c) => c.url.endsWith("/case-report/file/html"))).toBe(true));
+    await waitFor(() => expect(calls.some((c) => c.url.endsWith("/case-report/file/pdf"))).toBe(true));
     expect(calls.find((c) => c.method === "POST")?.body).toMatchObject({
       template: "korean-expert",
       organization: "합성 기관",
+      requester: "합성 의뢰인",
     });
   });
 

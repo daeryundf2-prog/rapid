@@ -4,6 +4,7 @@
 
 import type { GridRow } from "../../contracts/collection";
 import type { MarkAction, ViewerTarget } from "../../contracts/viewer";
+import { citedPath } from "../../state/evidenceView";
 import { type EvidenceTime, evidenceTime } from "../../utils/time";
 import { timestampKindLabel } from "../../utils/timeKinds";
 import { caseCitationParts } from "../case/caseLink";
@@ -98,7 +99,7 @@ export function buildCitation(
   const parts = [
     // 사건=… 증거=… first when the run belongs to a case (AXIOM adoption E1).
     ...caseCitationParts(target.runId),
-    `원본=${target.sourcePath ?? "(원본 경로 없음)"}`,
+    `원본=${target.sourcePath ? citedPath(target.sourcePath, target.runId) : "(원본 경로 없음)"}`,
     `${row && isArtifact ? "컨테이너 sha256" : "sha256"}=${sha256 || "미계산"}`,
     `위치=${locatorText(target)}`,
     ...recordCitationParts(row, tz),

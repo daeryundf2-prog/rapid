@@ -80,6 +80,7 @@ def rapid_fields(path: Path) -> dict[str, str]:
     return {
         "lnk_parse_status": str(meta.get("lnk_parse_status") or ""),
         "target_path": _canon_path(meta.get("target_path")),
+        "target_source": str(meta.get("target_path_source") or ""),
         "relative_path": _canon_path(meta.get("relative_path")),
         "target_created_at": truncate_iso_ms(meta.get("target_created_at")),
         "target_modified_at": truncate_iso_ms(meta.get("target_modified_at")),
@@ -88,7 +89,7 @@ def rapid_fields(path: Path) -> dict[str, str]:
     }
 
 
-def trusted_fields(path: Path) -> dict[str, str]:
+def trusted_fields(path: Path) -> dict[str, object]:
     from LnkParse3.lnk_file import LnkFile
 
     with path.open("rb") as handle:
@@ -97,31 +98,29 @@ def trusted_fields(path: Path) -> dict[str, str]:
     header = data.get("header") or {}
     link_info = data.get("link_info") or {}
     string_data = data.get("data") or {}
-    local_base = _trusted_ansi(str(link_info.get("local_base_path") or ""))
+    network = link_info.get("location_info") or {}
+    local_base = _trusted_ansi(str(link_info.get("local_base_path") or network.get("net_name") or ""))
     suffix = _trusted_ansi(str(link_info.get("common_path_suffix") or ""))
-    target = _join_base_suffix(local_base, suffix)
-    if not target:
-        # No LinkInfo section: match RapidTriage's fallback order —
-        # relative_path next, then a target-item-list reconstruction
-        # (volume name + File entry names; may carry 8.3 short names).
-        target = _trusted_ansi(str(string_data.get("relative_path") or ""))
-    if not target:
-        items = (data.get("target") or {}).get("items") or []
-        volume = next(
-            (_trusted_ansi(str(i.get("volume_name") or "")) for i in items if i.get("volume_name")),
-            "",
-        )
-        names = [
-            _trusted_ansi(str(i.get("long_name") or i.get("primary_name") or ""))
-            for i in items
-            if i.get("class") == "File entry"
-        ]
-        names = [n for n in names if n]
-        if names:
-            target = volume + "\\".join(names) if volume else "\\".join(names)
+    items = (data.get("target") or {}).get("items") or []
+    volume = next(
+        (_trusted_ansi(str(i.get("volume_name") or "")) for i in items if i.get("volume_name")),
+        "",
+    )
+    names = [
+        _trusted_ansi(str(i.get("long_name") or i.get("primary_name") or ""))
+        for i in items
+        if i.get("class") == "File entry"
+    ]
+    environment = (data.get("extra") or {}).get("ENVIRONMENTAL_VARIABLES_LOCATION_BLOCK") or {}
+    targets = {
+        "link-info": _join_base_suffix(local_base, suffix),
+        "link-target-id-list": volume + "\\".join(n for n in names if n) if any(names) else "",
+        "extra-data": str(environment.get("target_unicode") or _trusted_ansi(str(environment.get("target_ansi") or ""))),
+        "string-data": _trusted_ansi(str(string_data.get("relative_path") or "")),
+    }
     return {
         "lnk_parse_status": "parsed",
-        "target_path": _canon_path(target),
+        "targets": {source: _canon_path(value) for source, value in targets.items()},
         "relative_path": _canon_path(string_data.get("relative_path")),
         "target_created_at": truncate_iso_ms(header.get("creation_time")),
         "target_modified_at": truncate_iso_ms(header.get("modified_time")),
@@ -151,6 +150,8 @@ def main(argv: list[str] | None = None) -> int:
         "errors": [],
     }
     field_totals: dict[str, int] = {}
+    one_sided_totals: dict[str, int] = {}
+    source_totals: dict[str, int] = {}
     for path in files:
         try:
             rapid = rapid_fields(path)
@@ -165,6 +166,11 @@ def main(argv: list[str] | None = None) -> int:
             totals["errors"].append({"file": str(path), "side": "trusted", "error": str(exc)[:200]})
             continue
         totals["files"] += 1
+        # WHY: the LNK format stores a target in up to four fields, so compare the field Rapid cites.
+        source = rapid["target_source"].split(":", 1)[0]
+        targets = trusted["targets"]
+        trusted["target_path"] = targets.get(source, "") if source else next(filter(None, targets.values()), "")
+        source_totals[source or "none"] = source_totals.get(source or "none", 0) + 1
         field_diffs = []
         one_sided: list[dict[str, str]] = []
         for name in COMPARE_FIELDS:
@@ -186,6 +192,7 @@ def main(argv: list[str] | None = None) -> int:
             side = "trusted-empty" if fd["rapid"] else "rapid-empty"
             key = f"{fd['field']}:{side}"
             one_sided_counts[key] = one_sided_counts.get(key, 0) + 1
+            one_sided_totals[key] = one_sided_totals.get(key, 0) + 1
         if field_diffs:
             totals["mismatch"] += 1
             status = "diffs-present"
@@ -226,6 +233,8 @@ def main(argv: list[str] | None = None) -> int:
             "counted separately and cannot confirm or refute accuracy."
         ),
         "field_diff_counts": field_totals,
+        "one_sided_field_counts": one_sided_totals,
+        "target_source_counts": source_totals,
         "timestamp_normalization": "truncated-to-milliseconds",
         "per_file_diffs": [item for item in per_file if item["status"] != "match"],
     }

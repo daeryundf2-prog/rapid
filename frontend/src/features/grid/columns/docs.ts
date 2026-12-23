@@ -1,6 +1,8 @@
 import { DOCS_MATCHED, DOCS_UNMATCHED, fetchDocsPage } from "../../../api/collections";
+import { isRecovered } from "../../../state/evidenceView";
 import type { CollectionDef } from "../types";
 import { baseName, col, fieldStr, formatBytes, joinList, makeRef, makeRow, str, strOrNull } from "./common";
+import { fileNameCell } from "./FileCells";
 import { mailItemLabel, mailItemTitle } from "./mail";
 
 /** `text_status` of a document (core/doc_text.py) → Korean. */
@@ -83,6 +85,7 @@ export const docsCollection: CollectionDef = {
       },
       {
         kind: str(raw.kind),
+        ...(isRecovered(path) ? { deletion: "deleted" } : {}),
         namedMail: mailItemTitle(raw) !== null,
         kindLabel: mailItemLabel(raw.item_kind) ?? str(raw.kind),
         keywords: joinList(raw.matched_keywords),
@@ -102,7 +105,7 @@ export const docsCollection: CollectionDef = {
     );
   },
   columns: [
-    col.title("이름", 260),
+    { ...col.title("이름", 260), render: fileNameCell },
     col.review(),
     col.field("kind", "형식", 80, ["analysis", "compact"], (r) => fieldStr(r, "kindLabel"), {
       tooltip: (r) => fieldStr(r, "kind"),

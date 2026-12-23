@@ -4,6 +4,12 @@
 
 ### Added
 
+- `scripts/public-image-eval.py` compares a Rapid run of a public disk image with Sleuth Kit
+  and independent parsers in one command, and `scripts/public-nist-leakage-answers.py` checks
+  a run of the NIST Data Leakage image against NIST's published answers: 196 of 274 items
+  found, 78 missing, 0 wrong, measured before the mailbox, `Windows.edb` mail, Google Drive log
+  and ShimCache readers of this release. The mismatches and gaps are listed in
+  `docs/public-image-validation.md`, round three.
 - Outlook PST and OST files are read without any external tool: ANSI and Unicode PST, and the OST
   of Outlook 2013 and later. Messages, attachments, embedded mails, calendar items (with changed
   occurrences), contacts and distribution lists appear as rows, every item and its attached
@@ -529,6 +535,16 @@
 - 실행 중인 단계가 최근 1분의 속도와 그 단계의 남은 시간을 보여 줍니다. 전체 수를 모르거나 진행이 멈추면
   남은 시간을 적지 않습니다. `rapidtriage run`은 콘솔에서 이 내용을 한 줄로 보여 주고, 진행 파일은
   실행 중인 작업의 `phase`에 수치를 적습니다.
+- 콘솔의 질문 항목(실행, 삭제·은닉, 문서, 다운로드 등)과 접수 화면의 타일은 숫자만큼의 행을 그대로 엽니다. 삭제·은닉은
+  삭제된 파일을 하나씩 한 번만 세어 먼저 보여 주고, 휴지통과 숨은 스트림은 그 아래에 둡니다. 다운로드 항목은 브라우저
+  다운로드와 인터넷에서 받은 표시(Zone.Identifier)를 함께 엽니다. 손상된 기록만 있으면 0건 옆에 그렇다고 적습니다.
+  API는 `/tree`의 `questions`와 `/files?scope=deleted`, 파일 출력은 `summary.deleted_file_count`를 더했습니다.
+- 콘솔의 모든 경로는 `증거 이름 › \증거 안의 위치`로 나오고, 삭제된 파일은 삭제되기 전의 이름과 위치로 적습니다. 경로 복사,
+  인용, 목록 CSV, 보고서 초안도 같은 경로를 씁니다. 추출한 파일이 이 PC의 어디에 있는지는 메타 탭의 추출 사본 위치에서 봅니다.
+  결과 파일에 저장되는 경로와 번호는 그대로입니다. 파일 목록의 삭제 전 경로 열은 경로 열과 같아져 없앴습니다.
+- 보고서 내보내기 창은 분석관 이름을 미리 채우고, 끝나면 닫힙니다. 만든 파일은 내보내기 이력에 표시됩니다.
+- 문서 검색과 문서 목록에 DOCM, DOTX, DOT, XLSM, XLT, PPTM, PPSX, PPS, HWT가 들어갑니다. XLSB와 NXL은 본문을 읽지 않는다는
+  표시와 함께 목록에 나옵니다.
 - A run writes `rapidtriage-docs-index.json` only with `rapidtriage run --docs-index`
   (API `docs_index: true`). It was built in memory on every run although only
   `docs-index-search` reads it; console and unified search use the case DB. Scripts that
@@ -710,6 +726,18 @@
   13 px, titles step 14, 18 and 24 px (`--fs-table`, `--fs-figure` added),
   the dark surfaces are further apart and input borders are at least 3:1
   (`frontend/src/tokens/tokens.test.ts`, `components/VerdictGlyph.test.tsx`).
+- Case reports read like a report. They name the evidence, then list the findings by time or tag, each with its
+  place inside the evidence, KST and UTC times, state, key values, excerpt or picture, verdict and citation, then
+  the limits that bear on them and an empty conclusion. Processing record, program, every recorded limit, hashes
+  and file locations are in appendices. An empty cover field is a blank line, filled from the case when it has a
+  value. Limits are Korean sentences; a key without one is listed as 내부 코드 in the appendix. The automatic run
+  report and the page of the reviewer bundle follow the same layout.
+
+- Report files print properly: A4 with the case number, report number and page count on every page, table headers
+  that repeat, headings and pictures that stay with their table, and Korean fonts inside the PDF. The Word file
+  uses styles, so it can be edited as a whole. The export dialog offers PDF first and always asks for the
+  organisation and the client.
+
 - Console frame and small screens (design overhaul ②, F23/F24/F29): no stage
   rail before a case is open; on the timeline and search the evidence tree
   starts folded to a 36 px strip that names the current location
@@ -955,6 +983,8 @@
 ### Fixed
 
 - Rapid starts from a folder with Korean characters in its path on Python 3.11.
+- `rapidtriage verify` on a run folder no longer ends in 실패 because the analyst marked a row after the run. The case database,
+  which takes every mark and note, is named as not checkable; a changed or missing result file still fails.
 - One user folder that cannot be read no longer ends a collector: the next user is collected and
   the folder is reported.
 - Mails appear in the timeline. Mail headers and bodies stored as Korean bytes without a charset
@@ -1525,6 +1555,13 @@
   thumbnail formats. A decode or decompression-bomb failure stays local to the image.
   Both Pillow paths scale 16-bit grayscale before color signatures and average
   hashes are calculated (#116, #128).
+- A mail in an Outlook mailbox, a file in an archive and a `Zone.Identifier` stream can be put in a report. They
+  are cited by the file that holds them, with its hash; before, one such row stopped the whole report. It also
+  works after the run folder was moved.
+
+- 누락 위험 점검 no longer reports missing execution records for a folder that only has `system` inside a file or
+  folder name.
+
 - Indexed search in a case with multiple acquisitions binds each run to its
   `run.imported` event, evidence source and output files. When an older import
   cannot establish that link, search scans the run's own outputs. The console

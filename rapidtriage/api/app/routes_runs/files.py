@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 
@@ -14,6 +14,7 @@ from ..artifact_filter import (
     files_page_base,
     filter_files_by_category,
 )
+from ..deleted_files import DELETED_SCOPE, deleted_file_rows
 from ..files_ntfs import join_files_page, ntfs_si_modified_resolver
 from ..fs_tree import (
     FS_INDEX_CACHE,
@@ -208,6 +209,45 @@ def files_page(store: RunJobStore, run_id: str, query: FilesQuery) -> dict[str, 
         return _files_listing(store, run_id, query, join, use_index=False)
 
 
+def _deleted_page(store: RunJobStore, run_id: str, query: FilesQuery) -> dict[str, object]:
+    """The ``scope=deleted`` page: each row is joined and flagged as the row of the list it is in."""
+    if query.by_folder or (query.recursive and query.recursive.strip()):
+        raise HTTPException(status_code=422, detail="scope=deleted는 path_prefix·special과 함께 쓸 수 없습니다")
+    join = flags_join(run_output_dir_or_none(get_job(store, run_id)))
+    payload = get_named_output(store, run_id, "files") if query.conditions is not None else {}
+    found, matched, lists = deleted_file_rows(
+        store,
+        run_id,
+        join,
+        query.flag_query,
+        categories=query.categories,
+        row_filter=_files_row_filter(store, run_id, replace(query, collection="candidates"), payload),
+        offset=query.offset,
+        limit=query.limit,
+    )
+    page: dict[str, object] = {}
+    rows: list[object] = []
+    for scope, listed in found.items():
+        part = _files_page_tail(store, run_id, {scope: listed}, scope, lists["candidates"], lists["inventory"], join)
+        rows.extend(part.pop(scope))  # type: ignore[arg-type]
+        page = {**part, **page}
+    page.update({DELETED_SCOPE: rows, "scope": DELETED_SCOPE, "record_count": matched, "matched": matched})
+    page["pagination"] = {
+        "collection": DELETED_SCOPE,
+        "offset": query.offset,
+        "limit": query.limit,
+        "returned": len(rows),
+        "total": matched,
+        "matched": matched,
+        "has_more": query.offset + len(rows) < matched,
+        "filtered": True,
+        "truncated": False,
+    }
+    if query.flag_query.active:
+        mark_flag_page(page, query.flag_query, record_count=matched, other_filters=True)
+    return _echo_conditions(page, query.conditions)
+
+
 def _indexed_lists(index: JsonRowIndex) -> tuple[LazyRows, LazyRows | None]:
     """The candidate and inventory lists of a large files output, read through its row index."""
     return LazyRows(index, "candidates"), LazyRows(index, "inventory") if index.count("inventory") is not None else None
@@ -362,7 +402,7 @@ def register_file_routes(router: APIRouter, store: RunJobStore) -> None:
         limit: int = Query(DEFAULT_PAGE_LIMIT, ge=1, le=MAX_PAGE_LIMIT),
         cursor: str | None = Query(default=None),
         category: list[str] = Query(default=[]),
-        scope: str = Query("candidates", pattern="^(candidates|inventory)$"),
+        scope: str = Query("candidates", pattern="^(candidates|inventory|deleted)$"),
         flag: list[str] = Query(default=[]),
         flag_grade: str | None = Query(default=None),
         sort: str | None = Query(default=None),
@@ -418,7 +458,8 @@ def register_file_routes(router: APIRouter, store: RunJobStore) -> None:
 
         ``scope`` picks the files-output list: ``candidates`` (default; files
         of the selected categories) or ``inventory`` (every other scanned file,
-        incl. ``other``, parser-quality r2). The page holds only that list,
+        incl. ``other``, parser-quality r2); ``deleted`` = the deleted files of
+        both, candidates first. The page holds only that list,
         under its own key, and reports ``scope``, ``candidate_count`` and
         ``inventory_count`` (``null`` when the output has no inventory: run
         before r2 or inventory disabled; ``inventory_note`` then says so).
@@ -478,6 +519,6 @@ def register_file_routes(router: APIRouter, store: RunJobStore) -> None:
             limit=limit,
             cursor=cursor,
         )
-        page = files_page(store, run_id, query)
+        page = _deleted_page(store, run_id, query) if scope == DELETED_SCOPE else files_page(store, run_id, query)
         page["applied_filters"] = applied_filters
         return project_page(page, scope) if list_view else page

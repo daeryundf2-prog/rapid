@@ -10,6 +10,7 @@
 
 import { createElement } from "react";
 import type { GridRow } from "../../../contracts/collection";
+import { shownValue } from "../../../state/evidenceView";
 import { clipValue, flatValue } from "../../../utils/flatValue";
 import { formatGridTime, preciseTimeOf } from "../../../utils/time";
 import { timestampKindLabel } from "../../../utils/timeKinds";
@@ -37,6 +38,7 @@ import {
   isRecord,
 } from "./common";
 import { folderName, MAIL_TIME_HINT, mailTimeMeaning, mailTimeZone, peopleText } from "./mail";
+import { shownPathCell } from "./PathCell";
 
 /** Korean reading of a timestamp kind (chip tooltip / accessible text). */
 export const TS_KIND_LABELS: Record<string, string> = {
@@ -318,7 +320,7 @@ function displayValue(def: CatalogColumn, value: unknown): string {
       .filter(Boolean);
     if (names.length) return clipValue(names.join(", "), 300);
   }
-  return clipValue(flatValue(value), 300);
+  return clipValue(shownValue(value), 300);
 }
 
 /** Formats shown in the mono face (ids, hashes, SIDs, paths, URLs). */
@@ -430,7 +432,7 @@ function mailColumn(def: CatalogColumn): ColumnSpec {
     };
   }
   const short = SHORT_VALUES[def.key];
-  const whole = (row: GridRow) => flatValue(read(row)?.value ?? "");
+  const whole = (row: GridRow) => shownValue(read(row)?.value ?? "");
   return {
     ...base,
     ...(short ? { format: (row: GridRow) => short(whole(row)), exportFormat: whole } : {}),
@@ -451,8 +453,8 @@ export function catalogColumn(def: CatalogColumn, aux = false): ColumnSpec {
   return {
     id: familyColumnId(def.key),
     header: def.label,
-    width: def.width ?? (def.format === "time" ? 170 : 150),
-    minWidth: 60,
+    width: def.width ?? (def.format === "time" ? 170 : def.format === "path" ? 260 : 150),
+    minWidth: def.format === "path" ? 110 : 60,
     presets: aux ? [] : ["analysis", "axiom"],
     ...(MONO_FORMATS.has(def.format ?? "") ? { mono: true } : {}),
     ...(numeric ? { align: "right" as const, filterKind: "number" as const } : {}),
@@ -467,7 +469,7 @@ export function catalogColumn(def: CatalogColumn, aux = false): ColumnSpec {
       if (def.key === "risk_flags" && Array.isArray(hit.value)) {
         return riskFlagsText(hit.value.map((item) => String(item)));
       }
-      return typeof hit.value === "number" ? hit.value : flatValue(hit.value);
+      return typeof hit.value === "number" ? hit.value : shownValue(hit.value);
     },
     format: (row) => {
       const hit = read(row);
@@ -486,6 +488,14 @@ export function catalogColumn(def: CatalogColumn, aux = false): ColumnSpec {
       return hit.from === def.key ? shown : `${shown} — ${hit.from}`;
     },
     ...(def.format === "time" ? catalogTimeParts(def, read) : {}),
+    ...(def.format === "path"
+      ? {
+          render: (row: GridRow) => {
+            const hit = read(row);
+            return shownPathCell(hit ? displayValue(def, hit.value) : "");
+          },
+        }
+      : {}),
     ...(tsKind
       ? {
           render: (row) => {

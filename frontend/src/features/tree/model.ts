@@ -5,7 +5,6 @@ import { domainNodeCount, NO_DATA_REASON, NO_REGISTRY_TREE_REASON } from "./mode
 import { domainNodes } from "./model/domainNodes";
 import { evidenceNode } from "./model/evidence";
 import { flagsSectionNode } from "./model/flags";
-import { mailNode } from "./model/mail";
 import { questionNodes } from "./model/questions";
 import { docsCount, indicatorsLabel } from "./model/serverTree";
 import type { DomainRoute, TreeModelInput, TreeModelNode } from "./model/types";
@@ -171,10 +170,11 @@ export function buildTreeModel(input: TreeModelInput): TreeModelNode[] {
     note: "수집 출처(계열)별로 나눈 전체 목록입니다. 질문 노드에 없는 기록도 모두 여기에 있습니다.",
     children: domains,
   };
+  const flags = flagsSectionNode(input.tree);
   return [
     evidenceNode(input.evidence, counts),
-    ...questionNodes([...viewChildren, mailNode(input), ...domains]),
-    flagsSectionNode(input.tree),
+    ...questionNodes(input.tree, [...viewChildren, ...domains, flags]),
+    flags,
     views,
     sources,
     advanced,

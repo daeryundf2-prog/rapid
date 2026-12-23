@@ -10,7 +10,6 @@ from __future__ import annotations
 import re
 from collections.abc import Callable, Iterable, Mapping
 
-from .report_markdown import markdown_code
 from .task_labels import TASK_LABELS
 
 STEP_LABELS = {
@@ -109,6 +108,10 @@ TIME_ORIGIN_LABELS = {
     "unknown": "알 수 없음",
 }
 OUTPUT_LABELS = {
+    "disk_image": "증거 이미지 추출 기록",
+    "e01": "증거 이미지 추출 기록",
+    "virtual_disk": "증거 이미지 추출 기록",
+    "archive_image": "증거 이미지 추출 기록",
     "fingerprint": "입력 지문",
     "checkpoints": "단계별 진행 기록",
     "parser_scheduler": "수집기 실행 순서",
@@ -176,7 +179,7 @@ def counts_text(counts: Mapping[str, object], table: Mapping[str, str]) -> str:
 
 
 def yes_no(value: object) -> str:
-    return "예" if value else "아니오"
+    return "예" if value else "아니요"
 
 
 def step_label(name: object) -> str:
@@ -184,19 +187,10 @@ def step_label(name: object) -> str:
     return STEP_LABELS.get(code.removeprefix("artifacts-"), code)
 
 
-def step_text(name: object) -> str:
-    """Korean step name with its code, which names the step in the run summary and its output file."""
+def output_label(name: object) -> str:
+    """What a named output file of a run holds."""
     code = str(name or "")
-    shown = step_label(code)
-    return markdown_code(code) if shown == code else f"{shown} ({markdown_code(code)})"
-
-
-def output_text(name: object) -> str:
-    code = str(name or "")
-    shown = OUTPUT_LABELS.get(code)
-    if shown is None:
-        shown = step_label(code.removeprefix("artifacts_")) if code.startswith("artifacts_") else code
-    return markdown_code(code) if shown == code else f"{shown} ({markdown_code(code)})"
+    return OUTPUT_LABELS.get(code) or step_label(code.removeprefix("artifacts_"))
 
 
 def detail_text(detail: object) -> str:

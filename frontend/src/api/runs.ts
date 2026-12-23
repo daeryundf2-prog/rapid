@@ -1,3 +1,4 @@
+import type { CollectionId } from "../contracts/collection";
 import { api } from "./client";
 
 export type RunStatus = "queued" | "running" | "completed" | "failed" | "cancelled" | "interrupted";
@@ -333,10 +334,18 @@ export interface RunTreeLive {
   message?: string;
 }
 
+export interface TreeQuestion {
+  id: string;
+  count: number | null;
+  rows: { collection: CollectionId; kind?: string; category?: string; types?: string[] };
+  remark?: string;
+}
+
 export interface RunTree {
   run_id: string;
   root: { label?: string; mode?: string; status?: string };
   nodes: TreeNode[];
+  questions?: TreeQuestion[];
   /** Absent: the run has no triage-flags analysis yet. */
   flags?: TreeFlagsSection;
   /** Present only while browsing a run that has no summary yet (R4 V1). */

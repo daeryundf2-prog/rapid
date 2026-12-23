@@ -40,6 +40,7 @@ from .archive_members import ARCHIVED_DOC_EXTS, ContainerDocuments, EncryptedMem
 from .formats import (
     HANCOM_OOXML_KINDS,
     HTML_EXTS,
+    LISTED_ONLY_KINDS,
     MAX_EXTRACT_TEXT_BYTES,
     MAX_PDF_STREAM_DECOMPRESSED_BYTES,
     MAX_ZIP_TEXT_MEMBER_BYTES,
@@ -48,6 +49,7 @@ from .formats import (
     NATIVE_BINARY_EXTRACTORS,
     OFFICE_OPEN_XML_EXTS,
     OPEN_DOCUMENT_EXTS,
+    SAME_FORMAT_KINDS,
     SUPPORTED_DOC_EXTS,
     TEXT_EXTS,
     TextExtractionTooLarge,
@@ -133,7 +135,9 @@ def _document_source(path: Path, max_input_bytes: int, archives: ContainerDocume
 
 
 def _extract_document_text(path: Path, kind: str, *, max_input_bytes: int, depth: int = 0) -> DocumentText:
-    kind = kind.lower()
+    kind = SAME_FORMAT_KINDS.get(kind.lower(), kind.lower())
+    if kind in LISTED_ONLY_KINDS:
+        return DocumentText("", status="unsupported", reason=f"{kind} 형식의 본문은 읽지 않습니다")
     if kind in OUTLOOK_FILE_KINDS:
         return _extract_msg_text(path, max_input_bytes=max_input_bytes, depth=depth)
     if max_input_bytes > 0 and path.stat().st_size > max_input_bytes:
@@ -356,6 +360,7 @@ def _extract_text(
     include_layout: bool,
 ) -> tuple[str, bool]:
     """``(text, masked)``: ``masked`` when the extractor returned text it already redacted."""
+    kind = SAME_FORMAT_KINDS.get(kind, kind)
     if split_item_path(path) is not None:
         return _extract_mailbox_item(path, max_input_bytes).text, False
     path = _document_source(path, max_input_bytes)

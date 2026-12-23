@@ -26,6 +26,7 @@ from ..textnorm import locate_normalized, normalize_nfc, normalize_search_text
 from .archive_members import ArchiveScan, ContainerDocuments, split_member_path
 from .extraction import DOCUMENT_READ_ERRORS, extract_document_text
 from .formats import (
+    LISTED_DOC_EXTS,
     MAX_EXTRACT_TEXT_BYTES,
     MAX_PDF_STREAM_DECOMPRESSED_BYTES,
     MAX_ZIP_TEXT_MEMBER_BYTES,
@@ -89,7 +90,7 @@ def _scan_candidates(
                 on_progress(0, f"문서 후보 찾는 중 · 파일 {seen:,}개 확인 · 후보 {len(candidates):,}개")
             path = Path(dirpath) / name
             suffix = path.suffix.lower()
-            if suffix not in SUPPORTED_DOC_EXTS and suffix != ".zip":
+            if suffix not in LISTED_DOC_EXTS and suffix != ".zip":
                 continue
             change_reason = ""
             try:

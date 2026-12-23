@@ -45,10 +45,6 @@ from ..core.run import (
     run_tool_build_identity,
     run_triage_mode,
 )
-from ..core.run.markdown import (
-    PLAN_OUTCOME_TEXT,
-    document_index_counts,
-)
 from ..core.run.plan import (
     ControlFileError,
     PlanTargetError,
@@ -60,6 +56,7 @@ from ..core.run.plan import (
     unfinished_tasks,
 )
 from ..core.run.progress import active_run_progress, load_run_progress_view
+from ..core.run_report import PLAN_OUTCOME_TEXT, document_index_counts
 from ..core.worker import RustWorkerClient, WorkerError
 from .helpers import (
     eventlog_collector_options,

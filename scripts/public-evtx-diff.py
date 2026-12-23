@@ -114,6 +114,16 @@ def logon_id(text):
     raise ValueError("invalid logon ID")
 
 
+def plain_value(value):
+    """One spelling for numbers (0x4, 0x0004), booleans and GUIDs; other text is returned as it is."""
+    text = str(value)
+    if re.fullmatch(r"0[xX][0-9a-fA-F]+|[0-9]+", text):
+        return logon_id(text)
+    if re.fullmatch(r"(?i:true|false)|\{[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}\}", text):
+        return text.lower()
+    return text
+
+
 def xml_fields(record):
     system = record.find("{*}System")
     if system is None:
@@ -214,6 +224,9 @@ def compare(rows, references, counts):
             elif left_payload or right_payload:
                 payload_match = left_payload == right_payload
                 counter["payload.match" if payload_match else "payload.mismatch"] += 1
+                if not payload_match and left_payload.keys() == right_payload.keys() and all(
+                        plain_value(left_payload[name]) == plain_value(right_payload[name]) for name in left_payload):
+                    counter["payload.same_values_different_text"] += 1
                 matched &= payload_match
             else:
                 counter["payload.absent_both"] += 1

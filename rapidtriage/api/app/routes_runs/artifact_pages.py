@@ -565,6 +565,13 @@ def _listed_records(source: KindSource, filters: ArtifactFilters, join: FlagsJoi
     return records if flagged is None else records & flagged
 
 
+def _may_hold(payload: Mapping[str, object], types: frozenset[str] | None) -> bool:
+    """Whether the kind has a row of ``types`` by its own per-type counts (yes when it recorded none)."""
+    summary = payload.get("summary")
+    counted = summary.get("artifact_type_counts") if isinstance(summary, Mapping) else None
+    return types is None or not isinstance(counted, Mapping) or not types.isdisjoint(counted)
+
+
 def _artifacts_across_kinds(
     store: RunJobStore,
     run_id: str,
@@ -578,7 +585,11 @@ def _artifacts_across_kinds(
     after: str | None,
 ) -> dict[str, object]:
     """The matches of every wanted kind paged as one collection."""
-    sources = [(item.kind, item.payload, item.payload_path) for item in _kind_sources(store, run_id, outputs, kinds)]
+    sources = [
+        (item.kind, item.payload, item.payload_path)
+        for item in _kind_sources(store, run_id, outputs, kinds)
+        if _may_hold(item.payload, filters.artifact_types)
+    ]
     flag_query, conditions = filters.flag_query, filters.conditions
     try:
         return filter_across_kinds(

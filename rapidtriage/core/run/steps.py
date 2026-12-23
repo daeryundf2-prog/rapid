@@ -366,7 +366,7 @@ def apply_skipped_rules_warning(rows: list[dict[str, object]], rule_set: RuleSet
     message = skipped_rules_message(rule_set)
     for row in rows:
         if message and row.get("name") == "indicators":
-            _add_step_warning(row, message, cap="rules-skipped")
+            _add_step_warning(row, message, cap="indicators:rules-skipped")
 
 
 def _add_step_warning(row: dict[str, object], message: str, *, cap: str) -> None:

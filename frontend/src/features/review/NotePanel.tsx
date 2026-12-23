@@ -170,7 +170,7 @@ export function NotePanel({ target, onClose }: { target: NotePanelTarget; onClos
 
   return (
     <Modal
-      title={`메모·이력 — ${row.title || row.sourcePath || row.rowKey}`}
+      title={`메모·이력 — ${row.title || row.rowKey}`}
       wide
       onClose={onClose}
       footer={

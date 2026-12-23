@@ -257,6 +257,31 @@ describe("질문 카드", () => {
       kind("browser", 9, { "browser-download": 2, "browser-history": 7 }),
       kind("media-image", 3, { "media-image": 3 }),
     ],
+    questions: [
+      {
+        id: "exec",
+        count: 7,
+        rows: { collection: "artifacts", kind: "windows-execution", types: ["bam-schema-entry"] },
+      },
+      { id: "usb", count: 0, rows: { collection: "artifacts", types: ["windows-usb-device"] } },
+      {
+        id: "hidden",
+        count: 5,
+        rows: { collection: "files", category: "deleted" },
+        remark: "휴지통·숨은 스트림 등 2건은 별도",
+      },
+      {
+        id: "photo",
+        count: 3,
+        rows: { collection: "artifacts", kind: "media-image", types: ["media-image"] },
+      },
+      { id: "mail", count: 0, rows: { collection: "artifacts", kind: "email", types: ["email-message"] } },
+      {
+        id: "download",
+        count: 6,
+        rows: { collection: "artifacts", types: ["browser-download", "zone-identifier"] },
+      },
+    ],
     ...(withGps
       ? {
           flags: {
@@ -283,11 +308,15 @@ describe("질문 카드", () => {
       ["download", "다운로드"],
     ]);
     const card = (id: string) => all.find((c) => c.id === id);
-    expect(card("exec")).toMatchObject({ count: 7, population: "‘실행 흔적 전체’ 목록" });
+    expect(card("exec")).toMatchObject({ count: 7, population: "프로그램을 실행한 기록" });
     expect(card("exec")?.node.target).toMatchObject({ collection: "artifacts", kind: "windows-execution" });
-    expect(card("photo")).toMatchObject({ count: 1, population: "‘GPS 좌표 포함’ 목록" });
-    expect(card("download")).toMatchObject({ count: 2, population: "‘다운로드’ 목록" });
-    expect(card("download")?.node.target).toMatchObject({ kind: "browser", types: ["browser-download"] });
+    expect(card("photo")).toMatchObject({ count: 1, population: "찍은 위치가 남은 사진" });
+    expect(card("hidden")).toMatchObject({
+      count: 5,
+      population: "삭제된 파일 (휴지통·숨은 스트림 등 2건은 별도)",
+    });
+    expect(card("download")).toMatchObject({ count: 6, population: "인터넷에서 받은 파일" });
+    expect(card("download")?.node.target?.types).toContain("zone-identifier");
     // WHY: An empty question is still a card: the absence of evidence is an answer, with its reason.
     expect(card("usb")).toMatchObject({ count: 0 });
     expect(card("usb")?.node.disabledReason).toBeTruthy();
@@ -321,7 +350,7 @@ describe("질문 카드", () => {
     expect(cards(false).find((c) => c.id === "photo")).toMatchObject({
       label: "사진",
       count: 3,
-      population: "‘이미지’ 목록",
+      population: "사진 파일",
     });
   });
 });

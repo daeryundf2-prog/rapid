@@ -17,6 +17,7 @@ import { conditionsCommand } from "../features/filters/conditionPanel";
 import { treeEmptyCommand } from "../features/tree/treePrefs";
 import { focusPopout } from "../features/viewer/popout/host";
 import { NO_VIEWER_REASON, stageHasPanel, stageHasViewer, stageOf } from "../router";
+import { shownPath } from "../state/evidenceView";
 import { topOverlay } from "../state/slices/overlays";
 import { themeAnnouncement } from "../state/slices/prefs";
 import { currentRun } from "../state/slices/runs";
@@ -319,7 +320,7 @@ export function caseCommands(queryClient: QueryClient): Command[] {
         if (!target) return "뷰어에 표시된 행이 없습니다";
         if (!target.sourcePath) return "원본 파일 경로가 없는 행입니다";
         // Re-running it would change nothing (never a silent no-op, plan U3).
-        if (route.q === target.sourcePath && ROWS_FOR_SOURCE_KEEP.has(route.collection ?? "")) {
+        if (route.q === shownPath(target.sourcePath) && ROWS_FOR_SOURCE_KEEP.has(route.collection ?? "")) {
           return "이미 이 원본에서 나온 행만 표시하고 있습니다";
         }
         return undefined;
@@ -333,7 +334,7 @@ export function caseCommands(queryClient: QueryClient): Command[] {
         const keep = ROWS_FOR_SOURCE_KEEP.has(current ?? "");
         store().openCollection(keep && current ? current : "files", {
           kind: current === "artifacts" ? route.kind : undefined,
-          q: viewerTarget.sourcePath,
+          q: shownPath(viewerTarget.sourcePath),
         });
         focusGridWhenReady();
       },

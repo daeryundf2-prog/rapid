@@ -65,6 +65,7 @@ from .runops import (
     build_run_case_report,
     build_run_submission_manifest,
     build_run_validation_package,
+    linked_case,
     load_run_review_payload,
     write_case_report_audit,
     write_run_validation_package_audit,
@@ -113,7 +114,9 @@ def _write_run_validation_package(store: RunJobStore, run_id: str) -> tuple[Path
     return package_path, package
 
 
-def _build_reviewer_bundle(store: RunJobStore, run_id: str, *, include_all: bool, max_items: int, title: str | None) -> dict[str, object]:
+def _build_reviewer_bundle(
+    store: RunJobStore, run_id: str, workspace: CaseWorkspace, *, include_all: bool, max_items: int, title: str | None
+) -> dict[str, object]:
     """Reviewer bundle of the run's review payload (case JSON + case-DB review marks).
 
     The caller holds :func:`run_deliverable_lock`. 409 with the reason when nothing is
@@ -131,6 +134,7 @@ def _build_reviewer_bundle(store: RunJobStore, run_id: str, *, include_all: bool
             detail="보고서 포함으로 지정된 검토 항목이 없어 리뷰어 번들을 만들지 않았습니다. 항목을 북마크하거나 검토 표시에서 보고서 포함을 지정하세요.",
         )
     bundle_dir = default_reviewer_bundle_dir_path(store, run_id)
+    linked = linked_case(workspace.intake, run_id)
     try:
         return build_submission_bundle(
             case_json=default_case_path(store, run_id),
@@ -144,6 +148,8 @@ def _build_reviewer_bundle(store: RunJobStore, run_id: str, *, include_all: bool
             history_dir=bundle_dir.with_name(REVIEWER_BUNDLE_HISTORY_DIR),
             run_summary=job.summary,
             run_audit=load_run_audit(served_run_output_dir(job)),
+            report_details=linked.details,
+            intake_evidence=linked.evidence,
         )
     except BundleError as exc:
         raise HTTPException(status_code=409, detail=str(exc))
@@ -164,7 +170,7 @@ def generate_case_report(
         report_path = default_case_report_path(store, run_id)
         generated_by = recorded_actor()
         with run_deliverable_lock(run_id):
-            draft = build_run_case_report(store, run_id, request)
+            draft = build_run_case_report(store, run_id, request, linked_case(workspace.intake, run_id))
             # The report it replaces (with its audit record naming its author) stays as a version.
             previous = keep_previous_version(
                 [*case_report_export_paths(report_path).values(), audit_path_for(report_path)],
@@ -186,7 +192,7 @@ def generate_case_report(
     }
 
 
-def case_report_file(store: RunJobStore, run_id: str, format_name: str) -> FileResponse:
+def case_report_file(store: RunJobStore, run_id: str, format_name: str, workspace: CaseWorkspace) -> FileResponse:
     """The case report in one format, generated first when the run has none."""
     normalized = format_name.lower()
     media_types = {
@@ -205,7 +211,7 @@ def case_report_file(store: RunJobStore, run_id: str, format_name: str) -> FileR
         # is missing now. An explicit POST, not a download, can replace that generation.
         if not any(os.path.lexists(path) for path in (*export_paths.values(), audit_path_for(report_path))):
             request = CaseReportCreateRequest()
-            draft = build_run_case_report(store, run_id, request)
+            draft = build_run_case_report(store, run_id, request, linked_case(workspace.intake, run_id))
             actor = recorded_actor()
             write_case_report_exports(draft.markdown, report_path, generated_by=actor)
             write_case_report_audit(store, run_id, report_path, request, generated_by=actor)
@@ -364,28 +370,32 @@ def _register_case_report_routes(router: APIRouter, store: RunJobStore) -> None:
 
 
     @router.get("/api/runs/{run_id}/case-report/file")
-    def download_case_report(run_id: str) -> FileResponse:
-        return case_report_file(store, run_id, "md")
+    def download_case_report(run_id: str, http_request: Request) -> FileResponse:
+        return case_report_file(store, run_id, "md", http_request.app.state.case_workspace)
 
 
     @router.get("/api/runs/{run_id}/case-report/file/{format_name}")
-    def download_case_report_format(run_id: str, format_name: str) -> FileResponse:
-        return case_report_file(store, run_id, format_name)
+    def download_case_report_format(run_id: str, format_name: str, http_request: Request) -> FileResponse:
+        return case_report_file(store, run_id, format_name, http_request.app.state.case_workspace)
 
 
     @router.post("/api/runs/{run_id}/reviewer-bundle")
-    def create_reviewer_bundle(run_id: str, request: ReviewerBundleCreateRequest) -> dict[str, object]:
+    def create_reviewer_bundle(run_id: str, request: ReviewerBundleCreateRequest, http_request: Request) -> dict[str, object]:
         get_job(store, run_id)
         with run_deliverable_lock(run_id):
             return _build_reviewer_bundle(
                 store,
-                run_id, include_all=request.include_all, max_items=request.max_items, title=request.title
+                run_id,
+                http_request.app.state.case_workspace,
+                include_all=request.include_all,
+                max_items=request.max_items,
+                title=request.title,
             )
 
 
     @router.get("/api/runs/{run_id}/reviewer-bundle/file")
     def download_reviewer_bundle(
-        run_id: str, max_items: int = Query(REPORT_MAX_ITEMS, ge=1, le=REPORT_MAX_ITEMS)
+        run_id: str, http_request: Request, max_items: int = Query(REPORT_MAX_ITEMS, ge=1, le=REPORT_MAX_ITEMS)
     ) -> Response:
         """The bundle the last ``POST …/reviewer-bundle`` built; built here only when none exists
         (a download is not a new version in the history folder). The archive is read under the
@@ -394,7 +404,9 @@ def _register_case_report_routes(router: APIRouter, store: RunJobStore) -> None:
         archive = default_reviewer_bundle_dir_path(store, run_id).with_suffix(".zip")
         with run_deliverable_lock(run_id):
             if not archive.is_file():
-                payload = _build_reviewer_bundle(store, run_id, include_all=False, max_items=max_items, title=None)
+                payload = _build_reviewer_bundle(
+                    store, run_id, http_request.app.state.case_workspace, include_all=False, max_items=max_items, title=None
+                )
                 archive = Path(str(payload.get("archive") or payload.get("outputs", {}).get("archive", "")))
             content = archive.read_bytes()
         return Response(

@@ -86,6 +86,7 @@ inventory_count?: (number | null)
 inventory_category_counts?: ({
 [k: string]: unknown | undefined
 } | null)
+deleted_file_count?: number
 inventory_note?: (string | null)
 }
 candidates: {
