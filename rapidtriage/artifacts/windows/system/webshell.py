@@ -8,6 +8,8 @@ import json
 import re
 import xml.etree.ElementTree as ET
 from collections.abc import Iterable, Mapping, Sequence
+from functools import cached_property
+from itertools import islice
 from pathlib import Path
 
 from ....core.audit import compute_sha256
@@ -30,16 +32,38 @@ from .web_logs import (
     web_request_suspicion_profile,
 )
 
+MAX_CORRELATED_WEB_LOGS = 80
+
+
+class _WebServerEvidence:
+    """The IIS configurations and access logs below ``root``, read once for all web source files of a collection."""
+
+    def __init__(self, root: Path) -> None:
+        self.root = root
+
+    @cached_property
+    def iis_profiles(self) -> list[dict[str, object]]:
+        return iis_application_host_profiles(self.root)
+
+    @cached_property
+    def parsed_logs(self) -> list[tuple[Path, dict[str, object]]]:
+        logs = islice(filter(is_web_server_log_path, sorted_evidence_files(self.root)), MAX_CORRELATED_WEB_LOGS)
+        return [
+            (path, parse_web_server_log_lines([line for line in preview_text(path, limit=20_000).splitlines() if line.strip()]))
+            for path in logs
+        ]
+
 
 def collect_webshell_and_server_log_artifacts(root: Path) -> Iterable[ArtifactRecord]:
+    evidence = _WebServerEvidence(root)
     for path in sorted_evidence_files(root):
         if path.suffix.lower() in WEB_SOURCE_SUFFIXES:
-            yield build_webshell_candidate(path, root)
+            yield build_webshell_candidate(path, evidence)
         elif is_web_server_log_path(path):
             yield build_web_server_log_record(path, root)
 
 
-def build_webshell_candidate(path: Path, root: Path) -> ArtifactRecord:
+def build_webshell_candidate(path: Path, evidence: _WebServerEvidence) -> ArtifactRecord:
     text = preview_text(path, limit=20_000)
     lowered = text.lower()
     semantic_profile = webshell_semantic_profile(path, text)
@@ -64,8 +88,8 @@ def build_webshell_candidate(path: Path, root: Path) -> ArtifactRecord:
     suspicious_terms = sorted(set(suspicious_terms + list(semantic_profile.get("execution_primitives", []))))
     evidence_spans = webshell_evidence_spans(text, suspicious_terms)
     rule_sidecars = find_webshell_rule_sidecars(path)
-    iis_site_correlation = correlate_webshell_to_iis_config(root, path)
-    web_log_correlation = correlate_webshell_to_web_logs(root, path)
+    iis_site_correlation = correlate_webshell_to_iis_config(evidence.iis_profiles, path)
+    web_log_correlation = correlate_webshell_to_web_logs(evidence.parsed_logs, path)
     stat_result = path.stat()
     timeline_correlation = webshell_timeline_correlation(stat_result, web_log_correlation)
     source_hash = compute_sha256(path)
@@ -378,8 +402,9 @@ def normalize_webshell_rule_matches(payload: Mapping[str, object], *, limit: int
     return matches
 
 
-def correlate_webshell_to_iis_config(root: Path, path: Path) -> dict[str, object]:
-    config_profiles = iis_application_host_profiles(root)
+def correlate_webshell_to_iis_config(
+    config_profiles: Sequence[Mapping[str, object]], path: Path
+) -> dict[str, object]:
     matches: list[dict[str, object]] = []
     resolved_path = path.resolve()
     for profile in config_profiles:
@@ -429,22 +454,16 @@ def correlate_webshell_to_iis_config(root: Path, path: Path) -> dict[str, object
     }
 
 
-def correlate_webshell_to_web_logs(root: Path, path: Path, *, max_logs: int = 80) -> dict[str, object]:
+def correlate_webshell_to_web_logs(
+    parsed_logs: Sequence[tuple[Path, Mapping[str, object]]], path: Path
+) -> dict[str, object]:
     target_basename = path.name.lower()
     matches: list[dict[str, object]] = []
     source_ips: set[str] = set()
     normalized_times: list[str] = []
     suspicious_count = 0
-    scanned_logs = 0
-    for log_path in sorted_evidence_files(root):
-        if scanned_logs >= max_logs:
-            break
-        if not is_web_server_log_path(log_path):
-            continue
-        scanned_logs += 1
+    for log_path, parsed_log in parsed_logs:
         log_sha256 = ""
-        text = preview_text(log_path, limit=20_000)
-        parsed_log = parse_web_server_log_lines([line for line in text.splitlines() if line.strip()])
         rows = parsed_log.get("row_samples") if isinstance(parsed_log.get("row_samples"), list) else []
         for row in rows:
             if not isinstance(row, Mapping):
@@ -490,7 +509,7 @@ def correlate_webshell_to_web_logs(root: Path, path: Path, *, max_logs: int = 80
     return {
         "profile_version": "webshell-log-correlation-v1",
         "status": "matched" if matches else "no-log-match",
-        "scanned_log_count": scanned_logs,
+        "scanned_log_count": len(parsed_logs),
         "matched_request_count": len(matches),
         "suspicious_request_count": suspicious_count,
         "source_ips": sorted(source_ips)[:50],
