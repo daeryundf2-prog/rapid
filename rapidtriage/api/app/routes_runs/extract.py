@@ -18,7 +18,12 @@ from ....core.extract_zip import ExtractZipError, verified_extract_zip
 from ....core.jobs import RunJobStore, confined_run_output_dir
 from ....core.local_paths import lexically_within, names_remote_or_device
 from ..finished_runs import get_finished_job
-from ..helpers import allowed_source_roots, served_run_output_dir, server_actor
+from ..helpers import (
+    allowed_source_roots,
+    full_evidence_path,
+    served_run_output_dir,
+    server_actor,
+)
 from ..models import RunExtractRequest
 
 EXTRACT_ZIP_MAX_BYTES = 2 * 1024 * 1024 * 1024
@@ -59,7 +64,8 @@ def extract_rows(store: RunJobStore, run_id: str, request: RunExtractRequest) ->
     job = get_finished_job(store, run_id)
     output_dir = served_run_output_dir(job)
     roots = allowed_source_roots(job.summary, job=job)
-    items, requested = _extract_items(request, roots)
+    rows = [row.model_copy(update={"path": full_evidence_path(job, row.path)}) for row in request.rows]
+    items, requested = _extract_items(request.model_copy(update={"rows": rows}), roots)
     name = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%S%f")
     if request.output_name:
         if not EXTRACT_NAME_PATTERN.fullmatch(request.output_name):

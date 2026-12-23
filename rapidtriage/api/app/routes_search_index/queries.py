@@ -25,9 +25,10 @@ from ....core.search_index.hashsets import HashSetError, hash_set_path, read_has
 from ....core.search_index.query import QueryError, parse_query
 from ....core.search_index.schema import INDEX_FILE_NAME
 from ....core.search_index.textutil import normalize_hash
+from ....core.source_paths import AmbiguousEvidencePathError, expand_evidence_path
 from ....core.telemetry.derive import query_shape
 from ..analyses import ANALYSIS_RUNNER, public_state
-from ..helpers import resolve_request_reviewer
+from ..helpers import allowed_source_roots, resolve_request_reviewer
 from ..search_index_service import (
     QUERY_LIMITER,
     SEARCH_HISTORY,
@@ -94,6 +95,16 @@ def _record_first_page(
         SEARCH_HISTORY.submit(lambda: record_saved_count(job, run_id, saved_id, total, exact))
 
 
+def _add_source_paths(job: RunJob, rows: object) -> None:
+    """``source_path``: the hit's full path as every other list gives it (``path`` starts at the evidence root)."""
+    roots = allowed_source_roots(job.summary or {}, job=job, evidence_only=True)
+    for row in rows if isinstance(rows, list) else []:
+        try:
+            row["source_path"] = expand_evidence_path(str(row.get("path") or ""), roots) or None
+        except AmbiguousEvidencePathError:
+            row["source_path"] = row.get("path")
+
+
 async def answer_query(store: RunJobStore, run_id: str, body: SearchQueryBody, request: Request) -> Any:
     """One result page of ``body``; a first page is also recorded in the history and telemetry."""
     job, output_dir = completed_run(store, run_id)
@@ -128,6 +139,7 @@ async def answer_query(store: RunJobStore, run_id: str, body: SearchQueryBody, r
             stale_reasons=stale_reasons(meta, job.summary or {}, output_dir, ANALYSIS_RUNNER.load_state),
         )
         marks.apply_truncation(result, uses_review=bool(result.pop("uses_review", False)))
+        _add_source_paths(job, result.get("rows"))
         return result
 
     slot = QUERY_LIMITER.acquire(run_id)

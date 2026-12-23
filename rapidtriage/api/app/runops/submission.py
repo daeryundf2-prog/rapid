@@ -24,6 +24,7 @@ from ..helpers import (
     allowed_source_roots,
     default_case_path,
     default_submission_manifest_path,
+    full_evidence_path,
     get_job,
     model_to_dict,
     run_output_dir_or_none,
@@ -52,6 +53,10 @@ def load_run_review_payload(store: RunJobStore, run_id: str) -> dict[str, object
     counts, the manifest, the report and the bundle name the same items."""
     job = get_finished_job(store, run_id)
     case_payload = load_case_payload_or_empty(default_case_path(store, run_id))
+    for bookmark in case_payload.get("bookmarks") or []:
+        snapshot = bookmark.get("snapshot") if isinstance(bookmark, dict) else None
+        if isinstance(snapshot, dict) and isinstance(snapshot.get("path"), str):
+            snapshot["path"] = full_evidence_path(job, snapshot["path"])
     database, case_id = canonical_run_case(job.summary, run_id)
     outputs = job.summary.get("outputs")
     marks = review_mark_bookmarks(
