@@ -345,6 +345,11 @@ def optional_text(value: object) -> str:
     return str(value)
 
 
+def plist_text(value: object) -> str:
+    """Text of a scalar property-list value; a container (no valid value where one text is expected) gives ``""``."""
+    return "" if isinstance(value, (dict, list)) else optional_text(value)
+
+
 def normalize_key(value: object) -> str:
     """Lower-case letters and digits of a field name; any script's letters are kept."""
     return "".join(ch for ch in str(value).lower() if ch.isalnum())

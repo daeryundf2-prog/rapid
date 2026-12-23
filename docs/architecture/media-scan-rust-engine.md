@@ -12,7 +12,7 @@ Build the extension with the Python interpreter that runs Rapid.
 
 ```sh
 python scripts/build-native-accel.py --crate rapid-collect
-python -m rapidtriage doctor --json
+rapidtriage doctor --json
 ```
 
 `RAPIDTRIAGE_MEDIASCAN_ENGINE` controls both profiles. The default, `auto`,

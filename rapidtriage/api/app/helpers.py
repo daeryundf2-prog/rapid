@@ -471,7 +471,7 @@ def resolve_allowed_source_file(
                 "source_path_resolution": diagnostics,
             },
         )
-    candidate = candidates[0] if candidates else Path(raw_path).expanduser().resolve()
+    candidate = candidates[0] if candidates else raw_path
     raise HTTPException(
         status_code=403,
         detail={

@@ -40,9 +40,9 @@ ewfverify -q "$system"
 fsstat -o 0 "$ntfs" > "$D/ntfs-fsstat.txt"
 mmls "$system" > "$D/xp-partitions.txt"
 
-python -m rapidtriage run "$ntfs" --mode seizure --read-only --e01-partition-start-sector 0 \
+rapidtriage run "$ntfs" --mode seizure --read-only --e01-partition-start-sector 0 \
   --skip-task kakaotalk-windows --skip-task kakaotalk-macos --output-dir "$D/volume-checked"
-python -m rapidtriage run "$system" --mode fraud --read-only --e01-partition-start-sector 63 --no-case-db \
+rapidtriage run "$system" --mode fraud --read-only --e01-partition-start-sector 63 --no-case-db \
   --skip-task kakaotalk-windows --skip-task kakaotalk-macos --output-dir "$D/system-checked"
 
 compare_image() {
@@ -209,7 +209,7 @@ python scripts/public-windows-reference-export.py --body "$D/win10-allocated.bod
   --event-log 'Microsoft-Windows-Partition%4Diagnostic.evtx' --event-log 'Microsoft-Windows-Kernel-PnP%4Configuration.evtx' \
   --event-log 'Microsoft-Windows-DriverFrameworks-UserMode%4Operational.evtx' --event-log 'Microsoft-Windows-USB-*.evtx'
 run="$D/win10-target-run"
-python -m rapidtriage run "$D/win10-target-source" --mode fraud --read-only \
+rapidtriage run "$D/win10-target-source" --mode fraud --read-only \
   --no-case-db --skip-task kakaotalk-windows --skip-task kakaotalk-macos --output-dir "$run"
 python scripts/registry-value-diff.py --run "$run" --hive-root "$D/ref" > "$D/a2-registry.json"
 python scripts/public-evtx-diff.py --run "$run" \

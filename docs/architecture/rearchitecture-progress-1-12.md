@@ -103,7 +103,7 @@ This note records the current 12-step engineering pass for moving Rapid from a P
 ```bash
 scripts/rust-bootstrap.sh
 python scripts/worker-case-db-smoke.py --output-dir ./worker-case-db-smoke
-python -m rapidtriage columnar-benchmark --output-dir ./release-columnar-benchmark --record-count 100000 --json
-python -m rapidtriage columnar-convert --input-jsonl ./worker-artifacts.jsonl --output-parquet ./worker-artifacts.parquet --json
-python -m rapidtriage rearchitecture-status
+rapidtriage columnar-benchmark --output-dir ./release-columnar-benchmark --record-count 100000 --json
+rapidtriage columnar-convert --input-jsonl ./worker-artifacts.jsonl --output-parquet ./worker-artifacts.parquet --json
+rapidtriage rearchitecture-status
 ```

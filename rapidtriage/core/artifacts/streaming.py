@@ -20,6 +20,7 @@ from ..artifact_store import (
 from ..collection_scope import current_scope, record_decoder_execution
 from ..collector_errors import collector_error_entry, parser_error_reason_summary
 from ..eventlog_channels import EVENTLOG_KIND, ChannelCounter
+from ..files import guarded_evidence_root
 from ..input_root import InputRoot
 from ..mediascan_engine import ScannedImageRecord, image_row_id, register_build
 from ..models import ArtifactRecord
@@ -212,6 +213,7 @@ def stream_artifact_collection(
     next_check = time.monotonic() + CANCEL_CHECK_SECONDS
     generator = None
     pump: _ProviderPump | None = None
+    evidence_root = guarded_evidence_root(input_root.root_path)
     try:
         with (
             raw_path.open("w", encoding="utf-8", newline="\n", buffering=_STREAM_BUFFER_BYTES) as raw,
@@ -220,13 +222,13 @@ def stream_artifact_collection(
         ):
             source: Iterator[object] | tuple[()]
             if check_cancel is None:
-                generator = iter(collector.collect(input_root.root_path))  # type: ignore[attr-defined]
+                generator = iter(collector.collect(evidence_root))  # type: ignore[attr-defined]
                 source = generator
             elif check_cancel():
                 cancelled = True
                 source = ()
             else:
-                pump = _ProviderPump(collector, input_root.root_path, kind=collector_kind, on_message=on_message)
+                pump = _ProviderPump(collector, evidence_root, kind=collector_kind, on_message=on_message)
                 pump.start()
                 source = pump.iterate(check_cancel)
             for index, item in enumerate(source, start=1):

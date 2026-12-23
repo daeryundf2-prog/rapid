@@ -1,5 +1,6 @@
 @echo off
 setlocal
+set "NoDefaultCurrentDirectoryInExePath=1"
 
 set "SCRIPT_DIR=%~dp0"
 set "POWERSHELL_SCRIPT=%SCRIPT_DIR%start-rapidtriage.ps1"

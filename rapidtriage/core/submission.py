@@ -9,6 +9,7 @@ from pathlib import Path
 from .artifact_profiles import iter_payload_records
 from .filetime import unix_ns_to_iso
 from .hash_cache import compute_hashes_cached, hash_stream
+from .local_paths import lexically_within, names_remote_or_device
 
 HASH_ALGORITHMS = ("md5", "sha1", "sha256")
 # WHY: one cap on report items per export (case report, reviewer bundle, submission manifest and its file download) so a downloaded evidence manifest never skips items the generating request carried.
@@ -58,6 +59,9 @@ def build_submission_manifest(
             skipped.append(build_skip(bookmark, reason="no-source-path"))
             continue
 
+        if names_remote_or_device(raw_path) and not any(lexically_within(raw_path, str(root)) for root in allowed):
+            skipped.append(build_skip(bookmark, path=Path(raw_path), reason="outside-allowed-roots"))
+            continue
         source_path = Path(raw_path).expanduser().resolve()
         if not any(source_path.is_relative_to(root) for root in allowed):
             skipped.append(build_skip(bookmark, path=source_path, reason="outside-allowed-roots"))
@@ -277,6 +281,8 @@ def recorded_file_times(reference: Mapping[str, object], source_path: Path, cach
         except case_rows.CaseBookmarkError:
             row = None
     row_path = row.get("path") if row is not None else None
+    if isinstance(row_path, str) and names_remote_or_device(row_path) and not lexically_within(row_path, source_path.anchor):
+        row_path = None
     if row is not None and isinstance(row_path, str) and Path(row_path).expanduser().resolve() == source_path:
         time_origin = str(row.get("time_origin") or row.get("modified_at_origin") or "")
         if time_origin == "filesystem":
