@@ -5,6 +5,7 @@ from __future__ import annotations
 import mimetypes
 import sqlite3
 from pathlib import Path
+from typing import Any
 from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
@@ -15,7 +16,9 @@ from fastapi.responses import (
 
 from ...core.archive_entry import ArchiveEntry, ArchiveEntryError, list_archive_entries
 from ...core.jobs import RunJobStore
+from ...core.pst.mailbox import split_item_path
 from ...core.sqlite_wal import SqliteWalPreviewError, build_sqlite_wal_preview
+from ...core.zip_members import ARCHIVED_SOURCE_SEPARATOR
 from .analyses import AnalysisRowRef, analysis_row_ref
 from .archive_entries import (
     archive_entry_response,
@@ -33,6 +36,11 @@ from .constants import (
 )
 from .email import (
     build_email_attachment_package,
+)
+from .email.attachment_file import (
+    attachment_file_response,
+    file_attachment,
+    mailbox_attachment,
 )
 from .helpers import (
     get_job,
@@ -52,8 +60,8 @@ from .image import (
 )
 from .mailbox_items import (
     MailboxItemFile,
+    citable_attachment,
     describe_mailbox_item,
-    refuse_omitted_attachment,
 )
 from .media import (
     build_media_cue_package,
@@ -363,6 +371,25 @@ def _register_sqlite_routes(router: APIRouter, store: RunJobStore) -> None:
         return payload
 
 
+def _attachment_download(
+    store: RunJobStore, run_id: str, path: str, row_ref: AnalysisRowRef, message_index: int, attachment_index: int
+) -> Response:
+    if split_item_path(path) is not None:
+        container, separator, item = path.partition(ARCHIVED_SOURCE_SEPARATOR)
+        mailbox = resolve_allowed_source_file(store, run_id, container, **row_ref)
+        found = mailbox_attachment(mailbox, f"{mailbox}{separator}{item}", attachment_index)
+    else:
+        found = file_attachment(resolve_allowed_source_target(store, run_id, path, **row_ref), message_index, attachment_index)
+    return attachment_file_response(
+        found,
+        job=get_job(store, run_id),
+        run_id=run_id,
+        path=path,
+        message_index=message_index,
+        attachment_index=attachment_index,
+    )
+
+
 def _register_media_routes(router: APIRouter, store: RunJobStore) -> None:
     """Email attachments, image galleries and media cues."""
 
@@ -374,12 +401,20 @@ def _register_media_routes(router: APIRouter, store: RunJobStore) -> None:
         message_index: int = Query(1, ge=1),
         attachment_index: int = Query(1, ge=1),
         include_content: bool = False,
-    ) -> dict[str, object]:
+        download: bool = False,
+    ) -> Any:
+        """The attachment's citation package; ``download=1``: its whole bytes as a file.
+
+        A download carries the SHA-256 of the bytes in ``X-RapidTriage-SHA256`` and is recorded as an
+        ``audit_event`` of the run's case (``X-RapidTriage-Recorded``: ``yes`` or ``no``)."""
+        if download:
+            return _attachment_download(store, run_id, path, row_ref, message_index, attachment_index)
         source_path = resolve_allowed_source_target(store, run_id, path, **row_ref)
+        stored: dict[str, object] | None = None
         if isinstance(source_path, ArchiveEntry):
             source_path = entry_in_memory(source_path)
         elif isinstance(source_path, MailboxItemFile):
-            refuse_omitted_attachment(source_path, attachment_index)
+            stored = citable_attachment(source_path, attachment_index)
         suffix = source_path.suffix.lower()
         if suffix not in {".eml", ".mbox"}:
             raise HTTPException(status_code=400, detail="source file is not a supported EML/MBOX email preview")
@@ -390,6 +425,7 @@ def _register_media_routes(router: APIRouter, store: RunJobStore) -> None:
             message_index=message_index,
             attachment_index=attachment_index,
             include_content=include_content,
+            stored=stored,
         )
 
 

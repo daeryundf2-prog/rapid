@@ -15,6 +15,7 @@ from ...core.pst.items import Attachment
 from ...core.pst.mail import to_message
 from ...core.pst.mailbox import MailboxItems
 from ...core.zip_members import ARCHIVED_SOURCE_SEPARATOR
+from .constants import EMAIL_ATTACHMENT_EXPORT_MAX_BYTES
 
 # WHY: the mail viewer parses the first 5 MB of a message, and base64 turns 3 attachment bytes into 4.
 SHOWN_ATTACHMENT_BYTES = 1024 * 1024
@@ -53,8 +54,6 @@ def _stored_facts(attachment: Attachment | PstError) -> dict[str, object]:
         return {"hash_basis": "rebuilt-from-outlook-properties", "source_byte_offset": None}
     size = attachment.stored_size
     facts: dict[str, object] = {"size": size, "hash_basis": "stored-attachment-bytes"}
-    if size > SHOWN_ATTACHMENT_BYTES:
-        facts["omitted"] = f"첨부({size:,}바이트)가 미리보기 한도를 넘습니다. Outlook에서 메일함을 열어 저장하세요"
     if size > _HASHED_ATTACHMENT_BYTES:
         return facts
     try:
@@ -71,11 +70,20 @@ def _sha256(data: bytes | Iterable[bytes]) -> str:
     return digest.hexdigest()
 
 
-def refuse_omitted_attachment(source: MailboxItemFile, attachment_index: int) -> None:
-    """Never hand out the empty placeholder of an attachment the rebuilt mail does not hold."""
+def citable_attachment(source: MailboxItemFile, attachment_index: int) -> dict[str, object] | None:
+    """Stored size and hash of an attachment the rebuilt mail holds only as an empty part; ``None`` when it holds the bytes.
+
+    Refused when it cannot be read, or is too large to be hashed here.
+    """
     facts = source.stored[attachment_index - 1] if attachment_index <= len(source.stored) else {}
     if facts.get("omitted"):
-        raise HTTPException(status_code=413, detail=str(facts["omitted"]))
+        raise HTTPException(status_code=422, detail=str(facts["omitted"]))
+    size = facts.get("size")
+    if not isinstance(size, int) or size <= SHOWN_ATTACHMENT_BYTES:
+        return None
+    if "sha256" not in facts:
+        raise HTTPException(status_code=413, detail=f"첨부({size:,}바이트)가 커서 여기서 해시를 계산하지 않습니다. 저장하면 해시가 나옵니다")
+    return facts
 
 
 def describe_mailbox_item(payload: dict[str, object], source: MailboxItemFile) -> dict[str, object]:
@@ -88,6 +96,7 @@ def describe_mailbox_item(payload: dict[str, object], source: MailboxItemFile) -
     messages = email_payload.get("messages") if isinstance(email_payload, dict) else None
     for shown, facts in zip(messages[0]["attachments"] if messages else [], source.stored):
         shown.update({key: value for key, value in facts.items() if key != "omitted"})
+        shown["exportable"] = int(str(shown.get("size") or 0)) <= EMAIL_ATTACHMENT_EXPORT_MAX_BYTES
         if facts.get("omitted"):
             shown.update(exportable=False, not_included_reason=facts["omitted"])
     return payload

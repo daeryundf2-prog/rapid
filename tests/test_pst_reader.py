@@ -527,10 +527,9 @@ class IntegrationTests(PstCase):
         self.assertEqual((shown["subject"], shown["to"]), ("견적 송부", "이영희 <lee@example.test>"))
         contract = message["attachments"][0]
         self.assertEqual((shown["attachments"][0]["size"], shown["attachments"][0]["sha256"]), (contract["size"], contract["sha256"]))
-        self.assertFalse(shown["attachments"][0]["exportable"])
-        with self.assertRaises(HTTPException):
-            mailbox_items.refuse_omitted_attachment(held, 1)
-        mailbox_items.refuse_omitted_attachment(held, 3)
+        with mock.patch.object(mailbox_items, "SHOWN_ATTACHMENT_BYTES", 100):
+            self.assertEqual(mailbox_items.citable_attachment(held, 1)["sha256"], contract["sha256"])
+        self.assertIsNone(mailbox_items.citable_attachment(held, 3))
         card = build_source_preview("run-1", mailbox_items.mailbox_item_file(path, f"x/0x{self.contact:X}"))
         self.assertIn("010-9999-0000", card["email"]["messages"][0]["body_preview"])
         with self.assertRaises(HTTPException):
