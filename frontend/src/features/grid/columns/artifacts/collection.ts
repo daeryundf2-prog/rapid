@@ -1,4 +1,5 @@
 import { fetchArtifactsPage, locateArtifactRow } from "../../../../api/collections";
+import { sortsAcrossKinds } from "../../../../contracts/collection";
 import { parseFlags } from "../../../flags/flags";
 import { kindsForCategory } from "../../../tree/categories";
 import type { CollectionDef } from "../../types";
@@ -22,7 +23,7 @@ export const artifactsCollection: CollectionDef = {
       !query.ref.kind && query.ref.category
         ? (available) => kindsForCategory(query.ref.category as string, available)
         : undefined,
-      query.ref.kind ? query.sort : undefined,
+      query.ref.kind || sortsAcrossKinds(query.ref) ? query.sort : undefined,
       query.artifactTypes,
       { ids: query.flags, grade: query.flagGrade, fields: query.fields, conditions: query.rowConditions },
       { names: query.channels, groups: query.channelGroups },

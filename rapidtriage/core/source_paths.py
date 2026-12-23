@@ -1,9 +1,49 @@
 from __future__ import annotations
 
+import os
 from collections.abc import Iterable
 from pathlib import Path, PureWindowsPath
 
 from .local_paths import lexically_within, names_remote_or_device
+
+
+class AmbiguousEvidencePathError(ValueError):
+    """A path written from the evidence root names different files under two roots of the run."""
+
+
+def expand_evidence_path(raw_path: str, evidence_roots: Iterable[Path], *, missing_under: Path | None = None) -> str:
+    """The full path of ``\\Users\\x``, a path written from the evidence root as the search index stores it.
+
+    ``container::member`` keeps its member. Any other path, and one that names nothing below the roots, is
+    returned as it is (on Windows, where it names no drive, below ``missing_under`` when given); whether the
+    result may be read is still decided by the caller's own root check.
+    """
+    container, separator, member = str(raw_path or "").partition("::")
+    tail = _rooted_tail(container)
+    roots = list(evidence_roots)
+    if not tail or (os.name != "nt" and any(lexically_within(container, str(root)) for root in roots)):
+        return raw_path
+    found: list[Path] = []
+    for root in dict.fromkeys(Path(root).expanduser().resolve() for root in roots):
+        try:
+            candidate = root.joinpath(*tail).resolve()
+            if is_relative_to(candidate, root) and candidate not in found and candidate.exists():
+                found.append(candidate)
+        except (OSError, ValueError):
+            continue
+    if len(found) > 1:
+        raise AmbiguousEvidencePathError(raw_path)
+    if not found and missing_under is not None and os.name == "nt":
+        found.append(missing_under.joinpath(*tail))
+    return f"{found[0]}{separator}{member}" if found else raw_path
+
+
+def _rooted_tail(text: str) -> list[str]:
+    """Names of a path that starts at a root without naming its drive or share; ``[]`` for any other path."""
+    if not text.startswith(("\\", "/")) or text[1:2] in ("\\", "/"):
+        return []
+    parts = PureWindowsPath(text).parts[1:]
+    return [] if any(":" in part for part in parts) else list(parts)
 
 
 def candidate_source_paths(raw_path: str, allowed_roots: Iterable[Path]) -> list[Path]:

@@ -76,7 +76,9 @@ def build_email_attachment_package(
     message_index: int,
     attachment_index: int,
     include_content: bool,
+    stored: Mapping[str, object] | None = None,
 ) -> dict[str, object]:
+    """``stored``: size and SHA-256 of an attachment ``source_path`` holds only as an empty part."""
     try:
         sources, diagnostics = read_email_messages_with_diagnostics(source_path, suffix)
     except OSError as exc:
@@ -94,11 +96,12 @@ def build_email_attachment_package(
     if attachment_index > len(attachments):
         raise HTTPException(status_code=404, detail="attachment_index not found")
     part, payload, provenance = attachments[attachment_index - 1]
-    hashes = compute_hashes_for_bytes(payload)
+    hashes = compute_hashes_for_bytes(payload) if stored is None else {"sha256": str(stored["sha256"])}
+    size = len(payload) if stored is None else int(str(stored["size"]))
     content_b64 = ""
     content_status = "not-requested"
     if include_content:
-        if len(payload) > EMAIL_ATTACHMENT_EXPORT_MAX_BYTES:
+        if size > EMAIL_ATTACHMENT_EXPORT_MAX_BYTES:
             content_status = "too-large"
         else:
             content_b64 = base64.b64encode(payload).decode("ascii")
@@ -112,7 +115,7 @@ def build_email_attachment_package(
         attachment_index=attachment_index,
         filename=part.get_filename() or "",
         content_type=part.get_content_type(),
-        size=len(payload),
+        size=size,
         hashes=hashes,
         content_status=content_status,
         citation_id=citation_id,
@@ -153,7 +156,7 @@ def build_email_attachment_package(
         "filename": part.get_filename() or "",
         "content_type": part.get_content_type(),
         "content_id": str(part.get("content-id") or ""),
-        "size": len(payload),
+        "size": size,
         "hashes": hashes,
         **provenance,
         "content_status": content_status,
@@ -167,7 +170,7 @@ def build_email_attachment_package(
         "copy_safe_citation": {
             "text": (
                 f"Source={source_path.name}; message_index={message_index}; attachment_index={attachment_index}; "
-                f"filename={part.get_filename() or ''}; size={len(payload)}; sha256={hashes['sha256']}; citation_id={citation_id}"
+                f"filename={part.get_filename() or ''}; size={size}; sha256={hashes['sha256']}; citation_id={citation_id}"
             ),
             "redacts_full_path": True,
         },

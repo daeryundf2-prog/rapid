@@ -327,7 +327,7 @@ def run_case(job: RunJob, run_id: str) -> tuple[Path, str]:
     return canonical_run_case(job.summary, run_id)
 
 
-def _case_exists(database: Path, case_id: str) -> bool:
+def run_case_exists(database: Path, case_id: str) -> bool:
     if not database.is_file():
         return False
     try:
@@ -583,7 +583,7 @@ def _saved_payload(row: sqlite3.Row) -> dict[str, object] | None:
 @contextmanager
 def _case_connection(job: RunJob, run_id: str, *, write: bool) -> Iterator[tuple[sqlite3.Connection, str] | None]:
     database, case_id = run_case(job, run_id)
-    if not _case_exists(database, case_id):
+    if not run_case_exists(database, case_id):
         if write:
             raise HTTPException(status_code=409, detail=NO_CASE_DB)
         yield None

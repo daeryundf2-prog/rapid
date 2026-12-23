@@ -9,7 +9,7 @@ import { DOCS_MATCHED } from "../../api/collections";
 import type { RunExtractResult } from "../../api/extract";
 import { getRunTree } from "../../api/runs";
 import { WaitPanel } from "../../components/WaitPanel";
-import type { CollectionRef, GridRow } from "../../contracts/collection";
+import { type CollectionRef, type GridRow, sortsAcrossKinds } from "../../contracts/collection";
 import type { CommandContext } from "../../contracts/command";
 import { Icon } from "../../icons";
 import { useRoute as useShellRoute, useTimezone } from "../../state/hooks";
@@ -30,6 +30,7 @@ import { artifactColumnTypes, artifactTypeFamily } from "./columns/artifacts";
 import { auxColumnIds } from "./columns/families";
 import { colsToKeys, effectiveFieldCols } from "./columns/fieldColumns";
 import { ntfsJoinOf } from "./columns/files";
+import { MAIL_DEFAULT_SORT, mailsOnly } from "./columns/mail";
 import { GridEmpty, GridEmptyFilters } from "./GridEmpty";
 import { GridHeader } from "./GridHeader";
 import { GridNotices } from "./GridNotices";
@@ -143,6 +144,7 @@ export function DataGrid(props: DataGridProps = {}) {
     ref.id === "artifacts" && ref.kind
       ? mergedKindNode(runTree.data, ref.kind)?.artifact_type_counts
       : undefined;
+  const [sortNotice, setSortNotice] = useState<{ identity: string | null; reason: string } | null>(null);
   const [kindCountsRev, setKindCountsRev] = useState(0);
   useEffect(() => {
     if (ref.id === "artifacts" && ref.kind && noteKindTypeCounts(ref.kind, kindTypeCounts)) {
@@ -165,7 +167,15 @@ export function DataGrid(props: DataGridProps = {}) {
   const fieldScope = artifactKind ? (isAnalysis ? `analysis:${artifactKind}` : artifactKind) : undefined;
   /** RowRef.kind of this grid's rows: the artifact kind, or the analysis job id. */
   const rowKindOfGrid = isAnalysis ? ref.analysisId : ref.kind;
-  const routeSort = artifactKind || isTimeline ? route.sort : undefined;
+  const defaultSort =
+    ref.id === "artifacts" &&
+    (artifactKind || sortsAcrossKinds(ref)) &&
+    mailsOnly(filterTypes) &&
+    !sortNotice?.identity
+      ? MAIL_DEFAULT_SORT
+      : undefined;
+  const chosenSort = artifactKind || isTimeline || sortsAcrossKinds(ref) ? route.sort : undefined;
+  const routeSort = chosenSort ?? defaultSort;
   // Promoted record-field columns (URL `cols=`, else the kind's stored set); kept across presets.
   const promotedCols = useMemo(() => effectiveFieldCols(route.cols, fieldScope), [route.cols, fieldScope]);
   const promotedKeys = useMemo(() => colsToKeys(promotedCols), [promotedCols]);
@@ -228,7 +238,6 @@ export function DataGrid(props: DataGridProps = {}) {
   const [tagPromptOpen, setTagPromptOpen] = useState(false);
   const [extractResult, setExtractResult] = useState<RunExtractResult | null>(null);
   /** Last server-sort refusal ("unsupported"), shown in the sort status line until the next sort. */
-  const [sortNotice, setSortNotice] = useState<{ identity: string | null; reason: string } | null>(null);
 
   const scrollRef = useRef<HTMLDivElement>(null);
   // Visible grid width (for fitColumnWidths); 0 until measured (and in jsdom).
@@ -640,6 +649,7 @@ export function DataGrid(props: DataGridProps = {}) {
     result: clientTextFilter ? filteredCount(cq.result, cq.loadedRows.length, displayCount) : cq.result,
     fetchingFirstPage: cq.fetchingFirstPage,
     sort: serverSorted ? routeSort : undefined,
+    quietSort: !chosenSort,
     sortState,
     sortLabel: sortedSpec?.header,
     refusal: serverSorted ? sortNotice : null,

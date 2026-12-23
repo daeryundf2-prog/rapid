@@ -10,6 +10,7 @@ from ....core.columnar_store import query_columnar_artifact_records
 from ....core.jobs import RunJobStore
 from ..artifact_family import FamilySelection
 from ..artifact_filter import normalize_channel_filter, parse_field_filters
+from ..artifact_sort import StaleSortIndex
 from ..finished_runs import get_finished_job
 from ..helpers import get_job, get_output_path, run_output_dir_or_none
 from ..list_view import parse_view
@@ -29,6 +30,7 @@ from .artifact_pages import (
     artifact_kind_pages,
     artifact_outputs,
     artifact_sort_request,
+    time_sorted_across_kinds,
 )
 from .row_filters import row_conditions_or_422
 
@@ -172,7 +174,8 @@ def register_artifact_routes(router: APIRouter, store: RunJobStore) -> None:
         ``sort`` (``timestamp`` | ``details.<name>``, optionally suffixed
         ``:asc``/``:desc``; an explicit ``order`` wins over the suffix) sorts
         the whole kind through an in-memory index built in the background (see
-        ``artifact_sort``); it requires exactly one ``kind``. ``order``
+        ``artifact_sort``); it requires exactly one ``kind``, except ``timestamp``, which also
+        orders the rows of several named kinds as one collection (``cross_kind.sort``). ``order``
         without ``sort`` is ignored. ``locate=<record_index>`` adds
         ``sort.position`` (that record's 0-based position in the sorted order).
         """
@@ -241,6 +244,28 @@ def register_artifact_routes(router: APIRouter, store: RunJobStore) -> None:
                 limit=limit,
                 after=after,
             )
+            _attach_artifact_flags(response, join)
+            if live is not None:
+                response["live"] = live
+            response["applied_filters"] = applied_filters
+            return _artifacts_list_view(response) if list_view else response
+        if sort_key and len(wanted_kinds) != 1:
+            if limit <= 0:
+                raise HTTPException(status_code=400, detail="여러 유형의 전체 정렬은 limit > 0 요청에서만 지원합니다")
+            try:
+                response = time_sorted_across_kinds(
+                    store,
+                    run_id,
+                    outputs,
+                    filters,
+                    join,
+                    kinds=list(dict.fromkeys(item.strip() for item in kind if item.strip())),
+                    order=sort_order,
+                    offset=offset,
+                    limit=limit,
+                )
+            except StaleSortIndex as exc:
+                raise HTTPException(status_code=409, detail=str(exc)) from exc
             _attach_artifact_flags(response, join)
             if live is not None:
                 response["live"] = live

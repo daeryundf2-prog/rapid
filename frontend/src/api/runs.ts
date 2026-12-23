@@ -85,6 +85,7 @@ export interface CanonicalCounts {
 }
 
 export interface RunSummary {
+  plan?: { groups?: { tasks?: { id: string; status: string }[] }[] };
   mode?: string;
   generated_at?: string;
   scan_scope_root?: string;

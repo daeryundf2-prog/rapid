@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+import datetime as dt
 import email
 import re
 from collections.abc import Mapping
 
-from ...core.mail_decoding import MAIL_POLICY, part_content
+from ...core.mail_decoding import MAIL_POLICY, parse_mail_date, part_content
 from .._shared import mapping_field, optional_text, sha256_text
 from .classification import service_from_path
 from .row_checks import cloud_blockers, cloud_text_risk_flags, cloud_validation_checks
@@ -104,6 +105,18 @@ def normalize_mail_thread_subject(subject: str) -> str:
         text = next_text
 
 
+def mail_timestamp(value: object) -> str:
+    """ISO 8601 of an export's time or of an RFC 5322 ``Date`` header; text that is neither stays as written."""
+    text = normalize_timestamp(value)
+    parsed = None if not text or text[:4].isdigit() else parse_mail_date(text)
+    if parsed is None:
+        return text
+    try:
+        return (parsed.astimezone(dt.timezone.utc) if parsed.tzinfo else parsed).isoformat()
+    except OverflowError:
+        return text
+
+
 def normalize_cloud_mail(row: Mapping[str, object], *, source_path: str) -> dict[str, object]:
     subject = optional_text(first_value(row, ("subject", "Subject", "title")))
     body = optional_text(first_value(row, ("body", "snippet", "text", "plainText", "bodyPreview")))
@@ -142,7 +155,7 @@ def normalize_cloud_mail(row: Mapping[str, object], *, source_path: str) -> dict
     return {
         "service": service_from_path(source_path, default="gmail-takeout" if "takeout" in source_path.lower() else "cloud-mail"),
         "event_type": "mail",
-        "timestamp": normalize_timestamp(first_value(row, ("date", "time", "timestamp", "createdDateTime", "receivedDateTime", "sentDateTime"))),
+        "timestamp": mail_timestamp(first_value(row, ("date", "time", "timestamp", "createdDateTime", "receivedDateTime", "sentDateTime"))),
         "subject": subject,
         "from": optional_text(first_value(row, ("from", "sender", "senderEmailAddress"))),
         "to": optional_text(first_value(row, ("to", "recipients", "toRecipients"))),

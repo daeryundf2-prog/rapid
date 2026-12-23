@@ -6026,6 +6026,17 @@
       "api": [],
       "context": "features/viewer/views/EmailView.tsx#EmailView"
     },
+    "email-view.button.save-attachment": {
+      "label": "{value} 저장",
+      "kind": "action",
+      "selector": {
+        "testId": "email-view.button.save-attachment"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts?row={row}",
+      "shortcut": null,
+      "api": [],
+      "context": "features/viewer/views/EmailView.tsx#EmailView"
+    },
     "email-view.button.summary": {
       "label": "summary",
       "kind": "action",
@@ -8276,6 +8287,17 @@
       "shortcut": null,
       "api": ["GET /api/cases/{caseId}", "GET /api/run-plan/preview"],
       "context": "features/dashboard/Overview.tsx#OverviewFigures"
+    },
+    "overview-figures.button.name": {
+      "label": "overview-figures.button.name",
+      "kind": "action",
+      "selector": {
+        "testId": "overview-figures.button.name"
+      },
+      "route": "/v2/#/case/{runId}/intake",
+      "shortcut": null,
+      "api": [],
+      "context": "features/dashboard/Overview.tsx#NameLine"
     },
     "overview-figures.button.on-open": {
       "label": "{label} {value}건 검토 보드에서 열기",

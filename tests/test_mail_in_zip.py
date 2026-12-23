@@ -136,6 +136,8 @@ class MailInZipTests(unittest.TestCase):
             if row.artifact_type in ("email-message", "cloud-mail")
         )
         self.assertEqual(subjects, {"클라우드": 1, "낱개": 1, "썬더버드": 1, "파일": 1})
+        cloud = next(row for row in CloudExportProvider().collect(self.root) if row.artifact_type == "cloud-mail")
+        self.assertEqual((cloud.details["timestamp"], cloud.details["raw"]["date"]), ("2026-01-05T00:30:00+00:00", DATE))
 
     def test_attachment_text_is_searchable_and_unread_attachments_are_counted(self) -> None:
         write_zip(

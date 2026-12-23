@@ -1,7 +1,15 @@
+import type { ServerSort } from "../../contracts/collection";
 import { api } from "../client";
 import { type ArtifactsQuery, artifactsQueryString } from "../runs";
 import { listingCursors, rememberCursor } from "./artifactPagingCache";
-import { type ArtifactKindPage, artifactWindow, kindTotal, pageFlags, withLocator } from "./artifactRequests";
+import {
+  type ArtifactKindPage,
+  artifactWindow,
+  kindTotal,
+  pageFlags,
+  sortStateOf,
+  withLocator,
+} from "./artifactRequests";
 import { type ChannelQuery, channelParams, type FlagFilter, flagQuery } from "./listingFilters";
 import { asNumber, asRows, enc, now, type RawPage, type RawRow } from "./page";
 
@@ -16,6 +24,7 @@ interface CrossKindBlock {
   next_after?: unknown;
   scanned?: unknown;
   truncated?: unknown;
+  sort?: unknown;
 }
 
 async function crossKindRequest(
@@ -57,6 +66,55 @@ function rowsByRecordIndex(window: Record<string, ArtifactKindPage>): Map<string
   return byKind;
 }
 
+async function sortedCrossKindPage(
+  runId: string,
+  kinds: string[] | undefined,
+  offset: number,
+  limit: number,
+  signal: AbortSignal | undefined,
+  filter: string | undefined,
+  types: string[],
+  started: number,
+  sort: ServerSort,
+  filters: Partial<ArtifactsQuery>,
+): Promise<RawPage> {
+  const payload = await crossKindRequest(
+    runId,
+    {
+      kind: kinds,
+      offset,
+      limit,
+      path_contains: filter,
+      artifact_type: types,
+      sort: sort.key,
+      order: sort.order,
+      ...filters,
+    },
+    signal,
+  );
+  const cross = payload.cross_kind ?? {};
+  const byKind = rowsByRecordIndex(payload.artifacts ?? {});
+  const rows = (Array.isArray(cross.order) ? cross.order : []).flatMap((entry) => {
+    const [kind, index] = Array.isArray(entry) ? (entry as [unknown, unknown]) : [];
+    if (typeof kind !== "string" || typeof index !== "number") return [];
+    const row = byKind.get(kind)?.get(index);
+    return row ? [withLocator(row, kind, index)] : [];
+  });
+  const total = asNumber(cross.matched);
+  return {
+    rows,
+    total,
+    offset,
+    backend: "file",
+    hasMore: cross.has_more === true,
+    truncated: false,
+    elapsedMs: Math.round(now() - started),
+    meta: { matched: total, crossKind: true },
+    sort: sortStateOf({ sort: cross.sort }, sort),
+    ...(kinds ? { kinds } : {}),
+  };
+}
+
 /**
  * One page of a type-filtered listing across kinds (all kinds, or a category's kinds): the
  * server pages the matches as one collection (`cross_kind`). The page starts at the nearest
@@ -77,6 +135,7 @@ export async function fetchCrossKindPage(
   flags?: FlagFilter,
   channels?: ChannelQuery,
   textQuery?: string,
+  sort?: ServerSort,
 ): Promise<RawPage> {
   const q = textQuery?.trim() || undefined;
   const fl = { ...flagQuery(flags), ...channelParams(channels), ...(q ? { q } : {}) };
@@ -85,12 +144,26 @@ export async function fetchCrossKindPage(
     const kind = kinds[0] as string;
     const window = await artifactWindow(
       runId,
-      { kind: [kind], offset, limit, path_contains: filter, artifact_type: types, ...fl },
+      {
+        kind: [kind],
+        offset,
+        limit,
+        path_contains: filter,
+        artifact_type: types,
+        sort: sort?.key,
+        order: sort?.order,
+        ...fl,
+      },
       signal,
     );
     const page = window[kind] ?? {};
+    const sortState = sort ? sortStateOf(page, sort) : undefined;
     return {
-      rows: asRows(page.artifacts).map((row, i) => withLocator(row, kind, offset + i)),
+      ...(sortState ? { sort: sortState } : {}),
+      rows:
+        sortState?.status === "building"
+          ? []
+          : asRows(page.artifacts).map((row, i) => withLocator(row, kind, offset + i)),
       total: kindTotal(page),
       offset,
       backend: "file",
@@ -99,6 +172,7 @@ export async function fetchCrossKindPage(
       kinds,
     };
   }
+  if (sort) return sortedCrossKindPage(runId, kinds, offset, limit, signal, filter, types, started, sort, fl);
   const cursors = listingCursors(runId, JSON.stringify([kinds ?? null, filter ?? "", [...types].sort(), fl]));
   let pos = 0;
   let after: string | undefined;

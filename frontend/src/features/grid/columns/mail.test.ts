@@ -51,7 +51,7 @@ describe("메일 목록의 열", () => {
 
   it("sorts the whole list by sender, subject and one time every mail source writes", () => {
     expect(["시각", "보낸 사람", "제목"].map((header) => column(header).sortKey)).toEqual([
-      "details.sent_at",
+      "timestamp",
       "details.from",
       "details.subject",
     ]);

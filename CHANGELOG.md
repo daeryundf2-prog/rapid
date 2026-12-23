@@ -105,6 +105,15 @@
   conversation block of a single mail are gone.
 - The search index now holds the text of PST/OST items and their attachments. Rebuild the index of
   an existing case (색인 만들기); older indexes are reported as stale.
+- An attachment of a mail (EML, MBOX, mails in a ZIP, PST/OST) can be saved from the mail view with
+  저장. The whole attachment is written under its own name, its SHA-256 is shown after saving, and the
+  export is recorded in the case's audit events. Outlook attachments over 1 MB are no longer refused;
+  the limits are 1 GB per Outlook attachment and 256 MB per EML or MBOX message.
+- The mail list opens in time order, oldest first, also when mails of several sources are mixed
+  (`GET /artifacts?sort=timestamp` accepts several `kind`). Time conditions now also apply to EML,
+  MBOX and PST/OST mails.
+- The intake overview shows tiles only for questions with records. The others are named in one line,
+  기록 없음, and those whose source was not processed, or only in part, in a second one, 처리하지 않음.
 - Alternate data streams of NTFS images are recovered without Sleuth Kit, up to 1 MB each and
   50,000 per partition. `Zone.Identifier` rows (where a file was downloaded from) now also appear
   for E01 and raw images read by the built-in reader. Streams of deleted files are not recovered,
@@ -924,6 +933,11 @@
   reads one byte past the searched range (CPython gh-105235), which killed the process on an
   undamaged EVTX whose last 64 KiB chunk was preallocated and empty, on records whose declared
   size runs past the file, and on some `.evt`, PDF, JPEG and HEIC files.
+- A result of the search index opens its source again: since the index was introduced, opening one
+  answered "증거 루트 밖" for every kind of evidence. Existing indexes work without a rebuild. A path
+  outside the evidence stays refused.
+- Mails of a cloud export mailbox had their time only as header text, so they took part in no time
+  order or time condition.
 - A mailbox in a cloud export ZIP inside its extracted folder, and a Thunderbird folder named
   `x.mbox`, are read by one collector only; their messages were listed twice.
 - One damaged NTFS record that asks for an absurdly large read no longer stops the extraction of a
