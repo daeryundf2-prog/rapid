@@ -110,7 +110,7 @@ class FileCandidate:
     fs_created_at: str | None = None
     fs_accessed_at: str | None = None
     fs_changed_at: str | None = None
-    # Zone label of ``fs_*`` texts without an offset (``filetime.LOCAL_TIMEZONE_LABELS``); "" when all are UTC.
+    # WHY: evidence times: zone label of ``fs_*`` texts without an offset (``filetime.LOCAL_TIMEZONE_LABELS``); "" when all are UTC.
     fs_timezone: str = ""
     attributes: list[str] = field(default_factory=list)
     attributes_origin: str = ""

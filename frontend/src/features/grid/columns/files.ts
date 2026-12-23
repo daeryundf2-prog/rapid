@@ -84,7 +84,7 @@ function ntfsOf(row: { fields: Record<string, unknown> }): Record<string, unknow
   return isRecord(row.fields.ntfs) ? row.fields.ntfs : {};
 }
 
-/** A filesystem time of the row; a FAT access time is a day, which no display zone may shift. */
+/** WHY: evidence time as recorded: a FAT access time is a day, which no display zone may shift. */
 function fsTime(id: string, header: string, key: string): ColumnSpec {
   return col.field(id, header, 170, ["source"], (r) => strOrNull(r.fields[key]), {
     format: (r) => {
@@ -305,7 +305,7 @@ export const FILES_PRIORITY = [
   "ntfsCreated",
 ] as const;
 
-/** The NTFS join's attributes, else those an image listing recorded; a copy's own are not evidence. */
+/** WHY: the NTFS join's attributes, else those an image listing recorded; a copy's own are not evidence. */
 function attributesOf(raw: Record<string, unknown>, ntfs: Record<string, unknown> | null): string {
   if (ntfs) return Array.isArray(ntfs.attributes) ? joinList(ntfs.attributes) : str(ntfs.attributes);
   return raw.attributes_origin === "listing" ? joinList(raw.attributes) : "";
@@ -363,7 +363,7 @@ export const filesCollection: CollectionDef = {
           : joinList(raw.categories) || (inventoryOnly ? fileCategoryLabel("other") : ""),
         modifiedAt: modified.value,
         modifiedOrigin: modified.origin,
-        // Label of times without a UTC offset (FAT): shown as written, never shifted into the display zone.
+        // WHY: evidence times without a UTC offset (FAT) are shown as written, never shifted into the display zone.
         tsZone: strOrNull(raw.fs_timezone),
         fsCreated: strOrNull(raw.fs_created_at),
         fsAccessed: strOrNull(raw.fs_accessed_at),
