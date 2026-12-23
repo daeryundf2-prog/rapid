@@ -91,7 +91,8 @@ class PstStore:
             store = PropertyContext(self.ndb, node, "메일 저장소")
             self.display_name = store.text(PR_DISPLAY_NAME)
             number = store.integer(PR_STORE_CODE_PAGE)
-            self.has_password = store.integer(PR_PST_PASSWORD) != 0
+            # WHY: the PST format stores the CRC of the password here, 0 without one; Outlook writes -1 into every OST.
+            self.has_password = self.ndb.file_type == "PST" and store.integer(PR_PST_PASSWORD) != 0
         except PstError as exc:
             self.problems.note(FOLDER_UNREADABLE, f"메일 저장소: {exc}")
         self.code_page = CodePage(number, "store") if number > 0 else CodePage()

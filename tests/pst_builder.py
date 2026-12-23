@@ -89,6 +89,7 @@ class PstBuilder:
         self._folders: dict[int, tuple[str, int, list[int]]] = {ROOT: ("", ROOT, [])}
         self._children: dict[int, list[int]] = {ROOT: []}
         self.block_offsets: dict[int, int] = {}
+        self.password_crc = 0
 
     def _add_block(self, data: bytes, *, internal: bool = False) -> int:
         bid = self._next["bid"] | (2 if internal else 0)
@@ -388,7 +389,8 @@ class PstBuilder:
             rows = {item: {prop: value for (prop, _kind), value in self._subjects[item].items()} for item in items}
             columns = [(0x0037, self._text), (0x0E06, TIME), (0x0E08, INT32), (0x3008, TIME)]
             self._folder_table(nid, 0x0E, columns, rows)
-        self._nodes[STORE] = (self._properties({(0x3001, self._text): "합성 메일함"}, {}), 0, 0)
+        store = {(0x3001, self._text): "합성 메일함", (0x67FF, INT32): self.password_crc}
+        self._nodes[STORE] = (self._properties(store, {}), 0, 0)
         self._nodes[NAME_MAP] = (self._name_map(), 0, 0)
         layout = self.layout
         node_entry = struct.Struct("<QQQI4x" if layout.wide else "<IIII")

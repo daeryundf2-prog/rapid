@@ -130,6 +130,15 @@ class FormatTests(PstCase):
         attachment = self.of(self.rows(builder.build()), "email-attachment")[0]
         self.assertEqual((attachment["size"], attachment["sha256"]), (len(data), hashlib.sha256(data).hexdigest()))
 
+    def test_a_mailbox_password_is_named_only_where_one_is_set(self) -> None:
+        for layout, crc, expected in ((UNICODE, 0, False), (UNICODE, 0x11A89DA7, True), (OST_4K, 0xFFFFFFFF, False)):
+            builder = PstBuilder(layout)
+            builder.password_crc = crc
+            builder.message(builder.folder(INBOX), mail("열림"))
+            rows = self.rows(builder.build())
+            self.assertEqual((len(rows), rows[-1].details["password_set"]), (2, expected))
+            self.assertEqual("암호가 걸려" in rows[-1].details["reason"], expected)
+
     def test_encodings_are_reversible_and_the_crc_has_no_inversion(self) -> None:
         data = bytes(range(256)) * 9 + b"tail"
         for method in (PLAIN, PERMUTE, CYCLIC):
