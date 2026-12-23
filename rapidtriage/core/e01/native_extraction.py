@@ -25,6 +25,7 @@ from ..e01_native import (
     NATIVE_MOUNT_STRATEGY,
     ExtractProgress,
     default_native_partition,
+    deleted_file_notes,
     fat_extraction_notes,
     ntfs_engine_choice,
     ntfs_engine_label,
@@ -193,6 +194,8 @@ def native_recovered_manifest(
     notes = [note] if (note := unextracted_partitions_note(partitions)) else []
     if isinstance(fat_extraction, Mapping):
         notes.extend(fat_extraction_notes(fat_extraction, stats))
+    deleted_files = dict(result.get("deleted_files") or {})
+    notes.extend(deleted_file_notes(deleted_files))
     return {
         **build_recovered_root_manifest(extract_dir),
         "native_extraction_stats": stats,
@@ -204,6 +207,7 @@ def native_recovered_manifest(
         # path and MFT segment/sequence of each (first 1,000; stats count all).
         "native_output_name_collisions": list(result.get("output_name_collisions") or []),
         **({"fat_extraction": dict(fat_extraction)} if isinstance(fat_extraction, Mapping) else {}),
+        **({"deleted_files": deleted_files} if deleted_files else {}),
         "extraction_notes_ko": notes,
     }
 

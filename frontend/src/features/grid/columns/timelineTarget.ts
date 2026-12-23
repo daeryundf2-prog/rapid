@@ -52,7 +52,13 @@ export function keyTarget(path: string): string {
 }
 
 /** English / fixed prefixes the timeline builder writes in front of the target (core/timeline.py). */
-const FIXED_PREFIXES = ["EventLog detection: ", "EventLog event: ", "AI usage: ", "문서 수정: "];
+const FIXED_PREFIXES = [
+  "EventLog detection: ",
+  "EventLog event: ",
+  "AI usage: ",
+  "문서 수정: ",
+  "삭제된 문서 수정: ",
+];
 
 /**
  * The summary without the generator's prefix ("Artifact event: amcache-entry x.exe" → "x.exe").
@@ -74,7 +80,7 @@ export function stripSummaryPrefix(summary: string, artifactType: string | null,
     if (text.startsWith(prefix)) return text.slice(prefix.length).trim() || text;
   }
   // File events: "파일 <time kind>: <name>" (core/timeline.py file events).
-  const file = /^파일 [a-z0-9-]+: (.+)$/.exec(text);
+  const file = /^(?:삭제된 )?파일 [a-z0-9-]+(?: \(날짜만 기록됨\))?: (.+)$/.exec(text);
   if (file?.[1]) text = file[1];
   return text;
 }

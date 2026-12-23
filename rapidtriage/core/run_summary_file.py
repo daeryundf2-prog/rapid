@@ -14,6 +14,8 @@ import uuid
 from collections.abc import Mapping
 from pathlib import Path
 
+from .zip_members import ARCHIVED_SOURCE_SEPARATOR
+
 RUN_SUMMARY_NAME = "rapidtriage-run-summary.json"
 RUN_SUMMARY_MAX_BYTES = 64 * 1024 * 1024
 
@@ -52,6 +54,18 @@ def move_run_outputs(summary: dict[str, object], recorded_dir: str, folder: Path
         if parts and (target := folder.joinpath(*parts)).is_file():
             moved[name] = str(target)
     summary["outputs"] = moved
+
+
+def recorded_path_here(summary: Mapping[str, object], recorded: str) -> str:
+    """``recorded`` below the folder the run is in now, when the run wrote it below its folder at another place.
+
+    Any other path is returned as it is, also one that already names the folder the run is in now."""
+    recorded_dir, folder = str(summary.get("recorded_output_dir") or ""), str(summary.get("output_dir") or "")
+    container, separator, member = recorded.partition(ARCHIVED_SOURCE_SEPARATOR)
+    if not recorded_dir or not folder or _inside(container, folder) is not None:
+        return recorded
+    parts = _inside(container, recorded_dir)
+    return f"{Path(folder).joinpath(*parts)}{separator}{member}" if parts else recorded
 
 
 def recorded_outputs(summary: Mapping[str, object]) -> dict[str, str]:

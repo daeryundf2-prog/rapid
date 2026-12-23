@@ -6433,6 +6433,17 @@
       "api": [],
       "context": "features/grid/columns/FileCells.tsx#modifiedCell"
     },
+    "files-deleted-name": {
+      "label": "files-deleted-name",
+      "kind": "panel",
+      "selector": {
+        "testId": "files-deleted-name"
+      },
+      "route": "/v2/#/case/{runId}/explore/files",
+      "shortcut": null,
+      "api": [],
+      "context": "features/grid/columns/FileCells.tsx#fileNameCell"
+    },
     "files-deletion-unknown": {
       "label": "files-deletion-unknown",
       "kind": "panel",
@@ -11916,6 +11927,17 @@
       "shortcut": null,
       "api": [],
       "context": "features/viewer/Viewer.tsx#Viewer"
+    },
+    "viewer-deleted": {
+      "label": "viewer-deleted",
+      "kind": "panel",
+      "selector": {
+        "testId": "viewer-deleted"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts?row={row}",
+      "shortcut": null,
+      "api": [],
+      "context": "features/viewer/DeletedNotice.tsx#DeletedNotice"
     },
     "viewer-drawer-back": {
       "label": "목록으로 돌아가기 (Esc)",

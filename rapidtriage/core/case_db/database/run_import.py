@@ -15,6 +15,7 @@ from ...artifact_store import read_jsonl_artifacts, validate_artifact_record
 from ...docs import OFFICE_SEARCH_TEXT_KINDS, OFFICE_SEARCH_TEXT_VERSION
 from ...docs.archive_members import split_member_path
 from ...local_paths import names_remote_or_device
+from ...moved_run import evidence_locator
 from ...recovery import (
     is_deleted_candidate_kind,
     is_recovered_candidate_kind,
@@ -182,6 +183,7 @@ class RunImports:
         outputs = summary.get("outputs")
         if not isinstance(outputs, Mapping):
             raise CaseDatabaseError("run summary does not include outputs")
+        self._locate = evidence_locator(summary)
         source = summary.get("source")
         source_payload = source if isinstance(source, Mapping) else {}
         root = Path(str(summary.get("root") or source_payload.get("analysis_root") or "")).expanduser()
@@ -410,7 +412,7 @@ class RunImports:
                 if inventory_only and normalize_path_for_db(path) in self._file_ids:
                     continue
                 rehash = hash_files and not inventory_only and (source_allowed is None or source_allowed(path))
-                hashes = hash_existing_file(path) if rehash else recorded_candidate_hashes(row)
+                hashes = hash_existing_file(self._locate(path)) if rehash else recorded_candidate_hashes(row)
                 recovery = recovery_record_from_payload(row)
                 candidate_kind = str(recovery.get("candidate_kind") or "")
                 times = file_record_times(row)
@@ -523,7 +525,7 @@ class RunImports:
                     if source_allowed is not None and not source_allowed(source):
                         body, extraction_error = "", "document outside the run's allowed roots was not read"
                     else:
-                        body, extraction_error = safe_extract_text(path, kind)
+                        body, extraction_error = safe_extract_text(Path(self._locate(source)), kind)
                 # indexed_document is the content table of indexed_document_fts
                 # (external content): store NFC so the index, snippet() and
                 # 'rebuild' all see the same composed text (NFD Korean names).

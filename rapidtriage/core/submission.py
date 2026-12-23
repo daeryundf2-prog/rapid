@@ -3,7 +3,7 @@ from __future__ import annotations
 import datetime as dt
 import json
 import os
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from pathlib import Path
 
 from .artifact_profiles import iter_payload_records
@@ -20,6 +20,33 @@ def bookmark_in_report(bookmark: Mapping[str, object]) -> bool:
     """A case bookmark is a report candidate only by its persisted review state."""
     review = bookmark.get("review")
     return isinstance(review, Mapping) and bool(review.get("include_in_report"))
+
+
+def bookmarks_here(case_payload: Mapping[str, object], locate: Callable[[str], str]) -> Mapping[str, object]:
+    """``case_payload`` with the evidence and output files of its bookmarks where ``locate`` says they are now.
+
+    A bookmark whose evidence moved keeps the path its output row names as ``reference.recorded_path``."""
+    bookmarks = case_payload.get("bookmarks")
+    if not isinstance(bookmarks, list):
+        return case_payload
+
+    def moved(bookmark: object) -> object:
+        if not isinstance(bookmark, Mapping):
+            return bookmark
+        snapshot, reference = bookmark.get("snapshot"), bookmark.get("reference")
+        snapshot = dict(snapshot) if isinstance(snapshot, Mapping) else {}
+        reference = dict(reference) if isinstance(reference, Mapping) else {}
+        path, file = str(snapshot.get("path") or ""), str(reference.get("file") or "")
+        if locate(path) == path and locate(file) == file:
+            return bookmark
+        if locate(path) != path:
+            reference["recorded_path"] = path
+            snapshot["path"] = locate(path)
+        if file:
+            reference["file"] = locate(file)
+        return {**bookmark, "snapshot": snapshot, "reference": reference}
+
+    return {**case_payload, "bookmarks": [moved(bookmark) for bookmark in bookmarks]}
 
 
 def build_submission_manifest(
@@ -250,8 +277,23 @@ MODIFIED_AT_LABELS = {
 }
 
 
+def _recorded_deletion(row: Mapping[str, object]) -> dict[str, object]:
+    """``deleted_file`` of an evidence file the run recovered after its deletion."""
+    if row.get("is_deleted") is not True:
+        return {}
+    recovery = row.get("recovery")
+    facts = recovery if isinstance(recovery, Mapping) else {}
+    limits = facts.get("limitations")
+    return {
+        "deleted_file": {
+            "original_path": facts.get("original_relative_path") or None,
+            "limits": [str(item) for item in limits] if isinstance(limits, list) else [],
+        }
+    }
+
+
 def recorded_file_times(reference: Mapping[str, object], source_path: Path, cache: dict[str, object]) -> dict[str, object]:
-    """What the submitted file's own mtime is, and the original mtime the run recorded for it.
+    """What the submitted file's own mtime is, the original mtime the run recorded for it, and whether it was deleted.
 
     ``evidence.modified_at`` is a stat of the file at ``source_path`` now. For an extracted copy
     that is the copy's host time, not the evidence time. The cited output row (only once
@@ -265,6 +307,7 @@ def recorded_file_times(reference: Mapping[str, object], source_path: Path, cach
     original: str | None = None
     original_origin: str | None = None
     original_zone: object = None
+    deletion: dict[str, object] = {}
     verification = reference.get("row_verification")
     status = verification.get("status") if isinstance(verification, Mapping) else None
     raw_file = reference.get("file")
@@ -284,7 +327,12 @@ def recorded_file_times(reference: Mapping[str, object], source_path: Path, cach
     row_path = row.get("path") if row is not None else None
     if isinstance(row_path, str) and names_remote_or_device(row_path) and not lexically_within(row_path, source_path.anchor):
         row_path = None
-    if row is not None and isinstance(row_path, str) and Path(row_path).expanduser().resolve() == source_path:
+    # WHY: the output row of a moved run still names the place the evidence copy was written to.
+    cited = isinstance(row_path, str) and (
+        row_path == reference.get("recorded_path") or Path(row_path).expanduser().resolve() == source_path
+    )
+    if row is not None and cited:
+        deletion = _recorded_deletion(row)
         time_origin = str(row.get("time_origin") or row.get("modified_at_origin") or "")
         if time_origin == "filesystem":
             subject = "original-filesystem"
@@ -303,6 +351,7 @@ def recorded_file_times(reference: Mapping[str, object], source_path: Path, cach
         "original_modified_at": original,
         "original_modified_at_origin": original_origin,
         **({"original_modified_at_timezone": original_zone} if original_zone else {}),
+        **deletion,
     }
 
 

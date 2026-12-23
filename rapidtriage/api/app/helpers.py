@@ -38,6 +38,7 @@ from ...core.e01 import (
     sleuthkit_direct_e01_probe,
     sleuthkit_direct_fs_probe,
 )
+from ...core.e01_lazy import on_demand_problem
 from ...core.evidence import identify_evidence
 from ...core.forensic_accuracy import build_accuracy_gate
 from ...core.jobs import (
@@ -51,6 +52,7 @@ from ...core.jobs import (
     run_output_dir,
 )
 from ...core.local_paths import CASE_DB_ROOTS_ENV, configured_root_entries
+from ...core.moved_run import evidence_locator, moved_folder_note
 from ...core.report_text import shown_run_messages
 from ...core.run.approved_image import approved_image, check_approved_root
 from ...core.run.plan import plan_counts_brief
@@ -204,7 +206,7 @@ def viewer_scratch(store: RunJobStore, run_id: str) -> Iterator[None]:
     if not isinstance(root, str) or not root:
         yield
         return
-    with scratch_outside(Path(root), run_output_dir_or_none(job)):
+    with scratch_outside(Path(evidence_locator(job.summary)(root)), run_output_dir_or_none(job)):
         yield
 
 
@@ -457,10 +459,13 @@ def resolve_allowed_source_file(
     if job.summary is None:
         raise HTTPException(status_code=409, detail=run_not_finished_message(job))
     allowed_roots = allowed_source_roots(job.summary, job=job)
-    raw_path = full_evidence_path(job, raw_path)
+    raw_path = evidence_locator(job.summary)(full_evidence_path(job, raw_path))
     candidates = candidate_source_paths(raw_path, allowed_roots)
     scoped_candidates = [candidate for candidate in candidates if any(is_relative_to(candidate, root) for root in allowed_roots)]
     for candidate in scoped_candidates:
+        unreadable = on_demand_problem(candidate)
+        if unreadable:
+            raise HTTPException(status_code=404, detail={"message": unreadable})
         if candidate.is_file() or (allow_directory and candidate.is_dir()):
             return candidate
     if analysis_id:
@@ -471,11 +476,12 @@ def resolve_allowed_source_file(
         )
     withhold = server_roots_configured()
     diagnostics = source_path_resolution_diagnostics(raw_path, allowed_roots, withhold_outside_roots=withhold)
-    if scoped_candidates:
+    moved_note = moved_folder_note(job.summary, raw_path)
+    if scoped_candidates or moved_note:
         raise HTTPException(
             status_code=404,
             detail={
-                "message": SOURCE_NOT_FOUND_MESSAGE,
+                "message": moved_note or SOURCE_NOT_FOUND_MESSAGE,
                 "source_path_resolution": diagnostics,
             },
         )
@@ -527,16 +533,25 @@ def allowed_source_roots(summary: dict[str, object], *, job: RunJob | None, evid
         return []
 
     ordered: list[tuple[Path, bool]] = []  # (root, is a run output root), in lookup order
+    locate = evidence_locator(summary)
+
+    def add(recorded: str, is_output: bool) -> None:
+        here = locate(recorded)
+        root = Path(here).expanduser().resolve()
+        # WHY: a folder below the moved run is allowed as evidence for being in it; a link there must not lead out.
+        if here == recorded or is_relative_to(root, run_output_dir(summary)):
+            ordered.append((root, is_output))
+
     for key in ("root", "scan_scope_root") if evidence_only else ("root", "scan_scope_root", "output_dir"):
         value = summary.get(key)
         if isinstance(value, str) and value:
-            ordered.append((Path(value).expanduser().resolve(), key == "output_dir"))
+            add(value, key == "output_dir")
     source = summary.get("source")
     if isinstance(source, dict):
         for key in ("analysis_root", "stage_dir"):
             value = source.get(key)
             if isinstance(value, str) and value:
-                ordered.append((Path(value).expanduser().resolve(), key == "stage_dir"))
+                add(value, key == "stage_dir")
     try:
         if not evidence_only:
             ordered.append((run_output_dir(summary), True))
@@ -563,10 +578,11 @@ def run_source_filter(summary: Mapping[str, object]) -> Callable[[str], bool] | 
     if not server_roots_configured():
         return None
     roots = allowed_source_roots(dict(summary), job=None)
+    locate = evidence_locator(summary)
 
     def allowed(raw: str) -> bool:
         try:
-            resolved = Path(str(raw)).expanduser().resolve()
+            resolved = Path(locate(str(raw))).expanduser().resolve()
         except (OSError, RuntimeError, ValueError):
             return False
         return any(resolved == root or is_relative_to(resolved, root) for root in roots)

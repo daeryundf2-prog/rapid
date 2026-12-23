@@ -23,6 +23,7 @@ import {
   COPY_TIME_TITLE,
   DELETION_UNKNOWN_TITLE,
   deletionCell,
+  fileNameCell,
   modifiedCell,
   signatureCell,
 } from "./FileCells";
@@ -397,7 +398,17 @@ export const filesCollection: CollectionDef = {
   // out of view. Default width = minimum width; 이름 takes the slack and a narrow grid hides
   // columns by FILES_PRIORITY.
   columns: [
-    { ...col.title("이름", 220), minWidth: 220 },
+    {
+      ...col.title("이름", 220),
+      minWidth: 220,
+      tooltip: (r) => {
+        const original = strOrNull(r.fields.originalPath);
+        return original && r.fields.deletion === "deleted"
+          ? `${r.title}\n삭제됨 · 삭제 전 경로: ${original}`
+          : r.title;
+      },
+      render: fileNameCell,
+    },
     // 특이사항 (U-F4): hidden while no loaded row carries a flag (FILES_PRIORITY empty-column rule).
     flagsColumn(["analysis", "compact"]),
     {

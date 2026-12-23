@@ -1202,6 +1202,12 @@
               },
               "fs_timezone": {
                 "type": "string"
+              },
+              "is_deleted": {
+                "type": "boolean"
+              },
+              "original_path": {
+                "type": "string"
               }
             }
           }
@@ -1253,6 +1259,12 @@
               },
               "fs_timezone": {
                 "type": "string"
+              },
+              "is_deleted": {
+                "type": "boolean"
+              },
+              "original_path": {
+                "type": "string"
               }
             }
           }
@@ -1303,6 +1315,12 @@
                 ]
               },
               "fs_timezone": {
+                "type": "string"
+              },
+              "is_deleted": {
+                "type": "boolean"
+              },
+              "original_path": {
                 "type": "string"
               }
             }

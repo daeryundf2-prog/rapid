@@ -245,6 +245,7 @@ def _evidence_item_lines(index: int, item: Mapping[str, object]) -> list[str]:
         f"- 북마크 ID: {markdown_code(item.get('bookmark_id', ''))}",
         f"- 파일명: {markdown_code(evidence.get('name', ''))}",
         f"- 경로: {markdown_code(evidence.get('path', ''))}",
+        *deleted_file_lines(evidence),
         f"- 크기: {evidence.get('size', 0)}바이트",
         *modified_time_lines(evidence),
         f"- 검토 상태: {markdown_text(label(REVIEW_LABELS, review.get('status') or 'unreviewed'))}",
@@ -335,6 +336,20 @@ def bookmark_record_time_line(item: Mapping[str, object]) -> str:
 
 # WHY: which listing gave the run's recorded original mtime (submission evidence original_modified_at_origin), named so the timestamp's provenance is not mistaken.
 MODIFIED_AT_ORIGIN_LABELS = {"filesystem": "원본 파일시스템", "listing": "이미지 목록(fls/MFT/FAT)"}
+
+
+def deleted_file_lines(evidence: Mapping[str, object]) -> list[str]:
+    """That the evidence file is a recovered deleted one, where it was, and what its content does not prove."""
+    deleted = evidence.get("deleted_file")
+    if not isinstance(deleted, Mapping):
+        return []
+    original = deleted.get("original_path")
+    limits = " ".join(str(item) for item in deleted.get("limits") or ())
+    return [
+        "- 삭제 상태: 삭제된 파일을 복구한 사본",
+        *([f"- 삭제 전 경로: {markdown_code(original)}"] if original else []),
+        *([f"- 복구 한계: {markdown_text(limits)}"] if limits else []),
+    ]
 
 
 def modified_time_lines(evidence: Mapping[str, object]) -> list[str]:

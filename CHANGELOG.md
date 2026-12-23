@@ -1433,6 +1433,16 @@
   images are read in place with every segment (`.EAA`… after `.E99`) checked
   before and after the image tools run — no copy of the image is made
   (`tests/test_d30_approved_files.py`, `tests/test_approved_image_input.py`).
+- Deleted files of an NTFS image are listed as deleted, with their original path, their own times
+  and whether other files use their clusters now, in the file list, viewer, timeline and reports;
+  they were rows of unknown state before. A recovered copy with reused or never-written content
+  says so. Extraction writes `_system/deleted_files.jsonl`, from the MFT or, after Sleuth Kit,
+  from `fls`; where Sleuth Kit had mixed an existing and a deleted file of one path, both are now
+  read again and kept apart. Raw images read with Sleuth Kit get the same recovery pass as E01.
+- A run folder that was moved or renamed opens the files extracted into it at the new place:
+  viewer, export, evidence bundle, OCR, analyses and search. When the folder cannot be tied to
+  the run its summary describes, the files are refused with a Korean message. An image read on
+  demand that is no longer at its recorded path is named in the message.
 - A known-good feed given as a folder left an empty receipt (`sha256: ''`,
   no archived copy) although its members classified files (D30 #17). Each
   feed-named member is now read once, hashed while copied to

@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from ...core.app_data_coverage import scan_unclaimed_app_data
+from ...core.moved_run import evidence_locator
 from ...core.task_labels import TASK_LABELS
 
 # WHY: keyed by the run_problems.py groups schema's reason_id; only "could not read" reasons appear.
@@ -64,7 +65,7 @@ def _unclaimed_app_data_counts(summary: Mapping[str, object] | None) -> dict[str
     if not root:
         return {}
     try:
-        return scan_unclaimed_app_data(Path(str(root)))
+        return scan_unclaimed_app_data(Path(evidence_locator(summary)(str(root))))
     except OSError:
         # WHY: a request-time scan must never fail the problems endpoint on evidence it cannot read.
         return {}
