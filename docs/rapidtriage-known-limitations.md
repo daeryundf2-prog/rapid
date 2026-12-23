@@ -384,7 +384,7 @@ Rapid is a local triage and review tool, not a full commercial forensic suite.
 |---|---|---|
 | Limewire / Frostwire | LimeWire `downloads.dat`·설정 | 2010 법원 명령으로 서비스 중단, 자바 직렬화 형식이라 표준 라이브러리 파서 비용이 큼. FrostWire는 `p2p-torrent`·`p2p-transfer`로 읽음(실샘플 미검증) |
 | Safari | Windows용 Safari | 2012 개발 중단. macOS Safari는 `macos-browser-history-downloads` |
-| iMessage | macOS `chat.db` | macOS 범위(해당 없음). PC에 있는 iOS 백업 `sms.db`는 `mobile-message` |
+| iMessage | macOS `chat.db` | macOS 범위(해당 없음). PC에 있는 iOS 백업 `sms.db`는 내용을 읽지 않고 파일 목록(`ios-backup-file`, `message-store-candidate`)에만 나온다. `mobile-message`는 벤더 내보내기(CSV·JSON)의 메시지 행이다 |
 
 R5에서 연기했거나 확인하지 못한 항목(AXIOM 행 판정은 위 매트릭스가 기준이며, 아래는 그 행 안의 빈 부분이거나 AXIOM 밖 국내 확장이다):
 
