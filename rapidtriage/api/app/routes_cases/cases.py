@@ -10,11 +10,18 @@ from fastapi import APIRouter, HTTPException, Query, Request
 
 from ....core import telemetry
 from ....core.case_db.base import CaseDatabaseError
-from ....core.jobs import RunJobStore
+from ....core.jobs import ACTIVE_JOB_STATUSES, RunJobStore
 from ..case_access import request_case_access
 from ..case_workspace import CaseWorkspace, checked_local_path
 from ..models import CaseCreateRequest, CaseNoteCreateRequest, CasePatchRequest
-from .lookup import _actor, _case_error, _integrity_conflict, case_detail, case_or_404
+from .lookup import (
+    _actor,
+    _case_error,
+    _integrity_conflict,
+    case_detail,
+    case_or_404,
+    evidence_with_runs,
+)
 
 
 def create_case_record(store: RunJobStore, workspace: CaseWorkspace, request: CaseCreateRequest) -> dict[str, Any]:
@@ -43,6 +50,30 @@ def create_case_record(store: RunJobStore, workspace: CaseWorkspace, request: Ca
         case_id=str(case["case_id"]),
     )
     return {"command": "case.create", "case": detail}
+
+
+def remove_case_record(store: RunJobStore, workspace: CaseWorkspace, case_id: str, actor: str) -> dict[str, Any]:
+    """Remove the case record and its run links; name what stays on disk."""
+    case = case_or_404(workspace, case_id)
+    evidence = evidence_with_runs(store, workspace, case_id)
+    if any(run["status"] in ACTIVE_JOB_STATUSES for item in evidence for run in item["runs"]):
+        raise HTTPException(status_code=409, detail="대기·진행 중인 처리 작업이 있는 케이스는 지울 수 없습니다. 취소한 뒤 끝나면 지우세요")
+    if any(workspace.hash_running(str(item["citation_id"])) for item in evidence):
+        raise HTTPException(status_code=409, detail="증거 해시를 계산하는 중입니다. 계산이 끝난 뒤 지우세요")
+    try:
+        removed = workspace.intake.remove_case(case_id, actor=_actor(actor, str(case["examiner"])))
+    except CaseDatabaseError as exc:
+        raise _case_error(exc) from exc
+    return {
+        "command": "case.remove",
+        "case_id": case_id,
+        "case_number": case["case_number"],
+        "note_count": removed["note_count"],
+        "kept": {
+            "evidence": [item["path"] for item in evidence],
+            "run_folders": [run["output_dir"] for item in evidence for run in item["runs"] if run["output_dir"]],
+        },
+    }
 
 
 def register_case_routes(router: APIRouter, store: RunJobStore, workspace: CaseWorkspace) -> None:
@@ -78,6 +109,14 @@ def register_case_routes(router: APIRouter, store: RunJobStore, workspace: CaseW
         except CaseDatabaseError as exc:
             raise _case_error(exc) from exc
         return {"command": "case.update", "case": case_detail(store, workspace, case)}
+
+
+    @router.delete("/api/cases/{case_id}")
+    def remove_case(case_id: str, actor: str = Query("", max_length=200)) -> dict[str, Any]:
+        """Removes the case from the list and unlinks its runs; evidence, run folders, verdicts and the audit trail stay.
+
+        409 while a run of the case is queued/running or an evidence hash is being calculated."""
+        return remove_case_record(store, workspace, case_id, actor)
 
 
 def register_note_routes(router: APIRouter, workspace: CaseWorkspace) -> None:

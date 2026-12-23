@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import json
 import os
 from collections import Counter
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
@@ -12,11 +13,15 @@ from typing import NamedTuple
 
 from .. import collection_index
 from ..extraction_failures import (
+    CONTENT_LOST_STATUSES,
     ZERO_BYTE_SOURCE_ID,
+    SidecarFile,
     extraction_stage_for_root,
     iso_to_epoch,
     iter_extraction_sidecar_files,
+    iter_fat_entries,
     load_extraction_inode_index,
+    load_fat_listing,
     normalize_relative_key,
 )
 from ..hash_cache import (
@@ -33,7 +38,9 @@ from ..recovery import count_candidate_kinds
 from ..rules import RuleSet, annotate_files_payload
 from .candidates import (
     TIME_ORIGIN_ACQUISITION_COPY,
+    apply_fat_entry,
     apply_listing_times,
+    build_fat_lost_candidate,
     build_file_candidate,
     build_sidecar_file_candidate,
     file_inventory_record,
@@ -501,6 +508,7 @@ def scan_file_candidates(
     walk.scan_tree()
     if walk.extraction_stage is not None:
         walk.add_sidecar_files()
+    walk.add_lost_fat_files()
     walk.candidates.sort(key=lambda item: (-item.modified_epoch, item.path))
     if exclusions is not None:
         exclusions.clear()
@@ -557,7 +565,8 @@ class _CandidateWalk:
         extracted = self.extraction_stage is not None
         self.inode_index = load_extraction_inode_index(root) if extracted else {}
         self.listing_times = load_listing_time_index(root) if extracted else {}
-        self.on_disk_keys: set[str] | None = set() if extracted else None
+        self.fat_rows = load_fat_listing(root)
+        self.on_disk_keys: set[str] | None = set() if extracted or self.fat_rows else None
 
     def scan_tree(self) -> None:
         """Visit every file below the root, skipping the tool's own output folders."""
@@ -605,7 +614,7 @@ class _CandidateWalk:
 
     def add_sidecar_files(self) -> None:
         """Add the files the extraction recovered or listed outside the tree."""
-        root, categories = self.root, self.categories
+        root = self.root
         on_disk_inodes = {self.inode_index[key] for key in self.on_disk_keys or () if key in self.inode_index}
         for sidecar in iter_extraction_sidecar_files(root):
             if stage_tick("파일 목록 만드는 중 · 파일", self.scanned_files):
@@ -617,31 +626,48 @@ class _CandidateWalk:
                     continue
                 if normalize_relative_key(sidecar.relative_path) in (self.on_disk_keys or ()):
                     continue
-            if self.limit_reached:
-                self._count_limit_exclusion(
-                    Path(sidecar.relative_path), sidecar.size, partial(build_sidecar_file_candidate, root, sidecar, categories),
-                )
+            self._add_listed_file(Path(sidecar.relative_path), sidecar.size, partial(self._sidecar_candidate, sidecar))
+
+    def _sidecar_candidate(self, sidecar: SidecarFile, categories: Sequence[str]) -> FileCandidate | None:
+        candidate = build_sidecar_file_candidate(self.root, sidecar, categories)
+        if candidate is not None and candidate.is_deleted is None and sidecar.inode is not None:
+            listing = self.listing_times.get(sidecar.inode)
+            if listing and isinstance(listing.get("deleted"), bool):
+                candidate.is_deleted = bool(listing["deleted"])
+                sync_deletion_state(candidate)
+        return candidate
+
+    def add_lost_fat_files(self) -> None:
+        """Add the deleted FAT/exFAT files whose content could not be recovered."""
+        for row in iter_fat_entries(self.root):
+            if row["status"] not in CONTENT_LOST_STATUSES:
                 continue
-            candidate = build_sidecar_file_candidate(root, sidecar, categories)
-            reason = EXCLUSION_CATEGORY_NOT_SELECTED if candidate is None else self._filter_reason(candidate)
-            if reason is not None:
-                self.reason_counts[reason] += 1
-                if self.inventory is None:
-                    continue
-                candidate = build_sidecar_file_candidate(root, sidecar, ALL_FILE_CATEGORIES)
-            if candidate is None:
-                continue
-            if candidate.is_deleted is None and sidecar.inode is not None:
-                listing = self.listing_times.get(sidecar.inode)
-                if listing and isinstance(listing.get("deleted"), bool):
-                    candidate.is_deleted = bool(listing["deleted"])
-                    sync_deletion_state(candidate)
-            if reason is not None and self.inventory is not None:
-                self.inventory.append(file_inventory_record(candidate, reason=reason))
-                if reason == EXCLUSION_CATEGORY_NOT_SELECTED:
-                    self.not_selected_counts.update(candidate.categories)
-                continue
-            self._add_candidate(candidate)
+            if stage_tick("파일 목록 만드는 중 · 파일", self.scanned_files):
+                return
+            self._add_listed_file(
+                Path(str(row["source_path"])), int(str(row["size"])), partial(build_fat_lost_candidate, self.root, row)
+            )
+
+    def _add_listed_file(self, path: Path, size: int, build: Callable[[Sequence[str]], FileCandidate | None]) -> None:
+        """Add a file known from a listing only: a candidate, an inventory row or a counted exclusion."""
+        if self.limit_reached:
+            self._count_limit_exclusion(path, size, partial(build, self.categories))
+            return
+        candidate = build(self.categories)
+        reason = EXCLUSION_CATEGORY_NOT_SELECTED if candidate is None else self._filter_reason(candidate)
+        if reason is not None:
+            self.reason_counts[reason] += 1
+            if self.inventory is None:
+                return
+            candidate = build(ALL_FILE_CATEGORIES)
+        if candidate is None:
+            return
+        if reason is not None and self.inventory is not None:
+            self.inventory.append(file_inventory_record(candidate, reason=reason))
+            if reason == EXCLUSION_CATEGORY_NOT_SELECTED:
+                self.not_selected_counts.update(candidate.categories)
+            return
+        self._add_candidate(candidate)
 
     def exclusions(self) -> dict[str, object]:
         """The disclosure of every scanned file that did not become a candidate."""
@@ -695,7 +721,13 @@ class _CandidateWalk:
                 listing = self.listing_times.get(inode)
                 if listing:
                     apply_listing_times(candidate, listing)
+        self._apply_fat_entry(candidate, relative_key)
         self._add_candidate(candidate)
+
+    def _apply_fat_entry(self, candidate: FileCandidate, relative_key: str) -> None:
+        line = self.fat_rows.get(relative_key)
+        if line is not None:
+            apply_fat_entry(candidate, json.loads(line))
 
     def _classify(self, file: _ListedFile) -> tuple[FileClassification, SignatureScan | None]:
         """The file's categories, and its signature outcome when its head was read for them."""
@@ -757,6 +789,7 @@ class _CandidateWalk:
             listing = self.listing_times.get(inode) if inode is not None else None
             if listing:
                 apply_listing_times(record, listing)
+        self._apply_fat_entry(record, relative_key)
         if self.signature_sink is not None and scan is not None:
             self.signature_sink[record.path] = scan
         self.inventory.append(file_inventory_record(record, reason=reason))

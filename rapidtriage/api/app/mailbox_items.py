@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import hashlib
+import lzma
+import zipfile
+import zlib
 from collections.abc import Iterable
 from pathlib import Path
 from urllib.parse import quote
@@ -17,6 +20,8 @@ from ...core.pst.mail import to_message
 from ...core.pst.mailbox import MailboxItems, split_mailbox_path
 from ...core.pst.msg import MSG_SUFFIXES, MsgFile
 from ...core.zip_members import ARCHIVED_SOURCE_SEPARATOR
+from .constants import EMAIL_ATTACHMENT_EXPORT_MAX_BYTES
+from .email.enclosed import enclosed_files, stored_attachment
 
 # WHY: the mail viewer parses the first 5 MB of a message, and base64 turns 3 attachment bytes into 4.
 SHOWN_ATTACHMENT_BYTES = 1024 * 1024
@@ -53,10 +58,13 @@ def is_msg_file(source: SourceFile) -> bool:
 
 def msg_item_file(source: SourceFile) -> MailboxItemFile:
     """The item of a .msg file or ZIP member as a mail under the file's own path; raises :class:`PstError`."""
-    with open_source(source) as handle:
-        # WHY: a compressed ZIP member unpacks from its start on every seek back; the archive guards bound its size.
-        opened = MsgFile(handle.read() if isinstance(source, ArchiveEntry) else handle)
-        held = _rebuilt(opened.item, str(source), Path(str(source)), REBUILT_MSG_NOTE)
+    try:
+        with open_source(source) as handle:
+            # WHY: a compressed ZIP member unpacks from its start on every seek back; the archive guards bound its size.
+            opened = MsgFile(handle.read() if isinstance(source, ArchiveEntry) else handle)
+            held = _rebuilt(opened.item, str(source), Path(str(source)), REBUILT_MSG_NOTE)
+    except (zipfile.BadZipFile, zlib.error, lzma.LZMAError, EOFError, RuntimeError) as exc:
+        raise PstError(f"압축 파일 안의 항목을 풀지 못함: {exc}") from exc
     damage = ", ".join(f"{PROBLEM_LABELS[kind]} {count:,}" for kind, count in sorted(opened.problems.counts.items()))
     if damage:
         held.note += f" 손상된 부분은 빠져 있습니다({damage})."
@@ -66,19 +74,19 @@ def msg_item_file(source: SourceFile) -> MailboxItemFile:
 def _rebuilt(item: StoredItem, path: str, container: Path, note: str) -> MailboxItemFile:
     held = MailboxItemFile.holding(path, to_message(item, attachment_limit=SHOWN_ATTACHMENT_BYTES).as_bytes())
     held.container, held.note = container, note
-    held.stored = [_stored_facts(attachment) for attachment in item.attachments]
+    held.stored = [_stored_facts(attachment, index) for index, attachment in enumerate(item.attachments, start=1)]
     return held
 
 
-def _stored_facts(attachment: Attachment | PstError) -> dict[str, object]:
+def _stored_facts(attachment: Attachment | PstError, index: int) -> dict[str, object]:
     if isinstance(attachment, PstError):
         return {"omitted": f"첨부를 읽지 못했습니다: {attachment}"}
+    enclosed = enclosed_files(stored_attachment(attachment, SHOWN_ATTACHMENT_BYTES), index, message_limit=SHOWN_ATTACHMENT_BYTES)
+    facts: dict[str, object] = {"enclosed_attachments": enclosed} if enclosed else {}
     if attachment.is_message:
-        return {"hash_basis": "rebuilt-from-outlook-properties", "source_byte_offset": None}
+        return {**facts, "hash_basis": "rebuilt-from-outlook-properties", "source_byte_offset": None}
     size = attachment.stored_size
-    facts: dict[str, object] = {"size": size, "hash_basis": "stored-attachment-bytes"}
-    if size > SHOWN_ATTACHMENT_BYTES:
-        facts["omitted"] = f"첨부({size:,}바이트)가 미리보기 한도를 넘습니다. Outlook에서 열어 저장하세요"
+    facts.update(size=size, hash_basis="stored-attachment-bytes")
     if size > _HASHED_ATTACHMENT_BYTES:
         return facts
     try:
@@ -95,11 +103,20 @@ def _sha256(data: bytes | Iterable[bytes]) -> str:
     return digest.hexdigest()
 
 
-def refuse_omitted_attachment(source: MailboxItemFile, attachment_index: int) -> None:
-    """Never hand out the empty placeholder of an attachment the rebuilt mail does not hold."""
+def citable_attachment(source: MailboxItemFile, attachment_index: int) -> dict[str, object] | None:
+    """Stored size and hash of an attachment the rebuilt mail holds only as an empty part; ``None`` when it holds the bytes.
+
+    Refused when it cannot be read, or is too large to be hashed here.
+    """
     facts = source.stored[attachment_index - 1] if attachment_index <= len(source.stored) else {}
     if facts.get("omitted"):
-        raise HTTPException(status_code=413, detail=str(facts["omitted"]))
+        raise HTTPException(status_code=422, detail=str(facts["omitted"]))
+    size = facts.get("size")
+    if not isinstance(size, int) or size <= SHOWN_ATTACHMENT_BYTES:
+        return None
+    if "sha256" not in facts:
+        raise HTTPException(status_code=413, detail=f"첨부({size:,}바이트)가 커서 여기서 해시를 계산하지 않습니다. 저장하면 해시가 나옵니다")
+    return facts
 
 
 def describe_mailbox_item(payload: dict[str, object], source: MailboxItemFile) -> dict[str, object]:
@@ -118,6 +135,7 @@ def describe_rebuilt_mail(payload: dict[str, object], source: MailboxItemFile) -
     messages = email_payload.get("messages") if isinstance(email_payload, dict) else None
     for shown, facts in zip(messages[0]["attachments"] if messages else [], source.stored):
         shown.update({key: value for key, value in facts.items() if key != "omitted"})
+        shown["exportable"] = int(str(shown.get("size") or 0)) <= EMAIL_ATTACHMENT_EXPORT_MAX_BYTES
         if facts.get("omitted"):
             shown.update(exportable=False, not_included_reason=facts["omitted"])
     return payload

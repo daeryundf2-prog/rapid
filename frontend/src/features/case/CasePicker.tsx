@@ -65,6 +65,7 @@ function RunRow({
 export function CasePicker({ currentRunId, onClose }: { currentRunId: string | null; onClose: () => void }) {
   const runs = useQuery({ queryKey: ["runs", "picker"], queryFn: listRuns, retry: false });
   const cases = useQuery({ queryKey: ["cases"], queryFn: listCases, retry: false });
+  const openDialog = useCaseDialogs((s) => s.openDialog);
   const byId = new Map((runs.data ?? []).map((run) => [run.run_id, run]));
   const linked = new Set<string>();
   for (const item of cases.data ?? []) {
@@ -86,13 +87,29 @@ export function CasePicker({ currentRunId, onClose }: { currentRunId: string | n
         <ul className="case-tree" aria-label="케이스 › 증거 › 처리 작업">
           {sortedCases.map((item) => (
             <li key={item.case_id}>
-              <p className="case-tree-case">
-                <strong>{item.case_number}</strong> {item.name !== item.case_number ? item.name : ""}
-                <span className="case-reason">
-                  {" "}
-                  · 증거 {item.evidence_count} · 처리 작업 {item.run_count}
-                </span>
-              </p>
+              <div className="case-tree-head">
+                <p className="case-tree-case">
+                  <strong>{item.case_number}</strong> {item.name !== item.case_number ? item.name : ""}
+                  <span className="case-reason">
+                    {" "}
+                    · 증거 {item.evidence_count} · 처리 작업 {item.run_count}
+                  </span>
+                </p>
+                <ReasonButton
+                  aria-label={`케이스 ${item.case_number} 지우기`}
+                  data-testid="case-remove"
+                  reason={
+                    item.evidence.some((evidence) =>
+                      evidence.runs.some((run) => runDeleteBlockedReason(run.status)),
+                    )
+                      ? "실행 중인 처리 작업이 있습니다. 먼저 취소하세요"
+                      : undefined
+                  }
+                  onClick={() => openDialog("case-remove", { caseId: item.case_id })}
+                >
+                  케이스 지우기
+                </ReasonButton>
+              </div>
               {item.evidence.length === 0 ? (
                 <p className="case-reason case-tree-empty">증거가 없습니다.</p>
               ) : (
@@ -175,16 +192,16 @@ export function DeleteCaseDialog({
     mutationFn: () => deleteRun(runId),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ["runs"] });
-      onNotice?.("케이스를 목록에서 제거했습니다.");
+      onNotice?.("처리 작업을 목록에서 지웠습니다.");
       if (runId === currentRunId) window.location.hash = "";
       onClose();
     },
   });
   return (
-    <Modal title="케이스 삭제" onClose={onClose}>
+    <Modal title="처리 작업 삭제" onClose={onClose}>
       <p>
-        이 케이스를 목록에서 제거합니다. 출력 폴더의 파일은 삭제되지 않으며, 같은 폴더를 불러오기로 다시 열 수
-        있습니다.
+        이 처리 작업을 목록에서 지웁니다. 증거와 출력 폴더의 파일은 삭제되지 않으며, 같은 폴더를 불러오기로
+        다시 열 수 있습니다.
       </p>
       {mutation.error && (
         <ErrorText>

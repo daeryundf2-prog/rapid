@@ -255,7 +255,7 @@ describe("EvidenceTree (탐색 domain tree)", () => {
     await renderTree();
     item("증거 소스").focus();
     fireEvent.keyDown(document.activeElement as Element, { key: "메" });
-    expect(document.activeElement).toBe(item("메신저·메일"));
+    expect(document.activeElement).toBe(item("메일"));
   });
 
   it("Enter opens a domain node in 탐색 and marks it selected", async () => {
@@ -285,8 +285,8 @@ describe("EvidenceTree (탐색 domain tree)", () => {
     await renderTree();
     fireEvent.click(item("전체 파일"));
     expect(window.location.hash).toBe("#/case/r1/explore/files");
-    expect(item("문서/메일").getAttribute("aria-disabled")).toBe("true");
-    fireEvent.click(item("문서/메일"));
+    expect(item("문서(메일 포함)").getAttribute("aria-disabled")).toBe("true");
+    fireEvent.click(item("문서(메일 포함)"));
     expect(window.location.hash).toBe("#/case/r1/explore/files");
     expect(document.querySelector(".case-tree-reason")?.textContent).toBe(
       "이 처리 작업에는 문서 목록이 없습니다",

@@ -27,6 +27,7 @@ from ..docs import (
     OFFICE_SEARCH_TEXT_VERSION,
 )
 from ..json_stream import iter_array_items
+from ..textnorm import normalize_nfc
 from .row_values import MAX_TIMES_PER_ROW, TEXT_MAX_CHARS
 from .textutil import parse_ts_ms
 
@@ -152,8 +153,15 @@ def load_timeline_times(
     return times
 
 
+def unfiled_document_key(position: int, name: str) -> str:
+    """Key of a document by its position in the docs output, which the case DB rows keep, and its name."""
+    return f"{position}\0{normalize_nfc(name)}"
+
+
 def load_document_bodies(case_db: Path | None) -> dict[str, tuple[str, bool, bool]]:
     """``normcase(path) -> (body, cut, legacy)`` from the run case DB ``indexed_document`` (read-only).
+
+    A document without a file record (an item of an Outlook mailbox) is under its :func:`unfiled_document_key`.
 
     ``legacy`` marks an Office body stored without the current ``office_text_revision`` (flat text
     without deleted-revision labels or unreferenced shared strings).
@@ -167,16 +175,16 @@ def load_document_bodies(case_db: Path | None) -> dict[str, tuple[str, bool, boo
         return bodies
     try:
         rows = connection.execute(
-            "SELECT f.path, substr(d.body, 1, ?), length(d.body) > ?, "
+            "SELECT f.path, d.title, d.id - (SELECT MIN(id) FROM indexed_document WHERE source_type = 'document'), substr(d.body, 1, ?), length(d.body) > ?, "
             "d.field_name IN (?, ?, ?) AND s.value IS NOT ? "
-            "FROM indexed_document d JOIN file_record f ON f.id = d.file_record_id "
+            "FROM indexed_document d LEFT JOIN file_record f ON f.id = d.file_record_id "
             "LEFT JOIN schema_info s ON s.key = 'office_text_revision:' || d.evidence_source_id "
             "WHERE d.source_type = 'document'",
             (TEXT_MAX_CHARS, TEXT_MAX_CHARS, *OFFICE_SEARCH_TEXT_KINDS, OFFICE_SEARCH_TEXT_VERSION),
         )
-        for path, body, cut, legacy in rows:
-            if path and body:
-                key = os.path.normcase(str(path))
+        for path, title, position, body, cut, legacy in rows:
+            if body:
+                key = os.path.normcase(str(path)) if path else unfiled_document_key(position, title)
                 known = bodies.get(key)
                 if known is None or (known[2] and not legacy):
                     bodies[key] = (str(body), bool(cut), bool(legacy))

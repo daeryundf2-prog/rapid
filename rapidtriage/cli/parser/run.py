@@ -39,6 +39,10 @@ def register_run_command(sub: argparse._SubParsersAction) -> None:
             then writes the summary, report and audit record (exit code 130);
             press Ctrl+C again to stop at once. Use `rapidtriage run-control` from
             another terminal to cancel/skip one task or group, or to finish early.
+
+            A run in which a step failed or was cut short is reported as partial, with the
+            step and what the results lack, and still exits 0; scripts read "outcome" in
+            rapidtriage-run-plan.json. A carve step that skipped input (--carve) exits 1.
             """
         ),
     )

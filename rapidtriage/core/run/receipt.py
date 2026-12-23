@@ -166,11 +166,11 @@ def short_read_audit_notes(artifact_payloads: Mapping[str, Mapping[str, object]]
 
 
 def plan_audit_notes(plan: Mapping[str, object] | None) -> list[str]:
-    """Korean audit notes: one per skipped/cancelled/partial plan task ("부분 처리 작업: ...")."""
+    """Korean audit notes: one per failed/skipped/cancelled/partial plan task ("부분 처리 작업: ...")."""
     if not isinstance(plan, Mapping):
         return []
     notes: list[str] = []
-    labels = {"skipped": "건너뜀", "cancelled": "취소", "partial": "일부 완료(취소)"}
+    labels = {"skipped": "건너뜀", "cancelled": "취소", "partial": "일부 완료(취소)", "failed": "실패"}
     for group in plan.get("groups") or []:
         if not isinstance(group, Mapping):
             continue
@@ -186,7 +186,7 @@ def plan_audit_notes(plan: Mapping[str, object] | None) -> list[str]:
             if status == "partial" and not requested:
                 label = "일부 완료(읽기 오류)" if task.get("parser_error_count") else "일부 완료"
             notes.append(
-                f"부분 처리 작업: 그룹 {group.get('label')} · 태스크 {task.get('label')} {label} ({who}) — {task.get('reason') or ''}"
+                f"부분 처리 작업: 그룹 {group.get('label')} · 태스크 {task.get('label')} {label} ({who}) — {task.get('reason') or task.get('message') or ''}"
             )
     if plan.get("outcome") in {"partial", "cancelled"}:
         notes.append(f"처리 작업 결과: {plan.get('outcome')}")

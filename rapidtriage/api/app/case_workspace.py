@@ -488,14 +488,16 @@ def run_brief(store: RunJobStore, run_id: str) -> dict[str, object]:
     except KeyError:
         job = None
     if job is None:
-        return {"run_id": run_id, "exists": False, "status": "missing", "created_at": None, "completed_at": None,
-                "mode": None, "root": None}
+        return {"run_id": run_id, "exists": False, "status": "missing", "plan_outcome": None, "created_at": None, "completed_at": None,
+                "mode": None, "root": None, "output_dir": None}
     return {
         "run_id": run_id,
         "exists": True,
         "status": job.status,
+        "plan_outcome": job.plan_outcome,
         "created_at": job.created_at,
         "completed_at": job.completed_at,
         "mode": job.request.mode,
         "root": job.request.root,
+        "output_dir": (job.summary or {}).get("output_dir") or job.request.output_dir,
     }

@@ -33,13 +33,30 @@
   restored by identity, viewer history survives a grid refresh, deleting a case
   no longer reports an error, the case wizard keeps processing groups, detections
   open their event, and stopped runs show what they finished.
+- A run in which a stage failed or was cut short is 일부 완료 everywhere: run list, console, reports and
+  the command line, also after the run is reopened, resumed or imported. One sentence names the stage
+  and what the results lack, for example that the browser traces are missing or that search works
+  without an index. Runs recorded before this change are read the same way. A missing optional tool
+  stays a notice. `rapidtriage run` still exits 0 for such a run (130 after a cancel, 1 for a carve step
+  that skipped input); scripts read `outcome` in `rapidtriage-run-plan.json`. Resuming after a failed
+  collector now rebuilds the timeline and indicators that lacked its rows.
+- A finished run folder can be opened from another path or under another name: its files are read from
+  where it is now, and verdicts and notes made on it are shown. They follow what the folder itself
+  records, so verdicts of a different run are never attached; the intake page names verdicts in the
+  folder that could not be assigned (`other_cases` in `GET /api/runs/{id}/review-counts`).
+- A single case can be removed from the case list (케이스 지우기, `DELETE /api/cases/{id}`). Only the case
+  record and its links to runs go; the dialog lists the evidence and result folders that stay, the
+  runs keep their verdicts, and the removal is written to the case audit trail. A case with a run or
+  an evidence hash in progress is not removed.
+- Step messages, problem details and plan notes that older runs recorded in English, and common file
+  and database errors, are shown in Korean. The recorded files keep their text.
 - FAT12, FAT16, FAT32 and exFAT partitions of E01 and raw images (USB sticks, SD cards, dashcam
   cards) are extracted without Sleuth Kit, also when the media has no partition table or the raw
   image is split into parts. Raw images with an NTFS partition no longer need Sleuth Kit either.
-  Korean long names, 8.3 names (read as code page 949), volume label and file times are kept.
-  Deleted files are recovered on the assumption that their content was stored contiguously and are
-  marked as such. FAT times carry no time zone: `_system/fat_entries.jsonl` lists them as stored, and
-  the report says which zone the copies' file times were read in. Damaged entries (looping or shared
+  Korean long names, 8.3 names (read as code page 949, in the case Windows recorded), volume label and
+  file times are kept. Deleted files are recovered on the assumption that their content was stored in
+  the next free clusters and are marked as such. Files of a quick-formatted stick, or of a folder whose
+  parent is gone, are found in the free space. Logical drives of an extended partition are listed. Damaged entries (looping or shared
   cluster chains, sizes past the volume, unreadable sectors) are skipped, counted and named in the
   warnings. A BitLocker To Go stick is named as encrypted: only its unencrypted reader files are there.
 - Mails that Windows Search indexed are read from `Windows.edb` (Windows 7 to 10) and `Windows.db`
@@ -62,8 +79,43 @@
   the sync folder, finished uploads, downloads and deletions, share requests, and uploads without a
   recorded end, with the log's own time zone, the file's MD5 and modified time where logged. Lines in
   an unknown format are counted on the client's inventory row.
+- The FAT and exFAT reader was compared with Sleuth Kit on 17 public images of real sticks, camera cards
+  and test volumes (7,363 files). From the NIST Data Leakage media it returns all 5 documents of the
+  exFAT stick and all 17 deleted documents of the quick-formatted FAT32 stick, equal by SHA-1. See
+  `docs/public-image-validation.md` for the differences.
+- Files deleted from a FAT or exFAT volume are marked as deleted in the file list, timeline and case
+  database, with their old path and stored times. Deleted files whose content is gone are listed with
+  name, size and times. An old name left by a rename is not counted as a deleted file.
+- FAT times carry no time zone. The file list, timeline, report and console show them as written
+  (현지(미확정)) and never shift them, and a last access is shown as a date.
+- UDF and ISO 9660 discs (E01, raw and `.iso`) are extracted without external tools. Files deleted or
+  renamed on a CD-R written like a USB stick, or left out of a later session, are recovered from the
+  records the disc still holds, with name, times and content as they were. From the NIST Data Leakage
+  CD-R all 17 deleted documents are recovered, equal by SHA-1. Discs with a sparing table (some CD-RW,
+  DVD-RW and DVD-RAM) are refused with the reason.
 - The run report names the partitions of an image that were not extracted. An image with NTFS and
   FAT partitions still extracts the NTFS one unless a start sector is given.
+- 메일 is an entry of its own in the console tree and a tile on the intake page. It counts every
+  message once (EML, MBOX, MSG, mails in a ZIP, PST/OST, mail programs, cloud exports) and opens exactly
+  those rows. The list shows 시각, 보낸 사람, 받는 사람, 제목, 첨부 and 폴더; several recipients read
+  `이영희 외 3명` with the whole list in the tooltip. The viewer is titled by the subject and shows the
+  date in the display time zone, with the header as written below it. A search hit in a mail is named
+  by its subject and typed 메일; a hit in an attachment is named by the file, with the mail's subject
+  as its source. The repeated subject column, the 문서/메일 색인 entry under 메신저·메일 and the
+  conversation block of a single mail are gone.
+- The search index now holds the text of PST/OST items and their attachments. Rebuild the index of
+  an existing case (색인 만들기); older indexes are reported as stale.
+- An attachment of a mail (EML, MBOX, MSG, mails in a ZIP, PST/OST) can be saved from the mail view
+  with 저장, and so can the attachments of a mail or MSG file that is attached to it. The whole
+  attachment is written under its own name, its SHA-256 is shown after saving, and the
+  export is recorded in the case's audit events. Outlook attachments over 1 MB are no longer refused;
+  the limits are 1 GB per Outlook attachment, 256 MB per EML or MBOX message and 64 MB per attached
+  MSG file.
+- The mail list opens in time order, oldest first, also when mails of several sources are mixed
+  (`GET /artifacts?sort=timestamp` accepts several `kind`). Time conditions now also apply to EML,
+  MBOX and PST/OST mails.
+- The intake overview shows tiles only for questions with records. The others are named in one line,
+  기록 없음, and those whose source was not processed, or only in part, in a second one, 처리하지 않음.
 - Alternate data streams of NTFS images are recovered without Sleuth Kit, up to 1 MB each and
   50,000 per partition. `Zone.Identifier` rows (where a file was downloaded from) now also appear
   for E01 and raw images read by the built-in reader. Streams of deleted files are not recovered,
@@ -893,6 +945,13 @@
   reads one byte past the searched range (CPython gh-105235), which killed the process on an
   undamaged EVTX whose last 64 KiB chunk was preallocated and empty, on records whose declared
   size runs past the file, and on some `.evt`, PDF, JPEG and HEIC files.
+- A result of the search index opens its source again: since the index was introduced, opening one
+  answered "증거 루트 밖" for every kind of evidence. Existing indexes work without a rebuild. A path
+  outside the evidence stays refused.
+- Mails of a cloud export mailbox had their time only as header text, so they took part in no time
+  order or time condition.
+- A mailbox in a cloud export ZIP inside its extracted folder, and a Thunderbird folder named
+  `x.mbox`, are read by one collector only; their messages were listed twice.
 - One damaged NTFS record that asks for an absurdly large read no longer stops the extraction of a
   whole E01 image. The record is skipped, counted (`refused_reads`) and named in the run's warnings.
 - EVTX records decoded without the Rust engine's object model no longer take a template from the

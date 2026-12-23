@@ -1,4 +1,4 @@
-"""In-process extraction: an NTFS engine (Rust rapid-extract, or the dissect.ntfs reference) or the FAT/exFAT reader."""
+"""In-process extraction: an NTFS engine (Rust rapid-extract, or the dissect.ntfs reference) or the FAT/exFAT/UDF reader."""
 
 from __future__ import annotations
 
@@ -16,6 +16,7 @@ from ..e01_extract_engine import (
     run_e01_catalog,
 )
 from ..e01_native import (
+    DISC_READER_TOOL,
     FAT_READER_TOOL,
     MAX_NATIVE_EXTRACT_FILES,
     NATIVE_EXTRACT_FILES_CEILING,
@@ -97,7 +98,7 @@ def _extract_e01_native_fallback(
     stats = dict(result.get("stats") or {})
     extract_engine = dict(result.get("extract_engine") or {})
     engine_label = (
-        f"pyewf+{FAT_READER_TOOL}"
+        f"pyewf+{result['reader_tool']}"
         if result.get("fat_extraction")
         else E01_RUST_EXTRACT_ENGINE_LABEL
         if extract_engine.get("active") == "rust"
@@ -112,7 +113,7 @@ def _extract_e01_native_fallback(
     partition_offset = int(selected_partition.get("byte_offset") or 0)
     partition_size = int(selected_partition.get("size_bytes") or 0)
     catalog_status = (
-        {"written": False, "reason": "FAT/exFAT partition"}
+        {"written": False, "reason": "FAT, exFAT or UDF volume"}
         if result.get("fat_extraction")
         else _catalog_status(
             dict(result.get("materialization") or {}),
@@ -272,8 +273,9 @@ def _selective_status(*, rust_engine: bool) -> dict[str, object]:
 
 
 def _native_recovery_tool(engine_label: str) -> str:
-    if engine_label.endswith(FAT_READER_TOOL):
-        return FAT_READER_TOOL
+    for tool in (FAT_READER_TOOL, DISC_READER_TOOL):
+        if engine_label.endswith(tool):
+            return tool
     return "rapid-extract" if "rapid-extract" in engine_label else "dissect.ntfs"
 
 
@@ -286,6 +288,9 @@ def native_recovery_scope(engine_label: str) -> dict[str, object]:
         "FAT or exFAT partition (allocated tree walk plus deleted directory entries, recovered under _deleted_mft/ "
         "on the assumption that their content is contiguous)"
         if engine_label.endswith(FAT_READER_TOOL)
+        else "UDF disc (its files as shown now, plus those of earlier states still recorded on a write-once disc, "
+        "recovered under _deleted_mft/)"
+        if engine_label.endswith(DISC_READER_TOOL)
         else "NTFS partition (allocated tree walk plus a best-effort deleted-record MFT sweep under _deleted_mft/)"
     )
     return {

@@ -687,12 +687,12 @@
       "api": [],
       "context": "features/case/CasePicker.tsx#DeleteCaseDialog"
     },
-    "DeleteCaseDialog.dialog.케이스 삭제": {
-      "label": "케이스 삭제",
+    "DeleteCaseDialog.dialog.처리 작업 삭제": {
+      "label": "처리 작업 삭제",
       "kind": "dialog",
       "selector": {
         "role": "dialog",
-        "name": "케이스 삭제"
+        "name": "처리 작업 삭제"
       },
       "route": "/v2/",
       "shortcut": null,
@@ -2108,6 +2108,42 @@
       "shortcut": null,
       "api": [],
       "context": "features/explorers/RegistryExplorer.tsx#RegistryExplorer"
+    },
+    "RemoveCaseDialog.button.취소": {
+      "label": "취소",
+      "kind": "action",
+      "selector": {
+        "role": "button",
+        "name": "취소"
+      },
+      "route": "/v2/#/case/{runId}/intake",
+      "shortcut": null,
+      "api": [],
+      "context": "features/case/RemoveCaseDialog.tsx#RemoveCaseDialog"
+    },
+    "RemoveCaseDialog.dialog.케이스 {case_number} 지우기": {
+      "label": "케이스 {case_number} 지우기",
+      "kind": "dialog",
+      "selector": {
+        "role": "dialog",
+        "name": "케이스 {case_number} 지우기"
+      },
+      "route": "/v2/#/case/{runId}/intake",
+      "shortcut": null,
+      "api": [],
+      "context": "features/case/RemoveCaseDialog.tsx#RemoveCaseDialog"
+    },
+    "RemoveCaseDialog.dialog.케이스 지우기": {
+      "label": "케이스 지우기",
+      "kind": "dialog",
+      "selector": {
+        "role": "dialog",
+        "name": "케이스 지우기"
+      },
+      "route": "/v2/#/case/{runId}/intake",
+      "shortcut": null,
+      "api": [],
+      "context": "features/case/RemoveCaseDialog.tsx#RemoveCaseDialog"
     },
     "ReportDialog.button.취소": {
       "label": "취소",
@@ -3548,6 +3584,17 @@
       "api": ["GET /api/cases/{caseId}"],
       "context": "features/dashboard/caseCards.tsx#CaseInfoCard"
     },
+    "case-kept": {
+      "label": "case-kept",
+      "kind": "panel",
+      "selector": {
+        "testId": "case-kept"
+      },
+      "route": "/v2/#/case/{runId}/intake",
+      "shortcut": null,
+      "api": [],
+      "context": "features/case/RemoveCaseDialog.tsx#RemoveCaseDialog"
+    },
     "case-memo": {
       "label": "case-memo",
       "kind": "panel",
@@ -3745,6 +3792,28 @@
       "shortcut": null,
       "api": [],
       "context": "features/filters/CaseQuickRanges.tsx#CaseQuickRanges"
+    },
+    "case-remove": {
+      "label": "케이스 {case_number} 지우기",
+      "kind": "action",
+      "selector": {
+        "testId": "case-remove"
+      },
+      "route": "/v2/",
+      "shortcut": null,
+      "api": [],
+      "context": "features/case/CasePicker.tsx#CasePicker"
+    },
+    "case-remove-confirm": {
+      "label": "목록에서 지우기",
+      "kind": "action",
+      "selector": {
+        "testId": "case-remove-confirm"
+      },
+      "route": "/v2/#/case/{runId}/intake",
+      "shortcut": null,
+      "api": [],
+      "context": "features/case/RemoveCaseDialog.tsx#RemoveCaseDialog"
     },
     "case-wizard.button.set-drafts": {
       "label": "증거 {label} 삭제",
@@ -4111,7 +4180,7 @@
     },
     "command.case.delete": {
       "kind": "action",
-      "label": "현재 케이스 삭제…",
+      "label": "현재 처리 작업 삭제…",
       "selector": {
         "testId": "palette-case.delete"
       },
@@ -4683,7 +4752,7 @@
     },
     "command.navigate.docs": {
       "kind": "action",
-      "label": "이동: 문서/메일",
+      "label": "이동: 문서(메일 포함)",
       "selector": {
         "testId": "palette-navigate.docs"
       },
@@ -5951,6 +6020,28 @@
       "kind": "panel",
       "selector": {
         "testId": "email-threads"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts?row={row}",
+      "shortcut": null,
+      "api": [],
+      "context": "features/viewer/views/EmailView.tsx#EmailView"
+    },
+    "email-view.button.save-attachment": {
+      "label": "{value} 저장",
+      "kind": "action",
+      "selector": {
+        "testId": "email-view.button.save-attachment"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts?row={row}",
+      "shortcut": null,
+      "api": [],
+      "context": "features/viewer/views/EmailView.tsx#EmailView"
+    },
+    "email-view.button.save-enclosed-attachment": {
+      "label": "{name} 저장",
+      "kind": "action",
+      "selector": {
+        "testId": "email-view.button.save-enclosed-attachment"
       },
       "route": "/v2/#/case/{runId}/explore/artifacts?row={row}",
       "shortcut": null,
@@ -8142,6 +8233,17 @@
       "api": [],
       "context": "features/derived/OriginalRows.tsx#OriginalRows"
     },
+    "other-verdicts": {
+      "label": "표시하지 않은 판정",
+      "kind": "panel",
+      "selector": {
+        "testId": "other-verdicts"
+      },
+      "route": "/v2/#/case/{runId}/intake",
+      "shortcut": null,
+      "api": [],
+      "context": "features/dashboard/OtherVerdictsNote.tsx#OtherVerdictsNote"
+    },
     "overview-empty": {
       "label": "overview-empty",
       "kind": "panel",
@@ -8196,6 +8298,17 @@
       "shortcut": null,
       "api": ["GET /api/cases/{caseId}", "GET /api/run-plan/preview"],
       "context": "features/dashboard/Overview.tsx#OverviewFigures"
+    },
+    "overview-figures.button.name": {
+      "label": "overview-figures.button.name",
+      "kind": "action",
+      "selector": {
+        "testId": "overview-figures.button.name"
+      },
+      "route": "/v2/#/case/{runId}/intake",
+      "shortcut": null,
+      "api": [],
+      "context": "features/dashboard/Overview.tsx#NameLine"
     },
     "overview-figures.button.on-open": {
       "label": "{label} {value}건 검토 보드에서 열기",

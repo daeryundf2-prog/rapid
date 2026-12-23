@@ -8,6 +8,7 @@
  * collectors). A kind missing from KIND_CATEGORY falls into 기타 (`other`).
  */
 
+import { MAIL_CATEGORY } from "../../contracts/collection";
 import type { IconName } from "../../icons";
 
 export type ArtifactCategoryId =
@@ -118,11 +119,25 @@ export function kindIcon(kind: string): IconName {
   return KIND_CATEGORY[kind]?.icon ?? "package";
 }
 
+/** WHY: each collector leaves the mail evidence of the others to them, so these types count no mail twice. */
+export const MAIL_TYPE_OF_KIND: Readonly<Record<string, string>> = {
+  email: "email-message",
+  "email-clients": "email-message",
+  "cloud-export": "cloud-mail",
+};
+
+export function categoryLabel(id: string): string {
+  if (id === MAIL_CATEGORY) return "메일";
+  return isArtifactCategoryId(id) ? categoryInfo(id).label : id;
+}
+
 /**
  * Kinds that belong to `category`. With `available` (the run's kinds) the
  * result is limited to those — and includes unknown kinds for 기타.
  */
 export function kindsForCategory(category: string, available?: readonly string[]): string[] {
+  if (category === MAIL_CATEGORY)
+    return (available ?? Object.keys(MAIL_TYPE_OF_KIND)).filter((kind) => kind in MAIL_TYPE_OF_KIND);
   if (available) return available.filter((kind) => categoryOf(kind) === category);
   return Object.keys(KIND_CATEGORY).filter((kind) => KIND_CATEGORY[kind]?.category === category);
 }

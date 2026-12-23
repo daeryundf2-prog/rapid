@@ -3,6 +3,7 @@ import type { ColumnSpec } from "../../types";
 import { eventMessage } from "../artifactSummary";
 import { col, fieldStr } from "../common";
 import { familyLayout, familyWidthPriority, flagsColumn, mixedSummaryColumns } from "../families";
+import { mailsOnly } from "../mail";
 import { typeChipCell } from "../StatusCells";
 import { detailsOf, kindColumn } from "./kindColumn";
 import { KIND_COLUMNS } from "./kindTables";
@@ -157,10 +158,11 @@ export function artifactWidthPriority(
 export function artifactColumnsForKind(kind: string | undefined, types?: readonly string[]): ColumnSpec[] {
   const catalogued = resolveArtifactFamily(kind, types);
   if (catalogued) {
+    const mails = mailsOnly(types);
     return familyLayout(catalogued, {
-      title: col.title("항목", 240),
+      title: col.title(mails ? "제목" : "항목", 240),
       review: col.review(),
-      type: typeColumn,
+      type: mails ? { ...typeColumn, presets: [] } : typeColumn,
       // 이벤트 로그는 메시지 column 을 기본 열로 둔다 (sorts on the key the cells show): 카탈로그
       // core 열만으로는 "누가·무엇을 했는지"가 원문 그대로 보이지 않는다. 실제 카탈로그의 이벤트
       // 레코드 패밀리는 eventlog-event, vitest·Playwright 의 mock 카탈로그는 "eventlog".

@@ -150,7 +150,7 @@ export const MESSAGING_DOMAIN: DomainDef = {
       children: orderGroup([
         {
           id: "msg-email-messages",
-          label: "메일(메시지)",
+          label: "메일",
           target: a("email", ["email-message"]),
           lead: true,
         },
@@ -183,7 +183,6 @@ export const MESSAGING_DOMAIN: DomainDef = {
         },
       ]),
     },
-    { id: "msg-docs", label: "문서/메일 색인", target: { collection: "docs" } },
     // WHY: a search-index row is a copy that can outlive the mailbox item; its provenance needs a node of its own.
     {
       id: "msg-search-index-mail",
@@ -214,7 +213,7 @@ export const MESSAGING_DOMAIN: DomainDef = {
       children: orderGroup([
         {
           id: "msg-mail-clients-messages",
-          label: "메일(메시지)",
+          label: "메일",
           target: a("email-clients", ["email-message"]),
           lead: true,
         },

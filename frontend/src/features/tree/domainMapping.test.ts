@@ -418,7 +418,7 @@ describe("domain mapping table (parser-quality r1)", () => {
     // M3: 이메일 is a group — messages, attachments, contacts, calendar, then the PST/OST detail rows.
     const email = messaging.find((n) => n.id === "msg-email");
     expect(email?.children?.map((c) => [c.label, c.target.kind, c.target.types])).toEqual([
-      ["메일(메시지)", "email", ["email-message"]],
+      ["메일", "email", ["email-message"]],
       ["메일 연락처(Outlook)", "email", ["contact"]],
       ["메일 첨부", "email", ["email-attachment"]],
       ["메일(클라우드 내보내기)", "cloud-export", ["cloud-mail"]],
@@ -432,7 +432,7 @@ describe("domain mapping table (parser-quality r1)", () => {
     expect(primaryNodes("email", "email-mailbox")[0]?.detail).toBe(true);
     expect(primaryNodes("email", "email-message")).toHaveLength(1);
     expect(artifactTypeLabel("kakaotalk-message")).toBe("카카오톡(Windows) 메시지");
-    expect(artifactTypeLabel("email-message")).toBe("메일(메시지)");
+    expect(artifactTypeLabel("email-message")).toBe("메일");
     expect(artifactTypeLabel("email-mailbox")).toBe("메일함 문자열(PST/OST)");
     // m5
     expect(artifactTypeLabel("contact")).toBe("메일 연락처(Outlook)");
@@ -459,7 +459,6 @@ describe("domain mapping table (parser-quality r1)", () => {
     expect(messaging?.nodes.map((n) => n.label)).toEqual([
       "데스크톱 메신저(Windows)",
       "모바일 메시지",
-      "문서/메일 색인",
       "이메일",
       "이메일 사본(Windows 검색 색인)",
       // R5 L1: desktop mail clients and the Phone Link SMS rows.
@@ -776,13 +775,12 @@ describe("domain counts over the r1 tree (routed kind nodes, zero reasons)", () 
     ).toBe(2);
   });
 
-  it("문서/메일 counts every candidate; the indicators label comes from the server", () => {
+  it("문서(메일 포함) counts every candidate; the indicators label comes from the server", () => {
     expect(docsCount({ tree: routedTree })).toBe(41);
     const views = model.find((n) => n.id === "views");
     expect(views?.children?.find((c) => c.id === "docs")?.count).toBe(41);
     expect(views?.children?.find((c) => c.id === "indicators")?.label).toBe("지표 후보");
     expect(node("domain:incident:ir-ioc")?.label).toBe("지표 후보");
-    expect(node("domain:messaging:msg-docs")?.count).toBe(41);
   });
 });
 
@@ -881,7 +879,7 @@ describe("R5 L1 communication and media nodes", () => {
       types: ["phone-link-message"],
     });
     // The shared email types keep the 이메일 group's names.
-    expect(artifactTypeLabel("email-message")).toBe("메일(메시지)");
+    expect(artifactTypeLabel("email-message")).toBe("메일");
     expect(artifactTypeLabel("contact")).toBe("메일 연락처(Outlook)");
   });
 

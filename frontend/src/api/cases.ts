@@ -15,10 +15,12 @@ export interface CaseRunBrief {
   run_id: string;
   exists: boolean;
   status: string;
+  plan_outcome?: string | null;
   created_at: string | null;
   completed_at: string | null;
   mode: string | null;
   root: string | null;
+  output_dir?: string | null;
   captured_at?: string;
 }
 
@@ -229,6 +231,11 @@ export async function patchCase(caseId: string, body: CasePatchBody): Promise<Ca
   return normalizeCase(
     (await api<{ case: CaseDetail }>(caseUrl(caseId), { method: "PATCH", body: JSON.stringify(body) })).case,
   );
+}
+
+export async function deleteCase(caseId: string, actor = ""): Promise<void> {
+  const query = actor ? `?actor=${enc(actor)}` : "";
+  await api<unknown>(`${caseUrl(caseId)}${query}`, { method: "DELETE" });
 }
 
 export async function addEvidence(caseId: string, body: EvidenceCreateBody): Promise<CaseEvidence> {

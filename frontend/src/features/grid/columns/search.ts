@@ -4,6 +4,7 @@ import { artifactTypeLabel } from "../../filters/typeLabels";
 import { domainLabel } from "../../search/domainLabel";
 import { fetchSearchPage } from "../../search/rows";
 import type { CollectionDef } from "../types";
+import { summarizeArtifact } from "./artifactSummary";
 import { artifactsCollection } from "./artifacts";
 import {
   baseName,
@@ -18,6 +19,7 @@ import {
   strOrNull,
 } from "./common";
 import { fileCategoryLabel } from "./files";
+import { isMailMessage, mailItemLabel, mailItemTitle, UNTITLED_MAIL } from "./mail";
 import { matchContextCell } from "./SearchCells";
 import {
   contextText,
@@ -59,7 +61,11 @@ export function searchTypeLabel(raw: Record<string, unknown>): string {
   if (source === "artifacts" || source === "web") {
     return artifactTypeLabel(str(raw.title)) ?? artifactTypeLabel(kind) ?? (str(raw.title) || kind);
   }
-  if (source === "documents") return kind ? `${kind.toUpperCase()} 문서` : "문서";
+  if (source === "documents")
+    return (
+      (metadata.matched_attachment ? "메일 첨부" : mailItemLabel(metadata.item_kind)) ??
+      (kind ? `${kind.toUpperCase()} 문서` : "문서")
+    );
   if (source === "files") return fileCategoryLabel(kind);
   if (source === "ocr") return "OCR 텍스트";
   return kind;
@@ -78,8 +84,29 @@ function searchTitle(
     if (target.text) return target;
   }
   const plain = (text: string) => ({ text, display: text, kind: "text" as const });
+  if (source === "documents" && metadata.item_kind) {
+    const mail = mailItemTitle(metadata) ?? baseName(path);
+    return plain(strOrNull(metadata.matched_attachment) ?? mail);
+  }
+  if (isMailRow(metadata.artifact_type)) {
+    const details = isRecord(metadata.details) ? metadata.details : {};
+    return plain(summarizeArtifact(str(metadata.artifact_type), details, path).title);
+  }
   if ((source === "artifacts" || source === "web") && path) return plain(baseName(path));
   return plain(strOrNull(raw.title) ?? (baseName(path) || `결과 ${index + 1}`));
+}
+
+function isMailRow(type: unknown): boolean {
+  return type === "email-attachment" || isMailMessage(str(type));
+}
+
+function parentMail(raw: Record<string, unknown>): string {
+  const metadata = isRecord(raw.metadata) ? raw.metadata : {};
+  const details = isRecord(metadata.details) ? metadata.details : isRecord(raw.fields) ? raw.fields : {};
+  if ((metadata.artifact_type ?? raw.artifact_type) === "email-attachment")
+    return str(details.message_subject) || UNTITLED_MAIL;
+  if (raw.matched_attachment) return str(raw.title) || UNTITLED_MAIL;
+  return metadata.matched_attachment ? (mailItemTitle(metadata) ?? "") : "";
 }
 
 /** Search columns, highest priority first (narrow panes keep the hit's name and its context). */
@@ -101,6 +128,18 @@ const HIT_COLLECTIONS = ["files", "docs", "artifacts", "indicators", "analysis"]
 /** What the viewer names as still loading for an artifact hit (the index keeps a few fields). */
 const INDEX_OMITTED = "색인에 없는 필드";
 
+function indexTypeLabel(raw: RawRow): string {
+  if (raw.matched_attachment) return "메일 첨부";
+  const fields = isRecord(raw.fields) ? raw.fields : {};
+  const type = str(raw.artifact_type);
+  const documentKind = raw.collection === "docs" && /^document-(\w+)$/.exec(type)?.[1];
+  return (
+    mailItemLabel(fields.item_kind) ??
+    artifactTypeLabel(type) ??
+    (documentKind ? `${documentKind.toUpperCase()} 문서` : "")
+  );
+}
+
 /**
  * An index hit (`POST /search/query`). The row keeps the address of the record it found
  * (`{collection, kind, locator}`), so review marks and the viewer treat it as that record; an
@@ -111,7 +150,7 @@ function indexRow(raw: RawRow): GridRow {
   const collection = HIT_COLLECTIONS.find((id) => id === raw.collection) ?? "search";
   const kind = strOrNull(raw.kind) ?? undefined;
   const locator = str(raw.locator);
-  const path = strOrNull(raw.path);
+  const path = strOrNull(raw.source_path) ?? strOrNull(raw.path);
   const hashes = isRecord(raw.hashes) ? raw.hashes : {};
   const matched = Array.isArray(raw.matched) ? raw.matched.map((m) => (isRecord(m) ? str(m.term) : "")) : [];
   const hit = {
@@ -119,8 +158,11 @@ function indexRow(raw: RawRow): GridRow {
     source: collection,
     keywords: matched.filter(Boolean).join(", "),
     preview: isRecord(raw.snippet) ? str(raw.snippet.text) : "",
+    parentMail: parentMail(raw),
+    namedMail: Boolean(isRecord(raw.fields) && raw.fields.item_kind) || isMailRow(raw.artifact_type),
+    typeLabel: indexTypeLabel(raw),
   };
-  const title = strOrNull(raw.title) ?? (baseName(path) || locator);
+  const title = strOrNull(raw.matched_attachment) ?? strOrNull(raw.title) ?? (baseName(path) || locator);
   const timestamp = strOrNull(raw.ts);
   const provider = domainLabel(str(raw.domain) || collection);
   const recordIndex = /^\/artifacts\/(\d+)$/.exec(locator)?.[1];
@@ -195,7 +237,9 @@ function scanRow(raw: RawRow, index: number): GridRow {
       pointer,
       source,
       keywords: joinList(raw.matched_keywords),
+      namedMail: Boolean(metadata.item_kind) || isMailRow(metadata.artifact_type),
       typeLabel: searchTypeLabel(raw),
+      parentMail: parentMail(raw),
       matchField: match.fields.map((field) => MATCH_FIELD_LABELS[field]).join(", "),
       matchContext: match.context,
       preview: contextText(match.context) || fallback.slice(0, 120),
@@ -219,9 +263,11 @@ export const searchCollection: CollectionDef = {
   columns: [
     { ...col.title("항목", 260), render: targetCell, tooltip: (r) => fieldStr(r, "serverTitle") || r.title },
     col.review(),
-    col.field("source", "출처", 90, ["analysis", "compact", "source"], (r) => r.provider, {
-      format: (r) => SEARCH_SOURCE_LABELS[r.provider ?? ""] ?? r.provider ?? "",
-      tooltip: (r) => r.provider ?? "",
+    col.field("source", "출처", 120, ["analysis", "compact", "source"], (r) => r.provider, {
+      format: (r) =>
+        fieldStr(r, "parentMail") || (SEARCH_SOURCE_LABELS[r.provider ?? ""] ?? r.provider ?? ""),
+      tooltip: (r) =>
+        fieldStr(r, "parentMail") ? `첨부된 메일: ${fieldStr(r, "parentMail")}` : (r.provider ?? ""),
     }),
     col.field("kind", "유형", 160, ["analysis", "compact"], (r) => r.artifactType, {
       format: (r) => fieldStr(r, "typeLabel") || (r.artifactType ?? ""),

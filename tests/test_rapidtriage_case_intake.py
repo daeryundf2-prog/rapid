@@ -1073,7 +1073,7 @@ class CaseIntakeApiTests(unittest.TestCase):
         self.assertEqual(opened, ["rapidtriage-artifacts-email.json"])
         groups = {group["reason_id"]: group for group in payload["groups"]}
         self.assertEqual(groups["parser-error"]["count"], 1)
-        self.assertEqual(groups["parser-error"]["items"][0]["message"], "email: bad mbox")
+        self.assertEqual(groups["parser-error"]["items"][0]["message"], "bad mbox")
 
     def test_review14_temp_workspace_fallback_logs_warning(self) -> None:
         env = {key: value for key, value in os.environ.items() if key != "RAPIDTRIAGE_CASES_DB"}

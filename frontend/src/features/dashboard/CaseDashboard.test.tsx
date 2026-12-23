@@ -389,22 +389,17 @@ describe("CaseDashboard 사건 개요 (F6/F7/F9)", () => {
     const overview = screen.getByTestId("dash-overview");
     await within(overview).findByRole("list", { name: "질문별 첫 답" });
     const cards = within(overview).getAllByTestId("overview-figures.button.question");
-    expect(cards.map((c) => c.querySelector(".dash-figure-label")?.textContent)).toEqual([
-      "실행 흔적",
-      "USB·장치",
-      "로그인·계정",
-      "삭제·은닉 흔적",
-      "사진",
-      "문서",
-      "다운로드",
-    ]);
+    const labels = cards.map((c) => c.querySelector(".dash-figure-label")?.textContent);
+    expect(labels).toContain("로그인·계정");
+    expect(labels).not.toContain("실행 흔적");
     // WHY: Parser artifact row totals and the indicator count (already in 먼저 할 일) answer no question.
     for (const gone of [/^아티팩트 /, /^지표 후보 /, /^타임라인 이벤트 /, /^파일 후보 /]) {
       expect(within(overview).queryByRole("button", { name: gone })).toBeNull();
     }
-    // WHY: No execution evidence in this run, and absence is an answer: the card stays, disabled, with its reason.
-    expect((cards[0] as HTMLButtonElement).disabled).toBe(true);
-    expect(cards[0]?.textContent).toContain("이 처리 작업에는 해당 데이터가 없습니다");
+    // WHY: No execution evidence in this run, and absence is an answer: the name stays in one line and opens its list.
+    const none = within(overview).getByText(/^기록 없음:/);
+    fireEvent.click(within(none).getByRole("button", { name: "실행 흔적" }));
+    expect(window.location.hash).toContain("/explore/artifacts/windows-execution");
     fireEvent.click(within(overview).getByRole("button", { name: /^로그인·계정 / }));
     expect(window.location.hash).toBe("#/case/r1/explore/artifacts/eventlog?types=eventlog-logon-session");
     const busiest = within(overview).getByTestId("overview-figures.button.busiest");

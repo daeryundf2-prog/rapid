@@ -1,10 +1,17 @@
 import { useState } from "react";
+import { announce } from "../../../a11y";
 import {
+  type EmailAttachment,
   type EmailAttachmentPackage,
   type EmailMessage,
+  type EnclosedAttachment,
   fetchEmailAttachment,
   type SourcePreview,
+  saveEmailAttachment,
 } from "../../../api/viewer";
+import { useTimezone } from "../../../state/hooks";
+import { formatGridTime } from "../../../utils/time";
+import { mailTimeZone, UNTITLED_MAIL } from "../../grid/columns/mail";
 import { errorText } from "../useAsync";
 import { highlight, keywordPattern } from "./Highlight";
 import { RedactionNote } from "./RedactionNote";
@@ -14,6 +21,11 @@ function formatBytes(value: number | undefined): string {
   if (size < 1024) return `${size} B`;
   if (size < 1024 * 1024) return `${(size / 1024).toFixed(1)} KB`;
   return `${(size / 1024 / 1024).toFixed(1)} MB`;
+}
+
+function attachmentKey(messageIndex: number, attachment: EmailAttachment | EnclosedAttachment): string {
+  const within = "within" in attachment ? attachment.within : [];
+  return [messageIndex, ...within, attachment.index].join(":");
 }
 
 interface EmailViewProps {
@@ -40,14 +52,20 @@ export function EmailView({ runId, preview, terms, onCopy, selection }: EmailVie
       Number(diagnostics.message_size_truncated_count || 0) > 0,
   );
   const [packages, setPackages] = useState<Record<string, EmailAttachmentPackage | string>>({});
+  const [saving, setSaving] = useState<string | null>(null);
   const [showAll, setShowAll] = useState(false);
+  const { timezone } = useTimezone();
+  const single = messages.length === 1;
   const wholeMailbox = !selection || showAll;
-  const threads = wholeMailbox ? (email.conversation_view?.threads ?? []) : [];
+  const threads = wholeMailbox && !single ? (email.conversation_view?.threads ?? []) : [];
   const shown = wholeMailbox
     ? messages
     : "message" in selection
       ? [selection.message]
       : ([] as EmailMessage[]);
+
+  const isoOf = new Map(messages.map((message) => [message.date, message.date_iso]));
+  const shownDate = (iso: string | undefined) => formatGridTime(iso, timezone, mailTimeZone(iso));
 
   const loadPackage = async (messageIndex: number, attachmentIndex: number) => {
     const key = `${messageIndex}:${attachmentIndex}`;
@@ -58,6 +76,31 @@ export function EmailView({ runId, preview, terms, onCopy, selection }: EmailVie
       if (citation) onCopy(citation, "첨부 인용을 복사했습니다.");
     } catch (error) {
       setPackages((current) => ({ ...current, [key]: errorText(error) }));
+    }
+  };
+
+  const saveAttachment = async (messageIndex: number, attachment: EmailAttachment | EnclosedAttachment) => {
+    const key = attachmentKey(messageIndex, attachment);
+    setSaving(key);
+    try {
+      const saved = await saveEmailAttachment(
+        runId,
+        preview.path,
+        messageIndex,
+        attachment.index,
+        attachment.filename || `첨부 ${attachment.index}`,
+        "within" in attachment ? attachment.within : [],
+      );
+      if (saved.sha256) {
+        setPackages((current) => ({ ...current, [key]: { hashes: { sha256: saved.sha256 as string } } }));
+      }
+      announce(
+        `첨부를 저장했습니다: ${saved.filename}${saved.recorded ? "" : ". 내보내기 기록은 남기지 못했습니다"}`,
+      );
+    } catch (error) {
+      setPackages((current) => ({ ...current, [key]: errorText(error) }));
+    } finally {
+      setSaving(null);
     }
   };
 
@@ -72,7 +115,7 @@ export function EmailView({ runId, preview, terms, onCopy, selection }: EmailVie
           메일함 일부만 해석했습니다(크기·개수 한도). 전체 메일함으로 단정하지 마세요.
         </p>
       ) : null}
-      {wholeMailbox ? (
+      {single && !(selection && "reason" in selection) ? null : wholeMailbox ? (
         <p className="viewer-note">
           메시지 {email.message_count ?? messages.length}개
           {threads.length ? ` · 대화 ${threads.length}개` : ""}
@@ -103,12 +146,16 @@ export function EmailView({ runId, preview, terms, onCopy, selection }: EmailVie
           <ol>
             {threads.map((thread, order) => (
               <li key={thread.thread_id ?? `${thread.subject}-${order}`}>
-                <b>{thread.subject || "(제목 없음)"}</b>
+                <b>{thread.subject || UNTITLED_MAIL}</b>
                 <span className="email-thread-meta">
                   메시지 {thread.message_count ?? thread.message_order?.length ?? 0}개
                   {thread.attachment_count ? ` · 첨부 ${thread.attachment_count}개` : ""}
-                  {thread.first_date ? ` · ${thread.first_date}` : ""}
-                  {thread.last_date && thread.last_date !== thread.first_date ? ` → ${thread.last_date}` : ""}
+                  {thread.first_date
+                    ? ` · ${shownDate(isoOf.get(thread.first_date)) || thread.first_date}`
+                    : ""}
+                  {thread.last_date && thread.last_date !== thread.first_date
+                    ? ` → ${shownDate(isoOf.get(thread.last_date)) || thread.last_date}`
+                    : ""}
                 </span>
                 {thread.participants?.length ? (
                   <span className="email-thread-people">{thread.participants.join(", ")}</span>
@@ -119,8 +166,10 @@ export function EmailView({ runId, preview, terms, onCopy, selection }: EmailVie
         </details>
       ) : null}
       {shown.map((message) => (
-        <article key={message.index} className="email-message" aria-label={message.subject || "(제목 없음)"}>
-          <h3 className="viewer-subtitle">{highlight(message.subject || "(제목 없음)", pattern)}</h3>
+        <article key={message.index} className="email-message" aria-label={message.subject || UNTITLED_MAIL}>
+          {wholeMailbox && !single ? (
+            <h3 className="viewer-subtitle">{highlight(message.subject || UNTITLED_MAIL, pattern)}</h3>
+          ) : null}
           <dl className="viewer-dl">
             <dt>보낸 사람</dt>
             <dd>{message.from || "—"}</dd>
@@ -140,7 +189,14 @@ export function EmailView({ runId, preview, terms, onCopy, selection }: EmailVie
               </>
             ) : null}
             <dt>날짜</dt>
-            <dd>{message.date || "—"}</dd>
+            <dd>
+              {shownDate(message.date_iso) || message.date || "—"}{" "}
+              {message.date_iso && message.date ? (
+                <small className="email-raw-date" title="Date 헤더 원문">
+                  {message.date}
+                </small>
+              ) : null}
+            </dd>
             {message.message_id ? (
               <>
                 <dt>Message-ID</dt>
@@ -198,8 +254,9 @@ export function EmailView({ runId, preview, terms, onCopy, selection }: EmailVie
               <h4>첨부 {message.attachment_count ?? message.attachments?.length}개</h4>
               <ul className="email-attachments">
                 {(message.attachments || []).map((attachment) => {
-                  const key = `${message.index}:${attachment.index}`;
+                  const key = attachmentKey(message.index, attachment);
                   const pkg = packages[key];
+                  const shownHash = pkg && typeof pkg !== "string" ? pkg.hashes?.sha256 : undefined;
                   return (
                     <li key={key}>
                       <span>
@@ -207,8 +264,19 @@ export function EmailView({ runId, preview, terms, onCopy, selection }: EmailVie
                       </span>
                       <small>
                         {attachment.content_type} · {formatBytes(attachment.size)}
-                        {attachment.sha256 ? ` · sha256 ${attachment.sha256.slice(0, 16)}…` : ""}
+                        {attachment.sha256 && !shownHash
+                          ? ` · sha256 ${attachment.sha256.slice(0, 16)}…`
+                          : ""}
                       </small>
+                      <button
+                        type="button"
+                        className="viewer-button"
+                        disabled={saving !== null}
+                        aria-label={`${attachment.filename || `첨부 ${attachment.index}`} 저장`}
+                        onClick={() => saveAttachment(message.index, attachment)}
+                      >
+                        {saving === key ? "저장 중" : "저장"}
+                      </button>
                       <button
                         type="button"
                         className="viewer-button"
@@ -217,8 +285,42 @@ export function EmailView({ runId, preview, terms, onCopy, selection }: EmailVie
                         첨부 인용 복사
                       </button>
                       {typeof pkg === "string" ? <small className="viewer-error">실패: {pkg}</small> : null}
-                      {pkg && typeof pkg !== "string" && pkg.hashes?.sha256 ? (
-                        <small className="mono">sha256 {pkg.hashes.sha256}</small>
+                      {shownHash ? <small className="mono viewer-break">sha256 {shownHash}</small> : null}
+                      {(attachment.enclosed_attachments || []).length ? (
+                        <ul
+                          className="email-attachments"
+                          aria-label={`${attachment.filename || `첨부 ${attachment.index}`} 안의 첨부`}
+                        >
+                          {(attachment.enclosed_attachments || []).map((inner) => {
+                            const innerKey = attachmentKey(message.index, inner);
+                            const innerPkg = packages[innerKey];
+                            const name = inner.filename || inner.content_type || `첨부 ${inner.index}`;
+                            return (
+                              <li key={innerKey}>
+                                <span>{inner.enclosed_in ? `${inner.enclosed_in} > ${name}` : name}</span>
+                                <small>
+                                  {inner.content_type}
+                                  {typeof inner.size === "number" ? ` · ${formatBytes(inner.size)}` : ""}
+                                </small>
+                                <button
+                                  type="button"
+                                  className="viewer-button"
+                                  data-testid="email-view.button.save-enclosed-attachment"
+                                  disabled={saving !== null}
+                                  aria-label={`${name} 저장`}
+                                  onClick={() => saveAttachment(message.index, inner)}
+                                >
+                                  {saving === innerKey ? "저장 중" : "저장"}
+                                </button>
+                                {typeof innerPkg === "string" ? (
+                                  <small className="viewer-error">실패: {innerPkg}</small>
+                                ) : innerPkg?.hashes?.sha256 ? (
+                                  <small className="mono viewer-break">sha256 {innerPkg.hashes.sha256}</small>
+                                ) : null}
+                              </li>
+                            );
+                          })}
+                        </ul>
                       ) : null}
                     </li>
                   );

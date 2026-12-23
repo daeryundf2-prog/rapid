@@ -44,7 +44,12 @@ from .contract import (
     RAW_IMAGE_STAGE_CHECKPOINT_VERSION,
     DiskImageExtractionError,
 )
-from .native_extraction import native_raw_filesystems, recover_raw_image
+from .native_extraction import (
+    is_disc_image_path,
+    is_readable_disc,
+    native_raw_filesystems,
+    recover_raw_image,
+)
 from .split_set import (
     build_split_set_profile,
     discover_split_image_parts,
@@ -309,11 +314,12 @@ def extract_raw_image_to_directory(
     partition_start_sector: int | None = None,
     on_progress: ExtractProgress | None = None,
 ) -> DiskImageExtractionResult:
-    """Recover one partition with Sleuth Kit, or with the built-in readers where it is not installed."""
+    """Recover one partition with Sleuth Kit, or with the built-in readers where it is not installed or
+    the image is a UDF or ISO 9660 disc."""
     source_path = image_path.expanduser().resolve()
     if not source_path.is_file():
         raise DiskImageExtractionError(f"raw disk image not found: {source_path}")
-    if not is_raw_image_path(source_path):
+    if not (is_raw_image_path(source_path) or is_disc_image_path(source_path)):
         raise DiskImageExtractionError(f"unsupported raw disk image extension: {source_path.name}")
 
     missing = missing_raw_image_tools(tool_resolver)
@@ -323,7 +329,7 @@ def extract_raw_image_to_directory(
         joined = ", ".join(missing)
         error = DiskImageExtractionError(
             f"Raw/split image direct input requires external tools: {joined}. "
-            "The built-in readers handle NTFS, FAT12/16/32 and exFAT partitions, and this image has none they can read. "
+            "The built-in readers handle NTFS, FAT12/16/32 and exFAT partitions and UDF and ISO 9660 discs, and this image has none they can read. "
             "Install Sleuth Kit, run `rapidtriage evidence IMAGE.001 --json` for preflight, "
             "or mount/recover the image read-only with a trusted forensic tool and scan that folder."
         )
@@ -367,7 +373,7 @@ def extract_raw_image_to_directory(
             recovery_scope=build_tsk_recover_recovery_scope(),
         )
 
-    if missing:
+    if missing or is_readable_disc(image_paths):
         native = recover_raw_image(
             source_path,
             image_paths,

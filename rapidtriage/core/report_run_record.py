@@ -13,8 +13,12 @@ from pathlib import Path
 from .native_engines import package_source_identity
 from .report_markdown import markdown_code, markdown_table, markdown_text
 from .report_text import SOURCE_KIND_LABELS, STATUS_LABELS, message_text, step_text
-from .run.markdown import build_disclosure_section, build_plan_section
-from .run.plan import iter_tasks
+from .run.markdown import (
+    build_disclosure_section,
+    build_plan_section,
+    run_outcome_line,
+)
+from .run.plan import iter_tasks, settled_run_plan
 from .run_summary_file import (
     RUN_SUMMARY_NAME,
     RunSummaryFileError,
@@ -201,7 +205,7 @@ def limit_lines(run_summary: Mapping[str, object]) -> list[str]:
         lines += ["", *_subsection(build_disclosure_section(disclosures))]
     else:
         lines.append(f"- 상한·절단 적용 여부: {UNKNOWN}. 결과가 전수라고 볼 수 없음")
-    plan = build_plan_section(run_summary.get("plan"))
+    plan = build_plan_section(settled_run_plan(run_summary))
     if plan:
         lines += ["", *_subsection(plan)]
     return lines
@@ -227,9 +231,10 @@ def incomplete_step_lines(run_summary: Mapping[str, object]) -> list[str]:
         ]
         for step in incomplete_steps(steps)
     ]
+    outcome = run_outcome_line(run_summary)
     if not table:
-        return ["- 기록된 모든 단계가 경고 없이 끝남"]
-    return markdown_table(("단계", "상태", "파서 오류 수", "저장된 행", "사유"), table)
+        return [outcome or "- 기록된 모든 단계가 경고 없이 끝남"]
+    return [*([outcome, ""] if outcome else []), *markdown_table(("단계", "상태", "파서 오류 수", "저장된 행", "사유"), table)]
 
 
 def incomplete_steps(steps: Sequence[Mapping[str, object]]) -> list[Mapping[str, object]]:

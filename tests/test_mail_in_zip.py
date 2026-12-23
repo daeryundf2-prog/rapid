@@ -8,10 +8,13 @@ import sqlite3
 import tempfile
 import unittest
 import zipfile
+from collections import Counter
 from email.message import EmailMessage
 from pathlib import Path
 
+from rapidtriage.artifacts.cloud.provider import CloudExportProvider
 from rapidtriage.artifacts.email import EmailArtifactsProvider
+from rapidtriage.artifacts.email_clients import EmailClientsProvider
 from rapidtriage.cli import main
 from rapidtriage.core.docs import extract_document_text, run_docs_search
 from rapidtriage.core.timeline.artifact_events import extract_artifact_events
@@ -116,6 +119,27 @@ class MailInZipTests(unittest.TestCase):
         path.write_bytes(data)
         self.assertEqual([row.details["subject"] for row in self.rows("email-message")], ["정상"])
         self.assertEqual(len(self.rows("collection-error")), 1)
+
+    def test_no_mail_has_two_rows_when_another_provider_reads_its_mailbox(self) -> None:
+        """A ZIP inside a cloud export folder and a Thunderbird folder named like a file are read by their own providers."""
+        export = self.root / "export"
+        export.mkdir()
+        (export / "archive_browser.html").write_text("<html></html>", encoding="utf-8")
+        mbox = b"From x@example.test Mon Jan  5 00:00:00 2026\n"
+        write_zip(export / "part.zip", {"Mail/all.mbox": mbox + mail("클라우드"), "single.eml": mail("낱개")})
+        folder = self.root / "Users/kim/AppData/Roaming/Thunderbird/Profiles/a.default/Mail/Local Folders"
+        folder.mkdir(parents=True)
+        (folder / "2025.mbox").write_bytes(mbox + mail("썬더버드"))
+        (self.root / "loose.mbox").write_bytes(mbox + mail("파일"))
+        subjects = Counter(
+            row.details["subject"]
+            for provider in (EmailArtifactsProvider(), EmailClientsProvider(), CloudExportProvider())
+            for row in provider.collect(self.root)
+            if row.artifact_type in ("email-message", "cloud-mail")
+        )
+        self.assertEqual(subjects, {"클라우드": 1, "낱개": 1, "썬더버드": 1, "파일": 1})
+        cloud = next(row for row in CloudExportProvider().collect(self.root) if row.artifact_type == "cloud-mail")
+        self.assertEqual((cloud.details["timestamp"], cloud.details["raw"]["date"]), ("2026-01-05T00:30:00+00:00", DATE))
 
     def test_attachment_text_is_searchable_and_unread_attachments_are_counted(self) -> None:
         write_zip(

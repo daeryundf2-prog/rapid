@@ -251,10 +251,11 @@ MD5, SHA-1, SHA-256과 기존 픽셀 처리 방식을 재현합니다. 오디오
 | --- | --- | --- |
 | 일반 폴더 | 직접 scan, manifest, docs, artifacts, timeline | 가장 안정적 |
 | 마운트 이미지 | 폴더 source처럼 처리 | 읽기 전용 mount 권장 |
-| E01/Ex01 | NTFS·FAT12/16/32·exFAT 파티션은 내장 판독기로 추출. 다른 파일시스템은 libewf/Sleuth Kit 또는 export/mount | native 상용급 parity는 외부 검증 필요 |
-| RAW/split image | Sleuth Kit으로 추출. 없으면 NTFS·FAT12/16/32·exFAT 파티션을 내장 판독기로 추출 | split gap과 partition 검증 필요 |
+| E01/Ex01 | NTFS·FAT12/16/32·exFAT 파티션과 UDF·ISO 9660 디스크는 내장 판독기로 추출. 다른 파일시스템은 libewf/Sleuth Kit 또는 export/mount | native 상용급 parity는 외부 검증 필요 |
+| RAW/split image | Sleuth Kit으로 추출. 없으면 NTFS·FAT12/16/32·exFAT 파티션을 내장 판독기로 추출. UDF·ISO 9660 디스크는 항상 내장 판독기 사용 | split gap과 partition 검증 필요 |
 | VHD/VHDX/VMDK/VDI/QCOW | virtual disk workflow, qemu-img 중심 증거 | snapshot/differencing chain은 QC 필요 |
-| ISO/DMG/WIM/SWM | archive image workflow | 암호화/손상 이미지는 limitation |
+| ISO | UDF·ISO 9660 디스크는 내장 판독기로 추출. 그 밖은 archive image workflow | 스페어링 테이블을 쓰는 CD-RW·DVD-RAM은 읽지 못함 |
+| DMG/WIM/SWM | archive image workflow | 암호화/손상 이미지는 limitation |
 | ZIP/TAR archive | bounded extraction/search workflow | 압축폭탄 방어 cap 유지 필요 |
 | SQLite/DB | source preview, table/search sidecar, WAL/SHM 인식 | 대형 DB는 cursor/resume 권장 |
 | 문서 | PDF, Office Open XML, OpenDocument, text/log/config, EML, MBOX, Outlook PST/OST/MSG 중심 추출. HWP/HWPX 본문도 추출 | HWP/HWPX 추출은 외부 도구와 비교 검증하지 않음. PST/OST/MSG는 내장 판독기로 읽으며 지워진 공간의 메일은 복구하지 않음 |

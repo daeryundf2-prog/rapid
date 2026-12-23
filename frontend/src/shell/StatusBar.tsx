@@ -51,15 +51,16 @@ function RunProgress({ run }: { run: RunWithProgress }) {
   // Announce stage / status transitions only (not every poll).
   const stage = run.progress?.stage ?? "";
   const status = normalizeRunStatus(run.status);
+  const shown = shownRunStatus(run);
   const name = runDisplayName(run);
   const retryable = RETRYABLE_RUN_STATUSES.has(status);
   const announced = useRef<string | null>(null);
   useEffect(() => {
-    const sentence = `처리 작업 ${name}: ${stage || statusLabel(status)}`;
+    const sentence = `처리 작업 ${name}: ${stage || statusLabel(shown)}`;
     // Skip the first render (opening a case is not news); announce transitions only.
     if (announced.current !== null && announced.current !== sentence) announce(sentence);
     announced.current = sentence;
-  }, [status, stage, name]);
+  }, [shown, stage, name]);
 
   const [staleHead, ...staleAge] = stale.split(" · ");
 
@@ -68,7 +69,7 @@ function RunProgress({ run }: { run: RunWithProgress }) {
   return (
     <div className="status-run" data-testid="status-run">
       <span className="status-group" title={`처리 작업 ${run.run_id}`}>
-        <StatusBadge status={shownRunStatus(run)} />
+        <StatusBadge status={shown} />
         {text ? (
           <span className="status-text status-plan" title={text}>
             <span>

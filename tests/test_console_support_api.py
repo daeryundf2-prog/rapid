@@ -39,9 +39,7 @@ class ConsoleSupportTests(unittest.TestCase):
         by_error = self.job("completed", summary={"plan": plan(task("이벤트 로그", "partial"), task("파일", "completed"))})
         failure = by_error.to_dict()["failure"]
         self.assertEqual(failure["code"], "partial_result")
-        self.assertIn("1개", failure["cause"])
-        self.assertIn("이벤트 로그", failure["cause"])
-        self.assertNotIn("파일", failure["cause"])
+        self.assertEqual(failure["cause"], "‘이벤트 로그’ 단계를 끝까지 처리하지 못해 이 단계의 흔적이 일부만 있습니다.")
         self.assertIn("처리 문제", failure["action"])
 
         stopped = task("브라우저", "cancelled", requested_by={"actor": "web"})

@@ -3,6 +3,7 @@ import type { ReviewCounts } from "../../api/caseDb";
 import type { EvidenceSource } from "../../api/dashboard";
 import type { RunSummary, RunTree } from "../../api/runs";
 import { formatRoute, parseRoute, sameRoute } from "./adapter";
+import { kindsForCategory } from "./categories";
 import { DOMAINS } from "./domains";
 import { buildTreeModel, flattenVisible, reviewCount } from "./model";
 import { NO_DATA_REASON } from "./model/domainCounts";
@@ -149,8 +150,10 @@ describe("질문 노드 (트리 첫 단계)", () => {
   const model = buildTreeModel({ summary: summary({ timeline_events: 40 }), tree: questionTree });
   const question = (id: string) => model.find((n) => n.id === `question:${id}`);
 
-  it("puts the eight questions first, in the order examiners ask them", () => {
-    expect(model.slice(1, 9).map((n) => n.id)).toEqual(TREE_QUESTIONS.map((q) => `question:${q.id}`));
+  it("puts the questions first, in the order examiners ask them", () => {
+    expect(model.slice(1, 1 + TREE_QUESTIONS.length).map((n) => n.id)).toEqual(
+      TREE_QUESTIONS.map((q) => `question:${q.id}`),
+    );
     expect(TREE_QUESTIONS.map((q) => q.label)).toEqual([
       "실행",
       "USB·장치",
@@ -158,6 +161,7 @@ describe("질문 노드 (트리 첫 단계)", () => {
       "삭제·은닉",
       "사진",
       "문서",
+      "메일",
       "브라우저",
       "시간대",
     ]);
@@ -216,6 +220,53 @@ describe("질문 노드 (트리 첫 단계)", () => {
   });
 });
 
+describe("메일 노드", () => {
+  const mails = (sources: Record<string, Record<string, number>>) => {
+    const nodes = Object.entries(sources).map(([kind, types]) => ({
+      id: `artifacts:${kind}`,
+      label: kind,
+      count: Object.values(types).reduce((sum, count) => sum + count, 0),
+      collection: "artifacts",
+      kind,
+      artifact_type_counts: types,
+      children: [],
+    }));
+    const model = buildTreeModel({ summary: summary(), tree: { run_id: "r1", nodes } as unknown as RunTree });
+    return model.find((node) => node.id === "question:mail");
+  };
+
+  it("counts the mails of every source, never their attachments, mailboxes or accounts", () => {
+    const node = mails({
+      email: { "email-message": 8, "email-attachment": 5, "email-mailbox": 2 },
+      "email-clients": { "email-message": 3, "email-client-profile": 1 },
+      "cloud-export": { "cloud-mail": 2, "cloud-activity": 40 },
+    });
+    expect(node).toMatchObject({
+      count: 13,
+      target: { collection: "artifacts", category: "mail", types: ["email-message", "cloud-mail"] },
+    });
+    expect(kindsForCategory("mail", ["browser", "cloud-export", "email", "email-clients"])).toEqual([
+      "cloud-export",
+      "email",
+      "email-clients",
+    ]);
+  });
+
+  it("opens the only source with mails as one kind, whose whole list the server can sort", () => {
+    const node = mails({ email: { "email-message": 8 }, "email-clients": { "email-client-profile": 1 } });
+    expect(node).toMatchObject({ count: 8, target: { kind: "email", types: ["email-message"] } });
+    expect(node?.disabledReason).toBeUndefined();
+    expect(node?.children).toBeUndefined();
+  });
+
+  it("says why there is nothing to open", () => {
+    expect(mails({ email: { "email-mailbox": 1 } })).toMatchObject({
+      count: 0,
+      disabledReason: NO_DATA_REASON,
+    });
+  });
+});
+
 describe("tree model (탐색 domain tree, console-ia §4)", () => {
   it("lists 증거 소스, the 전체 보기 views, 통합 보기 and the 15 forensic domains", () => {
     const model = buildTreeModel({ summary: summary(), tree, review, saved: [] });
@@ -228,6 +279,7 @@ describe("tree model (탐색 domain tree, console-ia §4)", () => {
       "삭제·은닉",
       "사진",
       "문서",
+      "메일",
       "브라우저",
       "시간대",
       "특이사항",
@@ -250,7 +302,7 @@ describe("tree model (탐색 domain tree, console-ia §4)", () => {
       // r4 §2.2 explorers: the file system view counts the files, the registry one its key-tree rows.
       ["파일 시스템", 30],
       ["전체 타임라인", 0],
-      ["문서/메일", 4],
+      ["문서(메일 포함)", 4],
       ["IOC/위험", 3],
     ]);
     expect(findTreeNode(model, "advanced")?.children?.map((c) => [c.label, c.count])).toEqual([
@@ -388,7 +440,7 @@ describe("tree model (탐색 domain tree, console-ia §4)", () => {
 
   it("flattens only expanded branches", () => {
     const model = buildTreeModel({ summary: summary(), tree, review });
-    expect(flattenVisible(model, new Set())).toHaveLength(13);
+    expect(flattenVisible(model, new Set())).toHaveLength(model.length);
     const domains = findTreeNode(model, "sources")?.children ?? [];
     expect(flattenVisible(domains, new Set())).toHaveLength(DOMAINS.length);
     const open = flattenVisible(domains, new Set(["domain:eventlog"]));

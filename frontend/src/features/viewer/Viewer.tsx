@@ -14,6 +14,7 @@ import { Icon } from "../../icons";
 import { useAppStore } from "../../state/store";
 import { FlagBanner } from "../flags/FlagCell";
 import { currentTimezone } from "../grid/columns/common";
+import { isMailMessage } from "../grid/columns/mail";
 import {
   acknowledgeViewerFocus,
   dispatchCommand,
@@ -39,7 +40,7 @@ import { RecordHead } from "./RecordHead";
 import { recordByteRange } from "./record";
 import { type RecordOpen, recordHeadModel } from "./recordHeadModel";
 import { useSourceRecord } from "./sourceRecord";
-import { targetTitle } from "./targetTitle";
+import { rowMailTitle, targetTitle } from "./targetTitle";
 import { errorText, useAsync } from "./useAsync";
 import { useSourceHash } from "./useSourceHash";
 import { useViewerCommands } from "./useViewerCommands";
@@ -95,6 +96,8 @@ export function Viewer({ drawer = false }: { drawer?: boolean } = {}) {
     [target?.highlight, row],
   );
 
+  const title = target ? targetTitle(target, preview, row) : "원본 뷰어";
+
   // ---- announcements (S5 singleton live region) ---------------------------
   useEffect(() => {
     if (!target) return;
@@ -103,11 +106,11 @@ export function Viewer({ drawer = false }: { drawer?: boolean } = {}) {
     } else if (target.isDirectory) {
       announce(`디렉터리입니다: ${path}`);
     } else if (previewState.status === "ok") {
-      announce(`원본 로드됨: ${previewState.data.name}`);
+      announce(`원본 로드됨: ${title}`);
     } else if (previewState.status === "error") {
       announce(`원본을 불러오지 못했습니다: ${previewState.error}`);
     }
-  }, [target, path, previewState]);
+  }, [target, path, previewState, title]);
 
   const { modes, best, userChoice, activeMode, selectMode } = useViewerMode(target, key, previewState);
   // Record first (F18): artifact rows and events with a source record list 메타 before hex.
@@ -243,7 +246,9 @@ export function Viewer({ drawer = false }: { drawer?: boolean } = {}) {
     setViewerTarget({ ...target, highlight }, row);
     selectMode(open.kind);
   };
-  const title = target ? targetTitle(target, preview, row) : "원본 뷰어";
+  const repeatsTitle =
+    isMailMessage(sourceRecord?.row?.artifactType) ||
+    (rowMailTitle(row) === title && !row?.fields.parentMail);
 
   return (
     <section
@@ -334,7 +339,12 @@ export function Viewer({ drawer = false }: { drawer?: boolean } = {}) {
       <FlagBanner key={row?.rowKey ?? key ?? "none"} row={row} />
       {/* 함께 볼 것 (F19): ±5분 · 같은 대상 · 같은 원본 파일 with counts and keys. */}
       {target && row && headModel ? (
-        <RecordHead model={headModel} target={target} row={row} onOpen={openRecordLocation} />
+        <RecordHead
+          model={repeatsTitle ? { ...headModel, summary: "", target: null, time: null } : headModel}
+          target={target}
+          row={row}
+          onOpen={openRecordLocation}
+        />
       ) : null}
       {target ? <PivotStrip row={row} runId={target.runId} /> : null}
       <ModeTabs modes={modes} active={activeMode} onSelect={selectMode} recordFirst={recordFirst} />

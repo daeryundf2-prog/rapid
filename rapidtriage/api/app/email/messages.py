@@ -11,9 +11,18 @@ from pathlib import Path
 from typing import NamedTuple
 from urllib.parse import urlparse
 
-from ....artifacts.email import attachment_payloads, message_body_parts
+from ....artifacts.email import (
+    attachment_payloads,
+    email_date_to_utc,
+    message_body_parts,
+)
 from ....core.docs import redact_document_text
-from ....core.mail_decoding import MAIL_POLICY, parse_mail_date, part_content
+from ....core.mail_decoding import (
+    MAIL_POLICY,
+    parse_mail_date,
+    part_content,
+    raw_mail_date,
+)
 from ..constants import (
     EMAIL_ATTACHMENT_EXPORT_MAX_BYTES,
     EMAIL_BODY_PREVIEW_CHARS,
@@ -21,6 +30,7 @@ from ..constants import (
     EMAIL_PREVIEW_MESSAGE_LIMIT,
     EMAIL_PREVIEW_MESSAGE_MAX_BYTES,
 )
+from .enclosed import enclosed_files, part_attachment
 
 
 class EmailSource(NamedTuple):
@@ -154,8 +164,14 @@ def summarize_email_message(source: EmailSource, index: int, *, source_path: Pat
     for attachment_index, (part, payload, provenance) in enumerate(
         attachment_payloads(message, raw=source.raw, raw_offset=source.raw_offset), start=1
     ):
+        enclosed = enclosed_files(
+            part_attachment(part.get_filename() or "", part.get_content_type(), payload),
+            attachment_index,
+            message_limit=EMAIL_PREVIEW_MESSAGE_MAX_BYTES,
+        )
         attachments.append(
             {
+                **({"enclosed_attachments": enclosed} if enclosed else {}),
                 "index": attachment_index,
                 "filename": part.get_filename() or "",
                 "content_type": part.get_content_type(),
@@ -186,7 +202,9 @@ def summarize_email_message(source: EmailSource, index: int, *, source_path: Pat
         # A Bcc header survives in the sender's own copy: who else got it is the question a
         # leak case asks first, and the header was parsed away before the viewer saw it.
         "bcc": str(message.get("bcc") or ""),
-        "date": str(message.get("date") or ""),
+        "date": raw_mail_date(message),
+        # WHY: the console converts this UTC timestamp; without an offset the header names no time zone (RFC 5322 3.3).
+        "date_iso": email_date_to_utc(raw_mail_date(message)),
         "message_id": str(message.get("message-id") or ""),
         "in_reply_to": str(message.get("in-reply-to") or ""),
         "references": str(message.get("references") or ""),

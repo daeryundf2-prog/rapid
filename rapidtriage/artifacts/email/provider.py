@@ -4,12 +4,24 @@ from __future__ import annotations
 
 import os
 from collections.abc import Callable, Iterable
+from functools import lru_cache
 from pathlib import Path
 
 from ...core.models import ArtifactRecord
 from .._coverage import isolated_rows
 from .._shared import hashed_source_or_refusal
 from .._walk import iter_evidence_paths
+from ..cloud.constants import (
+    CLOUD_CSV_SUFFIXES,
+    CLOUD_DIRECTORY_SIGNATURE_NAMES,
+    CLOUD_JSON_SUFFIXES,
+)
+from ..cloud.scope import (
+    CloudExportScope,
+    cloud_path_excluded,
+    cloud_scope_for_path,
+    detect_cloud_export_roots,
+)
 from ..email_clients import (
     THUNDERBIRD,
     WINDOWS_LIVE_MAIL,
@@ -49,6 +61,7 @@ class EmailArtifactsProvider:
         # provider; skipping them here keeps one row per message. Only the files that provider actually
         # reads are skipped (its per-root message cap / bounded walk leave the rest to this provider).
         client_owner = client_mail_path_filter(root)
+        in_cloud_export = _cloud_export_filter(root)
         consumed: set[str] | None = None
         undecoded: list[str] = []
         damaged: list[str] = []
@@ -61,7 +74,7 @@ class EmailArtifactsProvider:
                 if os.path.normcase(os.path.normpath(str(path))) in consumed:
                     continue
             for record in isolated_rows(
-                self.name, path, lambda path=path: self._file_rows(root, path, client_owner), subject_ko="메일 파일을"
+                self.name, path, lambda path=path: self._file_rows(root, path, client_owner, in_cloud_export), subject_ko="메일 파일을"
             ):
                 if record.artifact_type == "email-container-inventory":
                     if record.details["status"] != "normalized":
@@ -76,7 +89,7 @@ class EmailArtifactsProvider:
         self.collection_notes = _container_notes(undecoded, damaged, undecoded_msg, damaged_msg)
 
     def _file_rows(
-        self, root: Path, path: Path, client_owner: Callable[[Path], str]
+        self, root: Path, path: Path, client_owner: Callable[[Path], str], in_cloud_export: Callable[[Path], bool]
     ) -> Iterable[ArtifactRecord]:
         if path.is_file() and path.suffix.lower() in {".pst", ".ost"}:
             # WHY: The container digest and its string-inventory prefix come from one read of the PST bytes.
@@ -90,10 +103,13 @@ class EmailArtifactsProvider:
                 yield record
             if not read:
                 yield collect_mail_container(path, source_hashes=source.hashes, blob=source.read())
+        elif path.suffix.lower() == ".mbox" and client_owner(path) == THUNDERBIRD and path.is_file() and is_extensionless_mbox(path):
+            # WHY: Thunderbird keeps a folder named "x.mbox" under that name; the email-clients provider collects it as evidence.
+            return
         elif path.is_file() and path.suffix.lower() in EMAIL_SUFFIXES:
             yield from collect_email_path(path)
         elif path.is_file() and path.suffix.lower() == ".zip":
-            yield from collect_zip_mail(path)
+            yield from collect_zip_mail(path, in_cloud_export=in_cloud_export)
         elif path.is_file() and path.suffix.lower() == ".ics":
             yield from collect_ics_file(path)
         elif path.is_file() and is_maildir_message(path):
@@ -109,6 +125,23 @@ class EmailArtifactsProvider:
             if client_owner(path) == THUNDERBIRD:
                 return
             yield from collect_mbox(path)
+
+
+def _cloud_export_filter(root: Path) -> Callable[[Path], bool]:
+    """Whether a file lies in a cloud export folder; the folders are searched when the first file is asked about."""
+
+    @lru_cache(maxsize=1)
+    def scopes() -> list[CloudExportScope]:
+        wanted = CLOUD_JSON_SUFFIXES | CLOUD_CSV_SUFFIXES
+        files = [
+            path
+            for path in iter_evidence_paths(root, "*")
+            if (path.suffix.lower() in wanted or path.name.lower() in CLOUD_DIRECTORY_SIGNATURE_NAMES)
+            and not cloud_path_excluded(root, path)
+        ]
+        return detect_cloud_export_roots(root, files)
+
+    return lambda path: not cloud_path_excluded(root, path) and cloud_scope_for_path(path, scopes()) is not None
 
 
 def _container_notes(undecoded: list[str], damaged: list[str], undecoded_msg: list[str], damaged_msg: list[str]) -> list[str]:
