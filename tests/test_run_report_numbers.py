@@ -128,7 +128,7 @@ class PlanSectionTests(unittest.TestCase):
             "| 파일 | 카빙 | 건너뜀 | - |  | - |",
             "| 파일 | 썸네일 | 취소 | - | 요청 | - |",
         ])
-        self.assertIn("- 처리 결과: 부분 완료 (태스크 47 · 완료 31 · 일부 2 · 건너뜀 3 · 취소 5 · 실패 6)", lines)
+        self.assertIn("- 처리 결과: 일부 완료 (태스크 47 · 완료 31 · 일부 2 · 건너뜀 3 · 취소 5 · 실패 6)", lines)
 
     def test_failures_alone_still_show_and_a_complete_run_shows_nothing(self) -> None:
         failed = build_plan_section({"outcome": "failed", "counts": {"tasks": {"total": 2, "failed": 1}}, "groups": []})
