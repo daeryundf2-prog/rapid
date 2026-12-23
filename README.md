@@ -255,7 +255,7 @@ MD5, SHA-1, SHA-256과 기존 픽셀 처리 방식을 재현합니다. 오디오
 | ISO/DMG/WIM/SWM | archive image workflow | 암호화/손상 이미지는 limitation |
 | ZIP/TAR archive | bounded extraction/search workflow | 압축폭탄 방어 cap 유지 필요 |
 | SQLite/DB | source preview, table/search sidecar, WAL/SHM 인식 | 대형 DB는 cursor/resume 권장 |
-| 문서 | PDF, Office Open XML, OpenDocument, text/log/config, EML, MBOX 중심 추출. HWP/HWPX 본문도 추출 | HWP/HWPX 추출은 외부 도구와 비교 검증하지 않음. PST/OST/MSG는 bounded inventory 또는 외부 parser workflow와 검증 필요 |
+| 문서 | PDF, Office Open XML, OpenDocument, text/log/config, EML, MBOX, Outlook PST/OST 중심 추출. HWP/HWPX 본문도 추출 | HWP/HWPX 추출은 외부 도구와 비교 검증하지 않음. PST/OST는 내장 판독기로 읽으며 지워진 공간의 메일은 복구하지 않음. MSG는 bounded inventory |
 | 메신저/메일/cloud export | 서비스별 importer taxonomy와 일부 parser | 서비스별 schema/version 검증 필요 |
 
 ## 기능 지도

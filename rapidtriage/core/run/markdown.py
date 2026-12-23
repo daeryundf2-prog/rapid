@@ -125,7 +125,7 @@ def attachment_and_archive_lines(documents: Mapping[str, object]) -> str:
     mailboxes = documents.get("mailboxes")
     if isinstance(mailboxes, Mapping) and mailboxes.get("mailbox_count"):
         lines += (
-            f"\n- Outlook 메일함(PST·OST): {mailboxes['mailbox_count']:,} (안의 메일·일정·연락처 {mailboxes['item_count']:,}개를 문서 후보에 포함,"
+            f"\n- Outlook 메일함(PST·OST, 내장 판독기로 색인): {mailboxes['mailbox_count']:,} (안의 메일·일정·연락처 {mailboxes['item_count']:,}개를 문서 후보에 포함,"
             f" 열지 못한 메일함 {mailboxes['unreadable_count']:,}, 읽지 못한 항목 {mailboxes['unread_item_count']:,},"
             f" 손상이 있는 메일함 {len(mailboxes.get('damaged') or []):,})"
         )

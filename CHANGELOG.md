@@ -4,6 +4,15 @@
 
 ### Added
 
+- Outlook PST and OST files are read without any external tool: ANSI and Unicode PST, and the OST
+  of Outlook 2013 and later. Messages, attachments, embedded mails, calendar items (with changed
+  occurrences), contacts and distribution lists appear as rows, every item and its attached
+  documents are searchable, and a row opens in the viewer as a mail. Each row names the mailbox,
+  folder and node id. Mails that are still stored but in no folder list are marked `orphan`; free
+  space is not searched. Damage costs only the damaged item and is counted and named in the mail
+  container row and the run warnings. `RAPIDTRIAGE_EMAIL_EXTERNAL_TOOLS=1` still switches to an
+  installed pffexport or readpst; the statuses `tool-missing` and `disabled` are gone, and the
+  string inventory (`email-mailbox`) of a PST/OST is written only when the file cannot be read.
 - The viewer finds a word in a whole text file, not only in the 2 MB it shows
   (파일 전체에서 찾기), with progress, cancel and resume; a hit opens in hex at its
   byte offset. `GET /source-search` decodes text files over 2 MB as the viewer

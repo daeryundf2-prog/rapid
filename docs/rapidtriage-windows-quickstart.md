@@ -17,7 +17,7 @@
 
 프로그램 폴더에는 아무것도 저장하지 않습니다. 실행 목록과 사건 DB는 `%LOCALAPPDATA%\RapidTriage`, 확장 기능과 오류 보고서는 `%USERPROFILE%\.rapidtriage`, 분석 결과는 실행할 때 고른 폴더에 남습니다. 새 버전은 새 폴더에 압축 해제하고 옛 폴더를 지우면 됩니다.
 
-오류가 나면 창이 닫히지 않고 원인과 조치를 표시합니다. "이미 실행 중"이라고 나오면 먼저 연 창의 주소를 `#token=` 뒤까지 모두 브라우저에 붙여 넣으세요. OCR(Tesseract)과 PST/OST 변환(pffexport 또는 readpst)은 묶음에 없으므로 필요하면 따로 설치합니다.
+오류가 나면 창이 닫히지 않고 원인과 조치를 표시합니다. "이미 실행 중"이라고 나오면 먼저 연 창의 주소를 `#token=` 뒤까지 모두 브라우저에 붙여 넣으세요. OCR(Tesseract)은 묶음에 없으므로 필요하면 따로 설치합니다. Outlook PST/OST는 따로 설치할 것 없이 읽습니다.
 
 The rest of this guide is for running Rapid from a source checkout.
 

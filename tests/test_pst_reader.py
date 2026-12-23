@@ -440,7 +440,38 @@ class IntegrationTests(PstCase):
         self.assertEqual([event["timestamp"] for event in sent], ["2026-01-05T00:30:00+00:00"])
         self.assertTrue(sent[0]["path"].startswith(f"{path}::"))
         report = (output / "rapidtriage-run-report.md").read_text(encoding="utf-8")
-        self.assertIn("Outlook 메일함(PST·OST): 1 (안의 메일·일정·연락처 2개를 문서 후보에 포함", report)
+        self.assertIn("Outlook 메일함(PST·OST, 내장 판독기로 색인): 1 (안의 메일·일정·연락처 2개를 문서 후보에 포함", report)
+
+    def test_file_routes_serve_a_mailbox_item(self) -> None:
+        from fastapi.testclient import TestClient
+
+        from rapidtriage.api.app import create_app
+        from rapidtriage.core.jobs import RunJobStore
+
+        self.write(self.build())
+        run_dir = self.root.parent / "run"
+        run_dir.mkdir()
+        summary = run_dir / "rapidtriage-run-summary.json"
+        source = {"type": "folder", "source_path": str(self.root), "analysis_root": str(self.root)}
+        fields = {"profile_version": "rapidtriage-run-summary-v1", "mode": "fraud", "root": str(self.root), "output_dir": str(run_dir)}
+        summary.write_text(json.dumps({**fields, "source": source, "outputs": {"summary": str(summary)}}), encoding="utf-8")
+        store = RunJobStore()
+        run = store.import_completed_run(run_dir).run_id
+        client = TestClient(create_app(store, auth_token="t"), headers={"X-RapidTriage-Token": "t"})
+        rows = self.of(list(collect_outlook_container(self.root / "a.pst", environ={})), "email-message")
+        path = f"a.pst::{rows[0]['export_item']}"
+
+        def get(route: str, item: str = path, **params: object):
+            return client.get(f"/api/runs/{run}/{route}", params={"path": item, **params})
+
+        preview = get("source-preview").json()
+        self.assertEqual((preview["preview_type"], preview["email"]["messages"][0]["subject"]), ("email", "견적 송부"))
+        served = get("source-file")
+        self.assertEqual((served.status_code, served.headers["content-type"]), (200, "message/rfc822"))
+        package = get("source-email-attachment", message_index=1, attachment_index=1).json()
+        self.assertEqual(package["hashes"]["sha256"], rows[0]["attachments"][0]["sha256"])
+        self.assertTrue(get("source-search", keyword="본문입니다").json()["matches"])
+        self.assertEqual(get("source-preview", "a.pst::x/0x99").status_code, 422)
 
     def test_the_console_opens_one_item_as_a_mail(self) -> None:
         from fastapi import HTTPException
