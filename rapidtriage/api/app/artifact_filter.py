@@ -13,7 +13,7 @@ from pathlib import Path
 
 from ...core.artifact_profiles import payload_record_count
 from ...core.eventlog_channels import GROUP_LABELS, ChannelFilter
-from .json_rows import Revision, file_revision
+from .json_rows import Revision, file_revision, open_file_revision
 from .jsonl_records import (
     expand_row,
     iter_artifact_records,
@@ -338,7 +338,7 @@ def kind_matches(
     """Cached matches of one kind under ``key`` + the JSONL revision (``None``: the kind has more than
     ``scan_cap`` rows, more matches than the cache keeps, or the file changed during the scan)."""
     try:
-        revision = file_revision(os.stat(records_path))
+        revision = open_file_revision(records_path)
     except OSError:
         return None
     key = (*key, revision)
@@ -393,7 +393,7 @@ def kind_matches(
     else:
         found = KindMatches(records, offsets, ordinals, scanned, revision, profiles, engine)
     try:
-        if file_revision(os.stat(records_path)) != revision:
+        if open_file_revision(records_path) != revision:
             return None  # rewritten while scanned: neither cached nor used
     except OSError:
         return None
