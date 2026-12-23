@@ -217,7 +217,7 @@ def _row_cut_lines(found: RunDisclosures, disclosure: Mapping[str, object], step
     flags = {name: count for name, count in recorded.items() if not _is_scan_cap(name)}
     fields = {name: count for name, count in mapping(disclosure.get("count_fields")).items() if name != "payload_truncated_rows"}
     if len(flags) < len(recorded):
-        # WHY: a scan that stopped early is told by the step's own message; its flag names a file, not a shortened value.
+        # WHY: a scan that stopped early cut the list of evidence rows, not a value inside one; the step's own message says so.
         total = 0
     if flags or fields or total:
         text, unknown = row_cut_sentence({**flags, **{name.replace("_truncated_rows", "_truncated"): count for name, count in fields.items()}}, total)
