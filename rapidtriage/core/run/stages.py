@@ -278,6 +278,7 @@ def _run_artifacts_stage(
         reuse_bindings=bindings,
         # The fingerprint lists the first 5,000 files: a cut list means more than that.
         large_evidence=bool(as_mapping(proof.fingerprint.get("summary")).get("truncated")),
+        memory_cap_bytes=options.effective_memory_cap,
     )
     write_result(scheduler_manifest, paths.scheduler)
     for kind in RUN_PROFILES[options.mode].artifacts_kinds:

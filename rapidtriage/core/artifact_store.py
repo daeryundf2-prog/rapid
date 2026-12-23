@@ -34,10 +34,13 @@ ARTIFACT_RECORD_FIELDS_SOURCE = "details"
 # identical sibling in one output). Content = family, type, parser, source
 # path/offset and the row's details without position/run-volatile keys, so
 # inserting or removing another row never changes an id (r3; the r2 scheme
-# hashed the row position), and without decoder-engine provenance keys (v3;
-# v2 hashed them). See docs/rapidtriage-output-schemas.md.
-ARTIFACT_ID_SCHEME = "content-sha256-v3"
+# hashed the row position), without decoder-engine provenance keys (v3; v2
+# hashed them) and without the host times of an extracted copy (v4; v3 hashed
+# them). See docs/rapidtriage-output-schemas.md.
+ARTIFACT_ID_SCHEME = "content-sha256-v4"
+ARTIFACT_ID_SCHEME_V3 = "content-sha256-v3"
 ARTIFACT_ID_SCHEME_V2 = "content-sha256-v2"
+ARTIFACT_ID_SCHEMES = (ARTIFACT_ID_SCHEME_V2, ARTIFACT_ID_SCHEME_V3, ARTIFACT_ID_SCHEME)
 ARTIFACT_ID_VOLATILE_DETAIL_KEYS = frozenset(
     {
         "source_index",
@@ -65,6 +68,24 @@ ARTIFACT_ID_ENGINE_PROVENANCE_PREFIXES = (
     "native_e01_extract_engine",
     "native_memscan_engine",
 )
+
+
+# WHY: an extracted evidence file keeps its modification time only. The run that extracts it creates the copy, and
+# reading it moves its access time, so two runs of one image never agree on these.
+COPY_HOST_TIME_KEYS: Mapping[str, frozenset[str]] = {
+    "webshell_timeline_correlation": frozenset({"source_accessed_at", "source_metadata_changed_at"}),
+    "file_times": frozenset({"accessed_at", "changed_at"}),
+}
+"""Per block of a row's ``details``: the members that hold the access or creation time of the file that was read."""
+
+
+def without_copy_host_times(details: dict[str, object]) -> dict[str, object]:
+    """``details`` without the times of :data:`COPY_HOST_TIME_KEYS`; the same object when it has none."""
+    for block_name, names in COPY_HOST_TIME_KEYS.items():
+        block = details.get(block_name)
+        if isinstance(block, Mapping):
+            details = {**details, block_name: {key: value for key, value in block.items() if key not in names}}
+    return details
 
 
 def evidence_details(row: Mapping[str, object]) -> object:
@@ -664,7 +685,8 @@ def artifact_content_digest(
     scheme: str = ARTIFACT_ID_SCHEME,
 ) -> str:
     """sha256 over the row content that identifies it (no row position). ``scheme``
-    ``content-sha256-v2`` keeps the decoder-engine provenance keys (ids written before v3)."""
+    ``content-sha256-v3`` keeps the host times of an extracted copy (ids written before v4),
+    ``content-sha256-v2`` also the decoder-engine provenance keys (ids written before v3)."""
     keep_engine_keys = scheme == ARTIFACT_ID_SCHEME_V2
     source = record_core.get("source") if isinstance(record_core.get("source"), Mapping) else {}
     stable_details = {
@@ -673,6 +695,8 @@ def artifact_content_digest(
         if str(key) not in ARTIFACT_ID_VOLATILE_DETAIL_KEYS
         and (keep_engine_keys or not str(key).startswith(ARTIFACT_ID_ENGINE_PROVENANCE_PREFIXES))
     }
+    if scheme == ARTIFACT_ID_SCHEME:
+        stable_details = without_copy_host_times(stable_details)
     material = {
         "family": record_core.get("artifact_family"),
         "type": record_core.get("artifact_type"),
@@ -703,10 +727,10 @@ def rekey_artifact_ids(rows: Iterable[Mapping[str, object]]) -> Iterator[dict[st
     """Per stored row of one output (in output order), its id under each scheme.
 
     ``rows`` are profile-expanded rows of one per-kind output (``iter_artifact_output_rows``).
-    Yields ``row_index``, ``stored_artifact_id``, the ``content-sha256-v2`` and
-    ``content-sha256-v3`` ids (``-N`` suffixes replayed per scheme) and ``stored_matches``: the
+    Yields ``row_index``, ``stored_artifact_id``, the ``content-sha256-v2``, ``-v3`` and
+    ``-v4`` ids (``-N`` suffixes replayed per scheme) and ``stored_matches``: the
     schemes whose id equals the stored one. Rows without an ArtifactRecordV1 are skipped."""
-    allocators = {ARTIFACT_ID_SCHEME_V2: ArtifactIdAllocator(), ARTIFACT_ID_SCHEME: ArtifactIdAllocator()}
+    allocators = {scheme: ArtifactIdAllocator() for scheme in ARTIFACT_ID_SCHEMES}
     for index, row in enumerate(rows):
         record = row.get("artifact_record")
         if not isinstance(record, Mapping):

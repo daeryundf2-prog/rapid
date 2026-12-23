@@ -86,6 +86,7 @@ def collect_artifact_stages(
     collector_options: Mapping[str, Mapping[str, object]] | None = None,
     reuse_bindings: Mapping[str, Mapping[str, str]] | None = None,
     large_evidence: bool = False,
+    memory_cap_bytes: int = 0,
 ) -> tuple[dict[str, tuple[dict[str, object], Path, bool, bool]], dict[str, object]]:
     """Collect artifact kinds on the bounded worker pool.
 
@@ -100,7 +101,8 @@ def collect_artifact_stages(
     it raises (memory cap). With ``reuse_bindings`` (``run_stage_reuse_bindings``)
     a stored output is reused only for the same evidence, input fingerprint
     and options, and every new output is stamped with its binding. Providers of
-    ``large_evidence`` run in worker processes (:func:`worker_process_count`).
+    ``large_evidence`` run in as many worker processes as the PC's memory and
+    ``memory_cap_bytes`` allow (:func:`worker_process_count`).
     """
     artifacts_dir.mkdir(parents=True, exist_ok=True)
     stage = _ArtifactStage(
@@ -114,6 +116,7 @@ def collect_artifact_stages(
         collector_options=collector_options,
         reuse_bindings=reuse_bindings,
         large_evidence=large_evidence,
+        memory_cap_bytes=memory_cap_bytes,
     )
     stage.reuse_or_queue(resume=resume)
     if stage.pending or stage.delta_pending:
@@ -143,6 +146,7 @@ class _ArtifactStage:
         collector_options: Mapping[str, Mapping[str, object]] | None,
         reuse_bindings: Mapping[str, Mapping[str, str]] | None,
         large_evidence: bool,
+        memory_cap_bytes: int,
     ) -> None:
         self.input_root = input_root
         self.kinds = list(kinds)
@@ -153,6 +157,7 @@ class _ArtifactStage:
         self.memory_check = memory_check
         self.reuse_bindings = reuse_bindings
         self.large_evidence = large_evidence
+        self.memory_cap_bytes = memory_cap_bytes
         self.max_workers = artifact_scheduler_workers(kinds)
         self.options_by_kind = dict(collector_options or {})
         # R6 S2: adb backup inner databases are copied under the run output (never the evidence
@@ -203,7 +208,10 @@ class _ArtifactStage:
         # WHY: a delta run keeps threads: its evidence scope is the narrowed delta root, not the run's.
         processes = (
             0 if self.delta_pending
-            else worker_process_count(len(self.pending), self.max_workers, large_evidence=self.large_evidence)
+            else worker_process_count(
+                len(self.pending), self.max_workers,
+                large_evidence=self.large_evidence, memory_cap_bytes=self.memory_cap_bytes,
+            )
         )
         if processes:
             self.use_processes, self.max_workers = True, processes

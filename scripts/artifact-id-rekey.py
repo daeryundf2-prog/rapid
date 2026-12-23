@@ -6,10 +6,11 @@
 # --- How to run ---
 #   python scripts/artifact-id-rekey.py <run dir>/artifacts/rapidtriage-artifacts-<kind>.json [...] > rekey.json
 #
-# Read-only re-key table for `artifact_record.artifact_id` across the content-sha256-v2 ->
-# content-sha256-v3 scheme change (docs/rapidtriage-output-schemas.md). For every stored row it
-# recomputes the id under both schemes and lists the rows whose ids differ (rows that carry
-# decoder-engine provenance keys, `native_*_engine*`), with the scheme(s) the stored id matches.
+# Read-only re-key table for `artifact_record.artifact_id` across the content-sha256-v2 -> -v3 ->
+# -v4 scheme changes (docs/rapidtriage-output-schemas.md). For every stored row it recomputes the
+# id under each scheme and lists the rows whose ids differ (rows that carry decoder-engine
+# provenance keys, `native_*_engine*`, or host times of an extracted copy), with the scheme(s) the
+# stored id matches.
 # Outputs written by builds between PR #113 and the v3 bump say `content-sha256-v2` but hold v3
 # ids; `stored_matches` tells them apart. Rows are read from the JSONL file next to the output
 # (`records_file`) when it is there, so a copied run folder is read, not the folder it was copied
@@ -41,8 +42,7 @@ from rapidtriage.core.artifact_profiles import (
     resolve_records_path,
 )
 from rapidtriage.core.artifact_store import (
-    ARTIFACT_ID_SCHEME,
-    ARTIFACT_ID_SCHEME_V2,
+    ARTIFACT_ID_SCHEMES,
     rekey_artifact_ids,
 )
 
@@ -63,7 +63,7 @@ def rekey_output(path: Path) -> dict[str, object]:
     for entry in rekey_artifact_ids(rows_source):
         rows += 1
         matches["+".join(entry["stored_matches"]) or "none"] += 1
-        if entry[ARTIFACT_ID_SCHEME_V2] != entry[ARTIFACT_ID_SCHEME]:
+        if len({entry[scheme] for scheme in ARTIFACT_ID_SCHEMES}) > 1:
             changed.append(entry)
     return {
         "path": str(path),
@@ -78,7 +78,7 @@ def rekey_output(path: Path) -> dict[str, object]:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Re-key table of artifact ids across content-sha256-v2 and -v3.")
+    parser = argparse.ArgumentParser(description="Re-key table of artifact ids across content-sha256-v2, -v3 and -v4.")
     parser.add_argument("outputs", nargs="+", type=Path, help="per-kind artifacts output files (rapidtriage-artifacts-<kind>.json)")
     args = parser.parse_args(argv)
     missing = [str(path) for path in args.outputs if not path.is_file()]
@@ -87,7 +87,7 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     report = {
         "schema_version": SCHEMA_VERSION,
-        "schemes": [ARTIFACT_ID_SCHEME_V2, ARTIFACT_ID_SCHEME],
+        "schemes": list(ARTIFACT_ID_SCHEMES),
         "outputs": [rekey_output(path) for path in args.outputs],
     }
     print(json.dumps(report, ensure_ascii=False, indent=2))

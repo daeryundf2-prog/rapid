@@ -27,7 +27,11 @@ from typing import TYPE_CHECKING, Any
 
 from .. import collection_index, files, hash_cache
 from ..collection_scope import current_scope
-from .memory import available_memory_bytes, current_memory_rss_bytes
+from .memory import (
+    available_memory_bytes,
+    current_memory_rss_bytes,
+    physical_memory_bytes,
+)
 
 if TYPE_CHECKING:
     from .progress import RunProgress
@@ -35,17 +39,29 @@ if TYPE_CHECKING:
 ARTIFACT_PROCESSES_ENV = "RAPIDTRIAGE_ARTIFACT_PROCESSES"
 
 
-# WHY: measured on the 98,000 files of a Windows 7 image: the peaks of eight workers were 314 to 818 MB and
-# 3.9 GB together with the parent; the rest of the run and the analyst's other programs keep the reserve.
-WORKER_MEMORY_BYTES = 512 * 1024 * 1024
-MEMORY_RESERVE_BYTES = 2 * 1024 * 1024 * 1024
+# WHY: measured on the 98,000 files of a Windows 7 image: the peaks of eight workers were 818, 797, 547, 462,
+# 453, 403, 365 and 314 MB, 520 on average. With 600 MB each and 300 MB for the run itself, the largest of them
+# together stay below the budget: 1.9 of 2 GB with two workers, 3.7 of 4 GB with six.
+WORKER_MEMORY_BYTES = 600 * 1024 * 1024
+RUN_PROCESS_MEMORY_BYTES = 300 * 1024 * 1024
+MINIMUM_RUN_MEMORY_BYTES = 2 * 1024 * 1024 * 1024
 
 
-def worker_process_count(queued: int, limit: int, *, large_evidence: bool) -> int:
+def run_memory_budget_bytes(memory_cap_bytes: int = 0) -> int:
+    """Memory a run may plan to use with its workers: a quarter of the RAM, at least 2 GB, never more than
+    the run's memory cap or what this PC has free now."""
+    budget = max(physical_memory_bytes() // 4, MINIMUM_RUN_MEMORY_BYTES)
+    if memory_cap_bytes > 0:
+        budget = min(budget, memory_cap_bytes)
+    return min(budget, available_memory_bytes())
+
+
+def worker_process_count(queued: int, limit: int, *, large_evidence: bool, memory_cap_bytes: int = 0) -> int:
     """Worker processes for ``queued`` providers, at most ``limit``; 0 collects on threads.
 
     ``RAPIDTRIAGE_ARTIFACT_PROCESSES`` = ``1`` always uses processes, ``0`` never. Unset, processes are used for
-    ``large_evidence`` when free memory allows two or more: starting them takes longer than reading a small folder.
+    ``large_evidence`` when :func:`run_memory_budget_bytes` holds two or more: starting them takes longer than
+    reading a small folder.
     """
     setting = (os.environ.get(ARTIFACT_PROCESSES_ENV) or "").strip()
     # WHY: worker_context needs -P (Python 3.11); older versions collect the evidence on threads. A frozen
@@ -56,7 +72,7 @@ def worker_process_count(queued: int, limit: int, *, large_evidence: bool) -> in
         return min(limit, queued)
     if not large_evidence:
         return 0
-    affordable = (available_memory_bytes() - MEMORY_RESERVE_BYTES) // WORKER_MEMORY_BYTES
+    affordable = (run_memory_budget_bytes(memory_cap_bytes) - RUN_PROCESS_MEMORY_BYTES) // WORKER_MEMORY_BYTES
     workers = min(limit, queued, affordable)
     return workers if workers >= 2 else 0
 

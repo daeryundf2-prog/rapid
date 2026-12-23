@@ -553,6 +553,13 @@
   poster leaves a placeholder without downloading the full video (#149, #151).
 - README starts with a Korean section for analysts. The English guide no longer describes screens
   that were removed.
+- A run on a disk image takes less time, with the same rows. On evidence with more than 5,000 files the
+  collectors run in several worker processes; their number follows the memory of the PC (two with 8 GB, six
+  with 16 GB) and the memory cap. `RAPIDTRIAGE_ARTIFACT_PROCESSES=0` keeps them in one process, `1` always
+  uses workers. A collector whose worker process crashes is reported as failed; the others finish.
+- Web shell candidates and KakaoTalk memory dump rows keep their `artifact_id` when the same image is run
+  again, and a decision on them carries over: the access and creation time of the extracted copy no longer
+  count (`content-sha256-v4`). Other rows keep their id; decisions of earlier runs still match.
 - Common row and viewer actions, including citation copying, remain on the first menu
   level. Advanced actions open a submenu that retains the same target. The search
   field, tree filter, help and run controls identify their scope (#148). Artifact
