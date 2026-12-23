@@ -73,7 +73,7 @@ class GoogleDriveLogTests(unittest.TestCase):
         self.assertEqual(upload["item_path"], "C:\\Users\\kim\\Google Drive\\견적.xlsx")
         self.assertEqual((upload["timestamp"], upload["timestamp_kind"]), ("2024-05-02T01:30:08.250000+00:00", "cloud-upload"))
         self.assertEqual((upload["size"], upload["modified_at"]), (2048, "2024-05-01T07:53:20.500000+00:00"))
-        self.assertEqual((upload["content_hash"], upload["item_id"]), (MD5, "0Bdoc-1"))
+        self.assertEqual((upload["content_hash"], upload["item_id"], upload["file_name"]), (MD5, "0Bdoc-1", "견적.xlsx"))
         self.assertEqual((upload["mft_entry"], upload["mft_sequence"], upload["actor"]), (4242, 3, "kim@example.com"))
         self.assertEqual(deleted["timestamp"], "2024-05-03T12:00:00.250000+00:00")
         self.assertEqual(deleted["content_hash"], MD5)

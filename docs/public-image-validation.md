@@ -414,3 +414,20 @@ The CFReDS answer sheet lists 12 e-mails for this OST. Rapid shows 11 of them in
 Cyclic encoding, damaged files and Korean code page 949 strings are covered by synthetic mailboxes only (`tests/pst_builder.py`): no public sample with them was found.
 
 A generated Unicode mailbox of 25,000 messages (318 MB, 3,000 attachments) took 43 s for the rows with a peak of 68 MB (65 MB before the read), and 74 s for the document stage with a peak of 101 MB (its list holds one entry per item), on Windows with Python 3.12 and one thread.
+
+## Mail copies in the Windows Search index and the Google Drive log
+
+On 2026-12-23 `Windows.edb` and `sync_log.log` of the CFReDS Data Leakage PC image (extracted with Sleuth Kit `icat`) were read and compared with the published answers and with a second reader.
+
+| Check | Before | After |
+| --- | ---: | ---: |
+| Published e-mails that exist only in `Windows.edb`, with subject, sent time and body | 0 of 4 | 4 of 4 |
+| Published Google Drive answers in parsed rows (account, two deleted files) | 0 of 3 | 3 of 3 |
+| Index mail items decoded (17 messages, 1 attachment) | 0 | 18 of 18 |
+| Values of those items equal to dissect.esedb 3.18 with a separate unpacking of the summary | - | 280 of 280 |
+
+- The index also holds `It's me`, the published mail that the OST reader does not list because it is only in unallocated space of the OST. Twelve mails are in both places.
+- The answer sheet gives sender addresses that the index does not store: received mails carry the Exchange directory name instead.
+- The answer sheet swaps the modified times of the two deleted files. The log lines it quotes give 2015-01-29 20:35:14 UTC for `happy_holiday.jpg` and 2015-01-30 16:49:20 UTC for `do_u_wanna_build_a_snow_man.mp3`; Rapid follows the log.
+- Property values of later indexes were compared with the reports in the SIDR repository (Apache-2.0): 19,175 of 19,175 for its Windows 11 `Windows.db`, 6,972 of 6,973 for its Windows 10 `Windows.edb`. The one difference is a summary cut in the middle of a character pair: SIDR writes a replacement character, Rapid the two bytes. Neither index holds mail, so mail rows of these versions are covered by synthetic tests only.
+- The log reader was also run on the Backup and Sync 3.38 log of the plaso repository (Apache-2.0): 17 events, no line in an unknown format.

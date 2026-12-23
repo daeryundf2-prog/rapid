@@ -392,6 +392,7 @@ def _event_row(
         timestamp=line.moment,
         timestamp_kind=_TIMESTAMP_KINDS.get(state_name, f"cloud-{operation}"),
         sync_state=state_name,
+        file_name=re.split(r"[\\/]", str(fields.get("item_path") or ""))[-1],
         log_strings=[line.text[:MAX_LOG_TEXT]],
         bulk_rule_eligible=operation == "upload" and state_name == STATE_COMPLETED and fields.get("is_folder") is not True,
         risk_flags=[f"cloud-sync-{operation}"],
