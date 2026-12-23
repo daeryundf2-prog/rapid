@@ -13,6 +13,7 @@ from ..case import load_case_payload
 from ..case_report import build_case_report_markdown, write_case_report_exports
 from ..docs import write_result
 from ..hash_cache import compute_hashes_fresh
+from ..moved_run import evidence_locator
 from ..submission import (
     REPORT_MAX_ITEMS,
     build_submission_manifest,
@@ -113,6 +114,8 @@ def build_submission_bundle(
     history_dir: Path | None = None,
     run_summary: Mapping[str, object] | None = None,
     run_audit: Mapping[str, object] | None = None,
+    report_details: Mapping[str, object] | None = None,
+    intake_evidence: Mapping[str, object] | None = None,
 ) -> dict[str, object]:
     """Reviewer bundle of the case's report candidates.
 
@@ -122,7 +125,8 @@ def build_submission_bundle(
     manifest cannot carry stops the bundle (:class:`BundleError`).
 
     ``run_summary`` and ``run_audit`` are the records of the run the evidence came from; without
-    them the report states tool, source and processing limits as unknown.
+    them the report states tool, source and processing limits as unknown. ``report_details`` and
+    ``intake_evidence`` fill the report cover and the acquisition hash (:func:`build_case_report_markdown`).
 
     ``generated_by`` (the web server's actor) is recorded in the bundle audit and
     manifests. With ``history_dir`` an existing bundle folder and archive move into
@@ -137,6 +141,7 @@ def build_submission_bundle(
         allowed_roots=allowed_roots,
         include_all=include_all,
         max_items=max_items,
+        locate=evidence_locator(run_summary) if run_summary else str,
     )
     missing = missing_submission_message(manifest)
     if missing:
@@ -166,12 +171,13 @@ def build_submission_bundle(
         run_audit=run_audit,
         case_payload=case_payload,
         submission_manifest=manifest,
-        metadata={"title": title or case_payload.get("title") or "디지털 증거 검토 번들"},
+        metadata={**(report_details or {}), "title": title},
+        intake_evidence=intake_evidence,
         attachments=BUNDLE_MEMBERS,
         attachments_note=BUNDLE_CONTENT_NOTE,
     )
     report_exports = write_case_report_exports(report_markdown, report_path, generated_by=generated_by)
-    reviewer_path.write_text(render_reviewer_html(manifest, selected, report_markdown), encoding="utf-8")
+    reviewer_path.write_text(render_reviewer_html(manifest, run_summary or {}), encoding="utf-8")
     outputs = {
         "manifest": str(manifest_path),
         "selected_evidence": str(selected_path),

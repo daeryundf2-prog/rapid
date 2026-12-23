@@ -344,7 +344,8 @@ class RunControlPipelineTests(unittest.TestCase):
         checkpoints = load_json(self.output_dir / "rapidtriage-run-checkpoints.json")
         rows = {row["stage"]: row for row in checkpoints["checkpoints"]}
         self.assertEqual(rows["artifacts-email"]["status"], "skipped")
-        self.assertIn("끝까지 처리하지 못한 단계", (self.output_dir / "rapidtriage-run-report.md").read_text(encoding="utf-8"))
+        report = (self.output_dir / "rapidtriage-run-report.md").read_text(encoding="utf-8")
+        self.assertRegex(report.partition("### 실행하지 않은 처리")[2], r"이메일.*: 실행하기 전에 제외한 항목입니다\.")
         self.assertEqual(find_task(plan, "image-extract")["status"], "skipped")
         self.assertEqual(find_task(plan, "image-extract")["reason"], "폴더 입력")
         self.assertEqual(load_json(self.output_dir / RUN_PROGRESS_FILE_NAME)["status"], "completed")

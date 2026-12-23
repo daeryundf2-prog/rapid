@@ -18,8 +18,8 @@ from rapidtriage.api.app import create_app
 from rapidtriage.artifacts import get_artifact_collector
 from rapidtriage.cli import main
 from rapidtriage.core.case_db import CaseDatabase
+from rapidtriage.core.case_report import build_case_report_markdown
 from rapidtriage.core.jobs import RunJobStore
-from rapidtriage.core.report_run_record import incomplete_step_lines
 from rapidtriage.core.report_text import message_text
 from rapidtriage.core.run import run_triage_mode
 from rapidtriage.core.run.plan import find_task, plan_outcome, settled_run_plan
@@ -76,8 +76,8 @@ class RunOutcomeTests(unittest.TestCase):
         summary = self.run_stages(failing_browser())
         self.assertEqual(summary["plan"]["outcome"], "partial")
         report = (self.output / "rapidtriage-run-report.md").read_text(encoding="utf-8")
-        self.assertIn(f"- 처리 결과: 일부 완료. {BROWSER_LOST}", report)
-        self.assertRegex(report, r"\| 웹·브라우저 \| [^|]+ \| 실패 \|")
+        self.assertIn(f"| 처리 결과 | 일부 완료. {BROWSER_LOST} |", report)
+        self.assertRegex(report, r"\| 브라우저[^|]* \| [^|]*(?:실패|읽지 못함)[^|]* \|")
 
         imported = self.store().import_completed_run(self.output)
         reopened = self.store().get(imported.run_id)
@@ -98,7 +98,7 @@ class RunOutcomeTests(unittest.TestCase):
         self.assertEqual(groups["step-failed"]["items"][0]["message"], "저장할 드라이브의 공간이 부족합니다 (OperationalError)")
         task = find_task(client.get(f"/api/runs/{run_id}/plan").json(), "persist")
         self.assertEqual((task["status"], task["message"]), ("failed", "저장할 드라이브의 공간이 부족합니다 (OperationalError)"))
-        self.assertIn("케이스 DB", "\n".join(incomplete_step_lines(summary)))
+        self.assertRegex(build_case_report_markdown(run_summary=summary, case_payload={}, submission_manifest={}), r"케이스 DB: 끝까지 처리하지 못했습니다\. .*공간이 부족합니다")
 
     def test_a_failed_analysis_stage_is_a_failed_task_also_in_records_that_called_it_completed(self) -> None:
         summary = self.run_stages(mock.patch.object(triage_stage, "TriageInputs", side_effect=RuntimeError("synthetic")))
@@ -164,7 +164,11 @@ class RunOutcomeTests(unittest.TestCase):
 
     def test_the_case_report_states_the_outcome(self) -> None:
         summary = self.run_stages(failing_browser())
-        self.assertIn(f"- 처리 결과: 일부 완료. {BROWSER_LOST}", "\n".join(incomplete_step_lines(summary)))
+        self.assertIn("브라우저", limits_of(build_case_report_markdown(run_summary=summary, case_payload={}, submission_manifest={})))
+
+
+def limits_of(report: str) -> str:
+    return report.partition("### 결과에 영향을 주는 것")[2].partition("###")[0]
 
 
 class RecordedMessageTests(unittest.TestCase):

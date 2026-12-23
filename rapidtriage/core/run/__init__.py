@@ -60,7 +60,6 @@ from ..incremental import (
 from ..indicators import build_indicator_summary
 from ..input_root import InputRoot, derive_child_input_root, resolve_input_root
 from ..native_engines import engine_statuses, package_source_identity
-from ..reporting import build_run_report_context, render_run_markdown_report
 from ..rules import RuleSet, summarize_payload_annotations
 from ..run_workflow import build_run_workflow_contract
 from ..silent_failure import build_silent_failure_report
@@ -163,9 +162,6 @@ from .incremental_indexing import (
     refresh_incremental_fingerprint_manifest,
 )
 from .input_preparation import image_extract_reporter, prepare_run_input_root
-from .markdown import (
-    build_markdown_report,
-)
 from .memory import (
     build_memory_cap_trusted_diff,
     current_memory_rss_bytes,
@@ -364,7 +360,6 @@ __all__ = [
     "build_indicator_summary",
     "build_manifest",
     "build_manifest_summary",
-    "build_markdown_report",
     "build_memory_cap_trusted_diff",
     "build_parser_crash_isolation_ledger",
     "build_parser_crash_trusted_diff",
@@ -374,7 +369,6 @@ __all__ = [
     "build_raw_split_integrated_workflow_manifest",
     "build_run_evidence_identity",
     "build_run_input_fingerprint",
-    "build_run_report_context",
     "build_run_source_record",
     "build_run_summary",
     "build_run_workflow_contract",
@@ -476,7 +470,6 @@ __all__ = [
     "read_run_progress",
     "record_run_checkpoint",
     "refresh_incremental_fingerprint_manifest",
-    "render_run_markdown_report",
     "resolve_input_root",
     "resolve_memory_cap_bytes",
     "resolve_scan_root",

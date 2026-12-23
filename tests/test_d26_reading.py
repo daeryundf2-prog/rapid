@@ -134,8 +134,7 @@ class D26ReadingRunTests(unittest.TestCase):
         expected = "로그온 성공(4624): 활성 2건 (유형 2: 1건, 유형 10: 1건) / 복원 후보 1건 (유형 10: 1건)"
         self.assertIn(expected, self.run_report)
         self.assertIn(expected, self.timeline_report)
-        self.assertIn("레코드 상태: 복원 후보(slack-recovered), 시각: 2026-11-20T06:00:00+00:00", self.run_report)
-        self.assertIn("레코드 상태: 활성, 시각: 2026-11-20T06:08:00+00:00", self.run_report)
+        self.assertRegex(self.timeline_report, r"2026-11-20T06:00:00\S* \[event\] .*slack-recovered, 활성 레코드 아님")
 
     # --- SetupAPI -------------------------------------------------------------
 
@@ -154,13 +153,14 @@ class D26ReadingRunTests(unittest.TestCase):
         self.assertNotIn(
             "usb-setupapi-device-install-candidate", self.timeline["summary"]["unmapped_artifact_type_counts"]
         )
-        self.assertIn("`2026-11-20T15:10:00` (시간대 미확정", self.run_report)
+        self.assertIn("시간대를 알 수 없는 현지 시각 2건은 바꾸지 않고", self.run_report)
         self.assertIn("시간대 표기 `local-unknown` (시간대 미확정", self.timeline_report)
         self.assertNotIn("15:10:00+09:00", self.run_report + self.timeline_report)
         self.assertNotIn("15:10:00+00:00", self.run_report + self.timeline_report)
 
     def test_reports_count_artifact_rows_left_off_the_timeline(self) -> None:
-        self.assertIn("- 타임라인 미반영 아티팩트 행: 매핑 없음 2건 (windows-control-set 1, windows-user-profile 1)", self.run_report)
+        self.assertIn("타임라인에 아직 연결되지 않은 기록이 2건 있습니다", self.run_report)
+        self.assertIn("`windows-control-set 1`, `windows-user-profile 1`", self.run_report.partition("### 내부 코드")[2])
         self.assertIn("- 타임라인 미반영 아티팩트 행: 매핑 없음 2건", self.timeline_report)
         # SetupAPI 설치 시각은 오프셋 없는 현지 벽시계라 시간대 미확정으로 센다. 장치별로 묶은
         # usb-setupapi-device 행이 타임라인에 오르면서 하나 늘었다(timeline.py 의 같은 이름 항목).
@@ -181,9 +181,8 @@ class D26ReadingRunTests(unittest.TestCase):
         }
         self.assertIn("C:\\docs\\draft.txt — 대응 $R 본문 있음: $R000026.txt", summaries["$I000026.txt"])
         self.assertIn("C:\\docs\\missing.txt — 대응 본문 없음", summaries["$I000027.txt"])
-        for report in (self.run_report, self.timeline_report):
-            self.assertIn("휴지통($I) 항목: 2건 — 대응 $R 본문 있음 1건, 대응 본문 없음 1건", report)
-        self.assertIn("$I000027.txt` — 대응 본문 없음", self.run_report)
+        self.assertIn("휴지통($I) 항목: 2건 — 대응 $R 본문 있음 1건, 대응 본문 없음 1건", self.timeline_report)
+        self.assertIn("휴지통($I) 항목: 2건. 대응 $R 본문 있음 1건, 대응 본문 없음 1건", self.run_report)
 
 
 class D26BookmarkRecordStateTests(unittest.TestCase):
@@ -209,8 +208,12 @@ class D26BookmarkRecordStateTests(unittest.TestCase):
                 ]
             },
         )
-        self.assertIn("- 기록 시각: `2026-11-20T06:08:00+00:00` (레코드 상태: 활성)", markdown)
-        self.assertIn("- 기록 시각: `2026-11-20T06:00:00+00:00` (레코드 상태: 복원 후보 `slack-recovered`", markdown)
+        recovered, live = markdown.partition("## 3. 한계")[0].split("\n### 2.")[1:]
+        self.assertIn("2026-11-20 15:00:00 (KST, UTC+09:00) / 2026-11-20 06:00:00 (UTC)", recovered)
+        self.assertRegex(recovered, r"\| 상태 \| .*복원")
+        self.assertIn("2026-11-20 15:08:00 (KST, UTC+09:00) / 2026-11-20 06:08:00 (UTC)", live)
+        self.assertNotIn("복원", live)
+        self.assertRegex(markdown, r"1건은 비활성 영역에서 복원한 후보 기록입니다")
 
 
 if __name__ == "__main__":

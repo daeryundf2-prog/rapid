@@ -42,13 +42,13 @@ from rapidtriage.core.filetime import (
 )
 from rapidtriage.core.indicators import build_indicator_summary
 from rapidtriage.core.run.checkpoints import refresh_checkpoint_output_state
-from rapidtriage.core.run.markdown import apply_report_disclosures
 from rapidtriage.core.run.persist import legacy_run_case_ids, run_case_id
 from rapidtriage.core.run.steps import (
     apply_silent_failure_verdicts,
     build_step_rows,
     collect_cap_disclosures,
 )
+from rapidtriage.core.run_report import build_run_report
 from rapidtriage.core.timeline import (
     TimelineStats,
     extract_artifact_events,
@@ -594,19 +594,18 @@ class StepWarningTests(unittest.TestCase):
         self.assertEqual(collect_cap_disclosures({"summary": {"a": {"b_truncated": True}}, "candidates": [{"x_truncated": True}]}), ["summary.a.b_truncated"])
 
     def test_report_disclosures_and_checkpoint_refresh(self) -> None:
-        markdown = "# r\n\n- 문서 키워드 일치: 3\n- 파일 후보: 2\n\n## 처리 설정\n\n- 읽기 전용 실행: 예\n"
         summary = {"disclosures": {"documents": {"candidate_count": 9, "indexed_with_text_count": 7, "encrypted_count": 1},
                                    "missing_tools": {"yara": {"available": False, "note": "YARA 없음"}},
                                    "caps": {"files": ["summary.fuzzy_text_duplicates_truncated"]},
                                    "acquisition_copy_note": "사본 시각 설명",
                                    "timezone": {"evidence_timezone": {"name": "Korea Standard Time", "utc_offset": "+09:00"}}}}
-        text = apply_report_disclosures(markdown, summary)
-        self.assertNotIn("- 문서 키워드 일치: 3", text)
-        self.assertIn("문서 후보: 9", text)
-        self.assertLess(text.index("## 처리 한계"), text.index("## 처리 설정"))
-        self.assertIn("YARA 없음", text)
-        self.assertIn("Korea Standard Time", text)
-        self.assertIn("fuzzy_text_duplicates_truncated", text)
+        text = build_run_report(summary)
+        self.assertIn("| 문서 | 9건 (본문 색인 7건, 색인 못 함 2건) |", text)
+        self.assertLess(text.index("결과에 영향을 주는 것"), text.index("처리 설정"))
+        self.assertIn("YARA", text)
+        self.assertIn("표준시(KST, UTC+09:00)", text)
+        self.assertIn("내용이 비슷한 문서", text)
+        self.assertNotIn("fuzzy_text_duplicates_truncated", text)
         with tempfile.TemporaryDirectory() as tmp:
             output = Path(tmp) / "out.json"
             stale = {"stage": "files", "status": "completed", "output": str(output), "exists": False, "size_bytes": None, "reused": False}

@@ -714,6 +714,18 @@
   13 px, titles step 14, 18 and 24 px (`--fs-table`, `--fs-figure` added),
   the dark surfaces are further apart and input borders are at least 3:1
   (`frontend/src/tokens/tokens.test.ts`, `components/VerdictGlyph.test.tsx`).
+- Case reports read like a report. They name the evidence, then list the findings by time or tag, each with its
+  place inside the evidence, KST and UTC times, state, key values, excerpt or picture, verdict and citation, then
+  the limits that bear on them and an empty conclusion. Processing record, program, every recorded limit, hashes
+  and file locations are in appendices. An empty cover field is a blank line, filled from the case when it has a
+  value. Limits are Korean sentences; a key without one is listed as 내부 코드 in the appendix. The automatic run
+  report and the page of the reviewer bundle follow the same layout.
+
+- Report files print properly: A4 with the case number, report number and page count on every page, table headers
+  that repeat, headings and pictures that stay with their table, and Korean fonts inside the PDF. The Word file
+  uses styles, so it can be edited as a whole. The export dialog offers PDF first and always asks for the
+  organisation and the client.
+
 - Console frame and small screens (design overhaul ②, F23/F24/F29): no stage
   rail before a case is open; on the timeline and search the evidence tree
   starts folded to a 36 px strip that names the current location
@@ -1529,6 +1541,13 @@
   thumbnail formats. A decode or decompression-bomb failure stays local to the image.
   Both Pillow paths scale 16-bit grayscale before color signatures and average
   hashes are calculated (#116, #128).
+- A mail in an Outlook mailbox, a file in an archive and a `Zone.Identifier` stream can be put in a report. They
+  are cited by the file that holds them, with its hash; before, one such row stopped the whole report. It also
+  works after the run folder was moved.
+
+- 누락 위험 점검 no longer reports missing execution records for a folder that only has `system` inside a file or
+  folder name.
+
 - Indexed search in a case with multiple acquisitions binds each run to its
   `run.imported` event, evidence source and output files. When an older import
   cannot establish that link, search scans the run's own outputs. The console

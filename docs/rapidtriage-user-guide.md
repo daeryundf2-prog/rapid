@@ -572,14 +572,15 @@ That export keeps review citations, target citations, parser/source/hash context
 If a report candidate was reviewed from `source-read --json`, the export also keeps the structured source-viewer citation package, locator, source hash, and snippet hash beside the report item and citation-index row.
 The report citation manager also emits `report_citation_report_grade_validation_plan`. It shows which citation-manager pieces are internally ready for report drafting, such as review/source citation pairs, copy-safe citation strings, row hashes, source locators, source-reference coverage, and the citation-index manifest, and which pieces still block court/exhibit wording, such as source-hash/parser-version completeness, trusted citation-index diff, exhibit numbering UI, jurisdiction template review, and reviewer signoff corpus.
 
-The console's 보고서 내보내기… always writes the `legal-handoff` template. Other templates are available through the API (`template` of `POST /api/runs/{run_id}/case-report`):
+The console's 보고서 내보내기… offers these templates, which the API takes as `template` of `POST /api/runs/{run_id}/case-report`:
 
-- `legal-handoff` (법률 검토용): balanced narrative plus hashes.
-- `executive-summary` (요약 보고서): shorter decision-maker framing with evidence details.
-- `technical-appendix` (기술 부록 포함): includes processing warning context.
-- `hash-only` (해시 목록): focuses on submission evidence hashes.
+- `legal-handoff` (법률 검토용, default): every finding with its place in the evidence, times, key values, excerpt and verdict.
+- `executive-summary` (요약 보고서): the same findings without key values and excerpts.
+- `technical-appendix` (기술 부록 포함): adds settings, engines and the output file of each step.
+- `hash-only` (해시 목록): the evidence, the file hashes and the processing record, without verdicts and notes.
+- `korean-expert` (감정서 초안): the order of a Korean expert appraisal, with blanks for what the examiner must write.
 
-The reports are written in Korean. The code of a step or output stands in parentheses after its Korean name, so its row can be found in the JSON outputs, which keep the codes.
+The reports are written in Korean: evidence, findings, limits and an empty conclusion, then the appendices. Times are in KST with UTC beside them, and the location of files on the examiner's computer is only in the last appendix. A key the program recorded without a Korean text is listed under 내부 코드 (internal codes) in the appendix of processing limits. An empty case number, examiner, organisation or client is filled from the case the run belongs to and otherwise stays a blank line; the examiner falls back to the reviewer of the findings.
 
 ### Undoing a verdict (`Z`)
 
@@ -718,7 +719,7 @@ rapidtriage report-numbers ./rapidtriage-case-report.md --case ./rapidtriage-cas
   --manifest ./rapidtriage-submission-manifest.json --run-summary ./rapidtriage-run-summary.json
 ```
 
-Count and size lines the generator writes from records (`검토 항목 수`, `보고서 포함 후보 수`, `해시 산출 항목 수`, `해시 산출 제외 항목 수`, the Korean template's equivalents, `처리 경고 수`, and each evidence item's `크기: N바이트`) must equal their record; any difference prints the line, the record path and the recorded value and exits 1. A record a line needs but that was not given makes the verdict `incomplete`. Every other number in the prose (scope, conclusion, analyst notes) is listed as `typed` when no value of the given records shows as that number, for a person to check by hand; `recorded` only means some record value matches and can be a coincidence. Code spans (paths, hashes, IDs), dates and times, heading numbers, bare years and bare single digits are not listed. `--json` prints the full result.
+Count and size lines the generator writes from records (`검토 항목 수`, `보고서 포함 항목 수`, `해시 산출 항목 수`, `해시 산출 제외 항목 수`, `처리 경고 수`, and the `크기` of each finding, matched by its `인용 번호`; the line forms of earlier reports are read too) must equal their record; any difference prints the line, the record path and the recorded value and exits 1. A record a line needs but that was not given makes the verdict `incomplete`. Every other number in the prose (scope, conclusion, analyst notes) is listed as `typed` when no value of the given records shows as that number, for a person to check by hand; `recorded` only means some record value matches and can be a coincidence. Code spans (paths, hashes, IDs), dates and times, heading numbers, bare years and bare single digits are not listed. `--json` prints the full result.
 
 ## Security Notes
 

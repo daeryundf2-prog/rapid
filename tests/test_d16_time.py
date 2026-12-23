@@ -45,6 +45,7 @@ from rapidtriage.core.timeline import (
     write_timeline_result,
 )
 from rapidtriage.core.timeline_export import build_unified_timeline_export
+from tests.report_pdf_reader import ReadPdf
 from tests.test_d12_eventlog import START, collect, finalized, session_event
 from tests.test_parser_quality_eventlog import EvtxWriter, filetime
 from tests.test_parser_quality_registry import HiveWriter, Key, dword
@@ -90,9 +91,7 @@ def _docx_text(path: Path) -> str:
 
 
 def _pdf_text(path: Path) -> str:
-    return "".join(
-        bytes.fromhex(chunk.decode()).decode("utf-16-be") for chunk in re.findall(rb"<([A-F0-9]+)> Tj", path.read_bytes())
-    )
+    return ReadPdf(path.read_bytes()).text
 
 
 def _write_evtx(root: Path, events: list) -> Path:

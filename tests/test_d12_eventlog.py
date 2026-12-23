@@ -29,7 +29,6 @@ from rapidtriage.artifacts.windows.eventlog import (
     build_evtx_trusted_tool_record_diff,
 )
 from rapidtriage.core.filetime import event_timestamp_utc_ticks
-from rapidtriage.core.reporting import REPORT_DECISION_LIMIT, report_decision_lines
 from tests.test_parser_quality_eventlog import (
     SECURITY,
     Event,
@@ -348,22 +347,6 @@ class DeclaredChunkRangeTests(unittest.TestCase):
         self.assertEqual(row["native_missing_declared_chunk_count"], 0)
         self.assertEqual(row["native_short_active_chunk_count"], 1)
         self.assertEqual(row["native_missing_declared_byte_count"], CHUNK - 2048)
-
-
-class RunReportDecisionCapTests(unittest.TestCase):
-    """A truncation warning adds a processing decision; the report's 30-row cap must still show
-    skips and warnings ahead of informational notices and count what it leaves out."""
-
-    def test_notices_never_push_out_skips_or_loss_warnings(self) -> None:
-        notices = [f"수집기 {index} [알림]: 폴더 없음" for index in range(40)]
-        warning = "이벤트 로그 [경고]: eventlog-file.native_records_truncated 1"
-        skipped = "문서 추출: 건너뜀"
-        lines = report_decision_lines([*notices[:20], warning, *notices[20:], skipped])
-        self.assertIn(f"- {warning}", lines)
-        self.assertIn(f"- {skipped}", lines)
-        self.assertEqual(len(lines), REPORT_DECISION_LIMIT + 1)
-        self.assertIn("나머지 12건은 표시하지 않음", lines[-1])
-        self.assertEqual(report_decision_lines(["a", "b"]), ["- a", "- b"])
 
 
 if __name__ == "__main__":

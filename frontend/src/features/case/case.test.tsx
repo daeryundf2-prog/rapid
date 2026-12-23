@@ -348,21 +348,23 @@ describe("ReportDialog / export commands", () => {
         ],
       },
       "POST /api/runs/r1/case-report": { report_path: "/o/r.md", exports: {} },
-      "GET /api/runs/r1/case-report/file/html": new Response("x", { status: 200 }),
+      "GET /api/runs/r1/case-report/file/pdf": new Response("x", { status: 200 }),
     });
     URL.createObjectURL = vi.fn(() => "blob:x");
     URL.revokeObjectURL = vi.fn();
     renderWithQuery(<ReportDialog runId="r1" runIsActive={false} onClose={() => undefined} />);
     await screen.findByText("검토용 초안");
-    expect(screen.queryByLabelText(/감정기관/)).toBeNull();
+    fireEvent.change(screen.getByLabelText(/의뢰인/), { target: { value: "합성 의뢰인" } });
+    expect(screen.getByLabelText(/소속 기관/)).toBeTruthy();
     fireEvent.change(screen.getByLabelText("보고서 양식"), { target: { value: "korean-expert" } });
     expect(screen.getByTestId("report-template-limits").textContent).toContain("서명 전에는 효력 없음");
-    fireEvent.change(screen.getByLabelText(/감정기관/), { target: { value: "합성 기관" } });
+    fireEvent.change(screen.getByLabelText(/감정 기관/), { target: { value: "합성 기관" } });
     fireEvent.click(screen.getByRole("button", { name: "내보내기" }));
-    await waitFor(() => expect(calls.some((c) => c.url.endsWith("/case-report/file/html"))).toBe(true));
+    await waitFor(() => expect(calls.some((c) => c.url.endsWith("/case-report/file/pdf"))).toBe(true));
     expect(calls.find((c) => c.method === "POST")?.body).toMatchObject({
       template: "korean-expert",
       organization: "합성 기관",
+      requester: "합성 의뢰인",
     });
   });
 

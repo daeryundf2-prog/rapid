@@ -25,7 +25,6 @@ from .constants import PARALLEL_PARSER_SCHEDULER_GAP_ID
 from .feed_archive import FEED_CHANGED_NOTE, verified_feed_outputs
 from .input_preparation import ImageExtraction, image_metadata_output
 from .input_proof import InputProof
-from .markdown import build_markdown_report
 from .memory import memory_cap_source
 from .preview_sandbox import build_preview_sandbox_run_policy_manifest
 from .progress import RUN_PROGRESS_FILE_NAME
@@ -178,14 +177,15 @@ def run_report_stage(
     )
     if isinstance(memory_cap_manifest, Mapping):
         write_result(dict(memory_cap_manifest), paths.memory_cap_ledger)
+    # WHY: function-local, because the report reads the plan of this package to word what the artifact steps left out.
+    from ..run_report import build_run_report
+
     paths.report.write_text(
-        build_markdown_report(
+        build_run_report(
             summary_payload,
             docs_payload=results.docs,
-            files_payload=results.files,
             docs_extract_payload=results.docs_extract,
             files_extract_payload=results.files_extract,
-            artifact_payloads=results.artifacts,
             timeline_payload=results.timeline,
             indicators_payload=results.indicators,
         ),
