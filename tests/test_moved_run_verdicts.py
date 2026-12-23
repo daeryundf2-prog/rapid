@@ -18,6 +18,7 @@ from rapidtriage.core.case_db.run_case import find_run_case
 from rapidtriage.core.jobs import RunJobStore
 from rapidtriage.core.run import run_triage_mode
 from rapidtriage.core.run.persist import CASE_DB_FILE_NAME
+from rapidtriage.core.run_validation import attach_validation_diff_outputs
 from tests import crash_log_sandbox  # noqa: F401 - crash reports stay in a temp dir
 
 SUMMARY_NAME = "rapidtriage-run-summary.json"
@@ -165,14 +166,29 @@ class MovedRunVerdictTests(unittest.TestCase):
         self.assertEqual((counts["case_id"], counts["by_status"]), ("run-case-one", {"relevant": 1}))
         self.assertEqual(counts["other_cases"], [{"case_id": "run-0123456789ab", "marks": 1, "notes": 0, "same_run": True}])
 
-    def test_an_output_that_is_missing_in_the_moved_folder_is_refused(self) -> None:
+    def test_verdicts_stay_when_a_validation_result_is_attached_to_the_moved_folder(self) -> None:
+        folder = self.run_folder(case_db=True)
+        here = self.client("here")
+        self.judge(here, self.open(here, folder), "seen")
+        moved = self.base / "moved"
+        folder.rename(moved)
+        diff = self.base / "diff.json"
+        diff.write_text('{"command": "cross-tool-validate", "status": "pass"}', encoding="utf-8")
+        attach_validation_diff_outputs(moved, {"usn": diff})
+        again = self.base / "moved again"
+        moved.rename(again)
+        there = self.client("there")
+        self.assertEqual([mark[0] for mark in self.marks(there, self.open(there, again))], ["seen"])
+
+    def test_an_output_that_is_missing_in_the_moved_folder_is_not_taken_from_the_old_one(self) -> None:
         folder = self.run_folder()
         copied = self.base / "copy"
         shutil.copytree(folder, copied)
         (copied / "rapidtriage-files.json").unlink()
         client = self.client()
         run_id = self.open(client, copied)
-        self.assertEqual(client.get(f"/api/runs/{run_id}/outputs/files").status_code, 403)
+        answer = client.get(f"/api/runs/{run_id}/outputs/files")
+        self.assertEqual((answer.status_code, str(folder) in answer.text), (404, False))
 
 
 if __name__ == "__main__":

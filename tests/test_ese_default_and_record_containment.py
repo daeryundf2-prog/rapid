@@ -255,7 +255,7 @@ def int_row(*values: int) -> bytes:
 def image(catalog_nodes: list[bytes], data_pages: list[bytes]) -> bytes:
     header = bytearray(PAGE_SIZE)
     header[4:8] = (0x89ABCDEF).to_bytes(4, "little")
-    header[52:56] = (2).to_bytes(4, "little")
+    header[52:56] = (3).to_bytes(4, "little")  # WHY: ESE header format: dbstate 3 is a clean shutdown
     header[232:236] = (0x620).to_bytes(4, "little")
     header[0xEC:0xF0] = PAGE_SIZE.to_bytes(4, "little")
     catalog = page(PAGE_ROOT_LEAF_NEW_RECORD, catalog_nodes)

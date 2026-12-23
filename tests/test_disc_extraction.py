@@ -134,6 +134,26 @@ class IsoTests(DiscCase):
         result = self.extract(disc.image())
         self.assertEqual((list(self.files()), result["volume_name"]), (["setup.iso"], "OUTER"))
 
+    def test_content_starts_behind_its_extended_attribute_record(self) -> None:
+        disc = IsoDisc("DISC", attribute_blocks=2)
+        disc.session({"자료": {"계획.pptx": PLAN}, "memo.txt": MEMO})
+        self.extract(disc.image())
+        self.assertEqual(self.files(), {"자료/계획.pptx": PLAN, "memo.txt": MEMO})
+
+    def test_a_damaged_directory_record_costs_only_its_sector(self) -> None:
+        names = [f"file {number:02d} of the folder.txt" for number in range(40)]
+        disc = IsoDisc("DISC")
+        disc.session({name: name.encode() for name in names})
+        clean = disc.image()
+        second = clean.index("file 01".encode("utf-16-be"))
+        image = bytearray(clean)
+        image[second - 1] = 0xFF
+        result = self.extract(bytes(image))
+        kept = self.files()
+        self.assertEqual({name: name.encode() for name in kept}, kept)
+        self.assertEqual((names[0] in kept, names[1] in kept, names[-1] in kept), (True, False, True))
+        self.assertEqual(result["stats"]["errors"], 1)
+
     def test_a_raw_disc_runs_without_external_tools(self) -> None:
         disc = IsoDisc("DISC")
         disc.session({"memo.txt": MEMO})

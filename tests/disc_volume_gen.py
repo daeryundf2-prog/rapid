@@ -115,24 +115,27 @@ class UdfDisc:
 
 
 class IsoDisc:
-    """Joliet names in every session; extents count from the start of the disc."""
+    """Joliet names in every session; extents count from the start of the disc.
 
-    def __init__(self, label: str) -> None:
+    With ``attribute_blocks`` an extended attribute record of that many blocks precedes every file and folder."""
+
+    def __init__(self, label: str, *, attribute_blocks: int = 0) -> None:
         self.label = label
+        self.attribute_blocks = attribute_blocks
         self.data = bytearray()
         self.stored: dict[bytes, int] = {}
 
     def _put(self, data: bytes) -> int:
         first = len(self.data) // BLOCK
+        self.data += b"\x55" * (self.attribute_blocks * BLOCK)
         self.data += data.ljust(-(-max(len(data), 1) // BLOCK) * BLOCK, b"\0")
         return first
 
-    @staticmethod
-    def _record(name: bytes, extent: int, size: int, flags: int) -> bytes:
+    def _record(self, name: bytes, extent: int, size: int, flags: int) -> bytes:
         length = 33 + len(name) + (len(name) + 1) % 2
         stamp = bytes((STAMP.year - 1900, STAMP.month, STAMP.day, STAMP.hour, STAMP.minute, STAMP.second, 36))
         both = struct.pack("<I", extent) + struct.pack(">I", extent) + struct.pack("<I", size) + struct.pack(">I", size)
-        return (bytes((length, 0)) + both + stamp + bytes((flags, 0, 0, 1, 0, 0, 1, len(name))) + name).ljust(length, b"\0")
+        return (bytes((length, self.attribute_blocks)) + both + stamp + bytes((flags, 0, 0, 1, 0, 0, 1, len(name))) + name).ljust(length, b"\0")
 
     def _write(self, node: bytes | Tree) -> tuple[int, int]:
         if isinstance(node, bytes):
@@ -141,12 +144,23 @@ class IsoDisc:
             return self.stored[node], len(node)
         children = [(name, isinstance(child, dict), *self._write(child)) for name, child in node.items()]
         own = len(self.data) // BLOCK
-        records = [self._record(b"\0", own, BLOCK, 2), self._record(b"\x01", own, BLOCK, 2)]
-        records += [
+        entries = [
             self._record((name + ("" if folder else ";1")).encode("utf-16-be"), extent, size, 2 if folder else 0)
             for name, folder, extent, size in children
         ]
-        return self._put(b"".join(records).ljust(BLOCK, b"\0")), BLOCK
+        content = self._sectors([self._record(name, own, 0, 2) for name in (b"\0", b"\x01")] + entries)
+        dots = [self._record(name, own, len(content), 2) for name in (b"\0", b"\x01")]
+        return self._put(self._sectors(dots + entries)), len(content)
+
+    @staticmethod
+    def _sectors(records: list[bytes]) -> bytes:
+        """The records in whole sectors; none spans two."""
+        content = bytearray()
+        for record in records:
+            if len(content) % BLOCK + len(record) > BLOCK:
+                content += bytes(-len(content) % BLOCK)
+            content += record
+        return bytes(content + bytes(-len(content) % BLOCK))
 
     def session(self, files: Tree) -> None:
         self.data += bytes(16 * BLOCK)
