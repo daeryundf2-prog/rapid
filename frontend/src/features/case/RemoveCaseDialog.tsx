@@ -4,7 +4,6 @@ import { currentReviewer } from "../review/author";
 import { ErrorText } from "./ErrorText";
 import { Modal } from "./Modal";
 
-/** Remove one case from the list; the dialog names every file location that stays as it is. */
 export function RemoveCaseDialog({
   caseId,
   onClose,

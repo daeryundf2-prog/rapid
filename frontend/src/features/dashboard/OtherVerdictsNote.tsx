@@ -1,7 +1,7 @@
 import type { ReviewCounts } from "../../api/caseDb";
 import { formatCount } from "../grid/gridUtils";
 
-/** Verdicts in the run's case DB that this run does not show, with why: never merged, never silent. */
+// WHY: verdicts whose run cannot be proven are neither merged into this run nor left out silently.
 export function OtherVerdictsNote({ cases }: { cases: ReviewCounts["other_cases"] }) {
   if (!cases?.length) return null;
   return (

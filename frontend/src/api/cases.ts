@@ -233,7 +233,6 @@ export async function patchCase(caseId: string, body: CasePatchBody): Promise<Ca
   );
 }
 
-/** `DELETE /api/cases/{id}`: the record and its run links only; evidence, run folders and verdicts stay. */
 export async function deleteCase(caseId: string, actor = ""): Promise<void> {
   const query = actor ? `?actor=${enc(actor)}` : "";
   await api<unknown>(`${caseUrl(caseId)}${query}`, { method: "DELETE" });

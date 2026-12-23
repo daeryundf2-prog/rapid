@@ -499,6 +499,5 @@ def run_brief(store: RunJobStore, run_id: str) -> dict[str, object]:
         "completed_at": job.completed_at,
         "mode": job.request.mode,
         "root": job.request.root,
-        # WHY: the text the run summary or its request recorded; the case list asks for it once per run.
         "output_dir": (job.summary or {}).get("output_dir") or job.request.output_dir,
     }

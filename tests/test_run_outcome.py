@@ -125,8 +125,8 @@ class RunOutcomeTests(unittest.TestCase):
         self.assertEqual(find_task(summary["plan"], "memory-volatility")["status"], "completed")
         self.assertEqual(summary["plan"]["outcome"], "complete")
 
-    def test_a_stage_left_running_or_waiting_is_unfinished(self) -> None:
-        for status in ("queued", "running", "failed"):
+    def test_a_stage_left_running_is_unfinished(self) -> None:
+        for status in ("running", "failed"):
             self.assertEqual(plan_outcome({"groups": [{"tasks": [{"id": "docs", "status": status}]}]}), "partial")
 
     def test_the_command_line_names_the_stage_and_keeps_its_exit_code(self) -> None:

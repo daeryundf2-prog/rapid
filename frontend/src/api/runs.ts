@@ -20,7 +20,7 @@ export interface RunFailure {
   action: string;
 }
 
-/** The state every screen shows: a run that ended is 완료 only when each of its stages ended completely. */
+// WHY: a run that ended without one of its stages lacks that stage's artifacts, so it never reads as 완료.
 export function shownRunStatus(run: { status?: unknown; plan_outcome?: string | null }): string {
   const status = normalizeRunStatus(run.status);
   const outcome = normalizeRunStatus(run.plan_outcome);

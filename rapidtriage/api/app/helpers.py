@@ -50,8 +50,8 @@ from ...core.jobs import (
     run_output_dir,
 )
 from ...core.local_paths import CASE_DB_ROOTS_ENV, configured_root_entries
-from ...core.run.approved_image import approved_image, check_approved_root
 from ...core.report_text import shown_run_messages
+from ...core.run.approved_image import approved_image, check_approved_root
 from ...core.run.plan import plan_counts_brief
 from ...core.run.summary import derive_counts
 from ...core.source_paths import (

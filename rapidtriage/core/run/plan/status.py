@@ -155,14 +155,15 @@ def skipped_at_run_time(task: Mapping[str, object]) -> bool:
 
 
 def unfinished_tasks(plan: Mapping[str, object]) -> list[dict[str, object]]:
-    """The tasks that make a finished run partial, in plan order."""
-    return [task for task in iter_tasks(plan) if task.get("status") in UNFINISHED_TASK_STATUSES or skipped_at_run_time(task)]
+    """The tasks that make a finished run partial, in plan order; for a run that stopped also those it never reached."""
+    unfinished = UNFINISHED_TASK_STATUSES | ({"queued"} if plan.get("outcome") in {"interrupted", "failed"} else set())
+    return [task for task in iter_tasks(plan) if task.get("status") in unfinished or skipped_at_run_time(task)]
 
 
 def recorded_plan_outcome(plan: Mapping[str, object]) -> str | None:
     """The outcome of a stored plan: ``complete`` only when its own tasks agree."""
     outcome = plan.get("outcome")
-    # WHY: runs up to schema run-plan-v1 of 2026-12 recorded "complete" although a task had failed.
+    # WHY: runs recorded before failed tasks counted say "complete" in the same run-plan-v1 format, evidence missing or not.
     return plan_outcome(plan) if outcome == "complete" else str(outcome) if outcome else None
 
 
@@ -183,7 +184,7 @@ def settled_run_plan(summary: Mapping[str, object]) -> dict[str, object] | None:
         tasks = [{"id": name, "label": TASK_LABELS.get(name, name), "status": "failed"} for name in sorted(failed)]
         return {"outcome": "partial", "groups": [{"label": "처리 단계", "tasks": tasks}]} if tasks else None
     settled = dict(plan)
-    # WHY: earlier runs wrote a failed analysis stage as a completed task; only its step row says it failed.
+    # WHY: earlier run records call a failed analysis stage completed; its step row is the only evidence that it failed.
     lost = [
         task
         for task in iter_tasks(plan)
