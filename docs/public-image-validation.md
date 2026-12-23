@@ -413,4 +413,4 @@ The CFReDS answer sheet lists 12 e-mails for this OST. Rapid shows 11 of them in
 
 Cyclic encoding, damaged files and Korean code page 949 strings are covered by synthetic mailboxes only (`tests/pst_builder.py`): no public sample with them was found.
 
-A generated Unicode mailbox of 25,000 messages (318 MB, 3,000 attachments) took 43 s for the rows with a peak of 68 MB (65 MB before the read), and 145 s for the text index with a peak of 264 MB, on Windows with Python 3.12 and one thread.
+A generated Unicode mailbox of 25,000 messages (318 MB, 3,000 attachments) took 43 s for the rows with a peak of 68 MB (65 MB before the read), and 74 s for the document stage with a peak of 101 MB (its list holds one entry per item), on Windows with Python 3.12 and one thread.

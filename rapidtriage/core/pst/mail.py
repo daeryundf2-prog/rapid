@@ -16,6 +16,7 @@ from ..mail_decoding import MAIL_POLICY, parse_mail_date, raw_mail_date
 from . import items as props
 from .errors import PstError
 from .items import Attachment, PstItem
+from .mailbox import MAIL_KINDS, item_kind
 
 MAX_EML_DEPTH = 8
 
@@ -138,7 +139,8 @@ def to_message(item: PstItem, *, attachment_limit: int, depth: int = 0) -> Email
             _set_header(message, name, _one_line(value))
     if mail.date is not None:
         message["Date"] = format_datetime(mail.date)
-    message.set_content(item.body()[0])
+    is_mail = item_kind(item.message_class) in MAIL_KINDS
+    message.set_content(item.body()[0] if is_mail else item_text(item, is_mail=False))
     for attachment in item.attachments:
         if isinstance(attachment, PstError):
             _add_missing(message, "", str(attachment))
@@ -151,10 +153,14 @@ def to_message(item: PstItem, *, attachment_limit: int, depth: int = 0) -> Email
 
 
 def _set_header(message: EmailMessage, name: str, value: str) -> None:
-    try:
-        message[name] = value
-    except (ValueError, LookupError, IndexError, AttributeError):
-        message[f"X-Rapid-{name}"] = value.encode("ascii", errors="replace").decode("ascii")
+    """``value`` under ``name``; text that is no valid address or id goes to a free-text ``X-Rapid-`` header."""
+    for header, text in ((name, value), (f"X-Rapid-{name}", value), (f"X-Rapid-{name}", ascii(value))):
+        try:
+            message[header] = text
+            message.policy.fold_binary(header, message[header])
+            return
+        except (ValueError, LookupError, AttributeError):
+            del message[header]
 
 
 def _add_attachment(message: EmailMessage, attachment: Attachment, limit: int, depth: int) -> None:

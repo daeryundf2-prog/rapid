@@ -12,7 +12,7 @@ from pathlib import Path
 from ...core import collection_index
 from ...core.filetime import filetime_to_datetime
 from ...core.models import ArtifactRecord
-from ...core.provider_progress import raise_if_stage_cancelled, report_provider_progress
+from ...core.provider_progress import report_provider_progress
 from ...core.pst import items as pst_items
 from ...core.pst.errors import (
     ATTACHMENT_LIMIT,
@@ -64,7 +64,6 @@ class NativeMailbox:
             size = stream.seek(0, 2)
             self.store = store = PstStore(stream, size)
             for entry in store.entries():
-                raise_if_stage_cancelled()
                 if self.counts["items"] >= EXPORT_ITEM_LIMIT:
                     self.counts["truncated"] = 1
                     return
