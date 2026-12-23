@@ -271,7 +271,7 @@ def message_sentences(message: str, step: str) -> tuple[list[str], list[str]]:
         return [sentences], unknown
     skipped = _SKIPPED_RULES.fullmatch(message)
     if skipped:
-        # WHY: the rule reader names each rule with an English syntax error of the YARA language.
+        # WHY: the reason names a construct of the YARA rule format in English, so it goes to the appendix as recorded.
         return [f"탐지 규칙 {skipped[1]}개는 지원하지 않는 구문이 있어 적용하지 않았습니다."], [skipped[2]]
     for pattern, text in _MESSAGES:
         found = pattern.fullmatch(message)
