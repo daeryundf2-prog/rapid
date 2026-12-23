@@ -546,6 +546,25 @@ summary.process-plan-head {
   font-size: var(--fs-table-aux);
 }
 
+.report-bundle-hash {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+  margin: 0;
+  color: var(--text-muted);
+  font-size: var(--fs-table-aux);
+}
+
+.report-bundle-hash > span {
+  flex-basis: 100%;
+}
+
+.report-bundle-hash > code {
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
 .stage-page .report-export-more {
   margin: var(--space-3) 0 var(--space-1);
   font-size: var(--fs-body);

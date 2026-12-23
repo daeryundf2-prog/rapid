@@ -24,6 +24,17 @@ export function createCaseReport(runId: string, body: CaseReportBody = {}) {
   });
 }
 
+export interface ReportTemplate {
+  id: string;
+  name: string;
+  scope: string;
+  limits: string[];
+}
+
+export async function getReportTemplates(): Promise<ReportTemplate[]> {
+  return (await api<{ templates: ReportTemplate[] }>("/api/case-report/templates")).templates;
+}
+
 export const caseReportFile = (runId: string, format?: string) =>
   `${run(runId)}/case-report/file${format ? `/${format}` : ""}`;
 

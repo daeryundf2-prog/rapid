@@ -125,6 +125,16 @@
   font-size: var(--fs-table-aux);
 }
 
+.case-output-check {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: var(--fs-table-aux);
+}
+
+.case-output-check[data-level="warn"] {
+  color: var(--warn);
+}
+
 .case-reason {
   display: block;
   margin-block-start: var(--space-1);
@@ -186,6 +196,7 @@
 }
 
 .landing {
+  flex: none;
   min-height: 100%;
   display: flex;
   align-items: center;
@@ -554,4 +565,9 @@ ul.run-plan-groups-list > li {
 .run-plan-groups-actions {
   justify-content: flex-start;
   align-items: center;
+}
+
+.case-help ul {
+  margin: var(--space-1) 0 0;
+  padding-inline-start: var(--space-4);
 }

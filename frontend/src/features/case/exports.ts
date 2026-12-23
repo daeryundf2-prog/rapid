@@ -36,7 +36,8 @@ export const OTHER_EXPORT_ACTIONS: ExportAction[] = [
     commandId: "export.reviewer-bundle",
     label: "리뷰어 번들",
     needsCandidates: true,
-    audience: "다른 검수자용: 포함 항목과 원본 근거 파일을 ZIP 하나로, 같은 판정을 다시 확인할 때",
+    audience:
+      "다른 검수자용: 보고서 초안과 포함 항목의 경로·해시·검토 기록을 ZIP 하나로. 증거 파일은 들어 있지 않고, 해시로 확인되는 것은 만든 뒤 파일이 바뀌지 않았다는 것까지이며 만든 사람은 증명하지 않습니다",
   },
   {
     kind: "submission-manifest",
@@ -68,6 +69,17 @@ export interface ReportMeta {
   title: string;
   caseNumber: string;
   investigator: string;
+  organization: string;
+  requester: string;
+}
+
+export const DEFAULT_REPORT_TEMPLATE = "legal-handoff";
+export const EXPERT_REPORT_TEMPLATE = "korean-expert";
+
+export interface ExportOptions {
+  format?: ReportFormat;
+  template?: string;
+  meta?: Partial<ReportMeta>;
 }
 
 export const NO_CANDIDATES_REASON = `보고서에 포함한 항목이 0건입니다. 그리드에서 행에 포커스를 두고 ${keyLabel(KEY_MAP.markIncludeInReport)}, 또는 행의 ⋯ 메뉴 › ‘보고서 포함 표시’로 넣으세요`;
@@ -110,7 +122,7 @@ const OUTPUT_SOURCE_OF: Record<ExportKind, OutputSource> = {
 export async function performExport(
   kind: ExportKind,
   runId: string,
-  options: { format?: ReportFormat; meta?: Partial<ReportMeta> } = {},
+  options: ExportOptions = {},
 ): Promise<string> {
   const fileName = await runExport(kind, runId, options);
   useExportCount.setState((s) => ({ count: s.count + 1 }));
@@ -138,11 +150,7 @@ async function waitForArtifactExport(
   }
 }
 
-async function runExport(
-  kind: ExportKind,
-  runId: string,
-  options: { format?: ReportFormat; meta?: Partial<ReportMeta> },
-): Promise<string> {
+async function runExport(kind: ExportKind, runId: string, options: ExportOptions): Promise<string> {
   const {
     artifactExportFile,
     caseReportFile,
@@ -162,10 +170,12 @@ async function runExport(
       const format = options.format ?? "html";
       const meta = options.meta ?? {};
       await createCaseReport(runId, {
-        template: "legal-handoff",
+        template: options.template ?? DEFAULT_REPORT_TEMPLATE,
         title: meta.title?.trim() || null,
         case_number: meta.caseNumber?.trim() || null,
         investigator: meta.investigator?.trim() || null,
+        ...(meta.organization?.trim() ? { organization: meta.organization.trim() } : {}),
+        ...(meta.requester?.trim() ? { requester: meta.requester.trim() } : {}),
         include_all: false,
         max_items: REPORT_MAX_ITEMS,
       });

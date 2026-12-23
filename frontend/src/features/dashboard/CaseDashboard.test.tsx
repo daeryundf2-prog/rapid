@@ -447,14 +447,22 @@ describe("CaseDashboard 사건 개요 (F6/F7/F9)", () => {
       "GET /api/runs/r1": {
         run_id: "r1",
         status: "failed",
-        error: "디스크 이미지를 열 수 없습니다",
+        error: "[Errno 28] No space left on device",
+        failure: { code: "disk_full", cause: "남은 공간이 부족합니다.", action: "공간을 비우세요." },
         request: { root: "D:/ev/case1.E01", mode: "fraud" },
         progress: { status: "failed", error_count: 2 },
       },
     });
     const failed = screen.getByTestId("overview-failed");
     expect(failed.textContent).toContain("처리가 실패했습니다");
-    expect(failed.textContent).toContain("디스크 이미지를 열 수 없습니다");
+    expect(within(failed).getByText("남은 공간이 부족합니다.")).toBeTruthy();
+    expect(within(failed).getByText("공간을 비우세요.")).toBeTruthy();
+    expect(
+      within(failed)
+        .getByText(/Errno 28/)
+        .closest("details")?.open,
+    ).toBe(false);
+    expect(within(failed).getByTestId("support-file")).toBeTruthy();
     expect(within(failed).getByRole("button", { name: /다시 실행/ })).toBeTruthy();
     fireEvent.click(within(failed).getByRole("button", { name: "처리 단계 보기" }));
     expect(useAppStore.getState().route.collection).toBe("process");

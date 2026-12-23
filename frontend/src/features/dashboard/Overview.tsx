@@ -2,9 +2,10 @@ import { type ReactNode, useId } from "react";
 import type { ReviewCounts } from "../../api/caseDb";
 import type { CaseDetail } from "../../api/cases";
 import type { BriefingLine, BriefingRoute, BriefingSeverity } from "../../api/dashboard";
-import { normalizeRunStatus } from "../../api/runs";
+import { normalizeRunStatus, shownRunStatus } from "../../api/runs";
 import { CommandButton } from "../../commands/CommandButton";
 import { StatusBadge } from "../../components/Badge";
+import { RunFailureNote } from "../../components/RunFailure";
 import type { ReviewStatus } from "../../contracts/collection";
 import { Icon, type IconName } from "../../icons";
 import { serializeRoute } from "../../router";
@@ -38,7 +39,8 @@ export function DashStatus({
   warnings: number;
 }) {
   const errors = run.progress?.error_count ?? 0;
-  const showStatus = normalizeRunStatus(run.status) !== "completed";
+  const status = shownRunStatus(run);
+  const showStatus = status !== "completed";
   if (!showStatus && errors <= 0 && warnings <= 0 && !caseDetail) return null;
   return (
     <dl className="dash-status" data-testid="dash-status">
@@ -46,7 +48,7 @@ export function DashStatus({
         <div>
           <dt>처리</dt>
           <dd>
-            <StatusBadge status={String(run.status)} />
+            <StatusBadge status={status} />
           </dd>
         </div>
       ) : null}
@@ -357,7 +359,6 @@ export function OverviewFigures({
   const range = useActivity(run.run_id ?? "", !failed && !active && Boolean(events));
   let body: ReactNode;
   if (failed) {
-    const reason = run.progress?.error?.message || run.error;
     body = (
       <div className="dash-state" data-testid="overview-failed">
         <p className="dash-state-title">
@@ -367,9 +368,8 @@ export function OverviewFigures({
               ? "처리를 취소했습니다"
               : "처리가 중단되었습니다"}
         </p>
-        <p className="dash-note">
-          {reason ? `${reason} ` : ""}끝까지 처리되지 않아 사건 숫자를 세지 않습니다.
-        </p>
+        <RunFailureNote run={{ ...run, run_id: run.run_id ?? "" }} />
+        <p className="dash-note">끝까지 처리되지 않아 사건 숫자를 세지 않습니다.</p>
         <div className="dash-row">
           <CommandButton command="case.retry" label="다시 실행" variant="primary" showReason />
           <button type="button" className="button" onClick={() => openCollection("process")}>

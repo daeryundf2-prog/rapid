@@ -34,6 +34,9 @@
     "/api/case-db/search": {
       "post": "search_case_db_api_case_db_search_post"
     },
+    "/api/case-report/templates": {
+      "get": "list_case_report_templates_api_case_report_templates_get"
+    },
     "/api/cases": {
       "get": "list_cases_api_cases_get",
       "post": "create_case_api_cases_post"

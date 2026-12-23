@@ -14,6 +14,17 @@ export function normalizeRunStatus(status: unknown): string {
 /** Run states that "이어서 실행" / "처음부터 다시" accept (`POST /retry`). */
 export const RETRYABLE_RUN_STATUSES: ReadonlySet<string> = new Set(["failed", "cancelled", "interrupted"]);
 
+export interface RunFailure {
+  code: string;
+  cause: string;
+  action: string;
+}
+
+export function shownRunStatus(run: { status?: unknown; plan_outcome?: string | null }): string {
+  const status = normalizeRunStatus(run.status);
+  return status === "completed" && run.plan_outcome === "partial" ? "partial" : status;
+}
+
 export interface RunRequest {
   root?: string;
   mode?: string;
@@ -40,12 +51,17 @@ export interface RunListItem {
   /** The run this one retries (이어서 실행 / 처음부터 다시), when it is a retry. */
   retry_of_run_id?: string | null;
   direct_read?: DirectReadStats | null;
+  plan_outcome?: string | null;
+  failure?: RunFailure | null;
+  // WHY: `error` is the recorded exception text, often English; evidence for support, never the message shown.
+  error?: string | null;
+  problem_counts?: { error: number; warning: number };
+  outputs?: Record<string, string>;
 }
 
 export interface RunJob extends RunListItem {
   summary?: RunSummary;
   steps?: Array<Record<string, unknown>>;
-  error?: string;
 }
 
 export interface CanonicalCounts {
@@ -356,6 +372,26 @@ export interface RunCreateBody {
 
 export function createRun(body: RunCreateBody): Promise<RunJob> {
   return api<RunJob>("/api/runs", { method: "POST", body: JSON.stringify(body) });
+}
+
+export interface RunOutputCheck {
+  output_dir: string;
+  free_bytes: number | null;
+  total_bytes: number | null;
+  writable: boolean;
+  level: "ok" | "warn" | "block";
+  message: string;
+}
+
+export interface RunOutputCheckBody {
+  root: string;
+  output_dir: string | null;
+  mode: string;
+  read_only: boolean;
+}
+
+export function checkRunOutput(body: RunOutputCheckBody): Promise<RunOutputCheck> {
+  return api<RunOutputCheck>("/api/run-output-check", { method: "POST", body: JSON.stringify(body) });
 }
 
 /** `POST /api/runs/import` — `RunImportRequest`. */

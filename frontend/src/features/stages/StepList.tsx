@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { getRunSummary } from "../../api/runs";
 import { chipToneOf, ToneChip } from "../../components/ToneChip";
+import { useRunWithoutResults } from "../../state/hooks";
 import { DisclosuresCard } from "../dashboard/cards";
 import { disclosureDigest, disclosureItems, runWarnings } from "../dashboard/disclosures";
 import { formatCount } from "../grid/gridUtils";
@@ -129,9 +130,11 @@ function StepTable({
 }
 
 export function StepList({ runId, planned = false }: { runId: string; planned?: boolean }) {
+  const noResults = useRunWithoutResults(runId);
   const summary = useQuery({
     queryKey: ["run-summary", runId],
     queryFn: () => getRunSummary(runId),
+    enabled: !noResults,
     retry: false,
   });
   const steps = (summary.data?.steps ?? []) as Array<Record<string, unknown>>;
@@ -171,7 +174,7 @@ export function StepList({ runId, planned = false }: { runId: string; planned?: 
       ) : null}
       {steps.length === 0 ? (
         <p className="analysis-desc">
-          {summary.isPending ? "단계 목록을 불러오는 중…" : "기록된 처리 단계가 없습니다."}
+          {summary.isLoading ? "단계 목록을 불러오는 중…" : "기록된 처리 단계가 없습니다."}
         </p>
       ) : (
         <>

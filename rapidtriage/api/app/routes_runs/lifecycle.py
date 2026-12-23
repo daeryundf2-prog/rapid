@@ -35,6 +35,7 @@ from ..models import (
     RunRetryRequest,
 )
 from ..run_inputs import check_retry_paths, run_output_check, run_request_from_body
+from ..run_problems import problem_level_counts
 from ..run_wait import RunWaits
 from ..search_index_service import search_index_available
 
@@ -147,6 +148,8 @@ def register_lifecycle_routes(router: APIRouter, store: RunJobStore, run_waits: 
             # Cross-case dialog filter (plan P1 §3.2 cross-case): one stat, no DB open.
             row.update(cross_case_eligibility(job))
             row["search_index_available"] = search_index_available(job)
+            if job.summary is not None:
+                row["problem_counts"] = problem_level_counts(job.summary)
             if job.status in PROGRESS_RUN_STATUSES:
                 # Compact live progress for the run card (full payload on
                 # GET /api/runs/{run_id}); finished runs skip the file read.

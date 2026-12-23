@@ -167,7 +167,7 @@ describe("RunDialog 처리 그룹", () => {
     fireEvent.change(screen.getByLabelText(/증거 경로/), { target: { value: "synthetic-tree" } });
     fireEvent.click(screen.getByRole("button", { name: "실행" }));
     await waitFor(() => expect(onClose).toHaveBeenCalled());
-    expect(calls.find((call) => call.method === "POST")?.body).toMatchObject({ memory_residue: true });
+    expect(calls.find((call) => call.url === "/api/runs")?.body).toMatchObject({ memory_residue: true });
   });
 
   it("checks the mode defaults, keeps required groups on, re-applies defaults on a mode change and posts skip_groups", async () => {
@@ -219,7 +219,7 @@ describe("RunDialog 처리 그룹", () => {
     fireEvent.change(screen.getByLabelText(/증거 경로/), { target: { value: "D:/case/img.E01" } });
     fireEvent.click(screen.getByRole("button", { name: "실행" }));
     await waitFor(() => expect(onClose).toHaveBeenCalled());
-    const post = calls.find((c) => c.method === "POST");
+    const post = calls.find((c) => c.url === "/api/runs");
     expect(post?.body).toMatchObject({
       root: "D:/case/img.E01",
       mode: "hacking",
@@ -293,7 +293,7 @@ describe("RunDialog 처리 그룹", () => {
     fireEvent.change(screen.getByLabelText(/증거 경로/), { target: { value: "D:/case/img.E01" } });
     fireEvent.click(screen.getByRole("button", { name: "실행" }));
     await waitFor(() => expect(onClose).toHaveBeenCalled());
-    expect(calls.find((c) => c.method === "POST")?.body).not.toHaveProperty("skip_groups");
+    expect(calls.find((c) => c.url === "/api/runs")?.body).not.toHaveProperty("skip_groups");
   });
 
   it("says so when the preview is unavailable and posts without skip_groups", async () => {
@@ -304,7 +304,7 @@ describe("RunDialog 처리 그룹", () => {
     fireEvent.change(screen.getByLabelText(/증거 경로/), { target: { value: "D:/case/img.E01" } });
     fireEvent.click(screen.getByRole("button", { name: "실행" }));
     await waitFor(() => expect(onClose).toHaveBeenCalled());
-    expect(calls.find((c) => c.method === "POST")?.body).not.toHaveProperty("skip_groups");
+    expect(calls.find((c) => c.url === "/api/runs")?.body).not.toHaveProperty("skip_groups");
   });
 });
 

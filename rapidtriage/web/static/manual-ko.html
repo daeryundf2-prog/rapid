@@ -86,7 +86,7 @@ th { background: var(--soft); }
 </tbody>
 </table></div>
 <ul>
-<li>위쪽에는 케이스 선택, 전체 검색, 색상 모드가 있습니다.</li>
+<li>위쪽에는 케이스 선택, 전체 검색, <strong>설정</strong>(톱니바퀴)이 있습니다. 설정에서 색상 모드, 검토자 이름, 사용 기록을 바꾸고 버전과 이 설명서, <strong>지원 파일 받기</strong>를 봅니다.</li>
 <li>아래쪽 줄에는 처리 상태, <strong>기록 이름</strong>, 표시 시간대가 있습니다. 시각은 여기서 고른 시간대로 보입니다. 보고서를 쓰기 전에 시간대를 확인하세요.</li>
 <li><code>Ctrl+K</code>를 누르면 명령을 이름으로 찾는 <strong>명령 팔레트</strong>가 열립니다. <code>?</code>를 누르면 단축키 표가 열립니다.</li>
 </ul>
@@ -128,6 +128,7 @@ th { background: var(--soft); }
 </tbody>
 </table></div>
 <p><strong>읽기 전용 (증거 원본 파일을 바꾸지 않음)</strong>은 켜 둔 채로 두세요. 결과는 증거 폴더 밖에 저장해야 합니다.</p>
+<p><strong>출력 폴더 (비우면 자동)</strong> 아래에는 그 폴더에 결과를 쓸 수 있는지와 남은 공간이 나옵니다. 증거 안의 폴더이거나 쓸 수 없는 폴더이면 이유가 표시되고 처리가 시작되지 않습니다.</p>
 <p><strong>처리 그룹</strong>에서는 필요 없는 묶음의 선택을 풀어 시간을 줄일 수 있습니다. <strong>증거 준비</strong>, <strong>입력 지문</strong>, 보고서처럼 <strong>필수</strong>라고 표시된 그룹은 뺄 수 없습니다.</p>
 <p>마지막 단계의 요약을 확인하고 실행 버튼을 누릅니다. 증거마다 처리 작업이 하나씩 시작됩니다. 동시에 두 개까지 처리하고 나머지는 기다립니다.</p>
 <h3 id="44-시간과-디스크">4.4 시간과 디스크</h3>
@@ -158,6 +159,7 @@ th { background: var(--soft); }
 <li>처리 중에 검은 창이 닫히거나 PC가 꺼지면 작업은 <strong>중단됨</strong>으로 표시됩니다. 다시 시작한 뒤 <strong>이어서 실행</strong>을 누르세요.</li>
 <li>증거 파일이 바뀌었으면 이어서 하지 않고 해당 부분을 다시 처리합니다.</li>
 </ul>
+<p>실패했거나 일부만 끝난 처리 작업은 첫 화면의 목록과 처리 화면에 원인과 할 일이 나옵니다. 목록의 <strong>처리 문제</strong>에 적힌 오류와 경고 건수를 누르면 처리 화면으로 갑니다.</p>
 <p>처리가 끝나면 같은 화면의 <strong>처리 문제</strong>를 반드시 확인하세요. 읽지 못한 파일과 상한 때문에 잘린 자료가 사유별로 나옵니다. 접수 화면의 <strong>분석 못 한 데이터</strong>에도 요약이 있습니다. 여기에 있는 내용은 검색 결과에 없으므로, 결과가 없다고 쓰기 전에 꼭 봐야 합니다.</p>
 <p>화면 아래의 <strong>추가 분석</strong>에서는 <strong>카빙</strong>, <strong>볼륨 섀도우</strong>, <strong>NTFS 메타(MFT/USN)</strong>, <strong>OCR 일괄</strong> 등을 따로 실행할 수 있습니다. <strong>OCR 일괄</strong>에는 Tesseract가 필요합니다.</p>
 <h2 id="6-찾기">6. 찾기</h2>
@@ -214,14 +216,14 @@ th { background: var(--soft); }
 <li>메모는 뷰어 더보기 메뉴의 <strong>메모…</strong>로 씁니다. 누가 언제 바꿨는지는 명령 팔레트의 <strong>메모·이력…</strong>에서 봅니다.</li>
 <li>사건 전체에 대한 메모는 접수 화면의 <strong>케이스 메모</strong>에 씁니다.</li>
 </ul>
-<p>판정에는 작업자 이름이 함께 남습니다. 화면 아래의 <strong>기록 이름</strong>이 <strong>미지정</strong>이면 <strong>태그 관리…</strong> 창의 <strong>작성자 (태그·메모에 기록)</strong>에 이름을 적고 시작하세요.</p>
+<p>판정에는 작업자 이름이 함께 남습니다. 이름이 없으면 첫 판정이나 메모를 남길 때 <strong>검토자 이름</strong>을 한 번 묻고 이 브라우저에 기억합니다. <strong>이름 없이 기록</strong>을 고를 수도 있습니다. 화면 아래의 <strong>기록 이름</strong>에서 지금 이름을 확인하고, 위쪽 <strong>설정</strong>에서 바꿉니다.</p>
 <p>다른 사람이 같은 행을 먼저 바꿨으면 알림 창이 나옵니다. <strong>그대로 두기</strong>를 고르면 그 사람의 판정이 남습니다.</p>
 <h2 id="8-보고서와-제출-파일">8. 보고서와 제출 파일</h2>
 <p>보고 단계는 위에서 아래로 확인합니다.</p>
 <ol>
 <li><strong>보고 전 점검</strong>에서 해시를 대조하지 않은 증거, 보고서에 빠진 <strong>관련 있음</strong> 항목, 판정자 이름이 없는 판정을 확인합니다.</li>
 <li><strong>보고서에 들어갈 항목</strong>에서 실제로 들어갈 내용을 봅니다.</li>
-<li><strong>보고서 내보내기…</strong>를 누르고 <strong>보고서 형식</strong>을 HTML, Word, PDF, Markdown 중에서 고릅니다. 제목, 사건 번호, 분석관을 적고 <strong>내보내기</strong>를 누릅니다.</li>
+<li><strong>보고서 내보내기…</strong>를 누르고 <strong>보고서 양식</strong>과 <strong>파일 형식</strong>을 고릅니다. 감정서로 쓸 때는 감정서 초안 양식을 고르고, 양식 아래에 나오는 한계를 읽습니다. 제목, 사건 번호, 분석관을 적고 <strong>내보내기</strong>를 누릅니다.</li>
 </ol>
 <p>한 번에 5,000건까지 넣을 수 있습니다. 보고서는 초안입니다. 사실과 의견을 구분해 직접 고치고, 시각의 시간대와 해시를 다시 확인한 뒤 제출하세요. 보고서의 도구 버전, 처리 상한, 실패한 단계 부분은 지우지 마세요. 결과의 한계를 설명하는 근거입니다.</p>
 <p>다른 형식은 받는 사람에 따라 고릅니다.</p>
@@ -234,7 +236,7 @@ th { background: var(--soft); }
 <tr><td><strong>전체 아티팩트</strong></td><td>모은 흔적 전체를 담은 엑셀 파일</td></tr>
 </tbody>
 </table></div>
-<blockquote><p><strong>리뷰어 번들</strong>에는 증거 파일이 들어 있지 않습니다. 원본 이미지나 파일 사본이 필요하면 따로 전달하세요.</p></blockquote>
+<blockquote><p><strong>리뷰어 번들</strong>에는 증거 파일이 들어 있지 않습니다. 원본 이미지나 파일 사본이 필요하면 따로 전달하세요. 번들을 만들면 단추 아래에 ZIP의 SHA-256이 나옵니다. 따로 적어 두고 받는 쪽에 ZIP과 다른 방법으로 알려 주세요.</p></blockquote>
 <p>받는 쪽은 Rapid가 있는 PC에서 번들이 바뀌지 않았는지 확인할 수 있습니다. 프로그램 폴더에서 명령 창을 열고 다음과 같이 입력합니다.</p>
 <pre><code>rapidtriage.bat verify D:\받은자료\reviewer-bundle.zip</code></pre>
 <p>이 명령은 기록된 해시와 파일이 맞는지만 봅니다. 누가 만들었는지는 증명하지 않으므로 ZIP의 SHA-256 값을 다른 경로로 함께 알려 주세요.</p>
@@ -276,9 +278,10 @@ rapidtriage.bat case-restore &quot;F:\백업\rapidtriage-case-backup-manifest.js
 <h2 id="10-개인정보와-사용-기록">10. 개인정보와 사용 기록</h2>
 <p>Rapid 화면과 처리 작업은 증거, 오류 보고서, 사용 기록을 밖으로 보내지 않습니다.</p>
 <p>제품을 개선할 자료로 쓰기 위해 사용 기록을 이 PC에만 남깁니다. 설치한 직후부터 켜져 있습니다. 처리에 걸린 시간, 건수 구간, 성공과 실패, 누른 기능의 종류를 적습니다. 사건과 작업 번호는 되돌릴 수 없는 값으로 바꾸고, 파일 이름, 경로, 검색어, 사람 이름, 증거 내용은 적지 않습니다.</p>
+<p>화면 위쪽 <strong>설정</strong>의 <strong>사용 기록 남기기</strong>로 끄고 켭니다. 명령으로도 할 수 있습니다.</p>
 <pre><code>rapidtriage.bat telemetry status
 rapidtriage.bat telemetry disable</code></pre>
-<p>첫 명령은 기록 여부와 저장 위치를 보여 주고, 둘째 명령은 기록을 끕니다. 다시 켜려면 <code>disable</code> 대신 <code>enable</code>을 씁니다. 관리자가 환경 변수 <code>RAPIDTRIAGE_TELEMETRY=off</code>로 껐으면 이 명령으로 켤 수 없습니다. 이미 남은 기록은 <code>%LOCALAPPDATA%\RapidTriage\telemetry</code> 폴더를 지우면 없어집니다.</p>
+<p>첫 명령은 기록 여부와 저장 위치를 보여 주고, 둘째 명령은 기록을 끕니다. 다시 켜려면 <code>disable</code> 대신 <code>enable</code>을 씁니다. 관리자가 환경 변수 <code>RAPIDTRIAGE_TELEMETRY=off</code>로 껐으면 화면이나 명령으로 켤 수 없습니다. 이미 남은 기록은 <code>%LOCALAPPDATA%\RapidTriage\telemetry</code> 폴더를 지우면 없어집니다.</p>
 <p>프로그램 로그와 오류 보고서에는 경로와 파일 이름이 들어갈 수 있습니다. 밖으로 보내기 전에 내용을 확인하세요.</p>
 <h2 id="11-문제-해결">11. 문제 해결</h2>
 <div class="table"><table>
@@ -296,7 +299,7 @@ rapidtriage.bat telemetry disable</code></pre>
 <tr><td>판정이 사라져 보임</td><td>조건이 걸려 있는지, 결과 폴더의 이름을 바꾸지 않았는지 확인합니다</td></tr>
 </tbody>
 </table></div>
-<p>그래도 해결되지 않으면 지원 묶음을 만들어 보냅니다. 버전, 로그 끝부분, 처리 단계별 상태가 들어가고 증거 내용은 들어가지 않습니다. 경로와 이름은 자동으로 지우지만 완전하지 않을 수 있으니 보내기 전에 ZIP을 열어 확인하세요.</p>
+<p>그래도 해결되지 않으면 <strong>설정</strong>이나 실패한 처리 작업 옆의 <strong>지원 파일 받기</strong>를 눌러 ZIP을 만들고 직접 보냅니다. 버전, 로그 끝부분, 처리 단계별 상태가 들어가고 증거 내용은 들어가지 않습니다. 경로와 이름은 자동으로 지우지만 완전하지 않을 수 있으니 보내기 전에 ZIP을 열어 확인하세요. 화면이 열리지 않으면 명령으로 만듭니다.</p>
 <pre><code>rapidtriage.bat support-bundle --output &quot;D:\지원.zip&quot; --run &quot;E:\결과&quot;
 rapidtriage.bat --version</code></pre>
 <h2 id="12-단축키">12. 단축키</h2>

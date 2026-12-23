@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import {
+  copyFileSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -11,7 +12,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { delimiter, dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
@@ -19,13 +20,15 @@ import { chromium } from "@playwright/test";
 import { checkpoint, compileScenario, performStep } from "./drive-actions.mjs";
 
 const harness = fileURLToPath(new URL("../../", import.meta.url));
-const usage = "console-drive --script FILE.json --output EMPTY_DIR [--repo-root CHECKOUT]";
+const usage =
+  "console-drive --script FILE.json --output EMPTY_DIR [--repo-root CHECKOUT] [--state RUNS_JSON]";
 const { values } = parseArgs({
   options: {
     script: { type: "string" },
     output: { type: "string" },
     "repo-root": { type: "string" },
     "scratch-dir": { type: "string" },
+    state: { type: "string" },
     "fixed-sample-times": { type: "boolean", default: false },
     help: { type: "boolean", short: "h" },
   },
@@ -35,6 +38,7 @@ const readJson = (file) => JSON.parse(readFileSync(file, "utf8"));
 function startServer(python, repo, scratch, token, fixedTimes) {
   // Port zero lets the OS allocate the listener atomically. Never reuse a developer's server.
   // cwd + PYTHONPATH select the requested ref even when the harness venv is an editable install.
+  const outputRoots = [scratch, ...(values.state ? [dirname(resolve(values.state))] : [])].join(delimiter);
   const ownProcessGroup = process.platform !== "win32";
   const launcher = fixedTimes
     ? [join(harness, "frontend/e2e/console-server.py"), join(scratch, "sample")]
@@ -67,8 +71,8 @@ function startServer(python, repo, scratch, token, fixedTimes) {
         RAPIDTRIAGE_AUTH_TOKEN: token,
         RAPIDTRIAGE_STATE_PATH: join(scratch, "runs.json"),
         RAPIDTRIAGE_ANALYSIS_ROOTS: join(scratch, "sample", "evidence"),
-        RAPIDTRIAGE_ANALYSIS_OUTPUT_ROOTS: scratch,
-        RAPIDTRIAGE_CASE_DB_ROOTS: scratch,
+        RAPIDTRIAGE_ANALYSIS_OUTPUT_ROOTS: outputRoots,
+        RAPIDTRIAGE_CASE_DB_ROOTS: outputRoots,
       },
     },
   );
@@ -192,6 +196,7 @@ async function drive() {
     } else {
       scratch = mkdtempSync(join(tmpdir(), "rapid-console-"));
     }
+    if (values.state) copyFileSync(resolve(values.state), join(scratch, "runs.json"));
     const fixedTimes = values["fixed-sample-times"];
     server = startServer(python, repo, scratch, token, fixedTimes);
     const base = await server.ready;
@@ -300,11 +305,13 @@ try {
   if (values.help)
     console.log(`${usage}
 JSON script: {"steps": [...]} (see frontend/e2e/scenarios/files.json).
+--state starts the server with a saved run list, e.g. one with a failed run.
 Set "session": "guest" to capture the unauthenticated screen.token form.
 Each step names an action and feature from frontend/feature-map.json:
   open       visit a screen route; screen.viewer-window opens the selected row in its popup
   click      click the mapped control
   fill       fill the field with value, leaving the selection open
+  choose     pick the option with value in a list
   filter     fill the field with value and press Enter
   selectRows check rows by one-based data indices, e.g. "rows": [1, 2]
   shortcut   press the mapped shortcut

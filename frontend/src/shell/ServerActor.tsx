@@ -3,19 +3,15 @@
 // inputs are only a display value when the server names someone, so the console shows it.
 
 import { useEffect, useId, useRef, useState } from "react";
-import { api } from "../api/client";
+import { fetchWhoami, type Whoami } from "../api/support";
 import { Popover } from "../components/Popover";
+import { useReviewerName } from "../features/review/author";
 import { Icon } from "../icons";
 
-export interface Whoami {
-  actor: string | null;
-  source: "token" | "env" | null;
-  per_user_tokens: boolean;
-}
-
-export const fetchWhoami = () => api<Whoami>("/api/whoami");
-
-export function serverActorText(who: Whoami | undefined): { text: string; title: string } | null {
+export function serverActorText(
+  who: Whoami | undefined,
+  reviewer = "",
+): { text: string; title: string } | null {
   if (!who) return null;
   if (who.actor) {
     return {
@@ -24,6 +20,12 @@ export function serverActorText(who: Whoami | undefined): { text: string; title:
         who.source === "token"
           ? "내 토큰의 이름입니다. 검토 표시·메모·북마크·보고서에 이 이름이 남습니다."
           : "서버 설정(RAPIDTRIAGE_REVIEWER)의 이름입니다. 모든 기록에 이 이름이 남습니다.",
+    };
+  }
+  if (reviewer) {
+    return {
+      text: `기록 이름 ${reviewer}`,
+      title: "설정에 적은 검토자 이름입니다. 판정과 메모에 이 이름이 남습니다.",
     };
   }
   return {
@@ -54,7 +56,8 @@ export function ServerActor() {
       live = false;
     };
   }, []);
-  const label = serverActorText(who);
+  const reviewer = useReviewerName((s) => s.name);
+  const label = serverActorText(who, reviewer);
   if (!label) return null;
   const tooltip = `${label.text}\n${label.title}`;
   return (
@@ -63,7 +66,7 @@ export function ServerActor() {
       <span className="status-actor" data-testid="status-actor" title={tooltip}>
         <span>기록 이름 </span>
         <span className="status-actor-value">
-          <span>{who?.actor || "미지정"}</span>
+          <span>{who?.actor || reviewer || "미지정"}</span>
         </span>
       </span>
       <span className="status-actor-compact">
@@ -92,7 +95,7 @@ export function ServerActor() {
         >
           <h2 className="popover-title">기록 이름</h2>
           <p className="status-actor-name" data-testid="status-actor-name">
-            {who?.actor ?? "미지정"}
+            {who?.actor || reviewer || "미지정"}
           </p>
           <p className="status-actor-note">{label.title}</p>
         </Popover>

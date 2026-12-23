@@ -21,7 +21,7 @@ import { formatCount } from "../grid/gridUtils";
 import { hashCheck, NOT_IN_REPORT_FILTER, reviewerFilter } from "../review/boardModel";
 import { errorText } from "../viewer/useAsync";
 import { ErrorState } from "../views/ViewState";
-import { ExportHistory } from "./ExportHistory";
+import { BundleHash, ExportHistory } from "./ExportHistory";
 import { ReportPreview } from "./ReportPreview";
 import { STAGE_HEADING_ID } from "./stages";
 import { useReportChecklist } from "./useReportChecklist";
@@ -235,6 +235,7 @@ export function ReportPage() {
             <li key={action.commandId}>
               <CommandButton command={action.commandId} label={`${action.label} 내보내기`} />
               <p className="report-export-audience">{action.audience}</p>
+              {action.kind === "reviewer-bundle" ? <BundleHash runId={runId} /> : null}
             </li>
           ))}
         </ul>

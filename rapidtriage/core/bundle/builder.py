@@ -91,6 +91,15 @@ def archive_sha256_path(archive: Path) -> Path:
     return archive.with_name(f"{archive.name}.sha256")
 
 
+def recorded_archive_sha256(archive: Path) -> str | None:
+    """The SHA-256 recorded when ``archive`` was built (``None`` for a bundle without the ``.sha256`` file)."""
+    try:
+        digest = archive_sha256_path(archive).read_text(encoding="utf-8").split(maxsplit=1)[0]
+    except (OSError, UnicodeDecodeError, IndexError):
+        return None
+    return digest if len(digest) == 64 else None
+
+
 def build_submission_bundle(
     *,
     case_json: Path,

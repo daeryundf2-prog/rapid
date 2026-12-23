@@ -2277,6 +2277,18 @@
       "api": ["GET /api/run-plan/preview"],
       "context": "features/case/RunDialog.tsx#RunDialog"
     },
+    "RunFailureNote.button.오류 코드": {
+      "label": "오류 코드",
+      "kind": "action",
+      "selector": {
+        "role": "button",
+        "name": "오류 코드"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts",
+      "shortcut": null,
+      "api": [],
+      "context": "components/RunFailure.tsx#RunFailureNote"
+    },
     "RunPlanGroupsField.button.전부 선택": {
       "label": "전부 선택",
       "kind": "action",
@@ -2532,6 +2544,18 @@
       "shortcut": null,
       "api": [],
       "context": "features/explorers/MediaExplorerPanel.tsx#SetActions"
+    },
+    "SettingsMenu.dialog.설정": {
+      "label": "설정",
+      "kind": "dialog",
+      "selector": {
+        "role": "dialog",
+        "name": "설정"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts",
+      "shortcut": null,
+      "api": [],
+      "context": "shell/SettingsMenu.tsx#SettingsMenu"
     },
     "ShowInColumns.button.열 보기에서 결과 보기": {
       "label": "열 보기에서 결과 보기",
@@ -3380,6 +3404,28 @@
       "shortcut": null,
       "api": ["GET /api/browse"],
       "context": "features/case/BrowsePanel.tsx#BrowsePanel"
+    },
+    "bundle-sha256": {
+      "label": "bundle-sha256",
+      "kind": "panel",
+      "selector": {
+        "testId": "bundle-sha256"
+      },
+      "route": "/v2/#/case/{runId}/report/outputs",
+      "shortcut": null,
+      "api": [],
+      "context": "features/stages/ExportHistory.tsx#BundleHash"
+    },
+    "bundle-sha256-copy": {
+      "label": "리뷰어 번들 SHA-256 복사",
+      "kind": "action",
+      "selector": {
+        "testId": "bundle-sha256-copy"
+      },
+      "route": "/v2/#/case/{runId}/report/outputs",
+      "shortcut": null,
+      "api": [],
+      "context": "features/stages/ExportHistory.tsx#BundleHash"
     },
     "card.button.on-collapsed-change": {
       "label": "onCollapsedChange",
@@ -8987,6 +9033,17 @@
       "api": [],
       "context": "features/case/ReportDialog.tsx#ReportDialog"
     },
+    "report-dialog.combobox.report-template": {
+      "label": "report-template",
+      "kind": "action",
+      "selector": {
+        "testId": "report-dialog.combobox.report-template"
+      },
+      "route": "/v2/#/case/{runId}/report/outputs",
+      "shortcut": null,
+      "api": [],
+      "context": "features/case/ReportDialog.tsx#ReportDialog"
+    },
     "report-dialog.textbox.report-case-number": {
       "label": "report-case-number",
       "kind": "action",
@@ -9003,6 +9060,28 @@
       "kind": "action",
       "selector": {
         "testId": "report-dialog.textbox.report-investigator"
+      },
+      "route": "/v2/#/case/{runId}/report/outputs",
+      "shortcut": null,
+      "api": [],
+      "context": "features/case/ReportDialog.tsx#ReportDialog"
+    },
+    "report-dialog.textbox.report-organization": {
+      "label": "report-organization",
+      "kind": "action",
+      "selector": {
+        "testId": "report-dialog.textbox.report-organization"
+      },
+      "route": "/v2/#/case/{runId}/report/outputs",
+      "shortcut": null,
+      "api": [],
+      "context": "features/case/ReportDialog.tsx#ReportDialog"
+    },
+    "report-dialog.textbox.report-requester": {
+      "label": "report-requester",
+      "kind": "action",
+      "selector": {
+        "testId": "report-dialog.textbox.report-requester"
       },
       "route": "/v2/#/case/{runId}/report/outputs",
       "shortcut": null,
@@ -9151,6 +9230,17 @@
       "shortcut": null,
       "api": [],
       "context": "features/grid/ReportStrip.tsx#ReportStrip"
+    },
+    "report-template-limits": {
+      "label": "report-template-limits",
+      "kind": "panel",
+      "selector": {
+        "testId": "report-template-limits"
+      },
+      "route": "/v2/#/case/{runId}/report/outputs",
+      "shortcut": null,
+      "api": [],
+      "context": "features/case/ReportDialog.tsx#ReportDialog"
     },
     "report-toggle": {
       "label": "원래 열로 돌아가기",
@@ -9354,6 +9444,50 @@
       "api": [],
       "context": "features/review/ReviewTagNodes.tsx#ReviewTagNodes"
     },
+    "reviewer-prompt": {
+      "label": "reviewer-prompt",
+      "kind": "dialog",
+      "selector": {
+        "testId": "reviewer-prompt"
+      },
+      "route": "/v2/#/case/{runId}/review/board",
+      "shortcut": null,
+      "api": [],
+      "context": "features/review/ReviewerPrompt.tsx#ReviewerForm"
+    },
+    "reviewer-prompt-name": {
+      "label": "reviewer-prompt-name",
+      "kind": "action",
+      "selector": {
+        "testId": "reviewer-prompt-name"
+      },
+      "route": "/v2/#/case/{runId}/review/board",
+      "shortcut": null,
+      "api": [],
+      "context": "features/review/ReviewerPrompt.tsx#ReviewerForm"
+    },
+    "reviewer-prompt-save": {
+      "label": "이름 저장",
+      "kind": "action",
+      "selector": {
+        "testId": "reviewer-prompt-save"
+      },
+      "route": "/v2/#/case/{runId}/review/board",
+      "shortcut": null,
+      "api": [],
+      "context": "features/review/ReviewerPrompt.tsx#ReviewerForm"
+    },
+    "reviewer-prompt-skip": {
+      "label": "이름 없이 기록",
+      "kind": "action",
+      "selector": {
+        "testId": "reviewer-prompt-skip"
+      },
+      "route": "/v2/#/case/{runId}/review/board",
+      "shortcut": null,
+      "api": [],
+      "context": "features/review/ReviewerPrompt.tsx#ReviewerForm"
+    },
     "row-menu-scope": {
       "label": "row-menu-scope",
       "kind": "panel",
@@ -9408,6 +9542,17 @@
       "shortcut": null,
       "api": [],
       "context": "features/case/RunDialog.tsx#RunDialog"
+    },
+    "run-failure": {
+      "label": "run-failure",
+      "kind": "panel",
+      "selector": {
+        "testId": "run-failure"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts",
+      "shortcut": null,
+      "api": [],
+      "context": "components/RunFailure.tsx#RunFailureNote"
     },
     "run-options-fields.button.on-advanced-change": {
       "label": "onAdvancedChange",
@@ -9738,6 +9883,17 @@
       "shortcut": null,
       "api": [],
       "context": "features/stages/RunPlanRows.tsx#PlanTaskRow"
+    },
+    "run-problem-link": {
+      "label": "{name} 처리 문제 {problems}, 처리 화면에서 보기",
+      "kind": "action",
+      "selector": {
+        "testId": "run-problem-link"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts",
+      "shortcut": null,
+      "api": [],
+      "context": "components/RunFailure.tsx#RunIssues"
     },
     "run-resume": {
       "label": "이어서 실행",
@@ -10319,6 +10475,83 @@
       "api": [],
       "context": "features/views/SelectionBar.tsx#SelectionBar"
     },
+    "settings-button": {
+      "label": "설정",
+      "kind": "action",
+      "selector": {
+        "testId": "settings-button"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts",
+      "shortcut": null,
+      "api": [],
+      "context": "shell/SettingsMenu.tsx#SettingsMenu"
+    },
+    "settings-manual": {
+      "label": "사용 설명서 (새 창)",
+      "kind": "action",
+      "selector": {
+        "testId": "settings-manual"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts",
+      "shortcut": null,
+      "api": [],
+      "context": "shell/SettingsMenu.tsx#HelpSection"
+    },
+    "settings-reviewer": {
+      "label": "settings-reviewer",
+      "kind": "action",
+      "selector": {
+        "testId": "settings-reviewer"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts",
+      "shortcut": null,
+      "api": [],
+      "context": "shell/SettingsMenu.tsx#ReviewerSection"
+    },
+    "settings-telemetry": {
+      "label": "settings-telemetry",
+      "kind": "action",
+      "selector": {
+        "testId": "settings-telemetry"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts",
+      "shortcut": null,
+      "api": [],
+      "context": "shell/SettingsMenu.tsx#UsageRecordSection"
+    },
+    "settings-telemetry-state": {
+      "label": "settings-telemetry-state",
+      "kind": "panel",
+      "selector": {
+        "testId": "settings-telemetry-state"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts",
+      "shortcut": null,
+      "api": [],
+      "context": "shell/SettingsMenu.tsx#UsageRecordSection"
+    },
+    "settings-theme-{value}": {
+      "label": "settings-theme-{value}",
+      "kind": "action",
+      "selector": {
+        "testId": "settings-theme-{value}"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts",
+      "shortcut": null,
+      "api": [],
+      "context": "shell/SettingsMenu.tsx#ThemeSection"
+    },
+    "settings-version": {
+      "label": "settings-version",
+      "kind": "panel",
+      "selector": {
+        "testId": "settings-version"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts",
+      "shortcut": null,
+      "api": [],
+      "context": "shell/SettingsMenu.tsx#HelpSection"
+    },
     "skip-link.link.skip-link": {
       "label": "skip-link",
       "kind": "action",
@@ -10828,6 +11061,17 @@
       "api": [],
       "context": "features/case/ProcessingSummary.tsx#ProcessingSummary"
     },
+    "support-file": {
+      "label": "support-file",
+      "kind": "action",
+      "selector": {
+        "testId": "support-file"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts",
+      "shortcut": null,
+      "api": [],
+      "context": "components/SupportFile.tsx#SupportFile"
+    },
     "tag-manager": {
       "label": "tag-manager",
       "kind": "panel",
@@ -11009,17 +11253,6 @@
       "shortcut": null,
       "api": [],
       "context": "features/viewer/views/SourceView.tsx#TextLines"
-    },
-    "theme-menu": {
-      "label": "색상 모드: {shown}",
-      "kind": "action",
-      "selector": {
-        "testId": "theme-menu"
-      },
-      "route": "/v2/#/case/{runId}/explore/artifacts",
-      "shortcut": null,
-      "api": [],
-      "context": "shell/TopBar.tsx#ThemeMenu"
     },
     "thumb-size": {
       "label": "thumb-size",

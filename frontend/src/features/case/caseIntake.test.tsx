@@ -197,17 +197,24 @@ describe("CaseWizard (Q-X1)", () => {
     await waitFor(() => expect(onClose).toHaveBeenCalled());
 
     const posts = calls.filter((call) => call.method === "POST");
-    // 다음 on the evidence step pre-checked the path before anything was saved.
+    // WHY: the evidence path and the output folder are checked before anything is saved.
     expect(posts.map((call) => call.url)).toEqual([
       "/api/cases/evidence-check",
+      "/api/run-output-check",
       "/api/cases",
       "/api/cases/case-1/evidence",
       "/api/cases/case-1/runs",
     ]);
     expect(posts[0]?.body).toEqual({ path: "D:\\ev\\a.E01", source_type: "e01" });
-    expect(posts[1]?.body).toMatchObject({ case_number: "2026-고단-1234", examiner: "홍길동" });
-    expect(posts[2]?.body).toMatchObject({ evidence_number: "E-01", source_type: "e01", verify_hash: true });
-    expect(posts[3]?.body).toEqual(caseRunBody(DEFAULT_RUN_FORM, "C-EVID-000001"));
+    expect(posts[1]?.body).toEqual({
+      root: "D:\\ev\\a.E01",
+      output_dir: null,
+      mode: "fraud",
+      read_only: true,
+    });
+    expect(posts[2]?.body).toMatchObject({ case_number: "2026-고단-1234", examiner: "홍길동" });
+    expect(posts[3]?.body).toMatchObject({ evidence_number: "E-01", source_type: "e01", verify_hash: true });
+    expect(posts[4]?.body).toEqual(caseRunBody(DEFAULT_RUN_FORM, "C-EVID-000001"));
     expect(onNotice).toHaveBeenCalledWith("케이스 2026-고단-1234를 만들고 처리 작업 1개를 시작했습니다.");
     expect(window.location.hash).toBe("#/case/run-new01/intake");
   });

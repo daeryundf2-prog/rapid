@@ -8,7 +8,13 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from ..approved_inputs import FileIdentity
-from ..failures import Failure
+from ..failures import (
+    INTERRUPTED,
+    NOT_RECORDED,
+    Failure,
+    known_failure,
+    partial_result_failure,
+)
 from ..files import DEFAULT_KNOWN_GOOD_MAX_HASH_BYTES
 from .cancel_retry_evidence import cancellation_retry_assessment
 from .output_dirs import (
@@ -193,6 +199,19 @@ class RunJob:
         outcome = plan.get("outcome") if isinstance(plan, Mapping) else None
         return normalize_run_status(outcome) if isinstance(outcome, str) else None
 
+    @property
+    def stated_failure(self) -> Failure | None:
+        """Why the run failed, stopped or is incomplete (``None`` for a complete, cancelled or active one)."""
+        if self.failure is not None:
+            return self.failure
+        if self.status == "failed":
+            return known_failure(NOT_RECORDED)
+        if self.status == "interrupted":
+            return known_failure(INTERRUPTED)
+        if self.status == "completed" and self.plan_outcome == "partial":
+            return partial_result_failure(self.summary["plan"])
+        return None
+
     def to_dict(self, *, include_summary: bool = False) -> dict[str, object]:
         payload: dict[str, object] = {
             "run_id": self.run_id,
@@ -206,7 +225,7 @@ class RunJob:
             "completed_at": self.completed_at,
             "error": self.error,
             "error_type": self.error_type,
-            "failure": self.failure,
+            "failure": self.stated_failure,
             "request": self.request.to_dict(),
             "steps": self.steps,
             "cancellation_requested": self.cancellation_requested,
@@ -233,8 +252,8 @@ class RunJob:
         return payload
 
     def to_record(self) -> dict[str, object]:
-        payload = self.to_dict(include_summary=True)
-        return payload
+        # WHY: the saved record schema holds only a recorded failure; one derived from the status follows the run's later states.
+        return {**self.to_dict(include_summary=True), "failure": self.failure}
 
     def output_dir(self) -> Path | None:
         """Output directory the job writes to, also while it is still running."""

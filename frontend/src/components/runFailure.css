@@ -1,0 +1,98 @@
+.run-failure {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-1);
+  min-width: 0;
+  max-width: 100%;
+  font-size: var(--fs-table-aux);
+}
+
+.run-failure p,
+.support-file p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.run-failure-cause {
+  color: var(--text);
+  font-size: var(--fs-body);
+  font-weight: 600;
+}
+
+.run-failure-action,
+.run-failure-raw,
+.run-failure summary,
+.support-file p {
+  color: var(--text-muted);
+}
+
+.run-failure summary {
+  cursor: pointer;
+}
+
+.run-failure details {
+  max-width: 100%;
+}
+
+.run-failure details[open] > summary ~ * {
+  margin-top: var(--space-1);
+}
+
+.run-failure.is-row .run-failure-cause {
+  max-width: 100%;
+  font-size: var(--fs-table-aux);
+}
+
+.run-failure.is-row:not(:has(details[open])) .run-failure-cause {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.support-file {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-3);
+  font-size: var(--fs-table-aux);
+}
+
+.support-file p {
+  flex: 1 1 18em;
+}
+
+.run-issues {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.run-problem-link {
+  color: var(--accent);
+  font-size: var(--fs-table-aux);
+}
+
+.run-problem-link:focus-visible,
+.run-failure summary:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.landing-cases .run-issues {
+  padding: 0 var(--space-3) var(--space-2);
+}
+
+.stage-panel .run-issues {
+  padding: 0 var(--space-2) var(--space-1);
+}
+
+.case-tree-run > .run-issues {
+  flex-basis: 100%;
+}
+
+.stage-section > .run-failure {
+  margin-block: var(--space-3);
+}

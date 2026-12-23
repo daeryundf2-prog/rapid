@@ -1,4 +1,6 @@
+import { ErrorText } from "./ErrorText";
 import { INPUT_KINDS, RUN_MODES, type RunForm, type RunFormErrors } from "./runForm";
+import type { OutputVerdict } from "./useOutputCheck";
 
 export function RunOptionsFields({
   form,
@@ -7,6 +9,7 @@ export function RunOptionsFields({
   advanced,
   onAdvancedChange,
   idPrefix = "run",
+  output,
 }: {
   form: RunForm;
   errors: RunFormErrors;
@@ -14,6 +17,7 @@ export function RunOptionsFields({
   advanced: boolean;
   onAdvancedChange: (open: boolean) => void;
   idPrefix?: string;
+  output?: OutputVerdict;
 }) {
   const id = (name: string) => `${idPrefix}-${name}`;
   return (
@@ -43,6 +47,27 @@ export function RunOptionsFields({
         </select>
       </div>
 
+      <div className="case-field">
+        <label htmlFor={id("output-dir")}>출력 폴더 (비우면 자동)</label>
+        <input
+          id={id("output-dir")}
+          type="text"
+          value={form.outputDir}
+          aria-invalid={output?.level === "block"}
+          aria-describedby={output ? id("output-check") : undefined}
+          onChange={(e) => onChange("outputDir", e.target.value)}
+        />
+        {output?.level === "block" ? (
+          <ErrorText key={output.message} id={id("output-check")}>
+            {output.message}
+          </ErrorText>
+        ) : output ? (
+          <p id={id("output-check")} className="case-output-check" data-level={output.level}>
+            {output.message}
+          </p>
+        ) : null}
+      </div>
+
       <label htmlFor={id("read-only")}>
         <input
           id={id("read-only")}
@@ -65,13 +90,6 @@ export function RunOptionsFields({
       {advanced && (
         <fieldset id={id("advanced")} className="case-field">
           <legend>고급 옵션</legend>
-          <label htmlFor={id("output-dir")}>출력 폴더 (비우면 자동)</label>
-          <input
-            id={id("output-dir")}
-            type="text"
-            value={form.outputDir}
-            onChange={(e) => onChange("outputDir", e.target.value)}
-          />
           <label htmlFor={id("max-mb")}>최대 추출 크기 (MB, 0 = 제한 없음)</label>
           <input
             id={id("max-mb")}

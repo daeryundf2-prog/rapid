@@ -17,12 +17,7 @@ import {
 } from "../grid/columns/analysis";
 import { buildViewerTarget } from "../grid/gridCommands";
 import { DOMAINS, flattenDomainNodes } from "../tree/domains";
-import {
-  analysisEmptyReason,
-  BOOT_ONLY_NATIVE_REASON,
-  domainNodeCount,
-  emptyNodeReason,
-} from "../tree/model";
+import { analysisEmptyReason, domainNodeCount, emptyNodeReason } from "../tree/model";
 import { metaLabel, metaValueLabel } from "../viewer/views/metaLabels";
 import { summaryNotes } from "./kinds";
 
@@ -125,14 +120,14 @@ describe("#2 url-carve summary notes", () => {
   });
 });
 
-describe("#3 ntfs-meta $Boot-only (no Sleuth Kit)", () => {
+describe("#3 ntfs-meta $Boot-only (metadata streams unreadable)", () => {
   const bootOnly = job(
     "ntfs-meta",
     {
       extraction_status: "boot-only-native",
       skipped: ["mft", "usn_journal", "logfile"].map((target) => ({
         target,
-        reason: "Sleuth Kit(icat)이 없어 추출하지 않았습니다",
+        reason: "MFT 레코드 #0을 읽지 못했습니다",
       })),
       source_counts: { "volume-information": 1 },
       source_in_use_counts: {},
@@ -141,17 +136,18 @@ describe("#3 ntfs-meta $Boot-only (no Sleuth Kit)", () => {
     1,
   );
 
-  it("adds a summary note with the install hint", () => {
-    expect(summaryNotes(bootOnly).join(" ")).toContain(
-      "Sleuth Kit이 없어 $Boot만 읽음 — $MFT·USN·$LogFile 미추출",
-    );
+  it("adds a summary note with the reader's reason and no tool to install", () => {
+    const notes = summaryNotes(bootOnly).join(" ");
+    expect(notes).toContain("$Boot만 읽음");
+    expect(notes).toContain("MFT 레코드 #0을 읽지 못했습니다");
+    expect(notes).not.toContain("Sleuth Kit");
   });
 
   it("explains the empty MFT/USN, mismatch and $LogFile nodes; the volume node has its row", () => {
     for (const id of ["fs-mft", "fs-timestamp-mismatch", "fs-logfile"]) {
       const state = domainNodeCount(node("filesystem", id).target, { analyses: [bootOnly] });
       expect(state.count).toBe(0);
-      expect(emptyNodeReason(state)).toBe(BOOT_ONLY_NATIVE_REASON);
+      expect(emptyNodeReason(state)).toContain("추출 안 됨 — MFT 레코드 #0을 읽지 못했습니다");
     }
     const volume = domainNodeCount(node("filesystem", "fs-volume-info-analysis").target, {
       analyses: [bootOnly],

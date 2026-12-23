@@ -155,6 +155,7 @@ export function CaseWizard({
               advanced={wizard.advanced}
               onAdvancedChange={wizard.setAdvanced}
               idPrefix={`${baseId}-run`}
+              output={wizard.output}
             />
             <RunPlanGroupsField
               form={runForm}

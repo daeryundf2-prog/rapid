@@ -92,13 +92,12 @@ export const FILESYSTEM_DOMAIN: DomainDef = {
       label: "NTFS 볼륨 정보(VSN)",
       target: a("windows-filesystem", ["ntfs-volume-information"]),
     },
-    // R6 S2: the ntfs-meta analysis's $Boot/$Volume row (also written when Sleuth Kit is missing).
     {
       id: "fs-volume-info-analysis",
       label: "NTFS 볼륨 정보(NTFS 메타 분석)",
       target: ntfsRows(["volume-information"]),
       detail: true,
-      note: "NTFS 메타 분석이 $Boot(VBR)·$Volume 레코드에서 읽은 볼륨 일련번호(VSN)·클러스터 크기·레이블 — Sleuth Kit이 없어도 $Boot만으로 만듭니다",
+      note: "NTFS 메타 분석이 $Boot(VBR)·$Volume 레코드에서 읽은 볼륨 일련번호(VSN)·클러스터 크기·레이블 — $MFT를 읽지 못해도 $Boot만으로 만듭니다",
     },
     {
       id: "fs-mismatch",

@@ -9,7 +9,7 @@ import { questionNodes } from "./model/questions";
 import { docsCount, indicatorsLabel } from "./model/serverTree";
 import type { DomainRoute, TreeModelInput, TreeModelNode } from "./model/types";
 
-export { analysisEmptyReason, BOOT_ONLY_NATIVE_REASON } from "./model/analysisCounts";
+export { analysisEmptyReason } from "./model/analysisCounts";
 export {
   domainNodeCount,
   emptyNodeReason,
