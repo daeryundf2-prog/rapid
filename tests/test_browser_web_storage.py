@@ -306,6 +306,26 @@ class CorruptInputTests(unittest.TestCase):
                 self.assertTrue(result.error_samples)
 
     def test_truncated_table_falls_back_to_a_marked_string_scan(self) -> None:
+    def test_namespace_guid_with_underscores_and_reference_counts(self) -> None:
+        """Chromium session_storage_metadata.cc: "Example area key: namespace-dabc53e1_8291_4de5_824f_dab8aa69c846-origin2";
+        session_storage_database.cc (56.0.2915.0): "map-1- | 2 (refcount, start of map-1-* keys)"."""
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = session_storage_store(
+                Path(tmp),
+                [
+                    (b"namespace-dabc53e1_8291_4de5_824f_dab8aa69c846-", 1, b""),
+                    (b"namespace-dabc53e1_8291_4de5_824f_dab8aa69c846-https://weather.example/", 2, b"104"),
+                    (b"map-104-", 3, b"12"),
+                    (b"map-104-trc_cache", 4, "값".encode("utf-16-le")),
+                    (b"map-105-", 5, "빈 키".encode("utf-16-le")),
+                ],
+            )
+            result = decode(directory, SESSION_STORAGE)
+        self.assertEqual(
+            [(e["session_storage_map_id"], e["origin"], e["storage_key"], e["value_text"]) for e in result.entries],
+            [("104", "https://weather.example/", "trc_cache", "값"), ("105", "", "", "빈 키")],
+        )
+
         records = [
             (ls_key("https://scan.example", "session_id"), 1, ls_value("abc123")),
             (ls_key("https://scan.example", "zz_last"), 2, ls_value("tail")),

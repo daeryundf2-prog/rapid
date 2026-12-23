@@ -106,7 +106,8 @@ INDEXEDDB_DIR_SUFFIX = ".indexeddb.leveldb"
 # ``_``, a host has none either, so the three parts are unambiguous.
 ORIGIN_IDENTIFIER_RE = re.compile(r"^(?P<scheme>[a-z][a-z0-9+.\-]{0,31})_(?P<host>[^_]*)_(?P<port>\d{1,5})$")
 ORIGIN_RE = re.compile(r"^[a-z][a-z0-9+.\-]{0,31}://[^\s\x00-\x1f\x7f]{0,2048}$")
-SESSION_NAMESPACE_RE = re.compile(rb"^namespace-(?P<namespace>[0-9A-Fa-f\-]{36})-(?P<origin>.+)$", re.DOTALL)
+# WHY: format: Chromium writes the GUID of a namespace with ``_`` (``namespace-dabc53e1_8291_4de5_824f_dab8aa69c846-``).
+SESSION_NAMESPACE_RE = re.compile(rb"^namespace-(?P<namespace>[0-9A-Fa-f_\-]{36})-(?P<origin>.+)$", re.DOTALL)
 SESSION_MAP_RE = re.compile(rb"^map-(?P<map_id>\d{1,19})-(?P<key>.*)$", re.DOTALL)
 MARKED_ASCII = re.compile(rb"\x01[\x20-\x7e]+")
 LOCAL_STORAGE_META_PREFIX = b"META:"
@@ -558,6 +559,9 @@ def _consume(
             return True
         origin, key_bytes = parsed
         if not budget.take():
+        # WHY: format: in the older schema ``map-<id>-`` holds the decimal reference count of the map, not a stored pair.
+        if not mapped["key"] and record.value is not None and record.value.isdigit():
+            return True
             return False
         result.entries.append(
             _entry(
