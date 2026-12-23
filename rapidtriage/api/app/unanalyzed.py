@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from ...core.app_data_coverage import scan_unclaimed_app_data
-from ...core.run.plan import TASK_LABELS
+from ...core.task_labels import TASK_LABELS
 
 # WHY: keyed by the run_problems.py groups schema's reason_id; only "could not read" reasons appear.
 MISSING_KO: dict[str, str] = {

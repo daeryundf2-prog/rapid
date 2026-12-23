@@ -146,8 +146,8 @@ class RapidTriageRuleEngineTests(unittest.TestCase):
             self.assertPayloadHasRule(summary_payload, "credential-url-hit")
             self.assertPayloadHasIoc(summary_payload, "download.example")
             self.assertPayloadHasIoc(summary_payload, "malicious.example")
-            self.assertIn("matched rules", report_text.lower())
-            self.assertIn("ioc hits", report_text.lower())
+            self.assertIn("## 일치한 규칙", report_text)
+            self.assertIn("## IOC 적중", report_text)
             self.assertIn("downloads-exe-sha256", report_text)
             self.assertIn("malicious.example", report_text)
 

@@ -7,18 +7,29 @@ scan totals are known: close to an hour without a new row on a full volume).
 ``stream_artifact_collection`` installs a sink for the thread that runs
 ``collect``; providers call :func:`report_provider_progress` with a short
 Korean phase message. Without a sink (CLI, tests) the call does nothing.
+
+The run's own long stages (fingerprint, docs, files, timeline) run on the
+pipeline thread instead of a provider thread. :func:`stage_control` installs
+the plan's cancel check and the task's message reporter for that thread:
+their loops ask :func:`stage_tick` once per file, and the hash loops call
+:func:`raise_if_stage_cancelled` once per chunk so a cancel also lands inside
+one large file. Outside a stage (CLI commands, API threads) both do nothing.
 """
 
 from __future__ import annotations
 
 import contextlib
 import threading
+import time
 from collections.abc import Callable, Iterator
 
 ProviderMessageSink = Callable[[str], None]
 
 # Files between two scan messages of a provider's tree walk.
 PROVIDER_SCAN_REPORT_EVERY = 2_000
+
+STAGE_REPORT_SECONDS = 1.0
+"""Seconds between two progress messages of a run stage; the state file is not rewritten per file."""
 
 _state = threading.local()
 
@@ -38,3 +49,68 @@ def report_provider_progress(message: str) -> None:
     sink = getattr(_state, "sink", None)
     if sink is not None:
         sink(message)
+
+
+class StageCancelled(Exception):
+    """The examiner cancelled the running stage; raised between two chunks of one read."""
+
+
+class StageControl:
+    """Cancel check and progress reporter of the stage running on this thread.
+
+    ``interrupted`` turns true once a loop of the stage was told to stop, so
+    the stage's output is known to be incomplete. A cancel that arrives after
+    the last loop leaves it false: that output is complete.
+    """
+
+    def __init__(self, check_cancel: Callable[[], bool], on_message: ProviderMessageSink) -> None:
+        self._check_cancel = check_cancel
+        self._on_message = on_message
+        self._next_report = 0.0
+        self.interrupted = False
+
+    def cancelled(self) -> bool:
+        if not self.interrupted and self._check_cancel():
+            self.interrupted = True
+        return self.interrupted
+
+    def report(self, label: str, done: int, total: int | None) -> None:
+        now = time.monotonic()
+        if now < self._next_report:
+            return
+        self._next_report = now + STAGE_REPORT_SECONDS
+        self._on_message(f"{label} {done:,}개" if total is None else f"{label} {done:,}/{total:,}개")
+
+
+@contextlib.contextmanager
+def stage_control(check_cancel: Callable[[], bool], on_message: ProviderMessageSink) -> Iterator[StageControl]:
+    """Make the stage run inside the block cancellable and let it report file counts."""
+    previous = getattr(_state, "stage", None)
+    control = StageControl(check_cancel, on_message)
+    _state.stage = control
+    try:
+        yield control
+    finally:
+        _state.stage = previous
+
+
+def stage_tick(label: str, done: int, total: int | None = None) -> bool:
+    """Report ``done`` files at most once a second; ``True`` when the stage must stop here."""
+    control: StageControl | None = getattr(_state, "stage", None)
+    if control is None:
+        return False
+    if control.cancelled():
+        return True
+    control.report(label, done, total)
+    return False
+
+
+def stage_cancelled() -> bool:
+    """Whether the stage on this thread must stop (no progress message)."""
+    control: StageControl | None = getattr(_state, "stage", None)
+    return control is not None and control.cancelled()
+
+
+def raise_if_stage_cancelled() -> None:
+    if stage_cancelled():
+        raise StageCancelled

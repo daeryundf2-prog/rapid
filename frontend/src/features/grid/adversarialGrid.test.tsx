@@ -122,6 +122,7 @@ describe("ntfs_join status other than joined (4)", () => {
         row={row}
         sessionMarks={[]}
         onComputeHash={() => {}}
+        onOpenHex={() => undefined}
       />,
     );
     const text = document.body.textContent ?? "";

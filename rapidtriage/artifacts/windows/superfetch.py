@@ -34,6 +34,7 @@ from pathlib import Path
 
 from ...core.audit import compute_sha256
 from ...core.models import ArtifactRecord
+from .._coverage import isolated_rows
 from .._shared import read_prefix
 from .common import build_forensic_review, isoformat_from_timestamp
 
@@ -120,9 +121,12 @@ def collect_superfetch_databases(root: Path) -> Iterable[ArtifactRecord]:
         return
     entries = [item for item in prefetch_root.iterdir() if is_superfetch_candidate(item)]
     for path in sorted(entries, key=lambda item: item.name.casefold()):
-        if not path.is_file():
-            continue
-        yield from superfetch_records(path)
+        yield from isolated_rows(
+            "windows-prefetch",
+            path,
+            lambda path=path: superfetch_records(path) if path.is_file() else (),
+            subject_ko="SuperFetch 파일을",
+        )
 
 
 def superfetch_records(path: Path) -> Iterable[ArtifactRecord]:

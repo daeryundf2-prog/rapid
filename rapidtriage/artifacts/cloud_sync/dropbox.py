@@ -11,7 +11,6 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from ...core.models import ArtifactRecord
-from ...core.sqlite_snapshot import open_sqlite_snapshot
 from .clients import (
     ClientInstance,
 )
@@ -140,7 +139,7 @@ def dropbox_info(collector: CloudSyncCollector, instance: ClientInstance, path: 
 def dropbox_sqlite(collector: CloudSyncCollector, instance: ClientInstance, path: Path) -> Iterator[ArtifactRecord]:
     if file_size(path) > MAX_SQLITE_BYTES:
         raise CloudSyncParseError(f"SQLite 크기 상한 초과({file_size(path)} bytes)")
-    with open_sqlite_snapshot(path) as connection:
+    with collector.open_database(path) as connection:
         tables = record_table_inventory(connection, instance, path)
         table = find_table(tables, "sync_history", exact=("sync_history",))
         if table is None:

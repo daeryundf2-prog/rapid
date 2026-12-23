@@ -5,6 +5,8 @@ from __future__ import annotations
 
 import mimetypes
 import re
+import zipfile
+import zlib
 from collections.abc import Iterator
 from pathlib import Path
 from urllib.parse import quote
@@ -20,6 +22,8 @@ from ...core.archive_entry import (
     resolve_archive_entry,
 )
 from ...core.jobs import RunJobStore
+from ...core.memory_file import MemoryFile
+from .constants import EMAIL_PREVIEW_MAX_BYTES
 from .helpers import parse_source_preview_archive_request, resolve_allowed_source_file
 
 ENTRY_STREAM_CHUNK_BYTES = 256 * 1024
@@ -53,6 +57,17 @@ def resolve_entry_or_raise(archive_path: Path, entry_name: str) -> ArchiveEntry:
         return resolve_archive_entry(archive_path, entry_name)
     except ArchiveEntryError as exc:
         raise HTTPException(status_code=exc.status, detail=str(exc)) from exc
+
+
+def entry_in_memory(entry: ArchiveEntry) -> MemoryFile:
+    """The member as a file-like path for the mail viewer; refused when it is larger than the viewer reads."""
+    if entry.size > EMAIL_PREVIEW_MAX_BYTES:
+        raise HTTPException(status_code=413, detail=f"메일 크기({entry.size:,}바이트)가 미리보기 한도를 넘습니다. 원본을 내려받아 여세요")
+    try:
+        with open_source(entry) as handle:
+            return MemoryFile.holding(str(entry), handle.read())
+    except (zipfile.BadZipFile, zlib.error, EOFError, RuntimeError, OSError) as exc:
+        raise HTTPException(status_code=422, detail=f"압축 파일 안의 메일을 읽지 못했습니다: {exc}") from exc
 
 
 def parse_byte_range(header: str | None, size: int) -> tuple[int, int] | None:

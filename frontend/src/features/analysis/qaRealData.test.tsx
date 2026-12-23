@@ -174,8 +174,15 @@ describe("vsc-compare snapshot list loading (13)", () => {
       release = resolve;
     });
     installFetch({
-      "/rows": async () => {
+      "/rows": async (url) => {
         await gate;
+        if (url.searchParams.has("sort")) {
+          return jsonResponse({
+            rows: [],
+            record_count: 1,
+            sort: { key: "details.score", order: "desc", status: "building", progress: 0 },
+          });
+        }
         return jsonResponse({
           rows: [
             {
@@ -373,7 +380,7 @@ describe("처리 left panel (8, 9)", () => {
       "/analyses": () => jsonResponse({ analyses: [] }),
     });
     renderWithClient(<ProcessPage />);
-    const table = await screen.findByRole("table", { name: "처리 단계" });
+    const table = await screen.findByRole("table", { name: "완료·건너뛴 처리 단계", hidden: true });
     expect(table.textContent).toContain("완료");
     expect(table.textContent).toContain("건너뜀");
     expect(table.textContent).not.toMatch(/completed|skipped/);

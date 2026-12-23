@@ -8,7 +8,7 @@ from collections import deque
 from collections.abc import Callable, Iterator
 from pathlib import Path
 
-from ..collection_scope import provider_decoders
+from ..collection_scope import evidence_scratch, provider_decoders
 from ..collection_scope import scopes as collection_scopes
 from ..provider_progress import ProviderMessageSink, provider_progress_sink
 
@@ -49,6 +49,7 @@ class _ProviderPump:
         self._error: BaseException | None = None
         self.cancelled = False
         self._collection_scopes = collection_scopes.get()
+        self._evidence_scratch = evidence_scratch.get()
         self._decoder_counts = provider_decoders.get()
         self.thread = threading.Thread(target=self._produce, name=f"{PROVIDER_THREAD_PREFIX}{kind}", daemon=True)
 
@@ -57,6 +58,7 @@ class _ProviderPump:
 
     def _produce(self) -> None:
         collection_scopes.set(self._collection_scopes)
+        evidence_scratch.set(self._evidence_scratch)
         provider_decoders.set(self._decoder_counts)
         with provider_progress_sink(self._on_message):
             self._produce_rows()

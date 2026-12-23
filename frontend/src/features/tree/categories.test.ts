@@ -3,7 +3,6 @@ import { isIconName } from "../../icons";
 import {
   ARTIFACT_CATEGORIES,
   categoryOf,
-  groupByCategory,
   isArtifactCategoryId,
   KIND_CATEGORY,
   kindIcon,
@@ -103,23 +102,5 @@ describe("artifact categories (X11)", () => {
     ]);
     expect(kindsForCategory("other", ["browser", "plugin-xyz"])).toEqual(["plugin-xyz"]);
     expect(kindsForCategory("web", ["browser", "eventlog"])).toEqual(["browser"]);
-  });
-
-  it("groups entries in display order with summed totals", () => {
-    const groups = groupByCategory(
-      [
-        { kind: "eventlog", count: 10 },
-        { kind: "browser", count: 3 },
-        { kind: "plugin-xyz", count: 1 },
-        { kind: "windows-registry", count: 5 },
-      ],
-      (e) => e.kind,
-      (e) => e.count,
-    );
-    expect(groups.map((g) => [g.category.id, g.total, g.items.map((i) => i.kind)])).toEqual([
-      ["web", 3, ["browser"]],
-      ["operating-system", 15, ["eventlog", "windows-registry"]],
-      ["other", 1, ["plugin-xyz"]],
-    ]);
   });
 });

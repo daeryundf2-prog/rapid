@@ -91,9 +91,13 @@ if ! python_ok "$VENV_PYTHON"; then
   exit 1
 fi
 
-step "Installing rapidtriage web dependencies"
-"$VENV_PYTHON" -m pip install -U pip
-"$VENV_PYTHON" -m pip install -e '.[web]'
+# pip (and the internet) only when this checkout or one of its dependencies is not installed yet.
+step "Checking the installed rapidtriage"
+if ! "$VENV_PYTHON" scripts/project_requirements.py web; then
+  step "Installing rapidtriage web dependencies"
+  "$VENV_PYTHON" -m pip install -U pip
+  "$VENV_PYTHON" -m pip install -e '.[web]'
+fi
 
 # Rust engines: built when cargo is installed (also over a loading build, which may be stale), else
 # copied from --native-wheel when one does not load.

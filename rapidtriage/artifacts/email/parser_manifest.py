@@ -40,7 +40,7 @@ def build_email_mailbox_parser_manifest(
     message_payload = {
         "artifact_type": artifact_type,
         "source_format": source_format,
-        "source_path": str(source_path.resolve()),
+        "source_path": str(source_path),
         "source_sha256": source_hashes.get("sha256", ""),
         "source_index": details.get("source_index"),
         "message_id": str(details.get("message_id") or ""),
@@ -63,14 +63,14 @@ def build_email_mailbox_parser_manifest(
         "source_format": source_format,
         "format_family": email_format_profile(source_format)["family"],
         "support_tier": email_format_profile(source_format)["support_tier"],
-        "source_path": str(source_path.resolve()),
+        "source_path": str(source_path),
         "source_sha256": source_hashes.get("sha256", ""),
         "row_citation": {
             **message_payload,
             "row_hash": stable_json_sha256(message_payload),
             "source_viewer_locator": {
                 "viewer": "email-message-row" if artifact_type == "email-message" else "email-mailbox-inventory",
-                "source_path": str(source_path.resolve()),
+                "source_path": str(source_path),
                 "source_index": details.get("source_index"),
                 "message_id": str(details.get("message_id") or ""),
                 "mailbox_name": str(details.get("mailbox_name") or source_path.name),
@@ -359,7 +359,7 @@ def build_email_report_grade_validation_plan(
         "source_format": source_format,
         "format_family": email_format_profile(source_format)["family"],
         "support_tier": email_format_profile(source_format)["support_tier"],
-        "source_path": str(source_path.resolve()),
+        "source_path": str(source_path),
         "source_sha256": source_hashes.get("sha256", ""),
         "mailbox_parser_manifest_sha256": str(mailbox_manifest.get("manifest_sha256") or ""),
         "citation_manifest_sha256": str(citation_manifest.get("manifest_sha256") or ""),
@@ -384,11 +384,6 @@ def build_email_report_grade_validation_plan(
                 "id": "trusted-mailbox-diff",
                 "command": "rapidtriage cross-tool-validate --family email --rapid email-artifacts.json --trusted <trusted-export.json>",
                 "purpose": "Diff Rapid email rows against trusted mailbox/native export rows.",
-            },
-            {
-                "id": "mailbox-known-answer-run",
-                "command": "rapidtriage commercial-readiness --validation-package <mailbox-known-answer.json> --json",
-                "purpose": "Prove deleted items, threading, timezone, attachment, and MAPI semantics on known-answer corpora.",
             },
             {
                 "id": "privilege-scope-review",

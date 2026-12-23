@@ -38,7 +38,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from ...core.models import ArtifactRecord
-from .common import iter_windows_user_homes, open_sqlite_snapshot
+from .._coverage import isolated_rows
+from .common import collect_user_homes, open_sqlite_snapshot
 
 PARSER = "windows-phone-link"
 PARSER_VERSION = "windows-phone-link-v1"
@@ -208,24 +209,30 @@ class WindowsPhoneLinkProvider:
     def collect(self, root: Path) -> Iterable[ArtifactRecord]:
         self.collection_notes = []
         found = False
-        for user_home in iter_windows_user_homes(root):
-            for package in PACKAGE_DIRS:
-                indexed = user_home / "AppData" / "Local" / "Packages" / package / "LocalCache" / "Indexed"
-                try:
-                    devices = sorted((item for item in indexed.iterdir() if item.is_dir()), key=lambda item: item.name.lower())
-                except OSError:
-                    continue
-                for device_dir in devices:
-                    found = True
-                    run = _DeviceRun(user=user_home.name, device_dir=device_dir)
-                    self._collect_device(run)
-                    yield self._device_row(run)
-                    yield from run.rows
-                    yield from run.errors
-                    if run.capped:
-                        self.collection_notes.append(f"휴대폰과 연결({run.user}, {run.device_id}): 상한 도달 — {', '.join(run.capped)}")
+        for record in collect_user_homes(self.name, root, self._collect_user):
+            found = True
+            yield record
         if not found:
             self.collection_notes.append("휴대폰과 연결(Phone Link/Your Phone) 기기 폴더(LocalCache\\Indexed\\<GUID>)가 사용자 프로필에서 발견되지 않았습니다.")
+
+    def _collect_user(self, user_home: Path) -> Iterable[ArtifactRecord]:
+        for package in PACKAGE_DIRS:
+            indexed = user_home / "AppData" / "Local" / "Packages" / package / "LocalCache" / "Indexed"
+            yield from isolated_rows(
+                self.name, indexed, lambda path=indexed: self._collect_package(user_home, path), subject_ko="휴대폰과 연결 폴더를"
+            )
+
+    def _collect_package(self, user_home: Path, indexed: Path) -> Iterable[ArtifactRecord]:
+        if not indexed.is_dir():
+            return
+        for device_dir in sorted((item for item in indexed.iterdir() if item.is_dir()), key=lambda item: item.name.lower()):
+            run = _DeviceRun(user=user_home.name, device_dir=device_dir)
+            self._collect_device(run)
+            yield self._device_row(run)
+            yield from run.rows
+            yield from run.errors
+            if run.capped:
+                self.collection_notes.append(f"휴대폰과 연결({run.user}, {run.device_id}): 상한 도달 — {', '.join(run.capped)}")
 
     # -- one device folder -------------------------------------------------------------------
 

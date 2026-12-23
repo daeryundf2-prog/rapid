@@ -11,10 +11,10 @@ from rapidtriage.core.case_db.reporting import (
 from rapidtriage.core.case_report import (
     build_case_report_markdown,
     docx_document_xml,
-    markdown_to_pdf_lines,
     render_case_report_html,
     write_case_report_docx,
 )
+from rapidtriage.core.report_pdf import PdfLine, markdown_to_pdf_blocks
 
 
 class CaseReportOutputTests(unittest.TestCase):
@@ -51,7 +51,7 @@ class CaseReportOutputTests(unittest.TestCase):
                 self.assertIn(f"<li>파일명: <code>{name}</code></li>", html)
                 self.assertIn(f"<li>경로: <code>/docs/{name}</code></li>", html)
                 self.assertIn(f"파일명: {name}", docx_document_xml(document))
-                self.assertIn(f"- 파일명: {name}", [line for line, _ in markdown_to_pdf_lines(document)])
+                self.assertIn(f"- 파일명: {name}", [block.text for block in markdown_to_pdf_blocks(document) if isinstance(block, PdfLine)])
 
     def test_control_characters_in_a_file_name_keep_the_docx_well_formed(self) -> None:
         # WHY: form feed and vertical tab used to split report lines. Kept inside the heading that names the

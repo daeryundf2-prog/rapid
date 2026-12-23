@@ -40,8 +40,9 @@ from pathlib import Path, PureWindowsPath
 from urllib.parse import unquote, urlsplit
 
 from ...core.models import ArtifactRecord
+from .._coverage import unreadable_path_record
 from ..url_redaction import redact_url_fields
-from .common import iter_windows_user_homes
+from .common import collect_user_homes
 
 PARSER = "media-player"
 PARSER_VERSION = "media-player-v1"
@@ -263,25 +264,31 @@ class WindowsMediaPlayersProvider:
     def collect(self, root: Path) -> Iterable[ArtifactRecord]:
         self.collection_notes = []
         found_any = False
-        for user_home in iter_windows_user_homes(root):
-            hive_source = _UserHive(user_home)
-            try:
-                for spec in PLAYERS:
-                    run = _PlayerRun(spec=spec, user=user_home.name)
-                    self._collect_player(run, user_home, hive_source)
-                    if run.sources or run.rows or run.errors:
-                        found_any = True
-                        yield self._inventory_row(run, user_home)
-                        yield from run.rows
-                        yield from run.errors
-                        if run.capped:
-                            self.collection_notes.append(f"{spec.label_ko}({run.user}): 상한 도달 — {', '.join(run.capped)}")
-            finally:
-                hive_source.close()
+        for record in collect_user_homes(self.name, root, self._collect_user):
+            found_any = True
+            yield record
         if not found_any:
             self.collection_notes.append(
                 "미디어 플레이어(VLC·팟플레이어·곰플레이어·KMPlayer) 재생 기록 원본(ini·재생목록·NTUSER 키)이 사용자 프로필에서 발견되지 않았습니다."
             )
+
+    def _collect_user(self, user_home: Path) -> Iterable[ArtifactRecord]:
+        hive_source = _UserHive(user_home)
+        try:
+            for spec in PLAYERS:
+                run = _PlayerRun(spec=spec, user=user_home.name)
+                try:
+                    self._collect_player(run, user_home, hive_source)
+                except OSError as exc:
+                    yield unreadable_path_record(self.name, user_home, exc, subject_ko=f"{spec.label_ko} 폴더를")
+                if run.sources or run.rows or run.errors:
+                    yield self._inventory_row(run, user_home)
+                    yield from run.rows
+                    yield from run.errors
+                    if run.capped:
+                        self.collection_notes.append(f"{spec.label_ko}({run.user}): 상한 도달 — {', '.join(run.capped)}")
+        finally:
+            hive_source.close()
 
     # -- per player ------------------------------------------------------------------------
 
@@ -686,16 +693,10 @@ def _read_text(path: Path, limit: int) -> str:
 
 
 def _sorted_dirs(root: Path, pattern: str) -> list[Path]:
-    try:
-        return sorted((item for item in root.glob(pattern) if item.is_dir()), key=lambda item: item.name.lower())
-    except OSError:
-        return []
+    return sorted((item for item in root.glob(pattern) if item.is_dir()), key=lambda item: item.name.lower())
 
 
 def _sorted_files(root: Path, pattern: str, limit: int) -> list[Path]:
-    try:
-        if not root.is_dir():
-            return []
-        return sorted((item for item in root.glob(pattern) if item.is_file()), key=lambda item: item.name.lower())[:limit]
-    except OSError:
+    if not root.is_dir():
         return []
+    return sorted((item for item in root.glob(pattern) if item.is_file()), key=lambda item: item.name.lower())[:limit]

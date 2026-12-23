@@ -199,7 +199,7 @@ class CloudExportRootGateTests(unittest.TestCase):
             entry = details["cloud_archive_manifest"]["entry_manifest"][0]
             self.assertEqual(entry["modified_at"], "2026-05-01T09:30:00")
             self.assertEqual(entry["modified_at_timezone"], "local-unknown")
-            self.assertEqual(details["archive_embedded_parse_entry_limit"], 25)
+            self.assertEqual(details["archive_embedded_parse_entry_limit"], 50_000)
             self.assertFalse(details["archive_embedded_parse_truncated"])
             self.assertEqual(mail_row.details["archive_entry_modified_at"], "2026-05-01T09:31:02")
             self.assertEqual(mail_row.details["archive_entry_modified_at_timezone"], "local-unknown")

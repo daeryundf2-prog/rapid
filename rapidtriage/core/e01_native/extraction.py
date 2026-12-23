@@ -1,8 +1,9 @@
-"""Native extraction of one NTFS partition from an EWF segment set."""
+"""Native extraction of one NTFS, FAT or exFAT partition from an EWF segment set or a raw image."""
 
 from __future__ import annotations
 
 import contextlib
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
@@ -20,6 +21,11 @@ from ..e01_lazy import (
     prepare_catalog_tree,
     project_catalog_tree,
 )
+from .fat_extraction import (
+    FAT_FILESYSTEMS,
+    extract_fat_partition,
+    open_fat_volume,
+)
 from .limits import (
     ExtractSpaceGuard,
     native_extract_file_limit,
@@ -29,10 +35,14 @@ from .limits import (
 from .media import (
     NTFS,
     EwfSectorReader,
+    NativeImageError,
+    RawMediaHandle,
     open_ewf_segments,
     reference_engine_problem,
     require_ntfs_engine,
 )
+from .ntfs_named_streams import recover_named_streams
+from .ntfs_streams import NtfsMetadataStreams
 from .ntfs_volume_facts import NtfsVolumeFacts
 from .ntfs_walk import (
     PRIORITY_RECOVERY_PATHS,
@@ -43,9 +53,15 @@ from .ntfs_walk import (
     _walk_ntfs_dir,
 )
 from .output_names import _OutputNames
-from .partitions import native_partition_table, select_native_partition
+from .partitions import (
+    identify_partition_filesystems,
+    native_partition_table,
+    partition_at,
+    select_native_partition,
+)
 
 NATIVE_MOUNT_STRATEGY = "python-native-ewf"
+FAT_READER_TOOL = "rapid-fat(python)"
 
 
 def _new_extract_stats(mft_records: int, guard: ExtractSpaceGuard) -> dict[str, int]:
@@ -67,6 +83,7 @@ def _new_extract_stats(mft_records: int, guard: ExtractSpaceGuard) -> dict[str, 
         # tests/test_e01_extract_rust_parity.py compares identical stats shapes.
         "skipped_files": 0,
         "skipped_bytes": 0,
+        "refused_reads": 0,
         "file_limit": native_extract_file_limit(mft_records),
         "file_limit_from_env": int(native_extract_file_limit_override() is not None),
         "mft_record_count": mft_records,
@@ -186,6 +203,22 @@ def _dump_mft(volume: NtfsVolumeFacts, mft_path: Path, stats: dict[str, int], *,
     return True
 
 
+def _unsupported_filesystem(selected: Mapping[str, Any], boot: bytes, partitions: list[dict[str, object]]) -> NativeImageError:
+    signature = boot[3:11].decode("ascii", "replace").strip("\x00 ") or "unknown"
+    readable = [
+        f"{row['start_sector']}({row['filesystem_guess']})" for row in partitions if row.get("filesystem_verified")
+    ]
+    return NativeImageError(
+        f"unsupported filesystem: 시작 섹터 {selected.get('start_sector')}의 파티션({selected.get('description') or '형식 표시 없음'}, "
+        f"서명 {signature!r})은 내장 판독기가 읽는 형식(NTFS, FAT12/16/32, exFAT)이 아닙니다. "
+        + (
+            f"이 이미지에서 읽을 수 있는 파티션의 시작 섹터: {', '.join(readable)}. 시작 섹터를 지정해 다시 실행하십시오."
+            if readable
+            else "신뢰할 수 있는 도구로 마운트하거나 내보낸 폴더를 분석하십시오."
+        )
+    )
+
+
 def extract_e01_native(
     source_path: Path,
     segments: list[Path],
@@ -195,39 +228,59 @@ def extract_e01_native(
     include_deleted: bool = True,
     system_dir: Path | None = None,
     on_progress: ExtractProgress | None = None,
+    raw: bool = False,
 ) -> dict[str, Any]:
-    """Open an EWF segment set, select a partition, and recover files via NTFS.
+    """Open an EWF segment set (``raw``: a raw image's parts), select a partition, and recover its files.
 
     Returns a result payload with partition table, selection, and extraction
     statistics; the caller is responsible for checkpoint provenance.
     """
-    require_ntfs_engine()
-    handle = open_ewf_segments(segments)
+    handle = RawMediaHandle(*segments) if raw else open_ewf_segments(segments)
     try:
         partitions, sector_size = native_partition_table(handle)
+        identify_partition_filesystems(handle, partitions)
         start_sector = select_native_partition(partitions, preferred_start_sector=partition_start_sector)
-        if start_sector is None:
+        selected = None if start_sector is None else partition_at(partitions, start_sector)
+        if start_sector is None or selected is None:
             raise ValueError("no supported filesystem partition found in the native partition table")
-        selected = next(p for p in partitions if int(p.get("start_sector") or -1) == start_sector)
         byte_offset = int(selected.get("byte_offset") or start_sector * sector_size)
         partition_size = int(selected.get("size_bytes") or 0)
-        reader = EwfSectorReader(handle, base=byte_offset, size=partition_size)
-        reader.seek(0)
-        boot = reader.read(512) or b""
-        oem = boot[3:11]
-        if oem != b"NTFS    ":
-            readable = oem.decode("ascii", "replace").strip() or "unknown"
-            raise ValueError(
-                f"native E01 extraction supports NTFS only; partition at sector {start_sector} "
-                f"reports filesystem signature '{readable}' ({selected.get('description') or 'untyped'}). "
-                "Mount or export the image with a trusted tool, then select the resulting folder."
-            )
-        volume = NtfsVolumeFacts(reader)
+        image_facts = {
+            "media_size_bytes": int(handle.get_media_size()),
+            "sector_size_bytes": sector_size,
+            "partition_table": partitions,
+            "selected_partition": selected,
+            "selected_start_sector": start_sector,
+        }
         guard = ExtractSpaceGuard(extract_dir, native_min_free_bytes())
+        filesystem = selected.get("filesystem_guess")
+        if filesystem in FAT_FILESYSTEMS:
+            stats = _new_extract_stats(0, guard)
+            return {
+                **image_facts,
+                "stats": stats,
+                "materialization": {"mode": "full", "reason": "FAT and exFAT partitions are always copied"},
+                **extract_fat_partition(
+                    open_fat_volume(handle, byte_offset, partition_size, str(filesystem)),
+                    extract_dir,
+                    stats,
+                    guard=guard,
+                    include_deleted=include_deleted,
+                    on_progress=on_progress,
+                    system_dir=system_dir,
+                ),
+            }
+        reader = EwfSectorReader(handle, base=byte_offset, size=partition_size)
+        if filesystem != "ntfs":
+            raise _unsupported_filesystem(selected, reader.read(512), partitions)
+        require_ntfs_engine()
+        volume = NtfsMetadataStreams(reader)
         stats = _new_extract_stats(volume.mft_record_count, guard)
         extract_engine = e01_extract_engine_status()
         collisions: list[dict[str, object]] = []
-        lazy, lazy_reason = lazy_materialization_choice(extract_dir)
+        # WHY: evidence bytes of an on-demand tree or a skipped extension are read back later through the
+        # E01 image source; a raw image registers none, so its files are all copied.
+        lazy, lazy_reason = (False, "raw image") if raw else lazy_materialization_choice(extract_dir)
         materialization: dict[str, object] = {"mode": "full", "reason": lazy_reason}
         if lazy:
             materialization = _plan_on_demand_tree(
@@ -261,7 +314,7 @@ def extract_e01_native(
                 # WHY: only the Rust walk can skip an extension (extract.rs Walker.dump); the
                 # Python fallback below has no such path and always extracts every NTFS file, so
                 # RAPIDTRIAGE_E01_SELECTIVE saves output-tree space only when the Rust engine ran.
-                skip_extensions=SELECTIVE_EXTRACT_SKIP_EXTENSIONS if e01_selective_enabled() else frozenset(),
+                skip_extensions=SELECTIVE_EXTRACT_SKIP_EXTENSIONS if e01_selective_enabled() and not raw else frozenset(),
             )
         ):
             collisions = _extract_with_python_walk(
@@ -275,6 +328,7 @@ def extract_e01_native(
             # WHY: the on-demand plan already wrote the $MFT stream through the Rust EWF reader.
             if _dump_mft(volume, mft_path, stats, already_written=materialization.get("mft_bytes") is not None):
                 system_artifacts["mft"] = str(mft_path)
+        named_streams = recover_named_streams(volume, extract_dir.parent)
         if lazy:
             # WHY: the on-demand tree lists and reads the evidence with the Rust engine, whatever was requested.
             extract_engine = {**extract_engine, "active": "rust"}
@@ -284,16 +338,13 @@ def extract_e01_native(
         engine_fields = {"extract_engine": extract_engine} if engine_ran_or_fell_back else {}
         return {
             **engine_fields,
-            "media_size_bytes": int(handle.get_media_size()),
-            "sector_size_bytes": sector_size,
-            "partition_table": partitions,
-            "selected_partition": selected,
-            "selected_start_sector": start_sector,
+            **image_facts,
             "stats": stats,
             # Records written under another name than their own (or not at all) because the name
             # was taken: source path and MFT identity per entry (first 1,000; stats count all).
             "output_name_collisions": collisions,
             "system_artifacts": system_artifacts,
+            "named_streams": {key: value for key, value in named_streams.items() if key != "streams"},
             "materialization": materialization,
             "volume_name": volume.volume_name,
             "serial": volume.serial,

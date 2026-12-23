@@ -122,7 +122,7 @@ describe("command button feedback", () => {
   it("leaves a handled export failure to its existing announcement", async () => {
     const request = deferred();
     registerCommand({
-      id: "export.case-report",
+      id: "export.artifact-export",
       group: "export",
       label: "내보내기",
       run: () => request.promise.catch(() => announce("저장하지 못했습니다", { politeness: "assertive" })),
@@ -130,7 +130,7 @@ describe("command button feedback", () => {
     render(
       <>
         <LiveRegion />
-        <CommandButton command="export.case-report" />
+        <CommandButton command="export.artifact-export" />
       </>,
     );
     const button = screen.getByRole("button", { name: "내보내기" });

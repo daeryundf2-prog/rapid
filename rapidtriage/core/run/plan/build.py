@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Sequence
 
+from ...task_labels import TASK_LABELS
 from ..profiles import RUN_PROFILES
 from .catalog import (
     CONTROL_ACTORS,
@@ -19,7 +20,6 @@ from .catalog import (
     REASON_OPTION_OFF,
     REASON_PRE_RUN,
     STAGE_TASK_IDS,
-    TASK_LABELS,
     UNSKIPPABLE_GROUPS,
     UNSKIPPABLE_TASKS,
     PlanTargetError,

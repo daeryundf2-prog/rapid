@@ -8,7 +8,6 @@ import { REVIEW_LABELS } from "../../grid/columns/common";
 import { NTFS_EMPTY_HINT, NTFS_RUN_COMMAND } from "../../grid/columns/files";
 import { EmptyHintLink } from "../../grid/EmptyHintLink";
 import { noteKey, useSessionNote } from "../../grid/sessionNotes";
-import { setViewerTarget, useViewerRouteMode } from "../adapter";
 import { locatorText } from "../citation";
 import { isSourceMissing } from "../evidenceInfo";
 import { recordLayout } from "../fieldSheets";
@@ -31,6 +30,7 @@ interface MetaViewProps {
   row: GridRow | null;
   sessionMarks: string[];
   onComputeHash: () => void;
+  onOpenHex: (offset: number) => void;
 }
 
 export function MetaView({
@@ -42,9 +42,9 @@ export function MetaView({
   row,
   sessionMarks,
   onComputeHash,
+  onOpenHex,
 }: MetaViewProps) {
   const { timezone } = useTimezone();
-  const { setMode } = useViewerRouteMode();
   const sessionNote = useSessionNote(noteKey(target.runId, target.ref));
   const note = sessionNote ?? (typeof row?.fields.note === "string" ? row.fields.note : "");
   const formatTime = (value: number | string | undefined) => {
@@ -53,10 +53,6 @@ export function MetaView({
   };
   const directory = isDirectoryTarget(target, preview) || metadata?.is_directory === true;
   const sourceMissing = !directory && Boolean(target.sourcePath) && isSourceMissing(metadataError);
-  const openHex = (offset: number) => {
-    setViewerTarget({ ...target, highlight: { offset, length: 1 } }, row);
-    setMode("hex");
-  };
   const hashes = metadata?.hashes;
   const ntfs = ntfsProvenance(row, formatTime);
   const ntfsHintId = useId();
@@ -188,7 +184,7 @@ export function MetaView({
         </dl>
       </section>
       {/* U-F8 fixed tail: the same seven evidence facts on every row, "없음" with a reason. */}
-      <EvidenceTail target={target} row={row} onOpenHex={openHex} />
+      <EvidenceTail target={target} row={row} onOpenHex={onOpenHex} />
       <GovernanceSection layout={layout} row={row} runId={target.runId} />
     </div>
   );

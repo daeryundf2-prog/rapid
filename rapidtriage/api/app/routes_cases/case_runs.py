@@ -16,7 +16,12 @@ from ....core import telemetry
 from ....core.audit import write_text_atomic
 from ....core.case_db.base import CaseDatabaseError
 from ....core.case_db.intake import same_local_path
-from ....core.jobs import ACTIVE_JOB_STATUSES, RunJobStore, RunOutputDirBusy
+from ....core.jobs import (
+    ACTIVE_JOB_STATUSES,
+    RunJobStore,
+    RunOutputDirBusy,
+    default_output_parent,
+)
 from ....core.run.profiles import RUN_PROFILES
 from ..case_access import request_case_access
 from ..case_workspace import (
@@ -260,7 +265,7 @@ def _default_run_output_dir(case: dict[str, object], evidence: dict[str, object]
     case_folder = (
         Path(str(case["case_root"]))
         if case.get("case_root")
-        else Path(root).parent / f"rapidtriage-case-{evidence_slug(str(case.get('case_number') or case_id))}"
+        else default_output_parent(Path(root)) / f"rapidtriage-case-{evidence_slug(str(case.get('case_number') or case_id))}"
     )
     stamp = uuid.uuid4().hex[:8]
     return str(case_folder / f"{evidence_slug(str(evidence['evidence_number']))}-rapidtriage-run-{mode}-{stamp}")

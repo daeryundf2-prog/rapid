@@ -830,8 +830,6 @@ class RapidTriageMobileExportTests(unittest.TestCase):
                     "source-whatsapp-export-manifest",
                     "whatsapp-export-import",
                     "trusted-whatsapp-diff",
-                    "whatsapp-crypt-authority-review",
-                    "whatsapp-version-known-answer-run",
                 },
             )
             whatsapp_validation_slots = {slot["id"]: slot for slot in whatsapp_validation_plan["evidence_slots"]}
@@ -994,8 +992,6 @@ class RapidTriageMobileExportTests(unittest.TestCase):
                     "source-telegram-export-cache-manifest",
                     "telegram-export-import",
                     "trusted-telegram-diff",
-                    "telegram-local-store-authority-review",
-                    "telegram-known-answer-run",
                 },
             )
             telegram_validation_slots = {
@@ -1206,8 +1202,6 @@ class RapidTriageMobileExportTests(unittest.TestCase):
                     "source-signal-export-sqlcipher-manifest",
                     "signal-export-import",
                     "trusted-signal-diff",
-                    "signal-sqlcipher-authority-review",
-                    "signal-known-answer-run",
                 },
             )
             signal_validation_slots = {slot["id"]: slot for slot in signal_validation_plan["evidence_slots"]}
@@ -1406,8 +1400,6 @@ class RapidTriageMobileExportTests(unittest.TestCase):
                     "source-extended-messenger-manifest",
                     "extended-messenger-import",
                     "trusted-extended-messenger-diff",
-                    "extended-messenger-authority-review",
-                    "extended-messenger-known-answer-run",
                 },
             )
             line_validation_slots = {slot["id"]: slot for slot in line_validation_plan["evidence_slots"]}

@@ -22,6 +22,7 @@ ALLOWLIST = Path("tests/fixtures/forensic-lint-allowlist.json")
 REWRITTEN = {
     ("engine-source", "_extract_e01_native_fallback", "436d2c8f4630bba66db9"): "86cba17dd8dc84afe5cb",
     ("engine-source", "_extract_e01_native_fallback", "7e37e970a78371f3c58c"): "86cba17dd8dc84afe5cb",
+    ("engine-source", "_extract_e01_native_fallback", "9a038e044c10b47d60a0"): "86cba17dd8dc84afe5cb",
     ("split-open", "collect_srum_imports", "5978008628c0720b62ca"): "c9ecaae0162a9f9f1614",
     ("split-open", "collect_srum_imports", "da3e151d01601c1e31b7"): "cada5dae1022c400f64e",
 }

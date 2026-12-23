@@ -1,5 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import {
   addEvidence,
   type CaseEvidence,
@@ -12,6 +12,7 @@ import {
 import { ApiError } from "../../api/client";
 import { navigate } from "../tree/adapter";
 import { messageOf } from "./messageOf";
+import { NO_APPLIED_RUN_PLAN } from "./RunPlanGroupsField";
 import { caseRunBody, caseRunFormReason, DEFAULT_RUN_FORM, type RunForm, validateRunForm } from "./runForm";
 import { summarizeRunRequest } from "./runSummary";
 import {
@@ -80,6 +81,7 @@ export function useCaseWizard({
   const [drafts, setDrafts] = useState<EvidenceDraft[]>(() => [newEvidenceDraft([])]);
   const [evidenceAttempted, setEvidenceAttempted] = useState(false);
   const [runForm, setRunForm] = useState<RunForm>(DEFAULT_RUN_FORM);
+  const appliedRunPlan = useRef(NO_APPLIED_RUN_PLAN);
   const [advanced, setAdvanced] = useState(false);
   const [busy, setBusy] = useState(false);
   const [checking, setChecking] = useState(false);
@@ -253,6 +255,7 @@ export function useCaseWizard({
     evidenceReason,
     runForm,
     setRun,
+    appliedRunPlan,
     runErrors,
     advanced,
     setAdvanced,

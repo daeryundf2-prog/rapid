@@ -16,7 +16,11 @@ from ...core.archive_entry import ArchiveEntry, ArchiveEntryError, list_archive_
 from ...core.jobs import RunJobStore
 from ...core.sqlite_wal import SqliteWalPreviewError, build_sqlite_wal_preview
 from .analyses import AnalysisRowRef, analysis_row_ref
-from .archive_entries import archive_entry_response, resolve_allowed_source_target
+from .archive_entries import (
+    archive_entry_response,
+    entry_in_memory,
+    resolve_allowed_source_target,
+)
 from .case_workspace import run_output_write_problem
 from .constants import (
     HEX_RANGE_EXPORT_MAX_BYTES,
@@ -35,6 +39,7 @@ from .helpers import (
     is_sqlite_candidate,
     is_video_preview_candidate,
     resolve_allowed_source_file,
+    viewer_scratch,
 )
 from .hex import (
     build_hex_range_citation_package,
@@ -166,7 +171,8 @@ def source_preview(store: RunJobStore, run_id: str, path: str, row_ref: Analysis
     source_path = resolve_allowed_source_file(store, run_id, path, allow_directory=True, **row_ref)
     if source_path.is_dir():
         return build_directory_preview(run_id, source_path)
-    payload = build_source_preview(run_id, source_path)
+    with viewer_scratch(store, run_id):
+        payload = build_source_preview(run_id, source_path)
     image = payload.get("image")
     sidecar = (image.get("ocr_sidecar") or {}) if isinstance(image, dict) else {}
     if isinstance(image, dict) and (not sidecar.get("text") or sidecar.get("match") == "stem"):
@@ -307,17 +313,18 @@ def _register_sqlite_routes(router: APIRouter, store: RunJobStore) -> None:
         descending: bool = False,
     ) -> dict[str, object]:
         source_path = _sqlite_source(store, run_id, path, row_ref)
-        return build_sqlite_table_page(
-            run_id=run_id,
-            source_path=source_path,
-            table=table,
-            offset=offset,
-            limit=limit,
-            where_column=where_column,
-            where_contains=where_contains,
-            order_by=order_by,
-            descending=descending,
-        )
+        with viewer_scratch(store, run_id):
+            return build_sqlite_table_page(
+                run_id=run_id,
+                source_path=source_path,
+                table=table,
+                offset=offset,
+                limit=limit,
+                where_column=where_column,
+                where_contains=where_contains,
+                order_by=order_by,
+                descending=descending,
+            )
 
 
     @router.get("/api/runs/{run_id}/source-sqlite-wal-preview")
@@ -356,7 +363,9 @@ def _register_media_routes(router: APIRouter, store: RunJobStore) -> None:
         attachment_index: int = Query(1, ge=1),
         include_content: bool = False,
     ) -> dict[str, object]:
-        source_path = resolve_allowed_source_file(store, run_id, path, **row_ref)
+        source_path = resolve_allowed_source_target(store, run_id, path, **row_ref)
+        if isinstance(source_path, ArchiveEntry):
+            source_path = entry_in_memory(source_path)
         suffix = source_path.suffix.lower()
         if suffix not in {".eml", ".mbox"}:
             raise HTTPException(status_code=400, detail="source file is not a supported EML/MBOX email preview")

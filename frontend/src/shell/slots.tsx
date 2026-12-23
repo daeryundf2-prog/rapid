@@ -1,17 +1,3 @@
-/**
- * Layout slots: the shell owns the frame, other streams own the panes.
- *
- *   registerSlot("viewer", Viewer)        // S2
- *   registerSlot("grid", DataGridPane)    // S3
- *   registerSlot("tree", NavTree)         // S4
- *   registerSlot("run-dialog", RunDialog) // S4 — receives { open, onClose }
- *   registerSlot("case-picker", CasePicker) // S4 (optional; the shell has a default)
- *
- * Registrations stack: the last registered component renders; unregistering
- * restores the previous one. The legacy panes are registered first
- * (app/registerSlots.ts) so the app renders before S2–S4 land.
- */
-
 import { type ComponentType, type ReactNode, useSyncExternalStore } from "react";
 import { ErrorBoundary } from "../components/ErrorBoundary";
 import type { Route } from "../router";
@@ -22,7 +8,6 @@ export interface SlotProps {
   grid: Record<never, never>;
   /** `drawer` is true when the viewer is rendered as the < 1200 px overlay drawer. */
   viewer: { drawer: boolean };
-  "run-dialog": { open: boolean; onClose: () => void };
   "case-picker": Record<never, never>;
   /** Evidence integrity seal after the case picker (F8, features/case/IntegritySeal). */
   "integrity-seal": Record<never, never>;
@@ -86,7 +71,6 @@ const SLOT_LABELS: Record<SlotName, string> = {
   tree: "탐색 트리",
   grid: "목록",
   viewer: "원본 뷰어",
-  "run-dialog": "실행 대화상자",
   "case-picker": "케이스 선택",
   "integrity-seal": "무결성 표시",
   "status-extra": "상태 표시",

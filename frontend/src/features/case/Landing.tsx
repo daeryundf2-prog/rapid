@@ -17,7 +17,6 @@ import { MiddlePath } from "../../components/MiddlePath";
 import { Icon } from "../../icons";
 import { serializeRoute } from "../../router";
 import { BrandMark } from "../../shell/BrandMark";
-import { keyLabel } from "../../shortcuts";
 import { useRuns, useTimezone } from "../../state/hooks";
 import { formatTimestamp } from "../../utils/time";
 import { ErrorState } from "../views/ViewState";
@@ -278,17 +277,6 @@ export function Landing({
             </div>
             <RecentCases />
           </>
-        )}
-        {/* Key hints only once the console is usable (not on the token panel, review #21). */}
-        {tokenRequired ? null : (
-          <p className="landing-keys">
-            <span>
-              <kbd>{keyLabel("Ctrl+K")}</kbd> 명령 팔레트
-            </span>
-            <span>
-              <kbd>?</kbd> 단축키 도움말
-            </span>
-          </p>
         )}
       </section>
     </div>

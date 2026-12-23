@@ -172,17 +172,6 @@
   list-style: none;
 }
 
-.case-notice {
-  position: fixed;
-  inset-block-end: var(--space-4);
-  inset-inline-start: var(--space-4);
-  z-index: 60;
-  padding: var(--space-2) var(--space-3);
-  background: var(--bg-raised);
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-}
-
 /* Surface, border, shadow and motion come from the shared .popover (controls.css). */
 .search-options-popover {
   min-inline-size: 280px;
@@ -422,16 +411,7 @@
   font-family: var(--font-mono);
 }
 
-.landing-keys {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-1) var(--space-4);
-  margin: 0;
-  color: var(--text-muted);
-  font-size: var(--fs-aux);
-}
-
-/* Dialogs that keep their action row inside the form (실행 · 불러오기 · 환경 점검): the last
+/* Dialogs that keep their action row inside the form (실행 · 불러오기): the last
    row reads as the same footer — hairline, 12px 16px, roomy buttons — pinned to the bottom. */
 .case-modal-footer .button {
   height: var(--control-h-roomy);

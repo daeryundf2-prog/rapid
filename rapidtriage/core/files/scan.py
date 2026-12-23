@@ -27,6 +27,7 @@ from ..hash_cache import (
 )
 from ..input_root import InputRoot, resolve_input_root
 from ..models import FileCandidate
+from ..provider_progress import stage_tick
 from ..recovery import count_candidate_kinds
 from ..rules import RuleSet, annotate_files_payload
 from .candidates import (
@@ -187,8 +188,9 @@ def run_files_scan(
         hashes=computed_hashes if combined_hashes else None,
         hash_stats=computed_stats if combined_hashes else None,
     )
+    change_check_complete = True
     if collection_index.index_for(input_root.root_path) is not None:
-        _mark_changed_rows(chain(candidate_payloads, inventory or ()))
+        change_check_complete = _mark_changed_rows(chain(candidate_payloads, inventory or ()))
     time_provenance = build_file_time_provenance(visible_candidates, time_origin=time_origin, input_kind=input_root.kind)
     duplicate_content_manifest = build_duplicate_content_manifest(
         duplicates.groups,
@@ -253,6 +255,8 @@ def run_files_scan(
         "fuzzy_text_duplicate_groups": duplicates.text_groups,
         "candidates": candidate_payloads,
     }
+    if not change_check_complete:
+        payload["summary"]["change_check_complete"] = False
     if inventory is not None:
         payload["inventory"] = inventory
     if rule_set is not None:
@@ -393,15 +397,20 @@ def _files_summary(
     }
 
 
-def _mark_changed_rows(rows: Iterable[dict[str, object]]) -> None:
-    """Withdraw the signature and hashes of every row whose file changed since it was listed."""
-    for row in rows:
+def _mark_changed_rows(rows: Iterable[dict[str, object]]) -> bool:
+    """Withdraw the signature and hashes of every row whose file changed since it was listed.
+
+    ``False`` when a cancelled stage left rows unchecked."""
+    for checked, row in enumerate(rows):
+        if stage_tick("변경된 파일 확인 중 · 파일", checked):
+            return False
         reason = collection_index.collection_error_for(Path(row["path"]))
         if reason:
             row["collection_error"] = reason
             row["file_signature"] = {"status": "read-error", "error": "changed during collection"}
             row.pop("hashes", None)
             row.pop("hash_scope", None)
+    return True
 
 
 def build_file_time_provenance(
@@ -536,6 +545,8 @@ class _CandidateWalk:
             try:
                 with collection_index.scandir(current) as entries:
                     for entry in entries:
+                        if stage_tick("파일 목록 만드는 중 · 파일", self.scanned_files):
+                            return
                         try:
                             if entry.is_dir(follow_symlinks=False):
                                 if is_tool_output_dir(Path(entry.path)):
@@ -564,6 +575,8 @@ class _CandidateWalk:
         root, categories = self.root, self.categories
         on_disk_inodes = {self.inode_index[key] for key in self.on_disk_keys or () if key in self.inode_index}
         for sidecar in iter_extraction_sidecar_files(root):
+            if stage_tick("파일 목록 만드는 중 · 파일", self.scanned_files):
+                return
             if sidecar.source_id == ZERO_BYTE_SOURCE_ID:
                 # Prefer inode identity; fall back to case-insensitive relative path
                 # because listing names are code-page decoded and may be lossy.

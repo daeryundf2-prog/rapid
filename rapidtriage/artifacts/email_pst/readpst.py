@@ -107,7 +107,7 @@ def split_mbox(data: bytes) -> list[bytes]:
 def normalize_readpst_tree(export_dir: Path, *, base: Mapping[str, object]) -> tuple[list[ArtifactRecord], dict[str, int]]:
     """Rows from ``readpst -r`` output: per folder ``mbox`` (or numbered files), ``calendar`` (ICS), ``contacts`` (vCard)."""
     records: list[ArtifactRecord] = []
-    counts = {"messages": 0, "attachments": 0, "events": 0, "contacts": 0, "skipped": 0, "errors": 0, "items": 0, "truncated": 0}
+    counts = {"messages": 0, "attachments": 0, "events": 0, "contacts": 0, "skipped": 0, "errors": 0, "items": 0, "truncated": 0, "oversize": 0}
     for current, dirs, files in os.walk(export_dir):
         dirs.sort(key=str.lower)
         folder = safe_folder([part for part in Path(current).relative_to(export_dir).parts if part != "."])
@@ -130,7 +130,7 @@ def normalize_readpst_tree(export_dir: Path, *, base: Mapping[str, object]) -> t
                     counts["contacts"] += len(cards)
                 elif lowered in ("mbox", "mbox.mbox") or lowered.endswith((".mbox", ".eml")) or lowered.isdigit():
                     if path.stat().st_size > MBOX_MAX_BYTES:
-                        counts["skipped"] += 1
+                        counts["oversize"] += 1
                         continue
                     data = path.read_bytes()
                     chunks = [data] if lowered.endswith(".eml") or lowered.isdigit() and not data.startswith(b"From ") else split_mbox(data)

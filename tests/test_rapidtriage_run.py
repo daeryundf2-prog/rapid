@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import re
 import sqlite3
 import tempfile
 import unittest
@@ -161,7 +162,7 @@ class RapidTriageRunTests(unittest.TestCase):
             self.assertIn("rapidtriage-run-fraud-abc123", output_dir.name)
             self.assertNotEqual(output_dir.parent, image)
 
-    def test_default_run_output_dir_for_directory_root_nests_inside(self) -> None:
+    def test_default_run_output_dir_for_directory_root_is_a_sibling(self) -> None:
         from rapidtriage.core.jobs import default_run_output_dir
 
         with tempfile.TemporaryDirectory() as tmp_dir:
@@ -170,7 +171,7 @@ class RapidTriageRunTests(unittest.TestCase):
 
             output_dir = default_run_output_dir(root, "seizure", run_id="abc123")
 
-            self.assertEqual(output_dir.parent, root)
+            self.assertEqual(output_dir, root.parent / "evidence-root-rapidtriage-run-seizure-abc123")
 
     def test_run_fraud_mode_writes_component_outputs_summary_and_report(self) -> None:
         self.assert_run_mode_outputs("fraud")
@@ -201,6 +202,7 @@ class RapidTriageRunTests(unittest.TestCase):
                 read_only=True,
                 max_file_count=2,
                 overwrite=True,
+                docs_index=True,
             )
 
             docs_payload = json.loads((output_dir / "rapidtriage-docs.json").read_text(encoding="utf-8"))
@@ -455,7 +457,7 @@ class RapidTriageRunTests(unittest.TestCase):
             self.assertEqual(docs_extract_step["status"], "skipped")
             self.assertEqual(files_extract_step["status"], "skipped")
             self.assertEqual(docs_extract_step["skip_reasons"]["read-only"], docs_extract_step["skipped_count"])
-            self.assertIn("Extraction skipped by read-only profile.", docs_extract_step["warning_messages"])
+            self.assertIn("읽기 전용이라 추출하지 않았습니다.", docs_extract_step["warning_messages"])
 
             docs_extract_payload = json.loads(
                 (output_dir / "docs-extract" / "rapidtriage-extract-manifest.json").read_text(encoding="utf-8")
@@ -469,12 +471,9 @@ class RapidTriageRunTests(unittest.TestCase):
             self.assertGreaterEqual(files_extract_payload["summary"]["skipped_count"], 1)
 
             report_text = (output_dir / "rapidtriage-run-report.md").read_text(encoding="utf-8")
-            self.assertIn("Processing decisions / skipped, capped, reused", report_text)
-            self.assertIn("Workflow analyst checklist", report_text)
-            self.assertIn("Stage verification items", report_text)
-            self.assertIn("Checklist status:", report_text)
-            self.assertIn("Read-only mode was enabled", report_text)
-            self.assertIn("docs-extract` status=`skipped", report_text)
+            self.assertIn("- 읽기 전용 실행: 예", report_text)
+            self.assertIn("읽기 전용으로 실행해 추출 단계를 건너뛰었을 수 있음", report_text)
+            self.assertIn("- 문서 추출: 건너뜀", report_text)
 
     def test_run_workflow_contract_maps_internal_steps_to_analyst_flow(self) -> None:
         steps = [
@@ -1306,8 +1305,8 @@ class RapidTriageRunTests(unittest.TestCase):
             self.assertEqual(step_statuses["timeline"], "reused")
 
             report_text = (output_dir / "rapidtriage-run-report.md").read_text(encoding="utf-8")
-            self.assertIn("Resume/reuse outputs: True", report_text)
-            self.assertIn("Reused outputs:", report_text)
+            self.assertIn("- 이전 결과 재사용: 예", report_text)
+            self.assertIn("- 재사용한 산출물:", report_text)
 
     def test_run_resume_changed_source_records_incremental_reuse_plan(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
@@ -1927,7 +1926,7 @@ class RapidTriageRunTests(unittest.TestCase):
             build_run_fixture(root)
 
             exit_code = main(
-                ["run", str(root), "--mode", mode, "--output-dir", str(output_dir), "--extract"]
+                ["run", str(root), "--mode", mode, "--output-dir", str(output_dir), "--extract", "--docs-index"]
             )
 
             self.assertEqual(exit_code, 0)
@@ -2120,26 +2119,20 @@ class RapidTriageRunTests(unittest.TestCase):
             self.assertIn("extracts", report_context)
             self.assertIn("compare_results", report_context)
             self.assertIn("indicator_summary", report_context)
-            self.assertIn("workflow", report_context)
-            self.assertTrue(report_context["workflow"]["available"])
             # build_markdown_report = render + parser-quality disclosure section.
             self.assertEqual(apply_report_disclosures(render_run_markdown_report(report_context), summary_payload), report_text)
-            self.assertIn("## 처리 한계·공개 사항 / Disclosures", report_text)
-            self.assertNotIn("uncapped", report_text)
-            self.assertNotIn("- Document matches:", report_text)
+            self.assertIn("## 처리 한계·공개 사항", report_text)
             self.assertIn(mode, report_text.lower())
-            self.assertIn("case overview", report_text.lower())
-            self.assertIn("workflow analyst checklist", report_text.lower())
-            self.assertIn("stage verification items", report_text.lower())
-            self.assertIn("checklist status:", report_text.lower())
-            self.assertIn("parse:artifact-rows", report_text)
-            self.assertIn("key hits", report_text.lower())
-            self.assertIn("matched rules", report_text.lower())
-            self.assertIn("artifact summary", report_text.lower())
-            self.assertIn("indicator pivots", report_text.lower())
-            self.assertIn("silent failure detector", report_text.lower())
-            self.assertIn("timeline", report_text.lower())
-            self.assertIn("extract results", report_text.lower())
+            self.assertNotIn("수집된 행 없음", report_text.partition("### 건너뜀·상한 적용")[2])
+            self.assertIn("기록이 없던 수집 항목", report_text)
+            headings = [line for line in report_text.splitlines() if line.startswith("#")]
+            names = {line.lstrip("# ").partition(" (")[0] for line in headings}
+            for name in (
+                "사건 개요", "처리 경고", "누락 위험 점검", "주요 적중 항목", "일치한 규칙", "아티팩트 요약", "지표 후보",
+                "타임라인", "추출 결과",
+            ):
+                self.assertIn(name, names)
+            self.assertEqual([line for line in headings if not re.search("[가-힣]", line)], [])
 
     def test_columnar_store_sidecar_writes_parquet_and_registers_outputs(self) -> None:
         from rapidtriage.core.columnar_store import columnar_capabilities

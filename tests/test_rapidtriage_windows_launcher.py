@@ -52,12 +52,27 @@ $found = Find-SystemPython
 Write-Output ("RESULT " + (ConvertTo-Json -Compress -InputObject @{ exe = $found.Exe; args = @($found.Args) }))
 """
 
+REPAIR_HARNESS = r"""
+param([string]$Launcher, [string]$RepoRoot)
+$ErrorActionPreference = "Stop"
+$tokens = $null
+$parseErrors = $null
+$tree = [System.Management.Automation.Language.Parser]::ParseFile($Launcher, [ref]$tokens, [ref]$parseErrors)
+$definition = $tree.Find({
+    param($node)
+    $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq "Repair-EditablePath"
+}, $true)
+. ([scriptblock]::Create($definition.Extent.Text))
+Repair-EditablePath
+"""
+
 FAKE_VENV_PYTHON = """#!/bin/sh
 printf '%s\\n' "$*" >> "$FAKE_CALL_LOG"
 echo "child output: completed"
 case "$*" in
   *doctor*) exit "${FAKE_DOCTOR_EXIT:-0}" ;;
   *install-native-engines*) exit "${FAKE_NATIVE_EXIT:-0}" ;;
+  *project_requirements*) exit "${FAKE_INSTALLED_EXIT:-1}" ;;
 esac
 exit 0
 """
@@ -121,11 +136,34 @@ class RapidTriageWindowsLauncherExitCodeTests(unittest.TestCase):
                 found = json.loads(next(line for line in result.stdout.splitlines() if line.startswith("RESULT ")).removeprefix("RESULT "))
                 self.assertEqual((found["exe"], found["args"]), (str(launcher), ["-3"]))
 
+    @unittest.skipUnless(os.name == "nt", "the ANSI .pth reading and the Scripts venv layout are Windows-only")
+    def test_an_install_below_a_korean_folder_gets_an_ascii_path_file(self) -> None:
+        for folder, expected in (("증거 분석 [1]", "..\\..\\.."), ("plain", None)):
+            with self.subTest(folder=folder), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp) / folder
+                site_packages = root / ".venv" / "Lib" / "site-packages"
+                site_packages.mkdir(parents=True)
+                path_file = site_packages / "_editable_impl_rapidtriage.pth"
+                path_file.write_text(str(root), encoding="utf-8")
+                harness = Path(tmp) / "harness.ps1"
+                harness.write_text(REPAIR_HARNESS, encoding="utf-8")
+                result = run_powershell(str(harness), str(LAUNCHER), str(root))
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                written = path_file.read_text(encoding="utf-8").strip()
+                self.assertEqual(written, expected or str(root))
+                self.assertEqual((site_packages / written).resolve(), root.resolve())
+
     @unittest.skipIf(os.name == "nt", "the stand-in .venv python is a POSIX shell script")
     def test_launcher_runs_every_install_step_and_propagates_doctor_failure(self) -> None:
-        # A failed Rust engine setup (exit 1) must not stop the install; a doctor failure must.
-        for doctor_exit, native_exit, with_wheel in ((0, 0, False), (7, 0, False), (0, 1, True)):
-            with self.subTest(doctor_exit=doctor_exit, native_exit=native_exit), tempfile.TemporaryDirectory() as tmp:
+        """A failed Rust engine setup (exit 1) must not stop the install; a doctor failure must. pip runs only
+        when the installed rapidtriage is not this checkout's."""
+        for doctor_exit, native_exit, with_wheel, installed in (
+            (0, 0, False, False),
+            (7, 0, False, False),
+            (0, 1, True, False),
+            (0, 0, False, True),
+        ):
+            with self.subTest(doctor_exit=doctor_exit, native_exit=native_exit, installed=installed), tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp).resolve() / "install dir 한글"
                 script = root / "scripts" / "windows" / "start-rapidtriage.ps1"
                 script.parent.mkdir(parents=True)
@@ -146,6 +184,7 @@ class RapidTriageWindowsLauncherExitCodeTests(unittest.TestCase):
                         "FAKE_CALL_LOG": str(call_log),
                         "FAKE_DOCTOR_EXIT": str(doctor_exit),
                         "FAKE_NATIVE_EXIT": str(native_exit),
+                        "FAKE_INSTALLED_EXIT": "0" if installed else "1",
                     },
                 )
 
@@ -153,8 +192,8 @@ class RapidTriageWindowsLauncherExitCodeTests(unittest.TestCase):
                 self.assertEqual(
                     call_log.read_text(encoding="utf-8").splitlines(),
                     [
-                        "-m pip install -U pip",
-                        "-m pip install -e .[web]",
+                        "scripts/project_requirements.py web",
+                        *(() if installed else ("-m pip install -U pip", "-m pip install -e .[web]")),
                         "scripts/install-native-engines.py" + (f" --wheel {wheel}" if with_wheel else ""),
                         "-m rapidtriage doctor --host 127.0.0.1 --port 8765",
                     ],

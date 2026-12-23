@@ -7,6 +7,7 @@ import json
 from collections.abc import Mapping, Sequence
 
 from ....core.forensic_accuracy import build_accuracy_gate
+from ....core.independent_reference import not_validated
 from ..constants import (
     FUNCTIONAL_SCALE_BATCH_ID,
     LARGE_SQLITE_FTS_REPORT_GRADE_BLOCKERS,
@@ -332,7 +333,7 @@ def sqlite_fts_functional_profile(
         "status": "implemented-source-viewer-bounded-preview-validation-required",
         "implemented": True,
         "usable": True,
-        "validated": True,
+        **not_validated(),
         "ready_for_commercial_claim": False,
         "controls": {
             "page_size": database_metadata.get("page_size"),

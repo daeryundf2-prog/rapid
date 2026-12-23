@@ -28,7 +28,8 @@ def extract_ai_conversation_candidates(profile_dir: Path) -> list[dict[str, obje
         if len(rows) >= MAX_AI_CONVERSATION_ROWS:
             break
         try:
-            data = source.read_bytes()[:MAX_AI_STORAGE_FILE_BYTES]
+            with source.open("rb") as handle:
+                data = handle.read(MAX_AI_STORAGE_FILE_BYTES)
         except OSError:
             continue
         try:

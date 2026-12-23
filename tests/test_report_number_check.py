@@ -45,7 +45,7 @@ class ReportNumberCheckTest(unittest.TestCase):
 
     def test_an_edited_count_or_size_fails_and_names_the_record(self):
         edited = report().replace("- 검토 항목 수: 3", "- 검토 항목 수: 4").replace(
-            "- 크기: 2400 bytes", "- 크기: 2500 bytes")
+            "- 크기: 2400바이트", "- 크기: 2500바이트")
         result = check_report_numbers(edited, RECORDS)
         self.assertEqual(result["verdict"], "failed")
         self.assertEqual(len(result["mismatches"]), 2)

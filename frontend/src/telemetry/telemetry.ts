@@ -120,19 +120,11 @@ export function stageEntered(runId: string, stage: Stage): TelemetryEvent {
   return { event: "review_stage_entered", run_id: runId, props: { stage } };
 }
 
-// WHY: this event's schema (docs/telemetry.md event:intake.card_opened) lists dashboard sections with their own open/hide/refresh interaction; anything else maps to "other".
-export type IntakeCard =
-  | "briefing"
-  | "first_todo"
-  | "evidence_source"
-  | "unanalyzed"
-  | "problems"
-  | "overview"
-  | "other";
-export type IntakeCardAction = "open" | "expand" | "hide" | "refresh" | "retry";
+// WHY: this event's schema (docs/telemetry.md event:intake.card_opened) lists the dashboard sections it counts; anything else maps to "other".
+export type IntakeCard = "briefing" | "first_todo" | "evidence_source" | "unanalyzed" | "overview" | "other";
 
-export function intakeCardOpened(runId: string, card: IntakeCard, action: IntakeCardAction): TelemetryEvent {
-  return { event: "intake_card_opened", run_id: runId, props: { card, action } };
+export function intakeCardOpened(runId: string, card: IntakeCard): TelemetryEvent {
+  return { event: "intake_card_opened", run_id: runId, props: { card, action: "open" } };
 }
 
 export type FilterKind = "quick_range" | "clock" | "flag" | "condition" | "display" | "clear";

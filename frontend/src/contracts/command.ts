@@ -58,8 +58,7 @@ export const KEY_MAP = {
   viewThumbnails: "Alt+Shift+2",
   viewChat: "Alt+Shift+3",
   viewHistogram: "Alt+Shift+4",
-  /** 행(카드) 보기 · 지도 대체 보기 (r4 §2.3; Alt+Shift+5/6 were free). */
-  viewCards: "Alt+Shift+5",
+  // WHY: Alt+Shift+5 opened the removed card view of artifact rows; it stays free so no learned key changes meaning.
   viewMap: "Alt+Shift+6",
   /** Stage rail (console-ia §3): 접수 · 처리 · 탐색 · 검토 · 보고. */
   stageIntake: "Alt+1",
@@ -79,8 +78,6 @@ export const KEY_MAP = {
   viewerModes: "1-8",
   /** Review tags (AXIOM E3): 1–9 apply the case tag bound to the digit in 태그 관리 (1–5 default: 우선순위 n). */
   tagShortcuts: "1-9",
-  /** Classic split (AXIOM E3): grid above, details below. */
-  classicSplit: "`",
   /** Media gallery examiner protection (AXIOM E3): blur images. B stays 북마크. */
   mediaBlur: "Shift+B",
   /** Timeline overview strip (fe-audit D1): previous / next range of the same width, zoom out. */

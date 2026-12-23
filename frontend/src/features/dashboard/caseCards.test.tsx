@@ -284,7 +284,7 @@ describe("접수 case cards (Q-X1/Q-X3/Q-X4)", () => {
 
     const problemCard = screen.getByTestId("process-problems");
     await waitFor(() => expect(within(problemCard).getByText("수집된 행 없음")).toBeTruthy());
-    expect(within(problemCard).getByText("23건")).toBeTruthy();
+    expect(within(problemCard).getByText("경고 3 · 알림 22")).toBeTruthy();
     const preview = within(problemCard).getByRole("list", { name: "수집된 행 없음 미리보기" });
     expect(within(preview).getAllByRole("listitem")).toHaveLength(20);
     expect(within(problemCard).getByText("미리보기 20건 / 전체 22건")).toBeTruthy();
@@ -343,8 +343,9 @@ describe("접수 case cards (Q-X1/Q-X3/Q-X4)", () => {
     });
     expect(within(within(info).getByTestId("no-case")).getByText("케이스 없음")).toBeTruthy();
     expect(within(info).getByRole("button", { name: "케이스에 연결" })).toBeTruthy();
-    expect(within(cardOf("증거 목록")).getByText(/케이스에 연결하면/)).toBeTruthy();
-    expect(within(cardOf("케이스 메모")).getByText(/케이스에 연결하면/)).toBeTruthy();
+    expect(within(info).getByText(/케이스에 연결하면 증거 목록과 케이스 메모를 쓸 수 있고/)).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: "증거 목록" })).toBeNull();
+    expect(screen.queryByRole("heading", { name: "케이스 메모" })).toBeNull();
     expect(screen.queryByTestId("case-crumb")).toBeNull();
   });
 
@@ -363,8 +364,8 @@ describe("접수 case cards (Q-X1/Q-X3/Q-X4)", () => {
     );
   });
 
-  it("shows 분석 못 한 데이터 folded by default and lists each reason with its missing piece", async () => {
-    expect(DEFAULT_COLLAPSED_CARDS).toContain("unanalyzed");
+  it("shows 분석 못 한 데이터 open by default and lists each reason with its missing piece", async () => {
+    expect(DEFAULT_COLLAPSED_CARDS).not.toContain("unanalyzed");
     // WHY: 처리 문제 is processing quality, not evidence: it is no longer a 접수 card.
     expect(CARD_IDS as readonly string[]).not.toContain("problems");
     const { calls } = mockFetch(routes(true));

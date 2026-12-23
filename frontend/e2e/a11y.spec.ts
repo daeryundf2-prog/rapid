@@ -266,7 +266,7 @@ test("prefers-reduced-motion removes animation and transitions", async ({ page }
   expect(offenders).toEqual([]);
 });
 
-test("colour mode: follows the OS until chosen; the top-bar menu and 화면 설정 pick a mode by keyboard; it persists; print is light", async ({
+test("colour mode: follows the OS until chosen; the top-bar menu picks a mode by keyboard; it persists; print is light", async ({
   page,
 }) => {
   const background = () => page.evaluate(() => getComputedStyle(document.body).backgroundColor);
@@ -302,25 +302,17 @@ test("colour mode: follows the OS until chosen; the top-bar menu and 화면 설�
   await page.emulateMedia({ colorScheme: "light" });
   await page.reload();
   await expect(html).toHaveAttribute("data-theme", "hc-dark");
-  // 화면 설정 from the same menu: a radio group; arrow keys change the mode at once.
-  await page.getByTestId("theme-menu").click();
-  await page.getByRole("menuitem", { name: "화면 설정…" }).click();
-  const dialog = page.getByRole("dialog", { name: "화면 설정" });
-  await expect(dialog.getByRole("radio", { name: /고대비 다크/ })).toBeFocused();
-  await page.keyboard.press("ArrowDown"); // 고대비 라이트
-  await expect(html).toHaveAttribute("data-theme", "hc-light");
   for (const [name, mode] of [
+    [/고대비 라이트/, "hc-light"],
     [/색약 안전/, "cvd"],
     [/저조도/, "dim"],
     [/^라이트/, "light"],
+    [/시스템 설정 따르기/, "light"],
   ] as const) {
-    await dialog.getByRole("radio", { name }).check();
+    await trigger.click();
+    await menu.getByRole("menuitemradio", { name }).click();
     await expect(html).toHaveAttribute("data-theme", mode);
   }
-  await dialog.getByRole("radio", { name: /시스템 설정 따르기/ }).check();
-  await expect(html).toHaveAttribute("data-theme", "light");
-  await page.keyboard.press("Escape");
-  await expect(dialog).toHaveCount(0);
   // Print always uses the light palette (white paper), whatever the mode.
   await page.evaluate(() => window.localStorage.setItem("rapidtriage.v2.theme", "dim"));
   await page.reload();

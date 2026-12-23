@@ -39,12 +39,12 @@ OUTPUT_NAME_COLLISION_REPORT_LIMIT = 1000
 _O_BINARY = getattr(os, "O_BINARY", 0)
 
 
-def _tagged_name(base: str, segment: int | None, attempt: int) -> str:
+def _tagged_name(base: str, segment: int | None, attempt: int, tag_name: str = "mft") -> str:
     """``base``, then ``<stem>~mft<segment>[-<attempt>]<extension>`` within 180 characters; the
     extension (up to 16 characters) is kept so parsers that select files by suffix still see it."""
     if attempt == 0:
         return base
-    tag = f"~mft{'' if segment is None else segment}" + (f"-{attempt}" if attempt > 1 else "")
+    tag = f"~{tag_name}{'' if segment is None else segment}" + (f"-{attempt}" if attempt > 1 else "")
     dot = base.rfind(".")
     extension = base[dot:] if 0 < dot and len(base) - dot <= 16 else ""
     stem = base[: len(base) - len(extension)]
@@ -103,10 +103,12 @@ class _OutputNames:
     resolves the path to a file or directory written for another record (checked before writing;
     the drive decides what it folds). Renamed records are listed in ``report`` with their source
     path and MFT identity; one that runs out of names is reported ``unresolved`` and not written.
+    ``tag`` names what ``segment`` counts: ``mft`` records, or ``fat`` directory entries.
     """
 
-    def __init__(self, root: Path, stats: dict[str, int], *, reserve_deleted_dir: bool = False) -> None:
+    def __init__(self, root: Path, stats: dict[str, int], *, reserve_deleted_dir: bool = False, tag: str = "mft") -> None:
         self.stats = stats
+        self.tag = tag
         self.root = _OutputEntry(self, None, "", None, "", "")
         self.root.path = root
         self._root_made = False
@@ -149,8 +151,11 @@ class _OutputNames:
                     "output_path": None if path is None else path.relative_to(root).as_posix(),
                     "source_name": entry.source_name,
                     "source_path": entry.source_path,
-                    "mft_segment": entry.segment,
-                    "mft_sequence": entry.sequence,
+                    **(
+                        {"mft_segment": entry.segment, "mft_sequence": entry.sequence}
+                        if self.tag == "mft"
+                        else {"fat_entry": entry.segment}
+                    ),
                 }
             )
 
@@ -173,7 +178,7 @@ class _OutputNames:
         if parent is None:
             return None
         for attempt in range(_OUTPUT_NAME_ATTEMPTS):
-            path = parent / _tagged_name(entry.base, entry.segment, attempt)
+            path = parent / _tagged_name(entry.base, entry.segment, attempt, self.tag)
             if self._taken(path, entry):
                 continue
             path.mkdir(exist_ok=True)  # a file in the folder before the run raises (counted by the caller)
@@ -185,7 +190,7 @@ class _OutputNames:
         """Open ``entry``'s output file in ``parent`` for writing (``entry.path``); None when no
         name is left. An ``OSError`` leaves ``entry.path`` at the name that could not be opened."""
         for attempt in range(_OUTPUT_NAME_ATTEMPTS):
-            path = parent / _tagged_name(entry.base, entry.segment, attempt)
+            path = parent / _tagged_name(entry.base, entry.segment, attempt, self.tag)
             if self._taken(path, entry):
                 continue
             entry.path = path

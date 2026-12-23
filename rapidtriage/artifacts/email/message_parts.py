@@ -9,8 +9,15 @@ from collections.abc import Iterable, Mapping
 from datetime import timezone
 from email import policy
 from email.message import EmailMessage
-from email.utils import getaddresses, parseaddr, parsedate_to_datetime
+from email.utils import getaddresses, parseaddr
 
+from ...core.mail_decoding import (
+    MAIL_POLICY,
+    is_attachment_part,
+    parse_mail_date,
+    part_content,
+    raw_mail_date,
+)
 from .._shared import sha256_text
 from .constants import (
     EMAIL_ATTACHMENT_PREVIEW_BYTES,
@@ -47,7 +54,7 @@ def message_body_summary(message: EmailMessage) -> tuple[str, str, bool]:
     parts: list[str] = []
     for part in message_body_parts(message):
         try:
-            text = part.get_content()
+            text = part_content(part)
         except (LookupError, UnicodeDecodeError, AttributeError):
             continue
         if isinstance(text, str):
@@ -70,13 +77,27 @@ def attachment_payloads(
 ) -> list[tuple[EmailMessage, bytes, dict[str, object]]]:
     """(part, hashed bytes, provenance) of every attachment of ``message``, numbered ``index = position + 1``.
 
-    The one attachment enumeration for collector rows and attachment export: ``Content-Disposition:
-    attachment`` parts and enclosed messages of ``message``'s own MIME tree (an enclosed message counts once;
-    its own attachments belong to it). ``raw`` are the bytes ``message`` was parsed from (``raw_offset`` bytes
+    The one attachment enumeration for collector rows and attachment export: the
+    :func:`~rapidtriage.core.mail_decoding.is_attachment_part` parts of ``message``'s own MIME tree (an enclosed
+    message counts once; its own attachments belong to it). ``raw`` are the bytes ``message`` was parsed from (``raw_offset`` bytes
     into the source file); with them an enclosed message is sized and hashed as stored in the source.
     ``provenance["hash_basis"]`` names the hashed byte range (see ``ATTACHMENT_HASH_BASIS``).
     """
     return _attachment_payloads(message, raw, raw_offset, stored_enclosure_spans(message, raw))
+
+
+def attachment_parts(message: EmailMessage) -> Iterable[EmailMessage]:
+    for part in own_message_parts(message):
+        if part is not message and is_attachment_part(part):
+            yield part
+
+
+def attachment_limit_fields(message: EmailMessage, attachments: list[dict[str, object]]) -> dict[str, object]:
+    """``attachments_truncated`` and the real count, only for a message with more than the listed attachments."""
+    if len(attachments) < MAX_MESSAGE_ATTACHMENTS:
+        return {}
+    total = sum(1 for _ in attachment_parts(message))
+    return {"attachments_truncated": True, "attachment_total": total} if total > len(attachments) else {}
 
 
 def stored_enclosure_spans(message: EmailMessage, raw: bytes | None) -> dict[int, tuple[int, int]]:
@@ -90,9 +111,7 @@ def _attachment_payloads(
     message: EmailMessage, raw: bytes | None, raw_offset: int, stored: Mapping[int, tuple[int, int]]
 ) -> list[tuple[EmailMessage, bytes, dict[str, object]]]:
     entries: list[tuple[EmailMessage, bytes, dict[str, object]]] = []
-    for part in own_message_parts(message):
-        if part is message or not (part.get_content_disposition() == "attachment" or is_enclosed_message(part)):
-            continue
+    for part in attachment_parts(message):
         if len(entries) >= MAX_MESSAGE_ATTACHMENTS:
             break
         if is_enclosed_message(part):
@@ -191,7 +210,7 @@ def enclosed_message_bytes(
     if raw is not None and span is not None:
         candidate = raw[span[0] : span[1]]
         try:
-            same = email.message_from_bytes(candidate, policy=policy.default).as_bytes() == enclosed.as_bytes()
+            same = email.message_from_bytes(candidate, policy=MAIL_POLICY).as_bytes() == enclosed.as_bytes()
         except (LookupError, UnicodeError, ValueError, TypeError):
             same = False
         if same:
@@ -283,7 +302,7 @@ def email_thread_profile(message: EmailMessage) -> dict[str, object]:
         "participant_count": len(participants),
         "participants": participants[:50],
         "date_raw": header_value(message, "Date"),
-        "date_utc": email_date_to_utc(header_value(message, "Date")),
+        "date_utc": email_date_to_utc(raw_mail_date(message)),
         "thread_graph_validation_status": "known-answer-required",
     }
 
@@ -315,12 +334,15 @@ def normalize_thread_subject(subject: str) -> str:
 
 
 def email_date_to_utc(value: str) -> str:
+    """ISO-8601 UTC; ``""`` when ``value`` is no date or its UTC instant is outside years 1-9999."""
     if not value:
         return ""
-    try:
-        parsed = parsedate_to_datetime(value)
-    except (TypeError, ValueError, IndexError, OverflowError):
+    parsed = parse_mail_date(value)
+    if parsed is None:
         return ""
     if parsed.tzinfo is None:
         return parsed.isoformat()
-    return parsed.astimezone(timezone.utc).isoformat()
+    try:
+        return parsed.astimezone(timezone.utc).isoformat()
+    except OverflowError:
+        return ""

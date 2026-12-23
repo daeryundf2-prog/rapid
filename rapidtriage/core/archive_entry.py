@@ -16,12 +16,14 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import BinaryIO
 
+from . import collection_index
 from .image_io import PILLOW_HEADER_ONLY_FORMATS, webp_size_from_prefix
-from .source_reader import (
+from .zip_members import (
     AMBIGUOUS_ENTRY_MESSAGE,
     ARCHIVED_SOURCE_SEPARATOR,
     SourceReadError,
     find_zip_entry,
+    zip_entry_name,
     zip_info_modified_at,
 )
 
@@ -164,9 +166,10 @@ class _ZipMetadataReader:
 
 
 @contextlib.contextmanager
-def _open_zip(archive_path: Path) -> Iterator[zipfile.ZipFile]:
+def open_zip_archive(archive_path: Path) -> Iterator[zipfile.ZipFile]:
+    """``archive_path`` opened for reading, with its member list bounded."""
     try:
-        with archive_path.open("rb") as handle:
+        with collection_index.open_content(archive_path) as handle:
             source = _ZipMetadataReader(handle)
             with zipfile.ZipFile(source, "r") as archive:
                 source.remaining = None
@@ -181,7 +184,7 @@ def resolve_archive_entry(archive_path: Path, entry_name: str) -> ArchiveEntry:
         raise ArchiveEntryError(NESTED_ENTRY_MESSAGE, status=422)
     if is_unsafe_entry_name(entry_name):
         raise ArchiveEntryError(UNSAFE_NAME_MESSAGE, status=400)
-    with _open_zip(archive_path) as archive:
+    with open_zip_archive(archive_path) as archive:
         try:
             _, info = find_zip_entry(archive, entry_name, exact_only=True)
         except KeyError as exc:
@@ -212,7 +215,7 @@ def open_source(source: SourceFile) -> Iterator[BinaryIO]:
     than the size the guards approved.
     """
     if isinstance(source, ArchiveEntry):
-        with _open_zip(source.archive_path) as archive, archive.open(source.entry_name, "r") as handle:
+        with open_zip_archive(source.archive_path) as archive, archive.open(source.entry_name, "r") as handle:
             yield handle
     else:
         with source.open("rb") as handle:
@@ -279,7 +282,7 @@ def list_archive_entries(
     ``kind_counts`` always counts the whole archive, filter or not: that is the "안에 뭐가 있나".
     """
     limit = max(1, min(limit, ARCHIVE_LIST_MAX_ENTRIES))
-    with _open_zip(archive_path) as archive:
+    with open_zip_archive(archive_path) as archive:
         infos = archive.infolist()
     kind_counts: dict[str, int] = {}
     needle = name_contains.strip().lower()
@@ -293,17 +296,18 @@ def list_archive_entries(
         own = entry_kind(info.filename, is_directory=info.is_dir())
         kind_counts[own] = kind_counts.get(own, 0) + 1
         encrypted_count += bool(info.flag_bits & 0x1)
-        if (wanted and own != wanted) or (needle and needle not in info.filename.lower()):
+        if (wanted and own != wanted) or (needle and needle not in zip_entry_name(info)[0].lower()):
             continue
         index = matched
         matched += 1
         if not offset <= index < offset + limit:
             continue
         reason = refusal_reason(info)
+        name = zip_entry_name(info)[0]
         entries.append(
             {
-                "name": info.filename,
-                "path": f"{archive_path}{ARCHIVED_SOURCE_SEPARATOR}{info.filename}",
+                "name": name,
+                "path": f"{archive_path}{ARCHIVED_SOURCE_SEPARATOR}{name}",
                 "is_directory": info.is_dir(),
                 "kind": own,
                 "size": info.file_size,
@@ -319,8 +323,9 @@ def list_archive_entries(
     counts = {entry["name"]: 0 for entry in entries if entry["openable"]}
     if counts:
         for info in infos:
-            if info.filename in counts:
-                counts[info.filename] += 1
+            name = zip_entry_name(info)[0]
+            if name in counts:
+                counts[name] += 1
         for entry in entries:
             if counts.get(entry["name"], 0) > 1:
                 entry.update(openable=False, refusal_reason=AMBIGUOUS_ENTRY_MESSAGE)

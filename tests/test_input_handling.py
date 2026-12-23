@@ -42,7 +42,6 @@ from rapidtriage.core.cross_case import _open_readonly
 from rapidtriage.core.doc_text.hwp import extract_hwpx_text
 from rapidtriage.core.doc_text.inflate import TextTooLarge
 from rapidtriage.core.files import guarded_evidence_root
-from rapidtriage.core.large_case_readiness.case_db_profile import profile_case_db
 from rapidtriage.core.rules.text_extract import extract_text_for_rule_matching
 from rapidtriage.core.sqlite_snapshot import open_sqlite_snapshot
 
@@ -394,7 +393,6 @@ class CaseFolderNameTests(unittest.TestCase):
             folder.mkdir()
             path = folder / "case.db"
             CaseDatabase(path).initialize()
-            self.assertGreater(profile_case_db(path)["table_count"], 0)
             with contextlib.closing(sqlite3.connect(path)) as connection:
                 connection.execute("UPDATE schema_info SET value = '99999' WHERE key = 'schema_version'")
                 connection.commit()

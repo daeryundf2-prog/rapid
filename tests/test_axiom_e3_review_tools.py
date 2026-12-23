@@ -1,5 +1,5 @@
 """AXIOM adoption E3 (plan §3.3): case tags, tag batches with hash propagation,
-string-tag migration, histogram baselines, mark history and related media."""
+string-tag migration, mark history and related media."""
 
 from __future__ import annotations
 
@@ -557,10 +557,9 @@ class ReviewToolsApiTests(unittest.TestCase):
         """Adversarial review of E3 item 2: ``?database=<new path>`` is a 404 and creates no file."""
         missing = Path(self.temp.name) / "probe" / "new-case.db"
         case_id = self.handle["case_id"]
-        for url in (f"/api/cases/{case_id}/tags", f"/api/cases/{case_id}/histogram-baselines"):
-            response = self.client.get(url, params={"database": str(missing)})
-            self.assertEqual(response.status_code, 404, response.text)
-            self.assertIn("케이스 DB 파일을 찾을 수 없습니다", response.json()["detail"])
+        response = self.client.get(f"/api/cases/{case_id}/tags", params={"database": str(missing)})
+        self.assertEqual(response.status_code, 404, response.text)
+        self.assertIn("케이스 DB 파일을 찾을 수 없습니다", response.json()["detail"])
         created = self.client.post(f"/api/cases/{case_id}/tags", params={"database": str(missing)}, json={"name": "x"})
         self.assertEqual(created.status_code, 404, created.text)
         self.assertFalse(missing.exists())
@@ -597,39 +596,6 @@ class ReviewToolsApiTests(unittest.TestCase):
         missing = self.client.post("/api/case-db/review-batch", json={"case_id": "x", "targets": located})
         self.assertEqual(missing.status_code, 422)
         self.assertIn("케이스 DB(database) 값이 필요합니다", [item["msg"] for item in missing.json()["detail"]])
-
-    def test_histogram_baseline_save_and_compare(self) -> None:
-        base_url = f"/api/cases/{self.handle['case_id']}/histogram-baselines?run_id={self.run_id}"
-        current = self.client.get(f"/api/runs/{self.run_id}/histogram")
-        self.assertEqual(current.status_code, 200, current.text)
-        bars = {bar["key"]: bar for bar in current.json()["bars"]}
-        self.assertIn("collection:files", bars)
-        self.assertTrue(any(key.startswith("kind:") for key in bars))
-        self.assertNotIn("delta", bars["collection:files"])
-        saved = self.client.post(base_url, json={"name": "처리 직후", "created_by": "검사관 A"})
-        self.assertEqual(saved.status_code, 201, saved.text)
-        baseline = saved.json()["baseline"]
-        self.assertEqual(baseline["counts"]["collection:files"]["count"], bars["collection:files"]["count"])
-        self.assertEqual(self.client.post(base_url, json={"name": "처리 직후"}).status_code, 409)
-        self.assertEqual(self.client.post(base_url, json={"name": ""}).status_code, 422)
-        listed = self.client.get(base_url).json()["baselines"]
-        self.assertEqual([item["name"] for item in listed], ["처리 직후"])
-        # Tamper the stored counts to prove the comparison reads the baseline, then compare.
-        connection = sqlite3.connect(self.handle["database"])
-        try:
-            stored = json.loads(connection.execute("SELECT counts_json FROM histogram_baseline WHERE id = ?", (baseline["id"],)).fetchone()[0])
-            stored["collection:files"]["count"] += 5
-            stored["kind:retired"] = {"label": "없어진 종류", "count": 2}
-            connection.execute("UPDATE histogram_baseline SET counts_json = ? WHERE id = ?", (json.dumps(stored), baseline["id"]))
-            connection.commit()
-        finally:
-            connection.close()
-        compared = self.client.get(f"/api/runs/{self.run_id}/histogram?compare={baseline['id']}").json()
-        by_key = {bar["key"]: bar for bar in compared["bars"]}
-        self.assertEqual(by_key["collection:files"]["delta"], -5)
-        self.assertEqual((by_key["kind:retired"]["count"], by_key["kind:retired"]["delta"]), (0, -2))
-        self.assertEqual(compared["baseline"]["name"], "처리 직후")
-        self.assertEqual(self.client.get(f"/api/runs/{self.run_id}/histogram?compare=99999").status_code, 404)
 
     def test_export_context_names_case_and_evidence_numbers(self) -> None:
         context = self.client.get(f"/api/runs/{self.run_id}/export-context")

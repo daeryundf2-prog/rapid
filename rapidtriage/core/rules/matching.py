@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, MutableMapping, Sequence
+from collections.abc import Iterable, Mapping, MutableMapping, Sequence
 from dataclasses import dataclass
 
+from ..provider_progress import StageCancelled, stage_cancelled
 from ..textnorm import normalize_search_term, normalize_search_text
 from .model import RecordContext, Rule, RuleSet
 from .summaries import summarize_annotated_items
@@ -22,9 +23,18 @@ class _RuleEvaluator:
         self.rule_set = rule_set
         self._hash_cache: dict[str, str | None] = {}
 
-    def annotate_items(self, items: Sequence[MutableMapping[str, object]], contexts: Sequence[RecordContext]) -> dict[str, object]:
+    def annotate_items(self, items: Sequence[MutableMapping[str, object]], contexts: Iterable[RecordContext]) -> dict[str, object]:
+        """Annotate ``items`` in place; ``contexts`` is consumed one row at a time and may read the row's file.
+
+        A cancelled run stage stops here with the rows annotated so far.
+        """
         for item, context in zip(items, contexts):
-            matched_rules, ioc_hits = self.evaluate_context(context)
+            if stage_cancelled():
+                break
+            try:
+                matched_rules, ioc_hits = self.evaluate_context(context)
+            except StageCancelled:
+                break
             if matched_rules:
                 item["matched_rules"] = matched_rules
             if ioc_hits:

@@ -79,6 +79,11 @@ class CollectionScope:
 scopes: ContextVar[tuple[CollectionScope, ...]] = ContextVar("collection_scopes", default=())
 
 
+# WHY: a collection outside a run scope (CLI ``artifacts``, a timeline, the evidence viewer) still knows its
+# evidence root; ``(root, private scratch or None)`` keeps its private evidence copies off that root.
+evidence_scratch: ContextVar[tuple[Path, Path | None] | None] = ContextVar("evidence_scratch", default=None)
+
+
 def current_scope() -> CollectionScope | None:
     stack = scopes.get()
     return stack[-1] if stack and stack[-1].active else None

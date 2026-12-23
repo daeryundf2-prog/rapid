@@ -46,10 +46,6 @@ export function artifactRunRevision(state: Pick<AppState, "runs">, runId: string
     : null;
 }
 
-export function anyRunActive(state: Pick<AppState, "runs">): boolean {
-  return state.runs.some(isRunActive);
-}
-
 /**
  * True while the run cannot be resumed / restarted again: a retry request for it is in flight,
  * or a retry of it (`retry_of_run_id`) is still queued or running.

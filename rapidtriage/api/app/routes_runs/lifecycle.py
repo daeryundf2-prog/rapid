@@ -28,8 +28,13 @@ from ..helpers import (
     server_actor,
     validate_run_evidence_source,
 )
-from ..models import RunCreateRequest, RunImportRequest, RunRetryRequest
-from ..run_inputs import check_retry_paths, run_request_from_body
+from ..models import (
+    RunCreateRequest,
+    RunImportRequest,
+    RunOutputCheckRequest,
+    RunRetryRequest,
+)
+from ..run_inputs import check_retry_paths, run_output_check, run_request_from_body
 from ..run_wait import RunWaits
 from ..search_index_service import search_index_available
 
@@ -105,6 +110,12 @@ def register_lifecycle_routes(router: APIRouter, store: RunJobStore, run_waits: 
         if request.wait:
             payload["wait_timed_out"] = payload["status"] in ACTIVE_JOB_STATUSES
         return payload
+
+
+    @router.post("/api/run-output-check")
+    def check_run_output_folder(request: RunOutputCheckRequest) -> dict[str, Any]:
+        """Whether the folder a run would use can be written and has room; leaves no file behind."""
+        return run_output_check(request).to_dict()
 
 
     @router.post("/api/runs/import", status_code=201)

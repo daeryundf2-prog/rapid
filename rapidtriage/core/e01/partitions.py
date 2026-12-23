@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 from collections.abc import Mapping, Sequence
 
+from ..e01_native import partition_at
 from .contract import E01ExtractionError
 
 
@@ -117,17 +118,20 @@ def _enrich_native_partitions(rows: list[dict[str, object]]) -> list[dict[str, o
     return rows
 
 
-def select_native_recommended_sector(partitions: Sequence[dict[str, object]]) -> int | None:
-    best_start = None
-    best_size = -1
-    for row in partitions:
-        if not row.get("supported_filesystem_hint"):
-            continue
-        count = int(row.get("sector_count") or 0)
-        if count > best_size:
-            best_size = count
-            best_start = int(row.get("start_sector") or 0)
-    return best_start
+def unextracted_partitions_note(partitions: Sequence[Mapping[str, object]]) -> str:
+    """Korean statement of the partitions a run left out; empty when it read the only one."""
+    left_out = [
+        f"시작 섹터 {row.get('start_sector')} ({row.get('filesystem_guess') or 'unknown'}, "
+        f"{int(row.get('size_bytes') or 0) / (1 << 20):,.0f} MB, {row.get('description') or '이름 없음'})"
+        for row in partitions
+        if not row.get("selected_for_recovery")
+    ]
+    if not left_out:
+        return ""
+    return (
+        f"이 이미지에는 추출하지 않은 파티션이 {len(left_out):,}개 있습니다: {'; '.join(left_out)}. "
+        "필요하면 시작 섹터를 지정해(--e01-partition-start-sector) 따로 실행하십시오."
+    )
 
 
 def _parse_mmls_row(line: str) -> tuple[str, str, int, int, int, str] | None:
@@ -273,10 +277,7 @@ def build_partition_selection_metadata(
     recommended_start_sector: int | None,
     requested_start_sector: int | None,
 ) -> dict[str, object]:
-    selected = next(
-        (partition for partition in partitions if int(partition.get("start_sector") or -1) == selected_start_sector),
-        {},
-    )
+    selected = partition_at(partitions, selected_start_sector) or {}
     marked_partitions = mark_selected_partition(
         partitions,
         selected_start_sector,

@@ -124,7 +124,7 @@ def attachment_record(attachment: Mapping[str, object], message: Mapping[str, ob
 
 
 def message_records(message: Mapping[str, object], *, base: Mapping[str, object]) -> list[ArtifactRecord]:
-    details = {**base, **message}
+    details = {**base, **message, "sent_at": message.get("date", "")}
     records = [
         ArtifactRecord(
             provider=PROVIDER_NAME,

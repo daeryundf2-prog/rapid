@@ -32,7 +32,8 @@ def int_or_default(value: object, default: int) -> int:
 
 def is_probably_binary(source_path: Path, *, sample_size: int = 4096) -> bool:
     try:
-        sample = source_path.read_bytes()[:sample_size]
+        with source_path.open("rb") as handle:
+            sample = handle.read(sample_size)
     except OSError:
         return False
     if not sample:

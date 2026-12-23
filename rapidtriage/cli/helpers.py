@@ -28,80 +28,6 @@ def print_json(payload: object) -> None:
     print(json.dumps(payload, ensure_ascii=False, indent=2))
 
 
-def compact_commercial_readiness_payload(payload: dict[str, object], *, limit: int) -> dict[str, object]:
-    """Keep commercial-readiness stdout usable while full --output-dir reports remain complete."""
-    row_limit = max(0, int(limit))
-    compact = json.loads(json.dumps(payload, ensure_ascii=False, default=str))
-    truncated_paths: list[dict[str, object]] = []
-    validation_summary = compact.get("validation_evidence_summary")
-    pinned_item_numbers = set()
-    if isinstance(validation_summary, dict):
-        pinned_item_numbers = {
-            int(number)
-            for number in validation_summary.get("mapped_item_numbers", [])
-            if isinstance(number, int) or (isinstance(number, str) and number.isdigit())
-        }
-
-    def bounded_with_pinned_items(values: list[object]) -> list[object]:
-        if not pinned_item_numbers:
-            return values[:row_limit]
-        selected = values[:row_limit]
-        selected_numbers = {item.get("number") for item in selected if isinstance(item, dict)}
-        for item in values[row_limit:]:
-            if not isinstance(item, dict):
-                continue
-            number = item.get("number")
-            if number in pinned_item_numbers and number not in selected_numbers:
-                selected.append(item)
-                selected_numbers.add(number)
-        return selected
-
-    def truncate_list(path: tuple[str, ...]) -> None:
-        target: dict[str, object] = compact
-        for key in path[:-1]:
-            child = target.get(key)
-            if not isinstance(child, dict):
-                return
-            target = child
-        key = path[-1]
-        values = target.get(key)
-        if not isinstance(values, list):
-            return
-        original_count = len(values)
-        if original_count > row_limit:
-            if path in (("all_items",), ("critical_non_commercial_items",), ("non_commercial_items",)):
-                target[key] = bounded_with_pinned_items(values)
-            else:
-                target[key] = values[:row_limit]
-            truncated_paths.append(
-                {
-                    "path": ".".join(path),
-                    "original_count": original_count,
-                    "returned_count": len(target[key]),
-                }
-            )
-
-    for path in (
-        ("all_items",),
-        ("critical_non_commercial_items",),
-        ("non_commercial_items",),
-        ("priority_work_plan",),
-        ("commercial_blocker_matrix", "rows"),
-        ("commercial_blocker_matrix", "top_internal_items"),
-        ("commercial_blocker_matrix", "top_external_evidence_items"),
-    ):
-        truncate_list(path)
-
-    compact["stdout_limit_profile"] = {
-        "profile_version": "commercial-readiness-stdout-limit-v1",
-        "limit": row_limit,
-        "truncated": bool(truncated_paths),
-        "truncated_paths": truncated_paths,
-        "full_report_hint": "Use --output-dir to write complete JSON/Markdown reports; stdout is compacted for terminal usability.",
-    }
-    return compact
-
-
 def add_media_hash_argument(command: argparse.ArgumentParser) -> None:
     command.add_argument(
         "--media-hash-profile", choices=MEDIA_HASH_PROFILES,
@@ -307,7 +233,6 @@ __all__ = [
     "add_rules_argument",
     "add_web_arguments",
     "build_source_read_review_note",
-    "compact_commercial_readiness_payload",
     "load_image_workflow_rows",
     "load_source_read_review_package",
     "optional_path",

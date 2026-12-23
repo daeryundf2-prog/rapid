@@ -1,4 +1,4 @@
-"""Artifact row, family count and columnar sidecar routes."""
+"""Artifact row and columnar sidecar routes."""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 
 from ....core.columnar_store import query_columnar_artifact_records
 from ....core.jobs import RunJobStore
-from ..artifact_family_chart import FamilySelection, count_artifact_families
+from ..artifact_family import FamilySelection
 from ..artifact_filter import normalize_channel_filter, parse_field_filters
 from ..finished_runs import get_finished_job
 from ..helpers import get_job, get_output_path, run_output_dir_or_none
@@ -34,32 +34,7 @@ from .row_filters import row_conditions_or_422
 
 
 def register_artifact_routes(router: APIRouter, store: RunJobStore) -> None:
-    """Artifact family counts and artifact rows."""
-
-    @router.get("/api/runs/{run_id}/artifact-family-counts", dependencies=[Depends(strict_query_filters)])
-    def get_artifact_family_counts(
-        run_id: str,
-        time_from: str | None = Query(default=None, alias="from"),
-        time_to: str | None = Query(default=None, alias="to"),
-        weekday: list[str] = Query(default=[]),
-        hours: str | None = Query(default=None),
-        offhours: str | None = Query(default=None),
-        tz: str | None = Query(default=None),
-        partial: str | None = Query(default=None),
-        content: list[str] = Query(default=[]),
-        geo: str | None = Query(default=None),
-    ) -> dict[str, object]:
-        """Count grid rows by parser catalog family in a completed run, before pagination."""
-        job = get_finished_job(store, run_id)
-        outputs = job.summary.get("outputs")
-        if not isinstance(outputs, dict):
-            raise HTTPException(status_code=409, detail="처리 작업의 출력 목록을 찾을 수 없습니다")
-        conditions = row_conditions_or_422(
-            time_from=time_from, time_to=time_to, weekday=weekday, hours=hours,
-            offhours=offhours, tz=tz, partial=partial, content=content, geo=geo,
-        )
-        return count_artifact_families(store, run_id, outputs, conditions.predicate("artifacts") if conditions else None)
-
+    """Artifact rows."""
 
     @router.get("/api/runs/{run_id}/artifacts")
     def get_run_artifacts(
@@ -158,8 +133,8 @@ def register_artifact_routes(router: APIRouter, store: RunJobStore) -> None:
         ``services`` = System rows of the Service Control Manager); it is
         OR-ed with ``channel`` (unknown ids are a Korean 422).
 
-        ``catalog_family`` (repeatable, OR) selects the same parser-type families as
-        ``/artifact-family-counts``, including ``__unclassified__`` for missing or unmapped types.
+        ``catalog_family`` (repeatable, OR) selects parser-type families of the rule catalog,
+        including ``__unclassified__`` for missing or unmapped types.
 
         Different filter kinds (``artifact_type``, ``path_contains``,
         ``channel``/``channel_group``, ``browser``, ``service``, ``flag``) AND

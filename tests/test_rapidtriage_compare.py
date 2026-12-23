@@ -189,7 +189,7 @@ class RapidTriageCompareTests(unittest.TestCase):
                 case_payload=case_payload,
                 submission_manifest=submission,
             )
-            self.assertIn("A/B compare review pivots", report)
+            self.assertIn("### 검토한 파일 비교(A/B)", report)
             self.assertIn("Check changed secret value.", report)
 
     def test_compare_command_supports_three_way_baseline_review(self) -> None:

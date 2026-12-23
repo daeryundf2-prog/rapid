@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import mimetypes
 from pathlib import Path
 from urllib.parse import quote
 
@@ -14,12 +13,6 @@ from ..constants import (
     STRUCTURED_PREVIEW_MAX_BYTES,
 )
 from ..helpers import is_sqlite_candidate
-
-
-def source_viewer_family_for_path(source_path: Path) -> str:
-    suffix = source_path.suffix.lower()
-    mime_type = mimetypes.guess_type(source_path.name)[0] or "application/octet-stream"
-    return source_viewer_family(source_path, suffix=suffix, mime_type=mime_type)
 
 
 def source_viewer_family(source_path: Path, *, suffix: str, mime_type: str) -> str:

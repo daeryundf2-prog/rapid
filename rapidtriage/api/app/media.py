@@ -269,7 +269,6 @@ def build_media_transcript_report_grade_validation_plan(
         "validation_commands": [
             "rapidtriage web -> source-preview for an audio/video source",
             "GET /api/runs/<run_id>/source-media-cue?path=<path>&sidecar_index=<n>&cue_index=<n>",
-            "rapidtriage commercial-readiness --validation-package docs/validation/rapidtriage-core-forensics-051-060-known-answer.json --limit 57 --json",
         ],
         "report_guidance": {
             "allowed_use": "media-transcript-sidecar-triage-pivot",

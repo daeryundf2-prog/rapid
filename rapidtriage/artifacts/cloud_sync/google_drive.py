@@ -10,7 +10,6 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from ...core.models import ArtifactRecord
-from ...core.sqlite_snapshot import open_sqlite_snapshot
 from .._shared import quote_sqlite_identifier
 from ..url_redaction import redact_url
 from .clients import (
@@ -207,7 +206,7 @@ def google_drive_rows(collector: CloudSyncCollector, instance: ClientInstance) -
             instance.error(path, f"SQLite 크기 상한 초과({file_size(path)} bytes)")
             continue
         try:
-            with open_sqlite_snapshot(path) as connection:
+            with collector.open_database(path) as connection:
                 tables = record_table_inventory(connection, instance, path)
                 found_emails, found_roots = google_account_hints(connection, tables)
                 emails.extend(email for email in found_emails if email not in emails)

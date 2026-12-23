@@ -101,6 +101,10 @@ export function stageHasViewer(stage: Stage): boolean {
   return VIEWER_STAGES.includes(stage);
 }
 
+export function stageHasPanel(stage: Stage): boolean {
+  return stage !== "report";
+}
+
 /** Disabled reason of viewer commands on a stage without a viewer. */
 export const NO_VIEWER_REASON = "이 단계에는 뷰어가 없습니다";
 
@@ -251,15 +255,8 @@ export function parseSortParam(value: string): ServerSort | null {
 }
 
 /** WHY: a node's default view (evidence pictures open as thumbnails, other rows as columns) is never written to the URL; any other choice is. */
-export type ExplorerView = "columns" | "thumbnails" | "chat" | "histogram" | "cards" | "map";
-export const EXPLORER_VIEWS: readonly ExplorerView[] = [
-  "columns",
-  "thumbnails",
-  "chat",
-  "histogram",
-  "cards",
-  "map",
-];
+export type ExplorerView = "columns" | "thumbnails" | "chat" | "histogram" | "map";
+export const EXPLORER_VIEWS: readonly ExplorerView[] = ["columns", "thumbnails", "chat", "histogram", "map"];
 
 export const THUMBNAIL_KINDS: readonly string[] = ["media-image", "synthetic-media"];
 

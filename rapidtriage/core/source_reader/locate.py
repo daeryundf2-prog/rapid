@@ -2,18 +2,12 @@
 
 from __future__ import annotations
 
-import datetime as dt
-import zipfile
 from collections.abc import Mapping
 from pathlib import Path, PurePosixPath
 
 from ..search import SearchError, load_run_summary
 from ..source_paths import resolve_source_path_in_roots
-from .constants import (
-    AMBIGUOUS_ENTRY_MESSAGE,
-    ARCHIVED_SOURCE_SEPARATOR,
-    SourceReadError,
-)
+from ..zip_members import ARCHIVED_SOURCE_SEPARATOR, SourceReadError
 
 
 def load_summary_or_raise(run_summary: Mapping[str, object] | Path) -> Mapping[str, object]:
@@ -63,29 +57,3 @@ def parse_archived_source_request(raw_path: str) -> dict[str, str] | None:
     if Path(archive_path).suffix.lower() != ".zip":
         raise SourceReadError("archived source-read currently supports .zip containers only")
     return {"archive_path": archive_path, "entry_name": entry_name}
-
-
-def find_zip_entry(
-    archive: zipfile.ZipFile, entry_name: str, *, exact_only: bool = False
-) -> tuple[int, zipfile.ZipInfo]:
-    # WHY: getinfo(name) selects the last duplicate, but a name-only locator cannot say
-    # which row was reviewed. Bind the index and bytes to one central-directory record.
-    infos = archive.infolist()
-    matches = ((i, info) for i, info in enumerate(infos) if info.filename == entry_name)
-    match = next(matches, None)
-    if match is None and not exact_only:
-        lower = entry_name.lower()
-        matches = ((i, info) for i, info in enumerate(infos) if info.filename.lower() == lower)
-        match = next(matches, None)
-    if match is None:
-        raise KeyError(entry_name)
-    if next(matches, None) is not None:
-        raise SourceReadError(AMBIGUOUS_ENTRY_MESSAGE)
-    return match
-
-
-def zip_info_modified_at(info: zipfile.ZipInfo) -> str:
-    try:
-        return dt.datetime(*info.date_time, tzinfo=dt.timezone.utc).isoformat()
-    except (TypeError, ValueError):
-        return ""

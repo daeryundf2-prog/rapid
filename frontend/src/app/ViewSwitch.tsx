@@ -1,12 +1,3 @@
-/**
- * View switcher above the grid (S9, plan X6/X12; r4 §2.3): 열 보기 / 썸네일 보기 /
- * 대화 보기 / 히스토그램 보기 / 행(카드) 보기 / 지도 대체 보기. The active view lives in the URL
- * (`view=`), Alt+Shift+1–6 run the `view.*` commands, and views the routed node cannot
- * show are disabled with their reason. The column view renders `children`
- * (the DataGrid) unchanged and hands the switch to its filter-bar line
- * (visual-polish S1); a node with only the column view shows no switch (S2).
- */
-
 import { type ReactNode, useEffect } from "react";
 import { DisabledReason } from "../a11y";
 import { effectiveView, VIEW_DEFS, viewAvailability } from "../features/views/availability";
@@ -26,7 +17,6 @@ const ChatView = lazyFeature(() => import("../features/views/ChatView").then((m)
 const HistogramView = lazyFeature(() =>
   import("../features/views/HistogramView").then((m) => m.HistogramView),
 );
-const CardView = lazyFeature(() => import("../features/views/CardView").then((m) => m.CardView));
 const MapView = lazyFeature(() => import("../features/views/MapView").then((m) => m.MapView));
 const TimelineStrip = lazyFeature(() =>
   import("../features/views/TimelineStrip").then((m) => m.TimelineStrip),
@@ -36,7 +26,6 @@ const preloadView: Partial<Record<ExplorerView, () => void>> = {
   thumbnails: ThumbnailView.preload,
   chat: ChatView.preload,
   histogram: HistogramView.preload,
-  cards: CardView.preload,
   map: MapView.preload,
 };
 
@@ -45,7 +34,6 @@ const VIEW_ICONS: Record<ExplorerView, IconName> = {
   thumbnails: "image",
   chat: "message",
   histogram: "bar-chart",
-  cards: "list",
   map: "map-pin",
 };
 
@@ -65,8 +53,6 @@ export function ViewSwitch({ children }: { children: ReactNode }) {
     if (route.view && route.view !== active) patchRoute({ view: undefined }, { replace: true });
   }, [route.view, active, patchRoute]);
 
-  // An icon segment with the active view written out: six unlabelled icons alone did not say
-  // which view is on (console complexity review); the others keep name + tooltip.
   const activeLabel = VIEW_DEFS.find((def) => def.id === active)?.label ?? "";
   const bar = showBar ? (
     <div className="view-switch segmented" role="toolbar" aria-label="보기 전환">
@@ -101,8 +87,6 @@ export function ViewSwitch({ children }: { children: ReactNode }) {
           <ChatView />
         ) : active === "histogram" ? (
           <HistogramView />
-        ) : active === "cards" ? (
-          <CardView />
         ) : active === "map" ? (
           <MapView />
         ) : (

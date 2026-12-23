@@ -2,13 +2,16 @@
 
 from __future__ import annotations
 
-from .citation import build_source_locator
-from .constants import (
+from ..zip_members import (
     AMBIGUOUS_ENTRY_MESSAGE,
     ARCHIVED_SOURCE_SEPARATOR,
     SourceReadError,
+    find_zip_entry,
+    zip_entry_name,
+    zip_info_modified_at,
 )
-from .locate import find_zip_entry, parse_archived_source_request, zip_info_modified_at
+from .citation import build_source_locator
+from .locate import parse_archived_source_request
 from .previews import build_archived_source_preview
 from .read import render_source_read_text, run_source_read
 from .search import run_source_search, search_sqlite_source
@@ -30,5 +33,6 @@ __all__ = [
     "run_source_read",
     "run_source_search",
     "search_sqlite_source",
+    "zip_entry_name",
     "zip_info_modified_at",
 ]

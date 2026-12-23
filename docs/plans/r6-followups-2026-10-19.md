@@ -1,6 +1,6 @@
 # R6 — 동등 달성 이후 후속 라운드: 실데이터 재검증 · 국내 사건 연기 기능 · 성능 · 검증 갭 (2026-10-19)
 
-근거: `docs/plans/axiom-parity-roadmap-2026-10-17.md`(R1–R5 완료, §4 재검증 의무), `docs/plans/r5-residual-2026-10-18.md` §5(미확인·연기 목록), `docs/research/axiom-parity-matrix-2026-10-17.md`(있음 120 중 15행 실샘플 미검증), `docs/rapidtriage-known-limitations.md`의 `## R5 L1/L2/L3`, "R5 적대적 리뷰 후속 수정", "공개 미지원 (AXIOM 대비)"의 연기 표, "정책 제외". 브랜치 `feat/r6-followups`(main `02a59a4`).
+근거: axiom-parity-roadmap-2026-10-17(삭제된 계획, git 이력)(R1–R5 완료, §4 재검증 의무), `docs/plans/r5-residual-2026-10-18.md` §5(미확인·연기 목록), `docs/research/axiom-parity-matrix-2026-10-17.md`(있음 120 중 15행 실샘플 미검증), `docs/rapidtriage-known-limitations.md`의 `## R5 L1/L2/L3`, "R5 적대적 리뷰 후속 수정", "공개 미지원 (AXIOM 대비)"의 연기 표, "정책 제외". 브랜치 `feat/r6-followups`(main `02a59a4`).
 
 사용자 결정(2026-10-19): 네 단계를 **순서대로** 진행한다. 단계마다 PR 하나, "머지해라"에만 병합.
 

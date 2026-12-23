@@ -18,7 +18,6 @@ const ProblemsDialog = lazyFeature(() => import("./CaseDialogs").then((m) => m.P
 const CasePicker = lazyFeature(() => import("./CasePicker").then((m) => m.CasePicker));
 const DeleteCaseDialog = lazyFeature(() => import("./CasePicker").then((m) => m.DeleteCaseDialog));
 const CaseWizard = lazyFeature(() => import("./CaseWizard").then((m) => m.CaseWizard));
-const DoctorDialog = lazyFeature(() => import("./DoctorDialog").then((m) => m.DoctorDialog));
 const ImportDialog = lazyFeature(() => import("./ImportDialog").then((m) => m.ImportDialog));
 const RunDialog = lazyFeature(() => import("./RunDialog").then((m) => m.RunDialog));
 const ReportDialog = lazyFeature(() => import("./ReportDialog").then((m) => m.ReportDialog));
@@ -67,7 +66,6 @@ export function CaseFeature({ runId }: { runId: string | null }) {
         <ImportDialog runIsActive={live.anyActive} onClose={close} onNotice={setNotice} />
       )}
       {open === "picker" && <CasePicker currentRunId={runId} onClose={close} />}
-      {open === "doctor" && <DoctorDialog onClose={close} />}
       {open === "report" && (
         <ReportDialog runId={runId} runIsActive={live.active} onClose={close} onNotice={setNotice} />
       )}

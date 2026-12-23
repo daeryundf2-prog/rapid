@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterable
 from pathlib import Path
 
 from ....core.models import ArtifactRecord
 from ..._shared import read_prefix
-from ..common import iter_windows_user_homes
+from ..common import collect_user_homes
 from .values import (
     APPDATA_ROAMING,
     MAX_KEY_FILE_BYTES,
@@ -54,12 +54,6 @@ def is_user_writable(path_text: str) -> bool:
 
 
 
-def startup_folders(root: Path) -> Iterator[tuple[Path, str, str]]:
-    for home in iter_windows_user_homes(root):
-        yield home.joinpath(*USER_STARTUP), "user", home.name
-    yield root.joinpath(*MACHINE_STARTUP), "machine", ""
-
-
 def shortcut_fields(path: Path) -> dict[str, object]:
     from ..recent_files import parse_lnk_metadata_from_bytes
 
@@ -86,55 +80,61 @@ def shortcut_fields(path: Path) -> dict[str, object]:
 
 
 def collect_startup_folder_items(root: Path, provider: str) -> Iterable[ArtifactRecord]:
-    for folder, scope, user in startup_folders(root):
-        if not folder.is_dir():
+    yield from collect_user_homes(
+        provider, root, lambda home: _startup_folder_rows(home.joinpath(*USER_STARTUP), "user", home.name, provider)
+    )
+    yield from _startup_folder_rows(root.joinpath(*MACHINE_STARTUP), "machine", "", provider)
+
+
+def _startup_folder_rows(folder: Path, scope: str, user: str, provider: str) -> Iterable[ArtifactRecord]:
+    if not folder.is_dir():
+        return
+    for path in folder_entries(folder):
+        if not path.is_file() or path.name.lower() in STARTUP_SKIP_NAMES:
             continue
-        for path in folder_entries(folder):
-            if not path.is_file() or path.name.lower() in STARTUP_SKIP_NAMES:
-                continue
-            suffix = path.suffix.lower()
-            details = base_details(path, source_format="startup-folder")
-            fields: dict[str, object] = {
-                "item_name": path.name,
-                "startup_source": "startup-folder-file",
-                "startup_source_label": "시작프로그램 폴더",
-                "scope": scope,
-                "scope_label": "사용자" if scope == "user" else "시스템(모든 사용자)",
-                "user": user,
-                "enabled": None,
-                "state_label": "레지스트리 StartupApproved\\StartupFolder에서 확인",
-                "file_size": file_size(path),
-                "source_file_mtime": file_mtime(path),
-            }
-            timestamp = ""
-            timestamp_kind = ""
-            if suffix == ".lnk":
-                shortcut = shortcut_fields(path)
-                fields.update(shortcut)
-                for key, kind in (("target_modified_at", "target-modified"), ("target_created_at", "target-created")):
-                    if shortcut[key]:
-                        timestamp, timestamp_kind = str(shortcut[key]), kind
-                        break
-            else:
-                kind, kind_label = (
-                    ("script", "스크립트") if suffix in SCRIPT_SUFFIXES else ("executable", "실행 파일") if suffix in EXECUTABLE_SUFFIXES else ("other", "기타 파일")
-                )
-                fields.update({"item_kind": kind, "item_kind_label": kind_label, "target_path": str(path.resolve()), "command": path.name})
-            target_text = str(fields.get("target_path") or "")
-            writable = is_user_writable(target_text)
-            flags = ["startup-target-user-writable"] if writable else []
-            if fields.get("item_kind") == "script":
-                flags.append("startup-script")
-            fields["target_user_writable"] = writable
-            details.update(fields)
-            details.update(
-                {
-                    "label": "시작프로그램 폴더 항목",
-                    "timestamp": timestamp,
-                    "timestamp_kind": timestamp_kind,
-                    "risk_flags": flags,
-                    "evidence_note": "시작프로그램 폴더의 항목은 로그온할 때 실행됩니다. 시각은 LNK에 기록된 대상 파일 시각이며 폴더에 추가된 시각이 아닙니다.",
-                    "raw_preview": f"{path.name} → {fields.get('command') or ''}"[:500],
-                }
+        suffix = path.suffix.lower()
+        details = base_details(path, source_format="startup-folder")
+        fields: dict[str, object] = {
+            "item_name": path.name,
+            "startup_source": "startup-folder-file",
+            "startup_source_label": "시작프로그램 폴더",
+            "scope": scope,
+            "scope_label": "사용자" if scope == "user" else "시스템(모든 사용자)",
+            "user": user,
+            "enabled": None,
+            "state_label": "레지스트리 StartupApproved\\StartupFolder에서 확인",
+            "file_size": file_size(path),
+            "source_file_mtime": file_mtime(path),
+        }
+        timestamp = ""
+        timestamp_kind = ""
+        if suffix == ".lnk":
+            shortcut = shortcut_fields(path)
+            fields.update(shortcut)
+            for key, kind in (("target_modified_at", "target-modified"), ("target_created_at", "target-created")):
+                if shortcut[key]:
+                    timestamp, timestamp_kind = str(shortcut[key]), kind
+                    break
+        else:
+            kind, kind_label = (
+                ("script", "스크립트") if suffix in SCRIPT_SUFFIXES else ("executable", "실행 파일") if suffix in EXECUTABLE_SUFFIXES else ("other", "기타 파일")
             )
-            yield make_record(provider, "startup-item", path, details)
+            fields.update({"item_kind": kind, "item_kind_label": kind_label, "target_path": str(path.resolve()), "command": path.name})
+        target_text = str(fields.get("target_path") or "")
+        writable = is_user_writable(target_text)
+        flags = ["startup-target-user-writable"] if writable else []
+        if fields.get("item_kind") == "script":
+            flags.append("startup-script")
+        fields["target_user_writable"] = writable
+        details.update(fields)
+        details.update(
+            {
+                "label": "시작프로그램 폴더 항목",
+                "timestamp": timestamp,
+                "timestamp_kind": timestamp_kind,
+                "risk_flags": flags,
+                "evidence_note": "시작프로그램 폴더의 항목은 로그온할 때 실행됩니다. 시각은 LNK에 기록된 대상 파일 시각이며 폴더에 추가된 시각이 아닙니다.",
+                "raw_preview": f"{path.name} → {fields.get('command') or ''}"[:500],
+            }
+        )
+        yield make_record(provider, "startup-item", path, details)

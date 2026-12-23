@@ -17,6 +17,8 @@ class DocumentText:
     encrypted: bool = False
     reason: str = ""
     warnings: list[str] = field(default_factory=list)
+    attachments: list[dict[str, object]] = field(default_factory=list)
+    """Mail only: ``{name, kind, size, status, reason}`` of every attachment; ``ok`` ones are part of ``text``."""
 
     def as_metadata(self) -> dict[str, object]:
         meta: dict[str, object] = {
@@ -30,6 +32,11 @@ class DocumentText:
         if self.warnings:
             meta["text_warnings"] = list(self.warnings[:10])
         return meta
+
+    @property
+    def not_indexed(self) -> str:
+        """``"status: reason"`` of a document whose text was not extracted although nothing failed, else empty."""
+        return f"{self.status}: {self.reason}" if self.status in {"encrypted", "binary-rejected", "unsupported"} else ""
 
 
 # --- text hygiene -----------------------------------------------------------

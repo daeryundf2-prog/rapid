@@ -3,20 +3,25 @@
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import tempfile
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 
 from ...core.models import ArtifactRecord
 from ...core.submission import compute_hashes
+from .._coverage import failed_source_record, truncated_source_record
+from .._shared import hashed_source_or_refusal
 from .calendar import parse_ics_events
 from .constants import (
     DEFAULT_TOOL_TIMEOUT,
     EXPORT_ITEM_LIMIT,
+    ICS_EVENT_LIMIT,
     ICS_MAX_BYTES,
     ICS_PARSER_VERSION,
     MAX_TOOL_TIMEOUT,
+    MBOX_MAX_BYTES,
     PROVIDER_NAME,
     TOOL_REASON_MISSING,
     CommandRunner,
@@ -25,7 +30,10 @@ from .constants import (
 from .pffexport import normalize_pffexport_tree
 from .readpst import normalize_readpst_tree
 from .records import base_details, calendar_record
-from .values import read_text_bounded
+from .values import decode_text
+
+ICS_CALENDAR_START = re.compile(r"(?im)^BEGIN:VCALENDAR\s*$")
+ICS_EVENT_START = re.compile(r"(?im)^BEGIN:VEVENT\s*$")
 
 # --- containers and ICS files ----------------------------------------------------------------
 
@@ -99,7 +107,8 @@ def container_inventory(
             "contact_count": counts.get("contacts", 0),
             "item_error_count": counts.get("errors", 0),
             "export_item_limit": EXPORT_ITEM_LIMIT,
-            "export_truncated": bool(counts.get("truncated")),
+            "oversize_mbox_skipped_count": counts.get("oversize", 0),
+            "export_truncated": bool(counts.get("truncated") or counts.get("oversize")),
             "export_limit_exceeded": str(counts.get("limit_exceeded") or ""),
         },
     )
@@ -186,6 +195,8 @@ def collect_outlook_container(
                 reason += f" — 도구 중단({limit}), 일부만 정규화"
         if counts.get("truncated"):
             reason += f" — 항목 상한 {EXPORT_ITEM_LIMIT:,}개에서 잘림"
+        if counts.get("oversize"):
+            reason += f" — {MBOX_MAX_BYTES // 1024**2} MiB를 넘는 메일 폴더 {counts['oversize']}개는 읽지 않음(그 폴더만 mbox로 내보내 다시 분석)"
         inventory_status = "normalized" if records or status == "complete" else ("blocked" if status == "blocked" else "failed")
         records.append(
             container_inventory(
@@ -203,20 +214,55 @@ def collect_outlook_container(
         shutil.rmtree(work, ignore_errors=True)
 
 
-def collect_ics_file(path: Path) -> list[ArtifactRecord]:
-    try:
-        if path.stat().st_size > ICS_MAX_BYTES:
-            return []
-    except OSError:
-        return []
-    events, _errors = parse_ics_events(read_text_bounded(path, ICS_MAX_BYTES))
-    if not events:
-        return []
+def collect_ics_file(path: Path) -> Iterable[ArtifactRecord]:
+    """VEVENT rows of an iCalendar file, and one row for whatever of it could not be read."""
+    source = hashed_source_or_refusal(PROVIDER_NAME, path, retain=ICS_MAX_BYTES)
+    if isinstance(source, ArtifactRecord):
+        yield source
+        return
+    text, encoding = decode_text(source.read())
+    events, errors = parse_ics_events(text)
     base = base_details(
         source_path=path.resolve(),
-        source_sha256=str(compute_hashes(path).get("sha256", "")),
+        source_sha256=source.hashes["sha256"],
         source_format="ics",
         recovery_method="parsed",
         parser_version=ICS_PARSER_VERSION,
     )
-    return [calendar_record(event, base=base) for event in events]
+    for event in events:
+        yield calendar_record(event, base={**base, "source_encoding": encoding})
+    counts = {"rows_read": len(events), "source_encoding": encoding, "source_hashes": source.hashes}
+    starts = len(ICS_EVENT_START.findall(text))
+    if source.size > ICS_MAX_BYTES:
+        yield truncated_source_record(
+            PROVIDER_NAME,
+            path,
+            f"{path.name}은 크기가 상한({ICS_MAX_BYTES // 1024**2} MiB)을 넘어 앞부분의 일정 {len(events):,}개만 읽었습니다. "
+            "일정 파일을 나누어 다시 분석하세요.",
+            **counts,
+        )
+    elif len(events) >= ICS_EVENT_LIMIT and starts > len(events):
+        yield truncated_source_record(
+            PROVIDER_NAME,
+            path,
+            f"{path.name}의 일정 {starts:,}개 중 상한인 {len(events):,}개까지만 읽었습니다. 일정 파일을 나누어 다시 분석하세요.",
+            rows_total=starts,
+            **counts,
+        )
+    elif ICS_CALENDAR_START.search(text) is None:
+        yield failed_source_record(
+            PROVIDER_NAME,
+            path,
+            f"{path.name}은 확장자가 일정 파일(.ics)이지만 iCalendar 내용이 아니어서 읽지 못했습니다. "
+            "파일이 손상됐는지 원본에서 확인하세요.",
+            **counts,
+        )
+    elif errors:
+        yield failed_source_record(
+            PROVIDER_NAME,
+            path,
+            f"{path.name}에서 일정 {len(events):,}개를 읽었고, 끝나지 않은 일정이나 형식이 깨진 줄 {errors:,}개는 읽지 못했습니다. "
+            "빠진 일정은 원본 파일에서 확인하세요.",
+            malformed_count=errors,
+            **counts,
+        )

@@ -1,15 +1,15 @@
 """Review-tool tables of the case DB (AXIOM adoption E3, plan §3.3).
 
 Kept apart from ``constants.SCHEMA_SQL`` and registered as a schema
-extension (``schema.register_schema_extension``) so it applies on every
-``apply_schema`` call, new and existing databases alike:
+extension (``schema.register_schema_extension``) so new databases get it and
+an existing one is migrated to it:
 
 * ``case_tag`` -- user and system review tags of a case: name (unique per
   case among live tags, case-insensitive), one of the eight ``tag-1``..``tag-8``
   colour tokens, an optional shortcut digit 1-9 (unique per case among live
   tags), description, author and time; deletion is soft (``deleted_at``).
-* ``histogram_baseline`` -- saved per-category counts of a run, compared
-  later by ``GET /api/runs/{id}/histogram?compare=<id>``.
+* ``histogram_baseline`` -- per-category counts of a run saved by earlier
+  versions; kept so their case databases stay valid, no longer written.
 * ``review_mark.tag_ids_json`` -- the mark's tags as ``case_tag`` ids, the
   canonical link. ``review_mark.tags_json`` keeps the tag *names* in the
   same order as a denormalised mirror: the search filter (``tag:``), reports,
@@ -106,7 +106,10 @@ def _columns(connection: sqlite3.Connection, table: str) -> set[str]:
 
 
 def apply_review_schema(connection: sqlite3.Connection) -> None:
-    """Create the review-tool tables and migrate string tags (cheap when already applied)."""
+    """Create the review-tool tables and migrate string tags (cheap when already applied).
+
+    Statement by statement: ``executescript`` would commit the migration's transaction.
+    """
     present = {
         str(row[0])
         for row in connection.execute(
@@ -114,8 +117,6 @@ def apply_review_schema(connection: sqlite3.Connection) -> None:
         )
     }
     if len(present) < 2:
-        # Statement by statement (no executescript: it commits, and the base schema's DDL-replay
-        # accounting counts executescript calls).
         for statement in REVIEW_SCHEMA_SQL.split(";"):
             if statement.strip():
                 connection.execute(statement)

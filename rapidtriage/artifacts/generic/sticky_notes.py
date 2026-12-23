@@ -8,7 +8,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 
 from ...core.models import ArtifactRecord
-from ...core.sqlite_snapshot import open_sqlite_snapshot
+from ...core.sqlite_snapshot import DatabaseCopy, open_sqlite_snapshot
 from .._shared import normalize_key, read_prefix, sha256_text, sqlite_table_names
 from .._walk import sorted_evidence_files
 from .constants import (
@@ -22,12 +22,12 @@ from .constants import (
 )
 from .values import (
     boolish,
+    database_citation,
     first_matching_column,
     first_regex_match,
     normalize_sqlite_time,
     optional_text,
     redact_note_preview,
-    safe_source_hashes,
     sqlite_count_rows,
     sqlite_table_columns,
 )
@@ -48,7 +48,7 @@ def _sticky_note_record(
     columns: Mapping[str, str],
     table_name: str,
     source_index: int,
-    source_hashes: dict[str, str],
+    citation: Mapping[str, object],
     schema_profile: dict[str, object],
 ) -> ArtifactRecord:
     is_deleted = boolish(row[columns["deleted"]]) if columns["deleted"] else False
@@ -62,7 +62,7 @@ def _sticky_note_record(
             "parser": "sticky-notes-plum",
             "parser_version": PARSER_VERSION,
             "source_path": str(path.resolve()),
-            "source_hashes": source_hashes,
+            **citation,
             "source_table": table_name,
             "source_index": source_index,
             "rowid": row["rowid"],
@@ -96,7 +96,7 @@ def _recovery_candidate_record(
     candidate: Mapping[str, object],
     *,
     source_index: int,
-    source_hashes: dict[str, str],
+    citation: Mapping[str, object],
     schema_profile: dict[str, object],
 ) -> ArtifactRecord:
     text = str(candidate["text"])
@@ -110,7 +110,7 @@ def _recovery_candidate_record(
             "parser": "sticky-notes-plum",
             "parser_version": PARSER_VERSION,
             "source_path": str(path.resolve()),
-            "source_hashes": source_hashes,
+            **citation,
             "source_index": source_index,
             "source_offset": candidate["source_offset"],
             "encoding": candidate["encoding"],
@@ -141,12 +141,12 @@ def _recovery_candidate_record(
 
 
 def collect_sticky_notes_sqlite(path: Path) -> Iterable[ArtifactRecord]:
-    source_hashes = safe_source_hashes(path)
+    database_copy = DatabaseCopy()
     # Evidence SQLite is only ever read from a private snapshot copy
     # (immutable working copy), never opened in place.
     snapshot_stack = contextlib.ExitStack()
     try:
-        connection = snapshot_stack.enter_context(open_sqlite_snapshot(path.resolve()))
+        connection = snapshot_stack.enter_context(open_sqlite_snapshot(path.resolve(), database_copy=database_copy))
         connection.row_factory = sqlite3.Row
     except sqlite3.Error as exc:
         snapshot_stack.close()
@@ -159,7 +159,7 @@ def collect_sticky_notes_sqlite(path: Path) -> Iterable[ArtifactRecord]:
                 "parser": "sticky-notes-plum",
                 "parser_version": PARSER_VERSION,
                 "source_path": str(path.resolve()),
-                "source_hashes": source_hashes,
+                **database_citation(path, database_copy),
                 "coverage_status": "sqlite-open-failed",
                 "error": str(exc)[:300],
                 "validation_required": True,
@@ -168,6 +168,7 @@ def collect_sticky_notes_sqlite(path: Path) -> Iterable[ArtifactRecord]:
             },
         )
         return
+    citation = database_citation(path, database_copy)
     with snapshot_stack:
         tables = sticky_note_candidate_tables(connection)
         schema_profile = sticky_notes_schema_profile(connection, tables)
@@ -204,15 +205,15 @@ def collect_sticky_notes_sqlite(path: Path) -> Iterable[ArtifactRecord]:
                     columns=note_columns,
                     table_name=table_name,
                     source_index=emitted - 1,
-                    source_hashes=source_hashes,
+                    citation=citation,
                     schema_profile=schema_profile,
                 )
-        for candidate_index, candidate in enumerate(sticky_note_recovery_candidates(path, live_note_hashes)):
+        for candidate_index, candidate in enumerate(sticky_note_recovery_candidates(database_copy.path, live_note_hashes)):
             yield _recovery_candidate_record(
                 path,
                 candidate,
                 source_index=candidate_index,
-                source_hashes=source_hashes,
+                citation=citation,
                 schema_profile=schema_profile,
             )
 

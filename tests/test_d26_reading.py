@@ -155,7 +155,7 @@ class D26ReadingRunTests(unittest.TestCase):
             "usb-setupapi-device-install-candidate", self.timeline["summary"]["unmapped_artifact_type_counts"]
         )
         self.assertIn("`2026-11-20T15:10:00` (시간대 미확정", self.run_report)
-        self.assertIn("timezone=local-unknown (시간대 미확정", self.timeline_report)
+        self.assertIn("시간대 표기 `local-unknown` (시간대 미확정", self.timeline_report)
         self.assertNotIn("15:10:00+09:00", self.run_report + self.timeline_report)
         self.assertNotIn("15:10:00+00:00", self.run_report + self.timeline_report)
 
@@ -183,7 +183,7 @@ class D26ReadingRunTests(unittest.TestCase):
         self.assertIn("C:\\docs\\missing.txt — 대응 본문 없음", summaries["$I000027.txt"])
         for report in (self.run_report, self.timeline_report):
             self.assertIn("휴지통($I) 항목: 2건 — 대응 $R 본문 있음 1건, 대응 본문 없음 1건", report)
-        self.assertIn("$I000027.txt` provider=`windows-filesystem` supported=True — 대응 본문 없음", self.run_report)
+        self.assertIn("$I000027.txt` — 대응 본문 없음", self.run_report)
 
 
 class D26BookmarkRecordStateTests(unittest.TestCase):

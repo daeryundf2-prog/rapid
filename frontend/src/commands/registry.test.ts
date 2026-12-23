@@ -122,7 +122,6 @@ describe("registry", () => {
     // Viewer-window modes stop at 8 (viewer-families U-F2); 9 is a review-tag key (AXIOM E3, 1–9).
     expect(CANONICAL_KEYS.has("9")).toBe(true);
     expect(CANONICAL_KEYS.has("0")).toBe(false);
-    expect(CANONICAL_KEYS.has("`")).toBe(true);
     expect(CANONICAL_KEYS.has("Shift+B")).toBe(true);
   });
 });
@@ -131,8 +130,8 @@ describe("built-in commands", () => {
   it("register without key conflicts and explain why they are disabled", async () => {
     const client = { invalidateQueries: vi.fn() } as never;
     registerCommands([...appCommands(), ...navigateCommands(), ...caseCommands(client)]);
-    // WHY: one navigate command per COLLECTION_NODES entry plus tree.panel (N20 added user-activity/installed-programs rows); schema evidence: registry test count.
-    expect(getCommands("navigate")).toHaveLength(16);
+    // WHY: one navigate command per COLLECTION_NODES entry that is not a stage's page (those are stage.*), plus tree.panel (N20 added user-activity/installed-programs rows); schema evidence: registry test count.
+    expect(getCommands("navigate")).toHaveLength(12);
     expect(await runCommand("navigate.files")).toEqual({ ok: false, reason: NO_RUN_REASON });
     // No case open: the landing page mounts no viewer.
     expect(await runCommand("viewer.open")).toEqual({ ok: false, reason: "이 단계에는 뷰어가 없습니다" });
@@ -140,14 +139,13 @@ describe("built-in commands", () => {
     useAppStore.getState().navigate({ runId: "r1", collection: "intake" });
     useAppStore.getState().setRuns([{ run_id: "r1", status: "completed" }]);
     expect(await runCommand("case.cancel")).toEqual({ ok: false, reason: "실행 중인 처리 작업이 아닙니다" });
-    expect(await runCommand("navigate.review")).toEqual({ ok: true });
+    expect(await runCommand("navigate.files")).toEqual({ ok: true });
+    expect(window.location.hash).toBe("#/case/r1/explore/files");
+    useAppStore.getState().navigate({ runId: "r1", collection: "review" });
     // 검토 has a viewer; 보고 (two columns) does not: viewer.open says so (review B2-2).
     expect(await runCommand("viewer.open")).toEqual({ ok: false, reason: "선택된 행이 없습니다" });
     useAppStore.getState().navigate({ runId: "r1", collection: "outputs" });
     expect(await runCommand("viewer.open")).toEqual({ ok: false, reason: "이 단계에는 뷰어가 없습니다" });
-    useAppStore.getState().navigate({ runId: "r1", collection: "review" });
-    expect(window.location.hash).toBe("#/case/r1/review/board");
-    expect(await runCommand("app.density.default")).toEqual({ ok: false, reason: "현재 밀도입니다" });
     expect(await runCommand("app.help")).toEqual({ ok: true });
     expect(useAppStore.getState().helpOpen).toBe(true);
     expect(await runCommand("app.close")).toEqual({ ok: true });

@@ -143,6 +143,7 @@ class _Sandbox(unittest.TestCase):
             legacy = self.client.post(
                 "/api/runs",
                 json={"root": str(self.case_dir), "mode": "fraud", "read_only": False, "dry_run": True,
+                      "output_dir": str(self.case_dir / "rapidtriage-run-fraud"), "allow_output_in_evidence": True,
                       "max_file_count": 5, "wait": True},
             )
         self.assertEqual(legacy.status_code, 202, legacy.text)

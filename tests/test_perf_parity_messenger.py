@@ -264,7 +264,7 @@ def old_build_mobile_schema_compatibility_matrix(
                     "validation_plan_sha256": optional_text(validation_plan.get("manifest_sha256")) if observed_vendor else "",
                     "known_answer_validated": False,
                     "commercial_grade_ready": False,
-                    "status": _mobile_matrix_status(False, observed_vendor),
+                    "status": _mobile_matrix_status(observed_vendor),
                     "blockers": [
                         "per-vendor-version-schema-fixtures-required",
                         "trusted-vendor-mobile-export-diff-required",
@@ -289,7 +289,7 @@ def old_build_mobile_schema_compatibility_matrix(
                         "semantic_fields": list(mapper.get("semantic_fields", ())),
                         "known_answer_validated": False,
                         "commercial_grade_ready": False,
-                        "status": _mobile_matrix_status(False, observed_mapper),
+                        "status": _mobile_matrix_status(observed_mapper),
                         "blockers": [
                             "mapper-field-semantics-known-answer-required",
                             "deleted-record-semantics-known-answer-required",
@@ -313,7 +313,7 @@ def old_build_mobile_schema_compatibility_matrix(
                 "required_files_present": bool(root_profile.get("required_files_present") or validation_checks.get("required_backup_files_present")),
                 "encrypted_backup_unlocked": bool(validation_checks.get("encrypted_backup_unlocked")),
                 "commercial_grade_ready": False,
-                "status": _mobile_matrix_status(False, artifact_type != "ios-keychain-inventory"),
+                "status": _mobile_matrix_status(artifact_type != "ios-keychain-inventory"),
                 "blockers": [
                     "trusted-ios-backup-parser-diff-required",
                     "encrypted-backup-authority-review-required",
@@ -331,7 +331,7 @@ def old_build_mobile_schema_compatibility_matrix(
                 "secrets_extracted": bool(validation_checks.get("secrets_extracted")),
                 "lawful_authority_gate_required": True,
                 "commercial_grade_ready": False,
-                "status": _mobile_matrix_status(False, is_keychain or bool(root_profile.get("keychain_file"))),
+                "status": _mobile_matrix_status(is_keychain or bool(root_profile.get("keychain_file"))),
                 "blockers": [
                     "trusted-ios-keychain-inventory-diff-required",
                     "lawful-authority-and-controlled-reveal-audit-required",
@@ -409,7 +409,7 @@ def old_build_mobile_schema_compatibility_matrix(
                     "row_citation_present": bool(details.get("source_record_id") or source_index is not None) if observed_chat else False,
                     "known_answer_validated": False,
                     "commercial_grade_ready": False,
-                    "status": _mobile_matrix_status(False, observed_chat),
+                    "status": _mobile_matrix_status(observed_chat),
                     "blockers": blockers,
                 }
             )

@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from pathlib import Path
 from types import MappingProxyType
 
 from ....core.models import ArtifactRecord
-from ..common import isoformat_from_timestamp, iter_windows_user_homes
+from ..._coverage import isolated_rows
+from ..common import collect_user_homes, isoformat_from_timestamp
 from .appid_index import build_appid_index
 from .constants import (
     PARSER_VERSION,
@@ -41,29 +42,46 @@ class WindowsRecentFilesProvider:
         # 증거 안에서 이미 본 실행 파일 경로를 같은 식으로 해싱해 맞추면 앱 이름이 나온다.
         # 바로가기의 대상 경로가 그 목록이므로 먼저 모은다 — 못 맞추면 이름을 비워 둔다.
         self._appid_index = build_appid_index(root)
-        for user_root in iter_windows_user_homes(root):
-            recent_root = user_root.joinpath(*RECENT_ROOT)
-            if recent_root.is_dir():
-                for artifact_type, pattern, extra_parts in RECENT_PATTERNS:
-                    scan_root = recent_root.joinpath(*extra_parts)
-                    if not scan_root.is_dir():
-                        continue
-                    for candidate in sorted(scan_root.glob(pattern), key=lambda item: item.name.lower()):
-                        if not candidate.is_file():
-                            continue
-                        yield from self._records_for(candidate, artifact_type, user_root, "recent")
-            # Shortcuts outside Recent (Desktop, Start Menu, SendTo, Quick
-            # Launch, WinX ...) are the same Shell Link format, scoped with a
-            # ``location`` label so they are not mistaken for recent-file use.
-            for candidate in iter_profile_shortcuts(user_root, recent_root):
-                yield from self._records_for(candidate, "shell-shortcut", user_root, shortcut_location(candidate, user_root))
+        yield from collect_user_homes(self.name, root, self._collect_user)
         program_data_start = root / "ProgramData" / "Microsoft" / "Windows" / "Start Menu"
-        if program_data_start.is_dir():
-            for candidate in sorted(program_data_start.rglob("*.lnk"), key=lambda item: str(item).lower()):
+        yield from self._isolated(program_data_start, lambda: self._collect_all_users_start_menu(program_data_start))
+
+    def _isolated(self, path: Path, collect: Callable[[], Iterable[ArtifactRecord]]) -> Iterable[ArtifactRecord]:
+        return isolated_rows(self.name, path, collect, subject_ko="최근 사용 폴더나 바로가기를")
+
+    def _collect_user(self, user_root: Path) -> Iterable[ArtifactRecord]:
+        recent_root = user_root.joinpath(*RECENT_ROOT)
+        yield from self._isolated(recent_root, lambda: self._collect_recent_folder(user_root, recent_root))
+        # Shortcuts outside Recent (Desktop, Start Menu, SendTo, Quick
+        # Launch, WinX ...) are the same Shell Link format, scoped with a
+        # ``location`` label so they are not mistaken for recent-file use.
+        for candidate in iter_profile_shortcuts(user_root, recent_root):
+            yield from self._records_for(candidate, "shell-shortcut", user_root, shortcut_location(candidate, user_root))
+
+    def _collect_recent_folder(self, user_root: Path, recent_root: Path) -> Iterable[ArtifactRecord]:
+        if not recent_root.is_dir():
+            return
+        for artifact_type, pattern, extra_parts in RECENT_PATTERNS:
+            scan_root = recent_root.joinpath(*extra_parts)
+            if not scan_root.is_dir():
+                continue
+            for candidate in sorted(scan_root.glob(pattern), key=lambda item: item.name.lower()):
                 if candidate.is_file():
-                    yield from self._records_for(candidate, "shell-shortcut", None, "all-users-start-menu")
+                    yield from self._records_for(candidate, artifact_type, user_root, "recent")
+
+    def _collect_all_users_start_menu(self, start_menu: Path) -> Iterable[ArtifactRecord]:
+        if not start_menu.is_dir():
+            return
+        for candidate in sorted(start_menu.rglob("*.lnk"), key=lambda item: str(item).lower()):
+            if candidate.is_file():
+                yield from self._records_for(candidate, "shell-shortcut", None, "all-users-start-menu")
 
     def _records_for(
+        self, candidate: Path, artifact_type: str, user_root: Path | None, location: str
+    ) -> Iterable[ArtifactRecord]:
+        return self._isolated(candidate, lambda: self._file_records(candidate, artifact_type, user_root, location))
+
+    def _file_records(
         self, candidate: Path, artifact_type: str, user_root: Path | None, location: str
     ) -> Iterable[ArtifactRecord]:
         stat_result = candidate.stat()

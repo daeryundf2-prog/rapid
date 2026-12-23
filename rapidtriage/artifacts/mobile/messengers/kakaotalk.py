@@ -439,7 +439,7 @@ def build_kakaotalk_report_grade_validation_plan(
             {
                 "id": "kakaotalk-version-known-answer-run",
                 "purpose": "Attach version-specific legacy/post-BigBang schema and deleted/read-state known-answer evidence",
-                "command": "rapidtriage commercial-readiness --validation-package <kakaotalk-known-answer.json> --limit 31 --json",
+                "command": "rapidtriage known-answer-qc --manifest <kakaotalk-known-answer.json> --output-dir <case>/known-answer-qc --json",
             },
         ],
         **evidence_slot_summary(evidence_slots),

@@ -70,7 +70,8 @@ def sqlite_database_header_profile(database_path: Path) -> dict[str, object]:
         "status": "unavailable",
     }
     try:
-        header = database_path.read_bytes()[:SQLITE_DATABASE_HEADER_SIZE]
+        with database_path.open("rb") as handle:
+            header = handle.read(SQLITE_DATABASE_HEADER_SIZE)
     except OSError as exc:
         return {**profile, "status": "io-error", "error": str(exc)}
     if len(header) < SQLITE_DATABASE_HEADER_SIZE:

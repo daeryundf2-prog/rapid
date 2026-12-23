@@ -31,6 +31,7 @@ WINDOWS_MAX_DIR_PATH = 248
 LONG_PATH_SOURCE_ID = "icat-long-path-fallback"
 ZERO_BYTE_SOURCE_ID = "fls-listing-zero-byte"
 ADS_SOURCE_ID = "icat-ads-stream"
+NATIVE_ADS_SOURCE_ID = "native-ads-stream"
 
 
 # --------------------------------------------------------------------------

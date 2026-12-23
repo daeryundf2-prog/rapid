@@ -13,14 +13,7 @@ describe("artifact export action", () => {
     vi.resetModules();
   });
 
-  it("is listed among the export actions", async () => {
-    const { EXPORT_ACTIONS } = await import("./exports");
-    const action = EXPORT_ACTIONS.find((item) => item.kind === "artifact-export");
-    expect(action).toBeDefined();
-    expect(action?.needsCandidates).toBe(false);
-  });
-
-  it("creates then downloads the workbook, and records the export in history", async () => {
+  it("creates then downloads the workbook, and has the export history read again", async () => {
     const { calls } = mockFetch({
       "POST /api/runs/run-1/artifact-export": { status: "queued" },
       "GET /api/runs/run-1/artifact-export/status": { status: "completed" },
@@ -30,7 +23,7 @@ describe("artifact export action", () => {
       }),
     });
 
-    const { performExport, useExportHistory } = await import("./exports");
+    const { performExport, useExportCount } = await import("./exports");
     const fileName = await performExport("artifact-export", "run-1");
 
     expect(fileName).toBe("artifact-export.xlsx");
@@ -42,9 +35,7 @@ describe("artifact export action", () => {
       true,
     );
 
-    const [latest] = useExportHistory.getState().records;
-    expect(latest?.kind).toBe("artifact-export");
-    expect(latest?.fileName).toBe("artifact-export.xlsx");
+    expect(useExportCount.getState().count).toBe(1);
   });
 
   it("records output_downloaded with the xlsx format and artifact_export source, never a file name", async () => {
@@ -123,18 +114,18 @@ describe("report item cap", () => {
   });
 
   it("refuses before export above the cap, naming how many fit and how many to remove", async () => {
-    const { EXPORT_ACTIONS, exportDisabledReason, reportCapNotice } = await import("./exports");
+    const { exportDisabledReason, OTHER_EXPORT_ACTIONS, REPORT_ACTION, reportCapNotice } = await import(
+      "./exports"
+    );
     const state = { runId: "run-1", runIsActive: false };
-    const report = EXPORT_ACTIONS[0];
-    if (!report) throw new Error("no report action");
-    expect(exportDisabledReason(report, { ...state, reportCandidates: 5000 })).toBeUndefined();
-    const reason = exportDisabledReason(report, { ...state, reportCandidates: 5003 });
+    expect(exportDisabledReason(REPORT_ACTION, { ...state, reportCandidates: 5000 })).toBeUndefined();
+    const reason = exportDisabledReason(REPORT_ACTION, { ...state, reportCandidates: 5003 });
     expect(reason).toContain("5,003건");
     expect(reason).toContain("5,000건");
     expect(reason).toContain("3건");
     expect(reason).not.toContain("모두");
     expect(reportCapNotice(5000)).toBeUndefined();
-    const validation = EXPORT_ACTIONS.find((action) => action.kind === "validation-package");
+    const validation = OTHER_EXPORT_ACTIONS.find((action) => action.kind === "validation-package");
     if (!validation) throw new Error("no validation action");
     expect(exportDisabledReason(validation, { ...state, reportCandidates: 9000 })).toBeUndefined();
   });

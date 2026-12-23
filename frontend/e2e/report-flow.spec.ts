@@ -53,7 +53,8 @@ for (const path of ["menu", "direct"] as const) {
     const originalMs = performance.now() - beforeOriginal;
     expect(bytes.equals(original)).toBe(true);
 
-    await click(page.getByTestId("report-toggle"));
+    await click(page.getByTestId("grid-column-menu"));
+    await click(page.getByTestId("report-open"));
     await click(row.getByRole("checkbox", { name: `${file} 선택` }));
     const draft = page.getByTestId("report-download");
     await expect(draft).toBeEnabled();
