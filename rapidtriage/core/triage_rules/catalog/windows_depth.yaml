@@ -12,6 +12,7 @@
 #   print-spooler-job              artifacts/windows/system.py:270-300
 #   windows-recall-*               artifacts/windows/system.py:571-680
 #   windows-search-index-entry     artifacts/windows/search_index.py:1194-1216
+#   windows-search-indexed-*       artifacts/windows/search_index/file_items.py
 #   usn-journal-file               artifacts/windows/filesystem.py:1748-1800
 #   ntfs-logfile-transaction-cand. artifacts/windows/filesystem.py:1316-1355
 #   webcachev01-ese-file           artifacts/windows/browser.py:565-592
@@ -633,6 +634,160 @@ families:
   - key: raw_preview
     label: 원본 행
     format: mono
+  rules: []
+# 색인을 풀어 읽은 파일·폴더. 지워진 파일의 이름·시각·본문 일부가 남는다. 증거에 있는지는 볼륨 전체를 볼 때만 안다.
+- id: windows-search-indexed-file
+  label: 검색 색인의 파일(Windows Search)
+  types:
+  - windows-search-missing-file
+  - windows-search-indexed-file
+  core_columns:
+  - key: present_in_evidence
+    label: 증거에 있음
+    value_labels:
+      'true': 있음
+      'false': 지금 증거에 없는 파일
+  - key: item_path
+    semantic: path
+    label: 파일 경로
+    format: path
+  - key: modified_at
+    label: 수정(색인 기록)
+    format: time
+    ts_kind: indexed-modified
+  - key: created_at
+    label: 생성(색인 기록)
+    format: time
+    ts_kind: indexed-created
+  - key: size
+    label: 크기(색인 기록)
+    format: bytes
+  - key: owner
+    semantic: account
+    label: 소유자
+  - key: body_excerpt
+    label: 본문 앞부분(색인)
+  - key: index_gathered_at
+    label: 색인한 시각
+    format: time
+  aux_columns:
+  - key: presence_note_ko
+    label: 증거 확인 설명
+  - key: file_name
+    label: 파일 이름
+  - key: accessed_at
+    label: 접근(색인 기록)
+    format: time
+    ts_kind: indexed-accessed
+  - key: item_kind
+    label: 색인 분류
+  - key: item_type
+    label: 파일 형식
+  - key: is_folder
+    label: 폴더
+    value_labels:
+      'true': 폴더
+      'false': 파일
+  - key: title
+    label: 문서 제목
+  - key: author
+    semantic: person
+    label: 작성자
+  - key: last_author
+    semantic: person
+    label: 마지막 수정자
+  - key: link_target
+    semantic: path
+    label: 바로가기 대상
+    format: path
+  - key: display_path
+    label: 탐색기에 보이는 경로
+    format: path
+  - key: extension
+    label: 확장자
+    format: mono
+  - key: index_marked_deleted
+    label: 색인에서 지워짐
+    value_labels:
+      'true': 예
+      'false': 아니요
+  - key: index_item_id
+    label: 색인 항목 번호
+    format: number
+  - key: source_path
+    label: 색인 파일
+    format: path
+  rules: []
+- id: windows-search-indexed-page
+  label: 검색 색인의 웹 페이지(Windows Search)
+  types:
+  - windows-search-indexed-page
+  core_columns:
+  - key: url
+    semantic: url
+    label: 주소 (URL)
+    format: url
+  - key: title
+    label: 제목
+  - key: visited_at
+    label: 방문 시각
+    format: time
+  - key: visited_local
+    label: 방문 시각(PC 현지 시각)
+  - key: visit_count
+    label: 방문 횟수
+    format: number
+  - key: browser
+    label: 브라우저
+  - key: page_list
+    label: 목록
+  - key: user_sid
+    semantic: account
+    label: 사용자 SID
+    format: sid
+  aux_columns:
+  - key: visited_local_note_ko
+    label: 현지 시각 설명
+  - key: index_gathered_at
+    label: 색인한 시각
+    format: time
+  - key: index_item_id
+    label: 색인 항목 번호
+    format: number
+  - key: source_path
+    label: 색인 파일
+    format: path
+  rules: []
+- id: windows-search-indexed-note
+  label: 검색 색인의 메모(Windows Search)
+  types:
+  - windows-search-indexed-note
+  core_columns:
+  - key: body_excerpt
+    label: 메모 내용(색인)
+  - key: title
+    label: 제목
+  - key: modified_at
+    label: 수정(색인 기록)
+    format: time
+  - key: note_app
+    label: 앱
+  - key: user_sid
+    semantic: account
+    label: 사용자 SID
+    format: sid
+  aux_columns:
+  - key: body_note_ko
+    label: 본문 설명
+  - key: index_gathered_at
+    label: 색인한 시각
+    format: time
+  - key: index_item_id
+    label: 색인 항목 번호
+    format: number
+  - key: source_path
+    label: 색인 파일
+    format: path
   rules: []
 # 저널 '파일' 한 행(개별 변경 기록은 mft 계열의 usn-record, ntfs-logfile-transaction 계열에 있다).
 - id: ntfs-journal-file

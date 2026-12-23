@@ -122,6 +122,7 @@ families:
       not-decoded: 해석 안 함
       unknown: 불명
       index-only: 색인에만 있음
+      index-copy: 검색 색인 사본
       deleted-folder: 삭제 폴더
   # R5 L1: desktop mail clients (email-clients kind) attribute rows to client / account / store.
   - key: mail_client
@@ -133,6 +134,15 @@ families:
     semantic: path
     label: 메일함 원본
     format: path
+  # Windows Search copies (windows-search-index kind): the beginning of the body and when it was indexed.
+  - key: body_excerpt
+    label: 색인에 남은 본문(앞부분)
+  - key: index_gathered_at
+    label: 색인된 시각
+    format: time
+    width: 170
+  - key: index_note_ko
+    label: 검색 색인 안내
   rules:
   - email.spf_fail
   - email.dkim_fail
@@ -198,6 +208,12 @@ families:
       candidate-marker-present: 삭제 표식 후보
       not-decoded: 해석 안 함
       unknown: 불명
+      index-copy: 검색 색인 사본
+      deleted-folder: 삭제 폴더
+  - key: document_title
+    label: 문서 제목(색인)
+  - key: body_excerpt
+    label: 색인에 남은 본문(앞부분)
   - key: export_item
     label: 내보내기 항목
     format: path

@@ -1,5 +1,5 @@
 {
- "version": "0a5e476906fd82c9",
+ "version": "b8cebe0dec5ecfbb",
  "families": [
   {
    "id": "sam-account",
@@ -3762,7 +3762,11 @@
       "metadata": "메타데이터",
       "mirror": "로컬 미러",
       "removed": "삭제됨",
-      "cloud-entry": "클라우드 항목"
+      "cloud-entry": "클라우드 항목",
+      "detected": "PC에서 변경 감지",
+      "started": "시작함(완료 기록 없음)",
+      "completed": "완료",
+      "requested": "요청함"
      }
     },
     {
@@ -3826,6 +3830,26 @@
      "semantic": "url",
      "label": "Google 문서 URL",
      "format": "url"
+    },
+    {
+     "key": "direction_label",
+     "label": "방향"
+    },
+    {
+     "key": "previous_path",
+     "semantic": "path",
+     "label": "이전 경로",
+     "format": "path"
+    },
+    {
+     "key": "file_modified_at",
+     "label": "파일 수정 시각",
+     "format": "time",
+     "width": 170
+    },
+    {
+     "key": "event_note",
+     "label": "이벤트 안내"
     }
    ],
    "rules": [
@@ -4271,6 +4295,7 @@
       "not-decoded": "해석 안 함",
       "unknown": "불명",
       "index-only": "색인에만 있음",
+      "index-copy": "검색 색인 사본",
       "deleted-folder": "삭제 폴더"
      }
     },
@@ -4288,6 +4313,20 @@
      "semantic": "path",
      "label": "메일함 원본",
      "format": "path"
+    },
+    {
+     "key": "body_excerpt",
+     "label": "색인에 남은 본문(앞부분)"
+    },
+    {
+     "key": "index_gathered_at",
+     "label": "색인된 시각",
+     "format": "time",
+     "width": 170
+    },
+    {
+     "key": "index_note_ko",
+     "label": "검색 색인 안내"
     }
    ],
    "rules": [
@@ -4379,8 +4418,18 @@
       "deleted-or-recovered-candidate": "삭제·복구 후보",
       "candidate-marker-present": "삭제 표식 후보",
       "not-decoded": "해석 안 함",
-      "unknown": "불명"
+      "unknown": "불명",
+      "index-copy": "검색 색인 사본",
+      "deleted-folder": "삭제 폴더"
      }
+    },
+    {
+     "key": "document_title",
+     "label": "문서 제목(색인)"
+    },
+    {
+     "key": "body_excerpt",
+     "label": "색인에 남은 본문(앞부분)"
     },
     {
      "key": "export_item",
@@ -17014,6 +17063,265 @@
      "key": "raw_preview",
      "label": "원본 행",
      "format": "mono"
+    }
+   ],
+   "rules": []
+  },
+  {
+   "id": "windows-search-indexed-file",
+   "label": "검색 색인의 파일(Windows Search)",
+   "types": [
+    "windows-search-missing-file",
+    "windows-search-indexed-file"
+   ],
+   "core_columns": [
+    {
+     "key": "present_in_evidence",
+     "label": "증거에 있음",
+     "value_labels": {
+      "true": "있음",
+      "false": "지금 증거에 없는 파일"
+     }
+    },
+    {
+     "key": "item_path",
+     "semantic": "path",
+     "label": "파일 경로",
+     "format": "path"
+    },
+    {
+     "key": "modified_at",
+     "label": "수정(색인 기록)",
+     "format": "time",
+     "ts_kind": "indexed-modified"
+    },
+    {
+     "key": "created_at",
+     "label": "생성(색인 기록)",
+     "format": "time",
+     "ts_kind": "indexed-created"
+    },
+    {
+     "key": "size",
+     "label": "크기(색인 기록)",
+     "format": "bytes"
+    },
+    {
+     "key": "owner",
+     "semantic": "account",
+     "label": "소유자"
+    },
+    {
+     "key": "body_excerpt",
+     "label": "본문 앞부분(색인)"
+    },
+    {
+     "key": "index_gathered_at",
+     "label": "색인한 시각",
+     "format": "time"
+    }
+   ],
+   "aux_columns": [
+    {
+     "key": "presence_note_ko",
+     "label": "증거 확인 설명"
+    },
+    {
+     "key": "file_name",
+     "label": "파일 이름"
+    },
+    {
+     "key": "accessed_at",
+     "label": "접근(색인 기록)",
+     "format": "time",
+     "ts_kind": "indexed-accessed"
+    },
+    {
+     "key": "item_kind",
+     "label": "색인 분류"
+    },
+    {
+     "key": "item_type",
+     "label": "파일 형식"
+    },
+    {
+     "key": "is_folder",
+     "label": "폴더",
+     "value_labels": {
+      "true": "폴더",
+      "false": "파일"
+     }
+    },
+    {
+     "key": "title",
+     "label": "문서 제목"
+    },
+    {
+     "key": "author",
+     "semantic": "person",
+     "label": "작성자"
+    },
+    {
+     "key": "last_author",
+     "semantic": "person",
+     "label": "마지막 수정자"
+    },
+    {
+     "key": "link_target",
+     "semantic": "path",
+     "label": "바로가기 대상",
+     "format": "path"
+    },
+    {
+     "key": "display_path",
+     "label": "탐색기에 보이는 경로",
+     "format": "path"
+    },
+    {
+     "key": "extension",
+     "label": "확장자",
+     "format": "mono"
+    },
+    {
+     "key": "index_marked_deleted",
+     "label": "색인에서 지워짐",
+     "value_labels": {
+      "true": "예",
+      "false": "아니요"
+     }
+    },
+    {
+     "key": "index_item_id",
+     "label": "색인 항목 번호",
+     "format": "number"
+    },
+    {
+     "key": "source_path",
+     "label": "색인 파일",
+     "format": "path"
+    }
+   ],
+   "rules": []
+  },
+  {
+   "id": "windows-search-indexed-page",
+   "label": "검색 색인의 웹 페이지(Windows Search)",
+   "types": [
+    "windows-search-indexed-page"
+   ],
+   "core_columns": [
+    {
+     "key": "url",
+     "semantic": "url",
+     "label": "주소 (URL)",
+     "format": "url"
+    },
+    {
+     "key": "title",
+     "label": "제목"
+    },
+    {
+     "key": "visited_at",
+     "label": "방문 시각",
+     "format": "time"
+    },
+    {
+     "key": "visited_local",
+     "label": "방문 시각(PC 현지 시각)"
+    },
+    {
+     "key": "visit_count",
+     "label": "방문 횟수",
+     "format": "number"
+    },
+    {
+     "key": "browser",
+     "label": "브라우저"
+    },
+    {
+     "key": "page_list",
+     "label": "목록"
+    },
+    {
+     "key": "user_sid",
+     "semantic": "account",
+     "label": "사용자 SID",
+     "format": "sid"
+    }
+   ],
+   "aux_columns": [
+    {
+     "key": "visited_local_note_ko",
+     "label": "현지 시각 설명"
+    },
+    {
+     "key": "index_gathered_at",
+     "label": "색인한 시각",
+     "format": "time"
+    },
+    {
+     "key": "index_item_id",
+     "label": "색인 항목 번호",
+     "format": "number"
+    },
+    {
+     "key": "source_path",
+     "label": "색인 파일",
+     "format": "path"
+    }
+   ],
+   "rules": []
+  },
+  {
+   "id": "windows-search-indexed-note",
+   "label": "검색 색인의 메모(Windows Search)",
+   "types": [
+    "windows-search-indexed-note"
+   ],
+   "core_columns": [
+    {
+     "key": "body_excerpt",
+     "label": "메모 내용(색인)"
+    },
+    {
+     "key": "title",
+     "label": "제목"
+    },
+    {
+     "key": "modified_at",
+     "label": "수정(색인 기록)",
+     "format": "time"
+    },
+    {
+     "key": "note_app",
+     "label": "앱"
+    },
+    {
+     "key": "user_sid",
+     "semantic": "account",
+     "label": "사용자 SID",
+     "format": "sid"
+    }
+   ],
+   "aux_columns": [
+    {
+     "key": "body_note_ko",
+     "label": "본문 설명"
+    },
+    {
+     "key": "index_gathered_at",
+     "label": "색인한 시각",
+     "format": "time"
+    },
+    {
+     "key": "index_item_id",
+     "label": "색인 항목 번호",
+     "format": "number"
+    },
+    {
+     "key": "source_path",
+     "label": "색인 파일",
+     "format": "path"
     }
    ],
    "rules": []

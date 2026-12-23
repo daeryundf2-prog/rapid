@@ -1,4 +1,4 @@
-import { AMCACHE_EVIDENCE_TYPES, AMCACHE_TYPE_LABELS, pickLabels } from "./labels";
+import { AMCACHE_EVIDENCE_TYPES, AMCACHE_TYPE_LABELS, pickLabels, SEARCH_INDEX_ITEM_LABELS } from "./labels";
 import { a, CARVED_KINDS, CARVED_LABEL, carved, type DomainDef, PCA_CROSS_NOTE } from "./targets";
 
 export const EXECUTION_DOMAIN: DomainDef = {
@@ -160,6 +160,36 @@ export const EXECUTION_DOMAIN: DomainDef = {
     { id: "exec-herdr-sessions", label: "herdr 패널·세션 기록", target: a("herdr-sessions") },
     { id: "exec-orca-bots", label: "Orca 봇·작업 기록", target: a("orca-bots") },
     { id: "exec-search-index", label: "Windows 검색 색인", target: a("windows-search-index") },
+    {
+      id: "exec-search-index-items",
+      label: "Windows 검색 색인의 파일·웹 페이지·메모",
+      target: a("windows-search-index", Object.keys(SEARCH_INDEX_ITEM_LABELS)),
+      typeLabels: SEARCH_INDEX_ITEM_LABELS,
+      children: [
+        {
+          id: "exec-search-index-missing",
+          label: "지금 증거에 없는 파일",
+          target: a("windows-search-index", ["windows-search-missing-file"]),
+          note: "검색 색인에는 이름·시각·본문 앞부분이 남았지만 지금 증거의 폴더에는 없는 파일입니다",
+        },
+        {
+          id: "exec-search-index-files",
+          label: "색인된 파일·폴더",
+          target: a("windows-search-index", ["windows-search-indexed-file"]),
+          note: "증거에 그대로 있는 파일과, 있는지 확인하지 못한 파일입니다",
+        },
+        {
+          id: "exec-search-index-pages",
+          label: "색인된 웹 페이지",
+          target: a("windows-search-index", ["windows-search-indexed-page"]),
+        },
+        {
+          id: "exec-search-index-notes",
+          label: "색인된 메모",
+          target: a("windows-search-index", ["windows-search-indexed-note"]),
+        },
+      ],
+    },
     {
       id: "exec-powershell",
       label: "PowerShell 히스토리",

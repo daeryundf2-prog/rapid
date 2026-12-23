@@ -27,7 +27,9 @@ Sources (all read-only, bounded, each source isolated -- a corrupt file becomes 
   ``metadata_sqlite_db`` (``items`` + ``stable_parents``), ``mirror_sqlite_db``
   (``mirror_item``), ``content_cache`` (count / bytes), ``root_preference_sqlite.db``
   (sync roots); legacy Backup and Sync ``Google\\Drive\\user_default``
-  (``sync_config.db`` key/value, ``snapshot.db`` ``cloud_entry``).
+  (``sync_config.db`` key/value, ``snapshot.db`` ``cloud_entry``) and its text log
+  ``sync_log.log`` with the rotated files (``drive_log``: local changes, finished and
+  unfinished transfers, share requests, account sign-in and sign-out).
 * Naver MYBOX (``Naver\\MYBOX``, ``NaverMYBOX``, legacy ``NDrive``): path signature and
   SQLite table inventory only.
 * iCloud for Windows (``AppleInc.iCloud_*`` package, ``Apple Inc``/``Apple Computer``

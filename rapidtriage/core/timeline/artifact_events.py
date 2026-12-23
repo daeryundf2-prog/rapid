@@ -180,7 +180,13 @@ def build_artifact_summary(artifact_type: str, artifact_path: str, context: Mapp
         ) if item)
     if artifact_type in {"email-message", "cloud-mail"}:
         people = " → ".join(str(item) for item in (context.get("from"), context.get("to")) if item)
-        return f"메일 발송: {' · '.join(item for item in (str(context.get('subject') or '(제목 없음)'), people) if item)}"
+        copy = " (Windows 검색 색인 사본)" if context.get("recovery_method") == "search-index" else ""
+        return f"메일 발송: {' · '.join(item for item in (str(context.get('subject') or '(제목 없음)'), people) if item)}{copy}"
+    if artifact_type == "cloud-sync-event" and context.get("operation_label"):
+        what = context.get("item_path") or context.get("account") or ""
+        return f"{context.get('client_label') or '클라우드 동기화'} {context['operation_label']}: {what}".rstrip(": ")
+    if artifact_type == "windows-search-missing-file":
+        return f"지금 증거에 없는 파일(Windows 검색 색인 기록): {context.get('item_path') or ''}"
     if artifact_type == "linux-journald-entry":
         return f"journald #{context.get('sequence_number', '')}"
     if artifact_type in EVENTLOG_TYPES:

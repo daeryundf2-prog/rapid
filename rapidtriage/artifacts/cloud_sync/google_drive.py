@@ -29,6 +29,7 @@ from .constants import (
     MAX_GOOGLE_STUBS,
     MAX_SQLITE_BYTES,
 )
+from .drive_log import google_drive_log_rows
 from .sqlite_schema import (
     ChainCache,
     chain_from_parent,
@@ -243,6 +244,7 @@ def google_drive_rows(collector: CloudSyncCollector, instance: ClientInstance) -
             row.details["account"] = account
             row.details["actor"] = account
         yield row
+    yield from google_drive_log_rows(collector, instance, emails)
 
 
 def drivefs_items(collector: CloudSyncCollector, instance: ClientInstance, path: Path, connection: sqlite3.Connection, tables: Mapping[str, Sequence[str]]) -> list[ArtifactRecord]:
