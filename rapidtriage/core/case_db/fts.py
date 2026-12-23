@@ -66,7 +66,7 @@ def batched_fts_rows(connection: sqlite3.Connection, source_table: str) -> Itera
     For one transaction that commits after the block: until then the table has no insert trigger.
     """
     # WHY: FTS5 writes its pending index out at every savepoint, and a statement that fires a trigger opens one: a
-    # segment and its merges for each row. 5,110 indicator rows next to 545,000 artifacts took 17-23 s, 1 s together.
+    # segment and its merges for each row. 5,110 indicator rows next to 545,000 artifacts took 23 s that way.
     trigger = f"{source_table}_fts_ai"
     create = connection.execute("SELECT sql FROM sqlite_master WHERE type = 'trigger' AND name = ?", (trigger,)).fetchone()[0]
     columns = [str(row[1]) for row in connection.execute(f"PRAGMA table_info({source_table}_fts)")]

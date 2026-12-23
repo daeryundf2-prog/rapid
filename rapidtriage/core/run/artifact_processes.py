@@ -35,8 +35,8 @@ if TYPE_CHECKING:
 ARTIFACT_PROCESSES_ENV = "RAPIDTRIAGE_ARTIFACT_PROCESSES"
 
 
-# WHY: measured on the 98,000 files of a Windows 7 image: a worker holds 250-450 MB, the one that reads the
-# registry hives 700 MB; the rest of the run and the analyst's other programs keep the reserve.
+# WHY: measured on the 98,000 files of a Windows 7 image: the peaks of eight workers were 314 to 818 MB and
+# 3.9 GB together with the parent; the rest of the run and the analyst's other programs keep the reserve.
 WORKER_MEMORY_BYTES = 512 * 1024 * 1024
 MEMORY_RESERVE_BYTES = 2 * 1024 * 1024 * 1024
 

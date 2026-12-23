@@ -33,6 +33,22 @@ def collect_once_cancel_arrives(input_root, *, kind, rule_set, records_path, col
     )
 
 
+def end_process_in_one_collector(input_root, *, kind, rule_set, records_path, collector_options):
+    """Worker entry of the crash test: the worker of one provider ends the way a native crash ends it."""
+    from rapidtriage.core.run import artifact_processes
+
+    if kind == CANCELLED_KIND:
+        os._exit(3)
+    return artifact_processes.collect_in_worker(
+        input_root, kind=kind, rule_set=rule_set, records_path=records_path, collector_options=collector_options
+    )
+
+
+def end_worker_at_start(*_args):
+    """Pool initializer of a PC that ends every worker process before it can collect."""
+    os._exit(3)
+
+
 def artifact_rows(output: Path) -> Counter[tuple[str, str, str, str, bytes]]:
     con = sqlite3.connect(f"file:{(output / 'rapidtriage-case.db').as_posix()}?mode=ro", uri=True)
     try:
@@ -93,6 +109,43 @@ class ArtifactProcessTests(unittest.TestCase):
             }
         self.assertEqual(statuses[CANCELLED_KIND], "cancelled-partial")
         self.assertNotEqual(statuses["windows-registry"], "cancelled-partial")
+
+    def collect(self, work: Path, name: str, **patches: object) -> dict[str, dict[str, object]]:
+        shutil.copytree(FIXTURES, work / "evidence", dirs_exist_ok=True)
+        output = work / name
+        with patch.dict(os.environ, {"RAPIDTRIAGE_COLLECTION_INDEX": "1", ARTIFACT_PROCESSES_ENV: "1"}), patch.multiple(
+            run.artifact_collection, artifact_scheduler_workers=lambda _kinds: 2, **patches
+        ):
+            run.run_triage_mode(work / "evidence", mode="fraud", output_dir=output, read_only=True, overwrite=True)
+        prefix = "rapidtriage-artifacts-"
+        return {
+            path.stem.removeprefix(prefix): json.loads(path.read_text(encoding="utf-8"))
+            for path in (output / "artifacts").glob(f"{prefix}*.json")
+        }
+
+    def test_a_worker_that_dies_fails_its_own_collector_only(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            whole = self.collect(work, "whole")
+            crashed = self.collect(work, "crashed", collect_in_worker=end_process_in_one_collector)
+            leftovers = [path.name for path in (work / "crashed" / "artifacts").iterdir() if path.name.endswith(".tmp")]
+        self.assertEqual(crashed.keys(), whole.keys())
+        self.assertIn("ended unexpectedly", json.dumps(crashed.pop(CANCELLED_KIND)))
+        whole.pop(CANCELLED_KIND)
+        counts = {kind: payload["summary"]["artifact_count"] for kind, payload in whole.items()}
+        self.assertTrue(any(counts.values()))
+        self.assertEqual({kind: payload["summary"]["artifact_count"] for kind, payload in crashed.items()}, counts)
+        self.assertEqual(leftovers, [])
+
+    def test_a_pc_that_starts_no_worker_collects_on_threads(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            whole = self.collect(work, "whole")
+            threads = self.collect(work, "threads", init_artifact_worker=end_worker_at_start)
+        self.assertEqual(
+            {kind: payload["summary"]["artifact_count"] for kind, payload in threads.items()},
+            {kind: payload["summary"]["artifact_count"] for kind, payload in whole.items()},
+        )
 
 
 if __name__ == "__main__":
