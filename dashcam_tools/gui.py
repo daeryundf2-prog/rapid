@@ -6,7 +6,8 @@ import tkinter as tk
 from tkinter import filedialog, messagebox
 from pathlib import Path
 import subprocess
-import sys
+
+from . import module_command, module_environment
 
 PROFILES = ["blackvue", "thinkware", "generic"]
 
@@ -14,7 +15,7 @@ PROFILES = ["blackvue", "thinkware", "generic"]
 def run_cmd_async(cmd, log_fn, done_fn):
     def worker():
         try:
-            proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+            proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=module_environment())
             for line in proc.stdout:  # type: ignore
                 log_fn(line.rstrip())
             rc = proc.wait()
@@ -102,7 +103,7 @@ def main():
         set_running(True)
         Path(dest).mkdir(parents=True, exist_ok=True)
         if src.lower().endswith('.e01'):
-            cmd = [sys.executable, '-m', 'dashcam_tools.ingest', '--src', src, '--dest', dest,
+            cmd = [*module_command('ingest'), '--src', src, '--dest', dest,
                    '--profiles', ",".join(profiles)]
             if strict_ocr.get(): cmd.append('--strict-ocr')
             if prefer_start.get(): cmd.append('--prefer-start')
@@ -111,7 +112,7 @@ def main():
         else:
             # rsync copy then run renamer
             append(f"[copy] {src} -> {dest}")
-            cmd_copy = [sys.executable, '-m', 'dashcam_tools.ingest', '--src', src, '--dest', dest,
+            cmd_copy = [*module_command('ingest'), '--src', src, '--dest', dest,
                         '--profiles', ",".join(profiles), '--renamer-args', '--only-unnamed']
             if strict_ocr.get(): cmd_copy += ['--strict-ocr']
             if prefer_start.get(): cmd_copy += ['--prefer-start']

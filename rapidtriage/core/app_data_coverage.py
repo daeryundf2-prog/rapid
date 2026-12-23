@@ -15,6 +15,7 @@ import os
 from pathlib import Path
 
 from .collect_plan import WINDOWS_TARGETS
+from .link_safe_walk import lstat_is_link
 
 __all__ = ["scan_unclaimed_app_data"]
 
@@ -30,6 +31,13 @@ _DECLARED_APPDATA_GLOBS: tuple[str, ...] = tuple(
 
 def _is_claimed(rel_posix: str) -> bool:
     return any(fnmatch.fnmatch(rel_posix, pattern) for pattern in _DECLARED_APPDATA_GLOBS)
+
+
+def _is_link(path: str) -> bool:
+    try:
+        return lstat_is_link(path)
+    except OSError:
+        return False
 
 
 def _app_folder(parts: tuple[str, ...]) -> str | None:
@@ -62,6 +70,8 @@ def scan_unclaimed_app_data(
         if len(rel_dir.parts) >= max_depth:
             dirnames[:] = []
             continue
+        # WHY: a link such as ``Local\\Application Data`` repeats another folder and is no further store of the evidence.
+        dirnames[:] = [name for name in dirnames if not _is_link(os.path.join(dirpath, name))]
         for name in filenames:
             if scanned >= max_entries:
                 return counts

@@ -75,10 +75,10 @@ Windows 테스트:
 
 Windows 테스트:
 
-- [ ] `py -m rapidtriage doctor --json`에서 E01 tools 상태를 저장한다.
-- [ ] `py -m rapidtriage evidence C:\Cases\Win11.E01 --json`으로 `support_level`, `can_extract`, `missing_tools`를 확인한다.
+- [ ] `rapidtriage doctor --json`에서 E01 tools 상태를 저장한다.
+- [ ] `rapidtriage evidence C:\Cases\Win11.E01 --json`으로 `support_level`, `can_extract`, `missing_tools`를 확인한다.
 - [ ] WSL2 사용 시 Windows UI에서 WSL 경로/Windows 경로 입력이 어떻게 처리되는지 확인한다.
-- [ ] `py -m rapidtriage e01-smoke C:\Cases\Win11.E01 --output-dir C:\Cases\Smoke --case-id WIN11-QC-001`를 실행한다.
+- [ ] `rapidtriage e01-smoke C:\Cases\Win11.E01 --output-dir C:\Cases\Smoke --case-id WIN11-QC-001`를 실행한다.
 - [ ] partition list가 UI 또는 output metadata에 표시되는지 확인한다.
 - [ ] 자동 partition이 틀리면 `--e01-partition-start-sector` 또는 UI 입력으로 수동 지정이 되는지 확인한다.
 - [ ] E01 추출 후 파일 후보/문서/아티팩트/검색/보고서까지 하나의 case로 이어지는지 확인한다.
@@ -477,8 +477,8 @@ Windows 테스트:
 PowerShell:
 
 ```powershell
-py -m rapidtriage doctor --json > qc\00-doctor.json
-py -m rapidtriage sample --output-dir qc\sample --run --overwrite --json > qc\01-sample-run.json
+rapidtriage doctor --json > qc\00-doctor.json
+rapidtriage sample --output-dir qc\sample --run --overwrite --json > qc\01-sample-run.json
 ```
 
 확인:
@@ -494,8 +494,8 @@ py -m rapidtriage sample --output-dir qc\sample --run --overwrite --json > qc\01
 ### Phase 1: 샘플 케이스 smoke
 
 ```powershell
-py -m rapidtriage search qc\sample\run-output -k password -k invoice --no-ocr --output qc\02-search.json
-py -m rapidtriage extract qc\sample\run-output\rapidtriage-files.json qc\sample-extract --category documents --max-file-count 3 --manifest qc\03-extract-manifest.json
+rapidtriage search qc\sample\run-output -k password -k invoice --no-ocr --output qc\02-search.json
+rapidtriage extract qc\sample\run-output\rapidtriage-files.json qc\sample-extract --category documents --max-file-count 3 --manifest qc\03-extract-manifest.json
 ```
 
 확인:
@@ -508,8 +508,8 @@ py -m rapidtriage extract qc\sample\run-output\rapidtriage-files.json qc\sample-
 ### Phase 2: 실제 Windows 11 E01
 
 ```powershell
-py -m rapidtriage evidence C:\Cases\Win11.E01 --json > qc\10-evidence-e01.json
-py -m rapidtriage e01-smoke C:\Cases\Win11.E01 --output-dir C:\Cases\Win11-smoke --case-id WIN11-QC-001 > qc\11-e01-smoke.log
+rapidtriage evidence C:\Cases\Win11.E01 --json > qc\10-evidence-e01.json
+rapidtriage e01-smoke C:\Cases\Win11.E01 --output-dir C:\Cases\Win11-smoke --case-id WIN11-QC-001 > qc\11-e01-smoke.log
 ```
 
 확인:

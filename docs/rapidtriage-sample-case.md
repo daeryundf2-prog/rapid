@@ -69,7 +69,7 @@ From PowerShell:
 
 ```powershell
 .\scripts\windows\start-rapidtriage.ps1
-python -m rapidtriage sample --run --overwrite
+rapidtriage sample --run --overwrite
 ```
 
 Then import or inspect `rapidtriage-sample/run-output` from the web UI.

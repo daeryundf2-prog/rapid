@@ -54,7 +54,7 @@ def _open_readonly(path: Path) -> sqlite3.Connection:
     except Exception as exc:
         raise CrossCaseError(f"unsupported case DB: {resolved}: {exc}") from exc
     try:
-        uri = f"file:{resolved}?mode=ro"
+        uri = f"{resolved.as_uri()}?mode=ro"
         connection = sqlite3.connect(uri, uri=True)
         connection.row_factory = sqlite3.Row
     except sqlite3.DatabaseError as exc:

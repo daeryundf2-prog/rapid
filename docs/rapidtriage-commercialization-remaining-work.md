@@ -6,9 +6,9 @@ The customer-facing gap list (install, licenses, result trust, support) and the 
 Last checked with:
 
 ```bash
-python -m rapidtriage commercial-readiness --output-dir /tmp/rapidforensic-readiness-current --json
-python -m rapidtriage commercial-readiness --validation-package docs/validation/rapidtriage-core-forensics-001-120-known-answer.json --json
-python -m rapidtriage taxonomy-audit --repo-root /Users/shinyoohag/rapidforensic/repo --strict --json
+rapidtriage commercial-readiness --output-dir /tmp/rapidforensic-readiness-current --json
+rapidtriage commercial-readiness --validation-package docs/validation/rapidtriage-core-forensics-001-120-known-answer.json --json
+rapidtriage taxonomy-audit --repo-root /Users/shinyoohag/rapidforensic/repo --strict --json
 ```
 
 Current baseline state without attaching a validation package:

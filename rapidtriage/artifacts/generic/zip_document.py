@@ -9,7 +9,7 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from xml.etree import ElementTree as ET
 
-from ...core.doc_text.inflate import ZIP_MEMBER_ERRORS
+from ...core.doc_text.inflate import ZIP_MEMBER_ERRORS, read_zip_member
 from ...core.safe_xml import UnsafeXmlError, safe_xml_fromstring
 from .constants import ODF_META_PATHS, OOXML_PROPS_PATHS, OOXML_VBA_PATHS
 from .values import W3CDTF_ZONE_RE, seconds_to_iso_duration, unique_values
@@ -99,9 +99,9 @@ def zip_document_profile(path: Path, suffix: str) -> dict[str, object]:
 
 
 def read_part(archive: zipfile.ZipFile, name: str, unreadable_parts: list[str]) -> bytes | None:
-    """The bytes of one member; a damaged or encrypted one is named in ``unreadable_parts`` and skipped."""
+    """The bytes of one member; a damaged, encrypted or oversized one is named in ``unreadable_parts`` and skipped."""
     try:
-        return archive.read(name)
+        return read_zip_member(archive, name)
     except ZIP_MEMBER_ERRORS:
         unreadable_parts.append(name)
         return None

@@ -487,7 +487,7 @@ def fts_unified_matches(
     document_errors: list[dict[str, object]] = []
     ocr_errors: list[dict[str, str]] = []
     try:
-        connection = sqlite3.connect(f"file:{db_path.as_posix()}?mode=ro", uri=True)
+        connection = sqlite3.connect(f"{db_path.absolute().as_uri()}?mode=ro", uri=True)
     except sqlite3.Error as exc:
         raise CaseIndexError(f"case DB unavailable: {exc}") from exc
     connection.row_factory = sqlite3.Row

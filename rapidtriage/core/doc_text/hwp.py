@@ -16,7 +16,7 @@ from .. import collection_index
 from ..safe_xml import safe_xml_fromstring
 from ..zip_names import ZIP_DIRECTORY_ERRORS
 from .decoding import DocumentText, finalize
-from .inflate import ZIP_MEMBER_ERRORS, _inflate
+from .inflate import ZIP_MEMBER_ERRORS, _inflate, read_zip_member
 from .ole import OleError, open_ole
 
 # --- HWP 5.0 ------------------------------------------------------------------
@@ -188,7 +188,7 @@ def extract_hwpx_text(path: Path, *, max_member_bytes: int = 64 * 1024 * 1024) -
         warnings: list[str] = []
         if "META-INF/manifest.xml" in names:
             try:
-                manifest = archive.read("META-INF/manifest.xml")
+                manifest = read_zip_member(archive, "META-INF/manifest.xml", max_member_bytes)
             except collection_index.ChangedDuringCollectionError:
                 raise
             except ZIP_MEMBER_ERRORS as exc:
@@ -230,8 +230,16 @@ def extract_hwpx_text(path: Path, *, max_member_bytes: int = 64 * 1024 * 1024) -
                 if line:
                     texts.append(line)
         if not sections and "Preview/PrvText.txt" in names:
-            texts.append(archive.read("Preview/PrvText.txt").decode("utf-8", errors="ignore"))
-            warnings.append("본문 대신 Preview/PrvText.txt 사용")
+            try:
+                preview = read_zip_member(archive, "Preview/PrvText.txt", max_member_bytes)
+            except collection_index.ChangedDuringCollectionError:
+                raise
+            except ZIP_MEMBER_ERRORS as exc:
+                warnings.append(f"Preview/PrvText.txt: {type(exc).__name__}")
+                damaged.append(exc)
+            else:
+                texts.append(preview.decode("utf-8", errors="ignore"))
+                warnings.append("본문 대신 Preview/PrvText.txt 사용")
     if damaged and not texts and not deletions:
         raise damaged[0]
     result = finalize("\n".join([*texts, *deletions]), method="hwpx-section-xml", warnings=warnings)

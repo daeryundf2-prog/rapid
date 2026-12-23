@@ -115,10 +115,15 @@ def _remove_working_copy(holder: tempfile.TemporaryDirectory) -> None:
                           RuntimeWarning, stacklevel=3)
 
 
+def _refuse_recursion(action: int, *_details: str | None) -> int:
+    return sqlite3.SQLITE_DENY if action == sqlite3.SQLITE_RECURSIVE else sqlite3.SQLITE_OK
+
+
 @contextmanager
 def open_sqlite_snapshot(
-    path: Path, *, provenance: dict[str, object] | None = None
+    path: Path, *, provenance: dict[str, object] | None = None, recursive_views: bool = False
 ) -> Iterator[sqlite3.Connection]:
+    """Private read-only copy of ``path``. ``recursive_views`` is for callers that stop a query at a time budget."""
     paths = {kind: path.with_name(path.name + suffix) for kind, suffix in (
         ("database", ""), ("wal", "-wal"), ("shm", "-shm"), ("journal", "-journal")
     )}
@@ -164,6 +169,9 @@ def open_sqlite_snapshot(
             try:
                 connection.row_factory = sqlite3.Row
                 connection.execute("PRAGMA query_only=ON")
+                if not recursive_views:
+                    # WHY: collectors read plain tables of the evidence; none of their queries is recursive.
+                    connection.set_authorizer(_refuse_recursion)
                 yield connection
             finally:
                 connection.close()

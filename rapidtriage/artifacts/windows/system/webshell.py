@@ -714,7 +714,7 @@ def iis_default_pool(parent: ET.Element | None) -> str:
 
 
 def resolve_iis_physical_path(root: Path, physical_path: str) -> Path | None:
-    """Folder below the evidence root, or ``None`` for a network share: its server is not evidence and is not asked."""
+    """Folder below the evidence root; ``None`` for a network share, whose files are not part of the evidence."""
     value = physical_path.replace("/", "\\")
     lowered = value.lower()
     if lowered.startswith("\\\\"):

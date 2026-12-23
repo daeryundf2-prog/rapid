@@ -13,6 +13,7 @@ from ._shared import (
     file_hashes,
     guarded_records,
     hashed_source_or_refusal,
+    plist_text,
     regex_candidates,
 )
 from ._walk import iter_evidence_paths, sorted_evidence_files
@@ -621,8 +622,8 @@ def collect_launch_agent_dir(path: Path, *, owner: str) -> Iterable[ArtifactReco
                 "source_path": str(plist_path.resolve()),
                 "source_hashes": source_hashes,
                 "owner": owner,
-                "label": str(details.get("Label") or plist_path.stem),
-                "program": str(details.get("Program") or ""),
+                "label": plist_text(details.get("Label")) or plist_path.stem,
+                "program": plist_text(details.get("Program")),
                 "program_arguments": list_strings(details.get("ProgramArguments")),
                 "run_at_load": bool(details.get("RunAtLoad", False)),
                 "start_conditions": launch_start_conditions(details),
@@ -770,10 +771,8 @@ def parse_launch_agent_plist(data: bytes) -> dict[str, object]:
 
 def list_strings(value: object) -> list[str]:
     if isinstance(value, list):
-        return [str(item) for item in value if item]
-    if value:
-        return [str(value)]
-    return []
+        return [text for item in value if item and (text := plist_text(item))]
+    return [text] if (text := plist_text(value)) else []
 
 
 def isoformat_from_macos_absolute(value: object) -> str:

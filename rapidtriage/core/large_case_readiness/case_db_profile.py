@@ -20,7 +20,7 @@ from .constants import CASE_DB_PROFILE_TABLES, LargeCaseReadinessError
 def profile_case_db(path: Path, *, keyword: str = "needle") -> dict[str, object]:
     if not path.is_file():
         raise LargeCaseReadinessError(f"Case DB not found: {path}")
-    with contextlib.closing(sqlite3.connect(f"file:{path}?mode=ro", uri=True)) as connection:
+    with contextlib.closing(sqlite3.connect(f"{path.absolute().as_uri()}?mode=ro", uri=True)) as connection:
         connection.row_factory = sqlite3.Row
         tables = [
             str(row["name"])

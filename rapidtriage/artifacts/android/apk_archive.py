@@ -6,12 +6,13 @@ import hashlib
 import xml.etree.ElementTree as ET
 import zipfile
 
-from ...core.doc_text.inflate import ZIP_MEMBER_ERRORS
+from ...core.doc_text.inflate import ZIP_MEMBER_ERRORS, TextTooLarge, read_zip_member
 from ...core.safe_xml import UnsafeXmlError, safe_xml_fromstring
 from .._shared import local_name
 from .constants import (
     ANDROID_NAMESPACE,
     ANDROID_NATIVE_CAPABILITIES,
+    APK_ENTRY_HASH_LIMIT,
     APK_STRING_SCAN_LIMIT,
     APK_SUSPICIOUS_STRING_TERMS,
     DANGEROUS_PERMISSION_KEYWORDS,
@@ -83,12 +84,25 @@ def parse_apk_zip(archive: zipfile.ZipFile) -> dict[str, object]:
 
 
 def read_apk_entry(archive: zipfile.ZipFile, entry: str, unreadable_entries: set[str]) -> bytes | None:
-    """The bytes of one entry; a damaged or encrypted one is added to ``unreadable_entries`` and skipped."""
+    """The bytes of one entry; a damaged, encrypted or oversized one is added to ``unreadable_entries`` and skipped."""
     try:
-        return archive.read(entry)
+        return read_zip_member(archive, entry)
     except ZIP_MEMBER_ERRORS:
         unreadable_entries.add(entry)
         return None
+
+
+def hash_apk_entry(archive: zipfile.ZipFile, entry: str) -> tuple[int, str]:
+    """``(size, SHA-256)`` of one entry, read in pieces because native libraries are large."""
+    if archive.getinfo(entry).file_size > APK_ENTRY_HASH_LIMIT:
+        raise TextTooLarge(entry)
+    digest = hashlib.sha256()
+    size = 0
+    with archive.open(entry) as handle:
+        while chunk := handle.read(1024 * 1024):
+            digest.update(chunk)
+            size += len(chunk)
+    return size, digest.hexdigest()
 
 
 def parse_manifest(archive: zipfile.ZipFile, unreadable_entries: set[str]) -> dict[str, object]:
@@ -269,16 +283,12 @@ def build_apk_analysis_profile(
 def apk_entry_hashes(archive: zipfile.ZipFile, entries: list[str], unreadable_entries: set[str]) -> list[dict[str, object]]:
     hashes: list[dict[str, object]] = []
     for entry in entries[:75]:
-        blob = read_apk_entry(archive, entry, unreadable_entries)
-        if blob is None:
+        try:
+            size, sha256 = hash_apk_entry(archive, entry)
+        except ZIP_MEMBER_ERRORS:
+            unreadable_entries.add(entry)
             continue
-        hashes.append(
-            {
-                "entry": entry,
-                "size": len(blob),
-                "sha256": hashlib.sha256(blob).hexdigest(),
-            }
-        )
+        hashes.append({"entry": entry, "size": size, "sha256": sha256})
     return hashes
 
 
@@ -374,10 +384,12 @@ def scan_apk_string_pivots(archive: zipfile.ZipFile, entries: list[str], unreada
     pivots: list[dict[str, str]] = []
     seen: set[tuple[str, str, str]] = set()
     for entry in entries[:50]:
-        content = read_apk_entry(archive, entry, unreadable_entries)
-        if content is None:
+        try:
+            with archive.open(entry) as handle:
+                blob = handle.read(APK_STRING_SCAN_LIMIT)
+        except ZIP_MEMBER_ERRORS:
+            unreadable_entries.add(entry)
             continue
-        blob = content[:APK_STRING_SCAN_LIMIT]
         lowered_text = blob.decode("latin-1", errors="ignore").lower()
         for term in APK_SUSPICIOUS_STRING_TERMS:
             if term.lower() in lowered_text:

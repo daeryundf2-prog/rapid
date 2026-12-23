@@ -9,7 +9,7 @@ from pathlib import Path
 from xml.parsers.expat import ExpatError
 
 from ....core.report_grade import as_mapping
-from ..._shared import optional_text
+from ..._shared import optional_text, plist_text
 from ..constants import (
     FUNCTIONAL_EXPANSION_BATCH_ID,
     IOS_BACKUP_REPORT_GRADE_BLOCKERS,
@@ -550,7 +550,7 @@ def sanitize_ios_plist(payload: Mapping[str, object]) -> dict[str, object]:
             elif isinstance(value, bool):
                 sanitized[output_key] = value
             else:
-                sanitized[output_key] = optional_text(value)
+                sanitized[output_key] = plist_text(value)
     sanitized["available_key_count"] = len(payload)
     sanitized["available_keys"] = sorted(str(key) for key in payload)[:80]
     return sanitized

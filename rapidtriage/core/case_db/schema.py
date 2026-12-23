@@ -232,7 +232,7 @@ def assert_supported_existing_schema_version(path: Path) -> None:
     if not path.exists():
         return
     try:
-        uri = f"file:{path}?mode=ro"
+        uri = f"{path.absolute().as_uri()}?mode=ro"
         # sqlite3.Connection's context manager commits instead of closing;
         # use closing() so the read-only handle does not keep case.db locked
         # (which breaks temp-dir cleanup on Windows).
