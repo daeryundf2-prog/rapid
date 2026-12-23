@@ -100,7 +100,7 @@ DOCUMENT_STATUS_TEXT = {
 
 
 def attachment_and_archive_lines(documents: Mapping[str, object]) -> str:
-    """Report lines for the mail attachments and the ZIP members, with what was not read (``""`` without either)."""
+    """Report lines for the mail attachments, the ZIP members and the Outlook mailboxes, with what was not read (``""`` without either)."""
 
     def counts_text(counts: object) -> str:
         rows = counts.items() if isinstance(counts, Mapping) else ()
@@ -121,6 +121,13 @@ def attachment_and_archive_lines(documents: Mapping[str, object]) -> str:
         lines += (
             f"\n- ZIP 파일: {archives['archive_count']:,} (안의 문서·메일 {archives['document_count']:,}개를 문서 후보에 포함,"
             f" 열지 못한 ZIP {archives['unreadable_count']:,}{f', 읽지 않은 항목 [{unread}]' if unread else ''})"
+        )
+    mailboxes = documents.get("mailboxes")
+    if isinstance(mailboxes, Mapping) and mailboxes.get("mailbox_count"):
+        lines += (
+            f"\n- Outlook 메일함(PST·OST): {mailboxes['mailbox_count']:,} (안의 메일·일정·연락처 {mailboxes['item_count']:,}개를 문서 후보에 포함,"
+            f" 열지 못한 메일함 {mailboxes['unreadable_count']:,}, 읽지 못한 항목 {mailboxes['unread_item_count']:,},"
+            f" 손상이 있는 메일함 {len(mailboxes.get('damaged') or []):,})"
         )
     return lines
 

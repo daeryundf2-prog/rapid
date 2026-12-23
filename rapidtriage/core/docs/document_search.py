@@ -18,9 +18,10 @@ from ..provider_progress import (
     StageCancelled,
     stage_cancelled,
 )
+from ..pst.mailbox import MAILBOX_SUFFIXES, split_item_path
 from ..rules import RuleSet, annotate_docs_payload
 from ..textnorm import locate_normalized, normalize_nfc, normalize_search_text
-from .archive_members import ArchiveScan, ZipDocuments
+from .archive_members import ArchiveScan, ContainerDocuments
 from .extraction import DOCUMENT_READ_ERRORS, extract_document_text
 from .formats import (
     MAX_EXTRACT_TEXT_BYTES,
@@ -31,6 +32,7 @@ from .formats import (
     TextExtractionTooLarge,
 )
 from .inverted_index import build_docs_index
+from .mailbox_members import MailboxScan
 from .manifest import build_manifest, build_manifest_summary
 from .result_writer import write_result
 
@@ -47,21 +49,24 @@ def scan_document_candidates(
     limit: int = 0,
     *,
     on_progress: DocsProgress | None = None,
-    archives: ZipDocuments | None = None,
+    archives: ContainerDocuments | None = None,
     archive_scan: ArchiveScan | None = None,
+    mailbox_scan: MailboxScan | None = None,
 ) -> list[DocumentCandidate]:
-    """Every document below ``root``, and every document inside its ZIP files (``archive.zip::member``)."""
-    archives = archives if archives is not None else ZipDocuments()
+    """Every document below ``root``, every document inside its ZIP files (``archive.zip::member``) and every item of
+    its Outlook mailboxes (``mail.pst::folder/0x200024``)."""
+    archives = archives if archives is not None else ContainerDocuments()
     with archives:
-        return _scan_candidates(root, limit, on_progress, archives, archive_scan or ArchiveScan())
+        return _scan_candidates(root, limit, on_progress, archives, archive_scan or ArchiveScan(), mailbox_scan or MailboxScan())
 
 
 def _scan_candidates(
     root: InputRoot | Path,
     limit: int,
     on_progress: DocsProgress | None,
-    archives: ZipDocuments,
+    archives: ContainerDocuments,
     archive_scan: ArchiveScan,
+    mailbox_scan: MailboxScan,
 ) -> list[DocumentCandidate]:
     input_root = resolve_input_root(root)
     origin = file_time_origin_for_input_kind(input_root.kind)
@@ -108,6 +113,14 @@ def _scan_candidates(
                     if limit and len(candidates) >= limit:
                         return candidates
                 continue
+            if suffix in MAILBOX_SUFFIXES and not change_reason:
+                unreadable = mailbox_scan.unreadable_count
+                for candidate in mailbox_scan.candidates(path, archives.mailboxes):
+                    candidates.append(candidate)
+                    if limit and len(candidates) >= limit:
+                        return candidates
+                if mailbox_scan.unreadable_count == unreadable:
+                    continue
             candidates.append(
                 DocumentCandidate(
                     path=str(path),
@@ -146,7 +159,7 @@ def keyword_noise_hint(haystack: str, keywords: Sequence[str]) -> str:
 
 
 def _extract_candidate_text(
-    candidate: DocumentCandidate, archives: ZipDocuments
+    candidate: DocumentCandidate, archives: ContainerDocuments
 ) -> tuple[DocumentText, str, dict[str, object] | None]:
     """``(text and status, exception text, skipped-document record)``; the last two are empty for a readable document."""
     try:
@@ -197,9 +210,14 @@ def run_docs_search(
     ``cancelled`` and no index is written."""
     input_root = resolve_input_root(root, kind=input_kind)
     normalized = [normalize_search_text(item) for item in keywords]
-    archives, archive_scan = ZipDocuments(), ArchiveScan()
+    archives, archive_scan, mailbox_scan = ContainerDocuments(), ArchiveScan(), MailboxScan()
     candidates = scan_document_candidates(
-        input_root, limit=limit, on_progress=on_progress, archives=archives, archive_scan=archive_scan
+        input_root,
+        limit=limit,
+        on_progress=on_progress,
+        archives=archives,
+        archive_scan=archive_scan,
+        mailbox_scan=mailbox_scan,
     )
     listing_cancelled = stage_cancelled()
     matches: list[DocumentMatch] = []
@@ -222,6 +240,7 @@ def run_docs_search(
         result, extraction_error, error_record = _extract_candidate_text(candidate, archives)
         if error_record is not None:
             extraction_errors.append(error_record)
+            mailbox_scan.unread_item_count += split_item_path(candidate.path) is not None
         text = result.text
         candidate.text_status = result.status
         candidate.extraction_method = result.method
@@ -281,6 +300,7 @@ def run_docs_search(
             "size_caps": build_docs_size_cap_disclosure(candidates),
             "attachments": build_attachment_summary(candidates),
             **({"archives": archive_scan.summary()} if archive_scan.archive_count else {}),
+            **({"mailboxes": mailbox_scan.summary()} if mailbox_scan.mailbox_count else {}),
         },
         "manifest": build_manifest_summary(
             manifest if manifest is not None else build_manifest(input_root, normalized)

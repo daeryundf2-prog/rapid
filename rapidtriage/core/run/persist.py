@@ -23,7 +23,7 @@ from pathlib import Path
 from ..case_db.database import CaseDatabase, iter_output_member
 from ..case_db.run_attribution import RUN_IMPORTED_ACTION, attributed_evidence_source_id
 from ..docs import extract_document_text
-from ..docs.archive_members import ZipDocuments
+from ..docs.archive_members import ContainerDocuments
 
 CASE_DB_FILE_NAME = "rapidtriage-case.db"
 DOCS_TEXT_SPOOL_NAME = "rapidtriage-docs-text.tmp.jsonl"
@@ -111,7 +111,7 @@ def _resume_document_texts(
     outputs: Mapping[str, object], stored: Iterator[sqlite3.Row] | None,
 ) -> Iterator[tuple[str, str, str]]:
     """Recover the prior indexed text of a reused document or extract its current candidate."""
-    archives = ZipDocuments()
+    archives = ContainerDocuments()
     for row in iter_output_member(outputs, "docs", "candidates"):
         if not isinstance(row, Mapping):
             continue

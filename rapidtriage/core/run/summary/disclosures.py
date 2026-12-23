@@ -120,6 +120,7 @@ def build_run_disclosures(
             # Text-extraction byte caps (core/docs.py build_docs_size_cap_disclosure).
             "attachments": dict(docs_summary.get("attachments") or {}),
             "archives": dict(docs_summary.get("archives") or {}),
+            "mailboxes": dict(docs_summary.get("mailboxes") or {}),
             "size_caps": dict(docs_summary["size_caps"]) if isinstance(docs_summary.get("size_caps"), Mapping) else None,
         },
         "indicators": {

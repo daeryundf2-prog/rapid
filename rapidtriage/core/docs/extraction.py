@@ -31,8 +31,9 @@ from ..doc_text import (
 from ..doc_text import finalize as finalize_document_text
 from ..mail_decoding import is_attachment_part
 from ..memory_file import MemoryFile
+from ..pst.mailbox import split_item_path
 from ..zip_members import ARCHIVED_SOURCE_SEPARATOR, zip_entry_name
-from .archive_members import ARCHIVED_DOC_EXTS, EncryptedMemberError, ZipDocuments
+from .archive_members import ARCHIVED_DOC_EXTS, ContainerDocuments, EncryptedMemberError
 from .formats import (
     HANCOM_OOXML_KINDS,
     HTML_EXTS,
@@ -54,6 +55,7 @@ from .mail_text import (
     email_message_to_text,
     iter_mail_messages,
 )
+from .mailbox_members import extract_item_text
 from .office_text import _extract_office_open_xml_text, _extract_open_document_text
 from .pdf_rtf_text import _extract_pdf_text, _extract_rtf_text
 from .redaction import redact_document_text
@@ -73,15 +75,18 @@ def extract_document_text(
     kind: str,
     *,
     max_input_bytes: int = MAX_EXTRACT_TEXT_BYTES,
-    archives: ZipDocuments | None = None,
+    archives: ContainerDocuments | None = None,
 ) -> DocumentText:
     """Text plus status (ok/encrypted/no-text/binary-rejected/unsupported).
 
     Native binary formats (HWP/HWPX/DOC/XLS/PPT, PDF) go through
     ``core.doc_text``; the other kinds wrap :func:`extract_text`. An OOXML
     file that is an OLE container is an encrypted Office document. ``path`` may name a
-    ZIP member (``archive.zip::member``); ``archives`` keeps its archive open between calls.
+    ZIP member (``archive.zip::member``) or a mailbox item (``mail.pst::folder/0x200024``); ``archives`` keeps its
+    container open between calls.
     """
+    if split_item_path(path) is not None:
+        return _extract_mailbox_item(path, max_input_bytes, archives)
     try:
         path = _document_source(path, max_input_bytes, archives)
     except EncryptedMemberError as exc:
@@ -96,10 +101,23 @@ def extract_document_text(
     return result if redacted == result.text else replace(result, text=redacted)
 
 
-def _document_source(path: Path, max_input_bytes: int, archives: ZipDocuments | None = None) -> Path:
+def _extract_mailbox_item(path: Path, max_input_bytes: int, archives: ContainerDocuments | None = None) -> DocumentText:
+    if archives is None:
+        with ContainerDocuments() as opened:
+            return _extract_mailbox_item(path, max_input_bytes, opened)
+    limit = max_input_bytes if max_input_bytes > 0 else MAX_EXTRACT_TEXT_BYTES
+
+    def read_file(name: str, suffix: str, data: bytes) -> tuple[DocumentText, str, int, list[dict[str, object]]]:
+        return _extract_file_bytes(path, name, suffix, data, max_input_bytes=limit, depth=1)
+
+    result = extract_item_text(archives.mailboxes.item(path), read_file, max_bytes=limit, max_depth=MAX_ATTACHED_MAIL_DEPTH)
+    return replace(result, text=redact_document_text(path, result.text))
+
+
+def _document_source(path: Path, max_input_bytes: int, archives: ContainerDocuments | None = None) -> Path:
     if archives is not None:
         return archives.document(path, max_bytes=max_input_bytes)
-    with ZipDocuments() as opened:
+    with ContainerDocuments() as opened:
         return opened.document(path, max_bytes=max_input_bytes)
 
 
@@ -301,6 +319,8 @@ def _extract_text(
     include_layout: bool,
 ) -> tuple[str, bool]:
     """``(text, masked)``: ``masked`` when the extractor returned text it already redacted."""
+    if split_item_path(path) is not None:
+        return _extract_mailbox_item(path, max_input_bytes).text, False
     path = _document_source(path, max_input_bytes)
     if max_input_bytes > 0 and path.stat().st_size > max_input_bytes:
         raise TextExtractionTooLarge(f"{kind} file exceeds text extraction size limit")
