@@ -27,6 +27,15 @@ name.
 
 from __future__ import annotations
 
+from .fat_listing import (
+    CONTENT_LOST_STATUSES,
+    FAT_ENTRY_SOURCE_ID,
+    STATUS_ALLOCATED,
+    fat_entry_times,
+    has_wall_clock,
+    iter_fat_entries,
+    load_fat_listing,
+)
 from .fls_listing import (
     FlsEntry,
     classify_listing_entry,

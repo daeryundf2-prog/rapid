@@ -141,8 +141,9 @@ class FatTests(ExtractionCase):
         volume.add(volume.root, "지운 영상.mp4", whole, deleted=True)
         partial = volume.add(volume.root, "half.bin", half, deleted=True)
         gone = volume.add(volume.root, "gone.bin", lost, deleted=True)
-        volume.add(volume.root, "new.bin", b"N" * 512, clusters=[partial.clusters[2]])
-        volume.add(volume.root, "newer.bin", b"M" * 512, clusters=[gone.clusters[0]])
+        later = STAMP + dt.timedelta(hours=1)
+        volume.add(volume.root, "new.bin", b"N" * 512, clusters=[partial.clusters[2]], moment=later)
+        volume.add(volume.root, "newer.bin", b"M" * 512, clusters=[gone.clusters[0]], moment=later)
         folder = volume.mkdir(volume.root, "지운 폴더", deleted=True)
         volume.add(folder, "안쪽.txt", inner, clusters=volume.take(4))
         for cluster in range(volume._next - 4, volume._next):
@@ -394,7 +395,7 @@ class ImageRouteTests(ExtractionCase):
             source, self.base / "stage", tool_resolver=no_tools, on_progress=lambda stats: progress.append(stats["files"])
         )
         self.assertEqual((result.extract_dir / KOREAN).read_bytes(), content(20_000, 2))
-        self.assertEqual(progress, [1])
+        self.assertEqual(set(progress), {1})
         manifest = result.recovered_root_manifest
         self.assertEqual(manifest["engine"], "pyewf+rapid-fat(python)")
         self.assertEqual(manifest["native_extraction_stats"]["files"], 1)

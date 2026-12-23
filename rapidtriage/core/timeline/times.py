@@ -9,6 +9,7 @@ from collections.abc import Mapping
 from ..filetime import (
     LOCAL_TIMEZONE_LABELS,
     MIN_PLAUSIBLE,
+    UNDECLARED_WALL_CLOCK_TIMEZONE,
     datetime_to_filetime,
     event_timestamp_utc_ticks,
     filetime_to_iso_7,
@@ -19,8 +20,6 @@ from .stats import TimelineStats
 _OFFSET_LABEL_RE = re.compile(r"^[+-]\d{2}:?\d{2}$")
 _NON_ISO_FORMATS = ("%m/%d/%Y %H:%M:%S", "%Y:%m:%d %H:%M:%S", "%Y:%m:%d %H:%M:%SZ", "%Y-%m-%d %H:%M:%S")
 DOS_ZERO_SENTINEL = dt.datetime(1980, 1, 1, tzinfo=dt.timezone.utc)
-# WHY: an offset-free timestamp whose source declares no zone is a wall clock, not UTC (a LOCAL_TIMEZONE_LABELS member).
-UNDECLARED_WALL_CLOCK_TIMEZONE = "local-unknown"
 # WHY: civil UTC offsets span -12:00..+14:00, the UTC instants an offset-free timestamp can stand for.
 WALL_CLOCK_MAX_WEST = dt.timedelta(hours=12)
 WALL_CLOCK_MAX_EAST = dt.timedelta(hours=14)
