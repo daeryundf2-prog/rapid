@@ -307,7 +307,7 @@ class IntegrationTests(MsgCase):
         self.write(b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1" + b"\0" * 64 + "leftover words".encode("utf-16-le"), "깨짐.msg")
         output = self.root.parent / "out"
         self.assertEqual(main(["run", str(self.root), "--mode", "fraud", "--output-dir", str(output)]), 0)
-        rows = [json.loads(line) for line in (output / "artifacts" / "rapidtriage-artifacts-email.jsonl").read_text("utf-8").splitlines()]
+        rows = [json.loads(line) for line in (output / "artifacts" / "rapidtriage-artifacts-email.jsonl").read_text(encoding="utf-8").splitlines()]
         self.assertEqual(sorted(row["artifact_type"] for row in rows), ["contact", "email-attachment", "email-attachment", "email-mailbox", "email-message"])
         timeline = json.loads((output / "rapidtriage-timeline.json").read_text(encoding="utf-8"))
         sent = [event for event in timeline["events"] if event["event_type"] == "artifact-email-message-sent"]
