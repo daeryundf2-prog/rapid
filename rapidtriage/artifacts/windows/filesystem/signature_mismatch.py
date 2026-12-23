@@ -10,8 +10,10 @@ from ....core import collection_index
 from ....core.models import ArtifactRecord
 from ....core.provider_progress import (
     PROVIDER_SCAN_REPORT_EVERY,
+    CountMessage,
     report_provider_progress,
 )
+from ....core.read_ahead import read_ahead
 from ..._walk import sorted_evidence_files
 from .constants import PARSER_VERSION, PROVIDER_NAME
 from .signatures import SIGNATURE_SCAN_LIMIT, sniff_content_kind
@@ -49,13 +51,15 @@ def collect_signature_mismatch_artifacts(root: Path) -> Iterable[ArtifactRecord]
     by_extension: dict[str, int] = {}
     pending: list[ArtifactRecord] = []
     paths = sorted_evidence_files(root)
-    for checked, path in enumerate(paths):
+    for checked, (path, blob) in enumerate(read_ahead(paths, _scanned_head)):
         if checked and checked % PROVIDER_SCAN_REPORT_EVERY == 0:
             # Mismatch rows are buffered until the totals are known: this message is the
             # scan's only progress (about an hour on a full Windows volume).
             report_provider_progress(
-                f"파일 서명 검사 중 · {checked:,}/{len(paths):,}개 확인"
-                f" · 불일치 {stats['mismatch_count']:,}개"
+                CountMessage(
+                    "파일 서명 검사 중 ·", checked, len(paths),
+                    detail=f" 확인 · 불일치 {stats['mismatch_count']:,}개",
+                )
             )
         stats["files_seen"] += 1
         actual_extension = path.suffix.lower()
@@ -64,7 +68,6 @@ def collect_signature_mismatch_artifacts(root: Path) -> Iterable[ArtifactRecord]
             stats[skip_counter] += 1
             continue
         expected_kinds = SIGNATURE_EXPECTED_KINDS_BY_EXTENSION.get(actual_extension)
-        blob = read_prefix(path, SIGNATURE_SCAN_LIMIT)
         if not blob:
             stats["skipped_empty"] += 1
             continue
@@ -94,6 +97,12 @@ def collect_signature_mismatch_artifacts(root: Path) -> Iterable[ArtifactRecord]
     for record in pending:
         record.details["signature_scan_summary"] = summary
         yield record
+
+
+def _scanned_head(path: Path) -> bytes:
+    if _signature_skip_counter(path.name, path.suffix.lower()):
+        return b""
+    return read_prefix(path, SIGNATURE_SCAN_LIMIT)
 
 
 def _signature_skip_counter(name: str, actual_extension: str) -> str:

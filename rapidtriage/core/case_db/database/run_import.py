@@ -7,6 +7,7 @@ import json
 import os
 import sqlite3
 from collections.abc import Callable, Iterable, Mapping
+from contextlib import nullcontext
 from pathlib import Path
 
 from ...artifact_profiles import iter_artifact_output_row_views
@@ -51,10 +52,12 @@ from ..helpers import (
     worker_artifact_row,
     worker_record_index_text,
 )
+from ..parallel_fts import ParallelDocumentIndex
 from ..run_attribution import RUN_IMPORTED_ACTION, run_import_attribution
 from ..schema import (
     apply_schema,
     artifact_fts_is_external,
+    document_index_tables,
     insert_document_trigram_row,
 )
 from .run_rows import (
@@ -150,6 +153,7 @@ class RunImports:
         api_run_id: str | None = None,
         actor: str = "local-user",
         input_fingerprint: str | None = None,
+        document_index_workers: int = 1,
     ) -> dict[str, object]:
         """Import a run's outputs (files, docs, artifacts, indicators, timeline).
 
@@ -169,6 +173,9 @@ class RunImports:
         ``source_allowed(path)`` (API imports under server roots) gates every
         evidence path the summary names: a refused path is never opened, so it is
         neither hashed (recorded hashes only) nor text-extracted.
+
+        ``document_index_workers`` above 1 tokenizes the documents of a DB that
+        holds none yet on that many connections (see ``parallel_fts``).
         """
         summary = load_run_summary(run_summary)
         outputs = summary.get("outputs")
@@ -201,7 +208,8 @@ class RunImports:
                 case_id, evidence_source_id, outputs, hash_files=hash_files, source_allowed=source_allowed
             ),
             "indexed_document_count": self._import_docs(
-                case_id, evidence_source_id, outputs, document_texts=document_texts, source_allowed=source_allowed
+                case_id, evidence_source_id, outputs, document_texts=document_texts, source_allowed=source_allowed,
+                index_workers=document_index_workers,
             ),
             "artifact_count": self._import_artifacts(case_id, evidence_source_id, outputs),
             "indicator_count": self._import_indicators(case_id, evidence_source_id, outputs),
@@ -467,6 +475,18 @@ class RunImports:
                 self._report_import("files", count)
         return count
 
+    def _parallel_document_index(
+        self, connection: sqlite3.Connection, workers: int
+    ) -> ParallelDocumentIndex | nullcontext[None]:
+        if workers < 2 or connection.execute("SELECT 1 FROM indexed_document LIMIT 1").fetchone() is not None:
+            return nullcontext()
+        return ParallelDocumentIndex(
+            connection,
+            document_index_tables(connection),
+            scratch=self.path.with_name(f"{self.path.name}.documents"),
+            workers=workers,
+        )
+
     def _import_docs(
         self,
         case_id: str,
@@ -475,13 +495,18 @@ class RunImports:
         *,
         document_texts: Iterable[tuple[str, str, str | None]] | None = None,
         source_allowed: Callable[[str], bool] | None = None,
+        index_workers: int = 1,
     ) -> int:
         rows = iter_output_member(outputs, "docs", "candidates")
         texts = iter(document_texts) if document_texts is not None else None
         count = 0
         office_text_imported = False
         self._report_import("docs", 0, force=True)
-        with self.connect() as connection, CitationAllocator(connection, case_id, "indexed_document") as citations:
+        with (
+            self.connect() as connection,
+            CitationAllocator(connection, case_id, "indexed_document") as citations,
+            self._parallel_document_index(connection, index_workers) as parallel_index,
+        ):
             for row in rows:
                 if not isinstance(row, Mapping):
                     continue
@@ -526,11 +551,14 @@ class RunImports:
                         now_iso(),
                     ),
                 )
-                connection.execute(
-                    "INSERT INTO indexed_document_fts(rowid, title, body) VALUES (?, ?, ?)",
-                    (int(cursor.lastrowid), title, body),
-                )
-                insert_document_trigram_row(connection, int(cursor.lastrowid), title, body)
+                if parallel_index is not None:
+                    parallel_index.add(int(cursor.lastrowid), title, body)
+                else:
+                    connection.execute(
+                        "INSERT INTO indexed_document_fts(rowid, title, body) VALUES (?, ?, ?)",
+                        (int(cursor.lastrowid), title, body),
+                    )
+                    insert_document_trigram_row(connection, int(cursor.lastrowid), title, body)
                 if extraction_error:
                     insert_audit_event(
                         connection,
@@ -548,6 +576,8 @@ class RunImports:
                 count += 1
                 self._commit_periodically(connection, count, citations)
                 self._report_import("docs", count)
+            if parallel_index is not None:
+                parallel_index.finish()
             if office_text_imported:
                 connection.execute(
                     "INSERT INTO schema_info (key, value) VALUES (?, ?)",

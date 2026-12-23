@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import threading
-from collections import Counter
+from collections import Counter, defaultdict
 from collections.abc import Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -64,6 +64,8 @@ class CollectionScope:
     stats: dict[tuple[str, bool], object] = field(default_factory=dict)
     resolves: dict[tuple[str, bool], str] = field(default_factory=dict)
     lock: threading.Lock = field(default_factory=threading.Lock)
+    walks: defaultdict[tuple[str, str], threading.Lock] = field(default_factory=lambda: defaultdict(threading.Lock))
+    """Held while one thread lists a root (``(kind of listing, root key)``): the others wait for its list."""
     index: CollectionIndex | None = None
     active: bool = True
     # WHY: The run receipt collects outcomes from scheduler and provider threads, including non-indexed runs.

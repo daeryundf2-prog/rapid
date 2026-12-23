@@ -23,7 +23,7 @@ from .report_text import (
     step_label,
     yes_no,
 )
-from .timeline import activity_count_lines
+from .timeline import ActivityCounts
 
 
 def build_run_report_context(
@@ -548,14 +548,10 @@ def build_key_hit_rows(
         if artifact_count:
             rows.append(f"{step_label(kind)}: 아티팩트 {artifact_count:,}건")
 
-    events = timeline_payload.get("events", [])
-    if isinstance(events, list):
-        for event in events[:2]:
-            if not isinstance(event, dict):
-                continue
-            rows.append(
-                f"타임라인 `{event.get('timestamp')}` `{event.get('event_type')}`: `{event.get('path')}`"
-            )
+    for event in timeline_payload.get("events", [])[:2]:
+        if not isinstance(event, dict):
+            continue
+        rows.append(f"타임라인 `{event.get('timestamp')}` `{event.get('event_type')}`: `{event.get('path')}`")
     return rows[:12]
 
 
@@ -599,8 +595,11 @@ def artifact_reading_label(details: object) -> str:
 
 
 def build_activity_count_lines(timeline_payload: Mapping[str, object]) -> list[str]:
-    events = timeline_payload.get("events")
-    return activity_count_lines([event for event in events if isinstance(event, Mapping)] if isinstance(events, list) else [])
+    counts = ActivityCounts()
+    for event in timeline_payload.get("events") or ():
+        if isinstance(event, Mapping):
+            counts.add(event)
+    return counts.lines()
 
 
 def build_timeline_rows(timeline_payload: Mapping[str, object]) -> list[dict[str, object]]:

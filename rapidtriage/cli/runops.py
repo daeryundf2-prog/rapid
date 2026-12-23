@@ -5,9 +5,12 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import shutil
 import signal
 import sys
 import threading
+import time
+import unicodedata
 from collections.abc import Mapping
 from pathlib import Path
 
@@ -121,6 +124,8 @@ def format_plan_table(plan: Mapping[str, object]) -> str:
                 extra.append(f"{int(task['artifact_count']):,}행")
             elif task.get("status") == "running":
                 extra.append(f"{int(task.get('rows_so_far') or 0):,}행 진행 중")
+                if task.get("message"):
+                    extra.append(str(task["message"]))
             if isinstance(task.get("duration_ms"), int):
                 extra.append(f"{task['duration_ms'] / 1000:.1f}s")
             if task.get("reused"):
@@ -175,14 +180,63 @@ def _restore_handlers(previous: list[tuple[int, object]]) -> None:
             continue
 
 
-def _run_interruptibly(handlers_installed: bool, function, *args, **kwargs):
+class _ProgressLine:
+    """What the run is doing, on one rewritten console line; nothing when stderr is not a console."""
+
+    INTERVAL_SECONDS = 1.0
+
+    def __init__(self, output_dir: Path) -> None:
+        self._output_dir = output_dir
+        self._enabled = sys.stderr is not None and sys.stderr.isatty()
+        self._next = 0.0
+        self._shown_columns = 0
+
+    def show(self) -> None:
+        now = time.monotonic()
+        if not self._enabled or now < self._next:
+            return
+        self._next = now + self.INTERVAL_SECONDS
+        progress = active_run_progress(self._output_dir)
+        text = progress.running_text() if progress is not None else ""
+        if text:
+            self._write(clip_columns(text, shutil.get_terminal_size().columns - 1))
+
+    def clear(self) -> None:
+        if self._shown_columns:
+            self._write("")
+
+    def _write(self, text: str) -> None:
+        # WHY: a Windows console prints ANSI escape bytes as text unless a program enabled them; spaces erase everywhere.
+        columns = sum(map(_columns, text))
+        sys.stderr.write(f"\r{text}{' ' * (self._shown_columns - columns)}\r")
+        sys.stderr.flush()
+        self._shown_columns = columns
+
+
+def _columns(character: str) -> int:
+    """Console columns of one character: a Hangul syllable takes two."""
+    return 2 if unicodedata.east_asian_width(character) in "WF" else 1
+
+
+def clip_columns(text: str, columns: int) -> str:
+    """The end of ``text`` in at most ``columns`` console columns."""
+    used = 0
+    for index in range(len(text) - 1, -1, -1):
+        used += _columns(text[index])
+        if used > columns:
+            return text[index + 1 :]
+    return text
+
+
+def _run_interruptibly(progress_line: _ProgressLine | None, function, *args, **kwargs):
     """Run ``function`` in a worker thread while the main thread waits in short joins.
 
     On Windows a main thread blocked on a lock (thread pools) never runs a
     Python signal handler; waking every 0.2 s lets Ctrl+C request "모두 취소"
-    at any point of the run. Without installed handlers the call is direct.
+    at any point of the run. Without installed handlers
+    (no ``progress_line``) the call is direct.
     """
-    if not handlers_installed:
+    if progress_line is None:
         return function(*args, **kwargs)
     outcome: dict[str, object] = {}
 
@@ -196,6 +250,8 @@ def _run_interruptibly(handlers_installed: bool, function, *args, **kwargs):
     worker.start()
     while worker.is_alive():
         worker.join(0.2)
+        progress_line.show()
+    progress_line.clear()
     if "error" in outcome:
         raise outcome["error"]  # type: ignore[misc]
     return outcome.get("value")
@@ -651,7 +707,7 @@ def _run_from_arguments(args: argparse.Namespace, parser: argparse.ArgumentParse
         previous_handlers = _install_cancel_handlers(output_dir)
         try:
             payload = _run_interruptibly(
-                bool(previous_handlers),
+                _ProgressLine(output_dir) if previous_handlers else None,
                 run_triage_mode,
                 root,
                 mode=args.mode,

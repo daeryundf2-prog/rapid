@@ -8,9 +8,14 @@ from collections.abc import Iterable, Mapping, MutableMapping
 from pathlib import Path
 from urllib.parse import urlparse
 
-from ..artifact_profiles import iter_payload_records, resolve_records_path
+from ..artifact_profiles import (
+    iter_payload_records,
+    payload_record_count,
+    resolve_records_path,
+)
 from ..indicator_kernel import FieldPolicy, IndicatorBatch, Span
 from ..json_stream import LazyArray, LazyObject, Scalar, open_json
+from ..provider_progress import stage_tick
 from .field_policy import (
     EVIDENCE_HASH_KEYS,
     INDICATOR_EXCLUDED_ARTIFACT_TYPES,
@@ -47,6 +52,9 @@ from .tokens import (
     standalone_hash_blob_reason,
     url_indicator_status,
 )
+
+PROGRESS_ROWS = 1_000
+"""Rows between two progress reports."""
 
 
 def collect_indicators_from_artifact_records(
@@ -112,7 +120,10 @@ def collect_indicators_from_artifact_records(
         # so they stay in file order between natively matched rows.
         batch.scan_jsonl(records_path, NATIVE_FIELD_POLICY, apply_hit, lambda index, row: scan_row(index, row, None))
     else:
+        row_count = payload_record_count(payload)
         for index, row in enumerate(iter_payload_records(payload, payload_path=payload_path, expand=False)):
+            if index % PROGRESS_ROWS == 0:
+                stage_tick(f"지표 찾는 중 · {source['output'].removeprefix('artifacts_')} 행", index, row_count)
             scan_row(index, row, batch)
     hit_contexts = nested_hits or list(iter_ioc_hit_contexts(head, pointer="", include_root=True))
     for pointer, hit, context in hit_contexts:

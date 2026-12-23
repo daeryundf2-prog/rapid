@@ -34,18 +34,25 @@ from .detail_events import canonical_label, iter_artifact_detail_events
 from .field_map import TIMELINE_EXCLUDED_TYPES, TIMELINE_FIELD_MAP
 from .file_events import extract_file_events
 from .inputs import TimelineError
-from .report import activity_count_lines, build_timeline_report, write_timeline_result
+from .report import (
+    ActivityCounts,
+    build_timeline_report,
+    write_timeline_report,
+    write_timeline_result,
+)
 from .run import run_timeline
+from .spool import EventSpool
 from .stats import TimelineStats
 from .times import event_sort_key, event_utc_ticks, normalize_event_time
 
 __all__ = [
     "TIMELINE_EXCLUDED_TYPES",
     "TIMELINE_FIELD_MAP",
+    "ActivityCounts",
+    "EventSpool",
     "TimelineBuilder",
     "TimelineError",
     "TimelineStats",
-    "activity_count_lines",
     "build_timeline_report",
     "canonical_label",
     "event_sort_key",
@@ -55,5 +62,6 @@ __all__ = [
     "iter_artifact_detail_events",
     "normalize_event_time",
     "run_timeline",
+    "write_timeline_report",
     "write_timeline_result",
 ]

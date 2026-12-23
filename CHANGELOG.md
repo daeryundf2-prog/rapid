@@ -427,6 +427,15 @@
 
 ### Changed
 
+- 파일이 많은 증거를 더 빠르고 적은 메모리로 처리합니다. 수집기 여러 개가 같은 폴더를 동시에 훑던 것을
+  한 번으로 줄였고, 파일 앞부분은 여덟 개씩 미리 읽습니다. 파일 목록과 타임라인 이벤트는 메모리 대신
+  출력 폴더의 임시 파일에 두고, 단계가 끝나면 지웁니다. 16 MB가 넘는 문서 본문은 최대 네 개의 연결이
+  나누어 색인합니다. 검색 결과와 출력 행은 이전과 같습니다. 실행, 파일 시스템, 메일 행도 Rust로
+  기록합니다(`RAPIDTRIAGE_ROW_ENGINE=python`으로 끔). numpy가 CPU 수만큼 예약하던 메모리는
+  스레드 하나 몫으로 줄였습니다(`OPENBLAS_NUM_THREADS`를 정하면 그 값을 씁니다).
+- 실행 중인 단계가 최근 1분의 속도와 그 단계의 남은 시간을 보여 줍니다. 전체 수를 모르거나 진행이 멈추면
+  남은 시간을 적지 않습니다. `rapidtriage run`은 콘솔에서 이 내용을 한 줄로 보여 주고, 진행 파일은
+  실행 중인 작업의 `phase`에 수치를 적습니다.
 - A run writes `rapidtriage-docs-index.json` only with `rapidtriage run --docs-index`
   (API `docs_index: true`). It was built in memory on every run although only
   `docs-index-search` reads it; console and unified search use the case DB. Scripts that

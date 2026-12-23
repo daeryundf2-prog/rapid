@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
+import json
+from collections import Counter
 from collections.abc import Iterable, Mapping
+from hashlib import blake2b
 
-from ..provider_progress import stage_tick
+from ..provider_progress import stage_cancelled
 from .field_map import EVENTLOG_TYPES
+from .spool import EventSpool
 from .stats import TimelineStats
 from .times import _instant_key, _time_basis
 
@@ -31,36 +35,41 @@ class TimelineBuilder:
     # Rows one key LastWrite stands for, listed on its event (all are counted).
     MAX_KEY_ROWS = 1000
 
-    def __init__(self, stats: TimelineStats) -> None:
+    def __init__(self, stats: TimelineStats, spool: EventSpool | None = None) -> None:
         self.stats = stats
-        self._events: list[dict[str, object]] = []
-        self._index: dict[tuple[str, str, str], int] = {}
+        self.spool = EventSpool() if spool is None else spool
+        # WHY: the summary format lists equal counts in first-seen order (Counter.most_common); the extraction
+        # feeding ``extend`` counts the same fields, and its counts of one input come before the merges here.
+        self._label_merges: Counter[str] = Counter()
+        self._key_level_collapsed: Counter[str] = Counter()
 
     def extend(self, events: Iterable[dict[str, object]]) -> None:
         """Add ``events``; a cancelled run stage stops after the current batch and keeps what was added."""
         for index, event in enumerate(events, start=1):
-            self.add(event)
-            if index % STAGE_CHECK_EVENTS == 0 and stage_tick("타임라인 만드는 중 · 이벤트", len(self._events)):
-                return
+            self._add(event)
+            if index % STAGE_CHECK_EVENTS == 0 and stage_cancelled():
+                break
+        self.stats.label_merges.update(self._label_merges)
+        self.stats.key_level_collapsed.update(self._key_level_collapsed)
+        self._label_merges.clear()
+        self._key_level_collapsed.clear()
 
-    def add(self, event: dict[str, object]) -> None:
+    def _add(self, event: dict[str, object]) -> None:
         record_key = event.pop("record_key", None)
         scope = event.pop("_scope", "row")
         key_row = event.pop("_key_row", None)
         if not record_key:
-            self._events.append(event)
+            self.spool.append(event)
             return
-        key = (str(record_key), _time_basis(event.get("timezone")), _instant_key(event.get("timestamp")))
-        existing_index = self._index.get(key)
-        if existing_index is None:
-            self._index[key] = len(self._events)
-            self._events.append(event)
+        key = _event_key(str(record_key), _time_basis(event.get("timezone")), _instant_key(event.get("timestamp")))
+        existing = self.spool.find(key)
+        if existing is None:
+            self.spool.append(event, key)
             details = event.get("details")
             if scope == "key" and key_row is not None and isinstance(details, dict):
                 details["key_rows"] = [key_row]
                 details["key_row_count"] = 1
             return
-        existing = self._events[existing_index]
         existing_details = existing.get("details") if isinstance(existing.get("details"), dict) else None
         if scope == "key" and key_row is not None and existing_details is not None and "key_rows" in existing_details:
             # Every value row sharing the key time stays reachable from the one key event.
@@ -75,13 +84,13 @@ class TimelineBuilder:
             return
         event_type = str(event.get("event_type"))
         if scope == "key":
-            self.stats.key_level_collapsed[event_type] += 1
+            self._key_level_collapsed[event_type] += 1
         incoming_label = str(event.get("timestamp_kind") or "")
         labels = _event_labels(existing)
         new_labels = [label for label in _event_labels(event) if label not in labels]
         if new_labels:
             existing["labels"] = [*labels, *new_labels]
-            self.stats.label_merges[event_type] += 1
+            self._label_merges[event_type] += 1
         elif scope != "key":
             self.stats.duplicates[event_type] += 1
         incoming_details = event.get("details") if isinstance(event.get("details"), Mapping) else {}
@@ -101,7 +110,11 @@ class TimelineBuilder:
                 self.stats.cross_record_merges += 1
 
     def events(self) -> list[dict[str, object]]:
-        return self._events
+        return self.spool.in_added_order()
+
+
+def _event_key(*parts: str) -> bytes:
+    return blake2b(json.dumps(parts).encode("ascii"), digest_size=16).digest()
 
 
 def _event_labels(event: Mapping[str, object]) -> list[str]:

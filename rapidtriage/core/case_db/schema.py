@@ -386,6 +386,11 @@ def document_trigram_available(connection: sqlite3.Connection) -> bool:
     return row is not None
 
 
+def document_index_tables(connection: sqlite3.Connection) -> list[str]:
+    """Every full-text table over ``indexed_document``."""
+    return ["indexed_document_fts", *([DOCUMENT_TRIGRAM_TABLE] if document_trigram_available(connection) else [])]
+
+
 def insert_document_trigram_row(connection: sqlite3.Connection, rowid: int, title: str, body: str) -> None:
     if document_trigram_available(connection):
         connection.execute(

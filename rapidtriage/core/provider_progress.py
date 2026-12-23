@@ -22,8 +22,10 @@ import contextlib
 import threading
 import time
 from collections.abc import Callable, Iterator
+from typing import TypeVar
 
 ProviderMessageSink = Callable[[str], None]
+Result = TypeVar("Result")
 
 # Files between two scan messages of a provider's tree walk.
 PROVIDER_SCAN_REPORT_EVERY = 2_000
@@ -49,6 +51,22 @@ def report_provider_progress(message: str) -> None:
     sink = getattr(_state, "sink", None)
     if sink is not None:
         sink(message)
+
+
+class CountMessage(str):
+    """``<label> <done>/<total>개`` that also carries its numbers, so the run can measure the speed.
+
+    ``total`` is ``None`` when it is not known. ``detail`` follows the count in the text."""
+
+    label: str
+    done: int
+    total: int | None
+
+    def __new__(cls, label: str, done: int, total: int | None = None, *, unit: str = "개", detail: str = "") -> CountMessage:
+        count = f"{done:,}" if total is None else f"{done:,}/{total:,}"
+        message = super().__new__(cls, f"{label} {count}{unit}{detail}")
+        message.label, message.done, message.total = label, done, total
+        return message
 
 
 class StageCancelled(Exception):
@@ -79,7 +97,7 @@ class StageControl:
         if now < self._next_report:
             return
         self._next_report = now + STAGE_REPORT_SECONDS
-        self._on_message(f"{label} {done:,}개" if total is None else f"{label} {done:,}/{total:,}개")
+        self._on_message(CountMessage(label, done, total))
 
 
 @contextlib.contextmanager
@@ -90,6 +108,21 @@ def stage_control(check_cancel: Callable[[], bool], on_message: ProviderMessageS
     _state.stage = control
     try:
         yield control
+    finally:
+        _state.stage = previous
+
+
+def current_stage() -> StageControl | None:
+    """The run stage of this thread, for :func:`adopt_stage`."""
+    return getattr(_state, "stage", None)
+
+
+def adopt_stage(stage: StageControl | None, function: Callable[..., Result], *args: object) -> Result:
+    """``function(*args)`` on a helper thread of ``stage``: a cancel of the stage reaches it too."""
+    previous = getattr(_state, "stage", None)
+    _state.stage = stage
+    try:
+        return function(*args)
     finally:
         _state.stage = previous
 

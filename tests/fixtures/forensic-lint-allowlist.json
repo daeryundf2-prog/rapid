@@ -179,10 +179,6 @@
     1,
     "Path-based parser and digest helper have separate reader contracts; migrate this caller with a format-specific parity case."
   ],
-  "split-open|rapidtriage/artifacts/windows/filesystem/signature_mismatch.py|collect_signature_mismatch_artifacts|b50ec1b0f5eee0d73fc5": [
-    1,
-    "Bounded header inventory records a whole-file digest; a streaming snapshot must retain the prefix limit."
-  ],
   "split-open|rapidtriage/artifacts/windows/filesystem/usn_rows.py|build_usn_journal_inventory_record|ba221e87593bf62b098f": [
     1,
     "Bounded header inventory records a whole-file digest; a streaming snapshot must retain the prefix limit."

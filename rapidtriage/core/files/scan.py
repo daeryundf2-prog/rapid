@@ -5,9 +5,8 @@ from __future__ import annotations
 import datetime as dt
 import os
 from collections import Counter
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from functools import partial
-from itertools import chain
 from pathlib import Path
 from typing import NamedTuple
 
@@ -26,8 +25,10 @@ from ..hash_cache import (
     hash_cache_assessment,
 )
 from ..input_root import InputRoot, resolve_input_root
+from ..json_stream import RowSpool, update_rows
 from ..models import FileCandidate
 from ..provider_progress import stage_tick
+from ..read_ahead import read_ahead
 from ..recovery import count_candidate_kinds
 from ..rules import RuleSet, annotate_files_payload
 from .candidates import (
@@ -109,9 +110,12 @@ def run_files_scan(
     known_good_max_hash_bytes: int = DEFAULT_KNOWN_GOOD_MAX_HASH_BYTES,
     inventory_all_files: bool = False,
     duplicate_report_root: Path | None = None,
+    inventory_spool: RowSpool | None = None,
 ) -> dict[str, object]:
     """Scan files; ``inventory_all_files`` also records every non-candidate
-    file in ``inventory`` (lightweight rows for the case DB file_record)."""
+    file in ``inventory`` (lightweight rows for the case DB file_record).
+    With an ``inventory_spool`` those rows stay in it instead of a list
+    (``payload["inventory"]`` is the spool)."""
     input_root = resolve_input_root(root, kind=input_kind)
     selected_categories = normalize_categories(categories)
     normalized_name_filters = normalize_text_filters(name_contains)
@@ -122,7 +126,9 @@ def run_files_scan(
 
     time_origin = file_time_origin_for_input_kind(input_root.kind)
     exclusions: dict[str, object] = {}
-    inventory: list[dict[str, object]] | None = [] if inventory_all_files else None
+    inventory: list[dict[str, object]] | RowSpool | None = None
+    if inventory_all_files:
+        inventory = [] if inventory_spool is None else inventory_spool
     # WHY: one open per file: with no collection index and no known-good feed (which
     # hashes every candidate through the ordinary cached path), the head bytes the
     # category magic probe reads also settle the signature check for the ambiguous or
@@ -172,7 +178,7 @@ def run_files_scan(
     signature_result = apply_file_signature_profile(
         visible_candidates,
         candidate_payloads,
-        inventory=inventory or (),
+        inventory=inventory,
         hash_targets=duplicate_hash_targets(visible_candidates) if combined_hashes else None,
         hashes_out=computed_hashes if combined_hashes else None,
         hash_stats_out=computed_stats if combined_hashes else None,
@@ -190,7 +196,7 @@ def run_files_scan(
     )
     change_check_complete = True
     if collection_index.index_for(input_root.root_path) is not None:
-        change_check_complete = _mark_changed_rows(chain(candidate_payloads, inventory or ()))
+        change_check_complete = _mark_changed_rows(candidate_payloads, inventory)
     time_provenance = build_file_time_provenance(visible_candidates, time_origin=time_origin, input_kind=input_root.kind)
     duplicate_content_manifest = build_duplicate_content_manifest(
         duplicates.groups,
@@ -322,7 +328,7 @@ def _files_summary(
     selected_categories: Sequence[str],
     time_origin: str,
     exclusions: Mapping[str, object],
-    inventory: Sequence[Mapping[str, object]] | None,
+    inventory: list[dict[str, object]] | RowSpool | None,
     known_good_feed_count: int,
     known_good_profile: Mapping[str, object],
     signature_profile: Mapping[str, object],
@@ -397,20 +403,30 @@ def _files_summary(
     }
 
 
-def _mark_changed_rows(rows: Iterable[dict[str, object]]) -> bool:
+def _mark_changed_rows(candidates: list[dict[str, object]], inventory: list[dict[str, object]] | RowSpool | None) -> bool:
     """Withdraw the signature and hashes of every row whose file changed since it was listed.
 
     ``False`` when a cancelled stage left rows unchecked."""
-    for checked, row in enumerate(rows):
-        if stage_tick("변경된 파일 확인 중 · 파일", checked):
-            return False
-        reason = collection_index.collection_error_for(Path(row["path"]))
-        if reason:
-            row["collection_error"] = reason
-            row["file_signature"] = {"status": "read-error", "error": "changed during collection"}
-            row.pop("hashes", None)
-            row.pop("hash_scope", None)
-    return True
+    checked = 0
+    complete = True
+
+    def check(rows: Iterable[dict[str, object]]) -> Iterator[dict[str, object]]:
+        nonlocal checked, complete
+        for row in rows:
+            complete = complete and not stage_tick("변경된 파일 확인 중 · 파일", checked)
+            reason = collection_index.collection_error_for(Path(row["path"])) if complete else None
+            checked += 1
+            if reason:
+                row["collection_error"] = reason
+                row["file_signature"] = {"status": "read-error", "error": "changed during collection"}
+                row.pop("hashes", None)
+                row.pop("hash_scope", None)
+            yield row
+
+    update_rows(candidates, check)
+    if inventory is not None:
+        update_rows(inventory, check)
+    return complete
 
 
 def build_file_time_provenance(
@@ -453,7 +469,7 @@ def scan_file_candidates(
     limit: int,
     time_origin: str = TIME_ORIGIN_ACQUISITION_COPY,
     exclusions: dict[str, object] | None = None,
-    inventory: list[dict[str, object]] | None = None,
+    inventory: list[dict[str, object]] | RowSpool | None = None,
     signature_sink: dict[str, SignatureScan] | None = None,
 ) -> tuple[list[FileCandidate], int]:
     """Walk ``root`` and return profile-matched candidates plus the scanned count.
@@ -492,6 +508,12 @@ def scan_file_candidates(
     return walk.candidates, walk.scanned_files
 
 
+class _ListedFile(NamedTuple):
+    path: Path
+    stat: os.stat_result
+    relative_key: str
+
+
 class _CandidateWalk:
     """One walk of the scan root: its candidates and the count of every file left out."""
 
@@ -507,7 +529,7 @@ class _CandidateWalk:
         modified_before: dt.datetime | None,
         limit: int,
         time_origin: str,
-        inventory: list[dict[str, object]] | None,
+        inventory: list[dict[str, object]] | RowSpool | None,
         signature_sink: dict[str, SignatureScan] | None,
     ) -> None:
         self.root = root
@@ -522,6 +544,7 @@ class _CandidateWalk:
         self.time_origin = time_origin
         self.inventory = inventory
         self.signature_sink = signature_sink
+        self.signature_outcomes: dict[str, SignatureScan] = {}
         self.candidates: list[FileCandidate] = []
         self.scanned_files = 0
         self.limit_reached = False
@@ -538,6 +561,16 @@ class _CandidateWalk:
 
     def scan_tree(self) -> None:
         """Visit every file below the root, skipping the tool's own output folders."""
+        # WHY: past the limit a file is only counted; evidence bytes read ahead of it would be read for nothing.
+        classified = (
+            read_ahead(self._tree_files(), self._classify)
+            if self.signature_sink is not None and not self.limit
+            else ((file, None) for file in self._tree_files())
+        )
+        for file, classification in classified:
+            self._visit_file(file, classification)
+
+    def _tree_files(self) -> Iterator[_ListedFile]:
         root_text = str(self.root)
         pending = [self.root]
         while pending:
@@ -565,7 +598,7 @@ class _CandidateWalk:
                         if self.on_disk_keys is not None:
                             relative_key = normalize_relative_key(entry.path[len(root_text) :])
                             self.on_disk_keys.add(relative_key)
-                        self._visit_file(Path(entry.path), entry_stat, relative_key)
+                        yield _ListedFile(Path(entry.path), entry_stat, relative_key)
             except (FileNotFoundError, NotADirectoryError, PermissionError):
                 self.reason_counts["directory-unreadable"] += 1
                 continue
@@ -622,14 +655,17 @@ class _CandidateWalk:
             "limit_text_file_count": self.limit_text_file_count,
         }
 
-    def _visit_file(self, path: Path, entry_stat: os.stat_result, relative_key: str) -> None:
+    def _visit_file(
+        self, file: _ListedFile, classified: tuple[FileClassification, SignatureScan | None] | None
+    ) -> None:
+        path, entry_stat, relative_key = file
         if self.limit_reached:
             self._count_limit_exclusion(
                 path, entry_stat.st_size,
                 partial(build_file_candidate, path, entry_stat, self.categories, root=self.root, time_origin=self.time_origin),
             )
             return
-        classification, scan = self._classify(path)
+        classification, scan = classified or self._classify(file)
         candidate = build_file_candidate(
             path,
             entry_stat,
@@ -661,8 +697,9 @@ class _CandidateWalk:
                     apply_listing_times(candidate, listing)
         self._add_candidate(candidate)
 
-    def _classify(self, path: Path) -> tuple[FileClassification, SignatureScan | None]:
+    def _classify(self, file: _ListedFile) -> tuple[FileClassification, SignatureScan | None]:
         """The file's categories, and its signature outcome when its head was read for them."""
+        path = file.path
         if self.signature_sink is not None:
             extension = path.suffix.lower()
             # WHY: the walk reads a head only where the category probe needs one. A known
@@ -671,6 +708,7 @@ class _CandidateWalk:
             # target is not opened once in the walk and once for its digests (review P2-2).
             if extension in MAGIC_PROBE_EXTENSIONS or extension not in _KNOWN_CATEGORY_EXTENSIONS:
                 magic_id, scan = scan_file_head(path, path.name, extension)
+                scan = self.signature_outcomes.setdefault(repr(scan), scan)
                 return classify_file_categories(
                     path, root=self.root, magic_probe=lambda _path, _extension: magic_id
                 ), scan

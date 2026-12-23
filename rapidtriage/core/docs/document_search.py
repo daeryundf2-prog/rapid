@@ -15,6 +15,7 @@ from ..link_safe_walk import RootLinkGuard
 from ..models import DocumentCandidate, DocumentMatch
 from ..provider_progress import (
     PROVIDER_SCAN_REPORT_EVERY,
+    CountMessage,
     StageCancelled,
     stage_cancelled,
 )
@@ -236,7 +237,7 @@ def run_docs_search(
                 text_sink(candidate.path, "", f"{TEXT_STATUS_CANCELLED}: {CANCELLED_TEXT_REASON}")
             continue
         if on_progress is not None:
-            on_progress(done, f"문서 텍스트 추출 중 · {done:,}/{len(candidates):,}개")
+            on_progress(done, CountMessage("문서 텍스트 추출 중 ·", done, len(candidates)))
         result, extraction_error, error_record = _extract_candidate_text(candidate, archives)
         if error_record is not None:
             extraction_errors.append(error_record)

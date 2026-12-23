@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import TextIO
 
 from ..json_safe import json_default
+from ..json_stream import ARRAY_TYPES, RowSpool, StoredArray
 from ..provider_progress import raise_if_stage_cancelled
 
 
@@ -47,10 +48,33 @@ def _write_compact_docs_index(payload: dict[str, object], handle: TextIO) -> Non
 
 
 def write_result(payload: dict[str, object], output: Path, *, indent: int | None = 2) -> None:
+    """Write ``payload`` as JSON; its top-level arrays can be rows left in a file (``RowSpool``, ``StoredArray``)."""
     output.parent.mkdir(parents=True, exist_ok=True)
     with output.open("w", encoding="utf-8", buffering=4 * 1024 * 1024) as handle:
         if indent is None and payload.get("command") == "docs-index":
             _write_compact_docs_index(payload, handle)
+        elif any(isinstance(value, (RowSpool, StoredArray)) for value in payload.values()):
+            _write_member_by_member(payload, handle, indent)
         else:
             json.dump(payload, handle, ensure_ascii=False, indent=indent, default=json_default)
         handle.write("\n")
+
+
+def _write_member_by_member(payload: dict[str, object], handle: TextIO, indent: int) -> None:
+    """The text of the indented ``json.dump``, one array row in memory at a time."""
+    encode = json.JSONEncoder(ensure_ascii=False, indent=indent, default=json_default).encode
+    member_break = "\n" + " " * indent
+    row_break = member_break + " " * indent
+    separator = "{"
+    for key, value in payload.items():
+        handle.write(f"{separator}{member_break}{encode(key)}: ")
+        separator = ","
+        if not isinstance(value, ARRAY_TYPES) or not len(value):
+            handle.write("[]" if isinstance(value, ARRAY_TYPES) else encode(value).replace("\n", member_break))
+            continue
+        row_separator = "["
+        for row in value:
+            handle.write(row_separator + row_break + encode(row).replace("\n", row_break))
+            row_separator = ","
+        handle.write(f"{member_break}]")
+    handle.write("\n}")

@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from pathlib import Path
 
-from ..artifact_profiles import iter_payload_records
+from ..artifact_profiles import iter_payload_records, payload_record_count
 from ..filetime import LOCAL_TIMEZONE_LABELS, event_timestamp_utc_ticks
 from ..provider_progress import stage_tick
 from .builder import STAGE_CHECK_EVENTS
@@ -34,15 +34,26 @@ def extract_artifact_events(
     *,
     stats: TimelineStats | None = None,
 ) -> list[dict[str, object]]:
-    events: list[dict[str, object]] = []
+    return list(iter_artifact_events(payload, input_path, stats=stats))
+
+
+def iter_artifact_events(
+    payload: Mapping[str, object],
+    input_path: Path,
+    *,
+    stats: TimelineStats | None = None,
+) -> Iterator[dict[str, object]]:
     inventory = InventoryKeyTimes()
     kind = str(payload.get("kind", ""))
     present_types = _payload_artifact_types(payload)
     # JSONL-backed run payloads keep only a preview inline; stream every row
     # (profile-expanded) from ``records_path`` instead. ``row_index`` matches
     # the case DB's ``/artifacts/<row_index>`` locator.
+    row_count = payload_record_count(payload)
     for row_index, artifact in enumerate(iter_payload_records(payload, payload_path=input_path)):
-        if row_index % STAGE_CHECK_EVENTS == 0 and stage_tick(f"타임라인 만드는 중 · {kind or input_path.name} 행", row_index):
+        if row_index % STAGE_CHECK_EVENTS == 0 and stage_tick(
+            f"타임라인 만드는 중 · {kind or input_path.name} 행", row_index, row_count
+        ):
             break
         artifact_type = str(artifact.get("artifact_type", "artifact"))
         artifact_path = str(artifact.get("path", ""))
@@ -138,9 +149,8 @@ def extract_artifact_events(
                 event["labels"] = [event["timestamp_kind"], *dict.fromkeys(extra_labels)]
                 if stats is not None:
                     stats.label_merges[event_type] += len(event["labels"]) - 1
-            events.append(event)
-    events.extend(inventory.events(stats))
-    return events
+            yield event
+    yield from inventory.events(stats)
 
 
 def _payload_artifact_types(payload: Mapping[str, object]) -> set[str]:

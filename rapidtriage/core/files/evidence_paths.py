@@ -10,6 +10,7 @@ import os
 import re
 import stat as stat_module
 import sys
+import threading
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from pathlib import Path
 from typing import NamedTuple
@@ -131,9 +132,14 @@ def sorted_evidence_files(root: Path) -> list[Path]:
     with scope.lock:
         cached = scope.sorted_files.get(root_key)
     if cached is None:
-        files = sorted(iter_evidence_files(root), key=lambda item: str(item).lower())
-        with scope.lock:
-            cached = scope.sorted_files.setdefault(root_key, files) if scope.active else files
+        with _walk_lock(scope, "sorted", root_key):
+            with scope.lock:
+                cached = scope.sorted_files.get(root_key)
+            if cached is None:
+                cached = sorted(iter_evidence_files(root), key=lambda item: str(item).lower())
+                with scope.lock:
+                    if scope.active:
+                        scope.sorted_files[root_key] = cached
     elif scope.index is not None and not lazy_requested():
         return [path for path in cached if collection_index.present(path)]
     return list(cached)
@@ -534,6 +540,37 @@ def _evidence_cache_key(path: Path) -> str:
     return os.path.realpath(path) if os.name == "nt" else os.path.abspath(path)
 
 
+def _walk_lock(scope: CollectionScope, listing: str, root_key: str) -> threading.Lock:
+    with scope.lock:
+        return scope.walks[listing, root_key]
+
+
+def _walk_snapshot(root: Path, root_key: str, scope: CollectionScope) -> tuple[_EvidencePathSnapshot, str] | None:
+    """List ``root`` for the rest of the run; ``None`` when the run ended meanwhile.
+
+    The walk's ``lstat`` results join the memo only with its snapshot: a walk of a parent
+    folder published meanwhile must not end up with this walk's attributes.
+    """
+    lstats: dict[str, os.stat_result] = {}
+    entries = [
+        (_SnapshotPath(path), str(relative))
+        for path, relative in _walk_evidence_paths(root, "*", on_lstat=lstats.__setitem__)
+    ]
+    with scope.lock:
+        if not scope.active:
+            return None
+        located = _locate_evidence_snapshot(root, root_key, scope)
+        if located is None:
+            snapshot = _EvidencePathSnapshot(str(root), entries)
+            prefix = root_key.rstrip(os.sep) + os.sep
+            for key in [key for key in scope.snapshots if key.startswith(prefix)]:
+                del scope.snapshots[key]
+            scope.snapshots[root_key] = snapshot
+            _seed_stat_memo_locked(scope, lstats)
+            located = (snapshot, "")
+    return located
+
+
 def _cached_evidence_paths(root: Path, pattern: str) -> Iterable[Path] | None:
     """Answer ``iter_evidence_paths(root, pattern)`` from the run cache.
 
@@ -549,27 +586,15 @@ def _cached_evidence_paths(root: Path, pattern: str) -> Iterable[Path] | None:
     if located is None:
         if not root.is_dir():
             return None
-        # Walked outside the lock: on a mounted volume this takes minutes, and holding the lock
-        # here left the other scheduler workers waiting on one thread instead of collecting.
-        # The walk's lstat results stay with it until it is adopted: a concurrent walk of the
-        # same root that publishes first must not end up with this walk's attributes.
-        lstats: dict[str, os.stat_result] = {}
-        entries = [
-            (_SnapshotPath(path), str(relative))
-            for path, relative in _walk_evidence_paths(root, "*", on_lstat=lstats.__setitem__)
-        ]
-        with scope.lock:
-            if not scope.active:
-                return None
-            located = _locate_evidence_snapshot(root, root_key, scope)
+        # WHY: eight collectors start on the same evidence root at once; a walk per thread took their memory
+        # eight times over. The scope lock stays free: collectors that need no listing do not wait.
+        with _walk_lock(scope, "snapshot", root_key):
+            with scope.lock:
+                located = _locate_evidence_snapshot(root, root_key, scope)
             if located is None:
-                snapshot = _EvidencePathSnapshot(str(root), entries)
-                prefix = root_key.rstrip(os.sep) + os.sep
-                for key in [key for key in scope.snapshots if key.startswith(prefix)]:
-                    del scope.snapshots[key]
-                scope.snapshots[root_key] = snapshot
-                _seed_stat_memo_locked(scope, lstats)
-                located = (snapshot, "")
+                located = _walk_snapshot(root, root_key, scope)
+        if located is None:
+            return None
     snapshot, sub_relative = located
     matcher = None if pattern == "*" else _evidence_name_matcher(pattern)
     if not sub_relative:
