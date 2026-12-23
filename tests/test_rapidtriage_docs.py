@@ -1036,7 +1036,7 @@ class RapidTriageDocsTests(unittest.TestCase):
         )
         row = candidate.to_dict()
         expected = asdict(candidate)
-        self.assertEqual(expected.pop("attachments"), [])
+        self.assertEqual([expected.pop(key) for key in ("attachments", "title", "item_kind")], [[], "", ""])
         self.assertEqual(list(row.items()), list(expected.items()))
         candidate.matched_keywords.clear()
         self.assertEqual(row["matched_keywords"], ["계약", "서류"])

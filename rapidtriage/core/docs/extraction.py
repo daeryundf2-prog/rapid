@@ -52,6 +52,7 @@ from .formats import (
 from .mail_text import (
     _extract_bounded_container_text,
     _strip_markup,
+    attachment_heading,
     email_message_to_text,
     iter_mail_messages,
 )
@@ -97,8 +98,12 @@ def extract_document_text(
     finally:
         # A parse failure can also be the first symptom of a concurrent edit.
         collection_index.validate_content(path)
-    redacted = redact_document_text(path, result.text)
-    return result if redacted == result.text else replace(result, text=redacted)
+    return _redacted(path, result)
+
+
+def _redacted(path: Path, result: DocumentText) -> DocumentText:
+    text, title = redact_document_text(path, result.text), redact_document_text(path, result.title)
+    return result if (text, title) == (result.text, result.title) else replace(result, text=text, title=title)
 
 
 def _extract_mailbox_item(path: Path, max_input_bytes: int, archives: ContainerDocuments | None = None) -> DocumentText:
@@ -111,7 +116,7 @@ def _extract_mailbox_item(path: Path, max_input_bytes: int, archives: ContainerD
         return _extract_file_bytes(path, name, suffix, data, max_input_bytes=limit, depth=1)
 
     result = extract_item_text(archives.mailboxes.item(path), read_file, max_bytes=limit, max_depth=MAX_ATTACHED_MAIL_DEPTH)
-    return replace(result, text=redact_document_text(path, result.text))
+    return _redacted(path, result)
 
 
 def _document_source(path: Path, max_input_bytes: int, archives: ContainerDocuments | None = None) -> Path:
@@ -152,8 +157,11 @@ def _extract_mail_text(path: Path, kind: str, *, max_input_bytes: int, depth: in
     """Headers and body of every message, followed by the text of its attached documents."""
     texts: list[str] = []
     attachments: list[dict[str, object]] = []
+    title = ""
     for message in iter_mail_messages(path, kind):
         texts.append(email_message_to_text(message))
+        if kind == "eml":
+            title = " ".join(str(message.get("Subject") or "").split())
         for part in message.walk():
             if part is message or not is_attachment_part(part):
                 continue
@@ -161,12 +169,14 @@ def _extract_mail_text(path: Path, kind: str, *, max_input_bytes: int, depth: in
             result, attached_kind, size, nested = _extract_attachment(
                 path, name, part, max_input_bytes=max_input_bytes, depth=depth
             )
-            entry = {"name": name, "kind": attached_kind, "size": size, "status": result.status, "reason": result.reason}
+            entry: dict[str, object] = {"name": name, "kind": attached_kind, "size": size, "status": result.status, "reason": result.reason}
             attachments.extend((entry, *nested))
             if result.text:
-                texts.append(f"[첨부: {name}]\n{result.text}")
+                entry["has_text"] = True
+                texts.append(f"{attachment_heading(name)}\n{result.text}")
     text = "\n\n".join(item for item in texts if item)
-    return replace(finalize_document_text(text, method=f"{kind}-text"), attachments=attachments)
+    item_kind = "message" if kind == "eml" else "mailbox"
+    return replace(finalize_document_text(text, method=f"{kind}-text"), attachments=attachments, title=title, item_kind=item_kind)
 
 
 def _extract_attachment(
@@ -210,7 +220,7 @@ def _extract_file_bytes(
         return DocumentText("", status="too-large", reason=str(exc)), kind, len(data), []
     except DOCUMENT_READ_ERRORS as exc:
         return DocumentText("", status="error", reason=f"{type(exc).__name__}: {exc}"), kind, len(data), []
-    masked = replace(result, text=redact_document_text(member, result.text), attachments=[])
+    masked = replace(result, text=redact_document_text(member, result.text), attachments=[], title="", item_kind="")
     return masked, kind, len(data), result.attachments
 
 
@@ -245,10 +255,11 @@ def _extract_attached_zip(
                         )
                     except DOCUMENT_READ_ERRORS as exc:
                         result = DocumentText("", status="error", reason=f"{type(exc).__name__}: {exc}")
-                entry = {"name": label, "kind": kind, "size": info.file_size, "status": result.status, "reason": result.reason}
+                entry: dict[str, object] = {"name": label, "kind": kind, "size": info.file_size, "status": result.status, "reason": result.reason}
                 entries.extend((entry, *nested))
                 if result.text:
-                    texts.append(f"[첨부: {label}]\n{result.text}")
+                    entry["has_text"] = True
+                    texts.append(f"{attachment_heading(label)}\n{result.text}")
     except DOCUMENT_READ_ERRORS as exc:
         return DocumentText("", status="error", reason=f"{type(exc).__name__}: {exc}"), entries
     if not texts:

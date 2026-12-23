@@ -68,6 +68,7 @@ from .build_inputs import (
     run_outputs,
     source_signature,
     summary_sha256,
+    unfiled_document_key,
 )
 from .flatteners import flatten_doc, flatten_file, flatten_indicator
 from .row_values import BuildContext, _evidence_roots, target_path, ts_family
@@ -156,7 +157,7 @@ def _index_documents(
             ctx.skipped["invalid-record"] += 1
             continue
         path = str(row.get("path") or "")
-        stored = bodies.get(os.path.normcase(path))
+        stored = bodies.get(os.path.normcase(path)) or bodies.get(unfiled_document_key(index, Path(path).name))
         loaded = stored[:2] if stored is not None and not stored[2] else None
         kind = str(row.get("kind") or "")
         status = row.get("text_status")
