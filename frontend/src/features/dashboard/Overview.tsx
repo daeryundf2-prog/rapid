@@ -27,7 +27,7 @@ import type { RunDetail } from "./useDashboardData";
 
 // --- 상태 (F9) -------------------------------------------------------------------
 
-// WHY: what processing could not read is told once, by 먼저 할 일 with its link; the head names only a run or case state that is not the usual one.
+// WHY: unread evidence is told once, by 먼저 할 일 with its link; the head names only a run or case state that is not the usual one.
 export function DashStatus({ run, caseDetail }: { run: RunDetail; caseDetail: CaseDetail | undefined }) {
   const status = shownRunStatus(run);
   const showStatus = status !== "completed";
@@ -169,7 +169,6 @@ export function TodoList({
 
 // --- 사건 개요 (F6) --------------------------------------------------------------
 
-/** Columns for wide, middle and narrow panes: full rows as even as the number of tiles allows. */
 export function figureColumns(tiles: number): CSSProperties {
   const even = (most: number) => Math.max(1, Math.ceil(tiles / Math.ceil(tiles / most)));
   return { "--wide": even(8), "--middle": even(6), "--narrow": even(3) } as CSSProperties;

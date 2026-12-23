@@ -20,7 +20,6 @@ export function RunOptionsFields({
   onAdvancedChange: (open: boolean) => void;
   idPrefix?: string;
   output?: OutputVerdict;
-  /** The 처리 그룹 checklist: it stays mounted while folded, because it applies the defaults of the mode. */
   children?: ReactNode;
 }) {
   const id = (name: string) => `${idPrefix}-${name}`;

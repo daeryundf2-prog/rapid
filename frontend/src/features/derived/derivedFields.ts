@@ -595,5 +595,5 @@ export function deriveColumn(
 
 /** "없음 — <사유>" of a missing derived value. */
 export function missingText(reason: string): string {
-  return `없음 — ${reason}`;
+  return `없음: ${reason}`;
 }

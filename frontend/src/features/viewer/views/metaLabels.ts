@@ -682,13 +682,11 @@ export function isRawToken(value: string): boolean {
  */
 export function metaValueLabel(value: unknown, key?: string): string | null {
   if (typeof value === "boolean") return value ? "예" : "아니요";
-  // A list of codes reads only when every one of them does.
   if (Array.isArray(value)) {
     const parts = value.map((part) => (typeof part === "string" ? metaValueLabel(part, key) : null));
     return parts.length && parts.every((part) => part !== null) ? parts.join(", ") : null;
   }
   if (typeof value !== "string") return null;
-  // Nested values are named by their path ("signature.status", "items[0].status").
   const last = key
     ?.split(".")
     .at(-1)

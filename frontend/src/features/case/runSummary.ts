@@ -91,7 +91,6 @@ const FIELDS: Record<string, { label: string; format: (value: unknown) => string
   },
 };
 
-/** Keys never shown: the evidence path is its own row, the others are transport and the server's own record of the path. */
 const SKIPPED = new Set(["root", "wait", "evidence_citation_id", "approved_root", "approved_inputs"]);
 
 /** One row per request key, in the order of FIELDS (unknown keys last, raw). */

@@ -52,7 +52,6 @@ def _level(value: object) -> str:
     return "error" if level in ("failed", "fail") else level
 
 
-#: (reason_id, label_ko, pattern) of the messages that say a part of the data was read — first match wins; order matters.
 WARNING_REASONS: tuple[tuple[str, str, re.Pattern[str]], ...] = (
     ("row-truncated", "긴 값의 일부만 저장", re.compile(r"행 단위 절단")),
     ("preview-truncated", "화면용 미리보기만 줄임", re.compile(r"미리보기 절단")),
@@ -125,7 +124,7 @@ def _failed_step_items(summary: Mapping[str, object], unread: set[str]) -> Itera
     case_db_error = {"persist": case_db.get("error")} if isinstance(case_db, Mapping) else {}
     for step in _rows(summary.get("steps")):
         name, status = str(step.get("name") or ""), str(step.get("status") or "")
-        # WHY: the failed checks and the parser errors that give a step this status are listed themselves.
+        # WHY: a verdict on a step repeats the evidence errors and failed checks that are already listed.
         if "fail" not in status or name == SILENT_STEP and _checks(summary) or status == "failed_isolated" and name in unread:
             continue
         message = str(step.get("error") or step.get("message") or case_db_error.get(name) or "끝까지 처리하지 못했습니다.")

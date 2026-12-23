@@ -470,6 +470,7 @@ export const FIELD_SHEETS: readonly FieldSheet[] = [
 /** Sheets of non-artifact collections (files · timeline · indicators). */
 const COLLECTION_SHEETS: Record<string, FieldSheet> = {
   files: { id: "file", label: "파일", core: FILE_CORE },
+  docs: { id: "generic", label: "문서", core: GENERIC_CORE },
   timeline: { id: "timeline", label: "타임라인 이벤트", core: TIMELINE_CORE },
   indicators: { id: "indicator", label: "지표", core: INDICATOR_CORE },
 };

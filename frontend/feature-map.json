@@ -114,18 +114,6 @@
       "api": [],
       "context": "features/case/CaseDialogs.tsx#AddRunDialog"
     },
-    "AddRunDialog.table.처리 옵션 요약": {
-      "label": "처리 옵션 요약",
-      "kind": "panel",
-      "selector": {
-        "role": "table",
-        "name": "처리 옵션 요약"
-      },
-      "route": "/v2/#/case/{runId}/intake",
-      "shortcut": null,
-      "api": [],
-      "context": "features/case/CaseDialogs.tsx#AddRunDialog"
-    },
     "AnalysisDialog.button.취소": {
       "label": "취소",
       "kind": "action",
@@ -241,6 +229,18 @@
       "shortcut": null,
       "api": [],
       "context": "features/grid/BatchBar.tsx#BatchBar"
+    },
+    "BrowsePanel.button.드라이브 목록": {
+      "label": "드라이브 목록",
+      "kind": "action",
+      "selector": {
+        "role": "button",
+        "name": "드라이브 목록"
+      },
+      "route": "/v2/#/case/{runId}/intake",
+      "shortcut": null,
+      "api": [],
+      "context": "features/case/BrowsePanel.tsx#BrowsePanel"
     },
     "BrowsePanel.button.상위 폴더": {
       "label": "상위 폴더",
@@ -2301,16 +2301,16 @@
       "api": [],
       "context": "features/case/RunDialog.tsx#RunDialog"
     },
-    "RunDialog.dialog.케이스 없이 빠른 처리 작업": {
-      "label": "케이스 없이 빠른 처리 작업",
+    "RunDialog.dialog.케이스 없이 바로 처리": {
+      "label": "케이스 없이 바로 처리",
       "kind": "dialog",
       "selector": {
         "role": "dialog",
-        "name": "케이스 없이 빠른 처리 작업"
+        "name": "케이스 없이 바로 처리"
       },
       "route": "/v2/",
       "shortcut": null,
-      "api": ["GET /api/run-plan/preview"],
+      "api": [],
       "context": "features/case/RunDialog.tsx#RunDialog"
     },
     "RunFailureNote.button.오류 코드": {
@@ -2605,12 +2605,12 @@
       "api": [],
       "context": "features/views/HistogramView.tsx#ShowInColumns"
     },
-    "SnapshotCard.table.처리 설정 스냅샷": {
-      "label": "처리 설정 스냅샷",
+    "SnapshotCard.table.처리 설정": {
+      "label": "처리 설정",
       "kind": "panel",
       "selector": {
         "role": "table",
-        "name": "처리 설정 스냅샷"
+        "name": "처리 설정"
       },
       "route": "/v2/#/case/{runId}/intake",
       "shortcut": null,
@@ -3417,6 +3417,17 @@
       "route": "/v2/#/case/{runId}/intake",
       "shortcut": null,
       "api": ["GET /api/browse"],
+      "context": "features/case/BrowsePanel.tsx#BrowsePanel"
+    },
+    "browse-panel.button.open": {
+      "label": "open",
+      "kind": "action",
+      "selector": {
+        "testId": "browse-panel.button.open"
+      },
+      "route": "/v2/#/case/{runId}/intake",
+      "shortcut": null,
+      "api": [],
       "context": "features/case/BrowsePanel.tsx#BrowsePanel"
     },
     "browse-panel.button.set-path": {
@@ -4257,7 +4268,7 @@
     },
     "command.case.run": {
       "kind": "action",
-      "label": "케이스 없이 빠른 처리 작업…",
+      "label": "케이스 없이 바로 처리…",
       "selector": {
         "testId": "palette-case.run"
       },
@@ -5718,17 +5729,6 @@
       "api": [],
       "context": "features/dashboard/DashboardSkeleton.tsx#DashboardSkeleton"
     },
-    "dash-warnings": {
-      "label": "처리 경고 {value}건, 처리 화면에서 보기",
-      "kind": "action",
-      "selector": {
-        "testId": "dash-warnings"
-      },
-      "route": "/v2/#/case/{runId}/intake",
-      "shortcut": null,
-      "api": [],
-      "context": "features/dashboard/Overview.tsx#DashStatus"
-    },
     "data-grid.button.cycle-sort": {
       "label": "data-grid.button.cycle-sort",
       "kind": "action",
@@ -5948,28 +5948,6 @@
       "shortcut": null,
       "api": [],
       "context": "features/case/ReasonButton.tsx#ReasonButton"
-    },
-    "disclosures-card": {
-      "label": "disclosures-card",
-      "kind": "panel",
-      "selector": {
-        "testId": "disclosures-card"
-      },
-      "route": "/v2/#/case/{runId}/intake",
-      "shortcut": null,
-      "api": [],
-      "context": "features/dashboard/cards.tsx#DisclosuresCard"
-    },
-    "disclosures-card.button.summary": {
-      "label": "summary",
-      "kind": "action",
-      "selector": {
-        "testId": "disclosures-card.button.summary"
-      },
-      "route": "/v2/#/case/{runId}/intake",
-      "shortcut": null,
-      "api": [],
-      "context": "features/dashboard/cards.tsx#DisclosuresCard"
     },
     "display-section.combobox.display-density": {
       "label": "display.density",
@@ -7566,7 +7544,7 @@
       "context": "features/case/Landing.tsx#RecentCases"
     },
     "landing-run": {
-      "label": "케이스 없이 빠른 처리 작업",
+      "label": "케이스 없이 바로 처리",
       "kind": "action",
       "selector": {
         "testId": "landing-run"
@@ -8551,17 +8529,6 @@
       "shortcut": null,
       "api": [],
       "context": "features/stages/ProcessStage.tsx#ProcessPage"
-    },
-    "process-disclosures": {
-      "label": "process-disclosures",
-      "kind": "panel",
-      "selector": {
-        "testId": "process-disclosures"
-      },
-      "route": "/v2/#/case/{runId}/process",
-      "shortcut": null,
-      "api": [],
-      "context": "features/stages/StepList.tsx#StepList"
     },
     "process-finish": {
       "label": "마치기",
@@ -11032,32 +10999,10 @@
       "context": "features/viewer/DetailContext.tsx#StepButton"
     },
     "step-list.button.summary": {
-      "label": "step-list.button.summary",
-      "kind": "action",
-      "selector": {
-        "testId": "step-list.button.summary"
-      },
-      "route": "/v2/#/case/{runId}/process",
-      "shortcut": null,
-      "api": [],
-      "context": "features/stages/StepList.tsx#StepList"
-    },
-    "step-list.button.summary-2": {
-      "label": "step-list.button.summary-2",
-      "kind": "action",
-      "selector": {
-        "testId": "step-list.button.summary-2"
-      },
-      "route": "/v2/#/case/{runId}/process",
-      "shortcut": null,
-      "api": [],
-      "context": "features/stages/StepList.tsx#StepList"
-    },
-    "step-list.button.summary-3": {
       "label": "summary",
       "kind": "action",
       "selector": {
-        "testId": "step-list.button.summary-3"
+        "testId": "step-list.button.summary"
       },
       "route": "/v2/#/case/{runId}/process",
       "shortcut": null,
@@ -11080,17 +11025,6 @@
       "kind": "panel",
       "selector": {
         "testId": "summary-collected"
-      },
-      "route": "/v2/#/case/{runId}/intake",
-      "shortcut": null,
-      "api": [],
-      "context": "features/case/ProcessingSummary.tsx#ProcessingSummary"
-    },
-    "summary-exceptions": {
-      "label": "summary-exceptions",
-      "kind": "action",
-      "selector": {
-        "testId": "summary-exceptions"
       },
       "route": "/v2/#/case/{runId}/intake",
       "shortcut": null,
@@ -12344,17 +12278,6 @@
       "route": "/v2/",
       "shortcut": null,
       "api": ["POST /api/cases", "POST /api/cases/{caseId}/evidence", "POST /api/cases/{caseId}/runs"],
-      "context": "features/case/CaseWizard.tsx#CaseWizard"
-    },
-    "wizard-summary": {
-      "label": "처리 옵션 요약",
-      "kind": "panel",
-      "selector": {
-        "testId": "wizard-summary"
-      },
-      "route": "/v2/",
-      "shortcut": null,
-      "api": [],
       "context": "features/case/CaseWizard.tsx#CaseWizard"
     },
     "workbench-shell": {

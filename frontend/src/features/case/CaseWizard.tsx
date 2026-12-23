@@ -173,11 +173,11 @@ export function CaseWizard({
             {registerOnly.length ? (
               <p className="case-reason" data-testid="wizard-skipped">
                 등록만 하는 증거 {registerOnly.length}개 (
-                {registerOnly.map((draft) => draft.evidenceNumber.trim()).join(", ")}) — 케이스에 저장하지만
+                {registerOnly.map((draft) => draft.evidenceNumber.trim()).join(", ")})는 케이스에 저장하지만
                 처리 작업은 시작하지 않습니다.
               </p>
             ) : null}
-            <table className="data-table dash-table" aria-label="증거 요약">
+            <table className="data-table dash-table" aria-label="증거 요약" style={{ whiteSpace: "nowrap" }}>
               <thead>
                 <tr>
                   <th scope="col">증거 번호</th>
@@ -191,14 +191,16 @@ export function CaseWizard({
                 {sortedDrafts.map((draft) => (
                   <tr key={draft.key}>
                     <td>{draft.evidenceNumber.trim()}</td>
-                    <td>{EVIDENCE_TYPE_LABEL[draft.sourceType]}</td>
-                    <td className="mono break-all">{draft.path.trim()}</td>
+                    <td style={{ whiteSpace: "normal" }}>{EVIDENCE_TYPE_LABEL[draft.sourceType]}</td>
+                    <td className="mono break-all" style={{ whiteSpace: "normal" }}>
+                      {draft.path.trim()}
+                    </td>
                     <td>
                       {draft.verifyHash ? (draft.expectedHash.trim() ? "기대값 비교" : "계산") : "안 함"}
                     </td>
                     <td>
                       {freshChecks[draft.key]?.runnable === false
-                        ? `등록만 — ${freshChecks[draft.key]?.reason ?? ""}`
+                        ? `등록만: ${freshChecks[draft.key]?.reason ?? ""}`
                         : freshChecks[draft.key]?.unverified
                           ? "시작 (서버에서 확인)"
                           : "시작"}

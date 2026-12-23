@@ -1,9 +1,3 @@
-/**
- * Facts the 검토 panel and the 보고 page read from the review board's rows (design review F12/F16):
- * who set each verdict (검토자 filter), what is in the report, what is 관련 있음 but left out, which
- * decisions carry no name, and how far the evidence hashes are verified.
- */
-
 import { useQuery } from "@tanstack/react-query";
 import type { CaseEvidence } from "../../api/cases";
 import { fetchReviewRows } from "../../api/collections";
@@ -32,7 +26,6 @@ export function useReviewBoardRows(runId: string | null) {
   });
 }
 
-/** 검토자 column filter (URL `cf=reviewer:<name>`): rows whose verdict that reviewer set ("이름 없음" included). */
 export function reviewerFilter(label: string): ColumnFilter[] {
   return [{ col: "reviewer", op: ":", value: label }];
 }

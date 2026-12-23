@@ -120,7 +120,7 @@ describe("review 2: register-only evidence", () => {
     await screen.findByTestId("wizard-step-options");
     expect(screen.getByTestId("wizard-skipped").textContent).toContain("E-02");
     expect(screen.getByRole("table", { name: "증거 요약" }).textContent).toContain(
-      "등록만 — 바로 처리할 수 없는",
+      "등록만: 바로 처리할 수 없는",
     );
     expect(screen.getByTestId("wizard-submit").textContent).toBe("실행 (처리 작업 1개)");
     fireEvent.click(screen.getByTestId("wizard-submit"));

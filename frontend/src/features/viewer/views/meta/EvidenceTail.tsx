@@ -57,15 +57,15 @@ function useRunEvidence(runId: string): RunEvidenceState {
 
 /** Why a tail fact is absent (U-F8: never a bare dash). */
 export const TAIL_REASONS = {
-  source: "없음 — 원본 파일이 없는 파생 항목입니다",
+  source: "없음: 원본 파일이 없는 파생 항목입니다",
   partition: "파티션 정보 없음(폴더·논리 증거)",
   partitionLoading: "파티션 정보를 확인하는 중…",
   partitionError: "파티션 정보를 불러오지 못했습니다",
-  recovery: "없음 — 파서가 복구 방법을 기록하지 않았습니다",
-  deletion: "없음 — 할당 상태가 기록되지 않았습니다",
-  offset: "없음 — 원본 안 오프셋이 기록되지 않았습니다",
-  parser: "없음 — 파서 이름·버전이 기록되지 않았습니다",
-  origin: "없음 — 파생 행이 아닙니다(이 행이 원본)",
+  recovery: "없음: 파서가 복구 방법을 기록하지 않았습니다",
+  deletion: "없음: 할당 상태가 기록되지 않았습니다",
+  offset: "없음: 원본 안 오프셋이 기록되지 않았습니다",
+  parser: "없음: 파서 이름·버전이 기록되지 않았습니다",
+  origin: "없음: 파생 행이 아닙니다(이 행이 원본)",
 } as const;
 
 function selectedPartition(state: RunEvidenceState): string | null {

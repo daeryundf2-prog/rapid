@@ -182,11 +182,9 @@ describe("CaseWizard (Q-X1)", () => {
     fill("증거 경로", "D:\\ev\\b.E01", items[1] as HTMLElement);
     fireEvent.click(screen.getByRole("button", { name: "증거 E-02 삭제" }));
     expect(within(step2).getAllByTestId("wizard-evidence")).toHaveLength(1);
-    // The only evidence cannot be deleted, so there is no button for it.
     expect(screen.queryByRole("button", { name: "증거 E-01 삭제" })).toBeNull();
     fireEvent.click(screen.getByTestId("wizard-next"));
 
-    // Step 3: options.
     await screen.findByTestId("wizard-step-options");
     expect(screen.getByRole("checkbox", { name: /^읽기 전용/ })).toBeTruthy();
     fireEvent.click(screen.getByTestId("wizard-submit"));

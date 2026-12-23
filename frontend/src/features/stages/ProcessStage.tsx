@@ -120,7 +120,6 @@ export function ProcessPage() {
   const elapsed = run ? elapsedOf(run, now) : "—";
   const runStatus = normalizeRunStatus(run?.status);
   const active = isRunActive(run);
-  // Once the run has ended, 처리 문제 below counts the errors.
   const errors = active ? (run?.progress?.error_count ?? undefined) : undefined;
   const retryable = RETRYABLE_RUN_STATUSES.has(runStatus);
   return (

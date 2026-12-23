@@ -218,7 +218,7 @@ describe("RDP direction · EXIF state · auto logon", () => {
       expect(auto?.label).toBe("자동 로그온");
       const row = { fields: { details: {} }, artifactType: "windows-sam-account" } as unknown as GridRow;
       const column = catalogColumn(auto as NonNullable<typeof auto>);
-      expect(column.format?.(row)).toBe(`없음 — ${AUTO_LOGON_REASON}`);
+      expect(column.format?.(row)).toBe(`없음: ${AUTO_LOGON_REASON}`);
       expect(column.sortKey).toBeUndefined();
       const event = familyById("eventlog-event")?.core_columns.find((c) => c.derive === "event_summary_ko");
       const eventRow = {

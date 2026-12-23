@@ -149,7 +149,6 @@ export interface ProblemGroup {
   count: number;
   steps: string[];
   items: ProblemItem[];
-  /** Items beyond the requested limit exist. */
   more: boolean;
 }
 

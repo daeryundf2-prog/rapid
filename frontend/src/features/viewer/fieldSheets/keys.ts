@@ -39,6 +39,7 @@ export const HIDDEN_KEYS = new Set([
   "fileDeleted",
   "contentState",
   "markVersion",
+  "namedMail",
 ]);
 
 /** Provenance display order: path · locator/offsets · hashes · parser · decode state. */

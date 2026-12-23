@@ -6,7 +6,6 @@ export function provenanceEntries(row: GridRow | null): Array<[string, string]> 
   if (!row) return [];
   const out: Array<[string, string]> = [];
   // Output-file rows reuse artifactType for their kind (보고 종류 filter): call it 종류 there.
-  // The type of a file or document row is its extension, which the record above names.
   if (row.artifactType && row.ref.collection !== "files" && row.ref.collection !== "docs")
     out.push([
       row.ref.collection === "outputs" ? "종류" : "아티팩트 유형",

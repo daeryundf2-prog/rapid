@@ -127,7 +127,6 @@ function StepTable({
   );
 }
 
-/** The steps of a run that has no plan (written before runs had one). */
 export function StepList({ runId }: { runId: string }) {
   const noResults = useRunWithoutResults(runId);
   const summary = useQuery({

@@ -42,7 +42,6 @@ export const EVIDENCE_TYPES: Array<{ id: EvidenceType; label: string }> = [
 /** Raw/split disk image suffixes (server `core/disk_image.RAW_IMAGE_SUFFIXES`). */
 const RAW_IMAGE_PATH = /\.(dd|raw|img|ima|0{3,4}|0{2,4}1)$/i;
 
-/** The evidence type a picked or typed path names by itself; undefined when it could be several. */
 export function evidenceTypeOf(path: string, folder = false): EvidenceType | undefined {
   if (folder) return "folder";
   if (/\.(e01|ex01)$/i.test(path.trim())) return "e01";

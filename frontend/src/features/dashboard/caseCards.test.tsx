@@ -296,7 +296,6 @@ describe("접수 case cards (Q-X1/Q-X3/Q-X4)", () => {
     expect(within(problemCard).getByText("경고 3 · 알림 22")).toBeTruthy();
     const preview = within(problemCard).getByRole("list", { name: "수집된 행 없음 미리보기" });
     expect(within(preview).getAllByRole("listitem")).toHaveLength(20);
-    // Internal step codes are never on screen, and a group that is shown whole has no 전체 보기.
     expect(problemCard.textContent).toContain("수집기 0");
     expect(problemCard.textContent).not.toContain("artifacts-");
     expect(within(problemCard).getAllByRole("button", { name: /전체 보기/ })).toHaveLength(1);

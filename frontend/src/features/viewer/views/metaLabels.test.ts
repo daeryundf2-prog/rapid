@@ -78,7 +78,6 @@ it("reads the codes of a file record under their own keys, and lists only when e
   expect(metaValueLabel("zip-ooxml", "signature.detected")).toBe("ZIP·Office 문서");
   expect(metaValueLabel(["archive", "hidden"], "attributes")).toBe("보관, 숨김");
   expect(metaValueLabel(["archive", "new-flag"], "attributes")).toBeNull();
-  // The same words found as evidence under another key stay as they are.
   expect(metaValueLabel("deleted", "file_name")).toBeNull();
   expect(metaValueLabel("archive", "name")).toBeNull();
 });

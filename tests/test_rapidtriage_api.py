@@ -1959,7 +1959,7 @@ class RapidTriageApiTests(unittest.TestCase):
             self.assertIn("password", preview_payload["text"])
             self.assertEqual(preview_payload["viewer_metadata"]["parser_version"], "2")
             self.assertIn("source-search", preview_payload["search_url"])
-            self.assertIn("처리 결과 파일의 일부만", preview_payload["viewer_limitations"][0])
+            self.assertIn("미리보기는 읽기 전용", preview_payload["viewer_limitations"][0])
             self.assertEqual(
                 preview_payload["source_viewer_specialization_profile"]["profile_version"],
                 "source-viewer-specialization-v1",
