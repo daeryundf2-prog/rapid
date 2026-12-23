@@ -163,7 +163,7 @@ export function ReportPage() {
               ) : null}
             </li>
             <li data-state={check.unnamed > 0 ? "todo" : "ok"}>
-              <span className="report-check-label">판정자 이름 없는 판정</span>
+              <span className="report-check-label">검토자 이름 없는 판정</span>
               <strong className="report-check-count">{formatCount(check.unnamed)}건</strong>
               {check.unnamed > 0 ? (
                 <>
@@ -171,7 +171,7 @@ export function ReportPage() {
                     {check.unnamedIncluded > 0
                       ? `보고서 포함 항목 중 ${formatCount(check.unnamedIncluded)}건. `
                       : ""}
-                    누가 판정했는지 기록에 이름이 없습니다(보고서 본문에는 판정자가 들어가지 않습니다).
+                    누가 판정했는지 기록에 이름이 없습니다(보고서 본문에는 검토자가 들어가지 않습니다).
                   </span>
                   <a
                     className="report-check-link"

@@ -44,7 +44,7 @@ from tests import crash_log_sandbox  # noqa: F401 - crash reports stay in a temp
 if HAS_FASTAPI:
     from rapidtriage.api.app import create_app
     from rapidtriage.api.app.case_workspace import CaseWorkspace
-    from rapidtriage.api.app.run_problems import classify_warning
+    from rapidtriage.api.app.run_problems import partial_items
 
 TOKEN = "rapidtriage-test-token"
 
@@ -493,40 +493,54 @@ class CaseIntakeApiTests(unittest.TestCase):
         browser = artifacts / "rapidtriage-artifacts-browser.json"
         browser.write_text(json.dumps({"parser_errors": ["History: database disk image is malformed"],
                                        "artifacts": []}), encoding="utf-8")
-        warnings = [
-            {"step": "docs", "level": "warning", "message": "상한/절단 적용 — 결과가 전수가 아님: x"},
-            {"step": "artifacts-recent-files", "level": "warning", "message": "recent-files: 행 단위 절단 10행"},
-            {"step": "artifacts-windows-registry", "level": "warning", "message": "windows-registry: 행 단위 절단 5행"},
-            {"step": "artifacts-email", "level": "notice", "message": "No email artifact rows were collected."},
-        ] + [{"step": f"artifacts-k{i}", "level": "notice", "message": f"No k{i} artifact rows were collected."}
-             for i in range(25)]
+        kinds = ("email", "browser", "p2p")
+        cut = "상한/절단 적용 — 결과가 전수가 아님: summary.fuzzy_text_duplicates_truncated"
+        no_rows = [{"name": f"artifacts-{kind}", "status": "completed", "artifact_count": 0, "warning_level": "notice",
+                    "warning_messages": [f"{kind}: 수집된 행 없음"]} for kind in kinds]
+        steps = [
+            {"name": "docs-extract", "status": "skipped", "disabled_reason": "extraction-disabled"},
+            {"name": "timeline", "status": "failed", "message": "boom", "warning_level": "failed"},
+            {"name": "files", "status": "completed", "warning_level": "warning", "warning_messages": [cut],
+             "cap_disclosures": ["summary.fuzzy_text_duplicates_truncated"]},
+            {"name": "artifacts-browser", "status": "failed_isolated", "parser_error_count": 1, "warning_level": "failed",
+             "warning_messages": ["browser: 파서 오류 1건(나머지 처리는 계속함)."]},
+            {"name": "silent-failure-detector", "status": "failed", "warning_level": "failed",
+             "warning_messages": ["누락 위험 점검 3건 중 확인이 필요한 항목이 2건 있습니다."]},
+            no_rows[0], no_rows[2],
+        ]
+        warnings = [{"step": step["name"], "level": step["warning_level"], "message": message}
+                    for step in steps for message in step.get("warning_messages", [])]
         write_run(
             run_dir, self.evidence_dir,
             outputs={"summary": str(run_dir / "rapidtriage-run-summary.json"), "artifacts_browser": str(browser)},
-            warnings=warnings,
+            warnings=[*warnings, {"step": "docs", "level": "warning", "message": "합성 경고"}],
             silent_failure_detection={"checks": [
                 {"id": "files-scanned", "level": "pass", "message": "ok"},
-                {"id": "eventlog-parsed", "level": "fail", "message": "No event logs parsed", "detail": "n=0"}]},
-            steps=[{"name": "docs-extract", "status": "skipped", "disabled_reason": "extraction-disabled"},
-                   {"name": "timeline", "status": "failed", "message": "boom"},
-                   {"name": "files", "status": "completed"}],
+                {"id": "parser-errors-browser", "level": "failed", "message": "browser: 파서 오류가 있습니다.", "detail": "parser_error_count=1"},
+                {"id": "artifact-yield-eventlog", "level": "warning", "message": "이벤트 로그 파일이 있는데 읽은 기록이 없습니다.",
+                 "detail": "target_count=3, artifact_count=0"}]},
+            steps=steps,
         )
         job = self.store.import_completed_run(run_dir)
         payload = self.client.get(f"/api/runs/{job.run_id}/problems").json()
         groups = {group["reason_id"]: group for group in payload["groups"]}
-        self.assertEqual(payload["total"], 4 + 25 + 1 + 1 + 2)
-        self.assertEqual(groups["row-truncated"]["count"], 2)
-        self.assertEqual(groups["row-truncated"]["label_ko"], "행 단위 절단 (원문 일부만 보존)")
-        self.assertEqual(groups["no-rows"]["count"], 26)
-        self.assertEqual(len(groups["no-rows"]["items"]), 20)
-        self.assertEqual(groups["parser-error"]["items"][0]["step"], "artifacts-browser")
-        self.assertEqual(groups["silent-failure"]["count"], 1)
+        self.assertEqual({reason: group["count"] for reason, group in groups.items()}, {
+            "parser-error": 1, "step-failed": 1, "silent-failure": 1, "limit": 1, "other-warning": 1,
+            "no-rows": 2, "step-skipped": 1,
+        })
+        self.assertEqual(payload["by_level"], {"error": 2, "warning": 3, "notice": 3})
+        self.assertEqual((groups["parser-error"]["items"][0]["step"], groups["parser-error"]["items"][0]["step_label"]),
+                         ("artifacts-browser", "브라우저(캐시·WebCache 포함)"))
         self.assertEqual(groups["step-failed"]["items"][0]["message"], "boom")
-        self.assertEqual(groups["step-skipped"]["items"][0]["message"], "extraction-disabled")
+        self.assertEqual(groups["silent-failure"]["items"][0]["message"],
+                         "이벤트 로그 파일이 있는데 읽은 기록이 없습니다. (대상 파일 3, 산출된 아티팩트 0)")
+        shown = json.dumps([groups[reason]["items"] for reason in ("limit", "no-rows")], ensure_ascii=False)
+        self.assertNotIn("fuzzy_text", shown)
         self.assertEqual(payload["groups"][0]["level"], "error")
+        self.assertEqual(payload["unanalyzed"]["total"], 2)
         full = self.client.get(f"/api/runs/{job.run_id}/problems", params={"reason_id": "no-rows", "limit": 100}).json()
         self.assertEqual([g["reason_id"] for g in full["groups"]], ["no-rows"])
-        self.assertEqual(len(full["groups"][0]["items"]), 26)
+        self.assertEqual(full["unanalyzed"], payload["unanalyzed"])
         bad = self.client.get(f"/api/runs/{job.run_id}/problems", params={"limit": 0})
         self.assertEqual(bad.status_code, 422)
         self.assertIn("개수(limit)", bad.json()["detail"][0]["msg"])
@@ -1132,23 +1146,18 @@ class CaseIntakeApiTests(unittest.TestCase):
 
 class ProblemClassificationTests(unittest.TestCase):
     @unittest.skipUnless(HAS_FASTAPI, "fastapi is required")
-    def test_run_subset10_messages(self) -> None:
+    def test_messages_of_partly_read_data(self) -> None:
         cases = {
             "상한/절단 적용 — 결과가 전수가 아님: summary.size_caps.truncated": "cap-truncated",
             "문서 8건: 크기 상한 초과로 본문 미추출 (too-large)": "size-cap",
             "문서 80건: 비인쇄 문자 비율 초과로 본문 미색인 (binary-rejected)": "binary-rejected",
             "recent-files: 행 단위 절단 10행 — 원문 일부만 보존됨": "row-truncated",
-            "No email artifact rows were collected.": "no-rows",
-            "email: 수집된 행 없음": "no-rows",
-            "cloud-export: 클라우드 내보내기 루트 없음": "input-missing",
-            "mobile-export: 모바일 추출물 없음": "input-missing",
             "synthetic-media: 후보 1104개 중 592개 파일 미선별 (파일 수 상한 512개)": "file-count-cap",
             "eventlog: 표시용 미리보기 절단 33803행 (원본 레코드 값은 보존, 경고 아님)": "preview-truncated",
-            "something else": "other-warning",
         }
-        for message, reason in cases.items():
-            self.assertEqual(classify_warning(message, "warning"), reason, message)
-        self.assertEqual(classify_warning("misc", "notice"), "other-notice")
+        warnings = [{"step": "docs", "message": message} for message in [*cases, "email: 수집된 행 없음"]]
+        found = {item["message"]: item["reason_id"] for item in partial_items({"warnings": warnings})}
+        self.assertEqual(found, cases)
 
 
 class CaseIntakeMigrationTests(unittest.TestCase):

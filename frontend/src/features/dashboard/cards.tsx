@@ -16,7 +16,6 @@ import { formatCount } from "../grid/gridUtils";
 import { stepNameLabel } from "../stages/stepLabels";
 import { formatBytes, partitionLabel } from "../tree/model/evidence";
 import { CardEmpty } from "./Card";
-import { type DisclosureItem, isNotice } from "./disclosures";
 import { evidenceItemCount, type KeywordRow } from "./model";
 
 // --- 케이스 요약 노트 ---------------------------------------------------------
@@ -58,7 +57,7 @@ export function CaseNotesCard({ runId, notes }: { runId: string; notes: CaseNote
 
   return (
     <form className="dash-notes" onSubmit={onSubmit} aria-busy={save.isPending}>
-      <label htmlFor={examinerId}>검사자 이름</label>
+      <label htmlFor={examinerId}>분석관</label>
       <input
         id={examinerId}
         className="dash-input"
@@ -106,9 +105,7 @@ export function CaseNotesCard({ runId, notes }: { runId: string; notes: CaseNote
           저장하지 못했습니다: {save.error instanceof Error ? save.error.message : String(save.error)}
         </p>
       ) : null}
-      <p className="dash-note">
-        검사자 이름과 요약은 케이스 보고서의 분석자·분석 범위가 비어 있을 때 채워집니다.
-      </p>
+      <p className="dash-note">보고서의 분석관과 분석 범위가 비어 있으면 여기 적은 값으로 채웁니다.</p>
     </form>
   );
 }
@@ -286,61 +283,5 @@ export function KeywordCard({
         })}
       </tbody>
     </table>
-  );
-}
-
-// --- 공개 사항 ---------------------------------------------------------------
-
-/** "단계 경고 N건" (+ " · 알림 M건" for notice-level messages: preview-only truncation). */
-function warningsSummary(warnings: RunWarning[]): string {
-  const notices = warnings.filter(isNotice).length;
-  const real = warnings.length - notices;
-  return [real ? `단계 경고 ${formatCount(real)}건` : "", notices ? `알림 ${formatCount(notices)}건` : ""]
-    .filter(Boolean)
-    .join(" · ");
-}
-
-/**
- * 공개 사항 (parser-quality r1): what this run could not do or did not do in full — missing
- * tools, caps, the evidence timezone, acquisition-copy times — plus the step warnings.
- */
-export function DisclosuresCard({ items, warnings }: { items: DisclosureItem[]; warnings: RunWarning[] }) {
-  if (!items.length && !warnings.length) {
-    return (
-      <CardEmpty title="공개 사항">
-        이 처리 작업의 요약에는 공개 사항이 없습니다 (이전 버전에서 처리한 처리 작업일 수 있습니다).
-      </CardEmpty>
-    );
-  }
-  return (
-    <div className="dash-disclosures" data-testid="disclosures-card">
-      {items.length ? (
-        <dl className="dash-disclosure-list">
-          {items.map((item) => (
-            <div key={item.id} className="dash-disclosure" data-tone={item.tone}>
-              <dt>
-                <ToneChip tone={item.tone === "warn" ? "warn" : ""}>{item.label}</ToneChip>
-              </dt>
-              <dd>{item.text}</dd>
-            </div>
-          ))}
-        </dl>
-      ) : null}
-      {warnings.length ? (
-        <details className="dash-details">
-          <summary>{warningsSummary(warnings)}</summary>
-          <ul className="dash-issues">
-            {warnings.slice(0, 100).map((warning, index) => (
-              // biome-ignore lint/suspicious/noArrayIndexKey: static read-only list
-              <li key={index} data-level={warning.level || undefined}>
-                <span className="mono">{warning.step ? stepNameLabel(String(warning.step)) : ""}</span>{" "}
-                {isNotice(warning) ? "(알림) " : ""}
-                {String(warning.message ?? "")}
-              </li>
-            ))}
-          </ul>
-        </details>
-      ) : null}
-    </div>
   );
 }

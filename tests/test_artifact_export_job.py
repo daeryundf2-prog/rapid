@@ -113,8 +113,8 @@ class ArtifactExportJobTests(unittest.TestCase):
                         self.assertIn("2건", title[0])
                         self.assertNotIn("_private", headers)
                         self.assertIn("matched_rules", headers)
-                        self.assertEqual(first[headers.index("경로")], "first.txt")
-                        self.assertEqual(second[headers.index("경로")], "second.txt")
+                        self.assertEqual(first[headers.index("증거 경로")], "first.txt")
+                        self.assertEqual(second[headers.index("증거 경로")], "second.txt")
                         self.assertIsNone(first[headers.index("matched_rules")])
                         self.assertIn("synthetic-hit", second[headers.index("matched_rules")])
                 cover = {row[0]: row[1] for row in workbook["표지"].values}

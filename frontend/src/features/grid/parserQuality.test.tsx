@@ -239,7 +239,7 @@ describe("docs collection (every document, 일치만 toggle)", () => {
     expect(all).not.toContain("matched=");
     expect(matched).not.toContain("all=");
     expect(matched).not.toContain("matched=");
-    expect(unmatched).toContain("all=1&matched=0");
+    expect(unmatched).toContain("all=1&order=documents-first&matched=0");
   });
 
   it("renders a results-only page (candidates omitted as []) as ordinary grid rows", async () => {

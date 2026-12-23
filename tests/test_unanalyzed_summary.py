@@ -47,7 +47,7 @@ class BuildUnanalyzedSummaryTests(unittest.TestCase):
         self.assertEqual(len(result["groups"]), 1)
         partial = result["groups"][0]
         self.assertEqual(partial["reason_id"], "parser-partial")
-        self.assertEqual(partial["label_ko"], "일부만 해석한 파서")
+        self.assertEqual(partial["label_ko"], "일부만 읽은 자료")
         self.assertEqual(partial["count"], 8)
         # WHY: evidence of which limit was hit comes from each merged reason's own label_ko.
         self.assertEqual(

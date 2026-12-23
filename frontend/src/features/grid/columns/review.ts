@@ -2,6 +2,7 @@ import { fetchReviewRows, type RawRow } from "../../../api/collections";
 import type { GridRow } from "../../../contracts/collection";
 import { shownName } from "../../../state/evidenceView";
 import { formatGridTime, formatMinute } from "../../../utils/time";
+import { artifactTypeLabel } from "../../filters/typeLabels";
 import { reviewerLabel, undoText } from "../../review/author";
 import {
   type BoardTimeKind,
@@ -69,18 +70,9 @@ export function noteFirstLine(note: string): string {
 /** 출처 of a mark: "타임라인", "파일", "아티팩트: browser-history" … */
 function boardSource(collection: string, targetType: string, targetKind: string | null): string {
   const base = COLLECTION_LABELS[collection] ?? TARGET_TYPE_LABELS[targetType] ?? "";
-  return base === "아티팩트" && targetKind ? `${base}: ${targetKind}` : base;
+  return base === "아티팩트" && targetKind ? (artifactTypeLabel(targetKind) ?? targetKind) : base;
 }
 
-/**
- * A case-DB review mark (GET /review-map). The ref carries the case-db id and
- * `fields.targetType`, so re-marking on the board posts the row id directly;
- * `pointer`/`sourceCommand` keep the run-output locator for "같은 출처" jumps. The mark's own
- * facts ride in `fields` (F12/F13/F14): 판정자 / 판정 시각 are who set the current verdict and when
- * (`status_by` / `status_at`, P2-1; empty when the mark has no verdict), apart from whoever last
- * changed a note, tag or the report flag (`lastBy` / `markUpdatedAt`); `markVersion` is what a
- * write from the board expects.
- */
 function mapCaseDbMark(raw: RawRow, index: number) {
   const targetType = str(raw.target_type);
   const targetId = str(raw.target_id);
@@ -219,18 +211,13 @@ export function hasVerdict(row: GridRow): boolean {
   return row.reviewStatus !== null && row.reviewStatus !== "include-in-report";
 }
 
-/** 판정자 cell text: who set the verdict ("이름 없음" when nobody is named); "" for a mark without one. */
 export function decidedByText(row: GridRow): string {
   return hasVerdict(row) ? reviewerLabel(fieldStr(row, "reviewer")) : "";
 }
 
-/**
- * "판정자 김철수, 마지막 변경 이영희 2026-11-27 13:02 KST, 처음 기록 2026-11-27 12:28 KST, 바뀐 횟수 3" —
- * the mark's history at a glance; the last change is named apart from the verdict (P2-1).
- */
 export function reviewerTooltip(row: GridRow): string {
   const by = decidedByText(row);
-  const parts = [by ? `판정자 ${by}` : "판정 없음"];
+  const parts = [by ? `검토자 ${by}` : "판정 없음"];
   if (by && typeof row.fields.undoneVersion === "number") {
     const restoredVersion = row.fields.restoredVersion;
     parts.push(
@@ -255,10 +242,6 @@ export function reviewerTooltip(row: GridRow): string {
   return parts.join(", ");
 }
 
-/**
- * 검토 보드 column priority (narrow panes): 대상 and its 판정 always; then 보고서, 사건 시각, 판정 시각,
- * 판정자, 출처, 경로; 메모 and 태그 give their width back first (390 keeps 판정 · 대상).
- */
 const REVIEW_PRIORITY = [
   "title",
   "review",
@@ -310,7 +293,7 @@ export const reviewCollection: CollectionDef = {
       (r) => fieldStr(r, "decidedAt"),
       { minWidth: 128, zoneInHeader: true, filterKind: "time", format: decidedAtText },
     ),
-    col.field("reviewer", "판정자", 104, ["analysis", "compact", "source"], decidedByText, {
+    col.field("reviewer", "검토자", 104, ["analysis", "compact", "source"], decidedByText, {
       render: (r) => boardReviewerCell(decidedByText(r)),
       tooltip: reviewerTooltip,
     }),

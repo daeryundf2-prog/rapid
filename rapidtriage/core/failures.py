@@ -236,7 +236,7 @@ def partial_result_failure(tasks: Sequence[Mapping[str, object]]) -> Failure:
         else "일부 단계를 끝까지 처리하지 못해 결과가 일부만 있습니다."
     )
     if tasks and all(task.get("requested_by") for task in tasks):
-        action = "검사관이 멈춘 단계입니다. 그 결과가 필요하면 같은 증거로 처리 작업을 추가하세요."
+        action = "사용자가 멈춘 단계입니다. 그 결과가 필요하면 같은 증거로 처리 작업을 추가하세요."
     else:
         action = (
             "처리 화면의 ‘처리 문제’에서 이유를 확인하고, 원인을 없앤 뒤 같은 증거로 처리 작업을 추가하세요. "

@@ -1,13 +1,17 @@
 import type { GridRow } from "../../../../contracts/collection";
+import { artifactTypeLabel } from "../../../filters/typeLabels";
 import { metaLabel } from "../metaLabels";
 
 export function provenanceEntries(row: GridRow | null): Array<[string, string]> {
   if (!row) return [];
   const out: Array<[string, string]> = [];
   // Output-file rows reuse artifactType for their kind (보고 종류 filter): call it 종류 there.
-  if (row.artifactType)
-    out.push([row.ref.collection === "outputs" ? "종류" : "아티팩트 유형", row.artifactType]);
-  if (row.provider) out.push(["수집기(provider)", row.provider]);
+  if (row.artifactType && row.ref.collection !== "files" && row.ref.collection !== "docs")
+    out.push([
+      row.ref.collection === "outputs" ? "종류" : "아티팩트 유형",
+      artifactTypeLabel(row.artifactType) ?? row.artifactType,
+    ]);
+  if (row.provider) out.push(["수집기", row.provider]);
   const record = row.fields.artifact_record;
   if (record && typeof record === "object") {
     for (const [key, value] of Object.entries(record as Record<string, unknown>)) {

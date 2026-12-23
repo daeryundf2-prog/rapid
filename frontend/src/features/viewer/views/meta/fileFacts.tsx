@@ -76,12 +76,7 @@ export function ValidationFacts({ preview, metadata }: FileFactsProps) {
   const status = preview?.viewer_metadata?.preview_status;
   return (
     <dl className="viewer-dl">
-      {status ? (
-        <Fact term="미리보기">
-          {PREVIEW_STATUS[status] ?? status}
-          {preview?.viewer_metadata?.parser ? ` (${preview.viewer_metadata.parser})` : ""}
-        </Fact>
-      ) : null}
+      {status ? <Fact term="미리보기">{PREVIEW_STATUS[status] ?? status}</Fact> : null}
       <Fact term="해시 상태">{metadata?.hash_status === "computed" ? "계산됨" : "미계산"}</Fact>
     </dl>
   );

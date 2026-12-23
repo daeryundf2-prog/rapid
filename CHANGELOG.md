@@ -555,6 +555,15 @@
   인용, 목록 CSV, 보고서 초안도 같은 경로를 씁니다. 추출한 파일이 이 PC의 어디에 있는지는 메타 탭의 추출 사본 위치에서 봅니다.
   결과 파일에 저장되는 경로와 번호는 그대로입니다. 파일 목록의 삭제 전 경로 열은 경로 열과 같아져 없앴습니다.
 - 보고서 내보내기 창은 분석관 이름을 미리 채우고, 끝나면 닫힙니다. 만든 파일은 내보내기 이력에 표시됩니다.
+- 처리 중 생긴 오류, 경고, 한계는 처리 화면의 처리 문제 한 곳에 한 번씩만 나오고, 보고서와 같은 문장으로 적습니다. 첫 화면과
+  접수 화면의 먼저 할 일은 같은 건수를 쓰고 그 목록으로 갑니다. 접수 화면의 공개 사항 카드는 이 목록으로 옮겨 없앴습니다.
+- 문서 목록은 메일과 문서(DOCX, HWP, PDF, XLSX 등)를 먼저, 텍스트와 로그를 뒤에 보여 줍니다. 건수는 그대로입니다.
+  API는 `/docs?order=documents-first`를 더했고, 주지 않으면 이전 순서입니다.
+- 전체 아티팩트 엑셀의 첫 열은 증거 경로이고, 이 PC의 추출 사본 위치는 마지막 열입니다. 고른 행을 추출한 목록 파일에는
+  `evidence_path`를 더했습니다.
+- 케이스 만들기의 마지막 단계는 모드, 출력 폴더, 읽기 전용, 증거 표만 보여 주고 처리 그룹과 입력 종류는 고급 옵션에 둡니다.
+  찾아보기는 드라이브 목록에서 시작하고, 증거 종류는 고른 파일에 맞춰 바뀝니다.
+- 메타 탭의 항목 이름과 값, 뷰어의 한계 안내를 한국어로 적습니다. 콘솔 전체에서 분석관과 검토자라는 말만 씁니다.
 - 문서 검색과 문서 목록에 DOCM, DOTX, DOT, XLSM, XLT, PPTM, PPSX, PPS, HWT가 들어갑니다. XLSB와 NXL은 본문을 읽지 않는다는
   표시와 함께 목록에 나옵니다.
 - A run writes `rapidtriage-docs-index.json` only with `rapidtriage run --docs-index`
@@ -574,7 +583,7 @@
   and a carved file whose signature or length matched is `partial`. `validated_missing` says in
   Korean what is absent.
 - The console shows less at once. 접수 leads with 먼저 할 일, 브리핑 and 사건 개요, then the
-  case cards (공개 사항, 증거 소스, 케이스 요약 노트 and 키워드 일치 start folded), and its header
+  case cards (증거 소스, 케이스 요약 노트 and 키워드 일치 start folded), and its header
   links the number of processing warnings to 처리. 처리 lists what went wrong before the plan and
   folds a plan whose every task finished; a failed, partial or cancelled task keeps it open.
   보고 is one page without a left panel, and 내보내기 이력 lists every file in the run's output
@@ -1376,6 +1385,8 @@
   bounds stay inside the histogram's 1980–2100 window, and the media-image artifact JSON
   records the default hash profile.
 
+- 파일 후보로 뽑히지 않은 삭제 파일도 관련 있음, 제외, 재검토로 표시할 수 있습니다. 검토 보드와 보고 화면은 메일과 흔적을 저장 파일
+  이름 대신 제목으로, 시각과 함께 적습니다.
 - Third integration review (rvf-215b) follow-ups: an XLSX whose workbook index
   (`xl/workbook.xml` or `xl/_rels/workbook.xml.rels`) is malformed, declares a DTD, uses
   an unknown encoding, fails its CRC, has a damaged LZMA stream, or carries an unsupported

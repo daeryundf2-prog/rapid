@@ -40,7 +40,7 @@ export { disambiguatedRunNames, ProcessPanel, runNameParts } from "./ProcessPane
 
 export { stepNameLabel, stepStatusLabel } from "./stepLabels";
 
-// WHY: processing quality is not evidence; 처리 문제 and 처리 설정 스냅샷 moved here off the 접수 first screen.
+// WHY: processing quality is not evidence; 처리 문제 and 처리 설정 moved here off the 접수 first screen.
 function RunProblemsSection({ runId }: { runId: string }) {
   const problems = useQuery({
     queryKey: ["run-problems", runId],
@@ -84,7 +84,7 @@ function RunSettingsSection({ runId }: { runId: string }) {
       aria-labelledby="process-snapshot-title"
       data-testid="process-snapshot"
     >
-      <h3 id="process-snapshot-title">처리 설정 스냅샷</h3>
+      <h3 id="process-snapshot-title">처리 설정</h3>
       {snapshot.isPending ? (
         <CardLoading />
       ) : snapshot.isError || !snapshot.data ? (
@@ -120,7 +120,7 @@ export function ProcessPage() {
   const elapsed = run ? elapsedOf(run, now) : "—";
   const runStatus = normalizeRunStatus(run?.status);
   const active = isRunActive(run);
-  const errors = run?.progress?.error_count ?? run?.problem_counts?.error;
+  const errors = active ? (run?.progress?.error_count ?? undefined) : undefined;
   const retryable = RETRYABLE_RUN_STATUSES.has(runStatus);
   return (
     <section className="stage-page" aria-labelledby="process-run-title" data-testid="process-page">
@@ -226,7 +226,7 @@ export function ProcessPage() {
           처리 계획을 불러오지 못했습니다: {plan.error.message}
         </p>
       ) : null}
-      <StepList runId={runId} planned={Boolean(plan.data) || plan.isLoading} />
+      {plan.data || plan.isLoading ? null : <StepList runId={runId} />}
       <section aria-labelledby="process-analyses-heading">
         <h3 id="process-analyses-heading">추가 분석</h3>
         {unavailable ? <p className="analysis-desc">이 서버는 분석 작업을 지원하지 않습니다.</p> : null}

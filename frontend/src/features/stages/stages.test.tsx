@@ -370,9 +370,8 @@ describe("검토 / 보고 stages (Q-IA-5)", () => {
     // F12: a 판정 nobody made is not offered (재검토 0); 보고서 포함 counts include_in_report.
     expect(within(statuses).queryByRole("link", { name: /재검토/ })).toBeNull();
     expect(within(statuses).getByRole("link", { name: /보고서 포함/ }).textContent).toContain("1");
-    // 판정자 filter: the people who set a verdict (no name → 이름 없음), as a cf= column filter;
     // the two bookmark-only marks have no verdict to attribute (P2-1).
-    const reviewers = await screen.findByRole("list", { name: "판정자" });
+    const reviewers = await screen.findByRole("list", { name: "검토자" });
     const unnamed = within(reviewers).getByRole("link", { name: /이름 없음/ });
     expect(unnamed.textContent).toContain("1");
     expect(unnamed.getAttribute("href")).toContain("cf=reviewer");
@@ -477,12 +476,11 @@ describe("검토 / 보고 stages (Q-IA-5)", () => {
     expect(screen.getByTestId("report-check-left-out").textContent).toContain("1건");
     // X4: inclusion only by an explicit action that names the count.
     expect(screen.getByRole("button", { name: "관련 있음 1건 보고서에 포함" })).toBeTruthy();
-    expect(checklist.textContent).toContain("판정자 이름 없는 판정1건");
+    expect(checklist.textContent).toContain("검토자 이름 없는 판정1건");
     const preview = screen.getByRole("table", { name: "보고서에 들어갈 항목" });
     expect(preview.textContent).toContain("browser-history https://bank.example.test/account");
     expect(preview.textContent).not.toContain("Artifact event:");
-    // P3-5: the preview carries what the report carries: the stored verdict, no 판정자 column.
-    expect(within(preview).queryByRole("columnheader", { name: "판정자" })).toBeNull();
+    expect(within(preview).queryByRole("columnheader", { name: "검토자" })).toBeNull();
     expect(preview.textContent).not.toContain("김검사");
     expect(preview.textContent).toContain("관련 있음");
     expect(preview.textContent).toContain("송금 직전");

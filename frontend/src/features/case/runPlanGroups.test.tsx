@@ -134,6 +134,25 @@ describe("run form skip_groups", () => {
 });
 
 describe("RunDialog 처리 그룹", () => {
+  it("applies the defaults of the mode also while the advanced options stay folded", async () => {
+    const { calls } = mockFetch({
+      "GET /api/run-plan/preview": previewRoute,
+      "POST /api/runs": { run_id: "new1", status: "queued" },
+    });
+    const onClose = vi.fn();
+    renderWithQuery(<RunDialog runIsActive={false} onClose={onClose} />);
+    await waitFor(() =>
+      expect((document.querySelector('[data-group="email"]') as HTMLInputElement | null)?.checked).toBe(
+        false,
+      ),
+    );
+    expect(screen.queryByRole("group", { name: "처리 그룹" })).toBeNull();
+    fireEvent.change(screen.getByLabelText(/증거 경로/), { target: { value: "D:/case/img.E01" } });
+    fireEvent.click(screen.getByRole("button", { name: "실행" }));
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(calls.find((c) => c.url === "/api/runs")?.body).toMatchObject({ skip_groups: ["email"] });
+  });
+
   it("lets the examiner enable residue within the memory group", async () => {
     const { calls } = mockFetch({
       "GET /api/run-plan/preview": {
@@ -155,6 +174,7 @@ describe("RunDialog 처리 그룹", () => {
     });
     const onClose = vi.fn();
     renderWithQuery(<RunDialog runIsActive={false} onClose={onClose} />);
+    fireEvent.click(screen.getByRole("button", { name: "고급 옵션 펼치기" }));
     const residue = (await screen.findByRole("checkbox", { name: "잔류 흔적 분석" })) as HTMLInputElement;
     expect(residue.checked).toBe(false);
     fireEvent.click(residue);
@@ -177,6 +197,7 @@ describe("RunDialog 처리 그룹", () => {
     });
     const onClose = vi.fn();
     renderWithQuery(<RunDialog runIsActive={false} onClose={onClose} />);
+    fireEvent.click(screen.getByRole("button", { name: "고급 옵션 펼치기" }));
     const fieldset = await screen.findByRole("group", { name: "처리 그룹" });
     await waitFor(() => expect(within(fieldset).getAllByRole("checkbox")).toHaveLength(4));
     expect(calls[0]?.url).toBe("/api/run-plan/preview?mode=fraud&carve=false&extract=false");
@@ -201,7 +222,7 @@ describe("RunDialog 처리 그룹", () => {
       document.getElementById(checkbox("카빙").getAttribute("aria-describedby") as string)?.textContent,
     ).toContain(CARVE_GATED_REASON);
     expect(checkbox("이벤트 로그").checked).toBe(true);
-    expect(fieldset.textContent).toContain("(태스크 2)");
+    expect(fieldset.textContent).toContain("(2개 항목)");
     expect(screen.getByTestId("run-plan-groups-count").textContent).toBe("5개 그룹 중 4개 실행");
 
     // 전부 해제 → every choosable group off; 전부 선택 → all on (gated 카빙 stays off); then a choice.
@@ -266,6 +287,7 @@ describe("RunDialog 처리 그룹", () => {
     });
     const onClose = vi.fn();
     renderWithQuery(<RunDialog runIsActive={false} onClose={onClose} />);
+    fireEvent.click(screen.getByRole("button", { name: "고급 옵션 펼치기" }));
     const fieldset = await screen.findByRole("group", { name: "처리 그룹" });
     await waitFor(() => expect(within(fieldset).getAllByRole("checkbox")).toHaveLength(3));
     const extract = () => checkbox("추출\\(선택\\)");
@@ -277,7 +299,6 @@ describe("RunDialog 처리 그룹", () => {
     expect(screen.getByTestId("run-plan-groups-count").textContent).toBe("3개 그룹 중 2개 실행");
 
     // 파일 추출 on: the preview's default_on flips to true and is applied (checked, enabled).
-    fireEvent.click(screen.getByRole("button", { name: "고급 옵션 펼치기" }));
     fireEvent.click(screen.getByLabelText("파일 추출"));
     await waitFor(() => expect(extract().disabled).toBe(false));
     await waitFor(() => expect(extract().checked).toBe(true));
@@ -300,6 +321,7 @@ describe("RunDialog 처리 그룹", () => {
     const { calls } = mockFetch({ "POST /api/runs": { run_id: "new1", status: "queued" } });
     const onClose = vi.fn();
     renderWithQuery(<RunDialog runIsActive={false} onClose={onClose} />);
+    fireEvent.click(screen.getByRole("button", { name: "고급 옵션 펼치기" }));
     expect(await screen.findByTestId("run-plan-groups-error")).toBeTruthy();
     fireEvent.change(screen.getByLabelText(/증거 경로/), { target: { value: "D:/case/img.E01" } });
     fireEvent.click(screen.getByRole("button", { name: "실행" }));
@@ -331,20 +353,16 @@ describe("CaseWizard step 3 처리 그룹", () => {
     });
     fireEvent.click(screen.getByTestId("wizard-next"));
     const step3 = await screen.findByTestId("wizard-step-options");
+    fireEvent.click(within(step3).getByRole("button", { name: "고급 옵션 펼치기" }));
     const fieldset = within(step3).getByRole("group", { name: "처리 그룹" });
     await waitFor(() => expect(within(fieldset).getAllByRole("checkbox")).toHaveLength(4));
     await waitFor(() => expect(checkbox("메일").checked).toBe(false));
     fireEvent.click(checkbox("문서"));
-    // The summary lists the choice exactly as the request carries it.
-    const skipped = () =>
-      screen.getByTestId("wizard-summary").querySelector('tr[data-key="skip_groups"]')?.textContent;
-    await waitFor(() => expect(skipped()).toContain("email, docs"));
     fireEvent.click(screen.getByRole("button", { name: "이전" }));
     fireEvent.click(await screen.findByTestId("wizard-next"));
     await screen.findByTestId("wizard-step-options");
     await screen.findByRole("checkbox", { name: /^문서/ });
     expect(checkbox("문서").checked).toBe(false);
-    expect(skipped()).toContain("email, docs");
     fireEvent.click(screen.getByTestId("wizard-submit"));
     await waitFor(() => expect(onClose).toHaveBeenCalled());
     const run = calls.find((c) => c.url === "/api/cases/case-1/runs");

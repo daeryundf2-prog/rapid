@@ -5,13 +5,13 @@ import type { CanonicalCounts, RunTree } from "../../api/runs";
 import { sealState } from "../case/integrity";
 import { buildTreeModel } from "../tree/model";
 import type { TimelineHistogramPayload } from "../views/histogram";
+import { figureColumns } from "./Overview";
 import {
   activityBars,
   evidenceBriefing,
   isEmptyRun,
   planTaskStates,
   problemCount,
-  processingErrors,
   questionCards,
   relevantNotInReport,
   todoItems,
@@ -94,13 +94,13 @@ describe("먼저 할 일 (F7)", () => {
     expect(items.map((item) => item.id)).toEqual(["hash", "problems", "indicators", "report-gap"]);
     expect(items[0]?.text).toBe("증거 1건의 해시를 검증하지 않았습니다");
     expect(items[0]?.action).toBe("검증");
-    expect(items[1]?.text).toBe("처리 오류 5건이 있습니다");
+    expect(items[1]?.text).toBe("처리 문제를 확인하세요: 오류 5 · 경고 26");
     expect(items[1]?.action).toBe("처리 화면에서 보기");
     expect(items[2]?.text).toBe("판정하지 않은 지표 후보 38건");
     expect(items[3]?.text).toBe("관련 있음 1건이 보고서에 포함되지 않았습니다");
   });
 
-  it("drops briefing lines routed to 처리 (the one 처리 오류 to-do says it) and keeps evidence lines", () => {
+  it("drops briefing lines routed to 처리 (the one 처리 문제 to-do says it) and keeps evidence lines", () => {
     const lines = evidenceBriefing([
       { severity: "경고", text: "처리 오류 3건", route: { collection: "process" } },
       {
@@ -188,12 +188,12 @@ describe("먼저 할 일 (F7)", () => {
     expect(cancelled).toContain("지표 후보와 보고서 포함은 세지 않았습니다");
   });
 
-  it("is empty when nothing applies (hashing, matched, computed, no seal, warnings and notices only, all reviewed)", () => {
+  it("is empty when nothing applies (hashing, matched, computed, no seal, notices only, all reviewed)", () => {
     for (const status of ["hashing", "matched", "computed"]) {
       expect(
         todoItems({
           seal: sealState([evidence(status)]),
-          problems: problems({ warning: 26, notice: 4 }),
+          problems: problems({ notice: 4 }),
           indicators: 1,
           marks: [mark({ collection: "indicators", status: "excluded" })],
         }),
@@ -204,11 +204,16 @@ describe("먼저 할 일 (F7)", () => {
     );
   });
 
-  it("counts processing errors only (warnings and notices stay on the 처리 stage) and verdict marks only", () => {
-    expect(processingErrors(problems({ error: 2, warning: 3, notice: 9 }))).toBe(2);
-    expect(processingErrors(problems({ warning: 3, notice: 9, failed: 3 }))).toBe(0);
-    expect(processingErrors(undefined)).toBe(0);
-    const mixed = { reason_id: "no-rows", label_ko: "", level: "warning", count: 35, steps: [], items: [] };
+  it("counts problems by level as the server does, not by group", () => {
+    const mixed = {
+      reason_id: "no-rows",
+      label_ko: "",
+      level: "warning",
+      count: 35,
+      steps: [],
+      items: [],
+      more: false,
+    };
     expect(problemCount({ ...problems({ warning: 1, notice: 34 }), groups: [mixed] }, "warning")).toBe(1);
   });
 });
@@ -506,4 +511,14 @@ describe("날짜별 활동 (F6)", () => {
     expect(activity.total).toBe(1);
     expect(activity.bars.reduce((sum, bar) => sum + bar.count, 0)).toBe(1);
   });
+});
+
+it("fills the rows of the overview evenly, without one tile left over", () => {
+  const columns = (tiles: number, key: string) =>
+    (figureColumns(tiles) as Record<string, number>)[key] as number;
+  for (const key of ["--wide", "--middle"])
+    for (let tiles = 2; tiles <= 10; tiles += 1)
+      expect(tiles % columns(tiles, key), `${key} ${tiles}`).not.toBe(1);
+  expect(columns(6, "--middle")).toBe(6);
+  expect(columns(1, "--wide")).toBe(1);
 });

@@ -10,11 +10,11 @@ import {
   listEvidence,
 } from "../../api/cases";
 import { ApiError } from "../../api/client";
+import { setReviewer, useReviewerName } from "../review/author";
 import { navigate } from "../tree/adapter";
 import { messageOf } from "./messageOf";
 import { NO_APPLIED_RUN_PLAN } from "./RunPlanGroupsField";
 import { caseRunBody, caseRunFormReason, DEFAULT_RUN_FORM, type RunForm, validateRunForm } from "./runForm";
-import { summarizeRunRequest } from "./runSummary";
 import { OUTPUT_BLOCKED_REASON, useOutputCheck } from "./useOutputCheck";
 import {
   type CaseInfoForm,
@@ -135,8 +135,6 @@ export function useCaseWizard({
         runReason ??
         outputDirReason(runForm.outputDir, toRun.length) ??
         (output.verdict?.level === "block" ? OUTPUT_BLOCKED_REASON : undefined));
-  const previewBody = caseRunBody(runForm, "");
-  const summary = summarizeRunRequest(previewBody as unknown as Record<string, unknown>);
 
   const setRun = <K extends keyof RunForm>(key: K, value: RunForm[K]) =>
     setRunForm((f) => ({ ...f, [key]: value }));
@@ -155,6 +153,8 @@ export function useCaseWizard({
         const created = await createCase(caseBody(info));
         state.caseId = created.case_id;
         state.caseNumber = created.case_number;
+        // WHY: the examiner of the case sets the verdicts too; a name given once is not asked for again at the first mark.
+        if (info.examiner.trim() && !useReviewerName.getState().name) setReviewer(info.examiner);
         setProgress({ ...state });
       }
       const caseId = state.caseId as string;
@@ -271,7 +271,6 @@ export function useCaseWizard({
     setAdvanced,
     toRun,
     registerOnly,
-    summary,
     output: output.verdict,
   };
 }

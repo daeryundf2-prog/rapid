@@ -28,7 +28,7 @@ const FIELDS: Record<string, { label: string; format: (value: unknown) => string
     label: "처리 모드",
     format: (v) => {
       const mode = RUN_MODES.find((m) => m.id === v);
-      return mode ? `${mode.label} (${mode.id})` : String(v ?? "—");
+      return mode ? mode.label : String(v ?? "—");
     },
   },
   input_kind: {
@@ -91,8 +91,7 @@ const FIELDS: Record<string, { label: string; format: (value: unknown) => string
   },
 };
 
-/** Keys never shown: the evidence path is its own row, `wait` is transport only. */
-const SKIPPED = new Set(["root", "wait", "evidence_citation_id"]);
+const SKIPPED = new Set(["root", "wait", "evidence_citation_id", "approved_root", "approved_inputs"]);
 
 /** One row per request key, in the order of FIELDS (unknown keys last, raw). */
 export function summarizeRunRequest(request: Record<string, unknown> | null | undefined): SummaryRow[] {

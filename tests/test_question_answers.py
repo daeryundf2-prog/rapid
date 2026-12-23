@@ -13,6 +13,7 @@ pytest.importorskip("fastapi")
 from fastapi.testclient import TestClient
 
 from rapidtriage.api.app import create_app
+from rapidtriage.api.app.pagination import docs_page
 from rapidtriage.core.docs import run_docs_search
 from rapidtriage.core.docs.formats import LISTED_DOC_EXTS
 from rapidtriage.core.files.categories import CATEGORY_RULES
@@ -207,3 +208,12 @@ def test_a_file_extracted_twice_is_one_deleted_file() -> None:
         }
     )
     assert {name: list(at) for name, at in found.items()} == {"candidates": [1], "inventory": [0, 1]}
+
+
+def test_written_documents_and_mail_come_before_text_and_log_files() -> None:
+    kinds = {"a": ("log", "2026-05-01"), "b": ("docx", "2024-01-01"), "c": ("txt", "2026-06-01"), "d": ("pst", "2025-01-01"), "e": ("html", "2026-07-01")}
+    payload = {"candidates": [{"path": name, "kind": kind, "modified_at": when} for name, (kind, when) in kinds.items()], "results": []}
+    page = docs_page(payload, all_candidates=True, documents_first=True, offset=0, limit=10)
+    assert [(row["path"], row["record_index"]) for row in page["candidates"]] == [("d", 3), ("b", 1), ("e", 4), ("c", 2), ("a", 0)]
+    unordered = docs_page(payload, all_candidates=True, offset=0, limit=10)
+    assert [row["path"] for row in unordered["candidates"]] == ["a", "b", "c", "d", "e"]

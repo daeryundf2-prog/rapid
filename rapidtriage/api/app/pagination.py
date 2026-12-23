@@ -8,6 +8,7 @@ from pathlib import Path
 from fastapi import HTTPException
 
 from ...core.artifact_profiles import payload_record_count
+from ...core.docs.formats import HTML_EXTS, TEXT_EXTS
 from .constants import (
     PAGINATION_CURSOR_REPORT_GRADE_VALIDATION_PLAN_VERSION,
     PAGINATION_TRUSTED_DIFF_BLOCKER_78,
@@ -561,11 +562,21 @@ def _doc_is_matched(row: object, result_paths: frozenset[str]) -> bool:
 DOCS_MATCHED_REQUIRES_ALL = "matched=0 필터는 all=1이 필요합니다 (기본 목록은 키워드 적중 results만 반환합니다)"
 
 
+_PLAIN_KINDS = TEXT_EXTS - {"csv", "tsv"}
+_PAGE_KINDS = HTML_EXTS | {"csv", "tsv"}
+
+
+def _reading_rank(row: object) -> int:
+    kind = str(row.get("kind") or "").lower() if isinstance(row, Mapping) else ""
+    return 2 if kind in _PLAIN_KINDS else 1 if kind in _PAGE_KINDS else 0
+
+
 def docs_page(
     payload: Mapping[str, object],
     *,
     all_candidates: bool = False,
     matched: bool | None = None,
+    documents_first: bool = False,
     offset: int,
     limit: int,
     cursor: str | None = None,
@@ -578,7 +589,9 @@ def docs_page(
     ``all=1``). ``all_candidates=True``: pages ``candidates`` (every document
     the docs step saw, each with ``record_index`` = position in the docs
     output ``candidates``, ``matched`` and ``text_status``), optionally
-    filtered by ``matched``. Every view reports ``candidate_count`` and
+    filtered by ``matched``; ``documents_first`` puts written documents and mail
+    before tables and pages, and those before text and log files, each the
+    newest first. Every view reports ``candidate_count`` and
     ``matched_count``.
     """
     candidates = payload.get("candidates")
@@ -598,6 +611,9 @@ def docs_page(
         for index, row in enumerate(candidates)
         if matched is None or _doc_is_matched(row, result_paths) == matched
     ]
+    if documents_first:
+        indexed.sort(key=lambda row: str(row.get("modified_at") or "") if isinstance(row, Mapping) else "", reverse=True)
+        indexed.sort(key=_reading_rank)
     view = {**payload, "candidates": indexed}
     if limit <= 0:
         view.update(counts)

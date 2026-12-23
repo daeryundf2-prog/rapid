@@ -5,11 +5,18 @@ from pathlib import Path
 
 import pytest
 
+from rapidtriage.core.artifact_export import (
+    EVIDENCE_PATH_KEY,
+    infer_header_pairs,
+    rows_with_evidence_paths,
+    with_evidence_paths,
+)
 from rapidtriage.core.evidence_display import EvidenceDisplay
 from rapidtriage.core.extraction_failures.deleted_listing import (
     SOURCE_MFT,
     write_deleted_log,
 )
+from rapidtriage.core.report_items import record_heading
 
 
 def image_run(tmp_path: Path) -> tuple[dict[str, object], Path]:
@@ -96,3 +103,20 @@ def test_the_console_view_names_every_recovered_copy_once(tmp_path: Path) -> Non
         },
     }
     json.dumps(view)
+
+
+def test_the_workbook_names_the_evidence_first_and_this_computer_last() -> None:
+    stored = "D:\\out\\_disk_image\\filesystem\\Users\\kim\\a.docx"
+    display = EvidenceDisplay("kim.dd", ("D:\\out\\_disk_image\\filesystem",), "D:\\out\\_disk_image")
+    pairs = with_evidence_paths(infer_header_pairs({"path": "", "name": "", "timestamp_utc": ""}), extracted=True)
+    assert [header for _, header in pairs] == ["증거 경로", "시각(UTC)", "이름", "추출 사본 위치"]
+    assert with_evidence_paths([("path", "경로")], extracted=False)[-1] == ("path", "이 PC의 위치")
+    [row] = rows_with_evidence_paths([{"path": stored, "name": "a.docx", "details": {"source_path": stored, "count": 1}}], display)
+    assert (row[EVIDENCE_PATH_KEY], row["path"]) == ("kim.dd › \\Users\\kim\\a.docx", stored)
+    assert "D:" not in str(row["details"]) and "'count': 1" in str(row["details"])
+
+
+def test_a_marked_record_is_named_as_the_report_names_it() -> None:
+    mail = {"artifact_type": "email-message", "path": "D:\\x\\kim.pst", "details": {"subject": "회의 일정", "sent_at": "2026-01-06T05:10:00+00:00"}}
+    assert record_heading(mail, "email") == ("회의 일정", "2026-01-06T05:10:00+00:00")
+    assert record_heading({"artifact_type": "synthetic", "details": {}}, "synthetic") == ("", "")

@@ -34,7 +34,7 @@ PARTIAL_PARSER_REASON_IDS = frozenset(
     {"row-truncated", "preview-truncated", "cap-truncated", "size-cap", "binary-rejected", "file-count-cap"}
 )
 PARTIAL_PARSER_REASON_ID = "parser-partial"
-PARTIAL_PARSER_LABEL_KO = "일부만 해석한 파서"
+PARTIAL_PARSER_LABEL_KO = "일부만 읽은 자료"
 PARTIAL_PARSER_MISSING_KO = "건너뛴 항목 해석"
 
 DOC_ENCRYPTED_REASON_ID = "doc-encrypted"

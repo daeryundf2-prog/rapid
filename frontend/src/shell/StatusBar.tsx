@@ -150,7 +150,7 @@ function StatusSep({ className }: { className?: string }) {
 
 const TZ_OPTIONS: ReadonlyArray<[string, string]> = [
   ["utc", "UTC"],
-  ["local", "브라우저 로컬"],
+  ["local", "이 PC의 시간대"],
   ["Asia/Seoul", "서울 (Asia/Seoul)"],
   ["America/New_York", "뉴욕"],
   ["Europe/London", "런던"],

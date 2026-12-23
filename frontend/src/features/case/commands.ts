@@ -112,7 +112,7 @@ export function buildCaseCommands(facts: CaseCommandFacts): Command[] {
     },
     {
       id: "case.run",
-      label: "케이스 없이 빠른 처리 작업…",
+      label: "케이스 없이 바로 처리…",
       group: "case",
       icon: "play",
       disabledReason: (ctx) => (ctx.runIsActive ? RUN_ACTIVE_REASON : undefined),

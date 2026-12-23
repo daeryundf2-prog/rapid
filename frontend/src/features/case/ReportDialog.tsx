@@ -37,8 +37,8 @@ const COVER_FIELDS: CoverField[] = [
   { key: "title", label: "보고서 제목", expertLabel: "사건명" },
   { key: "caseNumber", label: "사건 번호" },
   { key: "investigator", label: "분석관", expertLabel: "감정인" },
-  { key: "organization", label: "소속 기관", expertLabel: "감정 기관" },
-  { key: "requester", label: "의뢰인" },
+  { key: "organization", label: "소속", expertLabel: "감정 기관" },
+  { key: "requester", label: "의뢰처" },
 ];
 
 export function ReportDialog({

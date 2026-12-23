@@ -95,7 +95,7 @@ function HelpDialog() {
                   </td>
                   <td>
                     {row.description}
-                    {row.gridNative ? " — 목록에서 바로 동작" : null}
+                    {row.gridNative ? ", 목록에서 바로 동작" : null}
                   </td>
                 </tr>
               );

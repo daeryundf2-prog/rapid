@@ -106,7 +106,7 @@ class PlanTests(unittest.TestCase):
         report = run_report(plan=self.PLAN)
         self.assertEqual(section(report, "## 2. 결과에 영향을 주는 것")[:3], [
             "- 이벤트 로그: 일부만 처리했습니다. 저장된 기록은 12,345건입니다. 사유: 시간. 요청: kim, 10:00.",
-            "- 레지스트리: 검사관이 중간에 멈췄습니다. 사유: 요청.",
+            "- 레지스트리: 사용자가 중간에 멈췄습니다. 사유: 요청.",
             "- 브라우저(캐시·WebCache 포함): 처리하지 못했습니다.",
         ])
         self.assertEqual(section(report, "### 실행하지 않은 처리"), ["- 카빙: 선택하지 않은 처리입니다."])

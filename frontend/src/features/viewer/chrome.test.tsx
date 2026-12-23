@@ -184,6 +184,6 @@ describe("증거 정보 꼬리: 값 있는 줄만 (U-F8)", () => {
       "파서 버전",
       "원본 행",
     ]);
-    expect(empty.textContent).toContain("없음 — 원본 안 오프셋이 기록되지 않았습니다");
+    expect(empty.textContent).toContain("없음: 원본 안 오프셋이 기록되지 않았습니다");
   });
 });

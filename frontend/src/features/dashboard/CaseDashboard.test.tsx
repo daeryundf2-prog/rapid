@@ -226,7 +226,7 @@ describe("CaseDashboard (접수)", () => {
   it("saves the case notes through PUT /case-notes", async () => {
     const { calls } = await renderDashboard();
     const notes = card("케이스 요약 노트");
-    fireEvent.change(within(notes).getByLabelText("검사자 이름"), { target: { value: "홍길동" } });
+    fireEvent.change(within(notes).getByLabelText("분석관"), { target: { value: "홍길동" } });
     fireEvent.change(within(notes).getByLabelText("케이스 요약"), { target: { value: "이체 경위" } });
     expect(notes.textContent).toContain("저장하지 않은 변경이 있습니다");
     fireEvent.click(within(notes).getByRole("button", { name: "저장" }));
@@ -319,48 +319,26 @@ describe("CaseDashboard 사건 개요 (F6/F7/F9)", () => {
     const expanded = (title: string) =>
       within(card(title)).getByRole("button", { name: title }).getAttribute("aria-expanded");
     for (const title of ["사건 정보", "분석 못 한 데이터"]) expect(expanded(title), title).toBe("true");
-    // WHY: processing quality is not evidence; 처리 문제 and 처리 설정 스냅샷 live on the 처리 stage.
-    for (const title of ["처리 문제", "처리 설정 스냅샷"])
+    // WHY: processing quality is not evidence; 처리 문제 and 처리 설정 live on the 처리 stage.
+    for (const title of ["처리 문제", "처리 설정", "공개 사항"])
       expect(screen.queryByRole("heading", { name: title }), title).toBeNull();
-    for (const title of ["공개 사항", "증거 소스", "케이스 요약 노트", "키워드 일치"])
+    for (const title of ["증거 소스", "케이스 요약 노트", "키워드 일치"])
       expect(expanded(title), title).toBe("false");
     // Nothing is written until the examiner changes something.
     expect(window.localStorage.getItem("rt.dashboard.layout.v1")).toBeNull();
   });
 
-  it("says nothing about a clean finished run and names errors and issues only when there are some", async () => {
-    await renderDashboard({
-      ...overviewRoutes,
-      "GET /api/runs/r1/problems": { run_id: "r1", total: 1, by_level: { notice: 1 }, limit: 20, groups: [] },
-    });
-    await within(card("분석 못 한 데이터")).findByText("분석 못 한 데이터 없음");
+  it("says processing problems once, in 먼저 할 일 and not in the head", async () => {
+    await renderDashboard(overviewRoutes);
+    await within(screen.getByTestId("dash-todo")).findByText(/^처리 문제를 확인하세요: 오류 2/);
     expect(screen.queryByTestId("dash-status")).toBeNull();
-    cleanup();
-    await renderDashboard({
-      ...overviewRoutes,
-      "GET /api/runs/r1": {
-        run_id: "r1",
-        status: "completed",
-        request: { root: "D:/ev/case1.E01", mode: "fraud" },
-        progress: { status: "completed", error_count: 3 },
-      },
-    });
-    const warnings = await screen.findByTestId("dash-warnings");
-    expect(warnings.textContent).toBe("3건");
-    expect(warnings.getAttribute("href")).toBe("#/case/r1/process");
-    const status = screen.getByTestId("dash-status");
-    const terms = within(status)
-      .getAllByRole("term")
-      .map((node) => node.textContent);
-    expect(terms).toEqual(["처리 오류", "처리 경고"]);
-    expect(status.textContent).toContain("3");
   });
 
   it("lists 먼저 할 일 that apply and routes each to its screen", async () => {
     await renderDashboard(overviewRoutes);
     const todo = screen.getByTestId("dash-todo");
     await within(todo).findByText("판정하지 않은 지표 후보 1건");
-    expect(within(todo).getByText("처리 오류 2건이 있습니다")).toBeTruthy();
+    expect(within(todo).getByText(/^처리 문제를 확인하세요: 오류 2/)).toBeTruthy();
     expect(within(todo).getByText("관련 있음 1건이 보고서에 포함되지 않았습니다")).toBeTruthy();
     fireEvent.click(within(todo).getByRole("button", { name: "처리 화면에서 보기" }));
     expect(useAppStore.getState().route.collection).toBe("process");
@@ -383,7 +361,7 @@ describe("CaseDashboard 사건 개요 (F6/F7/F9)", () => {
       "GET /api/runs/r1/problems": {
         run_id: "r1",
         total: 4,
-        by_level: { warning: 3, notice: 1 },
+        by_level: { notice: 4 },
         limit: 20,
         groups: [],
       },
@@ -470,7 +448,7 @@ describe("CaseDashboard 사건 개요 (F6/F7/F9)", () => {
     expect(within(failed).getByRole("button", { name: /다시 실행/ })).toBeTruthy();
     fireEvent.click(within(failed).getByRole("button", { name: "처리 단계 보기" }));
     expect(useAppStore.getState().route.collection).toBe("process");
-    expect(screen.getByTestId("dash-status").textContent).toContain("2");
+    expect(screen.getByTestId("dash-status").textContent).toContain("실패");
   });
 
   it("says an empty run is empty instead of 0 0 0 0", async () => {

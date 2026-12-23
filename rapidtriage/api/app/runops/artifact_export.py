@@ -7,28 +7,25 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 
 from ....core.audit import audit_path_for, write_audit_record
+from ....core.evidence_display import EvidenceDisplay
 from ....core.jobs import RunJobStore
 from ..finished_runs import get_finished_job
 
 
-def _run_evidence_identity(summary: Mapping[str, object]) -> tuple[str, str]:
-    """Evidence name + its integrity state (표지 sheet fields) from the run summary.
+def _integrity_state(summary: Mapping[str, object]) -> str:
+    """The integrity state of the evidence (표지 sheet) from the run summary.
 
     # WHY: the run validation package (core/run_validation.py, served at
     # /api/runs/{run_id}/validation-package) already records whether the source was hash-verified;
     # this reads the same ``validation`` block the case report's accuracy gates read rather than
     # recomputing a hash here.
     """
-    root = str(summary.get("root") or summary.get("scan_scope_root") or "")
-    evidence_name = Path(root).name if root else ""
     validation = summary.get("validation")
     if isinstance(validation, Mapping) and validation.get("commercial_grade_ready"):
-        integrity_state = "검증됨(commercial_grade_ready)"
-    elif isinstance(validation, Mapping) and validation.get("validation_required"):
-        integrity_state = "추가 검증 필요"
-    else:
-        integrity_state = "미확인"
-    return evidence_name, integrity_state
+        return "검증됨"
+    if isinstance(validation, Mapping) and validation.get("validation_required"):
+        return "추가 검증 필요"
+    return "미확인"
 
 
 def build_run_artifact_export(
@@ -51,6 +48,8 @@ def build_run_artifact_export(
         build_artifact_export_workbook,
         build_cover_fields,
         infer_header_pairs,
+        rows_with_evidence_paths,
+        with_evidence_paths,
         write_artifact_export_manifest,
     )
     from ....core.artifact_profiles import (
@@ -61,6 +60,7 @@ def build_run_artifact_export(
     from ..helpers import default_artifact_export_path
 
     job = get_finished_job(store, run_id)
+    display = EvidenceDisplay.for_run(job.summary)
     outputs = job.summary.get("outputs")
     outputs = outputs if isinstance(outputs, Mapping) else {}
 
@@ -92,13 +92,12 @@ def build_run_artifact_export(
         if not row_count:
             continue
         type_id = str(head.get("kind") or kind)
-        header_pairs = infer_header_pairs(dict.fromkeys(fields))
-        rows = iter_artifact_output_rows(path)
+        header_pairs = with_evidence_paths(infer_header_pairs(dict.fromkeys(fields)), extracted=bool(display.stage))
+        rows = rows_with_evidence_paths(iter_artifact_output_rows(path), display)
         type_sources.append(ArtifactTypeSource(type_id, rows, row_count, header_pairs))
         total_rows += row_count
 
     generated_at = dt.datetime.now(dt.timezone.utc).isoformat()
-    evidence_name, evidence_integrity_state = _run_evidence_identity(job.summary)
     cover = build_cover_fields(
         run_id=run_id,
         case_id=str(job.summary.get("case_id") or run_id),
@@ -106,8 +105,8 @@ def build_run_artifact_export(
         generated_by=generated_by,
         total_rows=total_rows,
         time_zone_label=str(job.summary.get("time_zone") or "UTC"),
-        evidence_name=evidence_name,
-        evidence_integrity_state=evidence_integrity_state,
+        evidence_name=display.evidence,
+        evidence_integrity_state=_integrity_state(job.summary),
     )
     cover["읽지 못한 산출물"] = "; ".join(unread) or "없음"
     output_path = default_artifact_export_path(store, run_id)

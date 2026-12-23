@@ -4,7 +4,7 @@ import { CASE_TYPE_SUGGESTIONS, type CaseInfoForm } from "./wizardModel";
 const CASE_FIELDS: Array<{ key: keyof CaseInfoForm; label: string; max: number; hint?: string }> = [
   { key: "name", label: "사건명", max: 200 },
   { key: "caseType", label: "사건 유형", max: 100 },
-  { key: "examiner", label: "검사관", max: 200, hint: "메모·태그의 기본 작성자" },
+  { key: "examiner", label: "분석관", max: 200, hint: "보고서와 메모에 적을 이름" },
   { key: "requester", label: "의뢰처", max: 200 },
   { key: "organization", label: "소속", max: 200 },
 ];
@@ -103,7 +103,7 @@ export function WizardInfoStep({
         />
         <p id={`${baseId}-root-hint`} className={infoErrors.caseRoot ? "case-error" : "case-reason"}>
           {infoErrors.caseRoot ??
-            "지정하면 처리 작업 출력이 이 폴더 아래 증거 번호별로 만들어집니다. 비우면 증거가 있는 폴더(E01 파일의 폴더, 폴더 증거는 그 상위 폴더)에 rapidtriage-case-<사건 번호> 폴더를 만들고 그 안에 둡니다 (그 위치에 쓸 수 있어야 합니다)."}
+            "처리 결과를 저장할 폴더입니다. 비우면 증거 옆에 rapidtriage-case-<사건 번호> 폴더를 만듭니다."}
         </p>
       </div>
     </section>
