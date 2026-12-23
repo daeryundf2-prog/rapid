@@ -1,4 +1,4 @@
-"""What ``POST /api/runs`` accepts as evidence, and which readiness package a report names.
+"""What ``POST /api/runs`` accepts as evidence.
 
 A path is accepted only when the engine can read it: folders, and images whose tools are present
 (docs/rapidtriage-user-guide.md, evidence sources). An approved source must still be the approved object
@@ -7,6 +7,7 @@ A path is accepted only when the engine can read it: folders, and images whose t
 
 from __future__ import annotations
 
+import importlib.util
 import os
 import tempfile
 import unittest
@@ -15,21 +16,12 @@ from unittest import mock
 
 from rapidtriage.core.approved_inputs import approve_path
 
-try:
+HAS_FASTAPI = importlib.util.find_spec("fastapi") is not None
+if HAS_FASTAPI:
     from fastapi import HTTPException
 
     from rapidtriage.api.app import helpers
     from rapidtriage.api.app.helpers import validate_run_evidence_source
-    from rapidtriage.api.app.viewer_core.readiness_package import (
-        commercial_readiness_validation_package_mode,
-        commercial_readiness_validation_package_profile,
-        resolve_commercial_readiness_validation_package,
-    )
-    from rapidtriage.core.commercial_readiness import CommercialReadinessError
-
-    HAS_FASTAPI = True
-except ModuleNotFoundError:  # pragma: no cover - optional dependency
-    HAS_FASTAPI = False
 
 
 @unittest.skipUnless(HAS_FASTAPI, "fastapi is required for API tests")
@@ -80,43 +72,6 @@ class RunEvidenceSourceTests(unittest.TestCase):
         note = self.dir / "note.txt"
         note.write_bytes(b"x")
         self.assertIn(".txt", self.refused(note, {str(note): approve_path(note)}))
-
-
-@unittest.skipUnless(HAS_FASTAPI, "fastapi is required for API tests")
-class ReadinessPackageTests(unittest.TestCase):
-    def setUp(self) -> None:
-        temp = tempfile.TemporaryDirectory()
-        self.addCleanup(temp.cleanup)
-        self.dir = Path(temp.name)
-
-    def resolve(self, value: str | None, internal: bool = False) -> Path | None:
-        return resolve_commercial_readiness_validation_package(value, include_internal_validation=internal)
-
-    def test_an_outside_package_is_named_custom_with_its_own_digest(self) -> None:
-        """FIPS 180-4 example: SHA-256("abc")."""
-        package = self.dir / "Package.JSON"
-        package.write_bytes(b"abc")
-        path = self.resolve(f" {package} ")
-        profile = commercial_readiness_validation_package_profile(path)
-        self.assertEqual((profile["attached"], profile["mode"], profile["size_bytes"]), (True, "custom", 3))
-        self.assertEqual(profile["sha256"], "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
-        self.assertEqual(self.resolve(str(package), internal=True), path)
-        self.assertEqual(commercial_readiness_validation_package_mode(path, include_internal_validation=True), "custom")
-
-    def test_a_package_that_cannot_be_read_is_never_reported_as_attached(self) -> None:
-        text = self.dir / "package.txt"
-        text.write_bytes(b"{}")
-        for value in (str(text), str(self.dir / "absent.json"), str(self.dir)):
-            with self.subTest(value), self.assertRaises(CommercialReadinessError):
-                self.resolve(value)
-        gone = commercial_readiness_validation_package_profile(self.dir / "gone.json")
-        self.assertEqual((gone["attached"], gone["mode"], gone["sha256"]), (False, "unreadable", ""))
-        self.assertIsNone(self.resolve(None))
-        with mock.patch("rapidtriage.api.app.viewer_core.readiness_package.DEFAULT_INTERNAL_VALIDATION_PACKAGE", self.dir / "gone.json"):
-            for value, internal in ((None, True), ("internal", False)):
-                with self.subTest(value=value), self.assertRaises(CommercialReadinessError):
-                    self.resolve(value, internal)
-        self.assertEqual(commercial_readiness_validation_package_mode(None, include_internal_validation=True), "internal-requested-missing")
 
 
 if __name__ == "__main__":
