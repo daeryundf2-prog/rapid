@@ -4,11 +4,16 @@ from __future__ import annotations
 
 import datetime as dt
 import plistlib
+import sqlite3
 import tempfile
 import unittest
+from contextlib import closing
 from pathlib import Path
 from unittest import mock
 
+from rapidtriage.artifacts.android.app_data_profile import (
+    build_android_sqlite_schema_inventory,
+)
 from rapidtriage.artifacts.android.provider import AndroidApkProvider
 from rapidtriage.artifacts.email.sources import emlx_trailer_metadata
 from rapidtriage.artifacts.mobile.collector.ios_sources import (
@@ -132,6 +137,18 @@ class MobileRowAttributionTests(unittest.TestCase):
         profile = build_mobile_timeline_correlation_profile(
             message_rows=messages[:2], media_rows=[], contact_rows=[], call_rows=calls[:1], message_media_links=[])
         self.assertEqual([event["message_id"] for event in profile["events"]], ["1", "2", ""])
+
+    def test_a_database_with_many_tables_says_that_the_list_is_cut(self) -> None:
+        """An inventory names its real number of tables; messenger databases have more than the 80 listed (106 in WeChat's
+        fts_message.db of the public iLEAPP cases)."""
+        path = self.root / "msgstore.db"
+        with closing(sqlite3.connect(path)) as connection:
+            for number in range(106):
+                connection.execute(f"CREATE TABLE t{number:03}(id INTEGER)")
+        inventory = build_android_sqlite_schema_inventory(path)
+        self.assertEqual((inventory["table_count"], len(inventory["tables"]), inventory["tables_truncated"]), (106, 80, True))
+        with mock.patch("rapidtriage.artifacts.android.app_data_profile.MAX_ANDROID_SQLITE_TABLES", 106):
+            self.assertFalse(build_android_sqlite_schema_inventory(path)["tables_truncated"])
 
     def test_every_user_and_the_device_protected_storage_are_collected(self) -> None:
         """AOSP "File-Based Encryption": credential-protected data lies in /data/user/<user>, device-protected data in

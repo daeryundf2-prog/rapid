@@ -121,6 +121,7 @@ def build_android_source_layout_profile(path: Path, package: str) -> dict[str, o
 
 def build_android_sqlite_schema_inventory(path: Path) -> dict[str, object]:
     tables: list[dict[str, object]] = []
+    table_names: list[str] = []
     opened = False
     error = ""
     provenance: dict[str, object] = {}
@@ -130,7 +131,8 @@ def build_android_sqlite_schema_inventory(path: Path) -> dict[str, object]:
         # created next to the evidence file.
         with open_sqlite_snapshot(path, provenance=provenance) as connection:
             opened = True
-            for table_name in sqlite_table_names(connection)[:MAX_ANDROID_SQLITE_TABLES]:
+            table_names = sqlite_table_names(connection)
+            for table_name in table_names[:MAX_ANDROID_SQLITE_TABLES]:
                 columns = android_sqlite_columns(connection, table_name)[:MAX_ANDROID_SQLITE_COLUMNS]
                 tables.append(
                     {
@@ -146,9 +148,10 @@ def build_android_sqlite_schema_inventory(path: Path) -> dict[str, object]:
     return {
         "profile_version": "android-sqlite-schema-inventory-v1",
         "opened_readonly": opened,
-        "table_count": len(tables),
+        "table_count": len(table_names),
+        "tables_truncated": len(table_names) > len(tables),
         "total_row_count": total_rows,
-        "tables": tables[:MAX_ANDROID_SQLITE_TABLES],
+        "tables": tables,
         "values_redacted": True,
         "read_policy": "schema-and-counts-only",
         "sqlite_error": error,
