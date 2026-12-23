@@ -139,7 +139,17 @@
 - `rapidtriage --version`; `/api/health` and doctor show the version too.
 - Mails (EML, EMLX, mbox) and documents inside ZIP files are read without unpacking them: mail
   rows, search text, timeline events and the viewer use the path `archive.zip::member`. What a ZIP
-  keeps unread (encrypted, damaged, Outlook or nested archives) is reported.
+  keeps unread (encrypted, damaged, over a limit or nested archives) is reported.
+- Outlook MSG files (mails dragged out of Outlook) and OFT templates are read as mails instead of as
+  loose strings: subject, sender and recipients with their SMTP addresses, times, transport headers,
+  text, HTML and RTF body, attachments with SHA-256, embedded messages, calendar items, contacts and
+  tasks, from Unicode and ANSI files (the row says when a code page was guessed). They are searchable
+  with their attached documents, and the viewer opens the file as a mail while hex and download keep
+  the original bytes. MSG files attached to other mails are read too, and MSG, PST and OST files
+  inside a ZIP are read without unpacking it, up to 256 MB each. Damage costs only the damaged part
+  and is named in the row and the run warnings; a file that is no Outlook item keeps its string
+  inventory. Task rows, of mailboxes too, have status, dates, owner and progress. OLE documents (DOC,
+  XLS, PPT, HWP) go through the same reader, which now stops at looping sector chains and folders.
 - The text of mail attachments is searchable, including documents in attached ZIP files. The report
   counts the attachments and says why the others were not read.
 - `ntfs-meta` works without Sleuth Kit: a built-in reader extracts `$MFT`, `$UsnJrnl:$J` and

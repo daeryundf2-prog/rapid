@@ -16,7 +16,6 @@ from .errors import (
     FILE_STRUCTURE,
     NAMED_PROPERTIES,
     TABLE_UNREADABLE,
-    VALUE_UNREADABLE,
     ProblemLog,
     PstError,
     PstFormatError,
@@ -199,6 +198,12 @@ class MsgAttachment(Attachment):
     def __init__(self, item: MsgItem, name: str, values: MsgProperties) -> None:
         super().__init__(values, {"attachment_storage": name})
         self._item = item
+
+    @property
+    def is_message(self) -> bool:
+        """By its method, or by its storage holding an item's property stream when the attachment's own list is lost."""
+        storage = self._values.storage(PR_ATTACH_DATA)
+        return super().is_message or (storage is not None and _PROPERTIES in self._values.ole.members(storage))
 
     def message(self) -> MsgItem:
         storage = self._values.storage(PR_ATTACH_DATA)

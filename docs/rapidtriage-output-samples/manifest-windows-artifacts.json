@@ -34,7 +34,7 @@
     },
     {
       "name": "email-artifacts",
-      "description": "Email EML/MBOX parsing (also inside ZIP files) and PST/OST messages, attachments, calendar and contacts, and a bounded MSG inventory",
+      "description": "Email EML/MBOX parsing (also inside ZIP files) and Outlook items from PST, OST and MSG files: messages, attachments, calendar and contacts",
       "target_platform": "any",
       "supported": true,
       "artifacts": []

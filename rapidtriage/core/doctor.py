@@ -361,7 +361,7 @@ def check_email_tools(tool_resolver: ToolResolver) -> DoctorCheck:
     resolved = {tool: tool_resolver(tool) for tool in tools}
     available = [tool for tool, path in resolved.items() if path is not None]
     enabled = external_tools_enabled()
-    summary = "PST/OST는 내장 판독기로 읽습니다. 따로 설치할 프로그램이 없습니다."
+    summary = "PST/OST/MSG는 내장 판독기로 읽습니다. 따로 설치할 프로그램이 없습니다."
     status, remediation = OK, None
     if enabled and available:
         summary = f"PST/OST를 외부 도구({', '.join(available)})로 읽도록 켜져 있습니다. 도구가 실패하면 내장 판독기로 읽습니다."

@@ -7,7 +7,6 @@ import uuid
 from dataclasses import dataclass, field
 
 from tests.pst_builder import (
-    BINARY,
     BOOL,
     INT16,
     INT32,

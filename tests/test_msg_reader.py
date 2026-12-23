@@ -26,7 +26,6 @@ from tests.pst_builder import (
     ADDRESS,
     APPOINTMENT,
     BINARY,
-    BOOL,
     INT32,
     MV_BINARY,
     OBJECT,
@@ -210,6 +209,10 @@ class DamageTests(MsgCase):
         self.assertEqual((row["subject"], row["body_preview"], len(row["attachments"])), ("손상 시험", "본문은 남음", 3))
         self.assertEqual(row["submit_time"], "")
         self.assertIn("속성 목록 스트림이 없음", row["read_problems"][0])
+        tree = msg_tree(mail("바깥", attachments=[attached_mail("전달", mail("안쪽"))]))
+        del tree["__attach_version1.0_#00000000"]["__properties_version1.0"]
+        forwarded = self.rows(bytes(write_compound(tree).data))[0].details["attachments"][0]
+        self.assertEqual(forwarded["enclosed_message"]["subject"], "안쪽")
 
     def test_missing_attachments_and_directory_entries_are_counted(self) -> None:
         def cut(file) -> None:  # type: ignore[no-untyped-def]
