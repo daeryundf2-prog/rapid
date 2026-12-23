@@ -947,6 +947,8 @@
 ### Fixed
 
 - Rapid starts from a folder with Korean characters in its path on Python 3.11.
+- `rapidtriage verify` on a run folder no longer ends in 실패 because the analyst marked a row after the run. The case database,
+  which takes every mark and note, is named as not checkable; a changed or missing result file still fails.
 - One user folder that cannot be read no longer ends a collector: the next user is collected and
   the folder is reported.
 - Mails appear in the timeline. Mail headers and bodies stored as Korean bytes without a charset

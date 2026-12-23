@@ -33,6 +33,7 @@ from .deliverable_files import (
     safe_relative,
 )
 from .report_run_record import RUN_AUDIT_NAME, mapping, rows
+from .run.persist import CASE_DB_FILE_NAME
 from .run.progress import RUN_PROGRESS_FILE_NAME
 
 BUNDLE_MANIFEST_NAME = "rapidtriage-bundle-manifest.json"
@@ -40,6 +41,7 @@ TAMPER_AUDIT_NAME = "rapidtriage-tamper-evident-audit-bundle.json"
 COURT_INDEX_NAME = "rapidtriage-court-exhibit-index.json"
 READINESS_NAME = "rapidtriage-submission-readiness.json"
 EXPORTS_NAME = CASE_REPORT_EXPORTS["manifest"]
+CASE_DB_NAMES = frozenset({CASE_DB_FILE_NAME, f"{CASE_DB_FILE_NAME}-wal", f"{CASE_DB_FILE_NAME}-shm"})
 MAX_RECORD_BYTES = 512 * 1024**2
 MAX_ZIP_RECORD_BYTES = 128 * 1024**2
 MAX_SIDECAR_BYTES = 4096
@@ -294,9 +296,10 @@ def _verify_folder(target: Path) -> tuple[str, _Verification]:
     if files.size(RUN_AUDIT_NAME) is not None:
         _read_run_folder(check)
         check.compare(extras=True)
+        check.items = [_case_db_item(item) for item in check.items]
         if any(item.status in ("extra", "changed") for item in check.items):
             check.notes.append(
-                "처리 작업이 끝난 뒤 검토 표시·분석·내보내기를 하면 rapidtriage-case.db가 바뀌고 새 파일이 생깁니다. "
+                "처리 작업이 끝난 뒤 분석이나 내보내기를 하면 새 파일이 생깁니다. "
                 "위 항목이 그런 작업의 결과인지 작업 기록과 비교하십시오"
             )
         return "run-folder", check
@@ -318,6 +321,16 @@ def _verify_folder(target: Path) -> tuple[str, _Verification]:
             f"기록 SHA-256 {archive_hash}, 지금 {current}",
         )
     return "bundle-folder", check
+
+
+def _case_db_item(item: VerifyItem) -> VerifyItem:
+    """The case DB takes every later mark and note, so its hash from the end of the run proves no damage."""
+    if item.name not in CASE_DB_NAMES or item.status not in ("changed", "extra"):
+        return item
+    return VerifyItem(
+        item.name, "unverified",
+        "판정, 메모, 분석 기록을 저장하는 파일이라 처리가 끝난 뒤에도 바뀝니다. 해시로는 바뀐 내용이 검토 때문인지 알 수 없습니다",
+    )
 
 
 def _verify_record(target: Path) -> tuple[str, _Verification]:
