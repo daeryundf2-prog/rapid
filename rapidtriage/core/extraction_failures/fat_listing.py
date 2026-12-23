@@ -15,10 +15,10 @@ from pathlib import Path
 from .stage_files import (
     E01_EXTRACT_DIR_NAME,
     E01_LEGACY_EXTRACT_DIR_NAMES,
+    SYSTEM_DIR_NAME,
     normalize_relative_key,
 )
 
-SYSTEM_DIR_NAME = "_system"
 FAT_ENTRY_LOG_NAME = "fat_entries.jsonl"
 STATUS_ALLOCATED = "allocated"
 STATUS_RECOVERED = "deleted-assumed"

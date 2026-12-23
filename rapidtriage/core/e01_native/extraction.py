@@ -21,6 +21,7 @@ from ..e01_lazy import (
     prepare_catalog_tree,
     project_catalog_tree,
 )
+from ..extraction_failures.deleted_listing import deleted_log_path
 from .fat_extraction import (
     DISC_FILESYSTEMS,
     WALKED_FILESYSTEMS,
@@ -42,6 +43,7 @@ from .media import (
     reference_engine_problem,
     require_ntfs_engine,
 )
+from .ntfs_deleted import write_ntfs_deleted_log
 from .ntfs_named_streams import recover_named_streams
 from .ntfs_streams import NtfsMetadataStreams
 from .ntfs_volume_facts import NtfsVolumeFacts
@@ -205,6 +207,18 @@ def _dump_mft(volume: NtfsVolumeFacts, mft_path: Path, stats: dict[str, int], *,
     return True
 
 
+def _log_deleted_files(
+    volume: NtfsMetadataStreams, mft_path: Path, extract_dir: Path, system_artifacts: dict[str, str]
+) -> dict[str, object]:
+    """Record what the deleted files were; a volume too damaged for it keeps its extracted files."""
+    try:
+        facts = write_ntfs_deleted_log(volume, mft_path, extract_dir)
+    except (NativeImageError, OSError, ValueError) as exc:
+        return {"error": str(exc)}
+    system_artifacts["deleted_files"] = str(deleted_log_path(extract_dir.parent))
+    return facts
+
+
 def _unsupported_filesystem(selected: Mapping[str, Any], boot: bytes, partitions: list[dict[str, object]]) -> NativeImageError:
     signature = boot[3:11].decode("ascii", "replace").strip("\x00 ") or "unknown"
     readable = [
@@ -324,6 +338,7 @@ def extract_e01_native(
                 NTFS(reader), extract_dir, stats, include_deleted=include_deleted, on_progress=on_progress, guard=guard
             )
         system_artifacts: dict[str, str] = {}
+        deleted_files: dict[str, object] = {}
         if system_dir is not None:
             # Dump $MFT (record 0) outside the recovered tree so reference-diff
             # tooling can compare the native view with ils/fls -rp output.
@@ -331,6 +346,8 @@ def extract_e01_native(
             # WHY: the on-demand plan already wrote the $MFT stream through the Rust EWF reader.
             if _dump_mft(volume, mft_path, stats, already_written=materialization.get("mft_bytes") is not None):
                 system_artifacts["mft"] = str(mft_path)
+                if include_deleted:
+                    deleted_files = _log_deleted_files(volume, mft_path, extract_dir, system_artifacts)
         named_streams = recover_named_streams(volume, extract_dir.parent)
         if lazy:
             # WHY: the on-demand tree lists and reads the evidence with the Rust engine, whatever was requested.
@@ -347,6 +364,7 @@ def extract_e01_native(
             # was taken: source path and MFT identity per entry (first 1,000; stats count all).
             "output_name_collisions": collisions,
             "system_artifacts": system_artifacts,
+            "deleted_files": deleted_files,
             "named_streams": {key: value for key, value in named_streams.items() if key != "streams"},
             "materialization": materialization,
             "volume_name": volume.volume_name,

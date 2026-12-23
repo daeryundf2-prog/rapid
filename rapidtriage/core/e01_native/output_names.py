@@ -7,6 +7,8 @@ import os
 from pathlib import Path
 from typing import Any
 
+from ..extraction_failures.stage_files import DELETED_SWEEP_DIR
+
 _INVALID_NAME_CHARS = '<>:"/\\|?*'
 _WINDOWS_DEVICE_NAMES = frozenset(
     {"CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$", *(f"{port}{n}" for port in ("COM", "LPT") for n in "0123456789¹²³")}
@@ -31,7 +33,6 @@ def _safe_component(name: str) -> str:
 # MFT record) pair; when its name is taken (two records whose names _safe_component makes equal,
 # or that the output drive folds together: case, Unicode normalization, 8.3 aliases), the later
 # record in walk order gets a tagged name instead of overwriting or merging into the first.
-DELETED_SWEEP_DIR = "_deleted_mft"
 # Names one record tries (the plain name, then tagged ones) before it is reported unresolved.
 _OUTPUT_NAME_ATTEMPTS = 32
 # Entries kept in ``output_name_collisions``; the stats count every collision.

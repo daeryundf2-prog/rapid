@@ -5,16 +5,27 @@ from __future__ import annotations
 import datetime as dt
 import os
 import stat as stat_module
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
+from functools import partial
 from pathlib import Path
 
 from ..extraction_failures import (
     ADS_SOURCE_ID,
+    CONTENT_EMPTY,
+    CONTENT_FREE,
     CONTENT_LOST_STATUSES,
+    CONTENT_PARTLY_REUSED,
+    CONTENT_RESIDENT,
+    CONTENT_REUSED,
+    CONTENT_UNKNOWN,
     FAT_ENTRY_SOURCE_ID,
     FLS_LISTING_NAME,
     LONG_PATH_SOURCE_ID,
     NATIVE_ADS_SOURCE_ID,
+    PATH_PARENT_GONE,
+    PATH_PARENT_REUSED,
+    PATH_UNNAMED,
+    SOURCE_MFT,
     STATUS_ALLOCATED,
     STATUS_EARLIER_STATE,
     ZERO_BYTE_SOURCE_ID,
@@ -59,6 +70,12 @@ TIME_ORIGIN_ACQUISITION_COPY = "acquisition-copy"
 TIME_ORIGIN_LISTING = "listing"
 FILESYSTEM_TIME_INPUT_KINDS = frozenset({"live", "mounted-image"})
 DELETION_STATE_UNKNOWN = "unknown"
+MFT_DELETED_SOURCE_ID = "ntfs-deleted-record"
+FLS_DELETED_SOURCE_ID = "fls-deleted-name"
+DELETED_SWEEP_SOURCE_ID = "deleted-file-folder"
+DELETED_FILE_SOURCE_IDS = frozenset(
+    {FAT_ENTRY_SOURCE_ID, MFT_DELETED_SOURCE_ID, FLS_DELETED_SOURCE_ID, DELETED_SWEEP_SOURCE_ID}
+)
 
 
 def deletion_state_for(is_deleted: bool | None) -> str:
@@ -109,7 +126,7 @@ def file_inventory_record(candidate: FileCandidate, *, reason: str) -> dict[str,
         record["mft_ref"] = mft_ref
     if candidate.fs_timezone:
         record["fs_timezone"] = candidate.fs_timezone
-    if candidate.recovery.get("source_id") == FAT_ENTRY_SOURCE_ID:
+    if candidate.recovery.get("source_id") in DELETED_FILE_SOURCE_IDS:
         record["recovery"] = candidate.recovery
     return record
 
@@ -389,17 +406,122 @@ def apply_fat_entry(candidate: FileCandidate, row: Mapping[str, object]) -> None
     )
 
 
-def build_fat_lost_candidate(root: Path, row: Mapping[str, object], categories: Sequence[str]) -> FileCandidate | None:
-    """FileCandidate of a deleted FAT/exFAT file of which only the directory entry is left."""
-    path = root.joinpath(*str(row["listed_path"]).split("/"))
-    pseudo_stat = os.stat_result((stat_module.S_IFREG | 0o644, 0, 0, 1, 0, 0, int(str(row["size"])), 0, 0, 0))
+_DELETED_CONTENT_NOTES = {
+    CONTENT_RESIDENT: "내용이 MFT 레코드 안에 남아 있어 그대로 복구했습니다.",
+    CONTENT_EMPTY: "크기가 0이어서 내용이 없습니다.",
+    CONTENT_FREE: "저장 위치는 지금 비어 있습니다. 삭제 뒤 다른 파일이 썼다가 지웠다면 내용이 다를 수 있습니다.",
+    CONTENT_PARTLY_REUSED: (
+        "저장 위치 {content_clusters:,}개 클러스터 가운데 {reused_clusters:,}개를 지금 다른 파일이 쓰고 있어 "
+        "그 부분은 이 파일의 내용이 아닙니다."
+    ),
+    CONTENT_REUSED: "저장 위치 전체를 지금 다른 파일이 쓰고 있어 추출한 내용은 이 파일의 것이 아닙니다.",
+    CONTENT_UNKNOWN: "저장 위치 기록이 온전하지 않아 내용이 이 파일의 것인지 확인하지 못했습니다.",
+}
+_FLS_CONTENT_NOTES = {
+    CONTENT_REUSED: "이 파일의 기록을 지금 다른 파일이 쓰고 있어 추출한 내용은 이 파일의 것이 아니고 원래 시각도 알 수 없습니다.",
+    CONTENT_UNKNOWN: "저장 위치를 다른 파일이 덮어썼는지는 확인하지 않았습니다.",
+}
+_DELETED_PATH_NOTES = {
+    PATH_PARENT_GONE: "상위 폴더 기록이 없어 원래 경로의 앞부분을 알 수 없습니다.",
+    PATH_PARENT_REUSED: "상위 폴더 기록이 다른 파일에 재사용되어 원래 경로의 앞부분을 알 수 없습니다.",
+    PATH_UNNAMED: "레코드에 파일 이름이 없어 원래 이름과 경로를 알 수 없습니다.",
+}
+_DELETED_CONFIDENCE = {CONTENT_RESIDENT: "high", CONTENT_EMPTY: "high", CONTENT_FREE: "medium"}
+
+
+def _name_times_note(times: object) -> str:
+    if not isinstance(times, Mapping):
+        return ""
+    return (
+        "기록된 시각이 1970년보다 앞서 지우는 과정에서 초기화된 값으로 보입니다. "
+        f"$FILE_NAME에 남은 시각(UTC): 생성 {times.get('created') or '없음'}, 수정 {times.get('modified') or '없음'}."
+    )
+
+
+def apply_deleted_file(candidate: FileCandidate, row: Mapping[str, object], source: str, *, written: bool) -> None:
+    """Fill times, original path and what is left of the content from the log of deleted files.
+
+    ``written``: the candidate is an extracted copy, not only a name from the log."""
+    bits = int(str(row.get("attributes") or 0))
+    times = {f"{name}_at": row.get(name) for name in ("created", "modified", "accessed", "changed")}
+    attributes = [name for bit, name in WINDOWS_FILE_ATTRIBUTE_NAMES if bits & bit]
+    apply_listing_times(candidate, {**times, "deleted": True, "attributes": attributes})
+    content, path_state = str(row["content"]), str(row["path_state"])
+    notes = _DELETED_CONTENT_NOTES if source == SOURCE_MFT else {**_DELETED_CONTENT_NOTES, **_FLS_CONTENT_NOTES}
+    damaged = not written or content in {CONTENT_PARTLY_REUSED, CONTENT_REUSED}
+    candidate.recovery = build_recovery_record(
+        CANDIDATE_KIND_PARTIAL_CORRUPT
+        if damaged
+        else CANDIDATE_KIND_ORPHAN_RECORD
+        if path_state in _DELETED_PATH_NOTES
+        else CANDIDATE_KIND_DELETED_ENTRY,
+        subtype=f"content-{content}" if written else "content-not-extracted",
+        confidence=_DELETED_CONFIDENCE.get(content, "low") if written else "low",
+        deletion_state=deletion_state_for(True),
+        source_id=MFT_DELETED_SOURCE_ID if source == SOURCE_MFT else FLS_DELETED_SOURCE_ID,
+        source_path=candidate.path,
+        source_record_id=row["record"],
+        limitations=[
+            "삭제된 파일입니다. "
+            + (notes[content].format_map(row) if written else "내용은 추출하지 못했고 이름, 크기, 시각만 있습니다."),
+            _DELETED_PATH_NOTES.get(path_state, ""),
+            "시각은 $STANDARD_INFORMATION이 없어 $FILE_NAME에 적힌 값입니다." if row.get("time_source") == "$FILE_NAME" else "",
+            _name_times_note(row.get("name_times")),
+            "폴더 목록에 항목이 남아 기존 파일 위치에도 추출했지만 MFT에는 삭제로 기록되어 있습니다."
+            if row.get("still_indexed")
+            else "",
+        ],
+        extra={
+            "mft_ref": row["record"],
+            "original_relative_path": row["source_path"],
+            "original_path_state": path_state,
+            "original_size": row["size"],
+            "recovered_size": candidate.size if written else 0,
+            "content_state": content,
+            **{key: row[key] for key in ("content_clusters", "reused_clusters") if key in row},
+        },
+    )
+
+
+def mark_unlisted_deleted_file(candidate: FileCandidate) -> None:
+    """A file of the deleted-file folder that no log describes: deleted, and nothing more is known of it."""
+    candidate.is_deleted = True
+    candidate.recovery = build_recovery_record(
+        CANDIDATE_KIND_DELETED_ENTRY,
+        confidence="low",
+        deletion_state=deletion_state_for(True),
+        source_id=DELETED_SWEEP_SOURCE_ID,
+        source_path=candidate.path,
+        limitation="삭제된 파일입니다. 원래 경로와 시각, 덮어쓰기 여부를 적은 기록이 이 결과에는 없습니다.",
+    )
+
+
+def _listed_only_candidate(
+    root: Path, relative: object, row: Mapping[str, object], categories: Sequence[str], apply: Callable[[FileCandidate], None]
+) -> FileCandidate | None:
+    path = root.joinpath(*str(relative).split("/"))
+    pseudo_stat = os.stat_result((stat_module.S_IFREG | 0o644, 0, 0, 1, 0, 0, int(str(row["size"] or 0)), 0, 0, 0))
     candidate = build_file_candidate(path, pseudo_stat, categories, root=root, time_origin=TIME_ORIGIN_LISTING)
     if candidate is None:
         return None
     candidate.source_file_mtime = candidate.source_file_atime = candidate.source_file_ctime = None
-    apply_fat_entry(candidate, row)
+    apply(candidate)
     candidate.modified_epoch = max(0.0, iso_to_epoch(candidate.fs_modified_at))
     return candidate
+
+
+def build_fat_lost_candidate(root: Path, row: Mapping[str, object], categories: Sequence[str]) -> FileCandidate | None:
+    """FileCandidate of a deleted FAT/exFAT file of which only the directory entry is left."""
+    return _listed_only_candidate(root, row["listed_path"], row, categories, partial(apply_fat_entry, row=row))
+
+
+def build_unwritten_deleted_candidate(
+    root: Path, row: Mapping[str, object], source: str, categories: Sequence[str]
+) -> FileCandidate | None:
+    """FileCandidate of a deleted file the extraction could not write."""
+    return _listed_only_candidate(
+        root, row["output_path"], row, categories, partial(apply_deleted_file, row=row, source=source, written=False)
+    )
 
 
 def load_listing_time_index(root: Path) -> dict[int, dict[str, object]]:

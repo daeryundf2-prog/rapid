@@ -48,6 +48,7 @@ from .media import (
     pyewf,
     reference_engine_problem,
 )
+from .ntfs_deleted import deleted_file_notes
 from .ntfs_volume_facts import NtfsVolumeFacts
 from .ntfs_walk import (
     ExtractProgress,
@@ -99,6 +100,7 @@ __all__ = [
     "_walk_ntfs_dir",
     "compute_partition_gaps",
     "default_native_partition",
+    "deleted_file_notes",
     "dump_boot_sector",
     "extract_e01_native",
     "fat_extraction_notes",
