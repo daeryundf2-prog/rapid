@@ -115,7 +115,10 @@ def write_firefox_profile(profile: Path) -> Path:
                 (1, "https://news.example/kr", "한국 뉴스", 3, 1, 0, micros(BOOKMARK_ADDED), "placeAAAAAAA"),
                 (2, "https://dl.example/report.zip", "report.zip", 1, 0, 0, micros(DOWNLOAD_ADDED), "placeBBBBBBB"),
             ],
-            "moz_historyvisits": [(11, 1, micros(BOOKMARK_ADDED), 2, 0)],
+            "moz_historyvisits": [
+                (11, 1, micros(BOOKMARK_ADDED), 2, 0),
+                (12, 2, micros(DOWNLOAD_ADDED), 7, 0),
+            ],
             "moz_anno_attributes": [(1, "downloads/destinationFileURI"), (2, "downloads/metaData")],
             "moz_annos": [
                 (1, 2, 1, "file:///C:/Users/t/Downloads/report.zip", 0, 4, 3, micros(DOWNLOAD_ANNOTATED), micros(DOWNLOAD_ANNOTATED)),
@@ -294,7 +297,7 @@ class FirefoxProfileRowTests(unittest.TestCase):
 
     def test_history_rows_unchanged(self) -> None:
         self.assertEqual(len(details_by_type(self.records, "browser-history")), 2)
-        self.assertEqual(len(details_by_type(self.records, "browser-visit")), 1)
+        self.assertEqual(len(details_by_type(self.records, "browser-visit")), 2)
         self.assertEqual(details_by_type(self.records, "browser-parse-error"), [])
 
     def test_legacy_moz_downloads_rows(self) -> None:

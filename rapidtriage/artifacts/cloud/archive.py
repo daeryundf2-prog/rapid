@@ -6,15 +6,15 @@ import zipfile
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
-from .._shared import stable_text_or_json_sha256
-from .constants import (
-    CLOUD_ARCHIVE_ENTRY_LIMIT,
-    CLOUD_ARCHIVE_PARSE_ENTRY_LIMIT,
-    CLOUD_ZIP_DOS_TIMEZONE,
+from ...core.zip_names import (
+    ZIP_DIRECTORY_ERRORS,
+    ZIP_DOS_TIMEZONE,
+    zip_datetime_iso,
 )
+from .._shared import stable_text_or_json_sha256
+from .constants import CLOUD_ARCHIVE_ENTRY_LIMIT, CLOUD_ARCHIVE_PARSE_ENTRY_LIMIT
 from .row_checks import cloud_blockers
 from .scope import CloudExportScope
-from .values import zip_datetime_iso
 
 
 def cloud_archive_row_context(
@@ -32,7 +32,7 @@ def cloud_archive_row_context(
         "archive_entry_crc32": f"{info.CRC:08x}",
         "archive_entry_size": int(info.file_size),
         "archive_entry_modified_at": zip_datetime_iso(info),
-        "archive_entry_modified_at_timezone": CLOUD_ZIP_DOS_TIMEZONE,
+        "archive_entry_modified_at_timezone": ZIP_DOS_TIMEZONE,
         row_index_key: row_index,
     }
 
@@ -81,12 +81,12 @@ def normalize_cloud_archive(
                         "compressed_size": int(info.compress_size),
                         "crc32": f"{info.CRC:08x}",
                         "modified_at": zip_datetime_iso(info),
-                        "modified_at_timezone": CLOUD_ZIP_DOS_TIMEZONE,
+                        "modified_at_timezone": ZIP_DOS_TIMEZONE,
                         "json_candidate": suffix == ".json",
                         "csv_candidate": suffix == ".csv",
                     }
                 )
-    except (OSError, zipfile.BadZipFile, zipfile.LargeZipFile) as exc:
+    except (OSError, *ZIP_DIRECTORY_ERRORS) as exc:
         archive_error = str(exc)
 
     service = scope.service
@@ -136,7 +136,7 @@ def normalize_cloud_archive(
         "archive_embedded_parse_entry_limit": CLOUD_ARCHIVE_PARSE_ENTRY_LIMIT,
         "archive_embedded_parse_truncated": embedded_candidate_count > CLOUD_ARCHIVE_PARSE_ENTRY_LIMIT,
         "archive_entry_time_basis": "zip-dos-local-time",
-        "archive_entry_timezone": CLOUD_ZIP_DOS_TIMEZONE,
+        "archive_entry_timezone": ZIP_DOS_TIMEZONE,
         "archive_error": archive_error,
         "product_counts": dict(sorted(product_counts.items())),
         "provider_counts": dict(sorted(provider_counts.items())),

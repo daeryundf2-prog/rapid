@@ -153,6 +153,7 @@ fs_accessed_at?: (string | number | boolean | {
 fs_changed_at?: (string | number | boolean | {
 [k: string]: unknown | undefined
 } | unknown[] | null)
+fs_timezone?: string
 attributes?: unknown[]
 attributes_origin?: (string | null)
 is_deleted?: (string | number | boolean | {
@@ -232,6 +233,10 @@ rule_set?: {
 path: string
 format: string
 rule_count: number
+skipped_rules?: {
+rule: string
+reason: string
+}[]
 }
 matched_rules?: string[]
 ioc_hits?: {

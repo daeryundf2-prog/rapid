@@ -30,17 +30,18 @@ class ResidueScanShortcutTests(unittest.TestCase):
         rng = random.Random(7)
         for _ in range(4000):
             text = "".join(
-                rng.choice(["cmd.exe", "CMD.EXE", "ComSpec=", "\x00", " ", "x", "\u0130", "a=b", "=", "\u212a"])
+                rng.choice(["procdump", "PROCDUM", "procdumprocdump", "ComSpec=", "\x00", " ", "x", "\u0130", "a=b", "=", "\u212a"])
                 for _ in range(rng.randrange(1, 12))
             )
+            start, end = sorted((rng.randrange(len(text) + 1), rng.randrange(len(text) + 1)))
             expected = next(
                 (
-                    match.start() for match in re.finditer(r"cmd\.exe", text, re.IGNORECASE)
-                    if not is_environment_block_value(text, match.start())
+                    match.start() for match in re.finditer("procdump", text, re.IGNORECASE)
+                    if start <= match.start() < end and not is_environment_block_value(text, match.start())
                 ),
                 -1,
             )
-            self.assertEqual(first_non_environment_index("cmd.exe", text, fold_case(text)), expected, text)
+            self.assertEqual(first_non_environment_index("procdump", text, fold_case(text), start, end), expected, text)
 
 
 if __name__ == "__main__":

@@ -36,6 +36,7 @@ from .e01.workflow_records import (
     trusted_workflow_diff_command,
     validation_command,
 )
+from .extraction_failures import default_stream_runner
 from .failures import missing_tools_error
 from .process_bounds import run_bounded_command
 
@@ -681,13 +682,50 @@ def can_convert_virtual_disk_suffix(suffix: str) -> bool:
     return suffix.lower() in QEMU_CONVERTIBLE_SUFFIXES
 
 
+VHD_DISK_TYPES = {2: "fixed", 3: "dynamic", 4: "differencing"}
+
+
+def vhd_type_and_parent(source_path: Path) -> tuple[str, str]:
+    """Disk type and parent file name of a VHD, from its footer or the footer copy at its start."""
+    try:
+        with source_path.open("rb") as handle:
+            size = handle.seek(0, 2)
+            for offset in (size - 512, 0):
+                handle.seek(max(offset, 0))
+                footer = handle.read(512)
+                if len(footer) == 512 and footer[:8] == b"conectix":
+                    break
+            else:
+                return "unknown", ""
+            kind = VHD_DISK_TYPES.get(int.from_bytes(footer[60:64], "big"), "unknown")
+            if kind != "differencing":
+                return kind, ""
+            handle.seek(int.from_bytes(footer[16:24], "big"))
+            header = handle.read(1024)
+    except (OSError, OverflowError):
+        return "unknown", ""
+    name = header[64:576].decode("utf-16-be", errors="replace") if header[:8] == b"cxsparse" else ""
+    return kind, name.split("\0", 1)[0]
+
+
 def build_virtual_disk_chain_profile(source_path: Path) -> dict[str, object]:
     suffix = source_path.suffix.lower()
     name = source_path.name.lower()
     snapshot_tokens = ("snapshot", "delta", "differencing", "-00000", "-s0", ".avhd", ".avhdx")
     suspected_snapshot = any(token in name for token in snapshot_tokens)
     warnings: list[str] = []
-    if suspected_snapshot:
+    vhd_fields: dict[str, object] = {}
+    if suffix == ".vhd":
+        kind, parent = vhd_type_and_parent(source_path)
+        vhd_fields = {"vhd_disk_type": kind, "vhd_parent_name": parent}
+        if kind == "differencing":
+            # WHY: VHD specification: a sector whose bitmap bit is 0 is only in the parent; one file alone lacks it.
+            suspected_snapshot = True
+            warnings.append(
+                f"This VHD is a differencing disk; its parent {parent or '(name unreadable)'} holds the unchanged "
+                "sectors, which a conversion of this file alone cannot give. Merge the chain first."
+            )
+    if any(token in name for token in snapshot_tokens):
         warnings.append("Virtual disk name suggests a snapshot/differencing member; parent chain validation is required.")
     if suffix == ".xva":
         warnings.append("XVA direct extraction is not implemented; export metadata and produced disks must be preserved.")
@@ -699,6 +737,7 @@ def build_virtual_disk_chain_profile(source_path: Path) -> dict[str, object]:
         "detected_format": suffix.lstrip(".") or "virtual-disk",
         "qemu_convertible": can_convert_virtual_disk_suffix(suffix),
         "suspected_snapshot_or_differencing_member": suspected_snapshot,
+        **vhd_fields,
         "chain_validation_status": "review-required" if warnings else "not-detected",
         "parent_chain_resolution": "not-implemented",
         "hypervisor_metadata_decode": "not-implemented",
@@ -818,6 +857,7 @@ def extract_virtual_disk_to_directory(
         stage / "raw-extract",
         runner=runner,
         tool_resolver=tool_resolver,
+        stream_runner=default_stream_runner if runner is default_runner else None,
     )
     return VirtualDiskExtractionResult(
         source_path=source_path,
@@ -832,6 +872,7 @@ def extract_virtual_disk_to_directory(
         virtual_disk_chain_profile=chain_profile,
         qemu_img_info_profile=qemu_img_info_profile,
         warnings=(
+            *(chain_profile["warnings"] if chain_profile.get("vhd_disk_type") == "differencing" else ()),
             "Virtual disk direct handling converts to raw before Sleuth Kit recovery; validate conversion logs and source chain metadata.",
         ),
     )

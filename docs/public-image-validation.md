@@ -415,6 +415,38 @@ Cyclic encoding, damaged files and Korean code page 949 strings are covered by s
 
 A generated Unicode mailbox of 25,000 messages (318 MB, 3,000 attachments) took 43 s for the rows with a peak of 68 MB (65 MB before the read), and 74 s for the document stage with a peak of 101 MB (its list holds one entry per item), on Windows with Python 3.12 and one thread.
 
+## Outlook item files (MSG and OFT)
+
+On 2026-12-23 the built-in MSG reader (`rapidtriage/core/pst/msg.py`) was compared with extract-msg 0.59.0 (GPL, reference only in a separate environment, no code used) on 285 public test files. Compared for every item, embedded messages included: message class, subject, sender and author with name, address and SMTP address, conversation topic, displayed recipients, transport headers, Message-ID, In-Reply-To, the four stored times as FILETIME integers, plain body, HTML and compressed RTF body (SHA-256), unpacked RTF (SHA-256), every recipient (type, name, address, SMTP address), eleven calendar, contact and task properties, and name, method, content id, type and SHA-256 of every attachment.
+
+Sources, all MSG and OFT files of these repositories: [apache/poi](https://github.com/apache/poi) and [apache/tika](https://github.com/apache/tika) (Apache-2.0), [Sicos1977/MSGReader](https://github.com/Sicos1977/MSGReader) (MIT), [HiraokaHyperTools/msgreader](https://github.com/HiraokaHyperTools/msgreader) (Apache-2.0), [aspose-email/Aspose.Email-for-.NET](https://github.com/aspose-email/Aspose.Email-for-.NET) and [Aspose.Email-for-Java](https://github.com/aspose-email/Aspose.Email-for-Java) (MIT), [vikramarsid/msg_parser](https://github.com/vikramarsid/msg_parser) (BSD-2-Clause), [hfig/MAPI](https://github.com/hfig/MAPI) (MIT) and [bbottema/outlook-message-parser](https://github.com/bbottema/outlook-message-parser) (Apache-2.0). The files are not in this repository.
+
+| Repository | Files compared | Items | Stored values equal | Recipients equal | Attached files equal |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| apache/poi | 42 of 43 | 44 | 592 of 601 | 1,399 of 1,400 | 25 of 26 |
+| apache/tika | 14 of 15 | 15 | 218 of 224 | 10 of 11 | 14 of 14 |
+| Sicos1977/MSGReader | 15 of 15 | 17 | 283 of 283 | 16 of 16 | 11 of 11 |
+| HiraokaHyperTools/msgreader | 45 of 47 | 78 | 1,036 of 1,041 | 250 of 250 | 22 of 22 |
+| Aspose .NET and Java examples | 131 of 131 | 142 | 1,773 of 1,773 | 247 of 247 | 74 of 74 |
+| vikramarsid/msg_parser | 3 of 3 | 11 | 185 of 185 | 14 of 14 | 5 of 5 |
+| hfig/MAPI | 2 of 2 | 2 | 28 of 28 | 1 of 1 | 3 of 3 |
+| bbottema/outlook-message-parser | 29 of 29 | 31 | 503 of 503 | 46 of 46 | 21 of 23 |
+| Total | 281 of 285 | 340 | 4,618 of 4,638 | 1,983 of 1,985 | 175 of 178 |
+
+The differences are:
+
+- 20 values, the two recipients and one contact name are 8-bit strings of six files without a stored message code page. extract-msg reads them as Western text; Rapid takes the code page of the locale (1251, 950, 932) or, in one file, of the Internet code page, and gets readable Russian, Chinese and Japanese. One of these files, a Japanese contact, exists as a Unicode file too, and Rapid gives the same contact row for both.
+- The three attachments that differ belong to clear-signed S/MIME mails. extract-msg shows the files inside the signed part; Rapid lists the signed part as the one attachment that is stored.
+- Fourteen appointments hold an empty place name. Rapid gives an empty text, extract-msg no value.
+- Two of the files are fuzzer output with broken directories. Both readers lose the same attachment data there; Rapid says what is damaged. The method and the name of an attachment whose property list is lost differ.
+- extract-msg refuses four files. Rapid reads two of them (one with an overwritten message class, one written by hand without a name map) and refuses the two whose directory loops back on itself, with that reason.
+
+`rapidtriage run` on the folder of all 285 files gave 250 mail, 238 attachment, 23 calendar and 14 contact rows, and two string inventories for the two refused files. Eight files are named as damaged: the fuzzer output and files whose property list names values or attachments that are not stored.
+
+About 16,000 damaged copies of the files under 200 KB (changed bytes, overwritten or cut parts) gave rows or a reason, never an unhandled error; the slowest took 1.8 s. A MSG file with a 200 MB attachment took 2 s for the rows, hashes included, with a peak of 100 MB, on Windows with Python 3.12.
+
+No public MSG file with Korean 8-bit strings was found; code page 949 is covered by synthetic files only (`tests/msg_builder.py`), like broken sector chains and OLE objects with one content stream.
+
 ## Mail copies in the Windows Search index and the Google Drive log
 
 On 2026-12-23 `Windows.edb` and `sync_log.log` of the CFReDS Data Leakage PC image (extracted with Sleuth Kit `icat`) were read and compared with the published answers and with a second reader.
@@ -452,3 +484,67 @@ On 2026-12-23 every item of the same `Windows.edb` was read as a row. The image 
 - The remaining items are 48 Outlook items (18 in mail rows, 30 folders) and 5 folders that stand for a store.
 - Three other public indexes agree as well: the plaso test file (3,868 of 3,868 values), the Windows 10 index of the SIDR repository (13,186 of 13,186) and the LoneWolf Windows 10 index (11,686 of 11,686), all with dissect.esedb. Against the SIDR reports, 10,342 of 10,343 values of file and page items agree; the one difference is the cut summary named above.
 - Summaries of Windows 7 indexes were not compared with dissect.esedb, which returns them packed.
+
+## USB sticks, camera cards and discs (FAT, exFAT, UDF, ISO 9660)
+
+On 2026-12-23 the built-in readers (`rapidtriage/core/e01_native`) extracted public images without Sleuth Kit on the PATH. The result was compared with the Sleuth Kit 4.15.0 listing and content (`mmls`, `fsstat`, `fls -r -p -m`, `icat`, `icat -r` for deleted files) of the same image. Files were paired by the position of their directory entry, so a wrong name or a missing entry shows as a difference. To repeat it for one image:
+
+```bash
+python scripts/public-fat-diff.py IMAGE.E01 --tools SLEUTHKIT/bin --work EMPTY_DIR
+```
+
+Sources, checked against the publisher's hash (image 1 of the last item has none):
+
+- NIST CFReDS Data Leakage Case removable media 1 (exFAT), 2 (FAT32) and 3 (CD-R, UDF 2.01).
+- Digital Corpora `nps-2009-canon2` generations 1 to 6 and `nps-2013-canon1` (camera cards, FAT12 and FAT16), and the 2009 M57-Patents sticks `jo-work`, `jo-favorites` and `terry-work` (FAT16 and FAT32, written by macOS).
+- Digital Forensics Tool Testing images 1 (extended partitions), 2, 5, 6 and 9 (FAT12 and FAT16).
+
+### NIST Data Leakage removable media
+
+| Medium | Published answer | SHA-1 equal to the published seed files, before | After |
+| --- | --- | ---: | ---: |
+| 1, exFAT | 5 documents | 5 | 5 |
+| 2, FAT32, quick formatted | 17 deleted documents | 0 | 17 |
+| 3, CD-R with UDF 2.01 | 17 deleted documents, one of them recovered only in part | 0 (the disc was refused) | 17 |
+
+"Before" is the first version of the built-in reader. On medium 3 the 17 documents come from the older file tables the disc still holds, so they have their names, folders and times. Those tables also show that the folders were renamed (for example `technical review` to `tr`) before the files were deleted.
+
+### Item by item against Sleuth Kit
+
+| Compared value | Equal | Files |
+| --- | ---: | ---: |
+| Partition list (17 images) | 17 | 17 |
+| Deleted or not | 7,363 | 7,363 |
+| Modification, access and creation time as stored | 7,363 | 7,363 |
+| Size | 7,362 | 7,363 |
+| Name | 7,356 | 7,363 |
+| Content (SHA-256) | 7,205 | 7,363 |
+
+- Names: Rapid shows the long name of six deleted files where Sleuth Kit shows the 8.3 name, and names one deleted exFAT entry that Sleuth Kit lists as `OrphanFile` with size 0.
+- Content: 156 files are deleted ones that Rapid lists without content. In 91 another file holds the first cluster, 41 are old names of renamed files, 23 belong to a folder of an earlier format, and one has no recorded location. `icat -r` writes the clusters another file holds now in those cases.
+- Content: two deleted files differ. Rapid ends them where a newer file has overwritten them; `icat -r` passes over the newer file in one and writes 512 bytes of the other. The camera images show how far such recovery can be trusted, because the lost pictures are known from an earlier generation: of 12 recovered pictures, seven are equal to the original in both tools and five hold other data in both.
+- Sleuth Kit lists one more entry, an empty deleted file in a fragment of an old root folder (image 1).
+- Rapid writes out the two files hidden behind volume label entries (image 9); their MD5 values are the published ones.
+- Image 6: the three unfragmented deleted files have the published MD5. The three fragmented ones have the MD5 the publisher gives for tools that assume contiguous storage.
+- Sleuth Kit drops the hundredths of a second and the UTC offsets that exFAT records. Rapid keeps both.
+
+UDF 1.02, 1.50, 2.00, 2.01, 2.50 and ISO 9660 with Joliet names were also read from images written by the Windows disc writer (IMAPI2): all files were equal to their sources, Korean names included. Sleuth Kit does not read UDF.
+
+Not covered by a public image: a multisession ISO 9660 disc, a quick-formatted exFAT stick, DVD-RAM and packet-written CD-RW, and cards larger than 4 GB. The first two are covered by synthetic tests only.
+
+## Deleted NTFS files (NIST data leakage PC)
+
+`cfreds_2015_data_leakage_pc.E01`, partition at sector 206848, extracted with the built-in engine and compared with `fls -r -p -l` of Sleuth Kit 4.15.0. The denominator is regular files with a FILE record of their own that `fls` marks deleted and not `realloc`.
+
+| Compared | Equal | Differences |
+| --- | ---: | --- |
+| Deleted files | 911 of 911 | Rapid lists one more: record 77871, a nameless extension record |
+| Names | 911 of 911 | |
+| Original paths | 556 of 556 | `fls` puts the other 355 under `$OrphanFiles`; Rapid names the reused parent record and keeps the folders below it |
+| Four record times | 902 of 911 | In all nine, `$STANDARD_INFORMATION` holds 1601-01-01, which `fls` prints as zero; Rapid keeps it and adds the `$FILE_NAME` times in a note |
+| Sizes | 908 of 911 | `fls` shows the allocated size (16,384) of three `~DF*.TMP` files whose records hold size 0 |
+| Marked deleted by Rapid but in use in `fls` | 0 | |
+
+Of the 912, 717 have free clusters now, 32 partly reused, 28 fully reused, 110 are resident and 25 empty; in 12 less than the file size was ever written. The file stage marked the same 912 rows deleted and the other 80,089 existing.
+
+The Sleuth Kit route on the same image listed 905 deleted files. All 887 non-empty files of the built-in route are among them, with equal modification times, and 876 are equal byte for byte. The other 14 of the 890 compared are the three `~DF*.TMP` files and 11 files where Sleuth Kit writes zeros past the valid data length and the built-in engine of that run the bytes on disk; the built-in engine writes zeros there too since then (not compared again). 133 paths held more than one file and were read again; 19 deleted versions with a record of their own were written apart. The file stage marked those 905 rows deleted, the other 80,089 existing and none unknown.

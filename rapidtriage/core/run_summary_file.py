@@ -11,7 +11,10 @@ from __future__ import annotations
 import os
 import stat
 import uuid
+from collections.abc import Mapping
 from pathlib import Path
+
+from .zip_members import ARCHIVED_SOURCE_SEPARATOR
 
 RUN_SUMMARY_NAME = "rapidtriage-run-summary.json"
 RUN_SUMMARY_MAX_BYTES = 64 * 1024 * 1024
@@ -20,6 +23,105 @@ RUN_SUMMARY_MAX_BYTES = 64 * 1024 * 1024
 def imported_run_id(resolved_summary_path: str) -> str:
     """Stable API job id for a completed run imported at this absolute path."""
     return uuid.uuid5(uuid.NAMESPACE_URL, resolved_summary_path).hex[:12]
+
+
+def recorded_output_dir(summary: Mapping[str, object]) -> str:
+    """The folder the run wrote its outputs to, also when ``summary`` was opened from another place."""
+    return str(summary.get("recorded_output_dir") or summary.get("output_dir") or "")
+
+
+def _inside(path: str, folder: str) -> list[str] | None:
+    """The parts of ``path`` below ``folder`` (text only; either path style), ``None`` when it is not below it."""
+    prefix = folder.replace("\\", "/").rstrip("/") + "/"
+    text = path.replace("\\", "/")
+    if len(prefix) < 2 or text[: len(prefix)].casefold() != prefix.casefold():
+        return None
+    parts = text[len(prefix) :].split("/")
+    return None if any(part in {"", ".", ".."} or ":" in part for part in parts) else parts
+
+
+def move_run_outputs(summary: dict[str, object], recorded_dir: str, folder: Path) -> None:
+    """Point the outputs ``summary`` recorded below ``recorded_dir`` at the same relative files below ``folder``.
+
+    The folder the run wrote to is kept as ``recorded_output_dir``, also when the folder is moved again."""
+    summary.setdefault("recorded_output_dir", recorded_dir)
+    outputs = summary.get("outputs")
+    if not isinstance(outputs, Mapping):
+        return
+    moved = dict(outputs)
+    for name, recorded in outputs.items():
+        parts = _inside(str(recorded), recorded_dir) if recorded else None
+        if parts:
+            moved[name] = str(folder.joinpath(*parts))
+    summary["outputs"] = moved
+
+
+def recorded_path_here(summary: Mapping[str, object], recorded: str) -> str:
+    """``recorded`` below the folder the run is in now, when the run wrote it below its folder at another place.
+
+    Any other path is returned as it is, also one that already names the folder the run is in now."""
+    recorded_dir, folder = str(summary.get("recorded_output_dir") or ""), str(summary.get("output_dir") or "")
+    container, separator, member = recorded.partition(ARCHIVED_SOURCE_SEPARATOR)
+    if not recorded_dir or not folder or _inside(container, folder) is not None:
+        return recorded
+    parts = _inside(container, recorded_dir)
+    return f"{Path(folder).joinpath(*parts)}{separator}{member}" if parts else recorded
+
+
+def recorded_outputs(summary: Mapping[str, object]) -> dict[str, str]:
+    """The run's output files by the paths the run itself recorded: they stay the same when its folder is moved."""
+    outputs = summary.get("outputs")
+    if not isinstance(outputs, Mapping):
+        return {}
+    recorded_dir = str(summary.get("recorded_output_dir") or "")
+    folder = str(summary.get("output_dir") or "")
+    separator = "\\" if "\\" in recorded_dir else "/"
+    named = {}
+    for name, value in outputs.items():
+        parts = _inside(str(value), folder) if recorded_dir and value else None
+        named[str(name)] = separator.join([recorded_dir.rstrip("/\\"), *parts]) if parts else str(value or "")
+    return named
+
+
+def confine_imported_output_dir(summary: dict[str, object], import_dir: Path, *, declared_dir: str | None = None) -> bool:
+    """Pin an imported summary's ``output_dir`` to ``import_dir`` (resolved); ``True`` when it was replaced.
+
+    The output files of a moved folder are then the ones at the same place in ``import_dir``.
+    ``declared_dir`` names the recorded folder of a summary saved after its ``output_dir`` was replaced.
+
+    A declared folder that resolves to ``import_dir`` is kept as written. Every reader that
+    serves run outputs confines them to :func:`run_output_dir`, so after this no imported
+    output resolves outside the folder the summary was imported from.
+    """
+    declared = summary.get("output_dir")
+    if isinstance(declared, str) and declared:
+        try:
+            if Path(declared).expanduser().resolve() == import_dir:
+                if declared_dir and "recorded_output_dir" not in summary:
+                    move_run_outputs(summary, declared_dir, import_dir)
+                return False
+        except (OSError, RuntimeError):
+            pass
+    summary["output_dir"] = str(import_dir)
+    if isinstance(declared, str) and declared:
+        move_run_outputs(summary, declared, import_dir)
+    return True
+
+
+def localize_run_outputs(summary: dict[str, object], run_dir: Path) -> None:
+    """Point the outputs of a run folder that was copied or moved at the files in ``run_dir`` (resolved).
+
+    The import rule (:func:`confine_imported_output_dir`) applied to a run read by its folder. An output that
+    then lies outside ``run_dir`` raises :class:`RunSummaryFileError`; the original run's files are never read
+    in its place. The evidence paths (``root``, ``source``) stay as recorded.
+    """
+    declared = summary.get("output_dir")
+    if not isinstance(declared, str) or not declared or not confine_imported_output_dir(summary, run_dir):
+        return
+    outputs = summary.get("outputs")
+    for name, path in outputs.items() if isinstance(outputs, Mapping) else ():
+        if isinstance(path, str) and path and not Path(path).expanduser().resolve().is_relative_to(run_dir):
+            raise RunSummaryFileError(f"run output {name} is outside the run folder {run_dir}: {path}")
 
 
 class RunSummaryFileError(ValueError):

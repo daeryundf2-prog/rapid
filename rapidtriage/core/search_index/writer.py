@@ -193,9 +193,13 @@ def _timeline_offset(path: Path | None) -> dt.timedelta | None:
     except (JsonStreamError, OSError, ValueError, KeyError):
         return None
     evidence = summary.get("timezone", {}).get("evidence_timezone") if isinstance(summary, Mapping) and isinstance(summary.get("timezone"), Mapping) else None
-    if isinstance(evidence, Mapping) and isinstance(evidence.get("bias_minutes"), int):
+    if not isinstance(evidence, Mapping):
+        return None
+    # WHY: utc_offset comes from ActiveTimeBias; Bias alone leaves out daylight saving and moves a wall-clock timestamp by an hour.
+    active = parse_offset(evidence.get("utc_offset"))
+    if active is None and isinstance(evidence.get("bias_minutes"), int):
         return dt.timedelta(minutes=-int(evidence["bias_minutes"]))
-    return None
+    return active
 
 
 def _write_kind(writer: IndexWriter, ctx: BuildContext, kind: str, path: Path, hooks: BuildHooks, sources: dict[str, object]) -> None:

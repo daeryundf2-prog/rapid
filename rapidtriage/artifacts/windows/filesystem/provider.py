@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable
 from pathlib import Path
 
 from ....core.models import ArtifactRecord
 from ....core.ntfs_native import PYTHON_ONLY_FIELDS, resolve_ntfs_engine
+from ....core.ntfs_volume import volume_folder
 from ....core.provider_progress import report_provider_progress
 from ..._walk import sorted_evidence_files
 from ..system_extras import collect_ntfs_volume_information
@@ -16,13 +17,14 @@ from .constants import NATIVE_SCAN_LIMIT, PROVIDER_NAME
 from .imports import SUPPORTED_SUFFIXES, _collect_import_records, artifact_family
 from .indx import collect_ntfs_indx_artifacts
 from .logfile import collect_ntfs_logfile_artifacts
-from .mft_paths import build_mft_bounded_path_cache, nearest_mft_path_cache
+from .mft_paths import build_mft_bounded_path_cache
 from .mft_records import parse_mft_record_headers
 from .mft_rows import build_mft_inventory_record, build_native_mft_record
+from .mft_timestamps import mft_file_key, set_back_mft_records
 from .recycle_bin import collect_recycle_bin_artifacts
 from .signature_mismatch import collect_signature_mismatch_artifacts
 from .source_files import file_hashes, read_prefix
-from .usn_records import parse_usn_records
+from .usn_records import scan_usn_journal
 from .usn_rows import build_native_usn_record, build_usn_journal_inventory_record
 
 
@@ -32,10 +34,14 @@ class WindowsFilesystemProvider:
     description = "Windows MFT, USN Journal and $I30 index imports plus bounded native NTFS inventory"
     target_platform = "windows"
 
+    def __init__(self) -> None:
+        self.collection_notes: list[str] = []
+
     def supported(self) -> bool:
         return True
 
     def collect(self, root: Path) -> Iterable[ArtifactRecord]:
+        self.collection_notes = []
         # Each phase walks the whole evidence tree; on a full volume most of them yield few or
         # no rows for minutes, so the phase is reported (run progress message) as it starts.
         report_provider_progress("$MFT·$UsnJrnl 원본 검사 중")
@@ -56,7 +62,7 @@ class WindowsFilesystemProvider:
         yield from collect_ntfs_volume_information(root, self.name)
         report_provider_progress("볼륨 쉐도 복사본(VSS) 카탈로그 확인 중")
         # \System Volume Information VSS catalog -> vss-store-catalog / vss-shadow-copy.
-        yield from collect_vss_shadow_copies(root, self.name)
+        yield from collect_vss_shadow_copies(root, self.name, self.collection_notes)
         report_provider_progress("MFT·USN 내보내기 파일(CSV/JSON) 검사 중")
         for path in sorted_evidence_files(root):
             if path.suffix.lower() not in SUPPORTED_SUFFIXES:
@@ -82,6 +88,10 @@ def collect_native_ntfs_artifacts(root: Path) -> Iterable[ArtifactRecord]:
             mft_records = parse_mft_record_headers(read_prefix(path, NATIVE_SCAN_LIMIT))
             mft_records_by_path[resolved] = mft_records
             mft_path_caches_by_volume[resolved.parent] = build_mft_bounded_path_cache(mft_records)
+    usn_scans = scan_journals_of_volumes(candidate_paths, mft_path_caches_by_volume)
+    usn_records_by_volume: dict[Path, list[dict[str, object]]] = {}
+    for path, scan in usn_scans.items():
+        usn_records_by_volume.setdefault(volume_folder(path), []).extend(scan["records"])
     for path in candidate_paths:
         # WHY: Only the $MFT/$UsnJrnl NTFS sources can yield rows here and the file name
         # decides that, so every other path is skipped before its stat and before the
@@ -100,24 +110,39 @@ def collect_native_ntfs_artifacts(root: Path) -> Iterable[ArtifactRecord]:
             yield inventory
             mft_records = mft_records_by_path.get(resolved) or parse_mft_record_headers(read_prefix(path, NATIVE_SCAN_LIMIT))
             bounded_path_cache = mft_path_caches_by_volume.get(resolved.parent) or build_mft_bounded_path_cache(mft_records)
+            set_back = set_back_mft_records(mft_records, usn_records_by_volume.get(resolved.parent, ()))
             for index, record in enumerate(mft_records):
                 yield build_native_mft_record(
                     path, record, index, bounded_path_cache,
                     source_hashes=mft_source_hashes, resolved_source_path=str(resolved),
+                    set_back=set_back.get(mft_file_key(record)), journal_read=resolved.parent in usn_records_by_volume,
                 )
             seen.add(resolved)
         elif is_native_usn_path(path):
-            bounded_path_cache = nearest_mft_path_cache(path, mft_path_caches_by_volume)
+            # WHY: Record format: a file reference is a record number of its own volume, so only the $MFT of the same volume names it.
+            bounded_path_cache = mft_path_caches_by_volume.get(volume_folder(resolved), {})
             usn_source_hashes = file_hashes(path)
             inventory = build_usn_journal_inventory_record(path, bounded_path_cache, source_hashes=usn_source_hashes)
             inventory.details.update(engine.provenance("usn"))
             yield inventory
-            for index, record in enumerate(parse_usn_records(read_prefix(path, NATIVE_SCAN_LIMIT))):
+            scan = usn_scans.get(resolved) or scan_usn_journal(
+                path, read_prefix(path, NATIVE_SCAN_LIMIT), inventory.details["scan_start_offset"]
+            )[1]
+            for index, record in enumerate(scan["records"]):
                 yield build_native_usn_record(
                     path, record, index, bounded_path_cache,
                     source_hashes=usn_source_hashes, resolved_source_path=str(resolved),
                 )
             seen.add(resolved)
+
+
+def scan_journals_of_volumes(paths: Iterable[Path], volumes: Collection[Path]) -> dict[Path, dict[str, object]]:
+    """Journal scans of the volumes whose $MFT is in the evidence too; keys: resolved paths."""
+    return {
+        path.resolve(): scan_usn_journal(path, read_prefix(path, NATIVE_SCAN_LIMIT))[1]
+        for path in paths
+        if is_native_usn_path(path) and path.is_file() and volume_folder(path.resolve()) in volumes
+    }
 
 
 def is_native_mft_path(path: Path) -> bool:

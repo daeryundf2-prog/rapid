@@ -2,9 +2,14 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 
-from ....core.filetime import FILETIME_TICKS_PER_SECOND, filetime_to_iso_7
+from ....core.filetime import (
+    FILETIME_TICKS_PER_SECOND,
+    filetime_to_iso_7,
+    parse_iso_utc,
+)
+from ....core.ntfs_set_back import JournalHistory, SetBack
 from ..._shared import mapping_field
 from .mft_attributes import MFT_TIMESTAMP_STOMPING_FIELDS
 from .values import _FILETIME_TICKS_MAX
@@ -31,6 +36,13 @@ def mft_timestamp_validation(attributes: Mapping[str, object]) -> dict[str, obje
     }
 
 
+def si_modified_before_created(record: Mapping[str, object]) -> bool:
+    """$SI modified lies more than a second before $SI created, as in every copy of an older file."""
+    times = mapping_field(mapping_field(record, "standard_information"), "timestamps")
+    created, modified = parse_iso_utc(times.get("created_at")), parse_iso_utc(times.get("modified_at"))
+    return created is not None and modified is not None and (created - modified).total_seconds() > 1
+
+
 def unique_preserve_order_list(values: list[str]) -> list[str]:
     seen: set[str] = set()
     unique: list[str] = []
@@ -41,11 +53,46 @@ def unique_preserve_order_list(values: list[str]) -> list[str]:
     return unique
 
 
+def set_back_mft_records(
+    mft_records: Iterable[Mapping[str, object]], usn_records: Iterable[Mapping[str, object]]
+) -> dict[tuple[int, int], SetBack]:
+    """The files of one volume whose $SI times were set back after the journal saw them created; keys: (record, sequence)."""
+    history: JournalHistory[tuple[int, int]] = JournalHistory()
+    for record in usn_records:
+        reference, moment = mapping_field(record, "file_reference_number_decoded"), parse_iso_utc(record.get("timestamp"))
+        number, sequence = reference.get("record_number"), reference.get("sequence_number")
+        if moment is not None and isinstance(number, int) and isinstance(sequence, int):
+            history.add((number, sequence), moment, "|".join(record.get("reason_flags") or []))
+    return history.set_back(
+        (
+            mft_file_key(record),
+            parse_iso_utc(mapping_field(names[0], "timestamps").get("created_at")),
+            *(parse_iso_utc(times.get(name)) for name in ("created_at", "modified_at", "mft_modified_at")),
+        )
+        for record in mft_records
+        if (names := record.get("file_name_entries")) and (times := mapping_field(mapping_field(record, "standard_information"), "timestamps"))
+    )
+
+
+def mft_file_key(record: Mapping[str, object]) -> tuple[int, int]:
+    """Record number and sequence number of the file in ``record``."""
+    # WHY: Record format: the sequence number is incremented when a record is freed, so a deleted file had the number before it.
+    return int(record.get("record_number_candidate") or 0), int(record.get("sequence_number") or 0) - (not record.get("in_use"))
+
+
 def mft_timestamp_stomping_analysis(
     standard_information: Mapping[str, object],
     file_name_entries: Sequence[object],
+    set_back: SetBack | None = None,
+    *,
+    journal_read: bool = False,
 ) -> dict[str, object]:
-    """Compare NTFS $STANDARD_INFORMATION and $FILE_NAME times as a triage anti-forensics signal."""
+    """Compare NTFS $STANDARD_INFORMATION and $FILE_NAME times; ``set_back`` is what the journal says about the file.
+
+    The differences are properties of the record: installing, extracting and synchronising leave the same ones. Only
+    times that were set back after the creation of the file (rule ``ntfs.si_before_fn``, grade A or B) are suspected;
+    without the journal of the volume (``journal_read``) that is not known and ``suspected`` is ``None``.
+    """
 
     si_timestamps = mapping_field(standard_information, "timestamps")
     si_ticks = standard_information.get("timestamps_filetime") or {}
@@ -85,34 +132,40 @@ def mft_timestamp_stomping_analysis(
                     "direction": direction,
                 }
                 mismatches.append(mismatch)
-                # $FILE_NAME 시각은 이름이 만들어질 때 찍히고 이름을 바꾸거나 옮길 때만
-                # 갱신된다. $STANDARD_INFORMATION 은 파일을 쓸 때마다 갱신된다. 그래서
-                # SI 가 FN 보다 "나중" 인 것은 수정된 파일의 정상 모습이다. 거꾸로 SI 가
-                # 더 이르면 누군가 시각을 과거로 돌렸다는 뜻이다.
-                if direction == "sia-earlier-than-fna":
+                # WHY: Record format: $FILE_NAME 시각은 이름을 만들거나 바꿀 때만 찍히므로 SI 가 나중인 것은 수정된 파일의 정상
+                # 모습이고, SI 가 더 이르면 프로그램이 시각을 써 넣은 것이다(설치·압축 해제도 원본 시각을 넣는다).
+                # WHY: NTFS: Windows keeps the modified time of a file that it copies and gives the copy a new
+                # $FILE_NAME, so an earlier modified time alone is an ordinary copy.
+                if direction == "sia-earlier-than-fna" and field != "modified_at":
                     indicators.append(f"{field}:sia-earlier-than-fna")
-        # timestomp 류 도구는 초 단위로만 시각을 쓴다: 7자리 소수점이 전부 0 이 된다.
-        # 네 시각이 모두 그러면서 FN 쪽에는 소수부가 있으면 사람이 손댄 자국이다.
+        # WHY: Timestamp format: timestomp 류 도구는 초 단위로만 쓴다(7자리 소수점이 전부 0). ZIP·MSI 에서 나온 파일도 그렇다.
         compared_pairs += len(paired_ticks)
         if (len(paired_ticks) == len(MFT_TIMESTAMP_STOMPING_FIELDS)
                 and all(si % FILETIME_TICKS_PER_SECOND == 0 for si, _ in paired_ticks)
                 and any(fn % FILETIME_TICKS_PER_SECOND for _, fn in paired_ticks)):
             indicators.append("sia-whole-second-precision")
     indicators = unique_preserve_order_list(indicators)
-    suspected = bool(indicators)
+    suspected = (set_back is not None and set_back.grade in {"A", "B"}) if journal_read else None
     coverage_status = (
         "sia-fna-anomaly-detected"
-        if suspected
+        if indicators
         else "sia-fna-compared"
         if compared_pairs
         else "insufficient-sia-fna-timestamps"
     )
     risk_flags = ["mft-sia-fna-timestamp-anomaly", "time-stomping-suspected"] if suspected else []
     return {
-        "profile_version": "mft-timestamp-stomping-analysis-v2",
+        "profile_version": "mft-timestamp-stomping-analysis-v3",
         "coverage_status": coverage_status,
         "suspected": suspected,
-        # 무엇을 보고 의심했는지. 비어 있으면 의심하지 않았다는 뜻이다.
+        "journal_evidence": {
+            "grade": set_back.grade,
+            "created_at": set_back.created.isoformat(),
+            "attributes_changed_at": set_back.changed.isoformat(),
+            "entry_modified_set_back": set_back.entry_modified_set_back,
+            "no_original_time": set_back.no_original_time,
+            "files_changed_within_a_minute": set_back.batch_files,
+        } if set_back is not None else None,
         "anomaly_indicators": indicators,
         # 차이 목록은 의심 여부와 무관하게 그대로 남긴다 — 수정된 파일에서 SI 가 FN 보다
         # 나중인 것은 정상이지만, 분석관이 값 자체를 봐야 할 때가 있다.
@@ -121,7 +174,7 @@ def mft_timestamp_stomping_analysis(
         "standard_information_timestamps": dict(si_timestamps),
         "file_name_timestamp_samples": file_name_samples,
         "risk_flags": risk_flags,
-        "validation_required": suspected,
+        "validation_required": bool(suspected),
         "reportability": "triage",
         "not_proof_of": [
             "intentional timestamp manipulation without corroborating timeline evidence",

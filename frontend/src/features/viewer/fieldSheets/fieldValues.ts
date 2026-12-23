@@ -44,18 +44,6 @@ export function fromNested(path: string) {
   };
 }
 
-export function firstOf(
-  ...derivers: Array<(fields: Record<string, unknown>) => { value: unknown; from: string } | null>
-) {
-  return (fields: Record<string, unknown>) => {
-    for (const derive of derivers) {
-      const hit = derive(fields);
-      if (hit) return hit;
-    }
-    return null;
-  };
-}
-
 /** EVTX: native rows keep EventData under `data`, triage rows under `event_data`. */
 export const EVENT_DATA_KEYS = ["event_data", "data", "user_data", "binxml_event_data_values_by_name"];
 

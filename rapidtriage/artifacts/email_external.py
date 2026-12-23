@@ -14,7 +14,7 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 
 from ..core.docs import write_result
-from ..core.mail_decoding import MAIL_POLICY, part_content
+from ..core.mail_decoding import MAIL_POLICY, part_text
 from ..core.submission import compute_hashes
 from ._walk import sorted_evidence_files
 from .email import (
@@ -23,6 +23,7 @@ from .email import (
     EMAIL_TRUSTED_DIFF_TOOLS,
     attachment_summaries,
     message_body_parts,
+    unknown_body_charsets,
 )
 
 EMAIL_EXTERNAL_PARSE_VERSION = "email-external-parser-wrapper-v2"
@@ -582,6 +583,7 @@ def external_email_message_sample(path: Path, export_row: dict[str, object], ind
         "headers": headers,
         "body_preview": body_preview,
         "body_preview_sha256": sha256_text(body_preview),
+        **unknown_body_charsets(message),
         "attachment_count": len(attachments),
         "attachments": attachments[:20],
         "source_viewer_locator": export_row.get("source_viewer_locator", {}),
@@ -595,7 +597,7 @@ def external_email_body_preview(message: email.message.EmailMessage) -> str:
     if message.is_multipart():
         for part in message_body_parts(message):
             try:
-                value = part_content(part)
+                value = part_text(part)
             except Exception:
                 continue
             if isinstance(value, str) and value.strip():
@@ -604,7 +606,7 @@ def external_email_body_preview(message: email.message.EmailMessage) -> str:
                 break
     else:
         try:
-            value = part_content(message)
+            value = part_text(message)
         except Exception:
             value = ""
         if isinstance(value, str):

@@ -416,12 +416,14 @@ class _ArtifactStage:
         if progress is not None:
             count = artifact_payload_count(payload)
             summary = payload.get("summary") if isinstance(payload.get("summary"), Mapping) else {}
+            ended = ("partial" if count else "cancelled") if cancelled else artifact_payload_progress_status(payload, status)
             progress.provider_finished(
                 kind,
-                status=("partial" if count else "cancelled") if cancelled else artifact_payload_progress_status(payload, status),
+                status=ended,
                 artifact_count=count,
                 output=artifact_output_ref(item.path),
                 parser_error_count=int(summary.get("parser_error_count") or 0),
+                message=_failure_message(payload) if ended == "error" else "",
                 stuck_thread=str(summary.get("provider_thread") or "") if summary.get("provider_stop_timeout") else None,
             )
         self._record_event(
@@ -586,6 +588,13 @@ def artifact_payload_cancelled(payload: Mapping[str, object]) -> bool:
     """The provider was cancelled through the run plan (rows before the cancel are kept)."""
     summary = payload.get("summary")
     return isinstance(summary, Mapping) and summary.get("collection_status") == "cancelled-partial"
+
+
+def _failure_message(payload: Mapping[str, object]) -> str:
+    """The error a collector that failed as a whole recorded last."""
+    errors = payload.get("parser_errors")
+    entry = errors[-1] if isinstance(errors, list) and errors else None
+    return f"{entry.get('error_type')}: {entry.get('message')}"[:300] if isinstance(entry, Mapping) else ""
 
 
 def artifact_payload_progress_status(payload: Mapping[str, object], status: str) -> str:

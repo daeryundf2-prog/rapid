@@ -8,6 +8,7 @@ if sys.argv[:1] == ["-m"] and sys.path and not getattr(sys.flags, "safe_path", F
     if os.path.normcase(os.path.realpath(sys.path[0])) != os.path.normcase(os.path.realpath(_checkout)):
         del sys.path[0]
 
+import csv
 import ctypes
 import shutil
 
@@ -43,3 +44,7 @@ os.environ.setdefault("OPENCV_IO_MAX_IMAGE_PIXELS", str(IMAGE_MAX_PIXELS))
 # WHY: OpenBLAS reserves about 32 million bytes of commit per CPU thread when numpy loads (measured: 672 MB on a
 # 20-thread PC, 61 MB with one), and rapidtriage calls no linear algebra. An operator's own value is kept.
 os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
+
+# WHY: the csv module refuses fields over 131,072 characters, and one long message or event payload then ended the
+# whole evidence file. The limit belongs to the process; it still bounds the field that an unclosed quote opens.
+csv.field_size_limit(16 * 1024 * 1024)

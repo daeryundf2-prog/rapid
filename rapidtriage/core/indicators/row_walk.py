@@ -5,7 +5,13 @@ from __future__ import annotations
 from collections.abc import Callable, Iterable, Mapping
 
 from ..json_stream import ARRAY_TYPES
-from .field_policy import is_provenance_leaf, is_provenance_subtree
+from .field_policy import (
+    EVIDENCE_PAYLOAD_MEMBERS,
+    is_payload_head,
+    is_provenance_leaf,
+    is_provenance_subtree,
+    is_source_path_map,
+)
 
 MAX_SCALAR_LENGTH = 4096
 
@@ -22,12 +28,15 @@ def iter_scalar_contexts(
     """
     if isinstance(value, Mapping):
         context: dict[str, str] | None = None
+        head = is_payload_head(pointer)
         for key, item in value.items():
             if item is None:
                 continue
             key_text = str(key)
+            if head and key_text not in EVIDENCE_PAYLOAD_MEMBERS:
+                continue
             if type(item) not in _PLAIN_TYPES and isinstance(item, (Mapping, *ARRAY_TYPES)):
-                if not is_provenance_subtree(key_text):
+                if not is_provenance_subtree(key_text) or is_source_path_map(pointer):
                     yield from iter_scalar_contexts(item, f"{pointer}/{escape_pointer(key_text)}", wanted=wanted)
                 continue
             text = str(item)

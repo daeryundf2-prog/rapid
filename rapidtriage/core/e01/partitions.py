@@ -212,7 +212,7 @@ def select_mmls_filesystem(text: str, *, preferred_start_sector: int | None = No
     if preferred_start_sector is None:
         return mmls_first_filesystem(text)
     for partition in partitions:
-        if int(partition.get("start_sector") or -1) == preferred_start_sector:
+        if partition.get("start_sector") == preferred_start_sector:
             if not partition.get("supported_filesystem_hint") and not partition.get("manual_override_allowed"):
                 raise E01ExtractionError(
                     f"requested partition start sector {preferred_start_sector} does not look like a supported filesystem"

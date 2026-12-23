@@ -14,7 +14,12 @@ from ..base import (
 )
 
 #: 리눅스에서 "알아서 도는 것" 들. 예약 작업과 서비스는 영속화의 두 기둥이다.
-LINUX_AUTORUN_TYPES = frozenset({"linux-cron-entry", "linux-systemd-unit"})
+LINUX_AUTORUN_TYPES = frozenset({"linux-cron-entry", "linux-systemd-service"})
+
+
+def _joined(row: RowView, *keys: str) -> str:
+    """값 하나 또는 여러 줄짜리 값(systemd 유닛의 ExecStart=, WantedBy=)을 한 줄로."""
+    return " ; ".join(str(item) for key in keys for item in as_list(row.get(key)) if str(item))
 
 
 @register("antiforensics.linux_autorun_runs_something_changeable")
@@ -43,17 +48,18 @@ class LinuxAutorunRunsSomethingChangeable(Rule):
         reasons = flags & {"user-writable-exec-path", "suspicious-command-token"}
         if not reasons:
             return None
+        command = _joined(row, "command", "exec_start_pre", "exec_start")
         return RuleResult(
             evidence(
-                command=row.text("command", "exec_start"),
+                command=command,
                 reasons=sorted(reasons),
                 also=sorted(flags - reasons),
-                schedule=row.text("schedule", "wanted_by"),
+                schedule=_joined(row, "schedule", "wanted_by"),
                 runs_as=row.text("user", "run_as"),
                 unit=row.text("unit_name", "source_path", "path"),
                 risk_score=row.text("risk_score"),
             ),
-            note=f"{'/'.join(sorted(reasons))}: {row.text('command', 'exec_start')[:60]}",
+            note=f"{'/'.join(sorted(reasons))}: {command[:60]}",
         )
 
 
@@ -64,16 +70,16 @@ class LinuxAutorunRunsSomethingChangeable(Rule):
 MACOS_CHANGEABLE_DIRS = ("/tmp/", "/private/tmp/", "/var/tmp/", "/private/var/tmp/", "/Users/Shared/")
 
 
-def suspicious_shell_tokens() -> tuple[str, ...]:
-    """내려받아 실행하거나 역방향 셸을 여는 토막.
+def suspicious_shell_tokens(command: str) -> list[str]:
+    """명령 안에서 내려받아 실행하거나 역방향 셸을 여는 토막.
 
-    리눅스 수집기의 목록을 그대로 쓴다(``linux.py`` ``SUSPICIOUS_COMMAND_TOKENS``).
+    리눅스 수집기의 판정을 그대로 쓴다(``linux.py`` ``suspicious_command_tokens``).
     두 벌을 두면 한쪽만 늘어나 플랫폼마다 보는 것이 달라진다. 수집기 모듈은 늦게
     부른다 — 규칙 모듈을 읽는 것만으로 아티팩트 패키지를 끌고 오지 않는다.
     """
-    from ....artifacts.linux import SUSPICIOUS_COMMAND_TOKENS
+    from ....artifacts.linux import suspicious_command_tokens
 
-    return tuple(SUSPICIOUS_COMMAND_TOKENS)
+    return suspicious_command_tokens(command)
 
 
 @register("antiforensics.launch_agent_runs_something_changeable")
@@ -99,8 +105,7 @@ class LaunchAgentRunsSomethingChangeable(Rule):
         if not command:
             return None
         changeable = sorted({item for item in MACOS_CHANGEABLE_DIRS if item in command})
-        lowered = command.lower()
-        shell_tokens = sorted({token.strip() for token in suspicious_shell_tokens() if token in lowered})
+        shell_tokens = sorted(set(suspicious_shell_tokens(command)))
         if not changeable and not shell_tokens:
             return None
         return RuleResult(

@@ -15,10 +15,12 @@ from xml.parsers.expat import ExpatError
 from ...core.collection_index import ChangedDuringCollectionError
 from ...core.mail_decoding import MAIL_POLICY
 from ...core.models import ArtifactRecord
+from ...core.pst.errors import PstError
+from ...core.pst.msg import MSG_SUFFIXES
 from .._coverage import failed_source_record, truncated_source_record
 from .._mbox import MESSAGE_PARSE_ERRORS, MboxReader
 from .._shared import SNAPSHOT_MEMORY_LIMIT, hashed_source_or_refusal, read_prefix
-from ..email_pst import collect_outlook_container
+from ..email_pst import collect_outlook_container, msg_records
 from .constants import (
     CACHE_LIKE_DIRS,
     CONTAINER_SCAN_LIMIT,
@@ -83,6 +85,8 @@ def collect_email_path(path: Path) -> Iterable[ArtifactRecord]:
         yield from collect_emlx(path)
     elif suffix == ".mbox":
         yield from collect_mbox(path)
+    elif suffix in MSG_SUFFIXES:
+        yield from collect_msg(path)
     else:
         yield collect_mail_container(path)
 
@@ -156,6 +160,23 @@ def collect_mbox(path: Path) -> Iterable[ArtifactRecord]:
         yield from mbox_rows(path.resolve(), source.hashes, handle)
 
 
+def collect_msg(path: Path) -> Iterable[ArtifactRecord]:
+    """The item of a .msg or .oft file with its attachments; the string inventory, with the reason, when it cannot be read."""
+    source = hashed_source_or_refusal(PROVIDER_NAME, path, memory_limit=SNAPSHOT_MEMORY_LIMIT)
+    if isinstance(source, ArtifactRecord):
+        yield source
+        return
+    with source, source.open() as handle:
+        try:
+            records = msg_records(path.resolve(), source.hashes["sha256"], handle)
+        except PstError as exc:
+            handle.seek(0)
+            record = collect_mail_container(path, source_hashes=source.hashes, blob=handle.read(CONTAINER_SCAN_LIMIT))
+            record.details["native_read_error"] = str(exc)
+            records = [record]
+    yield from records
+
+
 def mbox_rows(
     path: Path, source_hashes: dict[str, str], handle: BinaryIO, *, extra_details: Mapping[str, object] | None = None
 ) -> Iterable[ArtifactRecord]:
@@ -211,7 +232,8 @@ def collect_mail_container(
     emails = sorted({item.decode("ascii", errors="ignore") for item in EMAIL_RE.findall(blob)})[:MAX_CONTAINER_CANDIDATES]
     subjects = sorted({decode_bytes(item) for item in SUBJECT_RE.findall(blob) if decode_bytes(item)})[:MAX_CONTAINER_CANDIDATES]
     strings = bounded_strings(blob)[:MAX_CONTAINER_CANDIDATES]
-    source_format = path.suffix.lower().lstrip(".")
+    suffix = path.suffix.lower()
+    source_format = "msg" if suffix in MSG_SUFFIXES else suffix.lstrip(".")
     mapi_profile = mapi_container_review_profile(
         source_format=source_format,
         scan_bytes=len(blob),
@@ -281,7 +303,7 @@ def emlx_trailer_metadata(trailer: bytes) -> dict[str, object]:
         return {"trailer_format": "not-parsed-size-limit"}
     try:
         metadata = json_safe_plist(plistlib.loads(trailer), [EMLX_METADATA_TOTAL_ITEM_LIMIT])
-    except (ValueError, ExpatError, OverflowError, TypeError):
+    except (ValueError, LookupError, AttributeError, RecursionError, ExpatError, OverflowError, TypeError):
         return {"trailer_format": "unparsed"}
     return {"trailer_format": "apple-property-list", "trailer_metadata": metadata}
 
@@ -394,7 +416,7 @@ def mapi_container_review_profile(
         "threading_status": "not-reconstructed",
         "recommended_external_validation_tools": EMAIL_REQUIRED_TOOLS_BY_FORMAT.get(source_format, []),
         "required_before_report": [
-            "decode PST/OST/MSG with libpff/readpst/Outlook/Purview or another trusted mailbox parser",
+            "repair or re-acquire the PST/OST/MSG, or decode it with libpff/readpst/Outlook/Purview",
             "diff folder tree, message count, subjects, recipients, timestamps, flags, and attachments against RapidTriage candidates",
             "validate deleted/recoverable item handling and OST sync-state limitations with known-answer fixtures",
             "treat these candidate strings as triage hints only until native object decoding and trusted diff pass",

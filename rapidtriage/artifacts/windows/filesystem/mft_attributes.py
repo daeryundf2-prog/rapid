@@ -102,7 +102,7 @@ def parse_mft_attribute(attribute_blob: bytes, record_relative_offset: int) -> d
     name_offset = int_from(attribute_blob, 10, 2)
     name = ""
     if name_length and name_offset + name_length * 2 <= len(attribute_blob):
-        name = attribute_blob[name_offset : name_offset + name_length * 2].decode("utf-16le", errors="ignore")
+        name = attribute_blob[name_offset : name_offset + name_length * 2].decode("utf-16le", errors="replace")
     parsed: dict[str, object] = {
         "record_relative_offset": record_relative_offset,
         "attribute_type": attribute_type,
@@ -123,7 +123,8 @@ def parse_mft_attribute(attribute_blob: bytes, record_relative_offset: int) -> d
         runlist_decode = decode_mft_runlist(runlist_blob)
         parsed["nonresident_metadata"] = {
             "lowest_vcn": int_from(attribute_blob, 16, 8),
-            "highest_vcn": int_from(attribute_blob, 24, 8),
+            # WHY: Record format: a VCN is a signed number, and an attribute without clusters ends at VCN -1.
+            "highest_vcn": (int_from(attribute_blob, 24, 8) ^ 1 << 63) - (1 << 63),
             "runlist_offset": runlist_offset,
             "compression_unit": int_from(attribute_blob, 34, 2),
             "allocated_size": int_from(attribute_blob, 40, 8),
@@ -135,6 +136,7 @@ def parse_mft_attribute(attribute_blob: bytes, record_relative_offset: int) -> d
         }
         if attribute_type == 0x80:
             parsed["data"] = {
+                "stream_name": name,
                 "resident": False,
                 "allocated_size": int_from(attribute_blob, 40, 8),
                 "real_size": int_from(attribute_blob, 48, 8),
@@ -166,6 +168,7 @@ def parse_mft_attribute(attribute_blob: bytes, record_relative_offset: int) -> d
     elif attribute_type == 0x80:
         sha256 = hashlib.sha256(value).hexdigest() if value else ""
         parsed["data"] = {
+            "stream_name": name,
             "resident": True,
             "resident_size": value_length,
             "sha256": sha256,
@@ -196,7 +199,7 @@ def parse_attribute_list_attribute(value: bytes) -> dict[str, object]:
         absolute_name_offset = offset + name_offset
         absolute_name_end = absolute_name_offset + name_length * 2
         if name_length and absolute_name_end <= offset + entry_length:
-            name = value[absolute_name_offset:absolute_name_end].decode("utf-16le", errors="ignore")
+            name = value[absolute_name_offset:absolute_name_end].decode("utf-16le", errors="replace")
         extension_reference_raw = int_from(value, offset + 16, 8)
         entries.append(
             {
@@ -344,5 +347,19 @@ def parse_file_name_attribute(value: bytes) -> dict[str, object]:
         "file_attribute_names": flag_names(file_attributes, NTFS_FILE_ATTRIBUTE_NAMES),
         "name_length": name_length,
         "namespace": FILE_NAME_NAMESPACE_NAMES.get(namespace, str(namespace)),
-        "file_name": name_bytes.decode("utf-16le", errors="ignore"),
+        "file_name": name_bytes.decode("utf-16le", errors="replace"),
     }
+
+
+def mft_data_size(record: Mapping[str, object]) -> int | None:
+    """Size of the unnamed ``$DATA`` stream; ``None`` when this record does not hold its first extent."""
+    for item in record.get("attributes") or []:
+        if item.get("attribute_type_name") != "$DATA" or item.get("name"):
+            continue
+        extent = item.get("nonresident_metadata")
+        if extent is None:
+            return int(item["resident_metadata"]["value_length"])
+        # WHY: Record format: the sizes of an extent whose first VCN is not zero are not valid.
+        if extent["lowest_vcn"] == 0:
+            return int(extent["real_size"])
+    return None

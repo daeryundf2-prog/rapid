@@ -31,6 +31,7 @@ interface GridFacts {
   error: Error | null;
   fetchingFirstPage: boolean;
   sort?: ServerSort;
+  quietSort?: boolean;
   sortState: ServerSortState | null;
   sortLabel?: string;
   refusal: { identity: string | null; reason: string } | null;
@@ -60,10 +61,13 @@ export function useGridAnnouncement(facts: GridFacts) {
       message = "전체 정렬 인덱스 생성을 시작했습니다.";
     } else if (sortState?.status === "ready") {
       transition = "ready";
-      status = `정렬: ${sortLabel ?? sort.key} ${sort.order === "desc" ? "내림차순" : "오름차순"}${suffix}`;
-      if (!facts.fetchingFirstPage) message = status;
+      const count = exactTotal === null ? null : `${formatCount(exactTotal)}건`;
+      status = facts.quietSort
+        ? ""
+        : `정렬: ${sortLabel ?? sort.key} ${sort.order === "desc" ? "내림차순" : "오름차순"}${suffix}`;
+      if (!facts.fetchingFirstPage) message = facts.quietSort ? count : status;
     } else {
-      status = "전체 정렬 준비 중 …";
+      status = facts.quietSort ? "" : "전체 정렬 준비 중 …";
     }
   } else if (!facts.fetchingFirstPage && exactTotal !== null) {
     message = `${formatCount(exactTotal)}건`;

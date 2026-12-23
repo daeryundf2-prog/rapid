@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import functools
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from functools import cached_property
@@ -15,16 +14,36 @@ from ....core.eventlog_channels import ChannelFilter
 from ....core.jobs import RunJob, RunJobStore
 from ..artifact_filter import (
     annotate_page_counts,
+    as_channel_filter,
     field_matching_records,
     filter_across_kinds,
     filter_artifact_page,
+    kind_matches,
+    row_matcher,
 )
-from ..artifact_sort import SORT_ORDERS, paginate_sorted_artifact_output
+from ..artifact_sort import (
+    SORT_ORDERS,
+    SortState,
+    SortUnsupported,
+    paginate_sorted_artifact_output,
+    sort_descriptor,
+    sort_max_records,
+    sort_records_path,
+    too_many_records,
+)
+from ..artifact_sort_merged import (
+    MERGED_SORT_KEY,
+    KindSource,
+    merged_order,
+    merged_page,
+    merged_states,
+)
 from ..helpers import get_output_path, run_not_finished_message
+from ..jsonl_records import jsonl_records_path, payload_profiles
 from ..list_view import project_artifact_row, project_page
 from ..pagination import paginate_artifact_output
 from ..row_conditions import MATCH_CACHE, RowConditions, output_stamp
-from ..text_filter import combine_predicates, row_matches_text
+from ..text_filter import combine_predicates, nfc_fold, row_matches_text
 from ..tree import live_run_block
 from ..triage_flags import (
     FlagQuery,
@@ -180,7 +199,7 @@ def artifact_outputs(
 
 
 def artifact_sort_request(sort: str | None, order: str | None, wanted_kinds: set[str]) -> tuple[str | None, str]:
-    """``sort`` / ``order`` -> (key, direction); a sort needs exactly one kind (400)."""
+    """``sort`` / ``order`` -> (key, direction); a sort needs one kind (400), except ``timestamp`` over named kinds."""
     sort_key = sort.strip() if sort and sort.strip() else None
     sort_order = (order or "").strip().lower() or None
     if not sort_key:
@@ -189,7 +208,7 @@ def artifact_sort_request(sort: str | None, order: str | None, wanted_kinds: set
     if head and suffix.lower() in SORT_ORDERS:
         sort_key = head
         sort_order = sort_order or suffix.lower()
-    if len(wanted_kinds) != 1:
+    if len(wanted_kinds) != 1 and not (wanted_kinds and sort_key == MERGED_SORT_KEY):
         raise HTTPException(status_code=400, detail="sort requires exactly one kind")
     sort_order = sort_order or "asc"
     if sort_order not in SORT_ORDERS:
@@ -199,8 +218,9 @@ def artifact_sort_request(sort: str | None, order: str | None, wanted_kinds: set
 
 def _matching_records(
     store: RunJobStore, run_id: str, output_name: str, payload: dict[str, object], filters: ArtifactFilters
-) -> set[int]:
-    """Record indices passing the field filters and ``row_filter``, cached per output revision."""
+) -> tuple[set[int], bool]:
+    """Record indices passing the field filters and ``row_filter``, cached per output revision, and
+    whether the scan stopped at its row cap before the end of the kind."""
     payload_path = get_output_path(store, run_id, output_name)
     conditions, text_tokens = filters.conditions, filters.text_tokens
     cache_key = (
@@ -208,7 +228,7 @@ def _matching_records(
             "artifacts-sort",
             run_id,
             output_name,
-            output_stamp(payload_path, payload.get("records_path")),
+            output_stamp(payload_path, jsonl_records_path(payload, payload_path)),
             repr(filters.fields),
             conditions.cache_key() if conditions is not None else None,
             text_tokens,
@@ -216,18 +236,20 @@ def _matching_records(
         if conditions is not None or text_tokens is not None
         else None
     )
-    return set(
-        MATCH_CACHE.get_or_compute(
-            cache_key,
-            functools.partial(
-                field_matching_records,
-                payload,
-                payload_path=payload_path,
-                fields=filters.fields,
-                row_filter=filters.row_filter,
-            ),
+
+    def scan() -> list[int]:
+        truncation: dict[str, bool] = {}
+        found = field_matching_records(
+            payload,
+            payload_path=payload_path,
+            fields=filters.fields,
+            row_filter=filters.row_filter,
+            truncation=truncation,
         )
-    )
+        return [int(bool(truncation)), *found]
+
+    truncated, *found = MATCH_CACHE.get_or_compute(cache_key, scan)
+    return set(found), bool(truncated)
 
 
 def _sorted_kind_page(
@@ -251,9 +273,10 @@ def _sorted_kind_page(
     allowed_records: set[int] | None = (
         set(join.require_index().matching(kind, flag_query.rule_ids, flag_query.grade)) if flag_query.filtered else None
     )
+    truncated = False
     if filters.fields or filters.row_filter is not None:
         # The sort index has no field filter / row conditions: narrow it to the matching records.
-        matching = _matching_records(store, run_id, output_name, payload, filters)
+        matching, truncated = _matching_records(store, run_id, output_name, payload, filters)
         allowed_records = matching if allowed_records is None else allowed_records & matching
     page = paginate_sorted_artifact_output(
         payload,
@@ -271,6 +294,10 @@ def _sorted_kind_page(
         channels=filters.channels,
         allowed_records=allowed_records,
     )
+    pagination = page.get("pagination")
+    if truncated and isinstance(pagination, dict) and pagination.get("filtered"):
+        # WHY: evidence rows behind the scan cap were not tested, so the count of matches so far is not a total.
+        pagination.update(total=None, truncated=True)
     if flag_query.filtered:
         mark_flag_page(page, flag_query)
     return _echo_conditions(page, filters.conditions)
@@ -422,6 +449,122 @@ def _sort_supported(pages: Mapping[str, Mapping[str, object]]) -> bool:
     return bool(statuses) and all(status != "unsupported" for status in statuses)
 
 
+def _kind_sources(store: RunJobStore, run_id: str, outputs: Mapping[str, object], kinds: list[str]) -> list[KindSource]:
+    available = [name.removeprefix("artifacts_") for name in sorted(outputs) if name.startswith("artifacts_")]
+    sources = []
+    for item in [item for item in kinds if item in available] if kinds else available:
+        name = f"artifacts_{item}"
+        try:
+            sources.append(KindSource(item, store.read_output(run_id, name), get_output_path(store, run_id, name)))
+        except RuntimeError as exc:
+            raise HTTPException(status_code=409, detail=str(exc))
+        except PermissionError as exc:
+            raise HTTPException(status_code=403, detail=str(exc))
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc))
+    return sources
+
+
+def time_sorted_across_kinds(
+    store: RunJobStore,
+    run_id: str,
+    outputs: Mapping[str, object],
+    filters: ArtifactFilters,
+    join: FlagsJoin,
+    *,
+    kinds: list[str],
+    order: str,
+    offset: int,
+    limit: int,
+) -> dict[str, object]:
+    """The matches of several kinds in one time order (``artifact_sort_merged``), as a ``cross_kind`` page with ``sort``.
+
+    ``building`` pages have no rows; an ``unsupported`` sort answers in record order with the reason."""
+    sources = _kind_sources(store, run_id, outputs, kinds)
+    state, indexes = merged_states(run_id, sources)
+    allowed: list[set[int] | None] = [None] * len(sources)
+    if state.status == "ready":
+        try:
+            allowed = [_listed_records(source, filters, join) for source in sources]
+        except SortUnsupported as exc:
+            state = SortState("unsupported", 0.0, reason=str(exc))
+    descriptor = sort_descriptor(MERGED_SORT_KEY, order, state)
+    if state.status == "unsupported":
+        page = _artifacts_across_kinds(
+            store, run_id, outputs, filters, join, kinds=kinds, offset=offset, limit=limit, after=None
+        )
+        page["cross_kind"]["sort"] = descriptor
+        return page
+    counts = {source.kind: payload_record_count(source.payload) for source in sources}
+    rows: dict[str, list[object]] = {source.kind: [] for source in sources}
+    listed: list[list[object]] = []
+    matched: int | None = None
+    if state.status == "ready":
+        key = (run_id, tuple(counts), repr(filters), repr(join.info) if filters.flag_query.filtered else None)
+        merged = merged_order(key, indexes, order, allowed)
+        rows, listed = merged_page(sources, indexes, merged, offset=offset, limit=limit)
+        matched = len(merged[1])
+    has_more = matched is not None and offset + len(listed) < matched
+    return {
+        "artifacts": {kind: {"artifacts": rows[kind], "record_count": count} for kind, count in counts.items()},
+        "cross_kind": {
+            "collection": "artifacts",
+            "kinds": list(counts),
+            "offset": offset,
+            "limit": limit,
+            "returned": len(listed),
+            "order": listed,
+            "record_count": sum(counts.values()),
+            "matched": matched,
+            "has_more": has_more,
+            "next_offset": offset + len(listed) if has_more else None,
+            "next_after": None,
+            "sort": descriptor,
+        },
+    }
+
+
+def _listed_records(source: KindSource, filters: ArtifactFilters, join: FlagsJoin) -> set[int] | None:
+    """Record indices of ``source`` that pass the filters; ``None`` when nothing filters its rows."""
+    flag_query = filters.flag_query
+    flagged = (
+        set(join.require_index().matching(source.kind, flag_query.rule_ids, flag_query.grade)) if flag_query.filtered else None
+    )
+    if not filters.selects_rows:
+        return flagged
+    records_path = sort_records_path(source.payload, source.payload_path)
+    if records_path is None:
+        return set()
+    conditions = filters.conditions
+    found = kind_matches(
+        (
+            "artifact-merged",
+            source.kind,
+            str(source.payload_path),
+            filters.path_contains,
+            tuple(sorted(filters.artifact_types or ())),
+            repr(filters.channels.describe()) if filters.channels is not None else None,
+            repr(filters.fields),
+            conditions.cache_key() if conditions is not None else None,
+            filters.text_tokens,
+        ),
+        records_path,
+        payload_profiles(source.payload),
+        row_matcher(
+            nfc_fold(filters.path_contains) if filters.path_contains else "",
+            filters.artifact_types,
+            as_channel_filter(filters.channels),
+            filters.fields,
+            filters.row_filter,
+        ),
+        sort_max_records(),
+    )
+    if found is None:
+        raise too_many_records(payload_record_count(source.payload), sort_max_records())
+    records = set(found.records)
+    return records if flagged is None else records & flagged
+
+
 def _artifacts_across_kinds(
     store: RunJobStore,
     run_id: str,
@@ -435,19 +578,7 @@ def _artifacts_across_kinds(
     after: str | None,
 ) -> dict[str, object]:
     """The matches of every wanted kind paged as one collection."""
-    available = [name.removeprefix("artifacts_") for name in sorted(outputs) if name.startswith("artifacts_")]
-    ordered = [item for item in kinds if item in available] if kinds else available
-    sources = []
-    for item in ordered:
-        name = f"artifacts_{item}"
-        try:
-            sources.append((item, store.read_output(run_id, name), get_output_path(store, run_id, name)))
-        except RuntimeError as exc:
-            raise HTTPException(status_code=409, detail=str(exc))
-        except PermissionError as exc:
-            raise HTTPException(status_code=403, detail=str(exc))
-        except FileNotFoundError as exc:
-            raise HTTPException(status_code=404, detail=str(exc))
+    sources = [(item.kind, item.payload, item.payload_path) for item in _kind_sources(store, run_id, outputs, kinds)]
     flag_query, conditions = filters.flag_query, filters.conditions
     try:
         return filter_across_kinds(

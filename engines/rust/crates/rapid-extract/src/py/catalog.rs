@@ -234,8 +234,8 @@ impl CatalogImage {
         Ok(PyBytes::new_bound(py, &data).unbind())
     }
 
-    /// Write the volume's `$MFT` data stream (record 0) to `path`, as `_dump_ntfs_system_record`
-    /// does through dissect, stopping at the first short read; returns the bytes written.
+    /// Write the volume's `$MFT` data stream (record 0) to `path`, as `NtfsVolumeFacts.dump_mft`
+    /// does, stopping at the first short read; returns the bytes written.
     fn write_mft(&self, py: Python<'_>, path: PathBuf) -> PyResult<u64> {
         py.allow_threads(|| -> Result<u64, String> {
             let state = self.locked()?;

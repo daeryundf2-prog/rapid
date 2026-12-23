@@ -7,6 +7,12 @@ export const RECOVERY_LABELS: Record<string, string> = {
   "filesystem-scan": "파싱됨",
   "icat-long-path-fallback": "복구(icat)",
   "fls-listing-zero-byte": "목록",
+  "fat-directory-entry": "삭제 항목(FAT)",
+  "ntfs-deleted-record": "삭제 항목(NTFS MFT)",
+  "fls-deleted-name": "삭제 항목(fls)",
+  "deleted-file-folder": "삭제 항목",
+  "native-ads-stream": "대체 스트림(NTFS)",
+  "icat-ads-stream": "대체 스트림(icat)",
   carving: "카빙",
 };
 

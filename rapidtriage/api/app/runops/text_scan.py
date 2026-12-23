@@ -11,6 +11,7 @@ from typing import BinaryIO, NamedTuple
 
 from ....core.doc_text import decode_text_bytes, detect_and_decode_text
 from ....core.docs import redact_document_text
+from ....core.textnorm import lowered_offset_map
 from ..constants import SOURCE_TEXT_MAX_BYTES, SOURCE_TEXT_REDACTION_MARGIN_BYTES
 from ..helpers import optional_int_for_api
 from ..search import snippet_around
@@ -27,19 +28,21 @@ MASKED_HIT_SNIPPET = "(가린 비밀 값과 겹치는 일치입니다. 내용은
 def search_text_content(text: str, keywords: Sequence[str], *, limit: int, context: int) -> list[dict[str, object]]:
     matches: list[dict[str, object]] = []
     lowered = text.lower()
+    original_offset = lowered_offset_map(text, lowered)
     for keyword in keywords:
         start = 0
         while len(matches) < limit:
             index = lowered.find(keyword, start)
             if index < 0:
                 break
-            line_number = text.count("\n", 0, index) + 1
+            offset = original_offset(index)
+            line_number = text.count("\n", 0, offset) + 1
             matches.append(
                 {
                     "keyword": keyword,
                     "line": line_number,
-                    "offset": index,
-                    "snippet": snippet_around(text, index, len(keyword), context=context),
+                    "offset": offset,
+                    "snippet": snippet_around(text, offset, len(keyword), context=context),
                 }
             )
             start = index + max(len(keyword), 1)
@@ -62,14 +65,16 @@ def search_plain_text_file(
     with io.StringIO(text, newline=None) as handle:
         for line_number, line in enumerate(handle, start=1):
             lowered = line.lower()
+            original_offset = lowered_offset_map(line, lowered)
             for keyword in keywords:
                 for match in re.finditer(re.escape(keyword), lowered):
+                    offset = original_offset(match.start())
                     matches.append(
                         {
                             "keyword": keyword,
                             "line": line_number,
-                            "offset": match.start(),
-                            "snippet": snippet_around(line.rstrip("\n"), match.start(), len(keyword), context=context),
+                            "offset": offset,
+                            "snippet": snippet_around(line.rstrip("\n"), offset, len(keyword), context=context),
                         }
                     )
                     if len(matches) >= limit:

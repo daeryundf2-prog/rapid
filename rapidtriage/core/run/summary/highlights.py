@@ -53,6 +53,18 @@ def summarize_document_hits(results: object, *, limit: int) -> list[dict[str, ob
     return items
 
 
+def _row_facts(candidate: Mapping[str, object]) -> dict[str, object]:
+    """What a reader must know of the row: times without a UTC offset (FAT), and that the file was deleted."""
+    facts: dict[str, object] = {}
+    if candidate.get("fs_timezone"):
+        facts["fs_timezone"] = candidate["fs_timezone"]
+    if candidate.get("is_deleted") is True:
+        recovery = candidate.get("recovery")
+        original = recovery.get("original_relative_path") if isinstance(recovery, Mapping) else None
+        facts.update(is_deleted=True, **({"original_path": original} if original else {}))
+    return facts
+
+
 def summarize_file_candidates(candidates: object, *, limit: int) -> list[dict[str, object]]:
     if not isinstance(candidates, ARRAY_TYPES):
         return []
@@ -69,6 +81,7 @@ def summarize_file_candidates(candidates: object, *, limit: int) -> list[dict[st
                 "modified_at": candidate.get("modified_at"),
                 "fs_modified_at": candidate.get("fs_modified_at"),
                 "modified_at_origin": candidate.get("modified_at_origin") or candidate.get("time_origin"),
+                **_row_facts(candidate),
             }
         )
     return items
@@ -92,6 +105,7 @@ def summarize_large_file_candidates(candidates: object, *, limit: int) -> list[d
                 "modified_at": candidate.get("modified_at"),
                 "fs_modified_at": candidate.get("fs_modified_at"),
                 "modified_at_origin": candidate.get("modified_at_origin") or candidate.get("time_origin"),
+                **_row_facts(candidate),
             }
         )
     return items
@@ -116,6 +130,7 @@ def collect_preferred_candidates(candidates: object, *, preferred_locations: Seq
                 "modified_at": candidate.get("modified_at"),
                 "fs_modified_at": candidate.get("fs_modified_at"),
                 "modified_at_origin": candidate.get("modified_at_origin") or candidate.get("time_origin"),
+                **_row_facts(candidate),
             }
         )
     return selected

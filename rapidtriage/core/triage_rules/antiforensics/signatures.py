@@ -21,6 +21,7 @@ TRACE_TYPES = frozenset(
         "shimcache-schema-entry",
         "execution-pca",
         "execution-feature-usage",
+        "recent-apps-entry",
     }
 )
 COMMAND_TYPES = frozenset({"powershell-history-command"})
@@ -40,6 +41,7 @@ SOURCE_LABELS = {
     "shimcache-schema-entry": "ShimCache",
     "execution-pca": "PCA",
     "execution-feature-usage": "FeatureUsage",
+    "recent-apps-entry": "RecentApps",
     "powershell-history-command": "PowerShell 히스토리",
     "eventlog-event": "이벤트 로그(프로세스 생성)",
     "file": "파일 이름",

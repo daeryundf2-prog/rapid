@@ -6,6 +6,7 @@ import datetime as dt
 import re
 import sqlite3
 from collections.abc import Iterable, Sequence
+from fractions import Fraction
 from pathlib import Path
 
 from ...core.sqlite_snapshot import DatabaseCopy
@@ -13,6 +14,17 @@ from ...core.submission import compute_hashes
 from .._shared import normalize_key, quote_sqlite_identifier, sha256_text
 from .constants import LARGE_FILE_HASH_DEFER_BYTES
 
+UNIX_EPOCH = dt.datetime(1970, 1, 1, tzinfo=dt.timezone.utc)
+UNIX_1980, UNIX_2100 = 315_532_800, 4_102_444_800
+# WHY: format: (Unix seconds of the epoch, units per second); between 1980 and 2100 no two of these ranges overlap.
+SQLITE_TIME_EPOCHS = (
+    (0, 1),
+    (0, 1_000),
+    (0, 1_000_000),
+    (-11_644_473_600, 1_000_000),
+    (-11_644_473_600, 10_000_000),
+    (-62_135_596_800, 10_000_000),
+)
 W3CDTF_ZONE_RE = re.compile(r"(?:Z|[+-]\d{2}:?\d{2})$")
 
 
@@ -67,9 +79,10 @@ def sqlite_table_columns(connection: sqlite3.Connection, table_name: str) -> lis
 
 
 def sqlite_rows_query(table_name: str, columns: Iterable[str]) -> str:
-    """Query for ``rowid`` and the named columns, each once, with the row limit as its parameter."""
+    """Query for the row id (as ``__rapid_rowid__``) and the named columns, each once, with the row limit as its
+    parameter. An unaliased ``rowid`` comes back under the name of the table's INTEGER PRIMARY KEY column."""
     selected = ", ".join(quote_sqlite_identifier(column) for column in dict.fromkeys(columns) if column)
-    return f"SELECT rowid, {selected} FROM {quote_sqlite_identifier(table_name)} LIMIT ?"
+    return f'SELECT rowid AS "__rapid_rowid__", {selected} FROM {quote_sqlite_identifier(table_name)} LIMIT ?'
 
 
 def safe_source_hashes(path: Path) -> dict[str, str]:
@@ -168,18 +181,18 @@ def boolish(value: object) -> bool:
 
 
 def normalize_sqlite_time(value: object) -> str:
+    """ISO UTC of a numeric time cell whose size fits one known epoch between 1980 and 2100; else the value as text."""
     if value in (None, ""):
         return ""
     if isinstance(value, (int, float)):
-        number = float(value)
-        if number > 10_000_000_000_000:
-            number = number / 1_000_000
-        elif number > 10_000_000_000:
-            number = number / 1000
         try:
-            return dt.datetime.fromtimestamp(number, dt.timezone.utc).isoformat()
-        except (OSError, OverflowError, ValueError):
+            number = Fraction(value)
+        except (OverflowError, ValueError):
             return str(value)
+        for epoch_seconds, units_per_second in SQLITE_TIME_EPOCHS:
+            seconds = number / units_per_second + epoch_seconds
+            if UNIX_1980 <= seconds < UNIX_2100:
+                return (UNIX_EPOCH + dt.timedelta(microseconds=round(seconds * 1_000_000))).isoformat()
     return str(value)
 
 

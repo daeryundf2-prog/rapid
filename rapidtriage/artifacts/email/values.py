@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 from email.message import EmailMessage
 
+from .._markup import strip_html_tags
 from .constants import EMAIL_FORMAT_PROFILES
 
 
@@ -25,7 +26,7 @@ def bounded_strings(blob: bytes) -> list[str]:
 
 
 def strip_html(value: str) -> str:
-    return re.sub(r"<[^>]+>", " ", value)
+    return strip_html_tags(value)
 
 
 def header_value(message: EmailMessage, name: str) -> str:
@@ -55,16 +56,10 @@ def email_format_profile(source_format: str) -> dict[str, object]:
 
 
 def email_blockers(source_format: str) -> list[str]:
-    if source_format in {"pst", "ost"}:
+    if source_format in {"pst", "ost", "msg"}:
         return [
             f"The messages of this {source_format.upper()} file could not be read; the row holds only strings found in its first bytes.",
-            "Repair a copy of the file or export the mailbox with Outlook before relying on its content.",
-            "Privilege/scope review is required before exporting or reporting mailbox content.",
-        ]
-    if source_format == "msg":
-        return [
-            f"{source_format.upper()} support is bounded string/candidate inventory only, not full mailbox object decoding.",
-            "Folder hierarchy, message flags, deleted items, embedded attachments, and conversation threading require a dedicated validated parser.",
+            "Repair a copy of the file, or open it in Outlook and export the mail, before relying on its content.",
             "Privilege/scope review is required before exporting or reporting mailbox content.",
         ]
     return [

@@ -10,6 +10,7 @@ export interface ReviewCounts {
   include_in_report: number;
   case_json: { bookmarks: number; include_in_report: number };
   report_candidates: number;
+  other_cases?: { case_id: string; marks: number; notes: number; same_run: boolean }[];
 }
 
 export function getReviewCounts(runId: string): Promise<ReviewCounts> {

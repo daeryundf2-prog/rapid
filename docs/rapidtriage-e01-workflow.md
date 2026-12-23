@@ -43,21 +43,28 @@ On Windows, a native Sleuth Kit build with EWF support can read E01/Ex01 directl
 When neither `ewfmount` nor an EWF-capable Sleuth Kit is available, `extract_e01_to_directory` decodes the image in-process (`rapidtriage/core/e01_native/`). `pyewf` (the `native-e01` extra) opens the EWF set and the Rust engine `rapid_extract_native` recovers the files:
 
 - reads segmented EWF sets directly via `pyewf` (segment discovery from the `.E01`-`.Exx` naming pattern)
-- parses MBR/GPT partition tables natively and selects the largest supported filesystem, NTFS before FAT/exFAT (manual `--e01-partition-start-sector` override is honored)
+- parses MBR (logical drives included) and GPT partition tables natively and selects the largest supported filesystem, NTFS before FAT/exFAT (manual `--e01-partition-start-sector` override is honored)
 - walks the allocated NTFS tree and performs a best-effort deleted-MFT-record sweep into `_deleted_mft/`; each directory entry is followed by its own MFT reference, never looked up by name, so entries whose names differ only in case (POSIX namespace, case-sensitive directories) are each recovered, while a DOS 8.3 alias of a record already listed under its long name is skipped and counted in `alias_skips`
 - gives each recovered file (and the `MFT.bin` dump) its record's `$STANDARD_INFORMATION` last access / modification time, else the first `$FILE_NAME` pair, so parsers reading a copy's file time see evidence time; a record without a time from 1970 on keeps the extraction time and is counted in `time_restore_skips` (with a warning)
+- writes `_system/deleted_files.jsonl`: one row per deleted file whose FILE record is still readable, with its original path, `path_state` (`complete`, `parent-gone`, `parent-reused`, `parent-damaged`, `unnamed`), record times, and whether its clusters are free, partly reused or reused in `$Bitmap` now (`content`), plus `valid_size` when less than its size was ever written. The files stage marks these rows deleted, every other file of the tree allocated, and adds a row for a deleted file that was not extracted. `native_ntfs_facts.deleted_files` has the counts
 - enforces a safety cap of 200,000 recovered files; when the cap is hit the run records `truncated` in `command_history`/`native_extraction_stats` and adds an explicit warning
 - gives every recovered record its own output file or folder: when another record of the image already took the name (equal after `_safe_component`'s 180-character cut or character replacement, a Win32 device-name prefix, the `_deleted_mft` sweep folder, or the output drive's case/Unicode/8.3 folding), the later record in walk order is written as `<stem>~mft<record>[-n]<extension>`; `native_output_name_collisions` in the recovered manifest lists each one with its source path and MFT segment/sequence (first 1,000), and `native_extraction_stats` counts `name_collision_renames` / `name_collisions_unresolved`. Both extraction engines name files identically.
+
+After a Sleuth Kit extraction the same log is written from `fls`: `tsk_recover -e` puts deleted files into the tree at their old paths. Where one path has an existing and a deleted file, both are read again with `icat`: the existing one keeps the path and each deleted one becomes `_deleted_mft/<inode>-<name>` (`tsk_recover` 4.15.0 for Windows leaves one file that mixes both). `fls` does not tell whether clusters are in use, so `content` is `unknown`, or `reused` for a `realloc` entry; a file the listing does not name stays `unknown`, never allocated.
 
 FAT12/16/32 and exFAT partitions go through a reader of their own (`rapid-fat(python)`), for E01 and raw images alike:
 
 - a disk without a partition table (a USB stick formatted as one volume) is one partition at sector 0
+- after the tree, all free space is read for folders no entry leads to (quick format, reused parent folder); their files are listed below `(이름 없는 삭제 폴더 <cluster>)`
 - when an image has both NTFS and FAT/exFAT partitions, the NTFS one is extracted unless `--e01-partition-start-sector` names another; the run report lists what was left out
 - the tree, statistics and collision report have the NTFS layout; renamed entries are `<stem>~fat<entry>[-n]<extension>`, and deleted files are `_deleted_mft/<entry>-<name>`
-- `_system/fat_entries.jsonl` has one row per file, deleted file and skipped entry: the times as stored (without an offset where the volume records none), the recovery method of deleted files, and the reason for each skip
+- `_system/fat_entries.jsonl` has one row per file, deleted file and skipped entry: the times as stored (without an offset where the volume records none), the recovery method of deleted files, and the reason for each skip. Deleted files without content (`deleted-overwritten`, `deleted-location-lost`, `deleted-earlier-format`) and old names of moved files (`deleted-moved`, with `current_path`) are in it too
+- the files stage takes deletion state, times and attributes of every row from it, and adds a row for each deleted file without content
 - a file time without a zone is given to the copy as this PC's local time; `fat_extraction.time_basis` records that zone, and `utc_verified` is false
 
-Raw images use the built-in readers only when Sleuth Kit is not installed.
+UDF and ISO 9660 discs use the same tree, log and statistics (`rapid-disc(python)`), for E01, raw and `.iso` images. The newest VAT or session is the tree; files only an older one shows are written below `_deleted_mft/` with status `deleted-earlier-state`.
+
+Raw images use the built-in readers only when Sleuth Kit is not installed, except for discs, which Sleuth Kit cannot read as completely.
 
 Two engines can walk NTFS. Both write the same tree, statistics, `MFT.bin` and volume facts:
 

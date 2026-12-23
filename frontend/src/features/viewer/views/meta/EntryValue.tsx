@@ -1,7 +1,13 @@
 import { Icon } from "../../../../icons";
 import { useRoute, useTimezone } from "../../../../state/hooks";
 import { flatValue } from "../../../../utils/flatValue";
-import { evidenceTime, evidenceTimeTooltip, parseInstant } from "../../../../utils/time";
+import {
+  evidenceTime,
+  evidenceTimeTooltip,
+  exactEvidenceTime,
+  parseInstant,
+  wallClockOf,
+} from "../../../../utils/time";
 import { timestampKindLabel } from "../../../../utils/timeKinds";
 import { bytesOfHex, filterUtf16Strings, hexDump, utf16Strings } from "../../binaryValue";
 import { eventHeaderTime } from "../../eventMeaning";
@@ -54,17 +60,27 @@ export function TimeValue({
   label,
   kind,
   filetime,
+  sourceZone,
   runId,
 }: {
   value: unknown;
   label: string;
   kind?: string;
   filetime?: unknown;
+  /** WHY: evidence time zone label: a wall clock of undetermined zone is shown as written. */
+  sourceZone?: string | null;
   runId: string;
 }) {
   const { timezone } = useTimezone();
   const { route, navigate } = useRoute();
   const input = typeof value === "string" || typeof value === "number" ? value : null;
+  if (wallClockOf(input, sourceZone)) {
+    return (
+      <span className="meta-time" title={evidenceTimeTooltip(input, timezone, null, sourceZone)}>
+        {exactEvidenceTime(input, timezone, { sourceZone })?.display}
+      </span>
+    );
+  }
   const reading = evidenceTime(input, timezone);
   if (!reading) return <ScalarReading raw={value} text={flatValue(value)} />;
   const kindLabel = kind ? timestampKindLabel(kind) : "";

@@ -50,10 +50,12 @@ def parse_destlist_entries_strict(
     """Decode every DestList entry with the version's documented layout.
 
     v1 (Windows 7/8): fixed 0x72 bytes, path length u16 at 0x70.
-    v3+ (Windows 10/11): fixed 0x82 bytes (access count u32 at 0x74), path
-    length u16 at 0x80, UTF-16 path, then a 4-byte trailer.
-    Returns ``None`` when the stream does not follow the layout so callers can
-    fall back to the legacy candidate scan (and say so).
+    v2+ (Windows 10/11): fixed 0x82 bytes (access count u32 at 0x74), path
+    length u16 at 0x80, UTF-16 path, u32 property store size, property store.
+    Entries before one that does not follow the layout are kept (the declared
+    count then discloses the rest). Returns ``None`` when not even the first
+    entry follows it, so callers can fall back to the legacy candidate scan
+    (and say so).
     """
     if version == 1:
         fixed_size, trailer, layout_name = DESTLIST_V1_FIXED_SIZE, 0, "win7-win8-fixed114"
@@ -66,13 +68,14 @@ def parse_destlist_entries_strict(
     while offset + fixed_size <= len(data):
         path_chars = read_u16(data, offset + fixed_size - 2)
         path_end = offset + fixed_size + path_chars * 2
-        entry_end = path_end + trailer
+        property_store_size = read_u32(data, path_end) if trailer else 0
+        entry_end = path_end + trailer + property_store_size
         if path_chars > DESTLIST_MAX_PATH_CHARS or entry_end > len(data):
-            return None
+            return entries or None
         raw_path = data[offset + fixed_size : path_end]
         path = raw_path.decode("utf-16le", errors="replace")
         if "\x00" in path:
-            return None
+            return entries or None
         entry_number = read_u32(data, offset + 0x58)
         stream_name = f"{entry_number:x}"
         hostname, hostname_encoding = decode_destlist_hostname(data[offset + 0x48 : offset + 0x58])
@@ -137,7 +140,8 @@ def parse_destlist_entries_strict(
         if version >= 2:
             entry["access_count"] = read_u32(data, offset + 0x74)
             entry["unknown_u32_0x70"] = read_u32(data, offset + 0x70)
-            entry["trailer_hex"] = data[path_end:entry_end].hex()
+            entry["trailer_hex"] = data[path_end : path_end + trailer].hex()
+            entry["property_store_size"] = property_store_size
         else:
             entry["access_count_float_v1"] = round(struct.unpack_from("<f", data, offset + 0x60)[0], 3)
         entries.append(entry)
@@ -365,8 +369,8 @@ def best_destlist_entry_candidate(
     prefix = data[offset : offset + fixed_size]
     matched_streams = matched_lnk_stream_candidates(prefix, lnk_stream_names)
     filetime_candidates = destlist_filetime_candidates(prefix)
-    entry_id_candidate = read_u32(prefix, 4) if len(prefix) >= 8 else None
-    pin_status_candidate = read_u32(prefix, 8) if len(prefix) >= 12 else None
+    entry_id_candidate = read_u32(prefix, 0x58)
+    pin_status_candidate = struct.unpack_from("<i", prefix, 0x6C)[0]
     validation_status = "candidate-linked-lnk-stream" if matched_streams else "candidate-unlinked"
     citation = {
         **source,
@@ -401,9 +405,9 @@ def best_destlist_entry_candidate(
         "path_candidate": path_candidate_value,
         "path_char_count_candidate": int(selected_layout["path_char_count_candidate"]),
         "entry_id_candidate": entry_id_candidate,
-        "entry_id_candidate_offset": 4,
+        "entry_id_candidate_offset": 0x58,
         "pin_status_candidate": pin_status_candidate,
-        "pin_status_candidate_offset": 8,
+        "pin_status_candidate_offset": 0x6C,
         "destlist_entry_semantics_warning": (
             "entry_id/pin_status candidates read from documented DestList fixed-header offsets; "
             "OS-version layout confirmation and JLECmd trusted diff still required before report use"
@@ -468,8 +472,8 @@ def destlist_numeric_candidates(prefix: bytes, lnk_stream_names: set[str]) -> li
         if value == 0 or value > 10_000_000:
             continue
         item: dict[str, object] = {"offset": offset, "u32_candidate": value}
-        if str(value) in lnk_stream_names:
-            item["matches_lnk_stream_name"] = str(value)
+        if f"{value:x}" in lnk_stream_names:
+            item["matches_lnk_stream_name"] = f"{value:x}"
         candidates.append(item)
         if len(candidates) >= MAX_DESTLIST_NUMERIC_CANDIDATES:
             break
@@ -480,7 +484,7 @@ def matched_lnk_stream_candidates(prefix: bytes, lnk_stream_names: set[str]) -> 
     matches: list[dict[str, object]] = []
     for offset in range(0, len(prefix) - 3, 4):
         value = read_u32(prefix, offset)
-        stream_name = str(value)
+        stream_name = f"{value:x}"
         if stream_name in lnk_stream_names:
             matches.append({"field_offset": offset, "field_value": value, "stream_name_candidate": stream_name})
     return matches

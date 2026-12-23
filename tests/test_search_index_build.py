@@ -418,6 +418,9 @@ class SearchIndexMutationTests(unittest.TestCase):
         reasons = stale_reasons(index_meta(index), summary, self.run_dir)
         self.assertTrue(any("증거 루트 밖에 있는 문서 1개" in reason for reason in reasons), reasons)
         self.assertTrue(any("출력 루트 밖에 있는 처리 작업 출력 2개" in reason for reason in reasons), reasons)
+        with self.assertRaisesRegex(ValueError, "폴더 밖에"):
+            build_search_index(self.run_dir, summary, index_path=index, case_db=base / "absent.db")
+        del summary["outputs"]["files"]
         build_search_index(self.run_dir, summary, index_path=index, case_db=base / "absent.db")
         with closing(sqlite3.connect(index)) as db:
             self.assertGreater(db.execute("SELECT COUNT(*) FROM search_doc WHERE text LIKE '%OUTSIDE7731%'").fetchone()[0], 1)

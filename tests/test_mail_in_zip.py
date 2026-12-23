@@ -106,9 +106,11 @@ class MailInZipTests(unittest.TestCase):
         encrypt_flag(write_zip(self.root / "locked.zip", {"a.eml": mail("잠김"), "b.eml": mail("잠김2")}))
         write_zip(self.root / "outlook.zip", {"backup.pst": b"!BDN", "inner.zip": b"PK"})
         reasons = {row.details["reason_ko"] for row in self.rows("collection-error")}
-        self.assertEqual(len(reasons), 4)
-        for expected in ("ZIP으로 열지 못해", "메일 2개가 암호로", ".pst 1개", "압축 파일 1개는 열지 않아"):
+        self.assertEqual(len(reasons), 3)
+        for expected in ("ZIP으로 열지 못해", "메일 2개가 암호로", "압축 파일 1개는 열지 않아"):
             self.assertTrue(any(expected in reason for reason in reasons), expected)
+        (mailbox,) = self.rows("email-container-inventory")
+        self.assertEqual((mailbox.details["status"], mailbox.details["archive_entry_name"]), ("blocked", "backup.pst"))
 
     def test_a_damaged_member_does_not_stop_the_others(self) -> None:
         path = write_zip(self.root / "a.zip", {"a.eml": mail("손상 " * 50), "b.eml": mail("정상")})
@@ -136,6 +138,8 @@ class MailInZipTests(unittest.TestCase):
             if row.artifact_type in ("email-message", "cloud-mail")
         )
         self.assertEqual(subjects, {"클라우드": 1, "낱개": 1, "썬더버드": 1, "파일": 1})
+        cloud = next(row for row in CloudExportProvider().collect(self.root) if row.artifact_type == "cloud-mail")
+        self.assertEqual((cloud.details["timestamp"], cloud.details["raw"]["date"]), ("2026-01-05T00:30:00+00:00", DATE))
 
     def test_attachment_text_is_searchable_and_unread_attachments_are_counted(self) -> None:
         write_zip(

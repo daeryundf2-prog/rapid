@@ -8,6 +8,7 @@
  * collectors). A kind missing from KIND_CATEGORY falls into 기타 (`other`).
  */
 
+import { MAIL_CATEGORY } from "../../contracts/collection";
 import type { IconName } from "../../icons";
 
 export type ArtifactCategoryId =
@@ -118,7 +119,6 @@ export function kindIcon(kind: string): IconName {
   return KIND_CATEGORY[kind]?.icon ?? "package";
 }
 
-export const MAIL_CATEGORY = "mail";
 /** WHY: each collector leaves the mail evidence of the others to them, so these types count no mail twice. */
 export const MAIL_TYPE_OF_KIND: Readonly<Record<string, string>> = {
   email: "email-message",

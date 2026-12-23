@@ -13,6 +13,7 @@ from pathlib import Path, PureWindowsPath
 
 from .case_db import SCHEMA_VERSION
 from .forensic_accuracy import build_accuracy_gate
+from .hash_cache import compute_hashes_fresh
 from .sqlite_files import (
     CONTENT_DIGEST_ALGORITHM,
     SIDECAR_SUFFIXES,
@@ -22,7 +23,6 @@ from .sqlite_files import (
     open_read_only,
     sidecar,
 )
-from .submission import compute_hashes
 from .trusted_diff import canonical_mismatches, trusted_diff_result
 
 
@@ -139,7 +139,7 @@ def build_case_backup(
             "label": "case_database",
             "source_path": str(source),
             "backup_path": str(destination),
-            "hashes": compute_hashes(destination),
+            "hashes": compute_hashes_fresh(destination),
             "size_bytes": destination.stat().st_size,
             "sqlite_content": content,
         }
@@ -220,7 +220,7 @@ def restore_case_backup(
     with tempfile.TemporaryDirectory(prefix=".rapidtriage-restore-", dir=destination.parent) as staging:
         staged, content = _stage_backup(entries, manifest_file, Path(staging))
         _replace_database(staged, destination, overwrite=overwrite)
-    hashes = compute_hashes(destination)
+    hashes = compute_hashes_fresh(destination)
     source_hashes = dict(database_file.get("hashes", {}))
     restored_content = _inspect_database(destination, subject="복원한 케이스 DB")
     if trusted_diff is None:
@@ -300,7 +300,7 @@ def _stage_backup(
         copy = sidecar(staged, suffix)
         shutil.copyfile(path, copy)
         expected = dict(entry.get("hashes") or {}).get("sha256")
-        if compute_hashes(copy).get("sha256") != expected:
+        if compute_hashes_fresh(copy).get("sha256") != expected:
             raise BackupError(
                 f"백업 파일이 백업할 때와 다릅니다(SHA-256 불일치): {path}. 복원하지 않았습니다. "
                 "다른 백업을 쓰거나 백업 매체를 확인하세요."

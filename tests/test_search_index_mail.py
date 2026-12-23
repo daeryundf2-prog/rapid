@@ -229,6 +229,17 @@ class SearchIndexMailTests(unittest.TestCase):
         self.assertEqual((details["body_excerpt"], details["index_item_id"]), ("첨부를 확인해 주세요", 7))
         self.assertEqual((summary["status"], summary["indexed_items"]), ("read", 2))
 
+    def test_the_inventory_claims_decoded_rows_only_when_the_items_were_read(self) -> None:
+        item = mail("A1", "받은 편지함", System_Subject="견적서", System_Message_DateSent=SENT)
+        for table, decoded in (("SystemIndex_PropertyStore", True), ("SystemIndex_Gthr", False)):
+            with self.subTest(table), tempfile.TemporaryDirectory() as tmp:
+                (Path(tmp) / "Windows.edb").write_bytes(index_image(table, "4447-", "little", [item]))
+                rows = WindowsSearchIndexProvider().collect(Path(tmp))
+                inventory = next(row.details for row in rows if row.artifact_type == "windows-search-edb-file")
+                claims = [inventory[part]["row_level_decoding_available"] for part in ("native_validation", "validation_checks")]
+                strengths = inventory["search_index_report_grade_assessment"]["validated_strengths"]
+                self.assertEqual((claims, "row-level-decoding-available" in strengths), ([decoded, decoded], decoded))
+
     def test_an_index_that_cannot_be_read_is_named_not_silent(self) -> None:
         for name, data in (("Windows.edb", b"\x00" * 9000), ("Windows.edb", b""), ("Windows.db", b"SQLite format 3\x00" + b"\xff" * 4096)):
             with self.subTest(name=name, size=len(data)):

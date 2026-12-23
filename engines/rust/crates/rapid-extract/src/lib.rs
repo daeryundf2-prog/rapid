@@ -18,4 +18,4 @@ pub mod windows_listing;
 mod py;
 
 /// Contract version checked by `rapidtriage.core.e01_extract_engine`.
-pub const ABI_VERSION: u32 = 7;
+pub const ABI_VERSION: u32 = 8;

@@ -85,9 +85,11 @@ def build_cross_device_ioc_package(
 ) -> dict[str, object]:
     """Correlate indicator sightings across runs.
 
-    ``run_entries`` items: ``{run_id, label, root, indicators: [...]}``.
+    ``run_entries`` items: ``{run_id, label, root, indicators: [...], indicators_status?}``.
     Returns the shared-IOC package; runs without indicators still appear in
-    ``devices`` with zero counts.
+    ``devices`` with zero counts. ``devices[].indicators_status`` tells a run
+    without indicators (``read``) from one whose indicators output is ``missing``
+    or ``unreadable``: its zero counts say nothing about the device.
     """
     devices: list[dict[str, object]] = []
     sightings: dict[tuple[str, str], list[dict[str, object]]] = {}
@@ -122,6 +124,7 @@ def build_cross_device_ioc_package(
                 "device_label": label,
                 "device_root": root,
                 "indicator_count": len(run_indicator_keys),
+                "indicators_status": str(entry.get("indicators_status") or "read"),
             }
         )
 

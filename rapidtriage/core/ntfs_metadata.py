@@ -28,6 +28,8 @@ from .e01 import (
     parse_mmls_partitions,
     select_mmls_filesystem,
 )
+from .e01.workflow_records import sector_offset_arguments
+from .e01_native.media import is_ewf_file
 from .stream_digest import update_digests
 
 NTFS_METADATA_REQUIRED_TOOLS = ("mmls", "fls", "icat")
@@ -187,23 +189,19 @@ def partition_has_ntfs_oem_id(image: Path, byte_offset: int) -> bool:
         return False
 
 
-def image_is_ewf(image: Path) -> bool:
-    """Detect Expert Witness Format by its 8-byte file signature."""
-    try:
-        with image.open("rb") as handle:
-            return handle.read(8) == b"EVF\x09\x0d\x0a\xff\x00"
-    except OSError:
-        return False
+def _tsk_location(source: Path, sector: int, sector_size: int) -> list[str]:
+    """Image arguments of a Sleuth Kit file system tool for the partition at ``sector``."""
+    return [*sector_offset_arguments(sector, sector_size), str(source)]
 
 
 def probe_partition_filesystem(
-    runner: CommandRunner, image: Path, start_sector: int
+    runner: CommandRunner, image: Path, start_sector: int, sector_size: int = 512
 ) -> str:
     """Return the filesystem type ``fsstat`` reports, or ``""`` on failure.
 
     Goes through the TSK image layer so it works on both raw and E01.
     """
-    result = runner(["fsstat", "-o", str(start_sector), str(image)])
+    result = runner(["fsstat", *_tsk_location(image, start_sector, sector_size)])
     if result.returncode != 0:
         return ""
     for line in (result.stdout or "").splitlines():
@@ -229,7 +227,7 @@ def _select_ntfs_partition(
 ) -> tuple[int, str]:
     """``(start sector, selection method)`` of the partition to read."""
     if requested_sector is not None:
-        if not any(int(row.get("start_sector") or -1) == requested_sector for row in partitions):
+        if not any(row.get("start_sector") == requested_sector for row in partitions):
             raise NTFSMetadataError(
                 f"requested partition start sector {requested_sector} was not found in mmls output"
             )
@@ -238,19 +236,24 @@ def _select_ntfs_partition(
         sector = select_mmls_filesystem(mmls_output)
     except E01ExtractionError as exc:
         raise NTFSMetadataError(str(exc)) from exc
+    # WHY: Partition table format: type 0x07 and "Basic data" also stand for exFAT and other volumes, so a description does not
+    # make a volume NTFS. Raw images can check the boot-sector OEM ID directly; EWF containers must go through fsstat.
+    ewf = is_ewf_file(source)
+    for row in sorted(partitions, key=lambda r: (r["start_sector"] != sector, -int(r.get("sector_count") or 0))):
+        start = int(row["start_sector"])
+        if not ewf:
+            if partition_has_ntfs_oem_id(source, int(row.get("byte_offset") or 0)):
+                return start, "mmls-description" if start == sector else "ntfs-oem-id-probe"
+        elif "ntfs" in probe_partition_filesystem(runner, source, start, int(row.get("sector_size_bytes") or 512)):
+            return start, "mmls-description" if start == sector else "fsstat-probe"
     if sector is not None:
         return sector, "mmls-description"
-    # Localized/corrupted mmls description text (e.g. codepage
-    # mojibake) defeats token matching; probe candidate partitions
-    # for NTFS instead. Raw images can check the boot-sector OEM
-    # ID directly; EWF containers must go through fsstat.
-    ewf = image_is_ewf(source)
-    for row in sorted(partitions, key=lambda r: -int(r.get("sector_count") or 0)):
-        if not ewf and partition_has_ntfs_oem_id(source, int(row.get("byte_offset") or 0)):
-            return int(row["start_sector"]), "ntfs-oem-id-probe"
-        if "ntfs" in probe_partition_filesystem(runner, source, int(row["start_sector"])):
-            return int(row["start_sector"]), "fsstat-probe"
     raise NTFSMetadataError("no filesystem partition found in mmls output")
+
+
+def _is_ntfs_volume(runner: CommandRunner, source: Path) -> bool:
+    """Whether the image itself is an NTFS volume."""
+    return "ntfs" in probe_partition_filesystem(runner, source, 0) if is_ewf_file(source) else partition_has_ntfs_oem_id(source, 0)
 
 
 def _icat_failure(result: subprocess.CompletedProcess[bytes]) -> str:
@@ -262,21 +265,25 @@ def _extract_stream(
 ) -> tuple[dict[str, object] | None, str]:
     """Stream ``command`` into ``output_path``; ``(path/size/hash entry, "")`` or ``(None, skip reason)``."""
     result = stream_runner(command, output_path)
-    if result.returncode == 0 and output_path.is_file() and output_path.stat().st_size > 0:
-        return {
+    if output_path.is_file() and output_path.stat().st_size > 0:
+        entry: dict[str, object] = {
             "path": str(output_path),
             "size_bytes": output_path.stat().st_size,
             "sha256": hash_file_sha256(output_path),
-        }, ""
+        }
+        if result.returncode != 0:
+            # WHY: icat writes a stream in order and stops at the first byte it cannot read, so what is there is evidence.
+            entry["incomplete_reason"] = _icat_failure(result)
+        return entry, ""
     output_path.unlink(missing_ok=True)
     return None, _icat_failure(result)
 
 
 def _extract_inode(
-    stream_runner: StreamRunner, source: Path, sector: int, inode: int, output_path: Path
+    stream_runner: StreamRunner, location: list[str], inode: int, output_path: Path
 ) -> tuple[dict[str, object] | None, str]:
     """The whole unnamed stream of metadata file ``inode``; same result as :func:`_extract_stream`."""
-    command = ["icat", "-o", str(sector), str(source), str(inode)]
+    command = ["icat", *location, str(inode)]
     entry, reason = _extract_stream(stream_runner, command, output_path)
     if entry is not None:
         entry.update(inode=inode, command=command, extraction_mode="full-stream")
@@ -286,21 +293,18 @@ def _extract_inode(
 def _extract_usn_journal(
     runner: CommandRunner,
     stream_runner: StreamRunner,
-    source: Path,
-    sector: int,
+    location: list[str],
     out_dir: Path,
     sparse_journal: bool,
 ) -> tuple[dict[str, object] | None, str]:
-    fls_result = runner(["fls", "-o", str(sector), str(source), str(EXTEND_INODE)])
+    fls_result = runner(["fls", *location, str(EXTEND_INODE)])
     journal = find_usn_journal_attribute(fls_result.stdout or "") if fls_result.returncode == 0 else None
     if journal is None:
         return None, f"$UsnJrnl not found under $Extend (fls exit {fls_result.returncode})"
     command = [
         "icat",
         *(["-h"] if sparse_journal else []),
-        "-o",
-        str(sector),
-        str(source),
+        *location,
         str(journal["attribute"]),
     ]
     entry, reason = _extract_stream(stream_runner, command, out_dir / "UsnJrnl_J.bin")
@@ -346,20 +350,25 @@ def extract_ntfs_metadata(
     out_dir.mkdir(parents=True, exist_ok=True)
 
     mmls_result = runner(["mmls", str(source)])
-    if mmls_result.returncode != 0:
-        raise NTFSMetadataError(f"mmls failed: {(mmls_result.stderr or '').strip()[:400]}")
-    partitions = parse_mmls_partitions(mmls_result.stdout or "")
-    if not partitions:
-        raise NTFSMetadataError("mmls produced no partition rows")
-    sector, selection_method = _select_ntfs_partition(
-        runner, source, mmls_result.stdout or "", partitions, partition_start_sector
-    )
+    partitions = parse_mmls_partitions(mmls_result.stdout or "") if mmls_result.returncode == 0 else []
     sector_size = mmls_sector_size_bytes(mmls_result.stdout or "") or 512
+    if partitions:
+        sector, selection_method = _select_ntfs_partition(
+            runner, source, mmls_result.stdout or "", partitions, partition_start_sector
+        )
+    elif partition_start_sector in (None, 0) and _is_ntfs_volume(runner, source):
+        # WHY: Image format: an image of one volume has no partition table; its first sector is the boot sector.
+        sector, selection_method = 0, "volume-image"
+    elif mmls_result.returncode != 0:
+        raise NTFSMetadataError(f"mmls failed: {(mmls_result.stderr or '').strip()[:400]}")
+    else:
+        raise NTFSMetadataError("mmls produced no partition rows")
     partition_row = next(
-        (row for row in partitions if int(row.get("start_sector") or -1) == sector),
+        (row for row in partitions if row.get("start_sector") == sector),
         {"start_sector": sector},
     )
 
+    location = _tsk_location(source, sector, sector_size)
     manifest: dict[str, object] = {
         "command": "ntfs-meta",
         "image": str(source),
@@ -371,9 +380,12 @@ def extract_ntfs_metadata(
             "filesystem_guess": partition_row.get("filesystem_guess", ""),
             "description": partition_row.get("description", ""),
             "selection_method": selection_method,
+            "not_examined_start_sectors": [
+                int(row["start_sector"]) for row in partitions if row["start_sector"] != sector and row.get("supported_filesystem_hint")
+            ],
             "filesystem_verified": (
-                "ntfs" in probe_partition_filesystem(runner, source, sector)
-                if image_is_ewf(source)
+                "ntfs" in probe_partition_filesystem(runner, source, sector, sector_size)
+                if is_ewf_file(source)
                 else partition_has_ntfs_oem_id(source, sector * sector_size)
             ),
         },
@@ -391,19 +403,20 @@ def extract_ntfs_metadata(
 
     # WHY: $LogFile (docs/plans/r3-os-depth-2026-10-17.md §3.3) and $Boot (R6 S2) are optional NTFS files, so only the first two set extraction_status.
     for target, (entry, skip_reason) in (
-        ("mft", _extract_inode(stream_runner, source, sector, MFT_INODE, out_dir / "MFT.bin")),
-        ("usn_journal", _extract_usn_journal(runner, stream_runner, source, sector, out_dir, sparse_journal)),
-        ("logfile", _extract_inode(stream_runner, source, sector, LOGFILE_INODE, out_dir / "LogFile.bin")),
-        ("boot", _extract_boot(stream_runner, source, sector, out_dir)),
+        ("mft", _extract_inode(stream_runner, location, MFT_INODE, out_dir / "MFT.bin")),
+        ("usn_journal", _extract_usn_journal(runner, stream_runner, location, out_dir, sparse_journal)),
+        ("logfile", _extract_inode(stream_runner, location, LOGFILE_INODE, out_dir / "LogFile.bin")),
+        ("boot", _extract_boot(stream_runner, location, out_dir)),
     ):
         if entry is not None:
             manifest["outputs"][target] = entry
         else:
             manifest["skipped"].append({"target": target, "reason": skip_reason})
 
-    required = {"mft", "usn_journal"} & set(manifest["outputs"])
+    required = {name for name in ("mft", "usn_journal") if name in manifest["outputs"]}
+    incomplete = [name for name, entry in manifest["outputs"].items() if "incomplete_reason" in entry]
     manifest["extraction_status"] = (
-        "complete" if len(required) == 2 else ("partial" if required else "blocked")
+        "complete" if len(required) == 2 and not required & set(incomplete) else ("partial" if required else "blocked")
     )
     manifest_path = out_dir / "rapidtriage-ntfs-meta.json"
     manifest_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -412,13 +425,13 @@ def extract_ntfs_metadata(
 
 
 def _extract_boot(
-    stream_runner: StreamRunner, source: Path, sector: int, out_dir: Path
+    stream_runner: StreamRunner, location: list[str], out_dir: Path
 ) -> tuple[dict[str, object] | None, str]:
     """``icat`` inode 7 -> ``<out_dir>/$Boot`` (at least 512 bytes, at most 8 KiB: the default runner
     kills icat past the cap, so a huge stream is never written); ``(entry, "")`` or
     ``(None, skip reason)``."""
     boot_path = out_dir / BOOT_FILE_NAME
-    command = ["icat", "-o", str(sector), str(source), str(BOOT_INODE)]
+    command = ["icat", *location, str(BOOT_INODE)]
     result, truncated, stream_size = run_stream_capped(stream_runner, command, boot_path, BOOT_MAX_BYTES)
     size = boot_path.stat().st_size if boot_path.is_file() else 0
     if result.returncode != 0 or size < BOOT_MIN_BYTES:
@@ -452,7 +465,13 @@ def extract_ntfs_metadata_native(
 
     Raises ``core.e01_native.NativeImageError`` (Korean) when no NTFS boot sector can be read; a stream
     that cannot be read is listed in ``skipped``."""
-    from .e01_native import EwfSectorReader, NativeImageError, dump_boot_sector
+    from .e01.partitions import _enrich_native_partitions
+    from .e01_native import (
+        EwfSectorReader,
+        NativeImageError,
+        dump_boot_sector,
+        native_partition_table,
+    )
     from .e01_native.media import open_image_media
     from .e01_native.ntfs_streams import LOGFILE_RECORD, NtfsMetadataStreams, NtfsStream
     from .ntfs_unalloc import NtfsUnallocError
@@ -471,6 +490,12 @@ def extract_ntfs_metadata_native(
         return number, volume.open_stream(number, USN_JOURNAL_DATA_STREAM)
 
     with open_image_media(source) as (handle, _kind):
+        rows = _enrich_native_partitions(native_partition_table(handle)[0])
+        partition["not_examined_start_sectors"] = [
+            row["start_sector"]
+            for row in rows
+            if row["start_sector"] != partition["start_sector"] and row.get("supported_filesystem_hint")
+        ]
         reader = EwfSectorReader(handle, base=int(partition["byte_offset"]))  # type: ignore[call-overload]
         try:
             volume = NtfsMetadataStreams(reader)
@@ -496,7 +521,8 @@ def extract_ntfs_metadata_native(
                 skipped.append({"target": target, "reason": str(entry.get("incomplete_reason") or "스트림이 비어 있습니다")})
                 continue
             outputs[target] = {"inode": number, **entry}
-    required = {"mft", "usn_journal"} & set(outputs)
+    required = [outputs[name] for name in ("mft", "usn_journal") if name in outputs]
+    complete = len(required) == 2 and not any("incomplete_reason" in entry for entry in required)
     manifest: dict[str, object] = {
         "command": "ntfs-meta",
         "image": str(source),
@@ -506,7 +532,7 @@ def extract_ntfs_metadata_native(
         "engine": "native",
         "outputs": {**outputs, "boot": boot},
         "skipped": skipped,
-        "extraction_status": "complete" if len(required) == 2 else ("partial" if outputs else "boot-only-native"),
+        "extraction_status": "complete" if complete else ("partial" if outputs else "boot-only-native"),
         "limitations": [
             "The copies are content streams of the metadata files, not a forensic acquisition; acquisition integrity remains the source image hash chain.",
             "$Boot holds the first sector of the partition only.",

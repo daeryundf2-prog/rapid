@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import datetime as dt
 import re
+from collections.abc import Iterable, Iterator
 from email import errors, policy
 from email.headerregistry import DateHeader, HeaderRegistry, UniqueDateHeader
 from email.message import EmailMessage
@@ -34,7 +35,11 @@ _KOREAN_HEADER_LABEL = re.compile(
 
 
 class _DateParsing:
-    """A date whose numbers overflow ``datetime`` keeps its text and gets a defect, as any other invalid date does."""
+    """A date whose numbers overflow ``datetime`` keeps its text and gets a defect, as any other invalid date does.
+
+    A date with a missing or unknown zone (``KST``) also keeps its text: the base class prints it with ``-0000``,
+    which is Universal Time (RFC 5322 3.3).
+    """
 
     @classmethod
     def parse(cls, value, kwds):  # type: ignore[no-untyped-def]
@@ -44,6 +49,9 @@ class _DateParsing:
             DateHeader.parse("", kwds)
             kwds["defects"][-1] = errors.InvalidDateDefect("Invalid date value or format")
             kwds["decoded"] = value
+        moment = kwds["datetime"]
+        if isinstance(value, str) and moment is not None and moment.tzinfo is None and parse_mail_date(value).tzinfo is None:
+            kwds["decoded"] = " ".join(value.split())
 
 
 class _MailDateHeader(_DateParsing, DateHeader):
@@ -104,31 +112,66 @@ def part_content(part: EmailMessage) -> object:
     return part.get_content()
 
 
-def is_attachment_part(part: EmailMessage) -> bool:
-    """Whether ``part`` (below the message root) is a file of its own rather than body text or a container.
+def unknown_charset(part: EmailMessage) -> str:
+    """The charset label of a text part when no decoder for it exists, else ``""``."""
+    if part.get_content_maintype() != "text":
+        return ""
+    label = str(part.get_param("charset", "ascii"))
+    if label.strip().lower() in KOREAN_CHARSET_LABELS:
+        return ""
+    try:
+        b"a".decode(label, errors="replace")
+    except (LookupError, ValueError):
+        return label or "(empty)"
+    return ""
 
-    ``Content-Disposition`` is optional (RFC 2183 2), so a part with a file name and any part that is no text
-    (an inline image) count too; so does an enclosed message (RFC 2046 5.2.1).
+
+def part_text(part: EmailMessage) -> object:
+    """``part_content``; under an unknown charset the bytes read as UTF-8, with U+FFFD for what is not UTF-8.
+    A caller reports ``unknown_charset`` beside such text."""
+    if unknown_charset(part):
+        return (part.get_payload(decode=True) or b"").decode("utf-8", errors="replace")
+    return part_content(part)
+
+
+def is_enclosed_message(part: EmailMessage) -> bool:
+    """A message as one attachment (RFC 2046 5.2.1); "message/global" is its UTF-8 form (RFC 6532)."""
+    return part.get_content_type() in {"message/rfc822", "message/global"} and part.is_multipart()
+
+
+def iter_attachment_parts(message: EmailMessage, parts: Iterable[EmailMessage]) -> Iterator[EmailMessage]:
+    """The files and enclosed messages among ``parts``, a top-down walk of ``message``.
+
+    RFC 2183 2: Content-Disposition is optional, so a part without ``attachment`` counts when it has a file
+    name or is no text. Not listed: unnamed alternatives of the body (RFC 2046 5.1.4) and unnamed text.
+    A message that is itself one file (not multipart, no text) is that file.
     """
-    if part.get_content_disposition() == "attachment":
-        return True
-    if part.is_multipart():
-        return part.get_content_type() in {"message/rfc822", "message/global"}
-    return bool(part.get_filename()) or part.get_content_maintype() not in {"text", "multipart", "message"}
-
-
-def raw_mail_date(message: EmailMessage) -> str:
-    """The stored text of the Date header. ``str(message["Date"])`` rewrites a missing or unknown zone as ``-0000``."""
-    return next((" ".join(str(value).split()) for name, value in message.raw_items() if name.lower() == "date"), "")
+    alternatives: set[int] = set()
+    for part in parts:
+        if part.get_content_type() == "multipart/alternative" and part.is_multipart():
+            alternatives.update(id(child) for child in part.iter_parts())
+        if part is message and part.is_multipart():
+            continue
+        maintype = part.get_content_maintype()
+        if part.get_content_disposition() == "attachment" or is_enclosed_message(part):
+            yield part
+        elif part.is_multipart() or maintype == "multipart":
+            continue
+        elif maintype == "text":
+            if part is not message and part.get_filename():
+                yield part
+        elif id(part) not in alternatives or part.get_filename():
+            yield part
 
 
 def parse_mail_date(value: str) -> dt.datetime | None:
     """RFC 5322 date-time; ``None`` for text that is no date or a date ``datetime`` cannot hold.
 
     ``-0000`` is Universal Time (RFC 5322 3.3); a date whose zone is missing or unknown stays naive.
+    A leap second (``10:00:60``) reads as second 59, as in a calendar file.
     """
     try:
-        moment = parsedate_to_datetime(value)
+        moment = parsedate_to_datetime(re.sub(r"(\s\d{1,2}:\d{2}:)60(?!\d)", r"\g<1>59", value, count=1))
     except (TypeError, ValueError, IndexError, OverflowError):
         return None
     if moment.tzinfo is None and re.search(r"\s-0000\s*(?:\(|$)", value):

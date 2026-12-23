@@ -23,9 +23,14 @@ from .zip_members import (
     AMBIGUOUS_ENTRY_MESSAGE,
     ARCHIVED_SOURCE_SEPARATOR,
     SourceReadError,
+    entry_names,
     find_zip_entry,
+)
+from .zip_names import (
+    ZIP_DIRECTORY_ERRORS,
+    ZIP_DOS_TIMEZONE,
+    zip_datetime_iso,
     zip_entry_name,
-    zip_info_modified_at,
 )
 
 # Largest member served as bytes (the console renders PDFs up to the same size inline).
@@ -51,7 +56,7 @@ ENTRY_KIND_SUFFIXES: dict[str, frozenset[str]] = {
             ".hwp", ".hwpx", ".odt", ".ods", ".odp", ".rtf", ".txt", ".csv", ".md",
         }
     ),
-    "email": frozenset({".eml", ".msg", ".pst", ".ost", ".mbox", ".emlx"}),
+    "email": frozenset({".eml", ".msg", ".oft", ".pst", ".ost", ".mbox", ".emlx"}),
     "executable": frozenset({".exe", ".dll", ".sys", ".msi", ".bat", ".cmd", ".ps1", ".vbs", ".js", ".scr"}),
     "database": frozenset({".db", ".sqlite", ".sqlite3", ".edb", ".mdb", ".accdb", ".realm"}),
 }
@@ -175,7 +180,7 @@ def open_zip_archive(archive_path: Path) -> Iterator[zipfile.ZipFile]:
             with zipfile.ZipFile(source, "r") as archive:
                 source.remaining = None
                 yield archive
-    except zipfile.BadZipFile as exc:
+    except ZIP_DIRECTORY_ERRORS as exc:
         raise ArchiveEntryError(INVALID_ARCHIVE_MESSAGE, status=422) from exc
 
 
@@ -200,7 +205,7 @@ def resolve_archive_entry(archive_path: Path, entry_name: str) -> ArchiveEntry:
         entry_name=info.filename,
         size=info.file_size,
         compressed_size=info.compress_size,
-        modified_at=zip_info_modified_at(info),
+        modified_at=zip_datetime_iso(info),
     )
 
 
@@ -276,7 +281,8 @@ def list_archive_entries(
 ) -> dict[str, object]:
     """A page of the archive's members as the console lists them (central directory only).
 
-    ``name_contains`` (case-insensitive) and ``kind`` filter the **whole** central directory before
+    ``name`` is the decoded member name, and ``path`` addresses the member by it, as document and mail
+    rows do. ``name_contains`` (case-insensitive) and ``kind`` filter the **whole** central directory before
     the page is cut, so a name in a 10,000-member archive is found without paging through it.
     ``kind_counts`` always counts the whole archive, filter or not: that is the "안에 뭐가 있나".
     """
@@ -292,26 +298,28 @@ def list_archive_entries(
     # WHY: zipfile owns the ZIP directory list. Keep only the requested page and counters here,
     # not a second collection proportional to the number of archive members.
     for info in infos:
-        own = entry_kind(info.filename, is_directory=info.is_dir())
+        name, name_encoding = zip_entry_name(info)
+        own = entry_kind(name, is_directory=info.is_dir())
         kind_counts[own] = kind_counts.get(own, 0) + 1
         encrypted_count += bool(info.flag_bits & 0x1)
-        if (wanted and own != wanted) or (needle and needle not in zip_entry_name(info)[0].lower()):
+        if (wanted and own != wanted) or (needle and needle not in name.lower()):
             continue
         index = matched
         matched += 1
         if not offset <= index < offset + limit:
             continue
         reason = refusal_reason(info)
-        name = zip_entry_name(info)[0]
         entries.append(
             {
                 "name": name,
+                "name_encoding": name_encoding,
                 "path": f"{archive_path}{ARCHIVED_SOURCE_SEPARATOR}{name}",
                 "is_directory": info.is_dir(),
                 "kind": own,
                 "size": info.file_size,
                 "compressed_size": info.compress_size,
-                "modified_at": zip_info_modified_at(info),
+                "modified_at": zip_datetime_iso(info),
+                "modified_at_timezone": ZIP_DOS_TIMEZONE,
                 "encrypted": bool(info.flag_bits & 0x1),
                 "nested_archive": own == "archive",
                 "openable": reason is None,
@@ -322,9 +330,9 @@ def list_archive_entries(
     counts = {entry["name"]: 0 for entry in entries if entry["openable"]}
     if counts:
         for info in infos:
-            name = zip_entry_name(info)[0]
-            if name in counts:
-                counts[name] += 1
+            for name in entry_names(info):
+                if name in counts:
+                    counts[name] += 1
         for entry in entries:
             if counts.get(entry["name"], 0) > 1:
                 entry.update(openable=False, refusal_reason=AMBIGUOUS_ENTRY_MESSAGE)

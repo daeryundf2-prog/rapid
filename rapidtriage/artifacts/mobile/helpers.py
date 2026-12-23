@@ -3,13 +3,20 @@ from __future__ import annotations
 import datetime as dt
 import hashlib
 import json
+import re
 import shlex
 import sqlite3
 from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 
 from ...core.stream_digest import update_digests
-from .._shared import normalize_key, optional_text, sha256_text
+from .._shared import (
+    LINE_APP_NAME_RE,
+    normalize_key,
+    normalize_timestamp,
+    optional_text,
+    sha256_text,
+)
 from .constants import (
     CHAT_APP_GAP_IDS,
 )
@@ -325,30 +332,6 @@ def first_truthy(*values: object) -> object:
     return None
 
 
-def normalize_timestamp(value: object) -> str:
-    text = optional_text(value)
-    if not text:
-        return ""
-    if text.isdigit():
-        try:
-            timestamp = int(text)
-            if timestamp > 10_000_000_000_000:
-                elapsed = dt.timedelta(microseconds=timestamp)
-            elif timestamp > 10_000_000_000:
-                elapsed = dt.timedelta(milliseconds=timestamp)
-            else:
-                elapsed = dt.timedelta(seconds=timestamp)
-            return (dt.datetime(1970, 1, 1, tzinfo=dt.timezone.utc) + elapsed).isoformat()
-        except (OverflowError, ValueError):
-            # WHY: a raw timestamp on another epoch (chat.db nanoseconds since 2001) must keep its
-            # evidence row and the rest of the export; it stays verbatim like an unparsed date string.
-            return text
-    try:
-        return dt.datetime.fromisoformat(text.replace("Z", "+00:00")).isoformat()
-    except ValueError:
-        return text
-
-
 def csv_message_timestamp(value: object) -> dict[str, str]:
     """Read compact wall-clock dates used in message CSV exports, without guessing a zone.
 
@@ -383,10 +366,14 @@ def source_format_for(path: Path) -> str:
     return "json"
 
 
+# WHY: evidence names Tor Browser "org.torproject.torbrowser"; "store", "editor" and "storage" only contain the letters.
+TOR_APP_NAME_RE = re.compile(r"(?<![a-z])tor(?:browser|project)?(?![a-z])")
+
+
 def app_risk_flags(app_name: str, package: str) -> list[str]:
     lowered = f"{app_name} {package}".lower()
     flags: list[str] = []
-    if any(token in lowered for token in ("vpn", "proxy", "tor", "secure", "vault", "signal", "telegram")):
+    if any(token in lowered for token in ("vpn", "proxy", "secure", "vault", "signal", "telegram")) or TOR_APP_NAME_RE.search(lowered):
         flags.append("privacy-or-evasion-app")
     if any(token in lowered for token in ("chatgpt", "claude", "gemini", "perplexity", "copilot")):
         flags.append("ai-service-app")
@@ -425,10 +412,17 @@ def browser_risk_flags(url: str, title: str) -> list[str]:
     return flags
 
 
+def is_message_store_name(lowered: str) -> bool:
+    """Whether a lower-case ``domain/path`` of an iOS backup names a message or messenger store."""
+    return any(
+        token in lowered for token in ("sms", "message", "chat", "whatsapp", "telegram", "kakao")
+    ) or bool(LINE_APP_NAME_RE.search(lowered))
+
+
 def ios_backup_file_risk_flags(domain: str, relative_path: str) -> list[str]:
     lowered = f"{domain}/{relative_path}".lower()
     flags = ["ios-backup-file"]
-    if any(token in lowered for token in ("sms", "message", "chat", "whatsapp", "telegram", "line", "kakao")):
+    if is_message_store_name(lowered):
         flags.append("message-store-candidate")
     if any(token in lowered for token in ("camera", "dcim", "photo", "media", ".jpg", ".mov", ".mp4")):
         flags.append("media-candidate")

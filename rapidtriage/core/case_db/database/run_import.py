@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import itertools
 import json
 import os
@@ -10,16 +11,17 @@ from collections.abc import Callable, Iterable, Mapping
 from contextlib import AbstractContextManager, nullcontext
 from pathlib import Path
 
-from ...artifact_profiles import iter_artifact_output_row_views
 from ...artifact_store import read_jsonl_artifacts, validate_artifact_record
 from ...docs import OFFICE_SEARCH_TEXT_KINDS, OFFICE_SEARCH_TEXT_VERSION
 from ...docs.archive_members import split_member_path
 from ...local_paths import names_remote_or_device
+from ...moved_run import evidence_locator
 from ...recovery import (
     is_deleted_candidate_kind,
     is_recovered_candidate_kind,
     recovery_record_from_payload,
 )
+from ...run_summary_file import recorded_outputs
 from ...search import load_run_summary
 from ...textnorm import normalize_nfc
 from ..audit_events import insert_audit_event
@@ -32,6 +34,7 @@ from ..bulk_import import (
     artifact_output_bytes,
     bulk_import_run_artifacts,
     bulk_import_run_events,
+    iter_artifact_views,
 )
 from ..citations import CitationAllocator, next_citation_id_for_connection
 from ..fts import (
@@ -199,6 +202,7 @@ class RunImports:
         outputs = summary.get("outputs")
         if not isinstance(outputs, Mapping):
             raise CaseDatabaseError("run summary does not include outputs")
+        self._locate = evidence_locator(summary)
         source = summary.get("source")
         source_payload = source if isinstance(source, Mapping) else {}
         root = Path(str(summary.get("root") or source_payload.get("analysis_root") or "")).expanduser()
@@ -219,6 +223,7 @@ class RunImports:
         self._resolved_path_keys = {}
         self._artifact_ids = {}
         self._hash_record_count = 0
+        self._unread_outputs = set()
         self._import_progress = on_progress
         counts = {
             "evidence_source_count": 1,
@@ -237,18 +242,22 @@ class RunImports:
         counts.update(getattr(self, "_indicator_disclosure", {}) or {})
         counts["artifact_table_row_count"] = int(counts["artifact_count"]) + int(counts["indicator_count"])
         counts.update(self._link_counts(evidence_source_id))
-        attribution = run_import_attribution(evidence_source_id, outputs)
+        attribution = run_import_attribution(evidence_source_id, recorded_outputs(summary))
         if api_run_id is not None:
             attribution["api_run_id"] = api_run_id
+        # WHY: an output the import could not read leaves evidence rows out of the case; the result and the audit event name it.
+        unread = {"unread_outputs": sorted(self._unread_outputs)} if self._unread_outputs else {}
         audit_id = self.add_audit_event(
             case_id=case_id,
             action=RUN_IMPORTED_ACTION,
+            result="partial" if unread else "ok",
             target_type="run-summary",
-            target_id=str(summary.get("outputs", {}).get("summary") or ""),
+            target_id=recorded_outputs(summary).get("summary", ""),
             actor=actor,
             params_json=json.dumps(
                 {
                     "counts": counts,
+                    **unread,
                     **attribution,
                     **({"input_fingerprint": input_fingerprint} if input_fingerprint is not None else {}),
                 },
@@ -260,6 +269,7 @@ class RunImports:
             "case_id": case_id,
             "audit_citation_id": audit_id,
             "summary": counts,
+            **unread,
         }
 
     def import_vsc_compare(
@@ -414,8 +424,8 @@ class RunImports:
         # scanned file (parser-quality r2): events/artifacts link to both;
         # inventory rows are never hashed here (only recorded hashes).
         rows = itertools.chain(
-            ((row, False) for row in iter_output_member(outputs, "files", "candidates")),
-            ((row, True) for row in iter_output_member(outputs, "files", "inventory")),
+            ((row, False) for row in iter_output_member(outputs, "files", "candidates", on_unread=self._unread_outputs.add)),
+            ((row, True) for row in iter_output_member(outputs, "files", "inventory", on_unread=self._unread_outputs.add)),
         )
         count = 0
         self._report_import("files", 0, force=True)
@@ -432,7 +442,7 @@ class RunImports:
                 if inventory_only and normalize_path_for_db(path) in self._file_ids:
                     continue
                 rehash = hash_files and not inventory_only and (source_allowed is None or source_allowed(path))
-                hashes = hash_existing_file(path) if rehash else recorded_candidate_hashes(row)
+                hashes = hash_existing_file(self._locate(path)) if rehash else recorded_candidate_hashes(row)
                 recovery = recovery_record_from_payload(row)
                 candidate_kind = str(recovery.get("candidate_kind") or "")
                 times = file_record_times(row)
@@ -520,7 +530,7 @@ class RunImports:
         source_allowed: Callable[[str], bool] | None = None,
         index_workers: int = 1,
     ) -> int:
-        rows = iter_output_member(outputs, "docs", "candidates")
+        rows = iter_output_member(outputs, "docs", "candidates", on_unread=self._unread_outputs.add)
         texts = iter(document_texts) if document_texts is not None else None
         count = 0
         office_text_imported = False
@@ -545,7 +555,7 @@ class RunImports:
                     if source_allowed is not None and not source_allowed(source):
                         body, extraction_error = "", "document outside the run's allowed roots was not read"
                     else:
-                        body, extraction_error = safe_extract_text(path, kind)
+                        body, extraction_error = safe_extract_text(Path(self._locate(source)), kind)
                 # indexed_document is the content table of indexed_document_fts
                 # (external content): store NFC so the index, snippet() and
                 # 'rebuild' all see the same composed text (NFD Korean names).
@@ -665,21 +675,12 @@ class RunImports:
                         outputs=outputs,
                         file_id_for=self._file_id_for,
                         artifact_ids=self._artifact_ids,
+                        on_unread=self._unread_outputs.add,
                         parallel_index=parallel_index,
                         on_rows=lambda rows: self._report_import("artifacts", rows, force=True),
                     )
-            for output_name, raw_path in sorted(outputs.items()):
-                name = str(output_name)
-                if not name.startswith("artifacts_"):
-                    continue
-                try:
-                    views = iter_artifact_output_row_views(Path(str(raw_path)))
-                    first = next(views, None)
-                except (OSError, ValueError):
-                    continue
-                if first is None:
-                    continue
-                for row_index, row, varying_row in itertools.chain((first,), views):
+            with contextlib.closing(iter_artifact_views(outputs, self._unread_outputs.add)) as views:
+                for name, row_index, row, varying_row in views:
                     artifact_type = str(row.get("artifact_type") or name.removeprefix("artifacts_"))
                     details = artifact_details(row)
                     title = artifact_title(row)
@@ -755,7 +756,7 @@ class RunImports:
             }
 
     def _import_timeline(self, case_id: str, evidence_source_id: int, outputs: Mapping[str, object]) -> int:
-        rows = iter_output_member(outputs, "timeline", "events")
+        rows = iter_output_member(outputs, "timeline", "events", on_unread=self._unread_outputs.add)
         count = 0
         self._report_import("timeline", 0, force=True)
         with self.connect() as connection, CitationAllocator(connection, case_id, "event") as citations:
@@ -831,6 +832,8 @@ class RunImports:
     def _import_indicators(self, case_id: str, evidence_source_id: int, outputs: Mapping[str, object]) -> int:
         self._report_import("indicators", 0, force=True)
         payload = read_output(outputs, "indicators")
+        if outputs.get("indicators") and not payload:
+            self._unread_outputs.add("indicators")
         indicator_rows = payload.get("indicators") if isinstance(payload, Mapping) else None
         scanner_rows = payload.get("ioc_scanner_hits") if isinstance(payload, Mapping) else None
         indicator_summary = payload.get("summary") if isinstance(payload, Mapping) and isinstance(payload.get("summary"), Mapping) else {}

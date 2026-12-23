@@ -5,7 +5,8 @@ from pathlib import Path
 from typing import Any
 
 from .filetime import LOCAL_TIMEZONE_LABELS
-from .report_markdown import markdown_code
+from .report_grade import as_list
+from .report_markdown import markdown_code, markdown_line
 from .report_text import (
     CATEGORY_LABELS,
     LEVEL_LABELS,
@@ -130,12 +131,17 @@ def build_run_report_context(
             if isinstance(hit, dict)
         ],
         "indicator_summary": build_indicator_summary_rows(indicators_payload),
+        "indicator_count": len(indicators_payload["indicators"]) if isinstance(indicators_payload.get("indicators"), list) else 0,
         "related_documents": summarize_document_hits(docs_payload.get("results", []), limit=10),
         "recent_file_candidates": list(highlights.get("recent_file_candidates", [])),
         "large_file_candidates": list(highlights.get("large_file_candidates", [])),
         "preferred_location_candidates": list(highlights.get("preferred_location_candidates", [])),
         "artifact_summary": build_artifact_summary_rows(ordered_artifact_payloads),
         "timeline": build_timeline_rows(timeline_payload),
+        "artifact_total": sum(
+            max(len(as_list(payload.get("artifacts"))), int(payload.get("summary", {}).get("artifact_count", 0)))
+            for payload in ordered_artifact_payloads.values()
+        ),
         "activity_counts": build_activity_count_lines(timeline_payload),
         "extracts": [
             build_extract_context("### 추출한 문서", docs_extract_payload),
@@ -267,6 +273,7 @@ def render_run_markdown_report(report_context: Mapping[str, object]) -> str:
 
     lines.extend(["", "## 관련 문서 (처음 10건)", ""])
     append_related_document_rows(lines, report_context["related_documents"])
+    append_omitted_line(lines, shown=len(report_context["related_documents"]), total=overview["document_match_count"], source="문서 출력 파일")
 
     for title, key in (
         ("## 최근 파일 후보", "recent_file_candidates"),
@@ -278,9 +285,11 @@ def render_run_markdown_report(report_context: Mapping[str, object]) -> str:
 
     lines.extend(["", "## 아티팩트 요약 (종류마다 처음 10건)", ""])
     append_artifact_rows(lines, report_context["artifact_summary"])
+    append_omitted_line(lines, shown=len(report_context["artifact_summary"]), total=report_context["artifact_total"], source="종류별 아티팩트 출력 파일")
 
     lines.extend(["", "## 타임라인 (처음 20건)", ""])
     append_timeline_section_rows(lines, report_context["timeline"])
+    append_omitted_line(lines, shown=len(report_context["timeline"]), total=overview["timeline_event_count"], source="타임라인 출력 파일")
 
     lines.extend(["", "## 추출 결과", ""])
     for extract in report_context["extracts"]:
@@ -290,14 +299,23 @@ def render_run_markdown_report(report_context: Mapping[str, object]) -> str:
         lines.extend(["", "## 비교 결과 (처음 10건)", ""])
         for item in report_context["compare_results"][:10]:
             lines.append(
-                f"- `{item.get('timestamp')}` {label(STATUS_LABELS, item.get('status'))} `{item.get('path')}`"
-                f" — {item.get('summary')}"
+                f"- `{item.get('timestamp')}` {label(STATUS_LABELS, item.get('status'))} {markdown_code(item.get('path'))}"
+                f" — {markdown_line(item.get('summary'))}"
             )
+        compare_count = len(report_context["compare_results"])
+        append_omitted_line(lines, shown=min(compare_count, 10), total=compare_count, source="비교 출력 파일")
 
     lines.extend(["", "## 산출물 위치", ""])
     for item in report_context["outputs"]:
         lines.append(f"- {output_text(item['name'])}: `{item['path']}`")
     return "\n".join(lines) + "\n"
+
+
+def append_omitted_line(lines: list[str], *, shown: int, total: object, source: str, indent: str = "") -> None:
+    """Say how many rows a bounded list leaves out and which output holds them all."""
+    left = int(total or 0) - shown  # type: ignore[call-overload]
+    if shown and left > 0:
+        lines.append(f"{indent}- … 외 {left}건(전체 {total}건은 {source})")
 
 
 PROCESSING_WARNING_LIMIT = 20
@@ -311,7 +329,7 @@ def processing_warning_lines(warnings: list[object]) -> list[str]:
         (item for item in rows if item.get("level") != "notice"), key=lambda item: item.get("level") not in {"failed", "error"}
     )
     lines = [
-        f"- {step_label(item.get('step'))} [{label(LEVEL_LABELS, item.get('level'))}]: {message_text(item.get('message'), step=item.get('step'))}"
+        f"- {step_label(item.get('step'))} [{label(LEVEL_LABELS, item.get('level'))}]: {markdown_line(message_text(item.get('message'), step=item.get('step')))}"
         for item in serious[:PROCESSING_WARNING_LIMIT]
     ]
     where = "`rapidtriage-run-summary.json`의 `processing.warnings`에 있음"
@@ -394,7 +412,7 @@ def append_summary_sections(lines: list[str], summary: Mapping[str, object]) -> 
         lambda row: f"- {step_label(row['kind'])}: {row['artifact_count']:,}",
     )
     lines.extend(["", "### 일치한 키워드 수", ""])
-    append_rows_or_none(lines, summary["matched_keyword_counts"], lambda row: f"- `{row['keyword']}`: {row['count']}")
+    append_rows_or_none(lines, summary["matched_keyword_counts"], lambda row: f"- {markdown_code(row['keyword'])}: {row['count']}")
     lines.extend(["", "### 파일 범주별 수", ""])
     append_rows_or_none(lines, summary["file_category_counts"], lambda row: f"- {label(CATEGORY_LABELS, row['category'])}: {row['count']}")
 
@@ -409,17 +427,22 @@ def append_hit_sections(lines: list[str], report_context: Mapping[str, object]) 
         lines,
         report_context["ioc_hits"][:10],
         lambda hit: (
-            f"- `{hit.get('type')}` `{hit.get('value')}`"
+            f"- `{hit.get('type')}` {markdown_code(hit.get('value'))}"
             f" (규칙 `{hit.get('rule_id')}`, {hit.get('count', 1)}건)"
         ),
     )
+    ioc_hit_count = len(report_context["ioc_hits"])
+    append_omitted_line(lines, shown=min(ioc_hit_count, 10), total=ioc_hit_count, source="실행 요약의 `ioc_hits`")
     lines.extend(["", "## 지표 후보 (처음 15건)", ""])
     append_rows_or_none(lines, report_context["indicator_summary"], indicator_line)
+    append_omitted_line(
+        lines, shown=len(report_context["indicator_summary"]), total=report_context.get("indicator_count"), source="지표 출력 파일"
+    )
 
 
 def indicator_line(item: Mapping[str, object]) -> str:
     rules = ", ".join(str(rule) for rule in item.get("matched_rules", []))
-    return f"- `{item.get('type')}` `{item.get('value')}` {item.get('count', 0)}건" + (f" (규칙 {rules})" if rules else "")
+    return f"- `{item.get('type')}` {markdown_code(item.get('value'))} {item.get('count', 0)}건" + (f" (규칙 {rules})" if rules else "")
 
 
 STEP_COUNT_KEYS = (
@@ -529,19 +552,19 @@ def build_key_hit_rows(
             if not isinstance(hit, dict):
                 continue
             rows.append(
-                f"IOC `{hit.get('value')}` (`{hit.get('type')}`, 규칙 `{hit.get('rule_id')}`)"
+                f"IOC {markdown_code(hit.get('value'))} (`{hit.get('type')}`, 규칙 `{hit.get('rule_id')}`)"
             )
 
     for item in docs_payload.get("results", [])[:3]:
         if not isinstance(item, dict):
             continue
         keywords = ", ".join(str(keyword) for keyword in item.get("matched_keywords", []))
-        rows.append(f"문서 `{item.get('path')}`: 키워드 {keywords or '없음'}")
+        rows.append(f"문서 {markdown_code(item.get('path'))}: 키워드 {markdown_line(keywords or '없음')}")
 
     for item in files_payload.get("candidates", [])[:2]:
         if not isinstance(item, dict):
             continue
-        rows.append(f"파일 후보 `{item.get('path')}`: 범주 {labels(CATEGORY_LABELS, item.get('categories', []))}")
+        rows.append(f"파일 후보 {markdown_code(item.get('path'))}: 범주 {labels(CATEGORY_LABELS, item.get('categories', []))}")
 
     for kind, payload in artifact_payloads.items():
         artifact_count = int(payload.get("summary", {}).get("artifact_count", 0))
@@ -551,7 +574,7 @@ def build_key_hit_rows(
     for event in timeline_payload.get("events", [])[:2]:
         if not isinstance(event, dict):
             continue
-        rows.append(f"타임라인 `{event.get('timestamp')}` `{event.get('event_type')}`: `{event.get('path')}`")
+        rows.append(f"타임라인 `{event.get('timestamp')}` `{event.get('event_type')}`: {markdown_code(event.get('path'))}")
     return rows[:12]
 
 
@@ -645,11 +668,15 @@ def append_related_document_rows(lines: list[str], rows: object) -> None:
             if not isinstance(item, dict):
                 continue
             lines.append(
-                f"- `{item['path']}` 형식 {item['kind']}, 키워드 {', '.join(item['matched_keywords']) or '없음'}"
+                f"- {markdown_code(item['path'])} 형식 {item['kind']}, 키워드 {markdown_line(', '.join(item['matched_keywords']) or '없음')}"
             )
-            lines.append(f"  - 미리보기: {item['preview']}")
+            lines.append(f"  - 미리보기: {markdown_line(item['preview'])}")
     else:
         lines.append("- 없음")
+
+
+def _zone_note(timezone: object) -> str:
+    return " (시간대 미확정: 오프셋 없는 현지 시각 원문)" if timezone in LOCAL_TIMEZONE_LABELS else ""
 
 
 def candidate_modified_text(item: Mapping[str, object]) -> str:
@@ -657,7 +684,7 @@ def candidate_modified_text(item: Mapping[str, object]) -> str:
     mtime is never printed as "modified"."""
     fs_modified = item.get("fs_modified_at")
     if fs_modified:
-        return f"수정 시각 {fs_modified}"
+        return f"수정 시각 {fs_modified}{_zone_note(item.get('fs_timezone'))}"
     origin = str(item.get("modified_at_origin") or "")
     if origin == "acquisition-copy" or "fs_modified_at" in item:
         return "수정 시각: 취득 사본(원본 아님)"
@@ -669,8 +696,12 @@ def append_candidate_rows(lines: list[str], rows: object) -> None:
         for item in rows:
             if not isinstance(item, dict):
                 continue
+            deleted = ""
+            if item.get("is_deleted"):
+                original = item.get("original_path")
+                deleted = f"삭제된 파일(삭제 전 경로 {markdown_code(original)}), " if original else "삭제된 파일, "
             lines.append(
-                f"- `{item['path']}` 범주 {labels(CATEGORY_LABELS, item['categories'])}, 크기 {item['size']:,}바이트,"
+                f"- {markdown_code(item['path'])} {deleted}범주 {labels(CATEGORY_LABELS, item['categories'])}, 크기 {item['size']:,}바이트,"
                 f" {candidate_modified_text(item)}"
             )
     else:
@@ -683,9 +714,9 @@ def append_artifact_rows(lines: list[str], rows: object) -> None:
             if not isinstance(item, dict):
                 continue
             reading = "" if item["supported"] is not False else " — 지원하지 않는 항목"
-            reading += f" — {item['reading']}" if item.get("reading") else ""
+            reading += f" — {markdown_line(item['reading'])}" if item.get("reading") else ""
             lines.append(
-                f"- [{step_label(item['kind'])}] `{item['artifact_type']}` `{item['path']}`{reading}"
+                f"- [{step_label(item['kind'])}] `{item['artifact_type']}` {markdown_code(item['path'])}{reading}"
             )
     else:
         lines.append("- 없음")
@@ -696,9 +727,8 @@ def append_timeline_section_rows(lines: list[str], rows: object) -> None:
         for item in rows:
             if not isinstance(item, dict):
                 continue
-            zone = " (시간대 미확정: 오프셋 없는 현지 시각 원문)" if item.get("timezone") in LOCAL_TIMEZONE_LABELS else ""
             lines.append(
-                f"- `{item['timestamp']}`{zone} `{item['source']}` `{item['event_type']}` `{item['path']}` — {event_text(item['summary'])}"
+                f"- `{item['timestamp']}`{_zone_note(item.get('timezone'))} `{item['source']}` `{item['event_type']}` {markdown_code(item['path'])} — {markdown_line(event_text(item['summary']))}"
             )
     else:
         lines.append("- 없음")
@@ -721,8 +751,9 @@ def append_extract_section(lines: list[str], section: Mapping[str, object]) -> N
             if not isinstance(item, dict):
                 continue
             lines.append(
-                f"  - `{item.get('original_path')}` → `{item.get('extracted_path')}` SHA-256 `{item.get('sha256')}`"
+                f"  - {markdown_code(item.get('original_path'))} → {markdown_code(item.get('extracted_path'))} SHA-256 `{item.get('sha256')}`"
             )
+        append_omitted_line(lines, shown=min(len(entries), 10), total=len(entries), indent="  ", source="추출 매니페스트")
 
     skipped = section.get("skipped", [])
     if isinstance(skipped, list) and skipped:
@@ -730,5 +761,6 @@ def append_extract_section(lines: list[str], section: Mapping[str, object]) -> N
         for item in skipped[:10]:
             if not isinstance(item, dict):
                 continue
-            lines.append(f"  - `{item.get('original_path')}`: {label(SKIP_REASON_LABELS, item.get('reason'))}")
+            lines.append(f"  - {markdown_code(item.get('original_path'))}: {markdown_line(label(SKIP_REASON_LABELS, item.get('reason')))}")
+        append_omitted_line(lines, shown=min(len(skipped), 10), total=len(skipped), indent="  ", source="추출 매니페스트")
     lines.append("")

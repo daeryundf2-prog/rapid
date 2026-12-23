@@ -281,7 +281,7 @@ class ArchiveMemberTests(EvidenceCase):
         self.assertGreaterEqual(len(errors), 2)
 
     def test_encrypted_and_unparsed_members_are_named(self) -> None:
-        path = self.takeout({"Takeout/a.mbox": mail(0), "Takeout/mail.pst": b"!BDN", "Takeout/odd.json": b'{"zz": 1}'})
+        path = self.takeout({"Takeout/a.mbox": mail(0), "Takeout/cal.ics": b"BEGIN", "Takeout/odd.json": b'{"zz": 1}'})
         real = zipfile.ZipFile.infolist
 
         def encrypted(archive: zipfile.ZipFile) -> list[zipfile.ZipInfo]:
@@ -297,7 +297,7 @@ class ArchiveMemberTests(EvidenceCase):
         self.assertEqual(error["encrypted_entry_count"], 1)
         notes = " ".join(provider.collection_notes)
         self.assertIn(f"{path.name}/Takeout/odd.json", notes)
-        self.assertIn(".pst 1개", notes)
+        self.assertIn(".ics 1개", notes)
 
     def test_unopenable_takeout_archive_is_reported_but_other_zips_stay_silent(self) -> None:
         self.write(TAKEOUT_NAME, b"PK\x03\x04 cut download")
@@ -359,10 +359,13 @@ class CalendarAndContainerTests(EvidenceCase):
         self.assertIn("a.pst", provider.collection_notes[0])
 
 
+SRUM_TABLE = "{973F5D5C-1D90-4944-BE8E-24B94231A174}"
+
+
 def srum_entries(count: int):
     for index in range(count):
         yield {
-            "table_name": "{973F5D5C-1D90-4944-BE8E-24B94231A174}", "table_root_page": 5, "page_num": 6, "tag_num": 1,
+            "table_name": SRUM_TABLE, "table_root_page": 5, "page_num": 6, "tag_num": 1,
             "record_file_offset": 4096 + index, "deleted": False, "markers": [], "unreadable_values": {},
             "row": {"AutoIncId": index, "TimeStamp": "2024-01-02T03:00:00Z", "AppId": index % 40, "BytesSent": 10},
         }
@@ -377,15 +380,14 @@ class SrumLimitTests(EvidenceCase):
             result = real(path, **options)
             catalog = result["native_ese_catalog"]
             catalog["tables"] = [
-                {"name": "{973F5D5C-1D90-4944-BE8E-24B94231A174}", "row_count": rows},
+                {"name": SRUM_TABLE, "row_count": rows},
                 {"name": "MSysObjects", "row_count": 900},
-                {"name": "{973F5D5C-1D90-4944-BE8E-24B94231A174}LT", "row_count": 70},
             ]
             return result
 
         with (
             mock.patch.object(srum_database, "analyze_srudb_native", analyze),
-            mock.patch.object(srum_schema_rows, "iter_srudb_schema_rows", lambda _path: srum_entries(rows)),
+            mock.patch.object(srum_schema_rows, "iter_srudb_schema_rows", lambda _path, row_limits: srum_entries(min(rows, row_limits[SRUM_TABLE]))),
             mock.patch.object(srum_schema_rows, "MAX_NATIVE_SRUM_SCHEMA_ROWS", limit),
         ):
             return list(WindowsExecutionProvider().collect(self.root))

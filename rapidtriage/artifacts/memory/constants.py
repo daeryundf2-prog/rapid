@@ -17,7 +17,9 @@ MEMORY_DUMP_SCAN_LIMIT = 256 * 1024 * 1024
 MEMORY_DUMP_HASH_DEFER_BYTES = 512 * 1024 * 1024
 MEMORY_DUMP_RANGE_COUNT = 4
 MEMORY_DUMP_CHUNK_SIZE = 1024 * 1024
-MEMORY_DUMP_OVERLAP = 512
+# WHY: bytes read on both sides of a chunk. The longest value with its context (a 345-character address and a
+# 180-character preview, or the 300 characters before an environment value) takes 1,050 bytes in UTF-16 evidence.
+MEMORY_DUMP_OVERLAP = 2048
 MEMORY_DUMP_PIVOT_LIMIT = 80
 MEMORY_DUMP_PROCESS_CANDIDATE_LIMIT = 40
 MEMORY_URL_CONTEXT_CHARS = 180

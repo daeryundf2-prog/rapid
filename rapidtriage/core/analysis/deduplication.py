@@ -46,7 +46,7 @@ def build_search_hit_deduplication(
         if len(indices) < 2:
             continue
         duplicate_match_count += len(indices)
-        sample = [matches[index] for index in indices[:8]]
+        members = [matches[index] for index in indices]
         groups.append(
             {
                 "group_id": stable_id("duplicate", fingerprint),
@@ -56,9 +56,9 @@ def build_search_hit_deduplication(
                 "representative_index": indices[0],
                 "hidden_duplicate_count": max(0, len(indices) - 1),
                 "truncated_match_indices": len(indices) > 20,
-                "sources": sorted({str(item.get("source") or "unknown") for item in sample}),
-                "paths": sorted({str(item.get("path") or "") for item in sample if item.get("path")})[:8],
-                "representative_preview": str(sample[0].get("preview") or "")[:240] if sample else "",
+                "sources": sorted({str(item.get("source") or "unknown") for item in members}),
+                "paths": sorted({str(item.get("path") or "") for item in members if item.get("path")})[:8],
+                "representative_preview": str(members[0].get("preview") or "")[:240],
                 "collapse_hint": "show-representative-with-duplicates-collapsed",
                 "review_action": "review-representative-hit-first",
                 "report_suppression_status": "not-suppressed",

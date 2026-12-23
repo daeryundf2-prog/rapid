@@ -87,7 +87,10 @@ from .status import (
     iter_tasks,
     plan_counts_brief,
     plan_outcome,
+    recorded_plan_outcome,
     refresh_plan,
+    settled_run_plan,
+    unfinished_tasks,
 )
 
 __all__ = [
@@ -138,8 +141,11 @@ __all__ = [
     "plan_outcome",
     "plan_preview",
     "read_control_requests",
+    "recorded_plan_outcome",
     "refresh_plan",
     "report_started",
+    "settled_run_plan",
+    "unfinished_tasks",
     "utc_now",
     "validate_skip_targets",
 ]

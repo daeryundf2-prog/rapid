@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 
 from ..._shared import mapping_field
+from .mft_paths import same_mft_generation
 from .values import mapping_items
 
 
@@ -17,7 +18,7 @@ def usn_record_number_from_record(record: Mapping[str, object], decoded_key: str
     if raw_value in (None, ""):
         return None
     raw_int = int(raw_value)
-    return raw_int & 0x0000FFFFFFFFFFFF if raw_int > 0x0000FFFFFFFFFFFF else raw_int
+    return raw_int & 0x0000FFFFFFFFFFFF if raw_int < 1 << 64 else None
 
 
 def usn_sequence_number_from_record(record: Mapping[str, object], decoded_key: str, raw_key: str) -> int | None:
@@ -26,7 +27,7 @@ def usn_sequence_number_from_record(record: Mapping[str, object], decoded_key: s
     if value not in (None, ""):
         return int(value)
     raw_value = record.get(raw_key)
-    if raw_value in (None, ""):
+    if raw_value in (None, "") or int(raw_value) >= 1 << 64:
         return None
     return (int(raw_value) >> 48) & 0xFFFF
 
@@ -37,8 +38,10 @@ def mft_cache_entry_sequence(entry: Mapping[str, object]) -> int | None:
     return int(value) if isinstance(value, int) or str(value).isdigit() else None
 
 
-def _sequence_mismatch(expected: int | None, actual: int | None) -> bool:
-    return expected is not None and actual is not None and expected != actual
+def _sequence_mismatch(expected: int | None, actual: int | None, entry: Mapping[str, object] | None) -> bool:
+    chain = mapping_items(entry, "chain") if isinstance(entry, Mapping) else []
+    in_use = chain[0].get("in_use") if chain else None
+    return expected is not None and actual is not None and not same_mft_generation(expected, actual, in_use)
 
 
 def _current_mft_state_matches(
@@ -83,8 +86,8 @@ def usn_bounded_mft_path_correlation(
     # USN record.
     current_sequence = mft_cache_entry_sequence(current) if isinstance(current, Mapping) else None
     parent_cache_sequence = mft_cache_entry_sequence(parent) if isinstance(parent, Mapping) else None
-    file_sequence_mismatch = _sequence_mismatch(frn_sequence, current_sequence)
-    parent_sequence_mismatch = _sequence_mismatch(parent_sequence, parent_cache_sequence)
+    file_sequence_mismatch = _sequence_mismatch(frn_sequence, current_sequence, current)
+    parent_sequence_mismatch = _sequence_mismatch(parent_sequence, parent_cache_sequence, parent)
     unresolved_reasons: list[str] = []
     if file_sequence_mismatch:
         unresolved_reasons.append(
@@ -98,6 +101,7 @@ def usn_bounded_mft_path_correlation(
     current_is_record_state = current_name_match is not False and current_parent_match is not False
     path_candidate = ""
     source = "none"
+    used: Mapping[str, object] | None = None
     status = "no-mft-path-cache-attached" if not mft_path_cache else "no-matching-frn-in-bounded-mft-cache"
     # A historical path through the parent is only valid when the parent slot
     # still holds the same generation; otherwise the current path is a later
@@ -111,11 +115,12 @@ def usn_bounded_mft_path_correlation(
     ):
         path_candidate = str(current.get("path") or "")
         source = "file-reference-cache"
+        used = current
         status = "matched-file-reference-cache"
     elif isinstance(parent, Mapping) and parent.get("path") and file_name and not parent_sequence_mismatch:
-        parent_path = str(parent.get("path") or "").rstrip("\\")
-        path_candidate = f"{parent_path}\\{file_name}" if parent_path else file_name
+        path_candidate = f"{str(parent['path']).rstrip(chr(92))}\\{file_name}"
         source = "parent-reference-cache-plus-usn-name"
+        used = parent
         status = "combined-parent-cache-and-usn-name"
     elif isinstance(parent, Mapping) and parent.get("path") and not parent_sequence_mismatch:
         path_candidate = str(parent.get("path") or "")
@@ -154,10 +159,7 @@ def usn_bounded_mft_path_correlation(
         "parent_reference_cache_hit": isinstance(parent, Mapping),
         "cache_entry_count": len(mft_path_cache),
         "file_reference_link": file_reference_link,
-        "complete_within_bounded_mft_cache": status in {
-            "matched-file-reference-cache",
-            "combined-parent-cache-and-usn-name",
-        },
+        "complete_within_bounded_mft_cache": used is not None and used.get("complete_within_bounded_scan") is True,
         "current_mft_path": dict(current or {}),
         "parent_mft_path": dict(parent or {}),
         "commercial_grade_ready": False,
@@ -181,7 +183,7 @@ def usn_parent_name_path_candidate(
         record, "parent_file_reference_number_decoded", "parent_file_reference_number"
     )
     parent_cache_sequence = mft_cache_entry_sequence(parent) if isinstance(parent, Mapping) else None
-    parent_sequence_mismatch = _sequence_mismatch(parent_sequence, parent_cache_sequence)
+    parent_sequence_mismatch = _sequence_mismatch(parent_sequence, parent_cache_sequence, parent)
     parent_path = (
         str(parent.get("path") or "") if isinstance(parent, Mapping) and not parent_sequence_mismatch else ""
     )
@@ -190,8 +192,7 @@ def usn_parent_name_path_candidate(
         "unresolved-parent-sequence-mismatch" if parent_sequence_mismatch else "no-parent-frn-path-cache-match"
     )
     if parent_path and file_name:
-        stripped_parent = parent_path.rstrip("\\")
-        path_candidate = f"{stripped_parent}\\{file_name}" if stripped_parent else file_name
+        path_candidate = f"{parent_path.rstrip(chr(92))}\\{file_name}"
         status = "parent-cache-plus-usn-name"
     elif parent_path:
         path_candidate = parent_path

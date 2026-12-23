@@ -134,12 +134,18 @@ def field_matching_records(
     fields: FieldFilters | None,
     scan_cap: int = ARTIFACT_PATH_FILTER_SCAN_CAP,
     row_filter: Callable[[Mapping[str, object]], bool] | None = None,
+    truncation: dict[str, bool] | None = None,
 ) -> set[int]:
-    """Record indices whose fields match ``fields`` and ``row_filter`` (the sorted pager narrows to them)."""
+    """Record indices whose fields match ``fields`` and ``row_filter`` (the sorted pager narrows to them).
+
+    ``truncation["truncated"]`` is set when more than ``scan_cap`` rows exist: later matches are not included.
+    """
     matches = row_matcher("", None, None, fields, row_filter)
     found: set[int] = set()
     for scanned, (record_index, row) in enumerate(iter_artifact_records(payload, payload_path=payload_path)):
         if scanned >= scan_cap:
+            if truncation is not None:
+                truncation["truncated"] = True
             break
         if matches(row):
             found.add(record_index)

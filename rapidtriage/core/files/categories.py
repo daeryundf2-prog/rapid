@@ -80,7 +80,7 @@ CATEGORY_RULES: dict[str, dict[str, tuple[str, ...]]] = {
         "qualifying_path_segments": (),
     },
     "emails": {
-        "extensions": (".eml", ".msg", ".pst", ".ost", ".mbox"),
+        "extensions": (".eml", ".msg", ".oft", ".pst", ".ost", ".mbox"),
         "names": (),
         "magics": (),
         "path_segments": ("mail", "outlook", "thunderbird"),
@@ -206,6 +206,10 @@ MAGIC_PROBE_EXTENSIONS = frozenset({"", ".bin", ".dat", ".tmp", ".raw", ".img", 
 CATEGORY_MAGIC_HEADER_BYTES = 16
 
 
+# WHY: File format: a restart page of $LogFile begins with "RSTR" too; its update sequence array is at 0x1E.
+LOGFILE_FIXUP_OFFSET = b"\x1e\x00"
+
+
 def relative_path_segments(path: Path, root: Path | None) -> tuple[str, ...]:
     """Directory segments of ``path`` relative to ``root`` (casefolded NFC).
 
@@ -225,6 +229,8 @@ def detect_category_magic(header: bytes, extension: str) -> str | None:
     for magic_id, offset, magic in CATEGORY_MAGICS:
         if header[offset : offset + len(magic)] == magic:
             if magic_id == "zip-archive" and extension in ZIP_CONTAINER_EXTENSIONS:
+                return None
+            if magic == b"RSTR" and header[4:6] == LOGFILE_FIXUP_OFFSET:
                 return None
             return magic_id
     return None

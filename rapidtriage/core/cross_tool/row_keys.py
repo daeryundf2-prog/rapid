@@ -33,13 +33,13 @@ from .mobile import (
 )
 from .normalize import (
     first_value,
+    mft_path_value,
     normalize_email_message_id,
     normalize_key,
     normalize_mobile_identifier,
     normalize_ntfs_file_name,
     normalize_registry_numeric_string,
     ntfs_int_value,
-    ntfs_path_value,
     registry_path_value,
     value_for_key,
 )
@@ -75,10 +75,11 @@ def composite_candidate_keys(row: Mapping[str, object]) -> list[str]:
     event_id = first_value(row, ("event_id", "EventID"))
     provider = first_value(row, ("provider_name", "Provider"))
     channel = first_value(row, ("channel", "Channel"))
-    if event_record_id is not None:
-        composites.append(normalize_key(f"evtx-record:{event_record_id}"))
+    # WHY: the first key is the row identity in key_quality_profile; a record number is unique in one channel only.
     if event_record_id is not None and channel is not None:
         composites.append(normalize_key(f"evtx-record:{channel}:{event_record_id}"))
+    if event_record_id is not None:
+        composites.append(normalize_key(f"evtx-record:{event_record_id}"))
     if event_id is not None and provider is not None:
         composites.append(normalize_key(f"evtx-event:{provider}:{event_id}"))
         event_timestamp = evtx_timestamp_identity(first_value(row, EVTX_FIELD_ALIASES["event_created_at"]))
@@ -88,10 +89,10 @@ def composite_candidate_keys(row: Mapping[str, object]) -> list[str]:
     key_path = registry_path_value(row, ("key_path", "KeyPath", "registry_path", "RegistryPath", "path", "Path"))
     value_name = first_value(row, ("value_name", "ValueName"))
     cell_offset = first_value(row, ("cell_offset", "CellOffset", "source_offset", "SourceOffset"))
-    if key_path:
-        composites.append(normalize_key(f"registry-key:{key_path}"))
     if key_path and value_name is not None:
         composites.append(normalize_key(f"registry-value:{key_path}:{value_name}"))
+    if key_path:
+        composites.append(normalize_key(f"registry-key:{key_path}"))
     if cell_offset is not None:
         composites.append(normalize_key(f"registry-cell:{normalize_registry_numeric_string(str(cell_offset))}"))
     composites.extend(os_account_key_variants(row))
@@ -115,8 +116,10 @@ def composite_candidate_keys(row: Mapping[str, object]) -> list[str]:
     if has_cloud_api_signal(row):
         composites.extend(cloud_api_key_variants(row))
 
-    mft_record_number = ntfs_int_value(row, MFT_FIELD_ALIASES["record_number"])
-    mft_path = ntfs_path_value(row, MFT_FIELD_ALIASES["file_path"])
+    usn = ntfs_int_value(row, USN_FIELD_ALIASES["usn"])
+    # WHY: Record format: a USN record names the $MFT record of its file; it is not that record.
+    mft_record_number = "" if usn else ntfs_int_value(row, MFT_FIELD_ALIASES["record_number"])
+    mft_path = mft_path_value(row, MFT_FIELD_ALIASES["file_path"])
     mft_offset = ntfs_int_value(row, MFT_FIELD_ALIASES["record_offset"])
     if mft_record_number and mft_path:
         composites.append(normalize_key(f"mft-record:{mft_record_number}:{mft_path}"))
@@ -125,7 +128,6 @@ def composite_candidate_keys(row: Mapping[str, object]) -> list[str]:
     if mft_offset:
         composites.append(normalize_key(f"mft-offset:{mft_offset}"))
 
-    usn = ntfs_int_value(row, USN_FIELD_ALIASES["usn"])
     frn = ntfs_int_value(row, USN_FIELD_ALIASES["file_reference_number"])
     file_name = normalize_ntfs_file_name(first_value(row, USN_FIELD_ALIASES["file_name"]))
     cursor = ntfs_int_value(row, USN_FIELD_ALIASES["record_cursor"])

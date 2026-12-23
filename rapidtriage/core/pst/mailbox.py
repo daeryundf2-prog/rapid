@@ -1,13 +1,21 @@
-"""How one item of a mailbox is named (``mail.pst::Inbox/0x200024``), found again and shown as a mail."""
+"""How one item of a mailbox is named (``mail.pst::Inbox/0x200024``), found again and shown as a mail.
+
+A mailbox inside a ZIP file is named ``mail.zip::mail.pst`` and is read in memory, within the limits of ZIP members.
+"""
 
 from __future__ import annotations
 
+import io
+import lzma
 import re
+import zipfile
+import zlib
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
 from .. import collection_index
+from ..archive_entry import open_source, resolve_archive_entry
 from ..memory_file import MemoryFile
 from ..zip_members import ARCHIVED_SOURCE_SEPARATOR
 from .errors import PstError
@@ -62,11 +70,31 @@ def split_item_path(path: Path | str) -> tuple[Path, int] | None:
     return (Path(match[1]), int(node[1], 16)) if node else None
 
 
+def split_mailbox_path(path: Path | str) -> tuple[str, str]:
+    """``(file on disk, ZIP member)`` of a mailbox; the member is empty for a mailbox that is a file itself."""
+    file, _separator, member = str(path).partition(ARCHIVED_SOURCE_SEPARATOR)
+    return file, member.replace("\\", "/")
+
+
 @contextmanager
 def open_store(path: Path) -> Iterator[PstStore]:
+    file, member = split_mailbox_path(path)
+    if member:
+        data = _member_bytes(Path(file), member)
+        yield PstStore(io.BytesIO(data), len(data))
+        return
     with collection_index.open_content(path) as stream:
         size = stream.seek(0, 2)
         yield PstStore(stream, size)
+
+
+def _member_bytes(archive: Path, member: str) -> bytes:
+    try:
+        with open_source(resolve_archive_entry(archive, member)) as handle:
+            return handle.read()
+    # WHY: a damaged member's stream raises its codec's zlib.error, LZMAError or OSError, not BadZipFile (ZIP APPNOTE 4.4.5).
+    except (ValueError, zipfile.BadZipFile, EOFError, zlib.error, lzma.LZMAError, RuntimeError) as exc:
+        raise PstError(f"ZIP 안의 메일함을 읽지 못함: {exc}") from exc
 
 
 class MailboxItems:

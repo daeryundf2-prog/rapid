@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -102,6 +102,8 @@ class CaseDatabase(RunImports):
         self._resolved_path_keys: dict[str, str] = {}
         self._artifact_ids: dict[tuple[str, int], int] = {}
         self._hash_record_count = 0
+        self._unread_outputs: set[str] = set()
+        self._locate: Callable[[str], str] = str
         self._import_progress: ImportProgress | None = None
         self._import_connection: sqlite3.Connection | None = None
 
@@ -893,6 +895,9 @@ class CaseDatabase(RunImports):
         bounded_limit = max(1, min(int(max_items or REPORT_MAX_ITEMS), REPORT_MAX_ITEMS))
         with self.connect() as connection:
             apply_schema(connection)
+            connection.commit()
+            # WHY: one read transaction, so another writer cannot make the custody, audit and item sections of one evidence report describe different moments.
+            connection.execute("BEGIN")
             sources = load_report_sources(
                 connection,
                 normalized_case_id,

@@ -12,6 +12,7 @@ import tempfile
 import unittest
 import uuid
 from pathlib import Path
+from unittest.mock import patch
 
 from rapidtriage.core import e01_native
 
@@ -136,6 +137,111 @@ class GptGapTests(unittest.TestCase):
 def last_sector_count(total_sectors: int) -> int:
     last_usable = total_sectors - 35
     return last_usable - 2048 + 1
+
+
+class ReportedRangeTests(unittest.TestCase):
+    """The report covers the whole disk and says "empty" only about sectors it has read."""
+
+    def setUp(self) -> None:
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+
+    def facts(self, image: Path, partitions: list[dict[str, object]] | None = None) -> dict[str, object]:
+        if partitions is None:
+            with e01_native.open_image_media(image) as (handle, _kind):
+                partitions, _sector = e01_native.native_partition_table(handle)
+        return e01_native.partition_gap_facts(image, partitions)
+
+    def test_split_raw_image_is_read_to_its_last_part(self) -> None:
+        data = _mbr_image(300, part_start=100, part_count=50)
+        data[250 * SECTOR] = 0xFF
+        for number in range(3):
+            (self.root / f"disk.{number + 1:03d}").write_bytes(data[number * 100 * SECTOR : (number + 1) * 100 * SECTOR])
+        for selected in ("disk.001", "disk.002"):
+            with self.subTest(selected):
+                gaps = self.facts(self.root / selected)["gaps"]
+                self.assertEqual(
+                    [(gap["start_sector"], gap["sector_count"], gap["first_nonzero_sector"]) for gap in gaps],
+                    [(1, 99, None), (150, 150, 250)],
+                )
+
+    def test_volume_image_has_no_area_outside_its_filesystem(self) -> None:
+        """The row fsstat gives for a volume without a partition table covers the whole image."""
+        image = self.root / "volume.dd"
+        image.write_bytes(b"\x55" * (40 * SECTOR))
+        row = {"start_sector": 0, "sector_count": 0, "sector_size_bytes": SECTOR, "size_bytes": 0, "whole_volume_filesystem": True}
+        self.assertEqual(self.facts(image, [row])["lines"], [])
+
+    def test_sectors_past_the_end_of_a_cut_image_are_not_called_empty(self) -> None:
+        image = self.root / "cut.dd"
+        data = _mbr_image(300, part_start=100, part_count=50)
+        image.write_bytes(data[: 120 * SECTOR])
+        partitions = [{"start_sector": start, "sector_count": 50, "sector_size_bytes": SECTOR} for start in (100, 200)]
+        facts = self.facts(image, partitions)
+        before, between = facts["gaps"]
+        self.assertEqual((before["has_data"], before["unread_sector_count"]), (False, 0))
+        self.assertEqual((between["start_sector"], between["has_data"], between["unread_sector_count"]), (150, None, 50))
+        self.assertIn("데이터 없음", facts["lines"][0])
+        self.assertNotIn("데이터 없음", facts["lines"][1])
+        self.assertIn("읽지 못한 섹터 50개", facts["lines"][1])
+
+    def test_unreadable_chunk_keeps_the_rest_of_the_report(self) -> None:
+        """libewf raises for a chunk it cannot decode; only the sectors of that read are unknown."""
+        image = self.root / "disk.dd"
+        data = _mbr_image(300, part_start=100, part_count=50)
+        data[5 * SECTOR] = data[299 * SECTOR] = 0xFF
+        image.write_bytes(data)
+        read = e01_native.RawMediaHandle.read
+
+        def damaged(handle: object, size: int = -1) -> bytes:
+            if handle._position // SECTOR == 41:
+                raise OSError("unable to read chunk")
+            return read(handle, size)
+
+        with patch.object(e01_native.RawMediaHandle, "read", damaged), patch.object(e01_native.partition_gaps, "GAP_SCAN_CHUNK_SECTORS", 40):
+            facts = self.facts(image)
+        before, after = facts["gaps"]
+        self.assertEqual((before["has_data"], before["nonzero_sector_count"], before["unread_sector_count"]), (True, 1, 40))
+        self.assertEqual((after["last_nonzero_sector"], after["unread_sector_count"]), (299, 0))
+
+    def test_extended_boot_records_are_table_structures(self) -> None:
+        """The record before each logical drive is part of the partition table, as the MBR in sector 0 is."""
+        data = _mbr_image(400, part_start=100, part_count=300, part_type=0x05)
+        for record, start, count in ((100, 10, 90), (200, 10, 190)):
+            data[record * SECTOR : (record + 1) * SECTOR] = _mbr_image(1, part_start=start, part_count=count)
+        struct.pack_into("<B", data, 100 * SECTOR + 0x1CE + 4, 0x05)
+        struct.pack_into("<II", data, 100 * SECTOR + 0x1CE + 8, 100, 200)
+        data[205 * SECTOR] = 0xFF
+        image = self.root / "logical.dd"
+        image.write_bytes(data)
+        self.assertEqual(
+            [(gap["start_sector"], gap["sector_count"], gap["first_nonzero_sector"]) for gap in self.facts(image)["gaps"]],
+            [(1, 109, None), (200, 10, 205)],
+        )
+
+    def test_sectors_after_the_backup_gpt_are_reported(self) -> None:
+        """UEFI 5.3.1: the backup header is the last sector of the disk; a copy to a larger disk leaves more behind it."""
+        data, _first, last_usable = _gpt_image(4096, part_start=34, part_count=4096 - 35 - 34 + 1)
+        image = self.root / "grown.dd"
+        image.write_bytes(bytes(data) + bytes(100 * SECTOR) + b"\x01" * SECTOR + bytes(99 * SECTOR))
+        self.assertEqual(last_usable, 4061)
+        self.assertEqual(
+            [(gap["start_sector"], gap["sector_count"], gap["first_nonzero_sector"]) for gap in self.facts(image)["gaps"]],
+            [(4096, 200, 4196)],
+        )
+
+    def test_ex01_container_is_never_read_as_a_raw_disk(self) -> None:
+        """EWF version 2 (libyal, EWF2 format specification 3.1): an Ex01 file starts with 45 56 46 32 0D 0A 81 00."""
+        image = self.root / "disk.Ex01"
+        data = _mbr_image(300, part_start=100, part_count=50)
+        data[:8] = b"EVF2\r\n\x81\x00"
+        data[10 * SECTOR] = 0xFF
+        image.write_bytes(data)
+        self.assertTrue(e01_native.media.is_ewf_file(image))
+        facts = self.facts(image, [{"start_sector": 100, "sector_count": 50, "sector_size_bytes": SECTOR}])
+        self.assertEqual((facts["gaps"], facts["lines"]), ([], []))
+        self.assertTrue(facts["error"])
 
 
 if __name__ == "__main__":

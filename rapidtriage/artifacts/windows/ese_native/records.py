@@ -54,6 +54,7 @@ class EseRecordData:
         "new_record_format",
         "tagged_data_start",
         "tagged_fields",
+        "undecompressed_values",
         "unresolved_long_value_keys",
         "variable_data_start",
         "variable_offset_start",
@@ -89,6 +90,8 @@ class EseRecordData:
         # Separated long-value references whose pages could not be read, by
         # column identifier: the key is never reported as the column value.
         self.unresolved_long_value_keys: dict[int, list[str]] = {}
+        # WHY: compressed bytes that could not be decompressed, by column identifier, are not the evidence value either.
+        self.undecompressed_values: dict[int, bytes] = {}
         if not self.header_ok:
             return
         self.last_fixed_id = data[0]
@@ -160,6 +163,9 @@ class EseRecordData:
 
     def _tagged(self, column: EseColumn) -> tuple[EseTagField | None, bytes | None, list[str]]:
         markers: list[str] = []
+        if not self.new_record_format and self.variable_offset_start <= self.tagged_data_start < len(self.data):
+            # WHY: the older tagged column format is not decoded: neither "absent" nor the default is what the record says.
+            return None, None, ["old-record-format-tagged-columns-not-decoded"]
         index = next(
             (i for i, item in enumerate(self.tagged_fields) if item.identifier == column.identifier),
             None,
@@ -194,8 +200,8 @@ class EseRecordData:
             decompressed = decompress_ese_value(value)
             if decompressed is None:
                 markers.append("compressed-value-not-decompressed")
-            else:
-                value = decompressed
+                self.undecompressed_values[column.identifier] = value
+            return field, decompressed, markers
         return field, value, markers
 
     def _parse_multivalue(
@@ -233,8 +239,8 @@ class EseRecordData:
             decompressed = decompress_ese_value(elements[0])
             if decompressed is None:
                 markers.append("compressed-value-not-decompressed")
-            else:
-                elements[0] = decompressed
+                self.undecompressed_values[column.identifier] = bytes(elements[0])
+            elements[0] = decompressed
         return elements, markers
 
     def value(self, column: EseColumn) -> tuple[Any, list[str]]:

@@ -262,7 +262,7 @@ class PathTextTests(unittest.TestCase):
 
         for text in UNC_FORMS:
             with self.subTest(text), self.assertRaises(HTTPException) as refused:
-                _extract_items(RunExtractRequest(rows=[{"path": text}]), [self.root])
+                _extract_items(RunExtractRequest(rows=[{"path": text}]), [self.root], str)
             self.assertEqual(refused.exception.status_code, 403)
         self.assertEqual(self.opened, [])
 
@@ -393,6 +393,7 @@ class CaseFolderNameTests(unittest.TestCase):
             folder.mkdir()
             path = folder / "case.db"
             CaseDatabase(path).initialize()
+            _open_readonly(path).close()
             with contextlib.closing(sqlite3.connect(path)) as connection:
                 connection.execute("UPDATE schema_info SET value = '99999' WHERE key = 'schema_version'")
                 connection.commit()

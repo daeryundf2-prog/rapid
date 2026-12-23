@@ -18,8 +18,8 @@ mod stream;
 mod volume;
 
 pub use attributes::{
-    collection_open, collection_size, parse_file_name, Attr, AttrMap, FileNameInfo, Parsed,
-    RecordTimes, ReparseInfo, FILE_NAME_DOS,
+    collection_open, collection_size, collection_valid_length, parse_file_name, Attr, AttrMap,
+    FileNameInfo, Parsed, RecordTimes, ReparseInfo, FILE_NAME_DOS,
 };
 pub use index::{DirEntry, Index, IndexEntry};
 pub use raw::{apply_fixup, utf16_strict};
@@ -165,7 +165,9 @@ impl<M: Media> Ntfs<M> {
         if data.is_empty() {
             return Err("No such stream on $MFT".into());
         }
-        ntfs.mft = collection_open(&ntfs, &data)?.for_metadata();
+        let mft = collection_open(&ntfs, &data)?.for_metadata();
+        let valid = mft_valid_length(collection_valid_length(&data, mft.size), mft.size);
+        ntfs.mft = mft.with_valid_length(valid);
         if let Some(list) = base_attrs.get(0x20).first() {
             if let Parsed::AttrList(segments) = &list.parsed {
                 ntfs.extend_mft(segments)?;
@@ -190,7 +192,9 @@ impl<M: Media> Ntfs<M> {
             if let Kind::Runlist { runs, .. } = &self.mft.kind {
                 let mut all = runs.clone();
                 all.extend(extra);
-                self.mft = Stream::runlist(all, self.mft.size, self.cluster_size).for_metadata();
+                self.mft = Stream::runlist(all, self.mft.size, self.cluster_size)
+                    .for_metadata()
+                    .with_valid_length(self.mft.valid);
             }
         }
         Ok(())
@@ -273,7 +277,21 @@ impl<M: Media> Ntfs<M> {
 
     pub fn data_stream(&self, record: &Record) -> Res<Stream> {
         let attrs = self.attributes(record)?.find("", 0x80)?;
-        collection_open(self, &attrs)
+        let stream = collection_open(self, &attrs)?;
+        let mut valid = collection_valid_length(&attrs, stream.size);
+        if record.segment == 0 {
+            valid = mft_valid_length(valid, stream.size);
+        }
+        Ok(stream.with_valid_length(valid))
+    }
+}
+
+/// A `$MFT` whose own record states no valid data at all is damaged, not empty: its size counts.
+fn mft_valid_length(valid: i128, size: i128) -> i128 {
+    if valid > 0 {
+        valid
+    } else {
+        size
     }
 }
 

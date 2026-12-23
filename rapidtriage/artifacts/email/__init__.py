@@ -13,6 +13,7 @@ from .message_parts import (
     attachment_summaries,
     email_date_to_utc,
     message_body_parts,
+    unknown_body_charsets,
 )
 from .provider import EmailArtifactsProvider
 from .reportability import email_core_accuracy_gates
@@ -35,4 +36,5 @@ __all__ = [
     "plausible_mbox_name",
     "read_prefix",
     "sha256_text",
+    "unknown_body_charsets",
 ]

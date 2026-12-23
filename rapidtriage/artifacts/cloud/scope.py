@@ -7,6 +7,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
+from ...core.doc_text.inflate import ZIP_MEMBER_ERRORS
 from ...core.models import ArtifactRecord
 from .._shared import normalize_key
 from .classification import (
@@ -166,7 +167,7 @@ def _read_zip_head(archive: zipfile.ZipFile, name: str, size: int = CLOUD_SIGNAT
     try:
         with archive.open(name) as handle:
             return handle.read(size)
-    except (KeyError, OSError, RuntimeError, zipfile.BadZipFile):
+    except ZIP_MEMBER_ERRORS:
         return b""
 
 

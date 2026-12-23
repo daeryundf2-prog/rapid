@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import re
 from collections import defaultdict
 from collections.abc import Iterator
 
@@ -27,9 +28,25 @@ from .base import (
 )
 from .registry import removable_letters, removable_or_network, squirrel_autostart
 
+# WHY: the Prefetch header format holds 30 UTF-16 units: 29 characters of the executable's name and the terminator.
+PREFETCH_NAME_LENGTH = 29
 PREFETCH = select(types={"prefetch-file"}, kinds={"windows-prefetch"})
-EXECUTION_TYPES = ("amcache-entry", "shimcache-entry", "bam-entry")
-TRACES = select(types={"prefetch-file", *EXECUTION_TYPES}, kinds={"windows-prefetch", "windows-execution"})
+# WHY: artifact types of a hive (``*-schema-*``) and of a .reg export (``*-entry``) -> the source they belong to.
+TRACE_SOURCES = {
+    "prefetch-file": "prefetch",
+    "amcache-schema-row": "amcache",
+    "amcache-entry": "amcache",
+    "shimcache-schema-entry": "shimcache",
+    "shimcache-entry": "shimcache",
+    "bam-schema-entry": "bam",
+    "bam-entry": "bam",
+    "recent-apps-entry": "recent-apps",
+}
+TRACES = select(types=TRACE_SOURCES, kinds={"windows-prefetch", "windows-execution", "windows-registry"})
+# WHY: Amcache and ShimCache artifacts record files Windows has seen; the other sources record runs.
+PRESENCE_SOURCES = frozenset({"amcache", "shimcache"})
+RUN_TRACES = select(types=[name for name, source in TRACE_SOURCES.items() if source not in PRESENCE_SOURCES], kinds=TRACES.kinds)
+PRESENCE_TRACES = select(types=[name for name, source in TRACE_SOURCES.items() if source in PRESENCE_SOURCES], kinds=TRACES.kinds)
 SUSPICIOUS_EXEC_MARKERS = (
     "\\temp\\",
     "\\tmp\\",
@@ -93,26 +110,78 @@ def trace_name(row: RowView) -> str:
 
 
 def source_label(row: RowView) -> str:
-    return {"prefetch-file": "prefetch", "amcache-entry": "amcache", "shimcache-entry": "shimcache", "bam-entry": "bam"}.get(row.type, row.type)
+    return TRACE_SOURCES.get(row.type, row.type)
+
+
+def suspicious_location(rule: Rule, path: str, ctx: FlagContext) -> str:
+    """Why the place of ``path`` is suspicious (``""``: it is not, or the catalogue excludes it)."""
+    lowered = "\\" + split_windows_path(path)[1]
+    if not path or any(str(prefix).lower() in lowered for prefix in rule.param("exclude_markers", [])):
+        return ""
+    return user_writable_marker(path, SUSPICIOUS_EXEC_MARKERS) or removable_or_network(path, removable_letters(ctx))
 
 
 @register("execution.suspicious_path")
 class SuspiciousPath(Rule):
     """Executed from Temp/Downloads/AppData/Public/Recycle Bin or a removable drive."""
 
-    selector = TRACES
+    selector = RUN_TRACES
 
     def apply(self, row: RowView, ctx: FlagContext) -> RuleResult | None:
         path = trace_path(row)
-        if not path:
-            return None
-        lowered = "\\" + split_windows_path(path)[1]
-        if any(str(prefix).lower() in lowered for prefix in self.param("exclude_markers", [])):
-            return None
-        reason = user_writable_marker(path, SUSPICIOUS_EXEC_MARKERS) or removable_or_network(path, removable_letters(ctx))
+        reason = suspicious_location(self, path, ctx)
         if not reason:
             return None
         return RuleResult(evidence(source=source_label(row), path=path, reason=reason, last_run_at=row.text("last_run_at", "timestamp")))
+
+
+# WHY: an installer or Windows servicing unpacks its parts into a folder it names itself directly below Temp, in the
+# format of a GUID (dismhost.exe) or of GetTempFileName ("GUMA150.tmp"); nobody chose that place for the file.
+UNPACK_FOLDER = re.compile(r"\\te?mp\\(?:[^\\]*[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\}?|[^\\]+\.tmp)\\")
+SERVICING_DIRS = ("windows\\winsxs\\", "windows\\assembly\\")
+
+
+def unpacked_by_a_program(path: str) -> bool:
+    """The file lies in a generated folder directly below Temp, or in a component store of Windows."""
+    rest = split_windows_path(path)[1]
+    return rest.startswith(SERVICING_DIRS) or UNPACK_FOLDER.search("\\" + rest) is not None
+
+
+class PresenceRule(Rule):
+    """Reports a file of Amcache/ShimCache once, whatever number of control sets and hive backups list it."""
+
+    def __init__(self, params=None) -> None:
+        super().__init__(params)
+        self.found: dict[tuple[str, str, str], tuple[RowRef, dict[str, object], bool]] = {}
+
+    def keep(self, row: RowView, path: str, facts: dict[str, object]) -> None:
+        hive = row.path().replace("/", "\\").casefold()
+        current = hive.replace("\\regback\\", "\\")
+        key = (source_label(row), current, path.casefold())
+        known = self.found.get(key)
+        # WHY: the hive in use is better evidence than its RegBack copy, whichever was read first.
+        if known is None or (known[2] and hive == current):
+            self.found[key] = (row.ref, facts, hive != current)
+
+
+@register("execution.presence_suspicious_path")
+class PresenceSuspiciousPath(PresenceRule):
+    """A program file that was once in Temp/Downloads/AppData/Public/Recycle Bin or on a removable drive."""
+
+    selector = PRESENCE_TRACES
+
+    def apply(self, row: RowView, ctx: FlagContext) -> RuleResult | None:
+        path = trace_path(row)
+        reason = suspicious_location(self, path, ctx)
+        if reason and not unpacked_by_a_program(path):
+            # WHY: the timestamp is the key's last write or the file's modification, and neither proves a run.
+            times = {"timestamp": row.text("timestamp"), "timestamp_label": row.text("timestamp_label")}
+            self.keep(row, path, evidence(source=source_label(row), path=path, reason=reason, **times))
+        return None
+
+    def finalize(self, ctx: FlagContext) -> Iterator[tuple[RowRef, RuleResult]]:
+        for ref, facts, _backup in self.found.values():
+            yield ref, RuleResult(facts, note="Amcache·ShimCache는 존재 흔적: 실행 증거가 아님")
 
 
 @register("execution.runcount_spike")
@@ -158,7 +227,9 @@ class NameMismatch(Rule):
 class DeletedExecutable(Rule):
     """Prefetch/Amcache/BAM executable absent from the file listing although its folder was listed."""
 
-    selector = select(types={"prefetch-file", "amcache-entry", "bam-entry"}, kinds={"windows-prefetch", "windows-execution"})
+    selector = select(
+        types=[name for name, source in TRACE_SOURCES.items() if source != "shimcache"], kinds=TRACES.kinds
+    )
 
     def apply(self, row: RowView, ctx: FlagContext) -> RuleResult | None:
         path = trace_path(row)
@@ -168,7 +239,7 @@ class DeletedExecutable(Rule):
 
 
 @register("execution.cross_mismatch")
-class CrossMismatch(Rule):
+class CrossMismatch(PresenceRule):
     """ShimCache executable outside Windows/Program Files with no Prefetch or Amcache entry of that name."""
 
     selector = TRACES
@@ -176,14 +247,14 @@ class CrossMismatch(Rule):
     def __init__(self, params=None) -> None:
         super().__init__(params)
         self.seen: set[str] = set()
-        self.shim: list[tuple[RowRef, str]] = []
 
     def apply(self, row: RowView, ctx: FlagContext) -> RuleResult | None:
-        if row.type == "shimcache-entry":
+        source = source_label(row)
+        if source == "shimcache":
             path = trace_path(row)
-            if path.lower().endswith(".exe") and not under_system_dir(path):
-                self.shim.append((row.ref, path))
-        elif row.type in {"prefetch-file", "amcache-entry"}:
+            if path.lower().endswith(".exe") and not under_system_dir(path) and not unpacked_by_a_program(path):
+                self.keep(row, path, evidence(path=path))
+        elif source in {"prefetch", "amcache"}:
             name = trace_name(row)
             if name:
                 self.seen.add(name)
@@ -192,9 +263,10 @@ class CrossMismatch(Rule):
     def finalize(self, ctx: FlagContext) -> Iterator[tuple[RowRef, RuleResult]]:
         if not self.seen:
             return  # no Prefetch/Amcache at all (e.g. disabled on servers): nothing to compare
-        for ref, path in self.shim:
-            if base_name(path) not in self.seen:
-                yield ref, RuleResult(evidence(path=path), note="ShimCache에만 있음(Prefetch/Amcache 없음)")
+        for (_source, _hive, path), (ref, facts, _backup) in self.found.items():
+            name = base_name(path)
+            if name not in self.seen and name[:PREFETCH_NAME_LENGTH] not in self.seen:
+                yield ref, RuleResult(facts, note="ShimCache에만 있음(Prefetch/Amcache 없음)")
 
 
 @register("execution.srum_bulk_upload")
@@ -216,7 +288,9 @@ class SrumBulkUpload(Rule):
 
 @register("execution.multi_source")
 class MultiSource(Rule):
-    """Same executable (outside Windows/Program Files) in Prefetch, Amcache and BAM: execution corroborated."""
+    """Same executable path (outside Windows/Program Files) in Prefetch, Amcache and BAM: execution corroborated.
+
+    The volume is left out: Prefetch and BAM name it as a device, Amcache by drive letter."""
 
     selector = TRACES
 
@@ -226,22 +300,22 @@ class MultiSource(Rule):
         self.rows: dict[str, list[RowRef]] = defaultdict(list)
 
     def apply(self, row: RowView, ctx: FlagContext) -> RuleResult | None:
-        if row.type == "shimcache-entry":
+        if source_label(row) == "shimcache":
             return None
         path = trace_path(row)
-        name = trace_name(row)
-        if not name or (path and under_system_dir(path)):
+        rest = split_windows_path(path)[1]
+        if not rest or under_system_dir(path):
             return None
-        self.sources[name].add(source_label(row))
-        self.rows[name].append(row.ref)
+        self.sources[rest].add(source_label(row))
+        self.rows[rest].append(row.ref)
         return None
 
     def finalize(self, ctx: FlagContext) -> Iterator[tuple[RowRef, RuleResult]]:
         minimum = int(self.param("min_sources", 3))
-        for name, sources in self.sources.items():
+        for rest, sources in self.sources.items():
             if len(sources) >= minimum:
-                for ref in self.rows[name]:
-                    yield ref, RuleResult(evidence(executable=name, sources=sorted(sources)), note="실행 신뢰도 보강 지표(의심 아님)")
+                for ref in self.rows[rest]:
+                    yield ref, RuleResult(evidence(executable=base_name(rest), path=rest, sources=sorted(sources)), note="실행 신뢰도 보강 지표(의심 아님)")
 
 
 # --- R5 L2: startup items (StartupApproved registry rows and Startup-folder files) ---------------

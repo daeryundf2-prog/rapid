@@ -1,4 +1,4 @@
-"""In-process extraction: an NTFS engine (Rust rapid-extract, or the dissect.ntfs reference) or the FAT/exFAT reader."""
+"""In-process extraction: an NTFS engine (Rust rapid-extract, or the dissect.ntfs reference) or the FAT/exFAT/UDF reader."""
 
 from __future__ import annotations
 
@@ -16,6 +16,7 @@ from ..e01_extract_engine import (
     run_e01_catalog,
 )
 from ..e01_native import (
+    DISC_READER_TOOL,
     FAT_READER_TOOL,
     MAX_NATIVE_EXTRACT_FILES,
     NATIVE_EXTRACT_FILES_CEILING,
@@ -24,6 +25,7 @@ from ..e01_native import (
     NATIVE_MOUNT_STRATEGY,
     ExtractProgress,
     default_native_partition,
+    deleted_file_notes,
     fat_extraction_notes,
     ntfs_engine_choice,
     ntfs_engine_label,
@@ -97,7 +99,7 @@ def _extract_e01_native_fallback(
     stats = dict(result.get("stats") or {})
     extract_engine = dict(result.get("extract_engine") or {})
     engine_label = (
-        f"pyewf+{FAT_READER_TOOL}"
+        f"pyewf+{result['reader_tool']}"
         if result.get("fat_extraction")
         else E01_RUST_EXTRACT_ENGINE_LABEL
         if extract_engine.get("active") == "rust"
@@ -112,7 +114,7 @@ def _extract_e01_native_fallback(
     partition_offset = int(selected_partition.get("byte_offset") or 0)
     partition_size = int(selected_partition.get("size_bytes") or 0)
     catalog_status = (
-        {"written": False, "reason": "FAT/exFAT partition"}
+        {"written": False, "reason": "FAT, exFAT or UDF volume"}
         if result.get("fat_extraction")
         else _catalog_status(
             dict(result.get("materialization") or {}),
@@ -192,6 +194,8 @@ def native_recovered_manifest(
     notes = [note] if (note := unextracted_partitions_note(partitions)) else []
     if isinstance(fat_extraction, Mapping):
         notes.extend(fat_extraction_notes(fat_extraction, stats))
+    deleted_files = dict(result.get("deleted_files") or {})
+    notes.extend(deleted_file_notes(deleted_files))
     return {
         **build_recovered_root_manifest(extract_dir),
         "native_extraction_stats": stats,
@@ -202,7 +206,9 @@ def native_recovered_manifest(
         # Records whose output name another record already took: tagged name (or none), source
         # path and MFT segment/sequence of each (first 1,000; stats count all).
         "native_output_name_collisions": list(result.get("output_name_collisions") or []),
+        "native_uninitialized_tails": list(result.get("uninitialized_tails") or []),
         **({"fat_extraction": dict(fat_extraction)} if isinstance(fat_extraction, Mapping) else {}),
+        **({"deleted_files": deleted_files} if deleted_files else {}),
         "extraction_notes_ko": notes,
     }
 
@@ -272,8 +278,9 @@ def _selective_status(*, rust_engine: bool) -> dict[str, object]:
 
 
 def _native_recovery_tool(engine_label: str) -> str:
-    if engine_label.endswith(FAT_READER_TOOL):
-        return FAT_READER_TOOL
+    for tool in (FAT_READER_TOOL, DISC_READER_TOOL):
+        if engine_label.endswith(tool):
+            return tool
     return "rapid-extract" if "rapid-extract" in engine_label else "dissect.ntfs"
 
 
@@ -286,6 +293,9 @@ def native_recovery_scope(engine_label: str) -> dict[str, object]:
         "FAT or exFAT partition (allocated tree walk plus deleted directory entries, recovered under _deleted_mft/ "
         "on the assumption that their content is contiguous)"
         if engine_label.endswith(FAT_READER_TOOL)
+        else "UDF disc (its files as shown now, plus those of earlier states still recorded on a write-once disc, "
+        "recovered under _deleted_mft/)"
+        if engine_label.endswith(DISC_READER_TOOL)
         else "NTFS partition (allocated tree walk plus a best-effort deleted-record MFT sweep under _deleted_mft/)"
     )
     return {
@@ -396,6 +406,22 @@ def _native_coverage_warnings(stats: Mapping[str, object]) -> list[str]:
             f"{stats.get('name_collisions_unresolved'):,} recovered files were not written because no "
             "free output name was left for them or their folder; they are listed as unresolved in "
             "native_output_name_collisions and counted as errors."
+        )
+    if stats.get("short_files"):
+        warnings.append(
+            f"{stats.get('short_files'):,} recovered files are shorter than the size their MFT record states: "
+            "their data runs reach past the end of the partition or image (cut acquisition or damage). The missing "
+            "end is not in the copies, so their hashes are not those of the original files."
+        )
+    if stats.get("uninitialized_tail_files"):
+        warnings.append(
+            f"{stats.get('uninitialized_tail_files'):,} recovered files are longer than their valid data length: "
+            "nothing was written behind it through the file system, so the copies hold zeros there, as Windows shows "
+            "them. The shadow copy catalog and stores, which Windows writes below the file system, are read from the "
+            "volume instead. Clusters "
+            "allocated behind that point can still hold data of earlier files. It is not in the copies or in the "
+            "unallocated area; native_uninitialized_tails lists the MFT record and both lengths of each file (the first "
+            "1,000), and icat -s reads those bytes from the image."
         )
     if stats.get("time_restore_skips"):
         warnings.append(

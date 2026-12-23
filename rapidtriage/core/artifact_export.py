@@ -12,6 +12,8 @@ from __future__ import annotations
 
 import csv
 import hashlib
+import math
+import re
 from collections import Counter
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from pathlib import Path
@@ -31,6 +33,7 @@ __all__ = [
     "ARTIFACT_EXPORT_MANIFEST_NAME",
     "CONTROL_CHARS_COVER_KEY",
     "COVER_SHEET_NAME",
+    "CUT_TEXT_COVER_KEY",
     "MAX_SHEET_DATA_ROWS",
     "ArtifactTypeSource",
     "artifact_type_label",
@@ -48,8 +51,16 @@ MAX_SHEET_ROWS = 1_048_576
 MAX_SHEET_DATA_ROWS = MAX_SHEET_ROWS - 2
 # WHY: the .xlsx format refuses a sheet title over 31 characters (openpyxl raises InvalidSheetNameException past it).
 EXCEL_SHEET_NAME_MAX = 31
+# WHY: a spreadsheet number holds 15 decimal digits, so a longer evidence ID (file reference, SteamID, FILETIME ticks) is written as text.
+EXCEL_EXACT_INTEGER_MAX = 999_999_999_999_999
 _INVALID_SHEET_CHARS = frozenset("[]:*?/\\")
 CONTROL_CHARS_COVER_KEY = "제어 문자 제거"
+CUT_TEXT_COVER_KEY = "긴 글자 잘림"
+# WHY: the .xlsx format holds 32,767 UTF-16 units per cell (openpyxl cuts there without a word), so longer evidence text is cut with a visible mark.
+EXCEL_CELL_TEXT_MAX = 32_767
+# WHY: the format (ECMA-376 ST_Xstring) reads "_x0041_" in a cell as "A" and XML turns CR into LF, so evidence text
+# with either is escaped as _xHHHH_; a lone surrogate has no escape and is shown as the JSON outputs show it.
+_XSTRING_ESCAPES = re.compile("[\r\ud800-\udfff\ufffe\uffff]|_(?=x[0-9A-Fa-f]{4}_)")
 
 # WHY: mirrors frontend/src/features/filters/typeLabels.ts's artifact type overrides so a sheet name matches the console's own label for the same artifact type.
 KOREAN_TYPE_LABELS: Mapping[str, str] = {
@@ -100,14 +111,51 @@ def unique_sheet_title(label: str, used: set[str]) -> str:
         counter += 1
 
 
-def _safe_cell_value(sheet: WriteOnlyWorksheet, value: object, altered: Counter[str]) -> object:
-    if value is None or isinstance(value, (int, float, bool)):
+def _is_exact_xlsx_number(value: float) -> bool:
+    """Whether a numeric cell keeps ``value``: openpyxl writes 16 significant digits and Excel shows 15."""
+    if isinstance(value, float):
+        return math.isfinite(value) and float(f"{value:.16g}") == value
+    return abs(value) <= EXCEL_EXACT_INTEGER_MAX
+
+
+def _xstring_escape(match: re.Match[str]) -> str:
+    char = match[0]
+    if "\ud800" <= char <= "\udfff":
+        return f"\\u{ord(char):04x}"
+    return f"_x{ord(char):04X}_"
+
+
+def _cell_text(text: str) -> tuple[str, bool]:
+    """``(stored text, whether it was cut)`` of one cell: escaped, within Excel's length limit."""
+    stored = _XSTRING_ESCAPES.sub(_xstring_escape, text)
+    if len(stored) <= EXCEL_CELL_TEXT_MAX // 2 or _stored_length(stored) <= EXCEL_CELL_TEXT_MAX:
+        return stored, False
+    mark = f"…[셀 글자 수 한도로 잘림, 전체 {len(text)}자]"
+    room = EXCEL_CELL_TEXT_MAX - len(mark)
+    kept = text[:room]
+    while (excess := _stored_length(stored := _XSTRING_ESCAPES.sub(_xstring_escape, kept)) - room) > 0:
+        # WHY: one character of the text takes at most 7 units in the stored format ("_x000D_").
+        kept = kept[: -max(1, excess // 7)]
+    return stored + mark, True
+
+
+def _stored_length(text: str) -> int:
+    return len(text) + sum(1 for char in text if char > "\uffff")
+
+
+def _safe_cell_value(
+    sheet: WriteOnlyWorksheet, value: object, altered: Counter[str], cut: Counter[str]
+) -> object:
+    if value is None or isinstance(value, bool) or (isinstance(value, (int, float)) and _is_exact_xlsx_number(value)):
         return value
     text = value if isinstance(value, str) else str(value)
     # WHY: openpyxl raises IllegalCharacterError on control characters a forensic parser can legitimately recover (e.g. a NUL-padded registry string); each altered cell is counted so the cover discloses the changed evidence text.
     text, removed = ILLEGAL_CHARACTERS_RE.subn("", text)
     if removed:
         altered[sheet.title] += 1
+    text, was_cut = _cell_text(text)
+    if was_cut:
+        cut[sheet.title] += 1
     if not text.startswith("=") and text not in ERROR_CODES:
         return text
     # WHY: openpyxl stores evidence text starting with "=" as a live formula (=HYPERLINK, =WEBSERVICE) and "#N/A"-like text as an error; an inline-string cell keeps the exact characters inert.
@@ -160,28 +208,30 @@ def build_cover_fields(
         "내보낸 시각": generated_at,
         "내보낸 사람": generated_by or "미기재",
         "범위": f"전체 아티팩트 ({total_rows}건)",
-        "시간 기준": f"{time_zone_label} (각 시트에 UTC 열 포함)",
+        "시간 기준": (
+            f"{time_zone_label}. 시각은 각 행에 기록된 표기 그대로이며, "
+            "시간대가 확정되지 않은 현지 시각은 환산하지 않았습니다."
+        ),
         "도구 버전": f"rapidtriage {__version__}",
         "증거명": evidence_name or "미기재",
         "무결성 상태": evidence_integrity_state or "미확인",
     }
 
 
-def _cover_rows(sheet: WriteOnlyWorksheet, cover: Mapping[str, object], altered: Counter[str]) -> Iterator[list[object]]:
+def _cover_rows(
+    sheet: WriteOnlyWorksheet, cover: Mapping[str, object], altered: Counter[str], cut: Counter[str]
+) -> Iterator[list[object]]:
     yield ["전체 아티팩트 내보내기 표지"]
     for key, value in cover.items():
-        yield [key, _safe_cell_value(sheet, value, altered)]
+        yield [key, _safe_cell_value(sheet, value, altered, cut)]
 
 
-def _control_chars_note(altered: Counter[str]) -> str:
-    total = sum(altered.values())
+def _changed_cells_note(changed: Counter[str], what: str) -> str:
+    total = sum(changed.values())
     if not total:
         return "없음"
-    per_sheet = ", ".join(f"{title} {count}" for title, count in altered.items())
-    return (
-        f"{total}개 셀 ({per_sheet}): 엑셀이 저장할 수 없는 제어 문자(NUL 등)를 지운 값입니다. "
-        "원래 값은 런 결과 파일에 그대로 있습니다."
-    )
+    per_sheet = ", ".join(f"{title} {count}" for title, count in changed.items())
+    return f"{total}개 셀 ({per_sheet}): {what} 원래 값은 런 결과 파일에 그대로 있습니다."
 
 
 def build_artifact_export_workbook(
@@ -200,15 +250,18 @@ def build_artifact_export_workbook(
     types exports in bounded memory (measured at roughly 7,500 rows/s on this workstation for a
     synthetic 200,000-row run — see ``tests/test_rapidtriage_artifact_export.py``'s timing test).
 
-    Control characters the .xlsx format cannot store are removed from text cells; the cover's
-    last row (:data:`CONTROL_CHARS_COVER_KEY`) and the returned ``control_char_cells`` counts
-    (total and per sheet) say how many cells were changed that way.
+    Control characters the .xlsx format cannot store are removed from text cells, and text over
+    the format's cell limit is cut with a mark; the cover's last rows
+    (:data:`CONTROL_CHARS_COVER_KEY`, :data:`CUT_TEXT_COVER_KEY`) and the returned
+    ``control_char_cells`` / ``cut_text_cells`` counts (total and per sheet) say how many cells
+    were changed that way.
     """
     workbook = Workbook(write_only=True)
     used_titles: set[str] = set()
     altered: Counter[str] = Counter()
+    cut: Counter[str] = Counter()
     cover_sheet = workbook.create_sheet(unique_sheet_title(COVER_SHEET_NAME, used_titles))
-    for row in _cover_rows(cover_sheet, cover, altered):
+    for row in _cover_rows(cover_sheet, cover, altered, cut):
         cover_sheet.append(row)
 
     sheet_stats: list[dict[str, object]] = []
@@ -224,11 +277,11 @@ def build_artifact_export_workbook(
             this_part_count = min(remaining, MAX_SHEET_DATA_ROWS)
             title = label if part == 1 else f"{label} ({part})"
             sheet = workbook.create_sheet(unique_sheet_title(title, used_titles))
-            sheet.append([_safe_cell_value(sheet, f"{label} ({this_part_count}건)", altered)])
-            sheet.append([_safe_cell_value(sheet, header, altered) for header in headers])
+            sheet.append([_safe_cell_value(sheet, f"{label} ({this_part_count}건)", altered, cut)])
+            sheet.append([_safe_cell_value(sheet, header, altered, cut) for header in headers])
             written = 0
             for row in row_iter:
-                sheet.append([_safe_cell_value(sheet, row.get(field), altered) for field in fields])
+                sheet.append([_safe_cell_value(sheet, row.get(field), altered, cut) for field in fields])
                 written += 1
                 total_rows += 1
                 if progress is not None and total_rows % 5000 == 0:
@@ -242,6 +295,7 @@ def build_artifact_export_workbook(
                     "part": part,
                     "rows": written,
                     "control_char_cells": altered[sheet.title],
+                    "cut_text_cells": cut[sheet.title],
                 }
             )
             remaining -= written
@@ -251,11 +305,21 @@ def build_artifact_export_workbook(
             part += 1
 
     # WHY: the count is known only after every evidence row streamed; write-only mode still accepts a late row on the earlier cover sheet.
-    cover_sheet.append([CONTROL_CHARS_COVER_KEY, _control_chars_note(altered)])
+    cover_sheet.append(
+        [CONTROL_CHARS_COVER_KEY, _changed_cells_note(altered, "엑셀이 저장할 수 없는 제어 문자(NUL 등)를 지운 값입니다.")]
+    )
+    cover_sheet.append(
+        [CUT_TEXT_COVER_KEY, _changed_cells_note(cut, f"엑셀 셀 한도({EXCEL_CELL_TEXT_MAX:,}자)를 넘어 앞부분만 넣은 값입니다.")]
+    )
     workbook.save(output_path)
     if progress is not None:
         progress(total_rows)
-    return {"sheets": sheet_stats, "total_rows": total_rows, "control_char_cells": sum(altered.values())}
+    return {
+        "sheets": sheet_stats,
+        "total_rows": total_rows,
+        "control_char_cells": sum(altered.values()),
+        "cut_text_cells": sum(cut.values()),
+    }
 
 
 # WHY: an unlisted artifact field keeps its raw key as its header (never dropped) so a provider-specific field still shows in the sheet.

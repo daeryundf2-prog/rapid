@@ -1,4 +1,4 @@
-"""What the PST/OST reader could not read, counted by kind with a few named examples."""
+"""What the PST/OST and .msg readers could not read, counted by kind with a few named examples."""
 
 from __future__ import annotations
 
@@ -22,6 +22,7 @@ VALUE_UNREADABLE = "value-unreadable"
 ATTACHMENT_UNREADABLE = "attachment-unreadable"
 ATTACHMENT_LIMIT = "attachment-limit"
 NAMED_PROPERTIES = "named-properties-unreadable"
+FILE_STRUCTURE = "file-structure"
 
 PROBLEM_LABELS = {
     HEADER_CRC: "파일 머리글 체크섬 불일치",
@@ -37,15 +38,16 @@ PROBLEM_LABELS = {
     ATTACHMENT_UNREADABLE: "읽지 못한 첨부",
     ATTACHMENT_LIMIT: "첨부 상한을 넘은 항목",
     NAMED_PROPERTIES: "읽지 못한 이름 있는 속성 목록",
+    FILE_STRUCTURE: "손상된 파일 구조",
 }
 
 
 class PstError(ValueError):
-    """A structure of the mailbox that cannot be read; the caller loses that item only."""
+    """A structure of the mailbox or .msg file that cannot be read; the caller loses that item only."""
 
 
 class PstFormatError(PstError):
-    """The file is no PST/OST, or not one of the known format versions."""
+    """The file is no PST/OST or .msg, or not one of the known format versions."""
 
 
 class ProblemLog:

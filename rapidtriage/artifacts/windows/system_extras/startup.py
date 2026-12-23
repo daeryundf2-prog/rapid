@@ -6,6 +6,7 @@ from collections.abc import Iterable
 from pathlib import Path
 
 from ....core.models import ArtifactRecord
+from ..._coverage import isolated_rows
 from ..._shared import read_prefix
 from ..common import collect_user_homes
 from .values import (
@@ -68,7 +69,7 @@ def shortcut_fields(path: Path) -> dict[str, object]:
         "item_kind_label": "바로 가기(LNK)",
         "lnk_parse_status": lnk.get("lnk_parse_status", ""),
         "target_path": target,
-        "command_line_arguments": arguments[:1000],
+        "command_line_arguments": arguments,
         "command": f"{target} {arguments}".strip(),
         "working_directory": str(lnk.get("working_dir") or ""),
         "target_created_at": lnk.get("target_created_at", ""),
@@ -83,7 +84,10 @@ def collect_startup_folder_items(root: Path, provider: str) -> Iterable[Artifact
     yield from collect_user_homes(
         provider, root, lambda home: _startup_folder_rows(home.joinpath(*USER_STARTUP), "user", home.name, provider)
     )
-    yield from _startup_folder_rows(root.joinpath(*MACHINE_STARTUP), "machine", "", provider)
+    machine = root.joinpath(*MACHINE_STARTUP)
+    yield from isolated_rows(
+        provider, machine, lambda: _startup_folder_rows(machine, "machine", "", provider), subject_ko="시작프로그램 폴더를"
+    )
 
 
 def _startup_folder_rows(folder: Path, scope: str, user: str, provider: str) -> Iterable[ArtifactRecord]:

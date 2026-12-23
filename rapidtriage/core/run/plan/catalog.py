@@ -10,6 +10,8 @@ PLAN_VERSION = "run-plan-v1"
 CONTROL_VERSION = "run-control-v1"
 TASK_STATUSES = ("queued", "running", "completed", "partial", "failed", "skipped", "cancelled")
 TERMINAL_TASK_STATUSES = frozenset({"completed", "partial", "failed", "skipped", "cancelled"})
+# WHY: running in the record of a finished run is a stage it left behind, so its artifacts are missing.
+UNFINISHED_TASK_STATUSES = frozenset({"running", "partial", "failed", "cancelled"})
 MEMORY_RESIDUE_TASK = "kakaotalk-memory"
 CONTROL_ACTIONS = ("cancel", "skip", "cancel_all", "finish")
 CONTROL_ACTORS = ("web", "cli")

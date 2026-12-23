@@ -23,7 +23,7 @@ from ...core.archive_entry import (
 )
 from ...core.jobs import RunJobStore
 from ...core.memory_file import MemoryFile
-from ...core.pst.mailbox import split_item_path
+from ...core.pst.mailbox import split_item_path, split_mailbox_path
 from ...core.zip_members import ARCHIVED_SOURCE_SEPARATOR
 from .constants import EMAIL_PREVIEW_MAX_BYTES
 from .helpers import parse_source_preview_archive_request, resolve_allowed_source_file
@@ -41,16 +41,14 @@ def resolve_allowed_source_target(
     analysis_id: str | None = None,
     locator: str | None = None,
 ) -> SourceFile:
-    """A run source file, one member of a ZIP or one item of an Outlook mailbox that is itself a run source file.
+    """A run source file, one member of a ZIP or one item of an Outlook mailbox that is such a file or member.
 
     The container goes through the same allowlist as every file route; the member is then
     looked up by its exact name inside it and refused (Korean reason) when a guard trips.
     """
-    if split_item_path(raw_path) is not None:
-        container, _separator, name = raw_path.partition(ARCHIVED_SOURCE_SEPARATOR)
-        return mailbox_item_file(
-            resolve_allowed_source_file(store, run_id, container, analysis_id=analysis_id, locator=locator), name
-        )
+    item = resolve_mailbox_item(store, run_id, raw_path, analysis_id=analysis_id, locator=locator)
+    if item is not None:
+        return mailbox_item_file(*item)
     archive_request = parse_source_preview_archive_request(raw_path)
     if archive_request is None:
         return resolve_allowed_source_file(store, run_id, raw_path, analysis_id=analysis_id, locator=locator)
@@ -58,6 +56,19 @@ def resolve_allowed_source_target(
         store, run_id, archive_request["archive_path"], analysis_id=analysis_id, locator=locator
     )
     return resolve_entry_or_raise(archive_path, archive_request["entry_name"])
+
+
+def resolve_mailbox_item(
+    store: RunJobStore, run_id: str, raw_path: str, *, analysis_id: str | None = None, locator: str | None = None
+) -> tuple[Path, str] | None:
+    """``(mailbox, folder/0x200024)`` of an Outlook item path under the run's allowlist; ``None`` for any other path."""
+    item = split_item_path(raw_path)
+    if item is None:
+        return None
+    file, member = split_mailbox_path(item[0])
+    container = resolve_allowed_source_file(store, run_id, file, analysis_id=analysis_id, locator=locator)
+    mailbox = Path(f"{container}{ARCHIVED_SOURCE_SEPARATOR}{member}") if member else container
+    return mailbox, raw_path[len(str(item[0])) + len(ARCHIVED_SOURCE_SEPARATOR) :]
 
 
 def resolve_entry_or_raise(archive_path: Path, entry_name: str) -> ArchiveEntry:
@@ -74,7 +85,7 @@ def entry_in_memory(entry: ArchiveEntry) -> MemoryFile:
     try:
         with open_source(entry) as handle:
             return MemoryFile.holding(str(entry), handle.read())
-    except (zipfile.BadZipFile, zlib.error, EOFError, RuntimeError, OSError) as exc:
+    except (ArchiveEntryError, zipfile.BadZipFile, zlib.error, EOFError, RuntimeError, OSError) as exc:
         raise HTTPException(status_code=422, detail=f"압축 파일 안의 메일을 읽지 못했습니다: {exc}") from exc
 
 

@@ -29,10 +29,13 @@ from ..doc_text import (
     read_document_bytes,
 )
 from ..doc_text import finalize as finalize_document_text
-from ..mail_decoding import is_attachment_part
+from ..mail_decoding import iter_attachment_parts
 from ..memory_file import MemoryFile
+from ..pst.errors import PROBLEM_LABELS, PstError
 from ..pst.mailbox import split_item_path
-from ..zip_members import ARCHIVED_SOURCE_SEPARATOR, zip_entry_name
+from ..pst.msg import MsgFile
+from ..zip_members import ARCHIVED_SOURCE_SEPARATOR
+from ..zip_names import zip_entry_name
 from .archive_members import ARCHIVED_DOC_EXTS, ContainerDocuments, EncryptedMemberError
 from .formats import (
     HANCOM_OOXML_KINDS,
@@ -62,6 +65,9 @@ from .pdf_rtf_text import _extract_pdf_text, _extract_rtf_text
 from .redaction import redact_document_text
 
 MAIL_KINDS = {"eml", "mbox"}
+OUTLOOK_FILE_KINDS = {"msg", "oft"}
+UNREAD_OUTLOOK_FILE = "outlook-file-strings"
+"""``extraction_method`` of a .msg file whose item could not be read: its text is the strings found in it."""
 MAX_ATTACHED_MAIL_DEPTH = 4
 DOCUMENT_READ_ERRORS = (
     OSError, ValueError, ET.ParseError, struct.error, IndexError, KeyError,
@@ -128,6 +134,8 @@ def _document_source(path: Path, max_input_bytes: int, archives: ContainerDocume
 
 def _extract_document_text(path: Path, kind: str, *, max_input_bytes: int, depth: int = 0) -> DocumentText:
     kind = kind.lower()
+    if kind in OUTLOOK_FILE_KINDS:
+        return _extract_msg_text(path, max_input_bytes=max_input_bytes, depth=depth)
     if max_input_bytes > 0 and path.stat().st_size > max_input_bytes:
         raise TextExtractionTooLarge(f"{kind} file exceeds text extraction size limit")
     if kind in MAIL_KINDS:
@@ -153,6 +161,26 @@ def _extract_document_text(path: Path, kind: str, *, max_input_bytes: int, depth
     return finalize_document_text(text, method=f"{kind}-text")
 
 
+def _extract_msg_text(path: Path, *, max_input_bytes: int, depth: int = 0) -> DocumentText:
+    """The item of a .msg file with its attached documents. The size limit holds for each attachment, not for the file."""
+    limit = max_input_bytes if max_input_bytes > 0 else MAX_EXTRACT_TEXT_BYTES
+
+    def read_file(name: str, suffix: str, data: bytes) -> tuple[DocumentText, str, int, list[dict[str, object]]]:
+        return _extract_file_bytes(path, name, suffix, data, max_input_bytes=limit, depth=depth + 1)
+
+    try:
+        with collection_index.open_content(path) as stream:
+            opened = MsgFile(stream)
+            max_depth = max(0, MAX_ATTACHED_MAIL_DEPTH - depth)
+            result = extract_item_text(opened.item, read_file, max_bytes=limit, max_depth=max_depth)
+    except PstError as exc:
+        text = _extract_bounded_container_text(path)
+        reason = f"{exc}. 파일에서 찾은 문자열만 색인함"
+        return replace(finalize_document_text(text, method=UNREAD_OUTLOOK_FILE), reason=reason)
+    damage = ", ".join(f"{PROBLEM_LABELS[kind]} {count:,}" for kind, count in sorted(opened.problems.counts.items()))
+    return replace(result, method="outlook-file", reason=f"손상 확인: {damage}") if damage else replace(result, method="outlook-file")
+
+
 def _extract_mail_text(path: Path, kind: str, *, max_input_bytes: int, depth: int = 0) -> DocumentText:
     """Headers and body of every message, followed by the text of its attached documents."""
     texts: list[str] = []
@@ -162,9 +190,7 @@ def _extract_mail_text(path: Path, kind: str, *, max_input_bytes: int, depth: in
         texts.append(email_message_to_text(message))
         if kind == "eml":
             title = " ".join(str(message.get("Subject") or "").split())
-        for part in message.walk():
-            if part is message or not is_attachment_part(part):
-                continue
+        for part in iter_attachment_parts(message, message.walk()):
             name = part.get_filename() or ""
             result, attached_kind, size, nested = _extract_attachment(
                 path, name, part, max_input_bytes=max_input_bytes, depth=depth
@@ -211,7 +237,7 @@ def _extract_file_bytes(
         shown = entry_kind(f"file{suffix}", is_directory=False)
         status = shown if shown in {"archive", "image", "video", "audio"} else "unsupported"
         return DocumentText("", status=status, reason="텍스트를 추출하는 문서 형식이 아님"), kind, len(data), []
-    if kind in MAIL_KINDS and depth >= MAX_ATTACHED_MAIL_DEPTH:
+    if kind in MAIL_KINDS | OUTLOOK_FILE_KINDS and depth >= MAX_ATTACHED_MAIL_DEPTH:
         return DocumentText("", status="unsupported", reason="첨부 메일 중첩 한도 초과"), kind, len(data), []
     member = MemoryFile.holding(mail.parent / name.replace("/", "_").replace("\\", "_"), data)
     try:
@@ -333,6 +359,8 @@ def _extract_text(
     if split_item_path(path) is not None:
         return _extract_mailbox_item(path, max_input_bytes).text, False
     path = _document_source(path, max_input_bytes)
+    if kind in OUTLOOK_FILE_KINDS:
+        return _extract_msg_text(path, max_input_bytes=max_input_bytes).text, False
     if max_input_bytes > 0 and path.stat().st_size > max_input_bytes:
         raise TextExtractionTooLarge(f"{kind} file exceeds text extraction size limit")
     if kind in NATIVE_BINARY_EXTRACTORS:
@@ -343,7 +371,7 @@ def _extract_text(
         return decode_text_bytes(read_document_bytes(path)), False
     if kind in MAIL_KINDS:
         return _extract_mail_text(path, kind, max_input_bytes=max_input_bytes).text, False
-    if kind in {"msg", "ost", "pst"}:
+    if kind in {"ost", "pst"}:
         return _extract_bounded_container_text(path), False
     if kind in HTML_EXTS:
         return _strip_markup(decode_text_bytes(read_document_bytes(path))), False

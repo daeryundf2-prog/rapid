@@ -29,6 +29,7 @@ from rapidtriage.core.search import run_unified_search
 from rapidtriage.core.search_index.build import build_search_index, index_meta
 from rapidtriage.core.search_index.engine import Budget, QueryRequest, run_query
 from rapidtriage.core.search_index.schema import INDEX_FILE_NAME
+from rapidtriage.core.source_reader import run_source_read
 from tests.pst_builder import (
     ADDRESS,
     ANSI,
@@ -436,6 +437,21 @@ class IntegrationTests(PstCase):
         self.assertEqual((summary["attachments"]["count"], summary["attachments"]["indexed_count"]), (4, 3))
         self.assertEqual(payload["candidates"][0]["modified_at"], "2026-01-05T00:30:00+00:00")
 
+    def test_a_mailbox_in_a_zip_is_read_like_a_file(self) -> None:
+        data = self.build()
+        with zipfile.ZipFile(self.root / "백업.zip", "w", zipfile.ZIP_DEFLATED) as archive:
+            archive.writestr("메일/a.pst", data)
+        rows = list(EmailArtifactsProvider().collect(self.root))
+        alone = self.rows(data, "../a.pst")
+        self.assertEqual([row.artifact_type for row in rows], [row.artifact_type for row in alone])
+        message = rows[0]
+        self.assertEqual(message.details["archive_entry_name"], "메일/a.pst")
+        self.assertEqual(message.details["source_sha256"], hashlib.sha256(data).hexdigest())
+        payload = run_docs_search(self.root, ["가을하늘"])
+        self.assertEqual([row["path"] for row in payload["results"]], [message.path])
+        self.assertTrue(message.path.endswith(f"a.pst::{message.details['export_item']}"))
+        self.assertEqual(payload["summary"]["mailboxes"]["item_count"], 2)
+
     def test_search_hits_are_named_by_subject_and_attachment(self) -> None:
         body = "아래 파일을 봐 주세요\n[첨부: 계약.docx]\n단가표 문의"
         builder = PstBuilder()
@@ -487,6 +503,8 @@ class IntegrationTests(PstCase):
         from rapidtriage.core.jobs import RunJobStore
 
         self.write(self.build())
+        with zipfile.ZipFile(self.root / "백업.zip", "w") as archive:
+            archive.write(self.root / "a.pst", "메일/a.pst")
         run_dir = self.root.parent / "run"
         run_dir.mkdir()
         summary = run_dir / "rapidtriage-run-summary.json"
@@ -497,18 +515,23 @@ class IntegrationTests(PstCase):
         run = store.import_completed_run(run_dir).run_id
         client = TestClient(create_app(store, auth_token="t"), headers={"X-RapidTriage-Token": "t"})
         rows = self.of(list(collect_outlook_container(self.root / "a.pst", environ={})), "email-message")
-        path = f"a.pst::{rows[0]['export_item']}"
 
-        def get(route: str, item: str = path, **params: object):
+        def get(route: str, item: str, **params: object):
             return client.get(f"/api/runs/{run}/{route}", params={"path": item, **params})
 
-        preview = get("source-preview").json()
-        self.assertEqual((preview["preview_type"], preview["email"]["messages"][0]["subject"]), ("email", "견적 송부"))
-        served = get("source-file")
-        self.assertEqual((served.status_code, served.headers["content-type"]), (200, "message/rfc822"))
-        package = get("source-email-attachment", message_index=1, attachment_index=1).json()
-        self.assertEqual(package["hashes"]["sha256"], rows[0]["attachments"][0]["sha256"])
-        self.assertTrue(get("source-search", keyword="본문입니다").json()["matches"])
+        for mailbox in ("a.pst", "백업.zip::메일/a.pst"):
+            path = f"{mailbox}::{rows[0]['export_item']}"
+            with self.subTest(mailbox=mailbox):
+                preview = get("source-preview", path).json()
+                self.assertEqual((preview["preview_type"], preview["email"]["messages"][0]["subject"]), ("email", "견적 송부"))
+                self.assertEqual(Path(preview["container_path"]).name, mailbox.partition("::")[0])
+                served = get("source-file", path)
+                self.assertEqual((served.status_code, served.headers["content-type"]), (200, "message/rfc822"))
+                package = get("source-email-attachment", path, message_index=1, attachment_index=1).json()
+                self.assertEqual(package["hashes"]["sha256"], rows[0]["attachments"][0]["sha256"])
+                self.assertTrue(get("source-search", path, keyword="본문입니다").json()["matches"])
+                read = run_source_read(summary, path)
+                self.assertIn("비밀유지", read["preview"]["text"])
         self.assertEqual(get("source-preview", "a.pst::x/0x99").status_code, 422)
 
     def test_the_console_opens_one_item_as_a_mail(self) -> None:
@@ -527,10 +550,9 @@ class IntegrationTests(PstCase):
         self.assertEqual((shown["subject"], shown["to"]), ("견적 송부", "이영희 <lee@example.test>"))
         contract = message["attachments"][0]
         self.assertEqual((shown["attachments"][0]["size"], shown["attachments"][0]["sha256"]), (contract["size"], contract["sha256"]))
-        self.assertFalse(shown["attachments"][0]["exportable"])
-        with self.assertRaises(HTTPException):
-            mailbox_items.refuse_omitted_attachment(held, 1)
-        mailbox_items.refuse_omitted_attachment(held, 3)
+        with mock.patch.object(mailbox_items, "SHOWN_ATTACHMENT_BYTES", 100):
+            self.assertEqual(mailbox_items.citable_attachment(held, 1)["sha256"], contract["sha256"])
+        self.assertIsNone(mailbox_items.citable_attachment(held, 3))
         card = build_source_preview("run-1", mailbox_items.mailbox_item_file(path, f"x/0x{self.contact:X}"))
         self.assertIn("010-9999-0000", card["email"]["messages"][0]["body_preview"])
         with self.assertRaises(HTTPException):

@@ -34,7 +34,7 @@ export interface GridToolbarProps {
   extra?: ReactNode;
   /** 열 구성 / 밀도 inside the 조건 panel (U-F1). */
   display?: DisplaySettings;
-  resultCount?: { count: number | null; loading: boolean };
+  resultCount?: { count: number | null; loading: boolean; atLeast?: boolean };
   /** Row end overflow: the 열 설정 menu (열 선택 · 열 필터). */
   trailing?: ReactNode;
   /** Event-log channel group labels of the run for the 채널 chip. */

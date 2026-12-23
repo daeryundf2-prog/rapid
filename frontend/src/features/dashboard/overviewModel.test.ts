@@ -9,6 +9,7 @@ import {
   activityBars,
   evidenceBriefing,
   isEmptyRun,
+  planTaskStates,
   problemCount,
   processingErrors,
   questionCards,
@@ -290,6 +291,30 @@ describe("질문 카드", () => {
     // WHY: An empty question is still a card: the absence of evidence is an answer, with its reason.
     expect(card("usb")).toMatchObject({ count: 0 });
     expect(card("usb")?.node.disabledReason).toBeTruthy();
+  });
+
+  it("never lets a question whose source was not processed read as empty", () => {
+    const states = planTaskStates({
+      plan: {
+        groups: [
+          {
+            tasks: [
+              { id: "windows-registry", status: "skipped" },
+              { id: "windows-os-account", status: "skipped" },
+              { id: "windows-system", status: "skipped" },
+              { id: "email", status: "completed" },
+              { id: "email-clients", status: "failed" },
+              { id: "windows-execution", status: "skipped" },
+            ],
+          },
+        ],
+      },
+    });
+    const model = buildTreeModel({ summary: { summary: { counts: counts() } }, tree: tree(false) });
+    const gaps = new Map(questionCards(model, states).map((card) => [card.id, card.gap]));
+    expect([gaps.get("usb"), gaps.get("mail")]).toEqual(["unprocessed", "partial"]);
+    expect(gaps.get("exec")).toBeUndefined();
+    expect(questionCards(model).every((card) => card.gap === undefined)).toBe(true);
   });
 
   it("counts every photo when the GPS rule was not counted", () => {

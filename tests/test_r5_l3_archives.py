@@ -278,6 +278,67 @@ class IsoTests(unittest.TestCase):
         with self.assertRaises(IsoFormatError):
             list_iso(bad)
 
+    def iso_with_root(self, *records: bytes, sectors: int = 40) -> Path:
+        """A primary-only image whose root directory holds ``records`` after the two dot entries."""
+        image = bytearray(iso_image(joliet=False))
+        root = dir_record(b"\x00", 20, 2048, directory=True) + dir_record(b"\x01", 20, 2048, directory=True) + b"".join(records)
+        image[20 * 2048 : 21 * 2048] = root.ljust(2048, b"\x00")
+        path = self.base / "custom.iso"
+        path.write_bytes(bytes(image)[: sectors * 2048])
+        return path
+
+    def test_file_in_several_extents_is_one_entry(self) -> None:
+        """ECMA-119 9.1.6 bit 7: the record is not the final one of the file; a file over 4 GiB needs that."""
+        section = 0xFFFFF800
+        first = bytearray(dir_record(b"DISK.VHD;1", 30, section, directory=False))
+        first[25] |= 0x80
+        last = dir_record(b"DISK.VHD;1", 30 + section // 2048, 4096, directory=False)
+        listing = list_iso(self.iso_with_root(bytes(first), last, dir_record(b"Z.TXT;1", 31, 3, directory=False)))
+        self.assertEqual(
+            [(entry["name"], entry["uncompressed_size"], entry["extent_lba"], entry["extent_in_image"]) for entry in listing["entries"]],
+            [("DISK.VHD", section + 4096, 30, False), ("Z.TXT", 3, 31, True)],
+        )
+        self.assertEqual(listing["total_uncompressed_size"], section + 4096 + 3)
+        cut = list_iso(self.iso_with_root(bytes(first), dir_record(b"Z.TXT;1", 31, 3, directory=False)))
+        self.assertEqual([(entry["name"], entry["uncompressed_size"]) for entry in cut["entries"]], [("DISK.VHD", section), ("Z.TXT", 3)])
+
+
+    def test_extended_attribute_record_comes_before_the_data(self) -> None:
+        """ECMA-119 9.1.2: the extent of a record starts with its Extended Attribute Record of that many blocks."""
+        folder = bytearray(dir_record(b"DOCS", 24, 2048, directory=True))
+        folder[1] = 1
+        image = bytearray(self.iso_with_root(bytes(folder)).read_bytes())
+        image[24 * 2048 : 25 * 2048] = b"\x01" * 2048
+        image[25 * 2048 : 26 * 2048] = dir_record(b"D.TXT;1", 8, 3, directory=False).ljust(2048, b"\x00")
+        path = self.base / "xar.iso"
+        path.write_bytes(bytes(image))
+        self.assertEqual([(e["name"], e["extent_lba"]) for e in list_iso(path)["entries"]], [("DOCS", 25), ("DOCS/D.TXT", 8)])
+
+    def test_unread_directories_make_the_listing_partial(self) -> None:
+        """An image cut before a directory, or a damaged record, hides files; the listing must say so."""
+        kept = dir_record(b"A.TXT;1", 5, 3, directory=False)
+        beyond = dir_record(b"PHOTOS", 60, 2048, directory=True)
+        listing = list_iso(self.iso_with_root(beyond, kept))
+        self.assertEqual([entry["name"] for entry in listing["entries"]], ["PHOTOS", "A.TXT"])
+        self.assertEqual((listing["analysis_status"], listing["notes"]), ("iso9660-partial", ["directory-extent-out-of-range:PHOTOS"]))
+
+        damaged = bytearray(dir_record(b"B.TXT;1", 6, 3, directory=False))
+        damaged[0] = 9
+        listing = list_iso(self.iso_with_root(kept, bytes(damaged)))
+        self.assertEqual([entry["name"] for entry in listing["entries"]], ["A.TXT"])
+        self.assertEqual((listing["analysis_status"], listing["notes"]), ("iso9660-partial", ["directory-record-damaged:/"]))
+
+    def test_records_after_a_damaged_sector_are_kept(self) -> None:
+        """ECMA-119 6.8.1.1: a record never crosses a logical sector, so the next sector starts with a record."""
+        image = bytearray(iso_image(joliet=False))
+        image[156 + 16 * 2048 : 190 + 16 * 2048] = dir_record(b"\x00", 34, 4096, directory=True)
+        first = dir_record(b"A.TXT;1", 5, 3, directory=False) + b"\x07garbage"
+        image[34 * 2048 : 35 * 2048] = first.ljust(2048, b"\x00")
+        image[35 * 2048 : 36 * 2048] = dir_record(b"C.TXT;1", 7, 3, directory=False).ljust(2048, b"\x00")
+        path = self.base / "damaged.iso"
+        path.write_bytes(bytes(image))
+        self.assertEqual([entry["name"] for entry in list_iso(path)["entries"]], ["A.TXT", "C.TXT"])
+
 
 class InventoryHookTests(unittest.TestCase):
     def test_archive_inventory_rows(self) -> None:

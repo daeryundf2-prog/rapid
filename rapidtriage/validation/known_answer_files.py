@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Final
 
+from rapidtriage.validation.json_fields import int_or_none
 from rapidtriage.validation.known_answer_types import (
     FileCheckResult,
     JsonObject,
@@ -52,7 +53,7 @@ def _is_check_target(item: JsonObject) -> bool:
 def _check_item(item: JsonObject, fixture_root: Path) -> FileCheckResult:
     item_id = _string_field(item, "item_id") or "<unknown>"
     relative_path = _fixture_relative_path(item)
-    expected_size = _int_field(item, "size_bytes")
+    expected_size = int_or_none(item, "size_bytes")
     expected_sha256 = _string_field(item, "sha256")
 
     if relative_path is None:
@@ -111,7 +112,7 @@ def _check_item(item: JsonObject, fixture_root: Path) -> FileCheckResult:
     messages: list[str] = []
     if actual_size != expected_size:
         messages.append(f"size mismatch expected {expected_size} actual {actual_size}")
-    if actual_sha256 != expected_sha256:
+    if actual_sha256 != expected_sha256.lower():
         messages.append(f"sha256 mismatch expected {expected_sha256} actual {actual_sha256}")
 
     return FileCheckResult(
@@ -216,8 +217,3 @@ def _as_object(value: JsonValue | None) -> JsonObject | None:
 def _string_field(document: JsonObject, field_name: str) -> str | None:
     value = document.get(field_name)
     return value if isinstance(value, str) else None
-
-
-def _int_field(document: JsonObject, field_name: str) -> int | None:
-    value = document.get(field_name)
-    return value if isinstance(value, int) and not isinstance(value, bool) else None

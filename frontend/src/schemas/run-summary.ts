@@ -369,6 +369,9 @@ size: (number | null)
 modified_at: (string | null)
 fs_modified_at?: (string | null)
 modified_at_origin?: (string | null)
+fs_timezone?: string
+is_deleted?: boolean
+original_path?: string
 }[]
 large_file_candidates: {
 path: string
@@ -377,6 +380,9 @@ size: (number | null)
 modified_at: (string | null)
 fs_modified_at?: (string | null)
 modified_at_origin?: (string | null)
+fs_timezone?: string
+is_deleted?: boolean
+original_path?: string
 }[]
 preferred_location_candidates: {
 path: string
@@ -385,12 +391,19 @@ size: (number | null)
 modified_at: (string | null)
 fs_modified_at?: (string | null)
 modified_at_origin?: (string | null)
+fs_timezone?: string
+is_deleted?: boolean
+original_path?: string
 }[]
 }
 rule_set?: {
 path: string
 format: string
 rule_count: number
+skipped_rules?: {
+rule: string
+reason: string
+}[]
 }
 matched_rules?: string[]
 ioc_hits?: {

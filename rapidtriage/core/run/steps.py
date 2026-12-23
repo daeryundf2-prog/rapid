@@ -7,14 +7,17 @@ from collections.abc import Mapping
 from pathlib import Path
 
 from ..collector_errors import REASON_LABELS_KO, reason_next_actions
+from ..docs.extraction import UNREAD_OUTLOOK_FILE
 from ..extract import extract_manifest_disabled
 from ..report_text import NO_ROWS_NOTICE
+from ..rules import RuleSet, skipped_rules_message
 
 __all__ = [
     "annotate_step",
     "apply_cap_disclosures",
     "apply_row_truncation_warnings",
     "apply_silent_failure_verdicts",
+    "apply_skipped_rules_warning",
     "build_extract_step",
     "build_silent_failure_step",
     "build_step_rows",
@@ -319,6 +322,10 @@ def _add_archive_and_attachment_warnings(row: dict[str, object], summary: Mappin
                 row, f"ZIP 안의 압축 파일 {nested:,}개는 열지 않음 — 압축을 푼 폴더를 다시 분석해야 함", cap="docs:zip-nested"
             )
     _add_mailbox_warnings(row, summary.get("mailboxes"))
+    methods = summary.get("extraction_method_counts")
+    unread_msg = int(methods.get(UNREAD_OUTLOOK_FILE) or 0) if isinstance(methods, Mapping) else 0
+    if unread_msg:
+        _add_step_warning(row, f"MSG 파일 {unread_msg:,}개를 메일로 읽지 못해 찾은 문자열만 색인함", cap="docs:msg-unreadable")
     attachments = summary.get("attachments")
     counts = attachments.get("not_indexed_status_counts") if isinstance(attachments, Mapping) else None
     unread = {name: int(counts.get(name) or 0) for name in UNREAD_ATTACHMENT_STATUSES} if isinstance(counts, Mapping) else {}
@@ -352,6 +359,14 @@ def _bounded_ntfs_scan_message(flags: Mapping[str, object]) -> str:
         f"{names}: 앞부분의 기록만 읽음 — 타임라인과 목록에 나머지 기록이 없음. "
         "전체는 콘솔의 'NTFS 메타 분석'이나 `rapidtriage ntfs-meta`로 확인하세요"
     )
+
+
+def apply_skipped_rules_warning(rows: list[dict[str, object]], rule_set: RuleSet | None) -> None:
+    """Rules of the rule file that were not applied are a warning of the indicators step."""
+    message = skipped_rules_message(rule_set)
+    for row in rows:
+        if message and row.get("name") == "indicators":
+            _add_step_warning(row, message, cap="rules-skipped")
 
 
 def _add_step_warning(row: dict[str, object], message: str, *, cap: str) -> None:

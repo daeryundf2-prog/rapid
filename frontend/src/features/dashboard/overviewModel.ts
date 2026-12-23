@@ -7,7 +7,7 @@
 import type { ReviewCounts, ReviewMapMark } from "../../api/caseDb";
 import type { RunProblems } from "../../api/cases";
 import type { BriefingLine } from "../../api/dashboard";
-import type { CanonicalCounts } from "../../api/runs";
+import type { CanonicalCounts, RunSummary } from "../../api/runs";
 import {
   formatTimestamp,
   startOfDayMs,
@@ -17,6 +17,7 @@ import {
 } from "../../utils/time";
 import { associationSentence, canRehash, type Seal, unhashableSentence } from "../case/integrity";
 import { formatCount } from "../grid/gridUtils";
+import { NO_DATA_REASON, PROVIDER_NOT_RUN } from "../tree/model/domainCounts";
 import { findTreeNode } from "../tree/model/questions";
 import type { TreeModelNode } from "../tree/model/types";
 import type { TimelineHistogramPayload } from "../views/histogram";
@@ -195,6 +196,7 @@ export interface QuestionCard {
   count: number | string | undefined;
   population: string;
   node: TreeModelNode;
+  gap?: "unprocessed" | "partial";
 }
 
 // WHY: Each card counts the same evidence list its tree question node opens (first candidate found), so the card and the list never disagree.
@@ -215,13 +217,51 @@ const QUESTION_CARDS: ReadonlyArray<{ id: string; nodes: ReadonlyArray<[id: stri
   { id: "download", nodes: [["domain:web:web-downloads", "다운로드"]] },
 ];
 
-export function questionCards(model: readonly TreeModelNode[]): QuestionCard[] {
+const CARD_TASKS: Readonly<Record<string, readonly string[]>> = {
+  exec: ["windows-execution"],
+  usb: ["windows-registry", "windows-os-account", "windows-system"],
+  logon: ["eventlog", "windows-os-account"],
+  hidden: ["windows-filesystem", "windows-registry"],
+  photo: ["media-image"],
+  docs: ["docs"],
+  mail: ["email", "email-clients", "cloud-export"],
+  download: ["browser"],
+};
+const NOT_RUN: ReadonlySet<string> = new Set(["skipped", "failed", "cancelled"]);
+
+export function planTaskStates(summary: RunSummary | undefined): ReadonlyMap<string, string> {
+  const tasks = summary?.plan?.groups?.flatMap((group) => group.tasks ?? []) ?? [];
+  return new Map(tasks.map((task) => [task.id, task.status]));
+}
+
+function cardGap(id: string, node: TreeModelNode, tasks: ReadonlyMap<string, string>): QuestionCard["gap"] {
+  if (node.count !== 0) return undefined;
+  const states = (CARD_TASKS[id] ?? []).flatMap((task) => tasks.get(task) ?? []);
+  const notRun = states.filter((state) => NOT_RUN.has(state)).length;
+  if (states.length > 0 && notRun === states.length) return "unprocessed";
+  if (notRun > 0 || states.includes("partial")) return "partial";
+  const reason = node.disabledReason ?? "";
+  if (reason.startsWith(PROVIDER_NOT_RUN)) return "unprocessed";
+  return reason.startsWith(`${NO_DATA_REASON} · `) ? "partial" : undefined;
+}
+
+export function questionCards(
+  model: readonly TreeModelNode[],
+  tasks: ReadonlyMap<string, string> = new Map(),
+): QuestionCard[] {
   return QUESTION_CARDS.flatMap((card) => {
     for (const [id, label] of card.nodes) {
       const node = findTreeNode(model, id);
       if (node)
         return [
-          { id: card.id, label, count: node.count, population: `‘${node.opens ?? node.label}’ 목록`, node },
+          {
+            id: card.id,
+            label,
+            count: node.count,
+            population: `‘${node.opens ?? node.label}’ 목록`,
+            node,
+            gap: cardGap(card.id, node, tasks),
+          },
         ];
     }
     return [];

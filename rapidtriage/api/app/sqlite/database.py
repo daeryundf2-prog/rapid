@@ -5,10 +5,13 @@ from __future__ import annotations
 import datetime as dt
 import sqlite3
 import struct
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from pathlib import Path
 
-from ....core.source_reader.sqlite_tables import quote_sqlite_identifier
+from ....core.source_reader.sqlite_tables import (
+    quote_sqlite_identifier,
+    sqlite_text_only_sql,
+)
 from ....core.sqlite_snapshot import open_sqlite_snapshot
 from ..constants import (
     SQLITE_WAL_FRAME_HEADER_SIZE,
@@ -151,16 +154,16 @@ def sqlite_wal_sidecar_info(path: Path) -> dict[str, object]:
         else:
             magic, version, page_size, checkpoint_sequence, salt1, salt2, checksum1, checksum2 = struct.unpack(">IIIIIIII", raw)
             endian = SQLITE_WAL_MAGIC_VALUES.get(magic, "unknown")
-            normalized_page_size = 1024 if page_size == 0 else page_size
-            frame_size = SQLITE_WAL_FRAME_HEADER_SIZE + normalized_page_size if normalized_page_size > 0 else 0
+            valid_page_size = 512 <= page_size <= 65536 and not page_size & (page_size - 1)
+            frame_size = SQLITE_WAL_FRAME_HEADER_SIZE + page_size if valid_page_size else 0
             size_bytes = int(info.get("size_bytes") or 0)
             estimated_frames = max(0, (size_bytes - SQLITE_WAL_HEADER_SIZE) // frame_size) if frame_size else 0
             header = {
-                "status": "parsed" if endian != "unknown" else "unknown-magic",
+                "status": "unknown-magic" if endian == "unknown" else "parsed" if valid_page_size else "invalid-page-size",
                 "magic_hex": f"0x{magic:08x}",
                 "endian": endian,
                 "version": version,
-                "page_size": normalized_page_size,
+                "page_size": page_size,
                 "checkpoint_sequence": checkpoint_sequence,
                 "salt1": salt1,
                 "salt2": salt2,
@@ -193,14 +196,21 @@ def sqlite_primary_key_columns(column_rows: Sequence[sqlite3.Row]) -> list[str]:
 
 
 def select_sqlite_rows(
-    connection: sqlite3.Connection, columns: Sequence[str], source_sql: str, params: Sequence[object]
+    connection: sqlite3.Connection,
+    columns: Sequence[str],
+    source_sql: str,
+    params: Sequence[object],
+    *,
+    text_only: Collection[str] = (),
 ) -> tuple[sqlite3.Cursor, bool]:
     """``(cursor, rowid_available)`` of ``columns`` FROM ``source_sql``.
 
     The rowid is selected as ``__rapid_source_rowid``; an object without one (a view, a WITHOUT ROWID
-    table) is read without it.
+    table) is read without it. A ``text_only`` column is NULL where its value is not text.
     """
-    select_clause = ", ".join(quote_sqlite_identifier(column) for column in columns)
+    select_clause = ", ".join(
+        sqlite_text_only_sql(column) if column in text_only else quote_sqlite_identifier(column) for column in columns
+    )
     try:
         return connection.execute(f"SELECT rowid AS __rapid_source_rowid, {select_clause} FROM {source_sql}", params), True
     except sqlite3.DatabaseError as exc:

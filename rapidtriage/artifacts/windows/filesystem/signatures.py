@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 import os
+import re
 from collections.abc import Sequence
 
 from ....core.content_signatures import ARCHIVE_MAGIC_RULES, WINDOWS_PE_KIND
@@ -20,7 +21,7 @@ FILE_SIGNATURES: tuple[dict[str, object], ...] = (
     {"kind": "jpeg", "signature": b"\xff\xd8\xff", "expected_extensions": {".jpg", ".jpeg", ".jpe"}},
     {"kind": "gif", "signature": (b"GIF87a", b"GIF89a"), "expected_extensions": {".gif"}},
     {"kind": "zip-ooxml", "signature": b"PK\x03\x04", "expected_extensions": {".zip", ".docx", ".xlsx", ".pptx", ".jar", ".odt", ".ods", ".odp"}},
-    {"kind": "ole-cfb", "signature": b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1", "expected_extensions": {".doc", ".xls", ".ppt", ".msg", ".msi"}},
+    {"kind": "ole-cfb", "signature": b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1", "expected_extensions": {".doc", ".xls", ".ppt", ".msg", ".oft", ".msi"}},
     {"kind": "rar", "signature": (b"Rar!\x1a\x07\x00", b"Rar!\x1a\x07\x01\x00"), "expected_extensions": {".rar"}},
     {"kind": "7zip", "signature": b"7z\xbc\xaf\x27\x1c", "expected_extensions": {".7z"}},
     {"kind": "sqlite", "signature": b"SQLite format 3\x00", "expected_extensions": {".sqlite", ".sqlite3", ".db"}},
@@ -47,6 +48,15 @@ CONTENT_MAGIC_RULES: tuple[tuple[str, int, tuple[bytes, ...]], ...] = (
 )
 
 
+# WHY: File format: the header of a PDF is a line of its own; "%PDF-" alone also stands in scripts and documents about PDF.
+PDF_HEADER_LINE = re.compile(rb"%PDF-[12]\.\d[ \t]*[\r\n]")
+
+
+def is_text_that_starts_with_mz(sample: bytes) -> bool:
+    # WHY: File format: an MZ header has 64 bytes with binary fields, so a text that begins with "MZ" is no program.
+    return sample[:2] == b"MZ" and len(sample) > 2 and looks_like_text(sample)
+
+
 def sniff_content_kind(blob: bytes) -> dict[str, object]:
     """Name the content kind of a file prefix (magic first, then heuristics).
 
@@ -59,9 +69,10 @@ def sniff_content_kind(blob: bytes) -> dict[str, object]:
     if not length:
         return {"kind": "empty", "basis": "heuristic", "signature_hex": "", "entropy": 0.0, "zero_ratio": 0.0}
     zero_ratio = round(sample.count(0) / length, 4)
+    text = is_text_that_starts_with_mz(sample)
     for kind, offset, magics in CONTENT_MAGIC_RULES:
         for magic in magics:
-            if sample[offset : offset + len(magic)] == magic:
+            if sample[offset : offset + len(magic)] == magic and not (text and kind == WINDOWS_PE_KIND):
                 return {
                     "kind": kind,
                     "basis": "magic",
@@ -69,8 +80,7 @@ def sniff_content_kind(blob: bytes) -> dict[str, object]:
                     "entropy": byte_entropy(sample),
                     "zero_ratio": zero_ratio,
                 }
-    pdf_offset = sample.find(b"%PDF-", 0, 1024)
-    if pdf_offset > 0:
+    if PDF_HEADER_LINE.search(sample, 0, 1024 + 16):
         # PDF readers accept the header anywhere in the first 1 KiB.
         return {"kind": "pdf", "basis": "magic", "signature_hex": b"%PDF-".hex(), "entropy": byte_entropy(sample), "zero_ratio": zero_ratio}
     entropy = byte_entropy(sample)
@@ -165,6 +175,8 @@ def _blob_stats_native() -> object | None:
 
 
 def detect_file_signature(blob: bytes) -> dict[str, object] | None:
+    if is_text_that_starts_with_mz(blob):
+        return None
     for entry in FILE_SIGNATURES:
         signatures = entry["signature"]
         signature_list = signatures if isinstance(signatures, tuple) else (signatures,)

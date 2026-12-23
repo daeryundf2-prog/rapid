@@ -1,4 +1,4 @@
-"""Native extraction of one NTFS, FAT or exFAT partition from an EWF segment set or a raw image."""
+"""Native extraction of one NTFS, FAT, exFAT or UDF volume from an EWF segment set or a raw image."""
 
 from __future__ import annotations
 
@@ -21,8 +21,10 @@ from ..e01_lazy import (
     prepare_catalog_tree,
     project_catalog_tree,
 )
+from ..extraction_failures.deleted_listing import deleted_log_path
 from .fat_extraction import (
-    FAT_FILESYSTEMS,
+    DISC_FILESYSTEMS,
+    WALKED_FILESYSTEMS,
     extract_fat_partition,
     open_fat_volume,
 )
@@ -41,12 +43,14 @@ from .media import (
     reference_engine_problem,
     require_ntfs_engine,
 )
+from .ntfs_deleted import write_ntfs_deleted_log
 from .ntfs_named_streams import recover_named_streams
 from .ntfs_streams import NtfsMetadataStreams
 from .ntfs_volume_facts import NtfsVolumeFacts
 from .ntfs_walk import (
     PRIORITY_RECOVERY_PATHS,
     ExtractProgress,
+    _limit_mft_to_valid_data,
     _notify_progress,
     _recover_priority_paths,
     _sweep_deleted_mft_records,
@@ -59,9 +63,11 @@ from .partitions import (
     partition_at,
     select_native_partition,
 )
+from .vss_volume import write_vss_volume_copy
 
 NATIVE_MOUNT_STRATEGY = "python-native-ewf"
 FAT_READER_TOOL = "rapid-fat(python)"
+DISC_READER_TOOL = "rapid-disc(python)"
 
 
 def _new_extract_stats(mft_records: int, guard: ExtractSpaceGuard) -> dict[str, int]:
@@ -78,6 +84,8 @@ def _new_extract_stats(mft_records: int, guard: ExtractSpaceGuard) -> dict[str, 
         "name_collisions_unresolved": 0,
         "disk_space_skips": 0,
         "time_restore_skips": 0,
+        "short_files": 0,
+        "uninitialized_tail_files": 0,
         # WHY: the Python engine has no skip-extension path (RAPIDTRIAGE_E01_SELECTIVE only
         # saves NTFS tree space through the Rust engine); both report these keys so
         # tests/test_e01_extract_rust_parity.py compares identical stats shapes.
@@ -144,8 +152,9 @@ def _extract_with_python_walk(
     include_deleted: bool,
     on_progress: ExtractProgress | None,
     guard: ExtractSpaceGuard,
-) -> list[dict[str, object]]:
-    """Copy the volume with dissect.ntfs; returns the output-name collision report."""
+) -> _OutputNames:
+    """Copy the volume with dissect.ntfs; returns the output names with their reports."""
+    _limit_mft_to_valid_data(fs)
     root = fs.mft.get(5)
     done: set[int] = set()
     names = _OutputNames(extract_dir, stats, reserve_deleted_dir=include_deleted)
@@ -155,7 +164,7 @@ def _extract_with_python_walk(
         _sweep_deleted_mft_records(
             fs, names.deleted_dir, stats, limit=stats["file_limit"], on_progress=on_progress, guard=guard
         )
-    return names.report
+    return names
 
 
 def _run_rust_engine(
@@ -203,6 +212,18 @@ def _dump_mft(volume: NtfsVolumeFacts, mft_path: Path, stats: dict[str, int], *,
     return True
 
 
+def _log_deleted_files(
+    volume: NtfsMetadataStreams, mft_path: Path, extract_dir: Path, system_artifacts: dict[str, str]
+) -> dict[str, object]:
+    """Record what the deleted files were; a volume too damaged for it keeps its extracted files."""
+    try:
+        facts = write_ntfs_deleted_log(volume, mft_path, extract_dir)
+    except (NativeImageError, OSError, ValueError) as exc:
+        return {"error": str(exc)}
+    system_artifacts["deleted_files"] = str(deleted_log_path(extract_dir.parent))
+    return facts
+
+
 def _unsupported_filesystem(selected: Mapping[str, Any], boot: bytes, partitions: list[dict[str, object]]) -> NativeImageError:
     signature = boot[3:11].decode("ascii", "replace").strip("\x00 ") or "unknown"
     readable = [
@@ -210,7 +231,7 @@ def _unsupported_filesystem(selected: Mapping[str, Any], boot: bytes, partitions
     ]
     return NativeImageError(
         f"unsupported filesystem: 시작 섹터 {selected.get('start_sector')}의 파티션({selected.get('description') or '형식 표시 없음'}, "
-        f"서명 {signature!r})은 내장 판독기가 읽는 형식(NTFS, FAT12/16/32, exFAT)이 아닙니다. "
+        f"서명 {signature!r})은 내장 판독기가 읽는 형식(NTFS, FAT12/16/32, exFAT, UDF, ISO 9660)이 아닙니다. "
         + (
             f"이 이미지에서 읽을 수 있는 파티션의 시작 섹터: {', '.join(readable)}. 시작 섹터를 지정해 다시 실행하십시오."
             if readable
@@ -254,12 +275,13 @@ def extract_e01_native(
         }
         guard = ExtractSpaceGuard(extract_dir, native_min_free_bytes())
         filesystem = selected.get("filesystem_guess")
-        if filesystem in FAT_FILESYSTEMS:
+        if filesystem in WALKED_FILESYSTEMS:
             stats = _new_extract_stats(0, guard)
             return {
                 **image_facts,
                 "stats": stats,
-                "materialization": {"mode": "full", "reason": "FAT and exFAT partitions are always copied"},
+                "materialization": {"mode": "full", "reason": "only NTFS is served from the image"},
+                "reader_tool": DISC_READER_TOOL if filesystem in DISC_FILESYSTEMS else FAT_READER_TOOL,
                 **extract_fat_partition(
                     open_fat_volume(handle, byte_offset, partition_size, str(filesystem)),
                     extract_dir,
@@ -278,6 +300,7 @@ def extract_e01_native(
         stats = _new_extract_stats(volume.mft_record_count, guard)
         extract_engine = e01_extract_engine_status()
         collisions: list[dict[str, object]] = []
+        uninitialized: list[dict[str, object]] = []
         # WHY: evidence bytes of an on-demand tree or a skipped extension are read back later through the
         # E01 image source; a raw image registers none, so its files are all copied.
         lazy, lazy_reason = (False, "raw image") if raw else lazy_materialization_choice(extract_dir)
@@ -305,6 +328,7 @@ def extract_e01_native(
                 size=partition_size,
                 extract_dir=extract_dir,
                 collisions=collisions,
+                uninitialized=uninitialized,
                 include_deleted=include_deleted,
                 priority_paths=PRIORITY_RECOVERY_PATHS,
                 on_progress=on_progress,
@@ -317,10 +341,12 @@ def extract_e01_native(
                 skip_extensions=SELECTIVE_EXTRACT_SKIP_EXTENSIONS if e01_selective_enabled() and not raw else frozenset(),
             )
         ):
-            collisions = _extract_with_python_walk(
+            names = _extract_with_python_walk(
                 NTFS(reader), extract_dir, stats, include_deleted=include_deleted, on_progress=on_progress, guard=guard
             )
+            collisions, uninitialized = names.report, names.uninitialized
         system_artifacts: dict[str, str] = {}
+        deleted_files: dict[str, object] = {}
         if system_dir is not None:
             # Dump $MFT (record 0) outside the recovered tree so reference-diff
             # tooling can compare the native view with ils/fls -rp output.
@@ -328,6 +354,10 @@ def extract_e01_native(
             # WHY: the on-demand plan already wrote the $MFT stream through the Rust EWF reader.
             if _dump_mft(volume, mft_path, stats, already_written=materialization.get("mft_bytes") is not None):
                 system_artifacts["mft"] = str(mft_path)
+                if include_deleted:
+                    deleted_files = _log_deleted_files(volume, mft_path, extract_dir, system_artifacts)
+        if system_dir is not None:
+            write_vss_volume_copy(extract_dir, lambda: contextlib.nullcontext(reader))
         named_streams = recover_named_streams(volume, extract_dir.parent)
         if lazy:
             # WHY: the on-demand tree lists and reads the evidence with the Rust engine, whatever was requested.
@@ -343,7 +373,9 @@ def extract_e01_native(
             # Records written under another name than their own (or not at all) because the name
             # was taken: source path and MFT identity per entry (first 1,000; stats count all).
             "output_name_collisions": collisions,
+            "uninitialized_tails": uninitialized,
             "system_artifacts": system_artifacts,
+            "deleted_files": deleted_files,
             "named_streams": {key: value for key, value in named_streams.items() if key != "streams"},
             "materialization": materialization,
             "volume_name": volume.volume_name,

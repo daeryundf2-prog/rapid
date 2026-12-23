@@ -148,7 +148,10 @@ def build_custody_workflow(
 
 def attach_custody_row_hash(row: Mapping[str, object], *, row_type: str) -> dict[str, object]:
     output = dict(row)
+    # WHY: every field of an exported evidence record is hashed (its size, name and time too), so none can change under an unchanged digest.
+    source_fields = ("display_name", "source_type", "staged_path", "size_bytes", "added_at")
     hash_core = {
+        **({field: row.get(field) for field in source_fields} if row_type == "evidence_source" else {}),
         "row_type": row_type,
         "citation_id": str(row.get("citation_id") or ""),
         "actor": str(row.get("actor") or ""),
@@ -487,10 +490,8 @@ def build_custody_completeness_matrix(
 def custody_event_stage_counts(custody_events: Sequence[Mapping[str, object]]) -> dict[str, int]:
     stages = {"acquisition": 0, "transfer": 0, "review": 0, "export": 0, "report": 0}
     for event in custody_events:
-        text = " ".join(
-            str(event.get(field) or "").lower()
-            for field in ("action", "target_type", "target_id", "result")
-        )
+        # WHY: only the recorded action says what happened; a target path such as "C:/Users/mark/export" is no evidence of a stage.
+        text = str(event.get("action") or "").lower()
         if any(token in text for token in ("acquisition", "acquire", "evidence_source", "import", "ingest")):
             stages["acquisition"] += 1
         if any(token in text for token in ("transfer", "handoff", "receipt", "custody")):

@@ -422,6 +422,7 @@ function mailColumn(def: CatalogColumn): ColumnSpec {
   if (def.key === "sent_at") {
     return {
       ...base,
+      sortKey: "timestamp",
       tooltip: (row) => {
         const hit = read(row);
         return hit ? `${displayValue(def, hit.value)} · ${mailTimeMeaning(detailsOf(row), hit.from)}` : "";

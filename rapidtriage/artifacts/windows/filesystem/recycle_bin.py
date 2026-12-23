@@ -203,7 +203,7 @@ def parse_recycle_bin_i_file(path: Path) -> dict[str, object]:
         if len(blob) < 28 + name_len * 2:
             return {**header, "metadata_issue": f"v2-path-truncated-{len(blob) - 28}-of-{name_len * 2}-bytes"}
         raw = blob[28 : 28 + name_len * 2]
-    original_path = raw.decode("utf-16le", errors="replace").split("\x00", 1)[0].strip()
-    if not original_path:
+    original_path = raw.decode("utf-16le", errors="replace").split("\x00", 1)[0]
+    if not original_path.strip():
         return {**header, "metadata_issue": "original-path-empty"}
     return {**header, "original_path": original_path, "metadata_status": "parsed", "metadata_issue": ""}

@@ -381,7 +381,7 @@ rules:
   - https://attack.mitre.org/techniques/T1485/
   - https://attack.mitre.org/techniques/T1561/
   - https://www.sans.org/blog/digital-forensics-application-execution/
-  version: 1
+  version: 2
   status: provisional
   params:
     signatures: &af_signatures
@@ -533,7 +533,7 @@ rules:
   rationale_ko: '와이퍼·정리·타임스톰핑 도구(시그니처 목록)의 실행 시각(Prefetch 실행 8회·BAM·UserAssist·PCA·4688 명령줄)이 사건 시작 이후(종료가 있으면 종료 + 유예 일수까지): 증거 인멸 정황(사건 시간대를 지정해야 동작).'
   false_positive_ko: 정기 정리 작업(예약 실행), 사건과 무관한 일상 정리. 설치 흔적만 있고 실행 시각이 없는 행은 제외.
   sources: *af_sources
-  version: 1
+  version: 2
   status: provisional
   params:
     signatures: *af_signatures
@@ -691,7 +691,7 @@ rules:
   sources:
   - https://attack.mitre.org/techniques/T1053/003/
   - https://attack.mitre.org/techniques/T1543/002/
-  version: 1
+  version: 2
   status: verified
   params: {}
 - id: antiforensics.launch_agent_runs_something_changeable
@@ -703,7 +703,7 @@ rules:
   sources:
   - https://attack.mitre.org/techniques/T1543/001/
   - https://developer.apple.com/library/archive/documentation/MacOSX/Conceptual/BPSystemStartup/Chapters/CreatingLaunchdJobs.html
-  version: 1
+  version: 2
   status: verified
   params: {}
 - id: antiforensics.shell_history_fetched_and_ran_something

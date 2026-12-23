@@ -145,6 +145,7 @@ _EVIDENCE_SELECT = """
 
 CASES_DB_ENV = "RAPIDTRIAGE_CASES_DB"
 CASES_DB_NAME = "rapidtriage-cases.db"
+REMOVED_CASE_STATUS = "removed"
 CASE_FIELDS = ("case_number", "name", "case_type", "examiner", "requester", "organization", "description", "status")
 
 
@@ -313,7 +314,7 @@ class CaseIntake:
 
     def _case_row(self, connection: sqlite3.Connection, case_id: str) -> sqlite3.Row:
         row = connection.execute("SELECT * FROM case_record WHERE case_id = ?", (case_id,)).fetchone()
-        if row is None:
+        if row is None or row["status"] == REMOVED_CASE_STATUS:
             raise CaseNotFoundError("케이스를 찾을 수 없습니다")
         return row
 
@@ -430,6 +431,39 @@ class CaseIntake:
                     params={"changed": sorted(changed), "previous": {key: before.get(key) for key in changed}},
                 )
             return self._case_payload(self._case_row(connection, case_id))
+
+    def remove_case(self, case_id: str, *, actor: str) -> dict[str, object]:
+        """Take the case out of the list and unlink its runs; returns the ``case.removed`` audit record.
+
+        The case number becomes free. The row itself stays under :data:`REMOVED_CASE_STATUS`, because
+        the case's audit trail, evidence hashes and notes hang on it and must stay readable.
+        """
+        with self.connect() as connection:
+            _begin_immediate(connection)
+            case = self._case_payload(self._case_row(connection, case_id))
+            evidence = connection.execute(
+                "SELECT citation_id, evidence_number, original_path FROM evidence_source WHERE case_id = ? ORDER BY id",
+                (case_id,),
+            ).fetchall()
+            links = connection.execute(
+                "SELECT run_id, evidence_citation_id, captured_at FROM processing_snapshot WHERE case_id = ? ORDER BY captured_at",
+                (case_id,),
+            ).fetchall()
+            notes = connection.execute(
+                "SELECT COUNT(*) FROM case_note WHERE case_id = ? AND deleted_at IS NULL", (case_id,)
+            ).fetchone()[0]
+            removed: dict[str, object] = {
+                "case": case,
+                "evidence": [dict(row) for row in evidence],
+                "runs": [dict(row) for row in links],
+                "note_count": int(notes),
+            }
+            _audit(connection, case_id, "case.removed", target_type="case", target_id=case_id, actor=actor, params=removed)
+            connection.execute("DELETE FROM processing_snapshot WHERE case_id = ?", (case_id,))
+            connection.execute(
+                "UPDATE case_record SET status = ?, case_number = '' WHERE case_id = ?", (REMOVED_CASE_STATUS, case_id)
+            )
+        return removed
 
     # --- evidence ------------------------------------------------------------
 

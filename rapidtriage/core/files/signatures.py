@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 from .. import collection_index, hash_cache
+from ..content_signatures import WINDOWS_MEMORY_FILE_NAMES
 from ..json_stream import RowSpool, update_rows
 from ..models import FileCandidate
 from ..provider_progress import StageCancelled, stage_tick
@@ -33,7 +34,7 @@ SIGNATURE_RULES: tuple[dict[str, object], ...] = (
     {"id": "png", "extensions": (".png",), "magics": (b"\x89PNG\r\n\x1a\n",)},
     {"id": "jpeg", "extensions": (".jpg", ".jpeg"), "magics": (b"\xff\xd8\xff",)},
     {"id": "gif", "extensions": (".gif",), "magics": (b"GIF87a", b"GIF89a")},
-    {"id": "ole-cfb", "extensions": (".doc", ".xls", ".ppt", ".msg"), "magics": (b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1",)},
+    {"id": "ole-cfb", "extensions": (".doc", ".xls", ".ppt", ".msg", ".oft"), "magics": (b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1",)},
     {"id": "7z", "extensions": (".7z",), "magics": (b"7z\xbc\xaf\x27\x1c",)},
     {"id": "rar", "extensions": (".rar",), "magics": (b"Rar!\x1a\x07\x00", b"Rar!\x1a\x07\x01\x00")},
     {"id": "gzip", "extensions": (".gz", ".gzip", ".tgz"), "magics": (b"\x1f\x8b",)},
@@ -66,7 +67,7 @@ def signature_scan_from_head(name: str, extension: str, header: bytes, *, read_e
     ``read_error`` names the error class when the header could not be read at all.
     """
     rules = _shared_signature_rules_full()
-    expected = sorted(rules["expected"].get(extension, set()))
+    expected = [] if name.lower() in WINDOWS_MEMORY_FILE_NAMES else sorted(rules["expected"].get(extension, set()))
     signature: dict[str, object] = {
         "status": "not-applicable",
         "detected": None,

@@ -56,7 +56,7 @@ class RapidTriageEmailArtifactsTests(unittest.TestCase):
             self.assertIn("complete mailbox object decoding", eml_review["not_proof_of"])
             self.assertFalse(eml_review["report_grade_ready"])
             self.assertTrue(eml["details"]["email_native_capabilities"]["native_pst_ost_object_decode"])
-            self.assertFalse(eml["details"]["email_native_capabilities"]["native_msg_object_decode"])
+            self.assertTrue(eml["details"]["email_native_capabilities"]["native_msg_object_decode"])
             self.assertEqual(eml["details"]["email_format_profile"]["family"], "internet-message")
             self.assertIn("auth-signature-crypto", {item["id"] for item in eml["details"]["email_issue_matrix"]})
             eml_gate = eml["details"]["core_accuracy_gates"][0]

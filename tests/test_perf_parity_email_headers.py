@@ -21,6 +21,7 @@ from rapidtriage.artifacts.email_pst import (
     pffexport_message,
     split_mbox,
 )
+from rapidtriage.core.mail_decoding import MAIL_HEADER_FACTORY
 
 MESSAGES = [
     b"From: =?utf-8?B?7ZmN6ri464+Z?= <hong@example.com>\n"
@@ -108,7 +109,7 @@ class EmailHeaderPolicyParityTest(unittest.TestCase):
                 self.assertEqual(old, new)
 
     def test_policy_equivalent_settings(self) -> None:
-        self.assertIs(HEADER_POLICY.header_factory, policy.default.header_factory)
+        self.assertIs(HEADER_POLICY.header_factory, MAIL_HEADER_FACTORY)
         self.assertIs(HEADER_POLICY.content_manager, policy.default.content_manager)
         self.assertIs(HEADER_POLICY.message_factory, policy.default.message_factory)
 

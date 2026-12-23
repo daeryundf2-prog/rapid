@@ -243,7 +243,10 @@ class ExfatBuilder(_Volume):
         count = -(-len(name) // 15)
         entries = bytearray(struct.pack("<BBHHHIIIBBBBB7x", 0x85, 1 + count, 0, attributes, 0, stamp, stamp, stamp, 0, 50, zone, zone, zone))
         flags = 1 | (2 if contiguous and clusters else 0)
-        entries += struct.pack("<BBBBHHQIIQ", 0xC0, flags, 0, len(name), 0, 0, valid, 0, clusters[0] if clusters else 0, size)
+        hashed = 0
+        for byte in name.upper().encode("utf-16-le"):
+            hashed = ((hashed >> 1) + ((hashed & 1) << 15) + byte) % 0x10000
+        entries += struct.pack("<BBBBHHQIIQ", 0xC0, flags, 0, len(name), hashed, 0, valid, 0, clusters[0] if clusters else 0, size)
         units = name.encode("utf-16-le").ljust(30 * count, b"\0")
         for index in range(count):
             entries += b"\xc1\0" + units[30 * index : 30 * (index + 1)]
@@ -311,6 +314,38 @@ class ExfatBuilder(_Volume):
         region += struct.pack("<I", checksum) * (SECTOR // 4)
         table = struct.pack(f"<{len(self.table)}I", *self.table).ljust(self.table_sectors * SECTOR, b"\0")
         return region * 2 + table + self.heap
+
+
+def quick_format(volume: FatBuilder) -> None:
+    """What a quick format does to ``volume``: an empty root and table, every other cluster as it was."""
+    for folder in volume.folders[1:]:
+        volume.store(folder.clusters, bytes(folder.entries))
+    del volume.folders[1:]
+    volume.root.entries.clear()
+    volume.table[2:] = [0] * volume.cluster_count
+    volume.link(volume.root.clusters)
+
+
+def extended_mbr(primary: bytes, drives: list[bytes]) -> bytes:
+    """A disk with one primary FAT16 partition and ``drives`` as logical drives, each behind its own table."""
+    primary_sectors = len(primary) // SECTOR
+    extended = 64 + primary_sectors
+    body = bytearray()
+    starts = []
+    for drive in drives:
+        starts.append(len(body) // SECTOR)
+        body += bytes(64 * SECTOR) + drive
+    for index, drive in enumerate(drives):
+        table = starts[index] * SECTOR
+        struct.pack_into("<B3xB3xII", body, table + 0x1BE, 0, 0x06, 64, len(drive) // SECTOR)
+        if index + 1 < len(drives):
+            struct.pack_into("<B3xB3xII", body, table + 0x1CE, 0, 0x05, starts[index + 1], 64 + len(drives[index + 1]) // SECTOR)
+        body[table + 510 : table + 512] = b"\x55\xaa"
+    head = bytearray(64 * SECTOR)
+    struct.pack_into("<B3xB3xII", head, 0x1BE, 0, 0x06, 64, primary_sectors)
+    struct.pack_into("<B3xB3xII", head, 0x1CE, 0, 0x0F, extended, len(body) // SECTOR)
+    head[510:512] = b"\x55\xaa"
+    return bytes(head) + primary + bytes(body)
 
 
 def mbr(volumes: list[tuple[int, bytes]]) -> bytes:

@@ -4,13 +4,12 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 
-from .._shared import optional_text, sha256_text
+from .._shared import normalize_timestamp, optional_text, sha256_text
 from .classification import service_from_path
 from .row_checks import cloud_blockers, cloud_text_risk_flags, cloud_validation_checks
 from .values import (
     first_value,
     normalize_cloud_actor,
-    normalize_timestamp,
     preview_json,
     sequence_value,
 )
@@ -326,7 +325,7 @@ def normalize_cloud_message(row: Mapping[str, object], *, source_path: str) -> d
     return {
         "service": service,
         "event_type": "message",
-        "timestamp": normalize_timestamp(first_value(row, ("createdDateTime", "lastModifiedDateTime", "time", "timestamp", "date"))),
+        "timestamp": normalize_timestamp(first_value(row, ("createdDateTime", "lastModifiedDateTime", "time", "timestamp", "date", "ts", "event_ts"))),
         "team_id": optional_text(first_value(row, ("teamId", "teamid", "team_id"))),
         "channel_id": optional_text(first_value(row, ("channelId", "channelid", "channel_id", "channel", "roomId", "room_id"))),
         "chat_id": optional_text(first_value(row, ("chatId", "chatid", "conversationId"))),

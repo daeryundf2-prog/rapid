@@ -45,6 +45,7 @@
       "post": "check_evidence_api_cases_evidence_check_post"
     },
     "/api/cases/{case_id}": {
+      "delete": "remove_case_api_cases__case_id__delete",
       "get": "get_case_api_cases__case_id__get",
       "patch": "patch_case_api_cases__case_id__patch"
     },

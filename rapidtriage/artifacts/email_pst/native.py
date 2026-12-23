@@ -1,4 +1,4 @@
-"""Rows of a PST/OST read by Rapid itself (``core.pst``), in the shapes of the external tool rows."""
+"""Rows of a PST/OST or .msg read by Rapid itself (``core.pst``), in the shapes of the external tool rows."""
 
 from __future__ import annotations
 
@@ -20,14 +20,15 @@ from ...core.pst.errors import (
     ITEM_UNREADABLE,
     PstError,
 )
-from ...core.pst.items import Attachment, PstItem
+from ...core.pst.items import Attachment, StoredItem
 from ...core.pst.mail import header_text, mail_headers
 from ...core.pst.mailbox import MAIL_KINDS, entry_name, folder_text, item_kind
+from ...core.pst.msg import MAX_ATTACHED_MSG_BYTES, MSG_SUFFIXES, MsgFile
 from ...core.pst.store import STATE_ORPHAN, STATE_UNLISTED, ItemEntry, PstStore
 from ...core.triage_rules.email import folder_is_deleted
 from ...core.zip_members import ARCHIVED_SOURCE_SEPARATOR
 from .constants import ATTACHMENT_HASH_LIMIT, EXPORT_ITEM_LIMIT
-from .native_calendar import EXCEPTION_CLASS, contact_card, event_fields
+from .native_calendar import EXCEPTION_CLASS, contact_card, event_fields, task_fields
 from .records import (
     attachment_counts,
     attachment_record,
@@ -50,13 +51,167 @@ def time_text(ticks: int) -> str:
     return iso(moment) if moment is not None else ""
 
 
-class NativeMailbox:
+class ItemRows:
+    """The rows of stored items; ``counts`` says afterwards how many of what."""
+
+    def __init__(self, base: Mapping[str, object]) -> None:
+        self._base = base
+        self.counts: Counter[str] = Counter()
+
+    def item_records(self, item: StoredItem, folder: str = "", deleted_state: str = "") -> list[ArtifactRecord]:
+        kind = item_kind(item.message_class)
+        values = item.values
+        about: dict[str, object] = {
+            "item_kind": kind,
+            "message_class": item.message_class,
+            "creation_time": time_text(values.filetime(pst_items.PR_CREATION_TIME)),
+            "modification_time": time_text(values.filetime(pst_items.PR_MODIFICATION_TIME)),
+            "deleted_state": deleted_state,
+        }
+        if kind == "appointment":
+            records = self._event_records(item, folder)
+        elif kind in ("contact", "distribution-list"):
+            attachments, nested = self._attachments(item)
+            message = {"subject": item.subject, "folder": folder, "deleted_state": deleted_state}
+            records = [contact_record(contact_card(item), base=self._base, folder=folder)]
+            records += [attachment_record(found, message, base=self._base) for found in (*attachments, *nested)]
+            self.counts["contacts"] += 1
+            self.counts["attachments"] += len(records) - 1
+        else:
+            records = self._message_records(item, folder, deleted_state)
+            if kind == "meeting":
+                event = event_fields(item)
+                about.update({f"meeting_{key}": event[key] for key in ("dtstart", "dtend", "location", "uid")})
+            elif kind == "task":
+                about.update(task_fields(item))
+            self.counts["messages" if kind in MAIL_KINDS else "others"] += 1
+        about.update(self._text_fields(item))
+        for record in records:
+            for key, value in about.items():
+                record.details.setdefault(key, value)
+        return records
+
+    @staticmethod
+    def _text_fields(item: StoredItem) -> dict[str, object]:
+        """How 8-bit strings of the item were decoded; nothing for an item with Unicode strings only."""
+        codecs = sorted(item.values.text_codecs)
+        if not codecs:
+            return {}
+        page = item.values.code_page
+        return {"text_codecs": codecs, "code_page": page.number, "code_page_source": page.source if page.number else "none"}
+
+    def _message_records(self, item: StoredItem, folder: str, deleted: str) -> list[ArtifactRecord]:
+        attachments, nested = self._attachments(item)
+        message = {**message_fields(item, attachments), "folder": folder, "deleted_state": deleted}
+        records = message_records(message, base=self._base)
+        records += [attachment_record(found, message, base=self._base) for found in nested]
+        self.counts["attachments"] += len(records) - 1
+        return records
+
+    def _event_records(self, item: StoredItem, folder: str) -> list[ArtifactRecord]:
+        attachments, nested = self._attachments(item)
+        event = event_fields(item)
+        event["attachments"] = [found["filename"] for found in attachments]
+        records = [calendar_record(event, base=self._base, folder=folder)]
+        about = {"subject": event["summary"], "folder": folder, "message_date": event["dtstart"]}
+        for found in (*attachments, *nested):
+            if str(found.get("embedded_class") or "").startswith(EXCEPTION_CLASS):
+                continue
+            records.append(attachment_record(found, about, base=self._base))
+            self.counts["attachments"] += 1
+        for exception in self._exceptions(item):
+            changed = event_fields(exception)
+            changed["summary"] = changed["summary"] or event["summary"]
+            changed["uid"] = event["uid"]
+            records.append(calendar_record(changed, base=self._base, folder=folder))
+        self.counts["events"] += 1
+        return records
+
+    @staticmethod
+    def _exceptions(item: StoredItem) -> Iterator[StoredItem]:
+        """Changed occurrences of a recurring appointment ([MS-OXOCAL] 2.2.10.1): messages embedded in the series."""
+        for attachment in item.attachments:
+            if isinstance(attachment, PstError) or not attachment.is_message:
+                continue
+            try:
+                exception = attachment.message()
+            except PstError:
+                continue
+            if exception.message_class.startswith(EXCEPTION_CLASS):
+                yield exception
+
+    def _attachments(self, item: StoredItem, *, parent: str = "", depth: int = 0) -> tuple[list[dict[str, object]], list[dict[str, object]]]:
+        """``(attachments of the item, attachments of its embedded messages at any depth)``."""
+        own: list[dict[str, object]] = []
+        nested: list[dict[str, object]] = []
+        for index, attachment in enumerate(item.attachments, start=1):
+            if len(own) >= MAX_ATTACHMENTS:
+                item.problems.note(ATTACHMENT_LIMIT, f"{item.where}: 첨부 {len(item.attachment_ids):,}개 중 {len(own)}개만 표시")
+                break
+            if isinstance(attachment, PstError):
+                self.counts["attachment_errors"] += 1
+                own.append({"index": index, "filename": "", "size": None, "sha256": "", "read_error": str(attachment)})
+                continue
+            entry = attachment_fields(attachment)
+            entry["index"] = index
+            if parent:
+                entry["enclosed_in"] = parent
+            own.append(entry)
+            try:
+                if attachment.is_message:
+                    entry.update(content_type="message/rfc822", hash_basis="embedded-message-has-no-stored-file")
+                    self.add_embedded(attachment.message(), entry, nested, parent, depth)
+                elif attachment.has_data:
+                    hash_attachment(attachment, entry)
+                    if Path(attachment.name).suffix.lower() in MSG_SUFFIXES:
+                        self._add_msg_file(attachment, item, entry, nested, parent, depth)
+                else:
+                    entry["not_stored"] = True
+            except PstError as exc:
+                self.counts["attachment_errors"] += 1
+                entry["read_error"] = str(exc)
+                item.problems.note(ATTACHMENT_UNREADABLE, f"{attachment.where}: {exc}")
+        return own, nested
+
+    def _add_msg_file(
+        self,
+        attachment: Attachment,
+        item: StoredItem,
+        entry: dict[str, object],
+        nested: list[dict[str, object]],
+        parent: str,
+        depth: int,
+    ) -> None:
+        """An attached .msg file: hashed as the file it is, and read as the mail it holds."""
+        try:
+            opened = MsgFile(attachment.read(MAX_ATTACHED_MSG_BYTES), problems=item.problems, where=attachment.where)
+            self.add_embedded(opened.item, entry, nested, parent, depth)
+        except PstError as exc:
+            entry["enclosed_message_error"] = str(exc)
+
+    def add_embedded(
+        self, embedded: StoredItem, entry: dict[str, object], nested: list[dict[str, object]], parent: str, depth: int
+    ) -> None:
+        label = f"{parent} > {entry['filename']}" if parent else str(entry["filename"])
+        entry["embedded_class"] = embedded.message_class
+        if depth >= MAX_ENCLOSURE_DEPTH:
+            entry["enclosed_message_depth_limited"] = True
+            return
+        inner, deeper = self._attachments(embedded, parent=label, depth=depth + 1)
+        fields = message_fields(embedded, inner)
+        entry["enclosed_message"] = {
+            key: fields[key]
+            for key in ("message_id", "subject", "from", "to", "cc", "date", "body_preview", "body_sha256", "attachment_count", "attachments")
+        }
+        nested.extend((*inner, *deeper))
+
+
+class NativeMailbox(ItemRows):
     """The rows of one container; ``counts`` and ``store.problems`` say afterwards what was and was not read."""
 
     def __init__(self, path: Path, base: Mapping[str, object]) -> None:
+        super().__init__(base)
         self.path = path
-        self._base = base
-        self.counts: Counter[str] = Counter()
         self.store: PstStore | None = None
 
     def rows(self) -> Iterator[ArtifactRecord]:
@@ -77,7 +232,9 @@ class NativeMailbox:
         self.counts[entry.state] += 1
         with store.problems.item() as notes:
             try:
-                records = self._item_records(store.item(entry.nid), entry)
+                folder = folder_text(entry.folder.path)
+                deleted = STATE_ORPHAN if entry.state == STATE_ORPHAN else "deleted-folder" if folder_is_deleted(folder) else ""
+                records = self.item_records(store.item(entry.nid), folder, deleted)
             except PstError as exc:
                 self.counts["errors"] += 1
                 store.problems.note(ITEM_UNREADABLE, f"{name}: {exc}")
@@ -97,136 +254,6 @@ class NativeMailbox:
             record.details.update(citation)
             yield replace(record, path=located)
 
-    def _item_records(self, item: PstItem, entry: ItemEntry) -> list[ArtifactRecord]:
-        folder = folder_text(entry.folder.path)
-        kind = item_kind(item.message_class)
-        values = item.values
-        about: dict[str, object] = {
-            "item_kind": kind,
-            "message_class": item.message_class,
-            "creation_time": time_text(values.filetime(pst_items.PR_CREATION_TIME)),
-            "modification_time": time_text(values.filetime(pst_items.PR_MODIFICATION_TIME)),
-            "deleted_state": STATE_ORPHAN if entry.state == STATE_ORPHAN else "deleted-folder" if folder_is_deleted(folder) else "",
-        }
-        if kind == "appointment":
-            records = self._event_records(item, folder)
-        elif kind in ("contact", "distribution-list"):
-            attachments, nested = self._attachments(item)
-            message = {"subject": item.subject, "folder": folder, "deleted_state": about["deleted_state"]}
-            records = [contact_record(contact_card(item), base=self._base, folder=folder)]
-            records += [attachment_record(found, message, base=self._base) for found in (*attachments, *nested)]
-            self.counts["contacts"] += 1
-            self.counts["attachments"] += len(records) - 1
-        else:
-            records = self._message_records(item, folder, str(about["deleted_state"]))
-            if kind == "meeting":
-                event = event_fields(item)
-                about.update({f"meeting_{key}": event[key] for key in ("dtstart", "dtend", "location", "uid")})
-            self.counts["messages" if kind in MAIL_KINDS else "others"] += 1
-        about.update(self._text_fields(item))
-        for record in records:
-            for key, value in about.items():
-                record.details.setdefault(key, value)
-        return records
-
-    @staticmethod
-    def _text_fields(item: PstItem) -> dict[str, object]:
-        """How 8-bit strings of the item were decoded; nothing for an item with Unicode strings only."""
-        codecs = sorted(item.values.text_codecs)
-        if not codecs:
-            return {}
-        page = item.values.code_page
-        return {"text_codecs": codecs, "code_page": page.number, "code_page_source": page.source if page.number else "none"}
-
-    def _message_records(self, item: PstItem, folder: str, deleted: str) -> list[ArtifactRecord]:
-        attachments, nested = self._attachments(item)
-        message = {**message_fields(item, attachments), "folder": folder, "deleted_state": deleted}
-        records = message_records(message, base=self._base)
-        records += [attachment_record(found, message, base=self._base) for found in nested]
-        self.counts["attachments"] += len(records) - 1
-        return records
-
-    def _event_records(self, item: PstItem, folder: str) -> list[ArtifactRecord]:
-        attachments, nested = self._attachments(item)
-        event = event_fields(item)
-        event["attachments"] = [found["filename"] for found in attachments]
-        records = [calendar_record(event, base=self._base, folder=folder)]
-        about = {"subject": event["summary"], "folder": folder, "message_date": event["dtstart"]}
-        for found in (*attachments, *nested):
-            if str(found.get("embedded_class") or "").startswith(EXCEPTION_CLASS):
-                continue
-            records.append(attachment_record(found, about, base=self._base))
-            self.counts["attachments"] += 1
-        for exception in self._exceptions(item):
-            changed = event_fields(exception)
-            changed["summary"] = changed["summary"] or event["summary"]
-            changed["uid"] = event["uid"]
-            records.append(calendar_record(changed, base=self._base, folder=folder))
-        self.counts["events"] += 1
-        return records
-
-    @staticmethod
-    def _exceptions(item: PstItem) -> Iterator[PstItem]:
-        """Changed occurrences of a recurring appointment ([MS-OXOCAL] 2.2.10.1): messages embedded in the series."""
-        for attachment in item.attachments:
-            if isinstance(attachment, PstError) or not attachment.is_message:
-                continue
-            try:
-                exception = attachment.message()
-            except PstError:
-                continue
-            if exception.message_class.startswith(EXCEPTION_CLASS):
-                yield exception
-
-    def _attachments(self, item: PstItem, *, parent: str = "", depth: int = 0) -> tuple[list[dict[str, object]], list[dict[str, object]]]:
-        """``(attachments of the item, attachments of its embedded messages at any depth)``."""
-        own: list[dict[str, object]] = []
-        nested: list[dict[str, object]] = []
-        for index, attachment in enumerate(item.attachments, start=1):
-            if len(own) >= MAX_ATTACHMENTS:
-                item.ndb.problems.note(ATTACHMENT_LIMIT, f"{item.where}: 첨부 {len(item.attachment_ids):,}개 중 {len(own)}개만 표시")
-                break
-            if isinstance(attachment, PstError):
-                self.counts["attachment_errors"] += 1
-                own.append({"index": index, "filename": "", "size": None, "sha256": "", "read_error": str(attachment)})
-                continue
-            entry = attachment_fields(attachment)
-            entry["index"] = index
-            if parent:
-                entry["enclosed_in"] = parent
-            own.append(entry)
-            try:
-                if attachment.is_message:
-                    label = f"{parent} > {entry['filename']}" if parent else str(entry["filename"])
-                    self._add_embedded(attachment, entry, nested, label, depth)
-                elif attachment.has_data:
-                    hash_attachment(attachment, entry)
-                else:
-                    entry["not_stored"] = True
-            except PstError as exc:
-                self.counts["attachment_errors"] += 1
-                entry["read_error"] = str(exc)
-                item.ndb.problems.note(ATTACHMENT_UNREADABLE, f"{item.where} 첨부 0x{attachment.nid:X}: {exc}")
-        return own, nested
-
-    def _add_embedded(
-        self, attachment: Attachment, entry: dict[str, object], nested: list[dict[str, object]], label: str, depth: int
-    ) -> None:
-        embedded = attachment.message()
-        entry["embedded_class"] = embedded.message_class
-        entry["content_type"] = "message/rfc822"
-        entry["hash_basis"] = "embedded-message-has-no-stored-file"
-        if depth >= MAX_ENCLOSURE_DEPTH:
-            entry["enclosed_message_depth_limited"] = True
-            return
-        inner, deeper = self._attachments(embedded, parent=label, depth=depth + 1)
-        fields = message_fields(embedded, inner)
-        entry["enclosed_message"] = {
-            key: fields[key]
-            for key in ("message_id", "subject", "from", "to", "cc", "date", "body_preview", "body_sha256", "attachment_count", "attachments")
-        }
-        nested.extend((*inner, *deeper))
-
 
 def attachment_fields(attachment: Attachment) -> dict[str, object]:
     name, content_type = attachment.name, attachment.content_type
@@ -242,7 +269,8 @@ def attachment_fields(attachment: Attachment) -> dict[str, object]:
         "content_id": attachment.content_id,
         "inline": inline,
         "attach_method": pst_items.ATTACH_METHOD_NAMES.get(attachment.method, str(attachment.method)),
-        "attachment_node_id": f"0x{attachment.nid:X}",
+        **attachment.location,
+        **attachment.storage_facts(),
     }
     if attachment.reference:
         fields["reference_path"] = attachment.reference
@@ -267,7 +295,7 @@ def hash_attachment(attachment: Attachment, entry: dict[str, object]) -> None:
     entry.update(size=size, sha256=digest.hexdigest())
 
 
-def message_fields(item: PstItem, attachments: list[dict[str, object]]) -> dict[str, object]:
+def message_fields(item: StoredItem, attachments: list[dict[str, object]]) -> dict[str, object]:
     """The details of an ``email-message`` row; the keys are those of the pffexport rows plus the stored times."""
     values = item.values
     mail = mail_headers(item)
@@ -298,12 +326,12 @@ def message_fields(item: PstItem, attachments: list[dict[str, object]]) -> dict[
         "sender_x500_address": mail.sender_x500,
         "transport_headers_length": len(mail.raw),
         "transport_headers_sha256": sha256_text(mail.raw) if mail.raw else "",
-        "message_size": values.integer(pst_items.PR_MESSAGE_SIZE),
+        **({"message_size": values.integer(pst_items.PR_MESSAGE_SIZE)} if pst_items.PR_MESSAGE_SIZE in values else {}),
         "body_formats": item.body_formats,
         "body_source": body_source,
         **attachment_counts(attachments),
         "attachments": attachments,
-        **body_fields(body),
+        **body_fields(body, html=False),
     }
     if mail.sent_by:
         fields["sent_by"] = mail.sent_by

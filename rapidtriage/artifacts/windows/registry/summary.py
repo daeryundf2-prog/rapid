@@ -10,6 +10,7 @@ from ....core.models import ArtifactRecord
 from ....core.report_grade import as_mapping
 from ..._shared import counter_items
 from .constants import (
+    MAX_COMPONENTS_RECOVERY_CELLS,
     PARSER_VERSION,
     PROVIDER_NAME,
     REGISTRY_NATIVE_CAPABILITIES,
@@ -17,7 +18,43 @@ from .constants import (
 )
 
 SUMMARY_LIST_LIMIT = 100
+RECOVERY_ROW_TYPES = frozenset(
+    {"registry-deleted-cell-candidate", "registry-key-recovery-candidate", "registry-value-recovery-candidate"}
+)
+RECOVERY_SUMMARY_FIELDS = (
+    "source_path",
+    "source_format",
+    "hive_hint",
+    "cell_kind",
+    "cell_offset",
+    "name",
+    "last_written_at",
+    "value_type",
+    "decoded_data_preview",
+    "key_path_candidate",
+    "key_path_confidence",
+    "parent_key_path_candidate",
+    "parent_key_confidence",
+    "risk_flags",
+    "risk_score",
+    "validation_required",
+)
 EXPORT_KEY_TYPES = ("registry-key", "registry-run-key", "registry-usb")
+
+
+def registry_summary_input(record: ArtifactRecord) -> ArtifactRecord:
+    """``record`` as the summary keeps it: a deleted cell row with only the fields the summary reads.
+
+    WHY: evidence of a Windows 7 COMPONENTS hive has over 100,000 deleted cells at about 8 KB per row, so keeping
+    whole rows until the last hive takes more than 1.5 GB.
+    """
+    if record.artifact_type not in RECOVERY_ROW_TYPES:
+        return record
+    details = {field: record.details[field] for field in RECOVERY_SUMMARY_FIELDS if field in record.details}
+    assessment = as_mapping(record.details.get("registry_report_grade_assessment"))
+    if assessment:
+        details["registry_report_grade_assessment"] = {"status": assessment.get("status")}
+    return ArtifactRecord(record.provider, record.artifact_type, record.path, record.supported, details)
 
 
 def build_registry_summary(
@@ -103,6 +140,8 @@ def build_registry_summary(
         "key_tree_node_counts_by_hive": dict(sorted(key_tree_counts.items())),
         "deleted_cell_candidate_count": artifact_type_counts["registry-deleted-cell-candidate"],
         "key_recovery_candidate_count": artifact_type_counts["registry-key-recovery-candidate"],
+        "deleted_cell_found_count": native_facts["deleted_cell_found_count"],
+        "deleted_cell_row_limits": native_facts["deleted_cell_row_limits"],
         "value_recovery_candidate_count": artifact_type_counts["registry-value-recovery-candidate"],
         "user_activity_count": artifact_type_counts["registry-user-activity"],
         "source_files": sorted(source_paths),
@@ -159,7 +198,8 @@ def build_registry_summary(
         "suspicious_entries": _highest_risk(suspicious_entries),
         "summary_notes": [
             "Registry hives are walked natively from the root cell (nk/vk/lf/lh/li/ri/db, no read or cell cap); key paths use the logical mount (HKLM\\SYSTEM, HKU\\<SID>, HKU\\<SID>_Classes) and never repeat the root key name.",
-            "Free (deleted) nk/vk cells are listed as recovery candidates over the whole hive; transaction logs are detected and disclosed, never replayed.",
+            "Free (deleted) nk/vk cells are listed as recovery candidates over the whole hive; a COMPONENTS hive lists at most "
+            f"{MAX_COMPONENTS_RECOVERY_CELLS:,} cells and deleted_cell_row_limits has the number found; transaction logs are detected and disclosed, never replayed.",
             "Run-key command hints are triage pivots, not proof that a program executed.",
         ],
     }
@@ -272,12 +312,15 @@ def registry_native_summary_facts(records: Sequence[ArtifactRecord]) -> dict[str
         "current_control_set": "",
         "last_shutdown_at": "",
         "os_version": {},
+        "deleted_cell_found_count": 0,
+        "deleted_cell_row_limits": [],
         "hives": [],
         "transaction_log_disclosures": [],
         "persistence_entries": [],
         "usb_devices": [],
     }
     hives: list[dict[str, object]] = []
+    row_limits: list[dict[str, object]] = []
     disclosures: list[dict[str, object]] = []
     persistence: list[dict[str, object]] = []
     usb_devices: list[dict[str, object]] = []
@@ -286,6 +329,18 @@ def registry_native_summary_facts(records: Sequence[ArtifactRecord]) -> dict[str
         artifact_type = record.artifact_type
         if artifact_type == "registry-hive" and details.get("native_walk"):
             facts["native_key_count"] = int(facts["native_key_count"]) + int(details.get("key_count") or 0)
+            walk = as_mapping(details["native_walk"])
+            found = int(walk.get("free_cell_candidate_count") or 0)
+            facts["deleted_cell_found_count"] = int(facts["deleted_cell_found_count"]) + found
+            if details.get("deleted_cell_rows_truncated"):
+                row_limits.append(
+                    {
+                        "source_path": details.get("source_path", record.path),
+                        "found": found,
+                        "shown": walk.get("free_cell_shown_count"),
+                        "message_ko": details.get("deleted_cell_row_disclosure", ""),
+                    }
+                )
             facts["native_value_count"] = int(facts["native_value_count"]) + int(details.get("value_count") or 0)
             hives.append(
                 {
@@ -301,7 +356,10 @@ def registry_native_summary_facts(records: Sequence[ArtifactRecord]) -> dict[str
                     "transaction_log_status": details.get("transaction_log_disclosure_status", ""),
                 }
             )
-            if details.get("transaction_log_disclosure_status") == "newer-sequence-not-replayed":
+            if details.get("transaction_log_disclosure_status") in {
+                "newer-sequence-not-replayed",
+                "dirty-hive-log-not-replayed",
+            }:
                 disclosures.append(
                     {
                         "hive_mount": details.get("hive_mount", ""),
@@ -375,6 +433,7 @@ def registry_native_summary_facts(records: Sequence[ArtifactRecord]) -> dict[str
                 }
             )
     facts["hives"] = hives
+    facts["deleted_cell_row_limits"] = row_limits
     facts["transaction_log_disclosures"] = disclosures
     facts["persistence_entries"] = persistence
     facts["usb_devices"] = usb_devices

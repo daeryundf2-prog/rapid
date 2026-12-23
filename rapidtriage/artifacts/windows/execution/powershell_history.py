@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterable, Iterator, Sequence
 from pathlib import Path
 
@@ -51,7 +52,11 @@ def _user_powershell_history(user_root: Path) -> Iterable[ArtifactRecord]:
     if isinstance(source, ArtifactRecord):
         yield source
         return
-    lines = source.read().decode("utf-8", errors="replace").splitlines()
+    text = source.read().decode("utf-8", errors="replace")
+    # WHY: file format: only CR and LF end a line; splitlines() also cuts a command at U+2028, U+0085 or form feed.
+    lines = re.split(r"\r\n|\r|\n", text)
+    if not lines[-1]:
+        lines.pop()
     source_path = str(path.resolve())
     source_hashes = source.hashes
     modified_at = path_modified_at(path)

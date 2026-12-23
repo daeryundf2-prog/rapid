@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import re
 from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
@@ -14,7 +13,8 @@ from .policy import ANALYSIS_TRUSTED_DIFF_BLOCKERS, component_report_grade_asses
 
 ENTITY_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("email", re.compile(r"\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b", re.IGNORECASE)),
-    ("url", re.compile(r"\bhttps?://[^\s\"'<>),]+", re.IGNORECASE)),
+    # WHY: chat evidence writes a link as "<https://host|label>", so "|" ends a URL directly after "<"; elsewhere it is part of the URL.
+    ("url", re.compile(r"\bhttps?://(?:(?:(?<=<http://)|(?<=<https://))[^\s\"'<>),|]+|(?<!<http://)(?<!<https://)[^\s\"'<>),]+)", re.IGNORECASE)),
     ("ipv4", re.compile(r"\b(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)\b")),
     ("hash", re.compile(r"\b(?:[a-fA-F0-9]{32}|[a-fA-F0-9]{40}|[a-fA-F0-9]{64})\b")),
     ("phone", re.compile(r"(?<!\w)(?:\+?\d[\d .()\-]{7,}\d)(?!\w)")),
@@ -459,17 +459,19 @@ def entity_review_priority(entity_type: str, count: int, risk_flags: Sequence[ob
 
 
 def entity_haystack(match: Mapping[str, object]) -> str:
-    return json.dumps(
-        {
-            "path": match.get("path"),
-            "title": match.get("title"),
-            "preview": match.get("preview"),
-            "metadata": match.get("metadata"),
-        },
-        ensure_ascii=False,
-        sort_keys=True,
-        default=str,
-    )
+    """The match's texts as recorded, one per line (an escaped line break would join the next word)."""
+    return "\n".join(_iter_texts([match.get(key) for key in ("path", "title", "preview", "metadata")]))
+
+
+def _iter_texts(value: object) -> Iterable[str]:
+    if isinstance(value, Mapping):
+        for key in sorted(value, key=str):
+            yield from _iter_texts(value[key])
+    elif isinstance(value, (list, tuple)):
+        for item in value:
+            yield from _iter_texts(item)
+    elif value not in (None, ""):
+        yield str(value)
 
 
 def iter_entities(text: str) -> Iterable[tuple[str, str]]:
@@ -535,8 +537,12 @@ def collect_structured_entity_candidates(value: object, *, depth: int = 0) -> li
 
 def normalize_entity_value(entity_type: str, value: str) -> str:
     stripped = value.strip().strip(".,;:)]}\"'")
-    if entity_type in {"email", "url", "hash"}:
+    if entity_type in {"email", "hash"}:
         stripped = stripped.lower()
+    if entity_type == "url":
+        origin = re.match(r"https?://[^/?#]*", stripped, re.IGNORECASE)
+        if origin:
+            stripped = origin.group().lower() + stripped[origin.end() :]
     if entity_type == "phone":
         digits = re.sub(r"\D", "", stripped)
         return stripped if len(digits) >= 8 else ""

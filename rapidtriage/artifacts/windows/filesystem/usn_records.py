@@ -4,9 +4,12 @@ from __future__ import annotations
 
 import re
 from collections.abc import Mapping
+from pathlib import Path
 
+from ....core import collection_index
 from ..._shared import flag_names, stable_json_sha256
 from .constants import (
+    NATIVE_SCAN_LIMIT,
     NTFS_FILE_ATTRIBUTE_NAMES,
     USN_RECORD_SCAN_LIMIT,
     USN_V4_EXTENT_PREVIEW_LIMIT,
@@ -15,6 +18,13 @@ from .values import filetime_to_iso, int_from, split_mft_reference
 
 _USN_NONZERO_BYTE = re.compile(rb"[^\x00]")
 USN_LARGE_RECORD_THRESHOLD = 512
+USN_PAGE_SIZE = 4096
+USN_FILE_OFFSETS = frozenset(
+    {
+        "record_offset", "record_cursor", "next_record_cursor", "record_end_offset", "scan_start_offset", "scan_end_offset", "scan_stop_offset",
+        "last_scanned_offset", "first_record_offset", "last_record_offset", "next_cursor_offset", "resume_start_offset",
+    }
+)
 USN_REASON_FLAGS = {
     0x00000001: "DATA_OVERWRITE",
     0x00000002: "DATA_EXTEND",
@@ -36,6 +46,9 @@ USN_REASON_FLAGS = {
     0x00080000: "OBJECT_ID_CHANGE",
     0x00100000: "REPARSE_POINT_CHANGE",
     0x00200000: "STREAM_CHANGE",
+    0x00400000: "TRANSACTED_CHANGE",
+    0x00800000: "INTEGRITY_CHANGE",
+    0x01000000: "DESIRED_STORAGE_CLASS_CHANGE",
     0x80000000: "CLOSE",
 }
 USN_SOURCE_INFO_FLAGS = {
@@ -44,6 +57,7 @@ USN_SOURCE_INFO_FLAGS = {
     0x00000004: "REPLICATION_MANAGEMENT",
     0x00000008: "CLIENT_REPLICATION_MANAGEMENT",
 }
+USN_LAYOUT_WARNINGS = frozenset({"record-length-not-8-byte-aligned", "v4-extent-size-too-small", "v4-extents-overrun-record"})
 USN_V2_LAYOUT = {
     "minimum_length": 60,
     "file_reference_offset": 8,
@@ -142,8 +156,46 @@ def usn_scan_cursor_window_profile(scan_metadata: Mapping[str, object]) -> dict[
     return profile
 
 
-def parse_usn_records(blob: bytes) -> list[dict[str, object]]:
-    return list(parse_usn_record_scan(blob)["records"])
+def scan_usn_journal(path: Path, prefix: bytes, start: int | None = None) -> tuple[bytes, dict[str, object]]:
+    """``(bytes read, scan)`` of the first part of a journal that holds data; offsets in the scan are those of the file.
+
+    ``prefix`` is the start of the file; ``start`` is the offset that an earlier call found.
+    """
+    blob = prefix
+    try:
+        if start is None:
+            start = _journal_data_offset(path, prefix)
+        if start:
+            with collection_index.open_content(path) as handle:
+                handle.seek(start)
+                blob = handle.read(NATIVE_SCAN_LIMIT)
+    except OSError:
+        start = 0
+    scan = parse_usn_record_scan(blob)
+    for item in (scan, *scan["records"]):
+        for name in USN_FILE_OFFSETS & item.keys():
+            if item[name] is not None:
+                item[name] += start
+    for record in scan["records"]:
+        for extent in record.get("v4_extents") or []:
+            extent["source_offset"] += start
+    scan["cursor_window_profile"] = usn_scan_cursor_window_profile(scan)
+    return blob, scan
+
+
+def _journal_data_offset(path: Path, prefix: bytes) -> int:
+    """Offset of the first page that is not all zeros."""
+    # WHY: Stream format: NTFS frees the start of $J, so an export begins with a hole of up to many GiB before the records.
+    if prefix[:USN_PAGE_SIZE].strip(b"\x00") or not prefix:
+        return 0
+    offset = 0
+    with collection_index.open_content(path) as handle:
+        while chunk := handle.read(NATIVE_SCAN_LIMIT):
+            found = _USN_NONZERO_BYTE.search(chunk)
+            if found is not None:
+                return (offset + found.start()) // USN_PAGE_SIZE * USN_PAGE_SIZE
+            offset += len(chunk)
+    return offset
 
 
 def parse_usn_record_scan(
@@ -161,8 +213,14 @@ def parse_usn_record_scan(
     offset = scan_start_offset
     skipped_bytes = 0
     partial_record_at_scan_end = False
+    in_step = True
     while offset + 60 <= scan_stop_offset:
         record = parse_usn_record_at(blob, offset)
+        if record is not None and not in_step and not _stands_alone(blob, record):
+            # WHY: Record format: inside a damaged record a security ID and the attribute SYSTEM read as the length and version of a
+            # v4 record, whose length would hide the intact records behind it.
+            record = None
+        in_step = record is not None
         if record is None:
             skipped_bytes += 1
             # A 4+ byte zero run cannot contain the start of a record
@@ -222,6 +280,17 @@ def parse_usn_record_scan(
     return scan_metadata
 
 
+def _stands_alone(blob: bytes, record: Mapping[str, object]) -> bool:
+    """Whether a record found while searching is a whole record: page padding, another record or the end follows it."""
+    if not record["validation_warnings"]:
+        return True
+    if USN_LAYOUT_WARNINGS.intersection(record["validation_warnings"]):
+        return False
+    offset = int(record["next_record_cursor"])
+    length = int_from(blob, offset, 4)
+    return not length or (60 <= length <= 65536 and (offset + 6 > len(blob) or int_from(blob, offset + 4, 2) in {2, 3, 4}))
+
+
 def parse_usn_record_at(blob: bytes, offset: int) -> dict[str, object] | None:
     length = int_from(blob, offset, 4)
     major = int_from(blob, offset + 4, 2)
@@ -251,7 +320,7 @@ def parse_usn_record_at(blob: bytes, offset: int) -> dict[str, object] | None:
         file_name = file_name_blob.decode("utf-16le")
         file_name_decode_status = "valid"
     except UnicodeDecodeError:
-        file_name = file_name_blob.decode("utf-16le", errors="ignore")
+        file_name = file_name_blob.decode("utf-16le", errors="replace")
         file_name_decode_status = "invalid-utf16"
     validation_warnings = usn_validation_warnings(
         length=length,
@@ -480,10 +549,9 @@ def decode_usn_file_reference(value: int, size: int) -> dict[str, object]:
             "record_number": decoded["record_number"],
             "sequence_number": decoded["sequence_number"],
         }
-    return {
-        "format": "file-id-128",
-        "hex": f"{value:032x}",
-    }
+    decoded_id: dict[str, object] = {"format": "file-id-128", "hex": f"{value:032x}"}
+    # WHY: Record format: on NTFS a FILE_ID_128 is the 64-bit file reference with zeros above it.
+    return {**decoded_id, **split_mft_reference(value)} if value < 1 << 64 else decoded_id
 
 
 def unknown_flag_mask(value: int, names: Mapping[int, str]) -> int:

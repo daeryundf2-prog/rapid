@@ -31,7 +31,8 @@ from .base import (
 
 MESSAGES = select(types={"mobile-message", "cloud-message", "kakaotalk-message", "messenger-message", "chat-message"})
 CHAT_TRANSFERS = select(types={"chat-attachment", "chat-contact"})
-_URL = re.compile(r"https?://[^\s<>\"']+", re.IGNORECASE)
+# WHY: chat evidence writes a link as "<https://host|label>", so "|" ends a URL directly after "<"; elsewhere it is part of the URL.
+_URL = re.compile(r"https?://(?:(?:(?<=<http://)|(?<=<https://))[^\s<>\"'|]+|(?<!<http://)(?<!<https://)[^\s<>\"']+)", re.IGNORECASE)
 DELETED_STATES = frozenset({"deleted", "recovered", "wal", "freelist", "free-page", "freepage", "journal", "unallocated", "carved"})
 OUTGOING = frozenset({"out", "outgoing", "sent", "send", "from_me", "1", "true", "발신"})
 

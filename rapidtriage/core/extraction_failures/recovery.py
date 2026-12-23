@@ -10,10 +10,13 @@ import re
 import subprocess
 import sys
 import unicodedata
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections import Counter
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+from .deleted_listing import SOURCE_FLS, write_deleted_log
+from .deleted_versions import deleted_log_rows, separate_deleted_versions
 from .fls_listing import FlsEntry, classify_listing_entry, iter_fls_listing
 from .listing_match import (
     ExtractedFile,
@@ -126,38 +129,42 @@ def gap_recovery_workers() -> int:
         return 4
 
 
-def exists_in_extraction(extract_dir: Path, relative_hint: str) -> bool:
+def exists_in_extraction(extract_dir: Path, relative_hint: str, size: int | None = None) -> bool:
     """Whether ``relative_hint`` exists under the extraction root.
 
     Lossy ``?`` components are matched as single-character wildcards against the
-    parent directory listing; extended-length paths avoid ``MAX_PATH``.
+    parent directory listing; extended-length paths avoid ``MAX_PATH``. A wildcard
+    also fits other files, so a lossy path counts only when the file has the listed ``size`` (if given).
     """
     parts = [part for part in relative_hint.split("/") if part]
     if not parts:
         return False
     if "?" not in relative_hint:
         return os.path.lexists(extended_length_path(extract_dir.joinpath(*parts)))
-    current = extended_length_path(extract_dir)
-    for index, part in enumerate(parts):
+    current = [extended_length_path(extract_dir)]
+    for part in parts:
         if "?" not in part:
-            nxt = os.path.join(current, part)
-            if not os.path.lexists(nxt):
-                return False
-            current = nxt
+            current = [path for path in (os.path.join(parent, part) for parent in current) if os.path.lexists(path)]
             continue
-        pattern = fnmatch.translate(part.replace("[", "[[]").casefold())
-        regex = re.compile(pattern)
-        try:
-            names = os.listdir(current)
-        except OSError:
-            return False
-        found = next((name for name in names if regex.match(unicodedata.normalize("NFC", name).casefold())), None)
-        if found is None:
-            return False
-        current = os.path.join(current, found)
-        if index == len(parts) - 1:
-            return True
-    return True
+        regex = re.compile(fnmatch.translate(part.replace("[", "[[]").casefold()))
+        found = []
+        for parent in current:
+            try:
+                names = os.listdir(parent)
+            except OSError:
+                continue
+            found.extend(
+                os.path.join(parent, name) for name in names if regex.match(unicodedata.normalize("NFC", name).casefold())
+            )
+        current = found
+    return any(size is None or _size_on_disk(path) == size for path in current)
+
+
+def _size_on_disk(path: str) -> int | None:
+    try:
+        return os.lstat(path).st_size
+    except OSError:
+        return None
 
 
 def extraction_path_too_long(extract_dir: Path, relative_hint: str) -> bool:
@@ -215,7 +222,9 @@ def select_long_path_targets(
             qualifies = prefixes.match(key) is not None
         if not qualifies:
             continue
-        if _needs_disk_check(check_disk, extracted_inodes, entry) and exists_in_extraction(extract_dir, entry.name_hint):
+        if _needs_disk_check(check_disk, extracted_inodes, entry) and exists_in_extraction(
+            extract_dir, entry.name_hint, entry.size
+        ):
             continue
         seen.add(entry.inode)
         targets.append(entry)
@@ -243,8 +252,22 @@ class PrefixSet:
         return None
 
 
-def _icat_command(image: Path | str, offset_sector: int, address: str) -> list[str]:
-    return ["icat", "-o", str(offset_sector), str(image), address]
+ImagePaths = Path | str | Sequence[Path]
+"""One image file, or the parts of a split one in order."""
+
+
+def _image_arguments(image: ImagePaths) -> list[str]:
+    return [str(image)] if isinstance(image, (str, Path)) else [str(part) for part in image]
+
+
+def _offset_arguments(offset_sector: int, sector_size: int) -> list[str]:
+    from ..e01.workflow_records import sector_offset_arguments
+
+    return sector_offset_arguments(offset_sector, sector_size)
+
+
+def _icat_command(image: ImagePaths, offset_sector: int, sector_size: int, address: str) -> list[str]:
+    return ["icat", *_offset_arguments(offset_sector, sector_size), *_image_arguments(image), address]
 
 
 def _recover_all(
@@ -260,8 +283,9 @@ def recover_long_path_files(
     targets: Sequence[FlsEntry],
     *,
     stage: Path,
-    image: Path | str,
+    image: ImagePaths,
     offset_sector: int,
+    sector_size: int = 512,
     stream_runner: StreamRunner,
     max_files: int = LONG_PATH_FALLBACK_MAX_FILES,
     max_bytes: int = LONG_PATH_FALLBACK_MAX_BYTES,
@@ -285,7 +309,7 @@ def recover_long_path_files(
 
     def recover(entry: FlsEntry) -> dict[str, object]:
         dest = long_dir / f"{entry.inode}.bin"
-        result = stream_runner(_icat_command(image, offset_sector, str(entry.inode)), dest)
+        result = stream_runner(_icat_command(image, offset_sector, sector_size, str(entry.inode)), dest)
         row: dict[str, object] = {
             "inode": entry.inode,
             "address": entry.address,
@@ -347,7 +371,9 @@ def build_zero_byte_listing(
         if extracted_inodes is not None and entry.inode in extracted_inodes:
             skipped_on_disk += 1
             continue
-        if _needs_disk_check(check_disk, extracted_inodes, entry) and exists_in_extraction(extract_dir, entry.name_hint):
+        if _needs_disk_check(check_disk, extracted_inodes, entry) and exists_in_extraction(
+            extract_dir, entry.name_hint, entry.size
+        ):
             skipped_on_disk += 1
             continue
         rows.append(
@@ -379,8 +405,9 @@ def recover_ads_streams(
     entries: Sequence[FlsEntry],
     *,
     stage: Path,
-    image: Path | str,
+    image: ImagePaths,
     offset_sector: int,
+    sector_size: int = 512,
     stream_runner: StreamRunner,
     max_stream_bytes: int = ADS_STREAM_MAX_BYTES,
     max_streams: int = ADS_MAX_STREAMS,
@@ -414,7 +441,7 @@ def recover_ads_streams(
             row["status"] = "skipped-no-attribute-id"
             return row
         dest = ads_dir / f"{entry.inode}-{entry.attr_type}-{entry.attr_id}.bin"
-        result = stream_runner(_icat_command(image, offset_sector, entry.address), dest)
+        result = stream_runner(_icat_command(image, offset_sector, sector_size, entry.address), dest)
         row["recovered_path"] = str(dest)
         try:
             size, sha256 = _hash_file(dest)
@@ -506,6 +533,21 @@ def _resolve_failure_inodes(failures: Sequence[dict[str, object]], entries: Sequ
             row["candidate_inodes"] = [entry.inode for entry in hits[:16]]
 
 
+def _metadata_failures(entries: Sequence[FlsEntry]) -> list[dict[str, object]]:
+    """Allocated file names whose metadata the listing could not read: neither content nor size is known."""
+    return [
+        {
+            "path": None,
+            "relative_path": _json_text(entry.name_hint),
+            "reason": "metadata-unavailable",
+            "inode": entry.inode,
+            "name_lossy": entry.name_lossy,
+        }
+        for entry in entries
+        if entry.meta_type == "-" and classify_listing_entry(entry) == "size-unknown"
+    ]
+
+
 def _write_failures(stage: Path, failures: Sequence[Mapping[str, object]]) -> None:
     _write_json(
         stage / EXTRACTION_FAILURES_NAME,
@@ -522,8 +564,9 @@ def run_extraction_gap_recovery(
     *,
     stage: Path,
     extract_dir: Path,
-    image: Path | str,
+    image: ImagePaths,
     offset_sector: int,
+    sector_size: int = 512,
     stream_runner: StreamRunner,
     tsk_stderr: str | None = None,
     reuse_listing: bool = False,
@@ -544,7 +587,7 @@ def run_extraction_gap_recovery(
 
     listing_path = stage / FLS_LISTING_NAME
     if not (reuse_listing and listing_path.is_file()):
-        fls_command = ["fls", "-r", "-p", "-l", "-z", "UTC", "-o", str(offset_sector), str(image)]
+        fls_command = ["fls", "-r", "-p", "-l", "-z", "UTC", *_offset_arguments(offset_sector, sector_size), *_image_arguments(image)]
         fls_result = stream_runner(fls_command, listing_path)
         commands.append({"purpose": "fls-coverage-listing", "command": list(fls_result.args), "returncode": fls_result.returncode,
                          "stderr_preview": str(fls_result.stderr or "")[:2000]})
@@ -564,11 +607,43 @@ def run_extraction_gap_recovery(
         cls = classify_listing_entry(entry)
         class_counts[cls] = class_counts.get(cls, 0) + 1
 
-    matches, unmatched = match_extracted_to_listing(iter_extracted_files(extract_dir), entries)
+    def read_file(entry: FlsEntry, target: Path) -> str:
+        result = stream_runner(_icat_command(image, offset_sector, sector_size, str(entry.inode)), target)
+        return "" if result.returncode == 0 else f"icat exit {result.returncode}"
+
+    separated = separate_deleted_versions(entries, extract_dir=extract_dir, read_file=read_file, workers=workers)
+    warnings.extend(separated.warnings)
+    set_apart: list[ExtractedFile] = []
+
+    def of_one_version() -> Iterator[ExtractedFile]:
+        for item in iter_extracted_files(extract_dir):
+            known = item.relative_path in separated.deleted or normalize_relative_key(item.relative_path) in separated.mixed
+            if known:
+                set_apart.append(item)
+            else:
+                yield item
+
+    matches, unmatched = match_extracted_to_listing(of_one_version(), entries)
+    unmatched += set_apart
+    deleted_content: Counter[str] = Counter()
+
+    def deleted_rows() -> Iterator[dict[str, object]]:
+        for row in deleted_log_rows(entries, unmatched, separated):
+            deleted_content[str(row["content"])] += 1
+            yield row
+
+    deleted_count = write_deleted_log(stage, SOURCE_FLS, deleted_rows())
     match_counts = write_extraction_inode_map(stage, matches, unmatched)
     extracted_inodes = {entry.inode for entry, _method in matches.values()}
 
     _resolve_failure_inodes(failures, entries)
+    without_metadata = _metadata_failures(entries)
+    if without_metadata:
+        failures.extend(without_metadata)
+        warnings.append(
+            f"{len(without_metadata)} listed file names have no readable metadata; size and content are unknown "
+            f"({EXTRACTION_FAILURES_NAME}, reason metadata-unavailable)"
+        )
     _write_failures(stage, failures)
 
     targets = select_long_path_targets(entries, extract_dir=extract_dir, failures=failures, extracted_inodes=extracted_inodes)
@@ -577,6 +652,7 @@ def run_extraction_gap_recovery(
         stage=stage,
         image=image,
         offset_sector=offset_sector,
+        sector_size=sector_size,
         stream_runner=stream_runner,
         max_files=long_path_max_files,
         max_bytes=long_path_max_bytes,
@@ -589,6 +665,7 @@ def run_extraction_gap_recovery(
         stage=stage,
         image=image,
         offset_sector=offset_sector,
+        sector_size=sector_size,
         stream_runner=stream_runner,
         max_stream_bytes=ads_max_stream_bytes,
         workers=workers,
@@ -598,7 +675,7 @@ def run_extraction_gap_recovery(
     commands.append(
         {
             "purpose": "icat-gap-recovery",
-            "command": ["icat", "-o", str(offset_sector), str(image), "<inode|inode-type-id>"],
+            "command": _icat_command(image, offset_sector, sector_size, "<inode|inode-type-id>"),
             "returncode": 0 if icat_failures == 0 else 1,
             "invocation_count": int(long_payload["attempted_count"]) + sum(
                 1 for row in ads_payload["streams"] if row.get("recovered_path")
@@ -616,6 +693,12 @@ def run_extraction_gap_recovery(
             "long_path": {key: long_payload[key] for key in ("target_count", "attempted_count", "recovered_count", "recovered_bytes", "failed_count")},
             "zero_byte": {"count": zero_payload["count"], "skipped_present_on_disk": zero_payload["skipped_present_on_disk"]},
             "ads": {key: ads_payload[key] for key in ("stream_count", "recovered_count", "zone_identifier_count", "skipped_size_cap_count")},
+            "deleted_files": {
+                "count": deleted_count,
+                "content_counts": dict(deleted_content),
+                "separated_path_count": separated.rewritten,
+                "unseparated_path_count": len(separated.mixed),
+            },
             "outputs": {
                 "extraction_failures": str(stage / EXTRACTION_FAILURES_NAME),
                 "inode_map": str(stage / EXTRACTION_INODE_MAP_NAME),

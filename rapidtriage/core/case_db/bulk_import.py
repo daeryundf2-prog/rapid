@@ -23,7 +23,6 @@ path; only the artifact storage layout differs.
 from __future__ import annotations
 
 import contextlib
-import itertools
 import json
 import queue
 import sqlite3
@@ -135,24 +134,38 @@ def _threaded(
         pool.shutdown(cancel_futures=True)
 
 
-def _prepared_artifacts(
-    outputs: Mapping[str, object],
-    file_id_for: Callable[[str], int | None],
-) -> Iterator[tuple[object, ...]]:
-    """Per-row values of the run's artifact outputs, in import order."""
-    encode = json.JSONEncoder(ensure_ascii=False, sort_keys=True, default=str).encode
+def iter_artifact_views(
+    outputs: Mapping[str, object], on_unread: Callable[[str], None]
+) -> Iterator[tuple[str, int, Mapping[str, object], dict[str, object]]]:
+    """``(output name, row index, row, varying row)`` of every artifact output, in import order.
+
+    ``on_unread`` gets the name of an output that is missing or stops being readable; the rows
+    before the damage and the other outputs still come.
+    """
     for output_name, raw_path in sorted(outputs.items()):
         name = str(output_name)
         if not name.startswith("artifacts_"):
             continue
+        path = Path(str(raw_path))
+        if not path.is_file():
+            on_unread(name)
+            continue
         try:
-            views = iter_artifact_output_row_views(Path(str(raw_path)))
-            first = next(views, None)
+            for row_index, row, varying_row in iter_artifact_output_row_views(path):
+                yield name, int(row_index), row, varying_row
         except (OSError, ValueError):
-            continue
-        if first is None:
-            continue
-        for row_index, row, varying_row in itertools.chain((first,), views):
+            on_unread(name)
+
+
+def _prepared_artifacts(
+    outputs: Mapping[str, object],
+    file_id_for: Callable[[str], int | None],
+    on_unread: Callable[[str], None],
+) -> Iterator[tuple[object, ...]]:
+    """Per-row values of the run's artifact outputs, in import order."""
+    encode = json.JSONEncoder(ensure_ascii=False, sort_keys=True, default=str).encode
+    with contextlib.closing(iter_artifact_views(outputs, on_unread)) as views:
+        for name, row_index, row, varying_row in views:
             artifact_type = str(row.get("artifact_type") or name.removeprefix("artifacts_"))
             details = artifact_details(row)
             title = artifact_title(row)
@@ -197,6 +210,7 @@ def bulk_import_run_artifacts(
     outputs: Mapping[str, object],
     file_id_for: Callable[[str], int | None],
     artifact_ids: dict[tuple[str, int], int],
+    on_unread: Callable[[str], None],
     parallel_index: ParallelTextIndex | None = None,
     batch_rows: int = BULK_IMPORT_BATCH_ROWS,
     on_rows: Callable[[int], None] | None = None,
@@ -210,7 +224,8 @@ def bulk_import_run_artifacts(
     next_id = next_autoincrement_id(connection, "artifact")
     count = 0
     connection.execute("DROP TRIGGER IF EXISTS artifact_fts_ai")
-    for batch in _threaded(_prepared_artifacts(outputs, file_id_for), batch_rows=batch_rows, finish=_encoded_artifacts):
+    prepared = _prepared_artifacts(outputs, file_id_for, on_unread)
+    for batch in _threaded(prepared, batch_rows=batch_rows, finish=_encoded_artifacts):
         rows = []
         fts_rows = []
         for (

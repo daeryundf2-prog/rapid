@@ -2,10 +2,15 @@
 
 from __future__ import annotations
 
+import lzma
+import struct
 import zipfile
 import zlib
 
 MAX_DECOMPRESSED_STREAM_BYTES = 64 * 1024 * 1024
+# WHY: reading one ZIP member raises its codec's own error for damaged data, RuntimeError for an encrypted member or an
+# unsupported compression method, and struct.error for a cut local header; only a bad CRC is BadZipFile.
+ZIP_MEMBER_ERRORS = (KeyError, OSError, EOFError, RuntimeError, ValueError, struct.error, zipfile.BadZipFile, zlib.error, lzma.LZMAError)
 
 
 class TextTooLarge(ValueError):
@@ -13,7 +18,7 @@ class TextTooLarge(ValueError):
 
 
 def read_zip_member(archive: zipfile.ZipFile, name: str, limit: int = MAX_DECOMPRESSED_STREAM_BYTES) -> bytes:
-    """One whole member; ``TextTooLarge`` when it holds more than ``limit`` bytes."""
+    """One whole member; ``TextTooLarge`` (one of ``ZIP_MEMBER_ERRORS``) when it holds more than ``limit`` bytes."""
     info = archive.getinfo(name)
     # WHY: zipfile returns no more than the size in the ZIP directory format, so that size bounds the read.
     if info.file_size > limit:

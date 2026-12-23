@@ -1,11 +1,12 @@
 import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DEFAULT_SEARCH_OPTIONS, searchQueryString } from "../../api/keywordPacks";
-import { DeleteCaseDialog } from "./CasePicker";
+import { CasePicker, DeleteCaseDialog } from "./CasePicker";
 import { buildCaseCommands } from "./commands";
 import { useCaseDialogs } from "./dialogs";
 import { NO_CANDIDATES_REASON } from "./exports";
 import { ImportDialog } from "./ImportDialog";
+import { RemoveCaseDialog } from "./RemoveCaseDialog";
 import { ReportDialog } from "./ReportDialog";
 import { RunDialog } from "./RunDialog";
 import { buildRunBody, DEFAULT_RUN_FORM, validateRunForm } from "./runForm";
@@ -226,6 +227,59 @@ describe("DeleteCaseDialog", () => {
     fireEvent.click(screen.getByRole("button", { name: "삭제" }));
     await waitFor(() => expect(onClose).toHaveBeenCalled());
     expect(calls[0]).toMatchObject({ method: "DELETE", url: "/api/runs/r9" });
+  });
+});
+
+describe("RemoveCaseDialog", () => {
+  const item = {
+    case_id: "case-1",
+    case_number: "2026-001",
+    name: "합성",
+    note_count: 2,
+    evidence: [
+      {
+        citation_id: "E1",
+        evidence_number: "1",
+        display_name: "disk",
+        path: "D:/evidence/disk.e01",
+        runs: [{ run_id: "r1", exists: true, status: "completed", output_dir: "D:/out/run1" }],
+      },
+    ],
+  };
+
+  it("names the evidence and result folders that stay, then removes only the case", async () => {
+    const { calls } = mockFetch({
+      "GET /api/cases": { cases: [item] },
+      "DELETE /api/cases/case-1": { command: "case.remove" },
+    });
+    const onClose = vi.fn();
+    renderWithQuery(<RemoveCaseDialog caseId="case-1" onClose={onClose} />);
+    const kept = await screen.findByTestId("case-kept");
+    expect(kept.textContent).toContain("D:/evidence/disk.e01");
+    expect(kept.textContent).toContain("D:/out/run1");
+    expect(calls.filter((call) => call.method === "DELETE")).toHaveLength(0);
+    fireEvent.click(screen.getByTestId("case-remove-confirm"));
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    const deleted = calls.filter((call) => call.method === "DELETE").map((call) => call.url);
+    expect(deleted).toHaveLength(1);
+    expect(deleted[0]).toMatch(/^\/api\/cases\/case-1/);
+  });
+
+  it("offers it per case in the picker, not while one of its runs is going", async () => {
+    const active = {
+      ...item,
+      case_id: "case-2",
+      case_number: "2026-002",
+      evidence: [{ ...item.evidence[0], runs: [{ run_id: "r2", exists: true, status: "running" }] }],
+    };
+    mockFetch({ "GET /api/cases": { cases: [item, active] }, "GET /api/runs": { runs: [] } });
+    renderWithQuery(<CasePicker currentRunId={null} onClose={() => undefined} />);
+    const free = await screen.findByRole("button", { name: "케이스 2026-001 지우기" });
+    expect(free.getAttribute("aria-disabled")).toBeNull();
+    const busy = screen.getByRole("button", { name: "케이스 2026-002 지우기" });
+    expect(busy.getAttribute("aria-disabled")).toBe("true");
+    fireEvent.click(free);
+    expect(useCaseDialogs.getState()).toMatchObject({ open: "case-remove", target: { caseId: "case-1" } });
   });
 });
 

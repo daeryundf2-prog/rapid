@@ -169,12 +169,13 @@ def fold_case(text: str) -> str:
     return text.lower()
 
 
-def first_non_environment_index(term: str, text: str, folded: str) -> int:
-    """First case-insensitive index of the lower-case ASCII ``term`` in ``text`` outside an environment-block
-    entry; ``folded`` is ``fold_case(text)``."""
+def first_non_environment_index(term: str, text: str, folded: str, start: int, end: int) -> int:
+    """First case-insensitive index in ``text[start:end]`` of the lower-case ASCII ``term`` outside an
+    environment-block entry; the term may end after ``end``. ``folded`` is ``fold_case(text)``.
+    """
     index = folded.find(term)
-    while index >= 0:
-        if not is_environment_block_value(text, index):
+    while 0 <= index < end:
+        if index >= start and not is_environment_block_value(text, index):
             return index
         index = folded.find(term, index + len(term))
     return -1
@@ -238,8 +239,11 @@ def collect_environment_pivots(
     data_offset: int,
     pivots: list[dict[str, object]],
     seen: set[tuple[str, str, int]],
+    owned: tuple[int, int],
 ) -> None:
     for match in ENVIRONMENT_ANSI_RE.finditer(data):
+        if not owned[0] <= data_offset + match.start() < owned[1]:
+            continue
         raw = match.group(2)
         for encoding in ("utf-8", "cp949"):
             try:

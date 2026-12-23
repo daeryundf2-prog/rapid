@@ -1,4 +1,4 @@
-import { firstOf, fromNested } from "./fieldValues";
+import { fromNested } from "./fieldValues";
 import { type FieldDef, t } from "./model";
 
 export const LNK_CORE: FieldDef[] = [
@@ -29,40 +29,34 @@ export const LNK_CORE: FieldDef[] = [
   },
   { key: ["hostname"], label: "호스트 이름" },
   {
-    key: ["droid_volume_id"],
+    key: ["droid_volume_identifier"],
     label: "Droid 볼륨 ID",
     format: "mono",
-    derive: firstOf(fromNested("tracker_data.droid_volume_id"), fromNested("tracker_data.volume_droid")),
+    derive: fromNested("tracker_data.droid_volume_identifier"),
   },
   {
-    key: ["droid_file_id"],
+    key: ["droid_file_identifier"],
     label: "Droid 파일 ID",
     format: "mono",
-    derive: firstOf(fromNested("tracker_data.droid_file_id"), fromNested("tracker_data.file_droid")),
+    derive: fromNested("tracker_data.droid_file_identifier"),
   },
   {
-    key: ["birth_droid_volume_id"],
+    key: ["birth_droid_volume_identifier"],
     label: "최초 Droid 볼륨 ID",
     format: "mono",
-    derive: firstOf(
-      fromNested("tracker_data.birth_droid_volume_id"),
-      fromNested("tracker_data.birth_volume_droid"),
-    ),
+    derive: fromNested("tracker_data.birth_droid_volume_identifier"),
   },
   {
-    key: ["birth_droid_file_id"],
+    key: ["birth_droid_file_identifier"],
     label: "최초 Droid 파일 ID",
     format: "mono",
-    derive: firstOf(
-      fromNested("tracker_data.birth_droid_file_id"),
-      fromNested("tracker_data.birth_file_droid"),
-    ),
+    derive: fromNested("tracker_data.birth_droid_file_identifier"),
   },
   {
     key: ["tracker_droid_file_mac_address", "mac_address"],
     label: "MAC 주소(Droid)",
     format: "mono",
-    derive: fromNested("tracker_data.mac_address"),
+    derive: fromNested("tracker_data.droid_file_mac_address"),
   },
   { key: ["known_folder_ids"], label: "알려진 폴더" },
   { key: ["environment_target"], label: "환경 변수 대상", format: "path" },
@@ -153,7 +147,7 @@ export const THUMBCACHE_CORE: FieldDef[] = [
 export const RDP_CORE: FieldDef[] = [
   { key: ["destination", "server", "host", "address"], label: "대상 서버", format: "mono" },
   { key: ["username_hint", "user_name", "username"], label: "사용자 이름" },
-  { key: ["mru_position", "mru_index"], label: "MRU 순서", format: "number" },
+  { key: ["mru_position"], label: "MRU 순서", format: "number" },
   { key: ["user", "user_hive_scope"], label: "사용자 프로필" },
   t(["key_last_written_at", "last_written_at", "timestamp", "modified_at"], "마지막 기록", "last-written"),
 ];

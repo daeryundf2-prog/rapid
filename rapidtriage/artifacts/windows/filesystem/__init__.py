@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import os
-import subprocess
 import tempfile
 
 from ....core import collection_index
@@ -12,7 +11,6 @@ from ....core.provider_progress import PROVIDER_SCAN_REPORT_EVERY
 from ..._shared import iter_csv_rows
 from ..._walk import sorted_evidence_files
 from .ads import (
-    ADS_ROOT_ENV,
     ads_stream_family,
     collect_ads_stream_artifacts,
     collect_native_ads_stream_artifacts,
@@ -33,6 +31,7 @@ from .indx import (
 )
 from .mft_attributes import (
     decode_mft_runlist,
+    mft_data_size,
     parse_file_name_attribute,
     parse_mft_attribute,
     parse_standard_information,
@@ -42,8 +41,9 @@ from .mft_paths import (
     mft_bounded_path_cache_profile,
     mft_preferred_file_name_entry,
     resolve_mft_bounded_path,
+    same_mft_generation,
 )
-from .mft_records import parse_mft_record_headers
+from .mft_records import parse_mft_record_headers, unreadable_mft_slots
 from .mft_rows import build_mft_inventory_record, build_native_mft_record
 from .mft_timestamps import mft_timestamp_stomping_analysis
 from .provider import WindowsFilesystemProvider, collect_native_ntfs_artifacts
@@ -91,10 +91,14 @@ from .usn_replay import (
     usn_timeline_review_candidates,
 )
 from .usn_rows import build_native_usn_record, usn_recovery_record
-from .values import FILETIME_OUT_OF_RANGE_ISO, extract_utf16_strings, filetime_to_iso
+from .values import (
+    FILETIME_OUT_OF_RANGE_ISO,
+    extract_utf16_strings,
+    filetime_to_iso,
+    split_mft_reference,
+)
 
 __all__ = [
-    "ADS_ROOT_ENV",
     "CONTENT_KIND_LABELS_KO",
     "CONTENT_MAGIC_RULES",
     "FILETIME_OUT_OF_RANGE_ISO",
@@ -141,6 +145,7 @@ __all__ = [
     "load_native_ntfs_parser",
     "looks_like_text",
     "mft_bounded_path_cache_profile",
+    "mft_data_size",
     "mft_preferred_file_name_entry",
     "mft_timestamp_stomping_analysis",
     "ntfs_core_accuracy_gates",
@@ -154,11 +159,13 @@ __all__ = [
     "parse_zone_identifier",
     "read_prefix",
     "resolve_mft_bounded_path",
+    "same_mft_generation",
     "signature_mismatch_class",
     "sniff_content_kind",
     "sorted_evidence_files",
-    "subprocess",
+    "split_mft_reference",
     "tempfile",
+    "unreadable_mft_slots",
     "usn_bounded_mft_path_correlation",
     "usn_bounded_mft_replay_preview",
     "usn_bounded_state_replay_preview",

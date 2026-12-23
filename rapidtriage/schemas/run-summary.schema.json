@@ -1199,6 +1199,15 @@
                   "string",
                   "null"
                 ]
+              },
+              "fs_timezone": {
+                "type": "string"
+              },
+              "is_deleted": {
+                "type": "boolean"
+              },
+              "original_path": {
+                "type": "string"
               }
             }
           }
@@ -1247,6 +1256,15 @@
                   "string",
                   "null"
                 ]
+              },
+              "fs_timezone": {
+                "type": "string"
+              },
+              "is_deleted": {
+                "type": "boolean"
+              },
+              "original_path": {
+                "type": "string"
               }
             }
           }
@@ -1295,6 +1313,15 @@
                   "string",
                   "null"
                 ]
+              },
+              "fs_timezone": {
+                "type": "string"
+              },
+              "is_deleted": {
+                "type": "boolean"
+              },
+              "original_path": {
+                "type": "string"
               }
             }
           }
@@ -1318,6 +1345,25 @@
         },
         "rule_count": {
           "type": "integer"
+        },
+        "skipped_rules": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "rule",
+              "reason"
+            ],
+            "properties": {
+              "rule": {
+                "type": "string"
+              },
+              "reason": {
+                "type": "string"
+              }
+            }
+          }
         }
       }
     },

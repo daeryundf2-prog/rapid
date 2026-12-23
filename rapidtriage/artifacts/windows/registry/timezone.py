@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import struct
 from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 
@@ -10,7 +11,7 @@ from ....core.models import ArtifactRecord
 from ..registry_depth import iter_export_keys, read_export_lines
 from .constants import PARSER_VERSION, PROVIDER_NAME
 from .hive_rows import NativeHiveRowContext
-from .values import registry_signed_dword, registry_text
+from .values import registry_int, registry_signed_dword, registry_text
 
 TIMEZONE_EXPORT_KEY_PATTERN = re.compile(
     r"\\(?P<control_set>ControlSet\d{3}|CurrentControlSet)\\Control\\TimeZoneInformation$", re.IGNORECASE
@@ -63,7 +64,7 @@ def timezone_fields(values: Mapping[str, object]) -> dict[str, object]:
         "daylight_bias_minutes": registry_signed_dword(values.get("DaylightBias")),
         "standard_start": timezone_transition_rule(values.get("StandardStart")),
         "daylight_start": timezone_transition_rule(values.get("DaylightStart")),
-        "dynamic_daylight_time_disabled": values.get("DynamicDaylightTimeDisabled"),
+        "dynamic_daylight_time_disabled": registry_int(values.get("DynamicDaylightTimeDisabled")),
         "utc_offset": utc_offset,
         "utc_offset_minutes": offset_minutes,
         "bias_semantics": "Bias = UTC − 현지시각(분). UTC 오프셋은 −ActiveTimeBias(없으면 −Bias)",
@@ -71,13 +72,15 @@ def timezone_fields(values: Mapping[str, object]) -> dict[str, object]:
 
 
 def timezone_transition_rule(raw: object) -> dict[str, object] | None:
-    """``StandardStart``/``DaylightStart`` SYSTEMTIME as a DST transition rule; ``None`` = no DST.
+    """``StandardStart``/``DaylightStart`` TIME_FIELDS as a DST transition rule; ``None`` = no DST.
 
-    With ``year`` 0 the rule recurs yearly and ``day`` is the week of the month (5 = last).
+    The kernel stores the fields of RTL_TIME_ZONE_INFORMATION (year, month, day, hour, minute, second,
+    milliseconds, weekday), not the SYSTEMTIME of the ``TZI`` values. With ``year`` 0 the rule recurs
+    yearly and ``day`` is the week of the month (5 = last).
     """
     if not isinstance(raw, (bytes, bytearray)) or len(raw) < 16:
         return None
-    year, month, day_of_week, day, hour, minute = (int.from_bytes(raw[index : index + 2], "little") for index in range(0, 12, 2))
+    year, month, day, hour, minute, _second, _milliseconds, day_of_week = struct.unpack_from("<8H", raw)
     if not 1 <= month <= 12:
         return None
     return {

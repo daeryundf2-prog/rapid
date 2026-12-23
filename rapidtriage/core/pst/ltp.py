@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 import struct
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 
-from .errors import VALUE_UNREADABLE, PstError
+from .errors import VALUE_UNREADABLE, ProblemLog, PstError
 from .ndb import DataTree, Node, NodeDatabase, SubnodeTree
 from .strings import CodePage
 
@@ -92,10 +92,10 @@ class Heap:
 
 
 class Values:
-    """Typed readers over ``find``: the property accessors shared by property contexts and table rows."""
+    """Typed readers over ``find``: the property accessors of property contexts, table rows and .msg storages."""
 
-    def __init__(self, ndb: NodeDatabase, where: str, code_page: CodePage) -> None:
-        self._ndb = ndb
+    def __init__(self, problems: ProblemLog, where: str, code_page: CodePage) -> None:
+        self.problems = problems
         self.where = where
         self.code_page = code_page
         self.text_codecs: set[str] = set()
@@ -109,7 +109,7 @@ class Values:
         try:
             return self.find(prop)
         except PstError as exc:
-            self._ndb.problems.note(VALUE_UNREADABLE, f"{self.where} 속성 0x{prop:04X}: {exc}")
+            self.problems.note(VALUE_UNREADABLE, f"{self.where} 속성 0x{prop:04X}: {exc}")
             return None
 
     def integer(self, prop: int, default: int = 0) -> int:
@@ -120,6 +120,10 @@ class Values:
 
     def boolean(self, prop: int) -> bool:
         return self.integer(prop) != 0
+
+    def real(self, prop: int) -> float | None:
+        found = self.raw(prop)
+        return struct.unpack("<d", found[1])[0] if found is not None and found[0] == FLOAT64 and len(found[1]) == 8 else None
 
     def filetime(self, prop: int) -> int:
         found = self.raw(prop)
@@ -165,19 +169,10 @@ def split_multiple(data: bytes) -> list[bytes]:
     return [data[start:end] for start, end in zip(offsets, offsets[1:]) if start <= end <= len(data)]
 
 
-class PropertyContext(Values):
-    """The properties of a node ([MS-PST] 2.3.3)."""
+class Properties(Values):
+    """Values that know which properties they hold: ``_entries`` maps a property id to its type and stored value."""
 
-    def __init__(self, ndb: NodeDatabase, node: Node, where: str, code_page: CodePage = CodePage()) -> None:
-        super().__init__(ndb, where, code_page)
-        self.node = node
-        self.subnodes = SubnodeTree(ndb, node.subnode_bid)
-        self._heap = Heap(ndb, node, CLIENT_PROPERTIES)
-        self._entries = {
-            int.from_bytes(key, "little"): (int.from_bytes(value[:2], "little"), value[2:6])
-            for key, value in self._heap.records(self._heap.root)
-            if len(key) == 2 and len(value) == 6
-        }
+    _entries: Mapping[int, tuple[int, object]]
 
     def __contains__(self, prop: int) -> bool:
         return prop in self._entries
@@ -187,6 +182,22 @@ class PropertyContext(Values):
         for prop, (kind, _stored) in self._entries.items():
             if kind & ~MULTIPLE in (STRING8, UNICODE_STRING):
                 yield from self.texts(prop)
+
+
+class PropertyContext(Properties):
+    """The properties of a node ([MS-PST] 2.3.3)."""
+
+    def __init__(self, ndb: NodeDatabase, node: Node, where: str, code_page: CodePage = CodePage()) -> None:
+        super().__init__(ndb.problems, where, code_page)
+        self._ndb = ndb
+        self.node = node
+        self.subnodes = SubnodeTree(ndb, node.subnode_bid)
+        self._heap = Heap(ndb, node, CLIENT_PROPERTIES)
+        self._entries = {
+            int.from_bytes(key, "little"): (int.from_bytes(value[:2], "little"), value[2:6])
+            for key, value in self._heap.records(self._heap.root)
+            if len(key) == 2 and len(value) == 6
+        }
 
     def find(self, prop: int) -> tuple[int, bytes] | None:
         entry = self._entries.get(prop)
@@ -232,7 +243,7 @@ class TableRow(Values):
     """One row of a table context; only the columns whose existence bit is set have a value."""
 
     def __init__(self, table: TableContext, row_id: int, data: bytes) -> None:
-        super().__init__(table.ndb, f"{table.where} 행 0x{row_id:X}", table.code_page)
+        super().__init__(table.ndb.problems, f"{table.where} 행 0x{row_id:X}", table.code_page)
         self.row_id = row_id
         self._table = table
         self._data = data

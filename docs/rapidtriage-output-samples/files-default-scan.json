@@ -689,6 +689,7 @@
       ".msg",
       ".msi",
       ".ocx",
+      ".oft",
       ".pdf",
       ".pf",
       ".png",
@@ -728,7 +729,7 @@
       "skip_counts": {}
     },
     "profile": "file-signature-mismatch-v1",
-    "profile_hash": "0e684bb6292dcef3c22ba712f5f76c7463f8b967852ccf372ba572acfd5adee5",
+    "profile_hash": "21bbf071faf59a98831f716c4dc474cd82def7b199788f16647f72e69aaa34c3",
     "profile_version": "file-signature-mismatch-v2",
     "read_error_count": 0,
     "signature_table": "rapidtriage.artifacts.windows.filesystem",

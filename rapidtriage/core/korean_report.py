@@ -15,7 +15,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from datetime import datetime, timezone
 
-from .report_markdown import markdown_code, markdown_table, markdown_text
+from .report_markdown import markdown_code, markdown_line, markdown_table, markdown_text
 from .report_run_record import (
     IMAGE_SOURCE_TYPES,
     UNKNOWN,
@@ -139,6 +139,9 @@ def _limitation_lines(
     lines = [f"- {line}." for line in validation]
     if not mapping(run_summary.get("validation")):
         lines.append("- 이 실행 기록에는 파서별 검증 결과가 없음. 어느 파서가 독립 도구와 대조됐는지 이 문서만으로 알 수 없음.")
+    issues = mapping(mapping(run_summary.get("summary")).get("counts")).get("validation_issues")
+    if isinstance(issues, int) and issues:
+        lines.append(f"- 실행 기록에 단계 경고와 파서 오류가 모두 {issues:,}건 있음. 해당 단계의 결과는 빠진 것이 있을 수 있음.")
     lines.append("- 다른 포렌식 도구와 교차 검증한 기록은 이 문서의 입력 자료에 없음. 교차 검증을 했다면 감정인이 결과를 첨부해야 함.")
     steps = rows(run_summary.get("steps"))
     if not steps:
@@ -225,11 +228,11 @@ def build_korean_expert_report(
     lines: list[str] = [
         "# 감 정 서",
         "",
-        f"- 사건번호: {markdown_text(case_number)}",
-        f"- 사건명: {markdown_text(case_title)}",
-        f"- 감정인: {markdown_text(_text(metadata.get('investigator')))}",
-        f"- 감정기관: {markdown_text(_text(metadata.get('organization')))}",
-        f"- 의뢰기관: {markdown_text(_text(metadata.get('requester')))}",
+        f"- 사건번호: {markdown_line(case_number)}",
+        f"- 사건명: {markdown_line(case_title)}",
+        f"- 감정인: {markdown_line(_text(metadata.get('investigator')))}",
+        f"- 감정기관: {markdown_line(_text(metadata.get('organization')))}",
+        f"- 의뢰기관: {markdown_line(_text(metadata.get('requester')))}",
         f"- 작성일시: {markdown_text(generated_at)}",
         "",
         "> 본 문서는 분석 도구 산출물을 바탕으로 한 감정서 **초안**이다. "

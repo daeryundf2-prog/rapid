@@ -46,6 +46,7 @@ from .output_rows import (
     payload_record_count,
     payload_row_kernels,
     read_artifact_output_head,
+    read_payload_record,
     resolve_records_path,
 )
 from .streaming import (
@@ -81,5 +82,6 @@ __all__ = [
     "payload_record_count",
     "payload_row_kernels",
     "read_artifact_output_head",
+    "read_payload_record",
     "resolve_records_path",
 ]

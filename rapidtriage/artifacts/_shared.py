@@ -6,17 +6,21 @@ Each function keeps the exact behavior of the copies it replaced
 
 from __future__ import annotations
 
+import bz2
 import csv
 import datetime as dt
 import errno
+import gzip
 import hashlib
 import io
 import json
+import lzma
 import mmap
 import re
 import shutil
 import sqlite3
 import tempfile
+import zlib
 from collections import Counter
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
@@ -32,6 +36,8 @@ SNAPSHOT_MEMORY_LIMIT = 16 * 1024 * 1024
 # WHY: with no temporary directory outside the evidence root, larger evidence bytes stay in memory up to this cap.
 SNAPSHOT_NO_SCRATCH_MEMORY_LIMIT = 64 * 1024 * 1024
 FILETIME_EPOCH = dt.datetime(1601, 1, 1, tzinfo=dt.timezone.utc)
+# WHY: cells beyond the header row are evidence too; csv's own key for them (None) breaks sorted JSON output.
+CSV_EXTRA_FIELDS_KEY = "csv_extra_fields"
 
 
 def file_hashes(path: Path) -> dict[str, str]:
@@ -262,6 +268,18 @@ def unreadable_source_record(provider: str, path: Path, exc: OSError) -> Artifac
     )
 
 
+def unpacked_prefix(stream: gzip.GzipFile | bz2.BZ2File | lzma.LZMAFile, limit: int) -> tuple[bytes, str]:
+    """Up to ``limit`` bytes of a compressed file and why the rest could not be read (a damaged end keeps its start)."""
+    data = bytearray()
+    try:
+        # WHY: read1() hands over what is unpacked before it raises, so a damaged end costs no evidence before it.
+        while len(data) < limit and (chunk := stream.read1(min(65536, limit - len(data)))):
+            data += chunk
+    except (OSError, EOFError, zlib.error, lzma.LZMAError) as exc:
+        return bytes(data), f"{type(exc).__name__}: {exc}"
+    return bytes(data), ""
+
+
 def read_prefix(path: Path, limit: int) -> bytes:
     try:
         with path.open("rb") as handle:
@@ -316,6 +334,7 @@ def counter_items(counter: Counter[str], limit: int = 25) -> list[dict[str, obje
 
 
 def parse_hex_bytes(value: str) -> bytes:
+    """Octets of a ``.reg`` hex literal, ``b""`` when one of them is not a byte."""
     items = []
     for item in value.replace("\\", "").replace("\n", "").split(","):
         item = item.strip()
@@ -325,7 +344,7 @@ def parse_hex_bytes(value: str) -> bytes:
             items.append(int(item, 16))
         except ValueError:
             return b""
-    return bytes(items)
+    return bytes(items) if all(0 <= item <= 0xFF for item in items) else b""
 
 
 def mapping_field(row: Mapping[str, object], key: str) -> Mapping[str, object]:
@@ -446,10 +465,71 @@ def local_name(tag: str) -> str:
     return tag.rsplit("}", 1)[-1]
 
 
+# WHY: evidence paths name the LINE messenger "jp.naver.line" or "group.com.linecorp.line"; "timeline" and "online" are other words.
+LINE_APP_NAME_RE = re.compile(r"(?<![a-z])line(?:corp)?(?![a-z])")
+
+
+def portable_iso_text(text: str) -> str:
+    """ISO time text in the form ``datetime.fromisoformat`` reads on every supported Python.
+
+    Python 3.10 reads only 3 or 6 fraction digits and only ``+HH:MM`` offsets, so ``.1Z`` and ``+0900`` were
+    no times there; digits past the microsecond are dropped.
+    """
+    text = re.sub(r"[.,](\d{1,6})\d*", lambda match: f".{match[1]:0<6}", text, count=1)
+    return re.sub(r"(:\d{2}(?:\.\d{6})?[+-]\d{2})(\d{2})?$", lambda match: f"{match[1]}:{match[2] or '00'}", text)
+
+
+WEBKIT_UNIX_EPOCH = 11_644_473_600_000_000
+UNIX_2100_MICROSECONDS = 4_102_444_800_000_000
+
+
+def normalize_timestamp(value: object) -> str:
+    """Time cell of an app or cloud export as ISO text; the zone stays as written and unreadable text stays verbatim."""
+    text = optional_text(value)
+    if not text:
+        return ""
+    if len(text) in {8, 14} and text.isascii() and text.isdigit() and text.startswith(("19", "20")):
+        # WHY: read as epoch seconds or microseconds, a compact calendar timestamp always becomes a day in August 1970.
+        clock = f"T{text[8:10]}:{text[10:12]}:{text[12:]}" if len(text) == 14 else ""
+        try:
+            return dt.datetime.fromisoformat(f"{text[:4]}-{text[4:6]}-{text[6:8]}{clock}").isoformat()
+        except ValueError:
+            return text
+    if text.isdigit():
+        try:
+            timestamp = int(text)
+            if timestamp >= WEBKIT_UNIX_EPOCH:
+                # WHY: Chromium's base::Time counts microseconds since 1601; as a Unix timestamp the value is after 2338.
+                timestamp -= WEBKIT_UNIX_EPOCH
+                if timestamp >= UNIX_2100_MICROSECONDS:
+                    return text
+                elapsed = dt.timedelta(microseconds=timestamp)
+            elif timestamp > 10_000_000_000_000:
+                elapsed = dt.timedelta(microseconds=timestamp)
+            elif timestamp > 10_000_000_000:
+                elapsed = dt.timedelta(milliseconds=timestamp)
+            else:
+                elapsed = dt.timedelta(seconds=timestamp)
+            return (dt.datetime(1970, 1, 1, tzinfo=dt.timezone.utc) + elapsed).isoformat()
+        except (OverflowError, ValueError):
+            # WHY: a raw timestamp on another epoch (chat.db nanoseconds since 2001) must keep its
+            # evidence row and the rest of the export; it stays verbatim like an unparsed date string.
+            return text
+    if re.fullmatch(r"\d{9,10}\.\d{1,9}", text):
+        # WHY: Slack writes a message timestamp as epoch seconds with a decimal fraction.
+        seconds, fraction = text.split(".")
+        elapsed = dt.timedelta(seconds=int(seconds), microseconds=int(f"{fraction[:6]:0<6}"))
+        return (dt.datetime(1970, 1, 1, tzinfo=dt.timezone.utc) + elapsed).isoformat()
+    try:
+        return dt.datetime.fromisoformat(portable_iso_text(text.replace("Z", "+00:00"))).isoformat()
+    except ValueError:
+        return text
+
+
 def iter_csv_rows(path: Path) -> Iterable[Mapping[str, object]]:
     try:
         with path.open("r", encoding="utf-8-sig", newline="") as handle:
-            yield from csv.DictReader(handle)
+            yield from csv.DictReader(handle, restkey=CSV_EXTRA_FIELDS_KEY)
     except (OSError, UnicodeError, csv.Error):
         return
 

@@ -36,131 +36,65 @@ def build_search_content_candidates(pivots: Mapping[str, object], *, limit: int 
 
 
 def build_search_row_candidates(pivots: Mapping[str, object], *, limit: int = 50) -> list[dict[str, object]]:
-    page_rows = build_page_local_search_row_candidates(pivots, limit=limit)
-    paths = [str(value) for value in pivots.get("path_candidates") or [] if str(value)]
-    urls = [str(value) for value in pivots.get("url_candidates") or [] if str(value)]
-    contents = [str(value) for value in pivots.get("content_candidates") or [] if str(value)]
-    if not contents:
-        contents = build_search_content_candidates(pivots)
-    rows: list[dict[str, object]] = list(page_rows)
-    seen: set[tuple[str, str, str]] = {
-        (str(row.get("item_path") or ""), str(row.get("url") or ""), str(row.get("content_snippet") or ""))
-        for row in page_rows
-    }
-    if page_rows or len(rows) >= limit:
-        return rows[:limit]
-    for index, item_path in enumerate(paths[:limit]):
-        content = contents[index] if index < len(contents) else (contents[0] if contents else "")
-        url = urls[index] if index < len(urls) else ""
-        add_search_row_candidate(rows, seen, item_path, url, content, "path-content-url-position-correlation")
-        if len(rows) >= limit:
-            return rows
-    for index, url in enumerate(urls[:limit]):
-        content = contents[index] if index < len(contents) else (contents[0] if contents else "")
-        add_search_row_candidate(rows, seen, "", url, content, "url-content-position-correlation")
-        if len(rows) >= limit:
-            return rows
-    for index, content in enumerate(contents[:limit]):
-        add_search_row_candidate(rows, seen, "", "", content, "content-string-candidate")
-        if len(rows) >= limit:
-            return rows
-    return rows
+    """One candidate per path, URL or content string (``limit`` of each), with its page when the page is known.
 
-
-def build_page_local_search_row_candidates(pivots: Mapping[str, object], *, limit: int) -> list[dict[str, object]]:
+    Strings of the same page or of the same rank in their lists are not known to belong to one indexed item, so a
+    candidate never carries two of them.
+    """
     page_map = mapping_field(pivots, "ese_page_map")
-    page_samples = [sample for sample in page_map.get("page_samples") or [] if isinstance(sample, Mapping)]
+    samples = [sample for sample in page_map.get("page_samples") or [] if isinstance(sample, Mapping)]
+    rows = _single_string_rows(samples, limit)
+    if rows:
+        return rows
+    contents = [value for value in pivots.get("content_candidates") or [] if str(value)]
+    whole_file = {**pivots, "content_candidates": contents or build_search_content_candidates(pivots)}
+    whole_file.pop("page_offset", None)
+    return _single_string_rows([whole_file], limit)
+
+
+def _single_string_rows(sources: Sequence[Mapping[str, object]], limit: int) -> list[dict[str, object]]:
     rows: list[dict[str, object]] = []
-    seen: set[tuple[str, str, str, int]] = set()
-    for sample in page_samples:
-        path_candidates = [str(value) for value in sample.get("path_candidates") or [] if str(value)]
-        url_candidates = [str(value) for value in sample.get("url_candidates") or [] if str(value)]
-        content_candidates = [str(value) for value in sample.get("content_candidates") or [] if str(value)]
-        if not path_candidates and not url_candidates and not content_candidates:
-            continue
-        page_offset = int(sample.get("page_offset") or 0)
-        max_items = max(len(path_candidates), len(url_candidates), len(content_candidates), 1)
-        for index in range(max_items):
-            item_path = path_candidates[index] if index < len(path_candidates) else (path_candidates[0] if path_candidates else "")
-            url = url_candidates[index] if index < len(url_candidates) else (url_candidates[0] if url_candidates else "")
-            content = content_candidates[index] if index < len(content_candidates) else (content_candidates[0] if content_candidates else "")
-            key = (item_path, url, content, page_offset)
-            if key in seen or not any((item_path, url, content)):
-                continue
-            seen.add(key)
-            rows.append(
-                {
-                    "item_path": item_path,
-                    "file_name": filename_from_path(item_path),
-                    "url": url,
-                    "content_snippet": content[:1000],
-                    "path_source": "page-local-native-path-string" if item_path else "",
-                    "url_source": "page-local-native-url-string" if url else "",
-                    "content_source": "page-local-native-content-string" if content else "",
-                    "correlation_method": "page-local-path-url-content-correlation",
-                    "page_local_correlation": True,
-                    "page_index": int(sample.get("page_index") or 0),
-                    "page_offset": page_offset,
-                    "page_sha256": str(sample.get("page_sha256") or ""),
-                    "page_table_marker_hits": {
-                        str(family): [str(marker) for marker in markers]
-                        for family, markers in dict(sample.get("table_marker_hits") or {}).items()
-                    },
-                    "field_presence_profile": search_row_field_presence_profile(item_path, url, content, sample),
-                    "parser_confidence": search_row_candidate_confidence(
-                        item_path,
-                        url,
-                        content,
-                        "page-local-path-url-content-correlation",
-                    ),
-                }
-            )
-            if len(rows) >= limit:
-                return rows
+    for list_name, field, kind in (
+        ("path_candidates", "item_path", "path"),
+        ("url_candidates", "url", "url"),
+        ("content_candidates", "content_snippet", "content"),
+    ):
+        seen: set[tuple[str, object]] = set()
+        for source in sources:
+            page_offset = source.get("page_offset")
+            for value in source.get(list_name) or []:
+                text = str(value)[:1000] if kind == "content" else str(value)
+                if not text or (text, page_offset) in seen or len(seen) >= limit:
+                    continue
+                seen.add((text, page_offset))
+                rows.append(_single_string_row(field, kind, text, source))
     return rows
 
 
-def add_search_row_candidate(
-    rows: list[dict[str, object]],
-    seen: set[tuple[str, str, str]],
-    item_path: str,
-    url: str,
-    content: str,
-    method: str,
-) -> None:
-    key = (item_path, url, content)
-    if key in seen or not any(key):
-        return
-    seen.add(key)
-    rows.append(
-        {
-            "item_path": item_path,
-            "file_name": filename_from_path(item_path),
-            "url": url,
-            "content_snippet": content[:1000],
-            "path_source": "native-path-string" if item_path else "",
-            "url_source": "native-url-string" if url else "",
-            "content_source": "native-content-string" if content else "",
-            "correlation_method": method,
-            "field_presence_profile": search_row_field_presence_profile(item_path, url, content, {}),
-            "parser_confidence": search_row_candidate_confidence(item_path, url, content, method),
-        }
-    )
-
-
-def search_row_candidate_confidence(item_path: str, url: str, content: str, method: str) -> float:
-    score = 0.32
-    if item_path:
-        score += 0.18
-    if url:
-        score += 0.12
-    if content:
-        score += 0.12
-    if method.startswith("path-content"):
-        score += 0.08
-    if method.startswith("page-local"):
-        score += 0.12
-    return round(min(score, 0.74), 2)
+def _single_string_row(field: str, kind: str, text: str, source: Mapping[str, object]) -> dict[str, object]:
+    on_page = source.get("page_offset") is not None
+    values = {"item_path": "", "url": "", "content_snippet": "", field: text}
+    row: dict[str, object] = {
+        **values,
+        "file_name": filename_from_path(values["item_path"]),
+        "string_kind": kind,
+        "correlation_method": "single-string-on-page" if on_page else "single-string-in-file",
+        "field_presence_profile": search_row_field_presence_profile(
+            values["item_path"], values["url"], values["content_snippet"], source if on_page else {}
+        ),
+        "parser_confidence": 0.5 if on_page else 0.4,
+    }
+    if on_page:
+        row.update(
+            page_index=int(source.get("page_index") or 0),
+            page_offset=int(source.get("page_offset") or 0),
+            page_sha256=str(source.get("page_sha256") or ""),
+            page_table_marker_hits={
+                str(family): [str(marker) for marker in markers]
+                for family, markers in dict(source.get("table_marker_hits") or {}).items()
+            },
+        )
+    return row
 
 
 def search_row_field_presence_profile(
@@ -169,14 +103,15 @@ def search_row_field_presence_profile(
     content: str,
     page_sample: Mapping[str, object],
 ) -> dict[str, bool]:
-    marker_hits = dict(page_sample.get("table_marker_hits") or {}) if isinstance(page_sample, Mapping) else {}
+    """Fields of the candidate, and the table markers of its page (not of the candidate itself)."""
+    marker_hits = dict(page_sample.get("table_marker_hits") or {})
     return {
         "item_path": bool(item_path),
         "file_name": bool(filename_from_path(item_path)),
         "url": bool(url),
         "content_snippet": bool(content),
-        "page_offset": page_sample.get("page_offset") is not None if isinstance(page_sample, Mapping) else False,
-        "page_hash": bool(page_sample.get("page_sha256")) if isinstance(page_sample, Mapping) else False,
+        "page_offset": page_sample.get("page_offset") is not None,
+        "page_hash": bool(page_sample.get("page_sha256")),
         "property_store_marker": "property-store" in marker_hits,
         "content_index_marker": "content-index" in marker_hits,
         "deleted_state_marker": "deleted-state" in marker_hits,

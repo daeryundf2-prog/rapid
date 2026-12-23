@@ -1,12 +1,9 @@
-"""Mails inside ZIP files, read in memory and reported under ``archive.zip::member``."""
+"""Mails inside ZIP files, Outlook items and mailboxes included, read in memory and reported under ``archive.zip::member``."""
 
 from __future__ import annotations
 
 import hashlib
-import lzma
 import zipfile
-import zlib
-from collections import Counter
 from collections.abc import Callable, Iterator
 from pathlib import Path
 
@@ -17,22 +14,24 @@ from ...core.archive_entry import (
     open_zip_archive,
     refusal_reason,
 )
+from ...core.doc_text.inflate import ZIP_MEMBER_ERRORS
 from ...core.memory_file import MemoryFile
 from ...core.models import ArtifactRecord
-from ...core.zip_members import ARCHIVED_SOURCE_SEPARATOR, zip_entry_name
+from ...core.pst.mailbox import MAILBOX_SUFFIXES
+from ...core.pst.msg import MSG_SUFFIXES
+from ...core.zip_members import ARCHIVED_SOURCE_SEPARATOR
+from ...core.zip_names import zip_entry_name
 from .._coverage import failed_source_record
+from ..email_pst import collect_outlook_container, msg_records
 from .constants import PROVIDER_NAME
 from .sources import emlx_message_rows, mbox_rows, message_rows
 
-ZIP_MESSAGE_SUFFIXES = {".eml", ".emlx", ".mbox"}
-ZIP_CONTAINER_SUFFIXES = {".msg", ".pst", ".ost"}
+ZIP_MAIL_SUFFIXES = {".eml", ".emlx", ".mbox"} | MSG_SUFFIXES | MAILBOX_SUFFIXES
 _READ_CHUNK = 1024 * 1024
-# WHY: a damaged member's stream raises its codec's zlib.error, LZMAError or OSError, not BadZipFile (ZIP APPNOTE 4.4.5).
-MEMBER_READ_ERRORS = (zipfile.BadZipFile, EOFError, zlib.error, lzma.LZMAError, RuntimeError, ValueError, OSError)
 
 
 def collect_zip_mail(path: Path, *, in_cloud_export: Callable[[Path], bool] = lambda _path: False) -> Iterator[ArtifactRecord]:
-    """The rows of every EML, EMLX and mbox member; what stays unread gets a row that says why.
+    """The rows of every EML, EMLX, mbox, .msg, PST and OST member; what stays unread gets a row that says why.
 
     ``in_cloud_export`` tells whether the ZIP lies in a cloud export folder: the cloud provider reads its mailboxes.
     """
@@ -55,16 +54,13 @@ def _unread_row(path: Path, reason_ko: str, **details: object) -> ArtifactRecord
 
 def _archive_rows(path: Path, archive: zipfile.ZipFile, in_cloud_export: Callable[[Path], bool]) -> Iterator[ArtifactRecord]:
     members: list[tuple[zipfile.ZipInfo, str, str]] = []
-    containers: Counter[str] = Counter()
     encrypted = nested = 0
     for info in archive.infolist():
         name = zip_entry_name(info)[0]
         suffix = Path(name).suffix.lower()
         if info.is_dir():
             continue
-        if suffix in ZIP_CONTAINER_SUFFIXES:
-            containers[suffix] += 1
-        elif suffix not in ZIP_MESSAGE_SUFFIXES:
+        if suffix not in ZIP_MAIL_SUFFIXES:
             nested += entry_kind(name, is_directory=False) == "archive"
         elif info.flag_bits & 0x1:
             encrypted += 1
@@ -84,13 +80,6 @@ def _archive_rows(path: Path, archive: zipfile.ZipFile, in_cloud_export: Callabl
             f"{path.name} 안의 메일 {encrypted:,}개가 암호로 잠겨 있어 읽지 못했습니다. "
             "암호를 받아 압축을 푼 폴더를 다시 분석하세요.",
             encrypted_entry_count=encrypted,
-        )
-    if containers:
-        counts = ", ".join(f"{suffix} {count:,}개" for suffix, count in sorted(containers.items()))
-        yield _unread_row(
-            path,
-            f"{path.name} 안의 Outlook 메일 파일({counts})은 풀지 않았습니다. 압축을 푼 폴더를 다시 분석하세요.",
-            unread_entry_count=containers.total(),
         )
     if nested:
         yield _unread_row(
@@ -144,12 +133,18 @@ def _member_rows(
             data = archive.read(info)
             held = MemoryFile.holding(location, data)
             hashes = {"sha256": hashlib.sha256(data).hexdigest()}
-            if suffix == ".emlx":
+            if suffix in MAILBOX_SUFFIXES:
+                for record in collect_outlook_container(held, environ={}, source_hashes=hashes):
+                    record.details.update(member)
+                    yield record
+            elif suffix in MSG_SUFFIXES:
+                yield from msg_records(held, hashes["sha256"], data, extra_details=member)
+            elif suffix == ".emlx":
                 yield from emlx_message_rows(held, hashes, data, extra_details=member)
             else:
                 yield from message_rows(held, hashes, 0, data, source_format="eml", extra_details=member)
             return
-    except MEMBER_READ_ERRORS as exc:
+    except ZIP_MEMBER_ERRORS as exc:
         reason = f"{type(exc).__name__}: {exc}"
     yield _unread_row(
         path,

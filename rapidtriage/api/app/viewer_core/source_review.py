@@ -7,6 +7,7 @@ from pathlib import Path
 from urllib.parse import quote
 
 from ....core.forensic_accuracy import build_accuracy_gate
+from ....core.pst.msg import MSG_SUFFIXES
 from ..constants import VIEWER_WORKFLOW_GAP_IDS
 from ..helpers import stable_payload_sha256
 from .assessment import viewer_workflow_commercial_uplift_evidence
@@ -248,7 +249,7 @@ def source_evidence_tray_sidecar_contract(*, run_id: str, source_path: Path) -> 
                 "sidecar_type": "media-transcript-cue",
             }
         )
-    if suffix in {".eml", ".mbox"}:
+    if suffix in {".eml", ".mbox"} | MSG_SUFFIXES:
         links.append(
             {
                 "id": "email-attachment",

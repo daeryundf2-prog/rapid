@@ -1,15 +1,32 @@
-"""Messages, appointments, contacts and their attachments, read from the node of one item ([MS-PST] 2.4.5, 2.4.6)."""
+"""Messages, appointments, contacts and their attachments, and how a PST/OST stores them ([MS-PST] 2.4.5, 2.4.6)."""
 
 from __future__ import annotations
 
 import html
 import re
 import uuid
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from functools import cached_property
+from typing import Protocol
 
-from .errors import ATTACHMENT_UNREADABLE, TABLE_UNREADABLE, VALUE_UNREADABLE, PstError
-from .ltp import BINARY, OBJECT, STRING8, UNICODE_STRING, PropertyContext, TableContext
+from .errors import (
+    ATTACHMENT_UNREADABLE,
+    TABLE_UNREADABLE,
+    VALUE_UNREADABLE,
+    ProblemLog,
+    PstError,
+)
+from .ltp import (
+    BINARY,
+    OBJECT,
+    STRING8,
+    UNICODE_STRING,
+    Properties,
+    PropertyContext,
+    TableContext,
+    Values,
+)
 from .ndb import DataTree, Node, NodeDatabase
 from .rtf import decompress, rtf_content
 from .strings import CodePage, locale_code_page
@@ -60,13 +77,24 @@ class Recipient:
         return f"{self.name} <{address}>" if self.name and address and self.name != address else address or self.name
 
 
+class StoredData(Protocol):
+    """The bytes of a large value, read block by block; ``size`` is ``None`` when only reading tells it."""
+
+    @property
+    def size(self) -> int | None: ...
+
+    def __iter__(self) -> Iterator[bytes]: ...
+
+    def read(self, limit: int) -> bytes: ...
+
+
 class Attachment:
     """One attachment; its data is read block by block and only when asked for."""
 
-    def __init__(self, item: PstItem, nid: int, values: PropertyContext) -> None:
-        self._item = item
+    def __init__(self, values: Properties, location: dict[str, str]) -> None:
         self._values = values
-        self.nid = nid
+        self.where = values.where
+        self.location = location
         self.method = values.integer(PR_ATTACH_METHOD)
         self.content_type = values.text(PR_ATTACH_MIME_TAG)
         self.content_id = values.text(PR_ATTACH_CONTENT_ID).strip("<>")
@@ -82,11 +110,17 @@ class Attachment:
     def has_data(self) -> bool:
         return PR_ATTACH_DATA in self._values
 
-    def data(self) -> DataTree | bytes:
+    def data(self) -> StoredData | bytes:
         """The stored bytes of a file or OLE attachment (an iterable of blocks, or one value)."""
-        if not self.has_data:
-            raise PstError("저장된 내용이 없음")
-        return self._values.stream(PR_ATTACH_DATA)
+        raise NotImplementedError
+
+    def message(self) -> StoredItem:
+        """The message object of an embedded message."""
+        raise NotImplementedError
+
+    def storage_facts(self) -> dict[str, object]:
+        """What there is to say about how the data is stored, for an attachment row."""
+        return {}
 
     @property
     def stored_size(self) -> int:
@@ -97,17 +131,30 @@ class Attachment:
             data = self.data()
         except PstError:
             return 0
-        if isinstance(data, DataTree):
-            return data.size if data.size is not None else sum(len(block) for block in data)
-        return len(data)
+        if isinstance(data, bytes):
+            return len(data)
+        return data.size if data.size is not None else sum(len(block) for block in data)
 
     def read(self, limit: int) -> bytes:
         data = self.data()
-        if isinstance(data, DataTree):
+        if not isinstance(data, bytes):
             return data.read(limit)
         if len(data) > limit:
             raise PstError(f"읽기 한도 {limit:,}바이트를 넘음")
         return data
+
+
+class PstAttachment(Attachment):
+    _values: PropertyContext
+
+    def __init__(self, item: PstItem, nid: int, values: PropertyContext) -> None:
+        super().__init__(values, {"attachment_node_id": f"0x{nid:X}"})
+        self._item = item
+
+    def data(self) -> DataTree | bytes:
+        if not self.has_data:
+            raise PstError("저장된 내용이 없음")
+        return self._values.stream(PR_ATTACH_DATA)
 
     def message(self) -> PstItem:
         """The message object of an embedded message ([MS-PST] 2.4.6.2.2)."""
@@ -117,29 +164,30 @@ class Attachment:
         node, item = self._values.object_node(found[1]), self._item
         if node.data_bid in item.enclosing:
             raise PstError("첨부 메일이 자기 자신을 다시 포함함")
-        return PstItem(item.ndb, node, item.names, item.store_page, f"{item.where} 첨부 0x{self.nid:X}", item.enclosing)
+        return PstItem(item.ndb, node, item.names, item.store_page, self.where, item.enclosing)
 
 
-class PstItem:
+class StoredItem:
     """The properties, recipients and attachments of one stored item. Parts are read when first used."""
 
-    def __init__(
-        self,
-        ndb: NodeDatabase,
-        node: Node,
-        names: dict[tuple[uuid.UUID, int], int],
-        store_page: CodePage,
-        where: str = "",
-        enclosing: frozenset[int] = frozenset(),
-    ) -> None:
-        self.ndb = ndb
-        self.node = node
+    def __init__(self, values: Properties, names: dict[tuple[uuid.UUID, int], int], store_page: CodePage) -> None:
         self.names = names
         self.store_page = store_page
-        self.enclosing = enclosing | {node.data_bid}
-        self.where = where or f"노드 0x{node.nid:X}"
-        self.values = PropertyContext(ndb, node, self.where)
-        self.values.code_page = self._code_page()
+        self.where = values.where
+        self.problems: ProblemLog = values.problems
+        self.values = values
+        values.code_page = self._code_page()
+
+    def _recipient_rows(self) -> Iterable[Values]:
+        """The properties of every recipient; raises :class:`PstError` where their list ends early."""
+        raise NotImplementedError
+
+    @property
+    def attachment_ids(self) -> list[int]:
+        raise NotImplementedError
+
+    def _attachment(self, number: int) -> Attachment:
+        raise NotImplementedError
 
     def _code_page(self) -> CodePage:
         number = self.values.integer(PR_MESSAGE_CODE_PAGE)
@@ -170,13 +218,7 @@ class PstItem:
     def recipients(self) -> list[Recipient]:
         found: list[Recipient] = []
         try:
-            node = self.values.subnodes.get(RECIPIENT_TABLE_NID)
-            if node is None:
-                return found
-            table = TableContext(self.ndb, node, f"{self.where} 수신자", self.values.code_page)
-            for _row_id, row in table.rows():
-                if row is None:
-                    continue
+            for row in self._recipient_rows():
                 kind = {1: "to", 2: "cc", 3: "bcc"}.get(row.integer(PR_RECIPIENT_TYPE) & 0xF, "to")
                 address, smtp = row.text(PR_EMAIL_ADDRESS), row.text(PR_SMTP_ADDRESS)
                 if not smtp and _SMTP_SHAPE.fullmatch(address):
@@ -186,38 +228,20 @@ class PstItem:
                 if len(found) >= MAX_LISTED_RECIPIENTS:
                     raise PstError(f"수신자가 {MAX_LISTED_RECIPIENTS:,}명을 넘어 나머지는 읽지 않음")
         except PstError as exc:
-            self.ndb.problems.note(TABLE_UNREADABLE, f"{self.where} 수신자: {exc}")
+            self.problems.note(TABLE_UNREADABLE, f"{self.where} 수신자: {exc}")
         return found
 
     @cached_property
     def attachments(self) -> list[Attachment | PstError]:
         """Every attachment in table order; one that cannot be opened is noted and stands there as its error."""
         found: list[Attachment | PstError] = []
-        for nid in self.attachment_ids:
+        for number in self.attachment_ids:
             try:
-                node = self.values.subnodes.get(nid)
-                if node is None:
-                    raise PstError("첨부 노드가 없음")
-                where = f"{self.where} 첨부 0x{nid:X}"
-                found.append(Attachment(self, nid, PropertyContext(self.ndb, node, where, self.values.code_page)))
+                found.append(self._attachment(number))
             except PstError as exc:
-                self.ndb.problems.note(ATTACHMENT_UNREADABLE, f"{self.where} 첨부 0x{nid:X}: {exc}")
+                self.problems.note(ATTACHMENT_UNREADABLE, f"{self.where} 첨부 0x{number:X}: {exc}")
                 found.append(exc)
         return found
-
-    @cached_property
-    def attachment_ids(self) -> list[int]:
-        try:
-            node = self.values.subnodes.get(ATTACHMENT_TABLE_NID)
-            if node is None:
-                return []
-            return list(TableContext(self.ndb, node, f"{self.where} 첨부 목록").row_ids())
-        except PstError as exc:
-            self.ndb.problems.note(TABLE_UNREADABLE, f"{self.where} 첨부 목록: {exc}")
-        try:
-            return [node.nid for node in self.values.subnodes if node.nid & 0x1F == NID_TYPE_ATTACHMENT]
-        except PstError:
-            return []
 
     @property
     def body_formats(self) -> list[str]:
@@ -250,10 +274,10 @@ class PstItem:
         try:
             content, intact = decompress(data)
         except PstError as exc:
-            self.ndb.problems.note(VALUE_UNREADABLE, f"{self.where} RTF 본문: {exc}")
+            self.problems.note(VALUE_UNREADABLE, f"{self.where} RTF 본문: {exc}")
             return b""
         if not intact:
-            self.ndb.problems.note(VALUE_UNREADABLE, f"{self.where} RTF 본문: 체크섬 불일치(본문은 유지)")
+            self.problems.note(VALUE_UNREADABLE, f"{self.where} RTF 본문: 체크섬 불일치(본문은 유지)")
         return content
 
     def body(self) -> tuple[str, str]:
@@ -273,9 +297,54 @@ class PstItem:
         return "", ""
 
 
+class PstItem(StoredItem):
+    values: PropertyContext
+
+    def __init__(
+        self,
+        ndb: NodeDatabase,
+        node: Node,
+        names: dict[tuple[uuid.UUID, int], int],
+        store_page: CodePage,
+        where: str = "",
+        enclosing: frozenset[int] = frozenset(),
+    ) -> None:
+        super().__init__(PropertyContext(ndb, node, where or f"노드 0x{node.nid:X}"), names, store_page)
+        self.ndb = ndb
+        self.enclosing = enclosing | {node.data_bid}
+
+    def _recipient_rows(self) -> Iterator[Values]:
+        node = self.values.subnodes.get(RECIPIENT_TABLE_NID)
+        if node is not None:
+            table = TableContext(self.ndb, node, f"{self.where} 수신자", self.values.code_page)
+            yield from (row for _row_id, row in table.rows() if row is not None)
+
+    @cached_property
+    def attachment_ids(self) -> list[int]:
+        try:
+            node = self.values.subnodes.get(ATTACHMENT_TABLE_NID)
+            if node is None:
+                return []
+            return list(TableContext(self.ndb, node, f"{self.where} 첨부 목록").row_ids())
+        except PstError as exc:
+            self.problems.note(TABLE_UNREADABLE, f"{self.where} 첨부 목록: {exc}")
+        try:
+            return [node.nid for node in self.values.subnodes if node.nid & 0x1F == NID_TYPE_ATTACHMENT]
+        except PstError:
+            return []
+
+    def _attachment(self, number: int) -> PstAttachment:
+        node = self.values.subnodes.get(number)
+        if node is None:
+            raise PstError("첨부 노드가 없음")
+        where = f"{self.where} 첨부 0x{number:X}"
+        return PstAttachment(self, number, PropertyContext(self.ndb, node, where, self.values.code_page))
+
+
 _INVISIBLE = re.compile(r"<(script|style|title)\b.*?</\1\s*>|<!--.*?-->", re.IGNORECASE | re.DOTALL)
 _LINE_ENDS = re.compile(r"<(?:br|/p|/div|/tr|/li|/h[1-6])\b[^>]*>", re.IGNORECASE)
-_TAGS = re.compile(r"<[^>]*>")
+# WHY: the HTML specification (13.2.5.6, tag open state) starts a tag only at a letter, "/", "!" or "?"; any other "<" is text.
+_TAGS = re.compile(r"<(?=[A-Za-z/!?])[^>]*>")
 
 
 def html_text(content: str) -> str:

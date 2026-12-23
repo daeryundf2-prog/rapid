@@ -47,7 +47,7 @@ from .sources import (
 class EmailArtifactsProvider:
     collector_kind = "email"
     name = PROVIDER_NAME
-    description = "Email EML/MBOX parsing (also inside ZIP files) and PST/OST messages, attachments, calendar and contacts, and a bounded MSG inventory"
+    description = "Email EML/MBOX parsing (also inside ZIP files) and Outlook items from PST, OST and MSG files: messages, attachments, calendar and contacts"
     target_platform = "any"
 
     def __init__(self) -> None:
@@ -65,6 +65,8 @@ class EmailArtifactsProvider:
         consumed: set[str] | None = None
         undecoded: list[str] = []
         damaged: list[str] = []
+        undecoded_msg: list[str] = []
+        damaged_msg: list[str] = []
         for path in sorted(iter_evidence_paths(root, "*"), key=lambda item: str(item).lower()):
             if path.suffix.lower() == ".eml" and client_owner(path) in (WINDOWS_MAIL, WINDOWS_LIVE_MAIL):
                 if consumed is None:
@@ -79,8 +81,12 @@ class EmailArtifactsProvider:
                         undecoded.append(f"{path.name}: {record.details['reason']}")
                     elif record.details.get("damage_counts"):
                         damaged.append(f"{path.name}: {damage_text(record.details['damage_counts'])}")
+                elif record.details.get("native_read_error"):
+                    undecoded_msg.append(f"{path.name}: {record.details['native_read_error']}")
+                elif record.details.get("recovery_method") == "native-msg-reader" and record.details.get("damage_counts"):
+                    damaged_msg.append(f"{Path(record.path).name}: {damage_text(record.details['damage_counts'])}")
                 yield record
-        self.collection_notes = _container_notes(undecoded, damaged)
+        self.collection_notes = _container_notes(undecoded, damaged, undecoded_msg, damaged_msg)
 
     def _file_rows(
         self, root: Path, path: Path, client_owner: Callable[[Path], str], in_cloud_export: Callable[[Path], bool]
@@ -138,12 +144,14 @@ def _cloud_export_filter(root: Path) -> Callable[[Path], bool]:
     return lambda path: not cloud_path_excluded(root, path) and cloud_scope_for_path(path, scopes()) is not None
 
 
-def _container_notes(undecoded: list[str], damaged: list[str]) -> list[str]:
-    """Say in the run summary which Outlook containers were not read, or were read with damaged parts."""
+def _container_notes(undecoded: list[str], damaged: list[str], undecoded_msg: list[str], damaged_msg: list[str]) -> list[str]:
+    """Say in the run summary which Outlook files were not read, or were read with damaged parts."""
     notes = []
     for found, text in (
         (undecoded, "PST/OST {:,}개의 메일을 읽지 못해 목록 행만 남겼습니다"),
         (damaged, "PST/OST {:,}개에 손상된 부분이 있어 일부 메일이 빠졌을 수 있습니다"),
+        (undecoded_msg, "MSG 파일 {:,}개의 메일을 읽지 못해 찾은 문자열만 남겼습니다"),
+        (damaged_msg, "MSG 파일 {:,}개에 손상된 부분이 있어 본문이나 첨부가 일부 빠졌을 수 있습니다"),
     ):
         if found:
             more = f" 외 {len(found) - 5}개" if len(found) > 5 else ""

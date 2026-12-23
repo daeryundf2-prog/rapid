@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from .backup import (
+    PLIST_READ_ERRORS,
     build_ios_backup_deep_parser_manifest,
     build_ios_backup_file_profile,
     build_ios_backup_parser_manifest,
@@ -23,6 +24,7 @@ from .keychain import (
 )
 
 __all__ = [
+    "PLIST_READ_ERRORS",
     "build_ios_backup_deep_parser_manifest",
     "build_ios_backup_file_profile",
     "build_ios_backup_parser_manifest",
