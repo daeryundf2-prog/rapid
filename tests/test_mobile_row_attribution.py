@@ -53,7 +53,7 @@ class MobileRowAttributionTests(unittest.TestCase):
         for row in ({**event, "content": "Lunch", "direction": "in"}, {**event, "direction": "in"}, {"body": None, "sender": "+15550102030"}):
             with self.subTest(row=row):
                 self.assertEqual(detect_artifact_type(normalize_keys(row), Path("actions-live.jsonl")), "mobile-message")
-        # A short CSV line lacks its last cells; it stays the message row that the header makes it.
+        # WHY: format: a short CSV line lacks its last cells; it stays the message row that the header makes it.
         self.assertEqual(detect_artifact_type(normalize_keys({"body": "hi", "sender": None}), Path("export.csv")), "mobile-message")
 
     def test_the_words_of_a_message_do_not_name_its_service(self) -> None:
