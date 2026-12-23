@@ -91,6 +91,15 @@
               "original_modified_at": { "type": ["string", "null"] },
               "original_modified_at_origin": { "type": ["string", "null"] },
               "original_modified_at_timezone": { "type": "string" },
+              "deleted_file": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["original_path", "limits"],
+                "properties": {
+                  "original_path": { "type": ["string", "null"] },
+                  "limits": { "type": "array", "items": { "type": "string" } }
+                }
+              },
               "hash_source": { "type": "string" },
               "hashes": {
                 "type": "object",

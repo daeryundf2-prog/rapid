@@ -64,24 +64,25 @@ def run_timeline(
     store = EventSpool() if spool is None else spool
     builder = TimelineBuilder(stats, store)
     file_times: dict[str, str] = {}
+    deleted_files: dict[str, str] = {}
     file_time_origin = ""
     if normalized_files:
         for input_path in normalized_files:
             payload = load_input_payload(input_path, expected_command="files", input_payloads=input_payloads)
             file_time_origin = file_time_origin or str(_summary(payload).get("time_origin") or "")
-            builder.extend(iter_file_events(payload, input_path, stats=stats, file_times=file_times))
+            builder.extend(iter_file_events(payload, input_path, stats=stats, file_times=file_times, deleted_files=deleted_files))
     else:
         payload = run_files_scan(input_root, rule_set=rule_set)
         file_time_origin = str(_summary(payload).get("time_origin") or "")
-        builder.extend(iter_file_events(payload, Path("generated:files"), stats=stats, file_times=file_times))
+        builder.extend(iter_file_events(payload, Path("generated:files"), stats=stats, file_times=file_times, deleted_files=deleted_files))
 
     if normalized_docs:
         for input_path in normalized_docs:
             payload = load_input_payload(input_path, expected_command="docs", input_payloads=input_payloads)
-            builder.extend(extract_docs_events(payload, input_path, file_times=file_times))
+            builder.extend(extract_docs_events(payload, input_path, file_times=file_times, deleted_files=deleted_files))
     else:
         builder.extend(
-            extract_document_candidate_events(scan_document_candidates(input_root), Path("generated:docs"), file_times=file_times)
+            extract_document_candidate_events(scan_document_candidates(input_root), Path("generated:docs"), file_times=file_times, deleted_files=deleted_files)
         )
 
     unread_inputs = 0

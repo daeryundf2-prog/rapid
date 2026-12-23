@@ -673,8 +673,12 @@ def append_candidate_rows(lines: list[str], rows: object) -> None:
         for item in rows:
             if not isinstance(item, dict):
                 continue
+            deleted = ""
+            if item.get("is_deleted"):
+                original = item.get("original_path")
+                deleted = f"삭제된 파일(삭제 전 경로 `{original}`), " if original else "삭제된 파일, "
             lines.append(
-                f"- `{item['path']}` 범주 {labels(CATEGORY_LABELS, item['categories'])}, 크기 {item['size']:,}바이트,"
+                f"- `{item['path']}` {deleted}범주 {labels(CATEGORY_LABELS, item['categories'])}, 크기 {item['size']:,}바이트,"
                 f" {candidate_modified_text(item)}"
             )
     else:

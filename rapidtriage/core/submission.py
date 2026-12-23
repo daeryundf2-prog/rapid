@@ -250,8 +250,23 @@ MODIFIED_AT_LABELS = {
 }
 
 
+def _recorded_deletion(row: Mapping[str, object]) -> dict[str, object]:
+    """``deleted_file`` of an evidence file the run recovered after its deletion."""
+    if row.get("is_deleted") is not True:
+        return {}
+    recovery = row.get("recovery")
+    facts = recovery if isinstance(recovery, Mapping) else {}
+    limits = facts.get("limitations")
+    return {
+        "deleted_file": {
+            "original_path": facts.get("original_relative_path") or None,
+            "limits": [str(item) for item in limits] if isinstance(limits, list) else [],
+        }
+    }
+
+
 def recorded_file_times(reference: Mapping[str, object], source_path: Path, cache: dict[str, object]) -> dict[str, object]:
-    """What the submitted file's own mtime is, and the original mtime the run recorded for it.
+    """What the submitted file's own mtime is, the original mtime the run recorded for it, and whether it was deleted.
 
     ``evidence.modified_at`` is a stat of the file at ``source_path`` now. For an extracted copy
     that is the copy's host time, not the evidence time. The cited output row (only once
@@ -265,6 +280,7 @@ def recorded_file_times(reference: Mapping[str, object], source_path: Path, cach
     original: str | None = None
     original_origin: str | None = None
     original_zone: object = None
+    deletion: dict[str, object] = {}
     verification = reference.get("row_verification")
     status = verification.get("status") if isinstance(verification, Mapping) else None
     raw_file = reference.get("file")
@@ -285,6 +301,7 @@ def recorded_file_times(reference: Mapping[str, object], source_path: Path, cach
     if isinstance(row_path, str) and names_remote_or_device(row_path) and not lexically_within(row_path, source_path.anchor):
         row_path = None
     if row is not None and isinstance(row_path, str) and Path(row_path).expanduser().resolve() == source_path:
+        deletion = _recorded_deletion(row)
         time_origin = str(row.get("time_origin") or row.get("modified_at_origin") or "")
         if time_origin == "filesystem":
             subject = "original-filesystem"
@@ -303,6 +320,7 @@ def recorded_file_times(reference: Mapping[str, object], source_path: Path, cach
         "original_modified_at": original,
         "original_modified_at_origin": original_origin,
         **({"original_modified_at_timezone": original_zone} if original_zone else {}),
+        **deletion,
     }
 
 
