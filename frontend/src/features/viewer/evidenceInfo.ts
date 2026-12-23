@@ -7,6 +7,7 @@ export const RECOVERY_LABELS: Record<string, string> = {
   "filesystem-scan": "파싱됨",
   "icat-long-path-fallback": "복구(icat)",
   "fls-listing-zero-byte": "목록",
+  "fat-directory-entry": "삭제 항목(FAT)",
   carving: "카빙",
 };
 

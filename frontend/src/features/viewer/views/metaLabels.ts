@@ -296,6 +296,9 @@ export const META_LABELS: Record<string, string> = {
   deletionState: "삭제 상태",
   sourceOffset: "원본 오프셋",
   recoveryInfo: "복구 정보",
+  fsCreated: "생성(파일 시스템)",
+  fsAccessed: "접근(파일 시스템)",
+  originalPath: "삭제 전 경로",
   includeInReport: "보고서 포함",
   note: "메모",
   pointer: "위치",
@@ -472,7 +475,7 @@ export const META_VALUE_LABELS: Record<string, string> = {
   "host-copy": "취득 사본(원본 아님)",
   "acquisition-copy": "취득 사본(원본 아님)",
   filesystem: "파일 시스템",
-  listing: "목록(fls/MFT)",
+  listing: "목록(fls/MFT/FAT)",
   // R6 S2 tokens (unique enough to read the same under any key).
   "adb-backup-extracted": "ADB 백업에서 해제한 사본을 해석",
   "adb-backup-unpacked": "ADB 백업 해제",

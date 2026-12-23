@@ -365,7 +365,7 @@ def apply_fat_entry(candidate: FileCandidate, row: Mapping[str, object]) -> None
         if row.get("orphan")
         else CANDIDATE_KIND_DELETED_ENTRY,
         subtype=row["status"],
-        confidence="low" if lost or row.get("start_cluster_doubtful") else "medium",
+        confidence="low" if lost or row["start_cluster_doubtful"] or row["checksum_failed"] else "medium",
         deletion_state=deletion_state_for(deleted),
         source_id=FAT_ENTRY_SOURCE_ID,
         source_path=candidate.path,

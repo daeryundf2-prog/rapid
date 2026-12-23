@@ -2,6 +2,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { GridRow } from "../../contracts/collection";
+import { rowWallClock } from "../filters/rowConditions";
 import { useGridLocalStore } from "./adapter";
 import { docsCollection, textStatusLabel } from "./columns/docs";
 import { COPY_TIME_TITLE } from "./columns/FileCells";
@@ -80,10 +81,36 @@ describe("files 수정 cell (parser-quality r1 time origin)", () => {
       expect.arrayContaining(["ntfsSiModified", "deleted", "attributes", "modifiedOrigin"]),
     );
     expect(column(filesCollection.columns, "attributes").value(row)).toBe("ARCHIVE, HIDDEN");
-    expect(column(filesCollection.columns, "modifiedOrigin").format?.(row)).toBe("이미지 목록(fls/MFT) 시각");
+    expect(column(filesCollection.columns, "modifiedOrigin").format?.(row)).toBe(
+      "이미지 목록(fls/MFT/FAT) 시각",
+    );
     render(<div>{column(filesCollection.columns, "deleted").render?.(row)}</div>);
     expect(screen.getByText("삭제됨").className).toContain("status-chip");
     expect(row.timestamp).toBe("2021-02-02T00:00:00Z");
+  });
+});
+
+describe("files of a FAT volume", () => {
+  it("shows a deleted file's old path and its times as written, without a zone shift", () => {
+    const row = mapFile({
+      path: "C:/x/_deleted_mft/7-a.jpg",
+      fs_modified_at: "2024-05-01T23:34:56",
+      fs_created_at: "2024-05-01T23:30:00.500000",
+      fs_accessed_at: "2024-05-02",
+      fs_timezone: "local-unknown",
+      modified_at_origin: "listing",
+      attributes: ["hidden"],
+      attributes_origin: "listing",
+      recovery: { deletion_state: "deleted", original_relative_path: "DCIM/a.jpg" },
+    });
+    const shown = (id: string) => column(filesCollection.columns, id).format?.(row);
+    expect(shown("timestamp")).toBe("2024-05-01 23:34:56 현지(미확정)");
+    expect(shown("fsCreated")).toBe("2024-05-01 23:30:00 현지(미확정)");
+    expect(shown("fsAccessed")).toBe("2024-05-02 (날짜만 기록됨)");
+    expect(column(filesCollection.columns, "originalPath").value(row)).toBe("DCIM/a.jpg");
+    expect(column(filesCollection.columns, "attributes").value(row)).toBe("hidden");
+    expect(rowWallClock(row)).toBe("2024-05-01 23:34:56");
+    expect(row.fields.deletion).toBe("deleted");
   });
 });
 

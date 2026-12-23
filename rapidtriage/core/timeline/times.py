@@ -68,19 +68,6 @@ def parse_event_timestamp(value: object) -> dt.datetime | None:
     return None
 
 
-def normalize_event_timestamp(
-    value: object,
-    *,
-    stats: TimelineStats | None,
-    event_type: str,
-    field_path: str,
-    timezone: str = "UTC",
-) -> str | None:
-    """Normalized text for ``value``; ``None`` when missing, unparseable or out of range."""
-    normalized = normalize_event_time(value, stats=stats, event_type=event_type, field_path=field_path, timezone=timezone)
-    return normalized[0] if normalized is not None else None
-
-
 def normalize_event_time(
     value: object,
     *,

@@ -386,6 +386,7 @@ class _FatWalk:
             method=method,
             recovered_bytes=size,
             start_cluster_doubtful=node.first_cluster_doubtful,
+            checksum_failed=node.checksum_failed,
             orphan=orphan,
         )
         if len(self.recovered) < FAT_REPORT_LIMIT:
