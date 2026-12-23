@@ -258,8 +258,8 @@ def resolve_extension_message(value: object, extension_dir: Path, default_locale
 
 def chromium_extension_settings(
     context: BrowserRowContext, profile_dir: Path, errors: list[ArtifactRecord]
-) -> tuple[dict[str, Mapping[str, object]], dict[str, str]]:
-    """``extensions.settings`` entries by extension id, and the preferences file each came from."""
+) -> tuple[dict[str, Mapping[str, object]], dict[str, tuple[str, str]]]:
+    """``extensions.settings`` entries by extension id, and the preferences file and key each came from."""
     settings: dict[str, Mapping[str, object]] = {}
     settings_source: dict[str, tuple[str, str]] = {}
     for name in ("Secure Preferences", "Preferences"):

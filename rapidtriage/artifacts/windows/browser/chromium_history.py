@@ -106,10 +106,12 @@ def extract_chromium_history_and_downloads(
 
             has_visits = sqlite_table_exists(connection, "visits")
             url_columns = sqlite_table_columns(connection, "urls")
+            # WHY: format: ``visits`` has no visit_duration before Chrome 20.
+            visit_duration = column_or_null(sqlite_table_columns(connection, "visits"), "visit_duration")
             visit_join = (
-                """
+                f"""
                     LEFT JOIN (
-                        SELECT url, transition, visit_duration, MAX(visit_time) AS max_visit_time
+                        SELECT url, transition, {visit_duration}, MAX(visit_time) AS max_visit_time
                         FROM visits
                         GROUP BY url
                     ) AS latest_visit ON latest_visit.url = urls.id
