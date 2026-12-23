@@ -54,6 +54,7 @@
         "additionalProperties": false,
         "required": ["original_path", "extracted_path", "relative_path", "sha256", "modified_at", "size"],
         "properties": {
+          "evidence_path": { "type": "string" },
           "original_path": { "type": "string" },
           "extracted_path": { "type": "string" },
           "relative_path": { "type": "string" },
@@ -74,6 +75,7 @@
         "additionalProperties": false,
         "required": ["original_path", "reason"],
         "properties": {
+          "evidence_path": { "type": "string" },
           "original_path": { "type": "string" },
           "reason": { "type": "string" }
         }

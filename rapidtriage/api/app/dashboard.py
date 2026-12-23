@@ -75,7 +75,10 @@ def read_case_notes(output_dir: Path | None) -> dict[str, Any]:
             payload = json.loads(path.read_text(encoding="utf-8"))
             break
         except FileNotFoundError:
-            return empty
+            # WHY: on a busy Windows the evidence notes file has no name for a moment inside os.replace; no writer is inside while we hold the lock.
+            with _CASE_NOTES_WRITE_LOCK:
+                if not path.exists():
+                    return empty
         except PermissionError as exc:
             # WHY: Windows denies opening the evidence notes file while a writer's os.replace swaps it in; retry like the writer does.
             if attempt == REPLACE_ATTEMPTS - 1:
@@ -83,6 +86,8 @@ def read_case_notes(output_dir: Path | None) -> dict[str, Any]:
             time.sleep(REPLACE_RETRY_SECONDS)
         except (OSError, ValueError) as exc:
             raise HTTPException(status_code=500, detail=f"케이스 노트 파일을 읽을 수 없습니다 ({path.name}): {exc}") from exc
+    else:
+        raise HTTPException(status_code=500, detail=f"케이스 노트 파일을 읽을 수 없습니다 ({path.name})")
     if not isinstance(payload, dict):
         raise HTTPException(status_code=500, detail=f"케이스 노트 파일 형식이 올바르지 않습니다 ({path.name})")
     return {
