@@ -459,8 +459,8 @@ def resolve_allowed_source_file(
     if job.summary is None:
         raise HTTPException(status_code=409, detail=run_not_finished_message(job))
     allowed_roots = allowed_source_roots(job.summary, job=job)
-    raw_path = evidence_locator(job.summary)(full_evidence_path(job, raw_path))
-    candidates = candidate_source_paths(raw_path, allowed_roots)
+    raw_path = full_evidence_path(job, raw_path)
+    candidates = candidate_source_paths(evidence_locator(job.summary)(raw_path), allowed_roots)
     scoped_candidates = [candidate for candidate in candidates if any(is_relative_to(candidate, root) for root in allowed_roots)]
     for candidate in scoped_candidates:
         unreadable = on_demand_problem(candidate)
