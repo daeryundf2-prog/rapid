@@ -527,7 +527,6 @@ def correlate_webshell_to_web_logs(
 
 def webshell_timeline_correlation(stat_result, web_log_correlation: Mapping[str, object]) -> dict[str, object]:
     modified_at = isoformat_from_timestamp(stat_result.st_mtime)
-    created_at = isoformat_from_timestamp(stat_result.st_ctime)
     first_seen = web_log_correlation.get("first_seen")
     last_seen = web_log_correlation.get("last_seen")
     delta_seconds: float | None = None
@@ -550,9 +549,11 @@ def webshell_timeline_correlation(stat_result, web_log_correlation: Mapping[str,
     return {
         "profile_version": "webshell-filesystem-log-timeline-v1",
         "source_modified_at": modified_at,
-        # WHY: the access time of a file extracted from an image is when this program read it, not evidence.
-        **({} if image_copy.get() else {"source_accessed_at": isoformat_from_timestamp(stat_result.st_atime)}),
-        "source_metadata_changed_at": created_at,
+        # WHY: a file extracted from an image got its access and creation time from this program, not from the evidence.
+        **({} if image_copy.get() else {
+            "source_accessed_at": isoformat_from_timestamp(stat_result.st_atime),
+            "source_metadata_changed_at": isoformat_from_timestamp(stat_result.st_ctime),
+        }),
         "first_log_seen": first_seen,
         "last_log_seen": last_seen,
         "seconds_from_modified_to_first_log": delta_seconds,

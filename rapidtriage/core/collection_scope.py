@@ -91,7 +91,7 @@ evidence_scratch: ContextVar[tuple[Path, Path | None] | None] = ContextVar("evid
 
 IMAGE_COPY_INPUT_KINDS = frozenset({"e01-derived", "disk-image-derived", "archive-image-derived"})
 image_copy: ContextVar[bool] = ContextVar("image_copy", default=False)
-"""Whether the collectors read files a run extracted from an image; their access times are the run's own reads."""
+"""Whether the collectors read files a run extracted from an image; their access and creation times are the run's."""
 
 
 @contextmanager

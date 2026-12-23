@@ -104,8 +104,7 @@ class WorkerProcessCountTests(unittest.TestCase):
         self.assertEqual([self.count(ram * GIB) for ram in (4, 8, 16, 32, 64)], [2, 2, 6, 8, 8])
 
     def test_little_free_memory_or_a_low_cap_leaves_fewer_workers(self) -> None:
-        self.assertEqual(self.count(32 * GIB, free=3 * GIB), 4)
-        self.assertEqual(self.count(32 * GIB, free=GIB), 0)
+        self.assertEqual([self.count(32 * GIB, free=free * GIB) for free in (1, 2, 3, 5, 8, 12)], [0, 0, 2, 3, 6, 8])
         self.assertEqual(self.count(32 * GIB, cap=2 * GIB), 2)
         self.assertEqual(self.count(0), 0)
 
@@ -147,7 +146,7 @@ class CopyTimeTests(unittest.TestCase):
         old, new = self.row("2026-12-01"), self.row("2026-12-02")
         old["artifact_record"] = {"artifact_id": "artifact-stored-by-content-sha256-v3"}
         new["artifact_record"] = {"artifact_id": "artifact-of-this-run"}
-        del new["details"]["webshell_timeline_correlation"]["source_accessed_at"]  # type: ignore[index]
+        new["details"]["webshell_timeline_correlation"] = {"source_modified_at": "2015-03-22"}  # type: ignore[index]
         with tempfile.TemporaryDirectory() as temp:
             earlier, replay = (_Rows(Path(temp) / name, str(Path(temp) / name), "C:/e") for name in ("old", "new"))
             self.assertEqual(earlier.identity(old), replay.identity(new, like=old))
@@ -155,7 +154,7 @@ class CopyTimeTests(unittest.TestCase):
                 earlier.comparison_digest(earlier.normalized(old)), replay.comparison_digest(replay.normalized(new))
             )
 
-    def test_only_files_extracted_from_an_image_lose_their_access_time(self) -> None:
+    def test_only_files_extracted_from_an_image_lose_the_times_of_the_copy(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp).resolve() / "evidence"
             root.mkdir()
@@ -172,6 +171,7 @@ class CopyTimeTests(unittest.TestCase):
                             for row in payload["artifacts"] if "webshell_timeline_correlation" in row["details"]
                         ]
                         self.assertEqual("source_accessed_at" in times, shown)
+                        self.assertEqual("source_metadata_changed_at" in times, shown)
                         self.assertIn("source_modified_at", times)
 
 

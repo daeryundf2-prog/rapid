@@ -61,11 +61,11 @@ def slowest_first(kind: str) -> int:
 
 def run_memory_budget_bytes(memory_cap_bytes: int = 0) -> int:
     """Memory a run may plan to use with its workers: a quarter of the RAM, at least 2 GB, never more than
-    the run's memory cap or what this PC has free now."""
+    the run's memory cap or half of what this PC has free now."""
     budget = max(physical_memory_bytes() // 4, MINIMUM_RUN_MEMORY_BYTES)
     if memory_cap_bytes > 0:
         budget = min(budget, memory_cap_bytes)
-    return min(budget, available_memory_bytes())
+    return min(budget, available_memory_bytes() // 2)
 
 
 def worker_process_count(queued: int, limit: int, *, large_evidence: bool, memory_cap_bytes: int = 0) -> int:

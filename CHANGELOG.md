@@ -560,7 +560,7 @@
 - Web shell candidates keep their `artifact_id` when the same image is run again, and a decision on them
   carries over: the access and creation time of the extracted copy no longer count (`content-sha256-v4`).
   Other rows keep their id; decisions of earlier runs still match. For image evidence these rows no longer
-  show `source_accessed_at`, which was the time RapidTriage read the copy.
+  show `source_accessed_at` and `source_metadata_changed_at`, the times RapidTriage read and created the copy.
 - Common row and viewer actions, including citation copying, remain on the first menu
   level. Advanced actions open a submenu that retains the same target. The search
   field, tree filter, help and run controls identify their scope (#148). Artifact
