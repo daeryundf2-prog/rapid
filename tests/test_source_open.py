@@ -2,14 +2,17 @@
 
 from __future__ import annotations
 
+import json
 import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from fastapi.testclient import TestClient
 
 from rapidtriage.api.app import create_app
+from rapidtriage.api.app.routes_runs import extract
 from rapidtriage.cli import main
 from rapidtriage.core.jobs import RunJobStore
 from rapidtriage.core.search_index.row_values import BuildContext
@@ -99,3 +102,16 @@ class RunSourceTests(unittest.TestCase):
         for path, expected in (("\\C\\Users\\kim\\메모.txt", 200), ("\\..\\secret.txt", 403)):
             answer = self.client.post(f"{self.url}/extract", json={"rows": [{"path": path}]})
             self.assertEqual(answer.status_code, expected, answer.text)
+
+    def test_two_extractions_of_one_moment_keep_their_own_record(self) -> None:
+        moment = mock.Mock(wraps=extract.dt.datetime)
+        moment.now.return_value = extract.dt.datetime(2026, 1, 2, tzinfo=extract.dt.timezone.utc)
+        answers = []
+        with mock.patch.object(extract.dt, "datetime", moment):
+            for name in ("메모.txt", "보고.eml"):
+                answers.append(self.client.post(f"{self.url}/extract", json={"rows": [{"path": f"\\C\\Users\\kim\\{name}"}]}).json())
+        self.assertEqual(len({answer["name"] for answer in answers}), 2)
+        for answer, name in zip(answers, ("메모.txt", "보고.eml"), strict=True):
+            record = json.loads((Path(answer["output_dir"]) / "rapidtriage-extract-manifest.json").read_text(encoding="utf-8"))
+            self.assertEqual([Path(entry["original_path"]).name for entry in record["entries"]], [name])
+            self.assertEqual(self.client.get(answer["download_url"]).status_code, 200)

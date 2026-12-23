@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import datetime as dt
 import json
 import re
@@ -59,6 +60,21 @@ def _extract_items(
     return items, requested
 
 
+def _new_extract_folder(parent: Path, name: str) -> Path:
+    """A folder of its own for one extraction: ``name``, or ``name-2``, ``name-3`` when it is taken."""
+    parent.mkdir(parents=True, exist_ok=True)
+    folder = parent / name
+    number = 1
+    while True:
+        try:
+            folder.mkdir()
+            return folder
+        except FileExistsError:
+            # WHY: two requests of one clock tick get the same name; sharing the folder replaced the first evidence record.
+            number += 1
+            folder = parent / f"{name}-{number}"
+
+
 def extract_rows(store: RunJobStore, run_id: str, request: RunExtractRequest) -> dict[str, Any]:
     """Copy the selected rows' source files into a new ``<output>/extract/<name>`` folder."""
     job = get_finished_job(store, run_id)
@@ -74,7 +90,8 @@ def extract_rows(store: RunJobStore, run_id: str, request: RunExtractRequest) ->
                 detail="output_name may only contain letters, digits, '.', '_' and '-'",
             )
         name = f"{request.output_name}-{name}"
-    target = output_dir / "extract" / name
+    target = _new_extract_folder(output_dir / "extract", name)
+    name = target.name
     run_request = job.request
     try:
         manifest = run_extract(
@@ -86,6 +103,8 @@ def extract_rows(store: RunJobStore, run_id: str, request: RunExtractRequest) ->
             max_file_count=int(run_request.max_file_count) if run_request else 0,
         )
     except ExtractError as exc:
+        with contextlib.suppress(OSError):
+            target.rmdir()
         raise HTTPException(status_code=400, detail=str(exc))
     except OSError as exc:
         raise HTTPException(status_code=500, detail=str(exc))
