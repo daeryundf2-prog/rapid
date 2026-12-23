@@ -804,7 +804,7 @@ class RunPlanCliTests(unittest.TestCase):
             self.assertEqual(plan["control"]["requests"][0]["actor"], "cli")
             self.assertTrue((output_dir / "rapidtriage-run-summary.json").is_file())
             self.assertTrue((output_dir / "rapidtriage-run-audit.json").is_file())
-            self.assertIn(str(output_dir / "rapidtriage-run-summary.json").encode(), stdout)
+            self.assertIn(str((output_dir / "rapidtriage-run-summary.json").resolve()).encode(), stdout)
             self.assertNotIn("stuck_providers", plan)
 
 
