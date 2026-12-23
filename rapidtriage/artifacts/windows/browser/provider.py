@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 from pathlib import Path
 
+from ....core.evidence_volumes import windows_root_notes
 from ....core.link_safe_walk import RootLinkGuard
 from ....core.models import ArtifactRecord
 from ..browser_cache import MAX_CACHE_ENTRIES, CacheBudget
@@ -48,6 +49,7 @@ class WindowsBrowserArtifactsProvider:
         return True
 
     def collect(self, root: Path) -> Iterable[ArtifactRecord]:
+        self.collection_notes = windows_root_notes(root)
         scanner = WebUploadScanner()
         locations = LocationUrlScanner()
         for record in self._collect_rows(root):

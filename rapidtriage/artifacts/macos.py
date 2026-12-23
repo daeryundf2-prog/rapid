@@ -8,6 +8,7 @@ from collections.abc import Iterable, Mapping
 from pathlib import Path
 from xml.parsers.expat import ExpatError
 
+from ..core.evidence_volumes import unix_volume_roots
 from ..core.models import ArtifactRecord
 from ._shared import (
     file_hashes,
@@ -128,9 +129,22 @@ class MacOsSystemArtifactsProvider:
             yield record
 
     def collect_records(self, root: Path) -> Iterable[ArtifactRecord]:
-        if not looks_like_macos_evidence(root):
+        volumes = [volume for volume in unix_volume_roots(root) if looks_like_macos_evidence(volume)]
+        for volume in volumes:
+            # WHY: only the evidence root can be an extracted home; the folder name of a collection is no user.
+            homes = list(iter_macos_user_homes(volume)) if volume == root or (volume / "Users").is_dir() else []
+            yield from self.collect_volume(volume, homes)
+        if not volumes:
             return
-        for user_root in iter_macos_user_homes(root):
+        exports = collect_ai_service_export_artifacts(root, provider=self.name, parser_version=PARSER_VERSION)
+        for collector, records in (
+            ("native-inventory", collect_macos_native_inventory(root)),
+            ("ai-service-exports", exports),
+        ):
+            yield from guarded_records(self.name, root, records, collector=collector)
+
+    def collect_volume(self, root: Path, homes: list[Path]) -> Iterable[ArtifactRecord]:
+        for user_root in homes:
             yield user_profile_record(user_root)
             user_tcc = collect_tcc_permissions(user_root.joinpath(*USER_TCC_DB), owner=user_root.name, scope="user")
             for collector, records in (
@@ -141,15 +155,12 @@ class MacOsSystemArtifactsProvider:
                 ("shell-history", collect_shell_histories(user_root, self.name)),
             ):
                 yield from guarded_records(self.name, user_root, records, collector=collector)
-        exports = collect_ai_service_export_artifacts(root, provider=self.name, parser_version=PARSER_VERSION)
         for collector, records in (
             ("tcc", collect_tcc_permissions(root.joinpath(*SYSTEM_TCC_DB), owner="system", scope="system")),
             ("launch-agents", collect_system_launch_agents(root)),
             ("shell-history", (row for home in root_home(root) for row in collect_shell_histories(home, self.name))),
             ("install-history", collect_install_history(root, self.name)),
-            ("login-items", collect_login_items(root, self.name, list(iter_macos_user_homes(root)))),
-            ("native-inventory", collect_macos_native_inventory(root)),
-            ("ai-service-exports", exports),
+            ("login-items", collect_login_items(root, self.name, homes)),
         ):
             yield from guarded_records(self.name, root, records, collector=collector)
 

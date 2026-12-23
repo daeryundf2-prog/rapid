@@ -11,6 +11,7 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import BinaryIO
 
+from ..core.evidence_volumes import unix_volume_roots
 from ..core.models import ArtifactRecord
 from ._lz4 import Lz4Error, decode_lz4_block
 from ._walk import iter_evidence_paths
@@ -436,6 +437,10 @@ class JournaldProvider:
         return True
 
     def collect(self, root: Path) -> Iterator[ArtifactRecord]:
+        for volume in unix_volume_roots(root):
+            yield from self.collect_volume(volume)
+
+    def collect_volume(self, root: Path) -> Iterator[ArtifactRecord]:
         directory = root.resolve()
         for component in ("var", "log", "journal"):
             directory = directory / component

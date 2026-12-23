@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Iterable, Iterator
 from pathlib import Path
 
+from ....core.evidence_volumes import windows_volumes
 from ....core.models import ArtifactRecord
 from ..._shared import guarded_records, read_prefix
 from ..common import iter_windows_user_homes
@@ -57,7 +58,8 @@ def is_user_writable(path_text: str) -> bool:
 def startup_folders(root: Path) -> Iterator[tuple[Path, str, str]]:
     for home in iter_windows_user_homes(root):
         yield home.joinpath(*USER_STARTUP), "user", home.name
-    yield root.joinpath(*MACHINE_STARTUP), "machine", ""
+    for volume in windows_volumes(root):
+        yield volume.path.joinpath(*MACHINE_STARTUP), "machine", ""
 
 
 def shortcut_fields(path: Path) -> dict[str, object]:

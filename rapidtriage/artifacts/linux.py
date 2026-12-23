@@ -12,6 +12,7 @@ import shlex
 from collections.abc import Generator, Iterable, Mapping
 from pathlib import Path
 
+from ..core.evidence_volumes import unix_volume_roots
 from ..core.models import ArtifactRecord
 from ._shared import (
     collection_error_record,
@@ -90,6 +91,10 @@ class LinuxSystemArtifactsProvider:
         return True
 
     def collect(self, root: Path) -> Iterable[ArtifactRecord]:
+        for volume in unix_volume_roots(root):
+            yield from self.collect_volume(volume)
+
+    def collect_volume(self, root: Path) -> Iterable[ArtifactRecord]:
         yield from collect_login_accounting(root)
         if not looks_like_linux_evidence(root):
             return

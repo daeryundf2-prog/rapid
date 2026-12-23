@@ -6,6 +6,7 @@ from collections.abc import Iterable, Mapping
 from pathlib import Path
 from types import MappingProxyType
 
+from ....core.evidence_volumes import windows_root_notes, windows_volumes
 from ....core.models import ArtifactRecord
 from ..common import isoformat_from_timestamp, iter_windows_user_homes
 from .appid_index import build_appid_index
@@ -37,6 +38,7 @@ class WindowsRecentFilesProvider:
         return True
 
     def collect(self, root: Path) -> Iterable[ArtifactRecord]:
+        self.collection_notes = windows_root_notes(root)
         # 점프리스트 AppID 는 실행 파일 경로의 CRC-64 다(core/appid.py). 역산은 안 되지만
         # 증거 안에서 이미 본 실행 파일 경로를 같은 식으로 해싱해 맞추면 앱 이름이 나온다.
         # 바로가기의 대상 경로가 그 목록이므로 먼저 모은다 — 못 맞추면 이름을 비워 둔다.
@@ -57,8 +59,10 @@ class WindowsRecentFilesProvider:
             # ``location`` label so they are not mistaken for recent-file use.
             for candidate in iter_profile_shortcuts(user_root, recent_root):
                 yield from self._records_for(candidate, "shell-shortcut", user_root, shortcut_location(candidate, user_root))
-        program_data_start = root / "ProgramData" / "Microsoft" / "Windows" / "Start Menu"
-        if program_data_start.is_dir():
+        for volume in windows_volumes(root):
+            program_data_start = volume.path / "ProgramData" / "Microsoft" / "Windows" / "Start Menu"
+            if not program_data_start.is_dir():
+                continue
             for candidate in sorted(program_data_start.rglob("*.lnk"), key=lambda item: str(item).lower()):
                 if candidate.is_file():
                     yield from self._records_for(candidate, "shell-shortcut", None, "all-users-start-menu")

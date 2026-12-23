@@ -4,6 +4,7 @@ import datetime as dt
 from collections.abc import Iterator
 from pathlib import Path
 
+from ...core.evidence_volumes import windows_volumes
 from ...core.sqlite_snapshot import (
     open_sqlite_snapshot,  # noqa: F401 - re-exported for artifact modules.
 )
@@ -19,13 +20,19 @@ WINDOWS_PROFILE_APPDATA = frozenset({"appdata", "application data", "local setti
 
 
 def iter_windows_user_homes(root: Path) -> Iterator[Path]:
-    users_dir = root / WINDOWS_USERS_DIRNAME
-    if not users_dir.is_dir():
-        users_dir = root / "Documents and Settings"
-    if users_dir.is_dir():
+    """Profile folders of every Windows volume in ``root``, or ``root`` itself when it is a profile."""
+    found = False
+    for volume in windows_volumes(root):
+        users_dir = volume.path / WINDOWS_USERS_DIRNAME
+        if not users_dir.is_dir():
+            users_dir = volume.path / "Documents and Settings"
+        if not users_dir.is_dir():
+            continue
+        found = True
         for candidate in sorted(users_dir.iterdir(), key=lambda item: item.name.lower()):
             if candidate.is_dir():
                 yield candidate
+    if found:
         return
 
     if (root / "AppData").is_dir() or (root / "Application Data").is_dir():

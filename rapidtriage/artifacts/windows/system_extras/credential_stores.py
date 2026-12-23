@@ -6,6 +6,7 @@ import re
 from collections.abc import Iterable, Iterator
 from pathlib import Path
 
+from ....core.evidence_volumes import windows_volumes
 from ....core.models import ArtifactRecord
 from ..._shared import guarded_records
 from ..common import iter_windows_user_homes
@@ -83,8 +84,9 @@ def collect_credential_store_presence(root: Path, provider: str) -> Iterable[Art
     homes: list[tuple[Path, str, tuple[tuple[tuple[str, ...], str, str], ...]]] = [
         (home, home.name, CREDENTIAL_ROOTS) for home in iter_windows_user_homes(root)
     ]
-    homes.extend((root.joinpath(*parts), parts[-1], CREDENTIAL_ROOTS) for parts in SYSTEM_PROFILE_HOMES)
-    homes.append((root, "(시스템)", SYSTEM_CREDENTIAL_ROOTS))
+    for volume in windows_volumes(root):
+        homes.extend((volume.path.joinpath(*parts), parts[-1], CREDENTIAL_ROOTS) for parts in SYSTEM_PROFILE_HOMES)
+        homes.append((volume.path, "(시스템)", SYSTEM_CREDENTIAL_ROOTS))
     for home, owner, roots in homes:
         for parts, family, family_label in roots:
             base = home.joinpath(*parts)
