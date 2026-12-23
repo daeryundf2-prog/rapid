@@ -4,18 +4,19 @@ from __future__ import annotations
 
 import threading
 from collections import Counter, defaultdict
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, TypeVar, cast
 
 if TYPE_CHECKING:
     from .collection_index import CollectionIndex
     from .files import _EvidencePathSnapshot
 
 
+Shared = TypeVar("Shared")
 DecoderCounts = Counter[tuple[str, str, str, str]]
 # WHY: one collection's counter follows its worker into the streaming provider thread, so the
 # provenance stored with that output is its own.
@@ -66,6 +67,8 @@ class CollectionScope:
     lock: threading.Lock = field(default_factory=threading.Lock)
     walks: defaultdict[tuple[str, str], threading.Lock] = field(default_factory=lambda: defaultdict(threading.Lock))
     """Held while one thread lists a root (``(kind of listing, root key)``): the others wait for its list."""
+    shared: dict[tuple[str, str], object] = field(default_factory=dict)
+    """Answers of :func:`run_shared`, by name and root."""
     index: CollectionIndex | None = None
     active: bool = True
     # WHY: The run receipt collects outcomes from scheduler and provider threads, including non-indexed runs.
@@ -89,6 +92,26 @@ evidence_scratch: ContextVar[tuple[Path, Path | None] | None] = ContextVar("evid
 def current_scope() -> CollectionScope | None:
     stack = scopes.get()
     return stack[-1] if stack and stack[-1].active else None
+
+
+def run_shared(name: str, root: Path, build: Callable[[], Shared]) -> Shared:
+    """``build()`` once per run and evidence root for several collectors, on every call outside a run.
+
+    The collectors that ask while one of them builds wait for its answer; none may change it.
+    """
+    scope = current_scope()
+    if scope is None:
+        return build()
+    key = name, str(root)
+    with scope.lock:
+        building = scope.walks[key]
+    with building:
+        answer = cast("Shared | None", scope.shared.get(key))
+        if answer is None:
+            answer = build()
+            if scope.active:
+                scope.shared[key] = answer
+        return answer
 
 
 def record_decoder_execution(role: str, engine: str, fallback_reason: str = "", *, operation: str = "") -> None:

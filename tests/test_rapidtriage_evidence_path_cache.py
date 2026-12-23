@@ -26,6 +26,9 @@ from rapidtriage.core.run.incremental_indexing import (
     incremental_fingerprints_equivalent,
 )
 
+if os.name == "nt":
+    import _winapi
+
 PATTERNS = (
     "*",
     "$I*",
@@ -152,29 +155,63 @@ class EvidencePathCacheTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp_dir:
             root = Path(tmp_dir)
             build_evidence_tree(root)
-            original_rglob = Path.rglob
-            with mock.patch.object(Path, "rglob", autospec=True, side_effect=original_rglob) as rglob:
+            walk = files_module._walk_evidence_paths
+            with mock.patch.object(files_module.evidence_paths, "_walk_evidence_paths", side_effect=walk) as walked:
                 enable_evidence_path_cache()
                 try:
                     first = collect(root, "*")
-                    self.assertEqual(rglob.call_count, 1)
+                    self.assertEqual(walked.call_count, 1)
                     second = collect(root, "*")
                     collect(root / "Users", "*")
                     collect(root, "*.reg")
                     collect(root / "Windows", "SRUDB.dat")
-                    self.assertEqual(rglob.call_count, 1)
+                    self.assertEqual(walked.call_count, 1)
                     self.assertEqual(first, second)
                     # Patterns with separators bypass the cache and walk normally.
                     list(iter_evidence_paths(root, "Users/*"))
-                    self.assertEqual(rglob.call_count, 2)
+                    self.assertEqual(walked.call_count, 2)
                     self.assertTrue(files_module._EVIDENCE_PATH_CACHE)
                 finally:
                     disable_evidence_path_cache()
                 self.assertEqual(files_module._EVIDENCE_PATH_CACHE, {})
                 self.assertFalse(files_module._EVIDENCE_PATH_CACHE_ENABLED)
                 collect(root, "*")
-                self.assertEqual(rglob.call_count, 3)
+                self.assertEqual(walked.call_count, 3)
                 self.assertEqual(files_module._EVIDENCE_PATH_CACHE, {})
+
+    @unittest.skipUnless(files_module.evidence_paths._RGLOB_ORDER_KNOWN, "the order of another Python version")
+    def test_single_listing_gives_the_rglob_paths_in_rglob_order(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir) / "evidence"
+            build_evidence_tree(root)
+            outside = Path(tmp_dir) / "outside"
+            (outside / "secret").mkdir(parents=True)
+            (outside / "secret" / "file.txt").touch()
+            (root / "missing").mkdir()
+            for name, target in (("in", root / "Windows"), ("out", outside), ("loose", root / "missing")):
+                if os.name == "nt":
+                    _winapi.CreateJunction(str(target), str(root / "Users" / name))
+                else:
+                    (root / "Users" / name).symlink_to(target)
+                    (root / "Windows" / f"{name}.txt").symlink_to(target / "secret" / "file.txt")
+
+            (root / "missing").rmdir()
+
+            def walk(start: Path) -> tuple[list[tuple[str, str]], dict[str, int]]:
+                modes: dict[str, int] = {}
+                rows = files_module._walk_evidence_paths(
+                    start, "*", on_lstat=lambda path, info: modes.__setitem__(path, info.st_mode)
+                )
+                paths = [(str(path), str(relative)) for path, relative in rows]
+                return paths, {path: modes[path] for path, _relative in paths}
+
+            for start in (root, files_module.guarded_evidence_root(root), root / "Users" / "carol"):
+                listed = walk(start)
+                with mock.patch.object(files_module.evidence_paths, "_RGLOB_ORDER_KNOWN", False):
+                    self.assertEqual(listed, walk(start))
+                self.assertFalse([path for path, _relative in listed[0] if "file.txt" in path])
+            if os.name == "nt":
+                self.assertTrue([path for path, _relative in walk(root)[0] if "Users\\in\\System32" in path])
 
     def test_lazy_snapshot_walk_runs_outside_scope_lock(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:

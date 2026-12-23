@@ -18,8 +18,9 @@ from typing import NamedTuple
 from .. import collection_index
 from ..collection_scope import CollectionScope, current_scope, scopes
 from ..e01_lazy import lazy_requested
-from ..link_safe_walk import RootLinkGuard, info_is_link, iter_files_no_links
+from ..link_safe_walk import RootLinkGuard, entry_is_directory_link, info_is_link, iter_files_no_links
 from ..native_engines import collection_index_enabled
+from ..read_ahead import read_ahead
 from .categories import (
     _KNOWN_CATEGORY_EXTENSIONS,
     CATEGORY_RULES,
@@ -147,7 +148,10 @@ def sorted_evidence_files(root: Path) -> list[Path]:
 
 def _walk_evidence_paths(
     root: Path, pattern: str, *, on_lstat: Callable[[str, os.stat_result], None] | None = None
-) -> Iterable[tuple[Path, Path]]:
+) -> Iterable[tuple[Path, Path | str]]:
+    if pattern == "*" and _RGLOB_ORDER_KNOWN:
+        yield from _walk_every_path(root, on_lstat=on_lstat)
+        return
     # rglob yields file links (and descends junctions on Windows): skip any path
     # that leaves ``root`` through one, so the run never reads the analysis
     # server's own files through a link in the evidence.
@@ -162,6 +166,77 @@ def _walk_evidence_paths(
         if not guard.allows(path):
             continue
         yield path, relative
+
+
+# WHY: the order in which rglob lists a tree changed in Python 3.10-3.13 and rows keep that order;
+# the walk below reproduces 3.12, the version of the Windows bundle.
+_RGLOB_ORDER_KNOWN = sys.version_info[:2] == (3, 12)
+
+
+def _walk_every_path(
+    root: Path, *, on_lstat: Callable[[str, os.stat_result], None] | None = None
+) -> Iterator[tuple[Path, str]]:
+    """The paths of ``_walk_evidence_paths(root, "*")`` in the same order, each folder listed once.
+
+    ``rglob`` lists every folder twice and the link guard then waits for one ``lstat`` per path;
+    here eight threads ask for them ahead of the loop.
+    """
+    guard = RootLinkGuard(root)
+
+    def attributes(listed: tuple[str, str]) -> os.stat_result | None:
+        try:
+            return os.lstat(listed[0])
+        except (OSError, ValueError):
+            return None
+
+    for (text, relative), info in read_ahead(_list_tree(root, guard), attributes):
+        if info is not None:
+            if on_lstat is not None:
+                on_lstat(text, info)
+            if info_is_link(info) and not guard.allows(text):
+                continue
+        yield root.with_segments(text), relative
+
+
+def _list_tree(root: Path, guard: RootLinkGuard) -> Iterator[tuple[str, str]]:
+    """``(path, path below root)`` of the entries of every folder a walk of ``root`` enters, without the
+    tool's own output folders; a link to a folder is entered when ``guard`` allows it, as ``rglob`` does."""
+
+    def entries_of(folder: str, relative: str) -> tuple[list[tuple[str, str]], list[tuple[str, str]]]:
+        listed: list[tuple[str, str]] = []
+        folders: list[tuple[str, str]] = []
+        try:
+            with os.scandir(folder or ".") as scan:
+                entries = list(scan)
+        except OSError:
+            return listed, folders
+        base = root / relative
+        for entry in entries:
+            name = entry.name
+            item = os.path.join(folder, name), os.path.join(relative, name)
+            if _relative_has_tool_output_dir(base, (name,)):
+                continue
+            listed.append(item)
+            try:
+                if entry.is_dir(follow_symlinks=False) and (
+                    not entry_is_directory_link(entry) or guard.allows(item[0])
+                ):
+                    folders.append(item)
+            except OSError:
+                pass  # WHY: an evidence entry that cannot be classified is listed but not entered, as pathlib does.
+        return listed, folders
+
+    text = str(root)
+    listed, folders = entries_of("" if text == "." else text, "")
+    yield from listed
+    pending = [folders]
+    while pending:
+        below: list[list[tuple[str, str]]] = []
+        for folder in pending.pop():
+            listed, folders = entries_of(*folder)
+            yield from listed
+            below.append(folders)
+        pending.extend(reversed(below))
 
 
 def _seed_stat_memo_locked(scope: CollectionScope, lstats: Mapping[str, os.stat_result]) -> None:
@@ -335,6 +410,7 @@ def disable_evidence_path_cache(root: Path | None = None) -> None:
         scope.index = None
     scope.snapshots.clear()
     scope.sorted_files.clear()
+    scope.shared.clear()
     scope.stats.clear()
     scope.resolves.clear()
 
