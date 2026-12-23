@@ -25,6 +25,9 @@ GRADE_RANK = {"A": 0, "B": 1, "C": 2}
 EVIDENCE_TEXT_MAX = 300
 EVENT_DATA_KEYS = ("event_data", "data", "user_data", "binxml_event_data_values_by_name", "event_data_values_by_name")
 
+# WHY: ``parser`` of the artifact rows derived from an event of the same output (``eventlog.detections``).
+BUILTIN_DETECTION_PARSER = "windows-eventlog-builtin-rulepack"
+
 RowRef = tuple[str, int]
 
 
@@ -85,8 +88,8 @@ class RowView:
             return ""
         return str(value).strip()
 
-    def ev(self, *names: str) -> object:
-        """First non-empty EventData/UserData value among ``names`` (case-insensitive)."""
+    def event_fields(self) -> Mapping[str, object]:
+        """EventData/UserData values by lower-case name without spaces."""
         if self._lower_event is None:
             merged: dict[str, object] = {}
             for key in EVENT_DATA_KEYS:
@@ -95,10 +98,16 @@ class RowView:
                     for name, value in data.items():
                         if isinstance(value, list) and len(value) == 1:
                             value = value[0]
-                        merged.setdefault(str(name).lower(), value)
+                        # WHY: some providers' event schema names fields with spaces (Defender 5007 "New Value").
+                        merged.setdefault(str(name).lower().replace(" ", ""), value)
             self._lower_event = merged
+        return self._lower_event
+
+    def ev(self, *names: str) -> object:
+        """First non-empty EventData/UserData value among ``names`` (without spaces, case-insensitive)."""
+        fields = self.event_fields()
         for name in names:
-            value = self._lower_event.get(name.lower())
+            value = fields.get(name.lower())
             if not _empty(value) and value != "-":
                 return value
         return None
@@ -153,8 +162,11 @@ class RowView:
         return self.text("provider_name", "ProviderName", "provider").lower()
 
     def is_duplicate(self) -> bool:
-        """A recovered EVTX copy of a live record (counted once by aggregate rules)."""
-        return as_bool(self.details.get("duplicate_of_live_record")) is True
+        """A second row of a counted event: a recovered EVTX copy of a live record, or the row a built-in
+        detection rule adds beside its event (counted once by aggregate rules)."""
+        return as_bool(self.details.get("duplicate_of_live_record")) is True or (
+            self.type == "eventlog-detection" and self.details.get("parser") == BUILTIN_DETECTION_PARSER
+        )
 
 
 def _empty(value: object) -> bool:
@@ -329,7 +341,10 @@ def parse_time(value: object) -> dt.datetime | None:
         moment = moment.replace(tzinfo=dt.timezone.utc)
     if moment.year < 1971:
         return None  # 1601/1970 placeholders are "no time"
-    return moment.astimezone(dt.timezone.utc)
+    try:
+        return moment.astimezone(dt.timezone.utc)
+    except OverflowError:
+        return None
 
 
 def parse_local_time(value: object) -> dt.datetime | None:
@@ -560,8 +575,13 @@ LOLBINS = (
     "hh.exe",
     "cmstp",
 )
+# WHY: argument format of powershell.exe: "-e", "-ec", every prefix of "-encodedcommand", any dash or "/" ("/e" alone is a common switch of others).
+_ENCODED_NAMES = "|".join(["encodedcommand"[:length] for length in range(14, 1, -1)] + ["ec"])
+ENCODED_COMMAND = re.compile(
+    rf"(?:^|[\s\"'])(?:[-\u2013\u2014\u2015](?:{_ENCODED_NAMES}|e)|/(?:{_ENCODED_NAMES}))\s+[\"']?[A-Za-z0-9+/=]{{16,}}", re.IGNORECASE
+)
 ENCODED_POWERSHELL = re.compile(
-    r"(?:^|\s)-e(?:nc(?:odedcommand)?|c)?\s+[A-Za-z0-9+/=]{16,}|frombase64string|\biex\b|invoke-expression|downloadstring|-encodedcommand",
+    ENCODED_COMMAND.pattern + r"|frombase64string|\biex\b|invoke-expression|downloadstring|-encodedcommand",
     re.IGNORECASE,
 )
 
@@ -637,24 +657,18 @@ def hour_of(moment: dt.datetime, offset_hours: float = 0.0) -> int:
 def window_groups(
     items: list[tuple[dt.datetime, RowRef]], window: dt.timedelta, minimum: int
 ) -> list[list[tuple[dt.datetime, RowRef]]]:
-    """Maximal runs where at least ``minimum`` items fall within ``window`` (items sorted in place)."""
+    """Runs where at least ``minimum`` items fall within ``window``, windows sharing an item joined
+    (items sorted in place)."""
     items.sort(key=lambda item: item[0])
-    flagged: set[int] = set()
+    runs: list[list[int]] = []
     start = 0
     for end in range(len(items)):
         while items[end][0] - items[start][0] > window:
             start += 1
-        if end - start + 1 >= minimum:
-            flagged.update(range(start, end + 1))
-    groups: list[list[tuple[dt.datetime, RowRef]]] = []
-    current: list[tuple[dt.datetime, RowRef]] = []
-    last = -2
-    for position in sorted(flagged):
-        if position != last + 1 and current:
-            groups.append(current)
-            current = []
-        current.append(items[position])
-        last = position
-    if current:
-        groups.append(current)
-    return groups
+        if end - start + 1 < minimum:
+            continue
+        if runs and start <= runs[-1][1]:
+            runs[-1][1] = end
+        else:
+            runs.append([start, end])
+    return [items[first : last + 1] for first, last in runs]

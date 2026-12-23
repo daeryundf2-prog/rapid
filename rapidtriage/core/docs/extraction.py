@@ -29,9 +29,10 @@ from ..doc_text import (
     read_document_bytes,
 )
 from ..doc_text import finalize as finalize_document_text
-from ..mail_decoding import is_attachment_part
+from ..mail_decoding import iter_attachment_parts
 from ..memory_file import MemoryFile
-from ..zip_members import ARCHIVED_SOURCE_SEPARATOR, zip_entry_name
+from ..zip_members import ARCHIVED_SOURCE_SEPARATOR
+from ..zip_names import zip_entry_name
 from .archive_members import ARCHIVED_DOC_EXTS, EncryptedMemberError, ZipDocuments
 from .formats import (
     HANCOM_OOXML_KINDS,
@@ -136,9 +137,7 @@ def _extract_mail_text(path: Path, kind: str, *, max_input_bytes: int, depth: in
     attachments: list[dict[str, object]] = []
     for message in iter_mail_messages(path, kind):
         texts.append(email_message_to_text(message))
-        for part in message.walk():
-            if part is message or not is_attachment_part(part):
-                continue
+        for part in iter_attachment_parts(message, message.walk()):
             name = part.get_filename() or ""
             result, attached_kind, size, nested = _extract_attachment(
                 path, name, part, max_input_bytes=max_input_bytes, depth=depth

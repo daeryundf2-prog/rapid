@@ -6,11 +6,17 @@ import email
 import re
 from collections.abc import Mapping
 
-from ...core.mail_decoding import MAIL_POLICY, part_content
-from .._shared import mapping_field, optional_text, sha256_text
+from ...core.mail_decoding import MAIL_POLICY, part_text
+from .._shared import mapping_field, normalize_timestamp, optional_text, sha256_text
+from ..email.message_parts import (
+    attachment_parts,
+    message_body_parts,
+    unknown_body_charsets,
+)
+from ..email.values import strip_html
 from .classification import service_from_path
 from .row_checks import cloud_blockers, cloud_text_risk_flags, cloud_validation_checks
-from .values import first_value, normalize_timestamp
+from .values import first_value
 
 
 def mbox_message_row(raw: bytes) -> dict[str, object]:
@@ -25,47 +31,31 @@ def mbox_message_row(raw: bytes) -> dict[str, object]:
         "references": optional_text(message.get("references", "")),
         "gmailThreadProfile": gmail_thread_profile(message),
         "body": extract_email_text_body(message),
+        **unknown_body_charsets(message),
         "attachmentCount": count_email_attachments(message),
     }
 
 
 def extract_email_text_body(message: email.message.Message) -> str:
+    """The first text/plain part of the message's own body that has text, else its HTML part without markup."""
     if message.is_multipart():
-        for part in message.walk():
-            content_disposition = str(part.get("content-disposition", "")).lower()
-            if "attachment" in content_disposition:
+        parts = list(message_body_parts(message))
+    else:
+        parts = [message] if message.get_content_type() in {"text/plain", "text/html"} else []
+    for content_type in ("text/plain", "text/html"):
+        for part in parts:
+            if part.get_content_type() != content_type:
                 continue
-            if part.get_content_type() != "text/plain":
-                continue
-            try:
-                return optional_text(part_content(part))
-            except (LookupError, UnicodeDecodeError, AttributeError):
-                payload = part.get_payload(decode=True)
-                return decode_email_payload(payload)
-        return ""
-    try:
-        return optional_text(part_content(message))
-    except (LookupError, UnicodeDecodeError, AttributeError):
-        payload = message.get_payload(decode=True)
-        return decode_email_payload(payload)
-
-
-def decode_email_payload(payload: object) -> str:
-    if isinstance(payload, bytes):
-        return payload.decode("utf-8", errors="replace")
-    if isinstance(payload, str):
-        return payload
+            text = optional_text(part_text(part))
+            if content_type == "text/html":
+                text = strip_html(text)
+            if text.strip():
+                return text
     return ""
 
 
 def count_email_attachments(message: email.message.Message) -> int:
-    count = 0
-    for part in message.walk():
-        content_disposition = str(part.get("content-disposition", "")).lower()
-        filename = part.get_filename()
-        if "attachment" in content_disposition or filename:
-            count += 1
-    return count
+    return sum(1 for _part in attachment_parts(message))
 
 
 def gmail_thread_profile(message: email.message.Message) -> dict[str, object]:
@@ -153,6 +143,7 @@ def normalize_cloud_mail(row: Mapping[str, object], *, source_path: str) -> dict
         "gmail_thread_profile": dict(thread_profile),
         "body_preview": body[:1000],
         "body_sha256": sha256_text(body) if body else "",
+        **({"body_unknown_charsets": row["body_unknown_charsets"]} if row.get("body_unknown_charsets") else {}),
         "attachment_count": optional_text(first_value(row, ("attachmentCount", "attachments", "hasAttachments"))),
         "risk_flags": cloud_text_risk_flags(subject, body) + (["provider-archive-embedded-mail"] if archive_fields else []),
         "validation_checks": validation_checks,

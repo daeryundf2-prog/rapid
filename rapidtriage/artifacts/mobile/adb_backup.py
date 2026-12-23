@@ -189,6 +189,19 @@ class _Inflate:
         return out
 
 
+class _TarMember(tarfile.TarInfo):
+    """Tar member that keeps why the last header read ended, which ``tarfile`` treats as a normal end."""
+
+    @classmethod
+    def fromtarfile(cls, archive):
+        archive.last_header_error = None
+        try:
+            return super().fromtarfile(archive)
+        except tarfile.HeaderError as exc:
+            archive.last_header_error = exc
+            raise
+
+
 def member_mtime(value: object) -> str | None:
     """ISO UTC of a tar member mtime; ``None`` for 0, negative, non-finite or out-of-range values
     (a PAX ``mtime=1e300`` header must not raise ``OverflowError``)."""
@@ -611,7 +624,7 @@ def collect_adb_backup(
                     extractor = _InnerExtractor(Path(inner_root), _backup_key(path), inner_budget or InnerBudget())
                 stream = _Inflate(handle, bool(header.get("compressed")))
                 try:
-                    with tarfile.open(fileobj=stream, mode="r|") as archive:  # type: ignore[call-overload]
+                    with tarfile.open(fileobj=stream, mode="r|", tarinfo=_TarMember) as archive:  # type: ignore[call-overload]
                         for member in archive:
                             if len(members) >= MAX_MEMBERS:
                                 status, error = "partial", "member-cap-reached"
@@ -634,6 +647,11 @@ def collect_adb_backup(
                                 last_member_error = f"{type(exc).__name__}: {exc}"[:300]
                                 continue
                             members.append(record)
+                        else:
+                            end = archive.last_header_error
+                            # WHY: AOSP PerformAdbBackupTask.finalizeBackup ends the tar with two 512-byte zero blocks.
+                            if not isinstance(end, tarfile.EOFHeaderError):
+                                status, error = "partial", f"tar-end-marker-missing: {end}"[:300]
                 except (tarfile.TarError, zlib.error, EOFError, OSError, ValueError, OverflowError) as exc:
                     status, error = "partial", f"{type(exc).__name__}: {exc}"[:300]
     except (AdbBackupError, OSError) as exc:

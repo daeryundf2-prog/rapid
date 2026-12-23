@@ -1,10 +1,69 @@
-"""The small YAML subset rule files use."""
+"""YAML rule files, read with PyYAML and the scalar types rule terms need."""
 
 from __future__ import annotations
 
+import functools
 import json
+import re
+from typing import TYPE_CHECKING, ClassVar
 
 from .model import RuleConfigError
+
+if TYPE_CHECKING:
+    import yaml
+
+
+@functools.lru_cache(maxsize=1)
+def _rule_loader() -> type:
+    """A safe loader with YAML 1.2 words for null and booleans, and numbers only where the text stays the same.
+
+    PyYAML resolves YAML 1.1, where ``yes``, ``1_000``, ``012`` and dates change their value. Rule terms are
+    text, so a number written in another way than it prints (``007``, ``1.50``, ``0x1F``) stays text.
+    """
+    # WHY: importing yaml here keeps the CLI usable without it when no YAML format is read.
+    import yaml
+
+    from ..yaml_fast import SAFE_LOADER
+
+    class RuleLoader(SAFE_LOADER):
+        yaml_implicit_resolvers: ClassVar[dict[str, list[tuple[str, re.Pattern[str]]]]] = {}
+
+        def construct_mapping(self, node: yaml.MappingNode, deep: bool = False) -> dict[object, object]:
+            mapping = super().construct_mapping(node, deep=deep)
+            if len(mapping) != len(node.value):
+                raise yaml.constructor.ConstructorError(None, None, "a key is used twice", node.start_mark)
+            return mapping
+
+    def number(convert: type) -> object:
+        def construct(loader: yaml.SafeLoader, node: yaml.ScalarNode) -> object:
+            try:
+                value = convert(node.value)
+            except ValueError:
+                return node.value
+            return value if str(value) == node.value else node.value
+
+        return construct
+
+    for name, pattern, first in (
+        ("null", r"^(?:~|null|Null|NULL|)$", ["~", "n", "N", ""]),
+        ("bool", r"^(?:true|True|TRUE|false|False|FALSE)$", list("tTfF")),
+        ("int", r"^-?[0-9]+$", list("-0123456789")),
+        ("float", r"^-?[0-9]+\.[0-9]+$", list("-0123456789")),
+    ):
+        RuleLoader.add_implicit_resolver(f"tag:yaml.org,2002:{name}", re.compile(pattern), first)
+    RuleLoader.add_constructor("tag:yaml.org,2002:int", number(int))
+    RuleLoader.add_constructor("tag:yaml.org,2002:float", number(float))
+    return RuleLoader
+
+
+def _yaml_advice(exc: yaml.MarkedYAMLError) -> str:
+    """How to write the two usual rule terms that YAML does not allow: ``*.exe`` and ``"C:\\Users"``."""
+    where = f"{exc.context} {exc.problem}"
+    if "alias" in where:
+        return "a value that starts with '*' needs single quotes, for example '*.exe'"
+    if "escape" in where or "hexdecimal" in where:
+        return r"a backslash in double quotes starts an escape; write the value in single quotes, for example 'C:\Users'"
+    return "write a value with special characters in single quotes"
 
 
 def parse_simple_yaml(text: str) -> object:
@@ -12,155 +71,18 @@ def parse_simple_yaml(text: str) -> object:
         return json.loads(text)
     except json.JSONDecodeError:
         pass
+    except RecursionError:
+        raise RuleConfigError("the rule file is nested too deeply") from None
 
-    lines = tokenize_yaml(text)
-    if not lines:
-        return {}
-    value, index = parse_yaml_block(lines, 0, lines[0][0])
-    if index != len(lines):
-        raise RuleConfigError("unexpected trailing YAML content")
-    return value
+    import yaml
 
-
-def tokenize_yaml(text: str) -> list[tuple[int, str]]:
-    tokens: list[tuple[int, str]] = []
-    for raw_line in text.splitlines():
-        if not raw_line.strip():
-            continue
-        stripped = strip_yaml_comment(raw_line)
-        if not stripped.strip():
-            continue
-        indent = len(stripped) - len(stripped.lstrip(" "))
-        tokens.append((indent, stripped.strip()))
-    return tokens
-
-
-def strip_yaml_comment(line: str) -> str:
-    in_single = False
-    in_double = False
-    for index, char in enumerate(line):
-        if char == "'" and not in_double:
-            in_single = not in_single
-        elif char == '"' and not in_single:
-            in_double = not in_double
-        elif char == "#" and not in_single and not in_double:
-            if index == 0 or line[index - 1].isspace():
-                return line[:index]
-    return line
-
-
-def parse_yaml_block(lines: list[tuple[int, str]], index: int, indent: int) -> tuple[object, int]:
-    if index >= len(lines):
-        return {}, index
-    _, content = lines[index]
-    if content.startswith("- "):
-        return parse_yaml_list(lines, index, indent)
-    return parse_yaml_mapping(lines, index, indent)
-
-
-def parse_yaml_list(lines: list[tuple[int, str]], index: int, indent: int) -> tuple[list[object], int]:
-    items: list[object] = []
-    while index < len(lines):
-        line_indent, content = lines[index]
-        if line_indent < indent:
-            break
-        if line_indent != indent:
-            raise RuleConfigError("invalid YAML indentation in list")
-        if not content.startswith("- "):
-            break
-        rest = content[2:].strip()
-        index += 1
-        if not rest:
-            child, index = parse_yaml_block(lines, index, indent + 2)
-            items.append(child)
-            continue
-        if looks_like_mapping_pair(rest):
-            key, value_text = split_mapping_pair(rest)
-            item: dict[str, object] = {}
-            if value_text:
-                item[key] = parse_yaml_scalar(value_text)
-            else:
-                child, index = parse_yaml_block(lines, index, indent + 4)
-                item[key] = child
-            extra, index = parse_yaml_mapping(lines, index, indent + 2)
-            item.update(extra)
-            items.append(item)
-            continue
-        items.append(parse_yaml_scalar(rest))
-    return items, index
-
-
-def parse_yaml_mapping(lines: list[tuple[int, str]], index: int, indent: int) -> tuple[dict[str, object], int]:
-    mapping: dict[str, object] = {}
-    while index < len(lines):
-        line_indent, content = lines[index]
-        if line_indent < indent:
-            break
-        if line_indent != indent:
-            break
-        if content.startswith("- "):
-            break
-        key, value_text = split_mapping_pair(content)
-        index += 1
-        if value_text:
-            mapping[key] = parse_yaml_scalar(value_text)
-            continue
-        child, index = parse_yaml_block(lines, index, indent + 2)
-        mapping[key] = child
-    return mapping, index
-
-
-def looks_like_mapping_pair(value: str) -> bool:
-    separator_index = find_mapping_separator(value)
-    if separator_index is None:
-        return False
-    key = value[:separator_index].strip()
-    return bool(key)
-
-
-def split_mapping_pair(value: str) -> tuple[str, str]:
-    separator_index = find_mapping_separator(value)
-    if separator_index is None:
-        raise RuleConfigError(f"invalid YAML mapping entry: {value!r}")
-    key = value[:separator_index]
-    remainder = value[separator_index + 1 :]
-    return key.strip(), remainder.strip()
-
-
-def find_mapping_separator(value: str) -> int | None:
-    for index, char in enumerate(value):
-        if char != ":":
-            continue
-        next_index = index + 1
-        if next_index >= len(value) or value[next_index].isspace():
-            return index
-    return None
-
-
-def parse_yaml_scalar(value: str) -> object:
-    if value.startswith("[") and value.endswith("]"):
-        inner = value[1:-1].strip()
-        if not inner:
-            return []
-        return [parse_yaml_scalar(item.strip()) for item in inner.split(",") if item.strip()]
-    if value.startswith("{") and value.endswith("}"):
-        try:
-            return json.loads(value)
-        except json.JSONDecodeError as exc:
-            raise RuleConfigError(f"invalid inline YAML object: {value!r}") from exc
-    if (value.startswith('"') and value.endswith('"')) or (value.startswith("'") and value.endswith("'")):
-        return value[1:-1]
-    lowered = value.lower()
-    if lowered in {"true", "false"}:
-        return lowered == "true"
-    if lowered in {"null", "none", "~"}:
-        return None
     try:
-        return int(value)
-    except ValueError:
-        pass
-    try:
-        return float(value)
-    except ValueError:
-        pass
-    return value
+        value = yaml.load(text, Loader=_rule_loader())
+    except yaml.MarkedYAMLError as exc:
+        line = f" in line {exc.problem_mark.line + 1}" if exc.problem_mark else ""
+        raise RuleConfigError(f"invalid YAML{line}: {exc.problem}; {_yaml_advice(exc)}") from exc
+    except yaml.YAMLError as exc:
+        raise RuleConfigError(f"invalid YAML: {exc}") from exc
+    except RecursionError:
+        raise RuleConfigError("the rule file is nested too deeply") from None
+    return {} if value is None else value

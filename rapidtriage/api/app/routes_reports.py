@@ -21,6 +21,8 @@ from ...core.audit import audit_path_for, keep_previous_version, write_audit_rec
 from ...core.bundle import BundleError, build_submission_bundle
 from ...core.case import (
     CaseBookmarkError,
+    CaseJsonBusyError,
+    case_json_lock,
     create_or_update_case_payload,
     load_case_payload,
     save_case_payload,
@@ -72,9 +74,6 @@ from .search import (
     normalize_bookmark_tags,
 )
 
-#: Bookmark writes load, change and save ``rapidtriage-case.json``: one at a time, so two
-#: examiners editing at once never drop each other's change (one server process).
-CASE_JSON_WRITE_LOCK = threading.Lock()
 #: One run's report and reviewer-bundle generation (which first moves or copies the current
 #: deliverable into its history folder) runs one at a time: two examiners generating at once
 #: would otherwise move the folder the other is writing (one server process). Other runs are not
@@ -236,43 +235,46 @@ def save_run_bookmark(store: RunJobStore, run_id: str, request: BookmarkCreateRe
     source_path = get_output_path(store, run_id, source_name)
     case_path = default_case_path(store, run_id)
     actor = recorded_actor()
-    with CASE_JSON_WRITE_LOCK:
-        try:
-            payload = create_or_update_case_payload(
-                case_path,
-                case_id=request.case_id or f"run-{run_id}",
-                title=request.title or f"처리 작업 {run_id}",
-                source_path=source_path,
-                source_pointer=request.pointer,
-                bookmark_id=request.bookmark_id,
-                tags=normalize_bookmark_tags(request),
-                remove_tags=[str(item).strip() for item in (request.remove_tags or []) if str(item).strip()] or None,
-                note=request.note,
-                review_status=request.review_status,
-                include_in_report=request.include_in_report,
-                actor=actor,
+    try:
+        with case_json_lock(case_path):
+            try:
+                payload = create_or_update_case_payload(
+                    case_path,
+                    case_id=request.case_id or f"run-{run_id}",
+                    title=request.title or f"처리 작업 {run_id}",
+                    source_path=source_path,
+                    source_pointer=request.pointer,
+                    bookmark_id=request.bookmark_id,
+                    tags=normalize_bookmark_tags(request),
+                    remove_tags=[str(item).strip() for item in (request.remove_tags or []) if str(item).strip()] or None,
+                    note=request.note,
+                    review_status=request.review_status,
+                    include_in_report=request.include_in_report,
+                    actor=actor,
+                )
+            except (FileNotFoundError, CaseBookmarkError) as exc:
+                raise HTTPException(status_code=400, detail=str(exc))
+            save_case_payload(case_path, payload)
+            audit_output = audit_path_for(case_path)
+            write_audit_record(
+                audit_output,
+                command="case",
+                options={
+                    "case_id": request.case_id,
+                    "title": request.title,
+                    "source": str(source_path),
+                    "pointer": request.pointer,
+                    "bookmark_id": request.bookmark_id,
+                    "tags": normalize_bookmark_tags(request),
+                    "review_status": request.review_status,
+                    "include_in_report": request.include_in_report,
+                    "actor": actor,
+                },
+                input_files=[("source-json", source_path)],
+                output_files=[("case-json", case_path)],
             )
-        except (FileNotFoundError, CaseBookmarkError) as exc:
-            raise HTTPException(status_code=400, detail=str(exc))
-        save_case_payload(case_path, payload)
-        audit_output = audit_path_for(case_path)
-        write_audit_record(
-            audit_output,
-            command="case",
-            options={
-                "case_id": request.case_id,
-                "title": request.title,
-                "source": str(source_path),
-                "pointer": request.pointer,
-                "bookmark_id": request.bookmark_id,
-                "tags": normalize_bookmark_tags(request),
-                "review_status": request.review_status,
-                "include_in_report": request.include_in_report,
-                "actor": actor,
-            },
-            input_files=[("source-json", source_path)],
-            output_files=[("case-json", case_path)],
-        )
+    except CaseJsonBusyError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     return {"case_path": str(case_path), "audit": str(audit_output), "case": payload}
 
 

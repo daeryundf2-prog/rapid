@@ -242,7 +242,6 @@ CLOUD_NO_EXPORT_ROOT_NOTICE = "클라우드 내보내기 루트 없음"
 # Browser profiles, extension trees and application caches are never a
 # provider export, whatever their JSON keys look like.
 CLOUD_EXCLUDED_SEGMENTS = {"appdata", "user data"}
-CLOUD_ZIP_DOS_TIMEZONE = "local-unknown"
 CLOUD_SIGNATURE_HEAD_BYTES = 64 * 1024
 CLOUD_DIRECTORY_SIGNATURE_NAMES = {"archive_browser.html", "manifest.xml", "users.json", "channels.json"}
 TAKEOUT_SPLIT_ARCHIVE_RE = re.compile(r"^takeout-\d{8}t\d{6}z-\d+\.zip$", re.IGNORECASE)

@@ -93,7 +93,7 @@ def collect_sqlite_deleted_record_rows(*, provider: str, source_path: Path) -> I
 
 
 def extract_chromium_history_and_downloads(
-    history_db: Path, *, errors: list[dict[str, object]] | None = None, database_copy: DatabaseCopy | None = None
+    history_db: Path, *, errors: list[Exception] | None = None, database_copy: DatabaseCopy | None = None
 ) -> tuple[list[dict[str, object]], list[dict[str, object]]]:
     provenance: dict[str, object] = {}
     try:
@@ -160,14 +160,7 @@ def extract_chromium_history_and_downloads(
             return history_rows, download_rows
     except (sqlite3.DatabaseError, OSError) as exc:
         if errors is not None:
-            errors.append(
-                {
-                    "source_path": str(history_db),
-                    "reason": "SQLite 스냅숏/질의 실패",
-                    "error_type": type(exc).__name__,
-                    "error_message": str(exc),
-                }
-            )
+            errors.append(exc)
         return [], []
 
 

@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 from email.message import EmailMessage
 
+from .._markup import strip_html_tags
 from .constants import EMAIL_FORMAT_PROFILES
 
 
@@ -25,7 +26,7 @@ def bounded_strings(blob: bytes) -> list[str]:
 
 
 def strip_html(value: str) -> str:
-    return re.sub(r"<[^>]+>", " ", value)
+    return strip_html_tags(value)
 
 
 def header_value(message: EmailMessage, name: str) -> str:

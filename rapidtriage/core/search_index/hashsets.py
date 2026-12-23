@@ -23,6 +23,7 @@ from collections import Counter
 from pathlib import Path
 
 from ..files import HASH_TOKEN_RE, parse_known_good_hash_feed
+from ..files.known_good import nsrl_malicious_hashes
 from .textutil import normalize_hash
 
 DATA_DIR_ENV = "RAPIDTRIAGE_DATA_DIR"
@@ -81,7 +82,7 @@ def _parse_text_lines(text: str) -> tuple[list[tuple[str, str]], list[dict[str, 
     return hashes, rejected, rejected_count
 
 
-def _parse_csv(data: bytes, filename: str) -> tuple[list[tuple[str, str]], list[dict[str, object]], int, str]:
+def _parse_csv(data: bytes, filename: str, label: str) -> tuple[list[tuple[str, str]], list[dict[str, object]], int, str]:
     suffix = ".csv"
     with tempfile.TemporaryDirectory(prefix="rapidtriage-hashset-") as directory:
         path = Path(directory) / f"upload{suffix}"
@@ -90,11 +91,12 @@ def _parse_csv(data: bytes, filename: str) -> tuple[list[tuple[str, str]], list[
     records = parsed.get("records") if isinstance(parsed.get("records"), list) else []
     hashes: list[tuple[str, str]] = []
     rows_with_hash: set[int] = set()
+    malicious = nsrl_malicious_hashes(records) if label == "known-good" else set()
     for record in records:
         if not isinstance(record, dict):
             continue
         normalized = normalize_hash(str(record.get("token") or ""))
-        if normalized is None:
+        if normalized is None or normalized in malicious:
             continue
         hashes.append(normalized)
         source = record.get("source") if isinstance(record.get("source"), dict) else {}
@@ -108,7 +110,7 @@ def _parse_csv(data: bytes, filename: str) -> tuple[list[tuple[str, str]], list[
             if number not in rows_with_hash:
                 rejected_count += 1
                 if len(rejected) < MAX_REJECTED:
-                    rejected.append({"line": number, "reason": "해시 열에 해시가 없습니다"})
+                    rejected.append({"line": number, "reason": "해시 열에 해시가 없거나 NSRL이 악성(SpecialCode M)으로 표시한 파일입니다"})
     return hashes, rejected, rejected_count, str(parsed.get("format") or "csv")
 
 
@@ -132,7 +134,7 @@ def create_hash_set(*, name: str, label: str, data: bytes, filename: str = "", u
         raise HashSetError("해시 세트 파일이 텍스트가 아닙니다")
     text_head = data[:65536].decode("utf-8-sig", errors="replace")
     if _looks_csv(text_head, filename):
-        hashes, rejected, rejected_count, feed_format = _parse_csv(data, filename)
+        hashes, rejected, rejected_count, feed_format = _parse_csv(data, filename, label)
     else:
         hashes, rejected, rejected_count = _parse_text_lines(data.decode("utf-8-sig", errors="replace"))
         feed_format = "text"

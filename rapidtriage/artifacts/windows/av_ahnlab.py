@@ -47,12 +47,12 @@ from .._walk import iter_evidence_paths
 from .system_extras import (
     AV_NEGATIVE,
     AV_THREAT_PATTERNS,
-    AV_USER,
     MAX_LOG_BYTES,
     MAX_LOG_LINES,
     MAX_ROWS_PER_TYPE,
     TEXT_PATH,
     WINDOWS_PATH,
+    av_account,
     base_details,
     decode_text,
     file_mtime,
@@ -60,6 +60,7 @@ from .system_extras import (
     make_record,
     read_prefix,
     sha256_of,
+    without_paths,
 )
 
 PRESENCE_TYPE = "av-product-presence"
@@ -635,8 +636,7 @@ def text_detection_records(
         rest = line[match.end() :].strip()
         fields = [field.strip() for field in rest.split("\t")] if "\t" in rest else []
         paths = [field for field in fields if WINDOWS_PATH.match(field)] if fields else TEXT_PATH.findall(rest)
-        user_match = AV_USER.search(rest)
-        user = (user_match.group("angle") or user_match.group("domain") or "") if user_match else ""
+        user = av_account(without_paths(rest))
         action, action_label = _action(lowered)
         details = dict(template)
         details["risk_flags"] = list(template["risk_flags"])  # type: ignore[call-overload]

@@ -249,7 +249,7 @@ def collect_ics_file(path: Path) -> Iterable[ArtifactRecord]:
             rows_total=starts,
             **counts,
         )
-    elif ICS_CALENDAR_START.search(text) is None:
+    elif not events and ICS_CALENDAR_START.search(text) is None:
         yield failed_source_record(
             PROVIDER_NAME,
             path,

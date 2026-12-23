@@ -101,7 +101,8 @@ def register_analysis_row_routes(router: APIRouter, store: RunJobStore) -> None:
 
         R3 §3.3 details filters (repeatable or comma-separated, exact values;
         unknown values are a 422 in Korean): ``source`` (ntfs-meta row source:
-        mft / usn / timestamp-mismatch / logfile-transaction), ``signature_kind``
+        mft / usn / timestamp-mismatch / timestamp-mismatch-system (the same rows of
+        operating system and program folders) / logfile-transaction), ``signature_kind``
         (carve) and ``recovery_method`` (carved / parsed / rejected). They compose
         with ``path_contains``, ``flag`` and ``sort`` (a sorted page collects the
         matching record indices first, at most ``DETAIL_FILTER_SCAN_CAP`` rows).

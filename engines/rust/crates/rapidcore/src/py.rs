@@ -75,7 +75,9 @@ fn decoded_to_py<'py>(py: Python<'py>, decoded: &DecodedRecord) -> PyResult<Boun
     for (index, item) in decoded.event_data_sequence.iter().enumerate() {
         let name = PyString::new_bound(py, &item.name);
         let text = PyString::new_bound(py, &item.value);
-        event_data.set_item(&name, &text)?;
+        if !item.omitted {
+            event_data.set_item(&name, &text)?;
+        }
         let entry = PyDict::new_bound(py);
         entry.set_item(intern!(py, "index"), index)?;
         entry.set_item(intern!(py, "name"), name)?;
@@ -93,6 +95,9 @@ fn decoded_to_py<'py>(py: Python<'py>, decoded: &DecodedRecord) -> PyResult<Boun
             intern!(py, "confidence"),
             intern!(py, "binxml-template-decoded"),
         )?;
+        if item.omitted {
+            entry.set_item(intern!(py, "omitted"), true)?;
+        }
         sequence.append(entry)?;
     }
     let out = PyDict::new_bound(py);

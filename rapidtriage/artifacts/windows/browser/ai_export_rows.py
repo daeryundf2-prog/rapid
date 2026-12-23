@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import hashlib
+import io
+import itertools
 import json
 import re
 from collections.abc import Iterator, Mapping, Sequence
@@ -21,7 +23,7 @@ CONVERSATION_CHILD_KEYS = ("mapping", "messages", "chat_messages", "turns", "ite
 def parse_ai_export_payloads(text: str, *, suffix: str) -> list[Any]:
     if suffix == ".jsonl":
         payloads: list[Any] = []
-        for line in text.splitlines()[:MAX_AI_CONVERSATION_ROWS]:
+        for line in itertools.islice(io.StringIO(text, newline=""), MAX_AI_CONVERSATION_ROWS):
             line = line.strip()
             if not line:
                 continue
@@ -387,12 +389,14 @@ def ai_export_timestamp(value: Mapping[str, object]) -> str | None:
         raw = value.get(key)
         if raw in (None, ""):
             continue
-        if isinstance(raw, (int, float)):
-            return isoformat_from_timestamp(raw)
         text = str(raw).strip()
-        if re.fullmatch(r"\d+(?:\.\d+)?", text):
-            return isoformat_from_timestamp(float(text))
-        return text[:80]
+        if not re.fullmatch(r"\d+(?:\.\d+)?", text):
+            return text[:80]
+        # WHY: Python exports write a timestamp in epoch seconds, JavaScript ones in Date.now() milliseconds.
+        number = float(text)
+        timestamp = isoformat_from_timestamp(number / 1000 if number > 1e11 else number)
+        if timestamp:
+            return timestamp
     return None
 
 

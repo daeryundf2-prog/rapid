@@ -6,6 +6,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from ..windows.common import evidence_profile_folder
 from .constants import (
     BROWSER_SEGMENTS,
     EXECUTABLE_TRACES,
@@ -71,13 +72,6 @@ def _parts(path: Path) -> list[str]:
     return [part.lower() for part in path.parts]
 
 
-def user_profile_of(parts: Sequence[str], original: Sequence[str]) -> str:
-    for index, part in enumerate(parts[:-1]):
-        if part in ("users", "documents and settings") and index + 1 < len(parts):
-            return original[index + 1]
-    return ""
-
-
 def _index_of(parts: Sequence[str], name: str, previous: Sequence[str] | None = None) -> int:
     for index, part in enumerate(parts):
         if part == name and (previous is None or (index > 0 and parts[index - 1] in previous)):
@@ -86,18 +80,11 @@ def _index_of(parts: Sequence[str], name: str, previous: Sequence[str] | None = 
 
 
 def profile_for(path: Path, root: Path | None) -> str:
-    r"""The evidence user of ``path``: the ``Users\<name>`` segment below the evidence root, else the
-    last one of the full path (a root that is itself a profile or ``AppData`` folder). The location of
-    an evidence copy (``C:\Users\<examiner>\AppData\Local\Temp\case``) is never the profile when the
-    copy holds its own ``Users`` folder."""
+    r"""The evidence user of ``path`` below the evidence root (:func:`evidence_profile_folder`), or ``""``.
+    Without a root, the last ``Users\<name>`` segment of the path."""
     if root is not None:
-        try:
-            relative = list(path.relative_to(root).parts)
-        except ValueError:
-            relative = []
-        found = user_profile_of([part.lower() for part in relative], relative)
-        if found:
-            return found
+        profile = evidence_profile_folder(path, root)
+        return profile.name if profile is not None else ""
     original = list(path.parts)
     parts = [part.lower() for part in original]
     for index in range(len(parts) - 2, -1, -1):

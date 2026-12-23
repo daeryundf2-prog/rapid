@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping, Sequence
 
 from .field_aliases import (
@@ -152,22 +153,54 @@ def execution_artifact_normalized_fields(row: Mapping[str, object]) -> dict[str,
 
 
 def infer_execution_artifact_family(row: Mapping[str, object]) -> str:
-    explicit = first_value(row, EXECUTION_ARTIFACT_FIELD_ALIASES["artifact_family"])
-    explicit_text = normalize_field_value(explicit) if explicit is not None else ""
-    haystack = " ".join(
-        str(value)
-        for key, value in row.items()
-        if key.lower().endswith(("artifact_type", "parser", "source_path", "path", "source_key", "key_path"))
-    ).lower()
-    combined = f"{explicit_text} {haystack}"
-    if "amcache" in combined:
-        return "amcache"
-    if "shimcache" in combined or "appcompatcache" in combined or "appcompat" in combined:
-        return "shimcache"
-    if "bam" in combined:
-        return "bam"
-    if "dam" in combined:
-        return "dam"
+    return infer_row_family(
+        row,
+        explicit_aliases=EXECUTION_ARTIFACT_FIELD_ALIASES["artifact_family"],
+        names=("artifact_type", "parser"),
+        paths=("source_path", "path", "source_key", "key_path"),
+        name_markers=(
+            ("amcache", r"amcache"),
+            ("shimcache", r"shimcache|appcompat"),
+            ("bam", r"(?<![a-z])bam"),
+            ("dam", r"(?<![a-z])dam(?![a-z])"),
+        ),
+        path_markers=(
+            ("amcache", r"amcache"),
+            ("shimcache", r"shimcache|appcompat"),
+            ("bam", r"/bam/(?:state|usersettings)|services/bam(?:/|$)"),
+            ("dam", r"/dam/(?:state|usersettings)|services/dam(?:/|$)"),
+        ),
+    )
+
+
+def infer_row_family(
+    row: Mapping[str, object],
+    *,
+    explicit_aliases: Sequence[str],
+    names: tuple[str, ...],
+    paths: tuple[str, ...],
+    name_markers: Sequence[tuple[str, str]],
+    path_markers: Sequence[tuple[str, str]],
+) -> str:
+    """The family a row states itself, else the one its type and parser names give, else the one its paths give.
+
+    ``*_markers`` are ``(family, pattern)`` in order of precedence. A path holds any user's words (``C:/Users/Adam``),
+    so it is asked last and only for the places where the family's evidence lives.
+    """
+
+    def text_of(suffixes: tuple[str, ...]) -> str:
+        return "\n".join(str(value) for key, value in row.items() if key.lower().endswith(suffixes)).replace("\\", "/").lower()
+
+    explicit = first_value(row, explicit_aliases)
+    for text, markers in (
+        (normalize_field_value(explicit) if explicit is not None else "", name_markers),
+        (text_of(("artifact_type",)), name_markers),
+        (text_of(names), name_markers),
+        (text_of(paths), path_markers),
+    ):
+        for family, pattern in markers:
+            if re.search(pattern, text, flags=re.MULTILINE):
+                return family
     return ""
 
 
@@ -268,23 +301,20 @@ def user_activity_normalized_fields(row: Mapping[str, object]) -> dict[str, str]
 
 
 def infer_user_activity_family(row: Mapping[str, object]) -> str:
-    explicit = first_value(row, USER_ACTIVITY_FIELD_ALIASES["artifact_family"])
-    explicit_text = normalize_field_value(explicit) if explicit is not None else ""
-    haystack = " ".join(
-        str(value)
-        for key, value in row.items()
-        if key.lower().endswith(("artifact_type", "parser", "source_path", "path", "source_file", "sourcefile", "kind"))
-    ).lower()
-    combined = f"{explicit_text} {haystack}"
-    if "jumplist" in combined or "jump list" in combined or "destlist" in combined or "jlecmd" in combined or "automaticdestinations" in combined or "customdestinations" in combined:
-        return "jumplist"
-    if "shellbag" in combined or "bagmru" in combined or "sbecmd" in combined:
-        return "shellbags"
-    if "prefetch" in combined or "pecmd" in combined:
-        return "prefetch"
-    if "lnk" in combined or "shelllink" in combined:
-        return "lnk"
-    return ""
+    markers = (
+        ("jumplist", r"jump ?list|destlist|jlecmd|automaticdestinations|customdestinations"),
+        ("shellbags", r"shellbag|bagmru|sbecmd"),
+        ("prefetch", r"prefetch|pecmd"),
+        ("lnk", r"lnk|shelllink"),
+    )
+    return infer_row_family(
+        row,
+        explicit_aliases=USER_ACTIVITY_FIELD_ALIASES["artifact_family"],
+        names=("artifact_type", "parser", "kind"),
+        paths=("source_path", "path", "source_file", "sourcefile"),
+        name_markers=markers,
+        path_markers=markers,
+    )
 
 
 def compare_user_activity_fields(
@@ -383,25 +413,26 @@ def system_artifact_normalized_fields(row: Mapping[str, object]) -> dict[str, st
 
 
 def infer_system_artifact_family(row: Mapping[str, object]) -> str:
-    explicit = first_value(row, SYSTEM_ARTIFACT_FIELD_ALIASES["artifact_family"])
-    explicit_text = normalize_field_value(explicit) if explicit is not None else ""
-    haystack = " ".join(
-        str(value)
-        for key, value in row.items()
-        if key.lower().endswith(("artifact_type", "parser", "source_path", "path", "source_file", "kind"))
-    ).lower()
-    combined = f"{explicit_text} {haystack}"
-    if "task" in combined or "scheduled" in combined:
-        return "task"
-    if "defender" in combined or "microsoft-windows-windows defender" in combined or "mplog" in combined:
-        return "defender"
-    if "firewall" in combined or "pfirewall" in combined:
-        return "firewall"
-    if "wer" in combined or "windows error reporting" in combined:
-        return "wer"
-    if "wmi" in combined or "objects.data" in combined:
-        return "wmi"
-    return ""
+    return infer_row_family(
+        row,
+        explicit_aliases=SYSTEM_ARTIFACT_FIELD_ALIASES["artifact_family"],
+        names=("artifact_type", "parser", "kind"),
+        paths=("source_path", "path", "source_file"),
+        name_markers=(
+            ("task", r"task|scheduled"),
+            ("defender", r"defender|mplog"),
+            ("firewall", r"firewall"),
+            ("wer", r"(?<![a-z])wer(?:report|fault)?(?![a-z])|windows error reporting"),
+            ("wmi", r"(?<![a-z])wmi"),
+        ),
+        path_markers=(
+            ("task", r"/tasks(?:/|$)|taskcache|taskschedul|scheduled"),
+            ("defender", r"defender|mplog"),
+            ("firewall", r"firewall"),
+            ("wer", r"[/-]wer[/-]|\.wer$|windows error reporting"),
+            ("wmi", r"-wmi-|/wbem/repository|objects\.data"),
+        ),
+    )
 
 
 def compare_system_artifact_fields(

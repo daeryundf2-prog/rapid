@@ -393,6 +393,7 @@ class CaseFolderNameTests(unittest.TestCase):
             folder.mkdir()
             path = folder / "case.db"
             CaseDatabase(path).initialize()
+            _open_readonly(path).close()
             with contextlib.closing(sqlite3.connect(path)) as connection:
                 connection.execute("UPDATE schema_info SET value = '99999' WHERE key = 'schema_version'")
                 connection.commit()

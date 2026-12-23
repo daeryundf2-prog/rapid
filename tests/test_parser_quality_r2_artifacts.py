@@ -7,6 +7,7 @@ browser autofill/extension stores, a minimal HEIC container and a notification S
 
 from __future__ import annotations
 
+import contextlib
 import json
 import math
 import sqlite3
@@ -414,6 +415,25 @@ class MediaAndNotificationTests(unittest.TestCase):
         self.assertTrue(str(sample["normalized_time"]).startswith("2025-05-21"))
         self.assertIn("ExpiryTime", sample["secondary_times"])
         self.assertEqual(sample["secondary_times"]["ExpiryTime"]["label"], "expiry")
+
+    def test_notification_inventory_says_which_rows_and_tables_it_leaves_out(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "wpndatabase.db"
+            with contextlib.closing(sqlite3.connect(path)) as connection:
+                connection.execute("CREATE TABLE Notification (Id INTEGER, Payload TEXT, ArrivalTime INTEGER)")
+                connection.executemany("INSERT INTO Notification VALUES (?, 'x', 133923443475884436)", [(number,) for number in range(12)])
+                for number in range(3):
+                    connection.execute(f"CREATE TABLE Other{number} (Value INTEGER)")
+                connection.commit()
+            whole = system.sqlite_schema_inventory(path)
+            cut = system.sqlite_schema_inventory(path, max_tables=2)
+        self.assertEqual((whole["table_count"], whole["tables_truncated"]), (4, False))
+        self.assertEqual((cut["table_count"], len(cut["tables"]), cut["tables_truncated"]), (4, 2, True))
+        table = whole["tables"][0]
+        self.assertEqual((table["row_count"], len(table["normalized_timeline_samples"])), (12, 10))
+        self.assertTrue(table["timeline_samples_truncated"])
+        summary = whole["semantic_summary"]
+        self.assertEqual((summary["timeline_source_row_count"], summary["timeline_rows_truncated"]), (12, True))
 
 
 if __name__ == "__main__":

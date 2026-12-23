@@ -56,13 +56,7 @@ def nested_jumplist_destlist_rows(
             row.setdefault("app_id", app_id)
         if source_path:
             row.setdefault("source_path", source_path)
-        entry_index = (
-            row.get("index")
-            or row.get("destlist_entry_index_candidate")
-            or row.get("entry_id_candidate")
-        )
-        if entry_index not in (None, ""):
-            row.setdefault("entry_id", entry_index)
+        set_jumplist_entry_id(row, "entry_number", "entry_id_candidate", "destlist_entry_index_candidate", "index")
         path_value = first_value(row, ("path_candidate", "path", "destlist_path_candidate"))
         if path_value:
             row.setdefault("target_path", path_value)
@@ -88,10 +82,11 @@ def nested_jumplist_destlist_rows(
             row.setdefault("app_id", app_id)
         if source_path:
             row.setdefault("source_path", source_path)
-        if row.get("destlist_entry_index_candidate") not in (None, ""):
-            row.setdefault("entry_id", row.get("destlist_entry_index_candidate"))
-        elif row.get("destlist_entry_offset_candidate") not in (None, ""):
-            row.setdefault("entry_id", row.get("destlist_entry_offset_candidate"))
+        stream_name = str(row.get("stream_name") or "")
+        if re.fullmatch(r"[0-9a-fA-F]{1,8}", stream_name):
+            # WHY: in the automaticDestinations-ms format an LNK stream is named by its DestList entry number in hex.
+            row.setdefault("entry_id", int(stream_name, 16))
+        set_jumplist_entry_id(row, "destlist_entry_index_candidate", "destlist_entry_offset_candidate")
         offset_key = str(row.get("destlist_entry_offset_candidate") or row.get("entry_offset") or "")
         if offset_key:
             if offset_key in emitted_offsets:
@@ -99,6 +94,13 @@ def nested_jumplist_destlist_rows(
             emitted_offsets.add(offset_key)
         add_parent_provenance(row, flattened_parent)
         yield row
+
+
+def set_jumplist_entry_id(row: dict[str, object], *names: str) -> None:
+    """Fill ``entry_id``, the DestList entry number JLECmd prints, from the first of ``names`` with a value."""
+    value = next((row[name] for name in names if row.get(name) not in (None, "")), None)
+    if value is not None:
+        row.setdefault("entry_id", value)
 
 
 def nested_browser_rows(

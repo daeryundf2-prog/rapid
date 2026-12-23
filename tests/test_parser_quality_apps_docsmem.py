@@ -357,6 +357,23 @@ class GenericPdfInfoTests(unittest.TestCase):
         self.assertIn("created_at", details["timestamps_without_zone"])
         self.assertTrue(str(details["metadata_profile"]["info_source"]).endswith("object-stream"))
 
+    def test_info_dictionary_of_the_latest_incremental_update(self) -> None:
+        """ISO 32000-1 7.5.6: an update is appended, so the last definition counts, also when it lies in an object stream."""
+
+        def container(author: bytes) -> bytes:
+            packed = zlib.compress(b"7 0 << /Author (" + author + b") >>")
+            return b"<< /Type /ObjStm /N 1 /First 4 /Filter /FlateDecode /Length %d >>\nstream\n" % len(packed) + packed + b"\nendstream"
+
+        plain = b"<< /Author (Lee) >>"
+        trailer = b"<< /Size 9 /Info 7 0 R >>"
+        for name, objects, author in (
+            ("two object streams", {5: container(b"Kim"), 6: container(b"Lee")}, "Lee"),
+            ("object stream after a plain object", {7: plain.replace(b"Lee", b"Kim"), 8: container(b"Lee")}, "Lee"),
+            ("plain object after an object stream", {5: container(b"Kim"), 7: plain}, "Lee"),
+        ):
+            with self.subTest(name=name):
+                self.assertEqual(self.profile_for(build_pdf(objects, trailer))["author"], author)
+
     def test_pdf_date_partial_and_negative_offset(self) -> None:
         self.assertEqual(pdf_date_to_iso("D:2006"), "2006-01-01T00:00:00")
         self.assertEqual(pdf_date_to_iso("D:20060117130714-07'00'"), "2006-01-17T13:07:14-07:00")

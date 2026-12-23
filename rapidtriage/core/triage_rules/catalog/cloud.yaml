@@ -299,7 +299,7 @@ rules:
   - https://learn.microsoft.com/purview/audit-solutions-overview
   - https://exiftool.org/forum/index.php?msg=90811
   - https://support.apple.com/en-qa/108306
-  version: 1
+  version: 2
   status: verified
   params:
     window_minutes: 10
@@ -311,7 +311,7 @@ rules:
   rationale_ko: '익명 링크·외부 공유 초대 생성: 유출 경로.'
   false_positive_ko: 정상 협업.
   sources: *id001
-  version: 1
+  version: 2
   status: verified
   params: {}
 - id: cloud.new_device_login
@@ -321,7 +321,7 @@ rules:
   rationale_ko: '계정의 기준 로그인 이후 처음 나타난 IP/기기: 계정 탈취 또는 개인 기기.'
   false_positive_ko: VPN, 출장.
   sources: *id001
-  version: 1
+  version: 2
   status: provisional
   params:
     baseline_logins: 5
@@ -332,7 +332,7 @@ rules:
   rationale_ko: '공유·다운로드한 항목을 한 시간 안에 삭제: 흔적 제거.'
   false_positive_ko: 정리.
   sources: *id001
-  version: 1
+  version: 2
   status: verified
   params:
     window_minutes: 60
@@ -343,7 +343,7 @@ rules:
   rationale_ko: 'Takeout photoTakenTime과 creationTime 차가 임계값 초과: 오래된 사진 업로드.'
   false_positive_ko: 사진 일괄 백업.
   sources: *id001
-  version: 1
+  version: 2
   status: verified
   params:
     max_gap_days: 30
@@ -379,7 +379,7 @@ rules:
   - https://learn.microsoft.com/purview/audit-log-activities
   - https://github.com/ydkhatri/OneDrive
   - https://help.dropbox.com/installs/sync-overview
-  version: 2
+  version: 3
   status: provisional
   params:
     window_minutes: 60

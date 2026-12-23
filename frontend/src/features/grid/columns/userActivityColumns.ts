@@ -12,6 +12,9 @@ export interface UserActivityRow {
   app: string;
   direct: boolean;
   basis: string;
+  /** WHY: evidence semantics: a time that is not the action's own (the opened file's, a registry key's), with the label that says so. */
+  other_time?: string;
+  other_time_label?: string;
 }
 
 export interface UserActivityColumn {
@@ -60,7 +63,8 @@ export const USER_ACTIVITY_COLUMNS: readonly UserActivityColumn[] = [
     id: "direct",
     header: "직접/추정",
     width: 90,
-    text: (row) => (row.direct ? "직접" : "추정"),
+    // WHY: evidence attribution: a row without any user is unknown, not inferred.
+    text: (row) => (row.direct ? "직접" : row.user ? "추정" : "미상"),
   },
   {
     id: "basis",
@@ -69,6 +73,15 @@ export const USER_ACTIVITY_COLUMNS: readonly UserActivityColumn[] = [
     mono: true,
     text: (row) => row.basis || "",
   },
+  {
+    id: "other_time",
+    header: "참고 시각",
+    width: 320,
+    text: (row, timezone) =>
+      row.other_time
+        ? `${row.other_time_label ?? ""} ${formatGridTime(row.other_time, timezone)}`.trim()
+        : "",
+  },
 ];
 
 /** WHY: shows the raw SID when the row's own artifact attribution did not resolve to a name. */
@@ -76,7 +89,8 @@ export function userCellTooltip(row: UserActivityRow): string {
   return row.user_sid ? `${row.user || row.user_sid} (${row.user_sid})` : row.user || "";
 }
 
-/** WHY: '직접 n / 추정 n' chip text matches the model's artifact attribution split (§3). */
-export function directInferredChipText(directCount: number, inferredCount: number): string {
-  return `직접 ${directCount.toLocaleString("ko-KR")} / 추정 ${inferredCount.toLocaleString("ko-KR")}`;
+/** WHY: chip text matches the model's artifact attribution split (§3); 미상 = the row names no user. */
+export function directInferredChipText(directCount: number, inferredCount: number, unknownCount = 0): string {
+  const known = `직접 ${directCount.toLocaleString("ko-KR")} / 추정 ${inferredCount.toLocaleString("ko-KR")}`;
+  return unknownCount > 0 ? `${known} / 미상 ${unknownCount.toLocaleString("ko-KR")}` : known;
 }

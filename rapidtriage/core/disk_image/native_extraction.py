@@ -29,6 +29,7 @@ from ..e01_native import (
     native_partition_table,
     ntfs_engine_choice,
 )
+from ..e01_native.media import contiguous_raw_parts
 from .contract import DiskImageExtractionError
 
 
@@ -48,7 +49,7 @@ def native_raw_filesystems(image_paths: Sequence[Path]) -> list[str]:
 
     Reads the partition table and one sector per partition; empty for an image they cannot open."""
     try:
-        with contextlib.closing(e01_native.RawMediaHandle(*image_paths)) as handle:
+        with contextlib.closing(e01_native.RawMediaHandle(*contiguous_raw_parts(image_paths))) as handle:
             partitions, _sector_size = native_partition_table(handle)
             identify_partition_filesystems(handle, partitions)
     except OSError:
@@ -78,7 +79,7 @@ def recover_raw_image(
     try:
         result = e01_native.extract_e01_native(
             source_path,
-            list(image_paths),
+            contiguous_raw_parts(image_paths),
             extract_dir,
             partition_start_sector=partition_start_sector,
             system_dir=stage / "_system",

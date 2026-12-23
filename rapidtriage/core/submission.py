@@ -6,7 +6,7 @@ import os
 from collections.abc import Iterator, Mapping, Sequence
 from pathlib import Path
 
-from .artifact_profiles import iter_payload_records
+from .artifact_profiles import iter_payload_records, resolve_records_path
 from .filetime import unix_ns_to_iso
 from .hash_cache import compute_hashes_cached, hash_stream
 from .local_paths import lexically_within, names_remote_or_device
@@ -191,6 +191,8 @@ def load_reference_document(raw_file: str, cache: dict[str, object]) -> Mapping[
     if raw_file not in cache:
         try:
             loaded = json.loads(Path(raw_file).expanduser().read_text(encoding="utf-8"))
+            if isinstance(loaded, dict) and loaded.get("records_path"):
+                loaded["records_path"] = str(resolve_records_path(loaded, Path(raw_file)))
         except (OSError, ValueError):
             loaded = None
         cache[raw_file] = loaded if isinstance(loaded, Mapping) else None
@@ -264,6 +266,7 @@ def recorded_file_times(reference: Mapping[str, object], source_path: Path, cach
     subject = "unrecorded"
     original: str | None = None
     original_origin: str | None = None
+    original_zone: object = None
     verification = reference.get("row_verification")
     status = verification.get("status") if isinstance(verification, Mapping) else None
     raw_file = reference.get("file")
@@ -292,6 +295,7 @@ def recorded_file_times(reference: Mapping[str, object], source_path: Path, cach
         fs_modified = row.get("fs_modified_at")
         if subject != "unrecorded" and isinstance(fs_modified, str) and fs_modified:
             original = fs_modified
+            original_zone = row.get("fs_timezone")
             # WHY: core/files.py fills fs_* of a copy only from an image listing (fls/MFT); a
             # filesystem-origin row took them from the original's own stat timestamp.
             original_origin = "filesystem" if subject == "original-filesystem" else "listing"
@@ -300,6 +304,7 @@ def recorded_file_times(reference: Mapping[str, object], source_path: Path, cach
         "modified_at_label": MODIFIED_AT_LABELS[subject],
         "original_modified_at": original,
         "original_modified_at_origin": original_origin,
+        **({"original_modified_at_timezone": original_zone} if original_zone else {}),
     }
 
 

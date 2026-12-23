@@ -9,12 +9,12 @@ from pathlib import Path
 
 from ..docs import SUPPORTED_DOC_EXTS, extract_text
 from ..source_paths import is_relative_to
-from ..zip_members import (
-    ARCHIVED_SOURCE_SEPARATOR,
-    SourceReadError,
-    find_zip_entry,
+from ..zip_members import ARCHIVED_SOURCE_SEPARATOR, SourceReadError, find_zip_entry
+from ..zip_names import (
+    ZIP_DIRECTORY_ERRORS,
+    ZIP_DOS_TIMEZONE,
+    zip_datetime_iso,
     zip_entry_name,
-    zip_info_modified_at,
 )
 from .citation import build_source_locator
 from .constants import (
@@ -70,7 +70,7 @@ def build_archived_source_preview(
             # Past the cap only the head is read: enough for the hex preview, never the whole member.
             with archive.open(info) as handle:
                 blob = handle.read(info.file_size if whole else hex_bytes)
-    except zipfile.BadZipFile as exc:
+    except ZIP_DIRECTORY_ERRORS as exc:
         raise SourceReadError(f"invalid zip archive: {archive_path}") from exc
     except KeyError as exc:
         raise SourceReadError(f"archive entry not found: {entry_name}") from exc
@@ -97,7 +97,8 @@ def build_archived_source_preview(
         "archive_entry_size": info.file_size,
         "archive_entry_compressed_size": info.compress_size,
         "archive_entry_crc32": f"{info.CRC:08x}",
-        "archive_entry_modified_at": zip_info_modified_at(info),
+        "archive_entry_modified_at": zip_datetime_iso(info),
+        "archive_entry_modified_at_timezone": ZIP_DOS_TIMEZONE,
         "entry_hashes": entry_hashes,
         "source_path": f"{archive_path}{ARCHIVED_SOURCE_SEPARATOR}{zip_entry_name(info)[0]}",
         "large_data_controls": {

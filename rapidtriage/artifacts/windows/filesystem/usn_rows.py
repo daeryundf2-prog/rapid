@@ -32,8 +32,16 @@ from .review import (
     usn_journal_replay_profile,
 )
 from .source_files import file_hashes, read_prefix
-from .usn_paths import usn_bounded_mft_path_correlation
-from .usn_records import parse_usn_record_scan, usn_cursor_pagination_profile
+from .usn_paths import (
+    usn_bounded_mft_path_correlation,
+    usn_record_number_from_record,
+    usn_sequence_number_from_record,
+)
+from .usn_records import (
+    scan_usn_journal,
+    usn_cursor_pagination_profile,
+    usn_scan_cursor_window_profile,
+)
 from .usn_replay import usn_replay_inventory_profile, usn_replay_transition_profile
 from .values import count_many, count_values, extract_utf16_strings
 
@@ -46,8 +54,11 @@ def build_usn_journal_inventory_record(
 ) -> ArtifactRecord:
     resolved_source_hashes = dict(source_hashes) if source_hashes is not None else file_hashes(path)
     stat_result = path.stat()
-    blob = read_prefix(path, NATIVE_SCAN_LIMIT)
-    scan = parse_usn_record_scan(blob)
+    blob, scan = scan_usn_journal(path, read_prefix(path, NATIVE_SCAN_LIMIT))
+    scan["scan_truncated"] = stat_result.st_size > scan["scan_end_offset"]
+    if scan["scan_truncated"] and not scan["next_cursor_available"]:
+        scan.update(next_cursor_offset=scan["last_scanned_offset"], resume_start_offset=scan["last_scanned_offset"], next_cursor_available=True)
+        scan["cursor_window_profile"] = usn_scan_cursor_window_profile(scan)
     records = list(scan["records"])
     scan_metadata = {key: value for key, value in scan.items() if key != "records"}
     replay_inventory = usn_replay_inventory_profile(records, scan_metadata, mft_path_cache or {})
@@ -85,7 +96,9 @@ def build_usn_journal_inventory_record(
             "size": stat_result.st_size,
             "modified_at": dt.datetime.fromtimestamp(stat_result.st_mtime, dt.timezone.utc).isoformat(),
             "scan_bytes": len(blob),
-            "scan_truncated": stat_result.st_size > len(blob) or bool(scan_metadata["record_limit_reached"]),
+            "scan_truncated": bool(scan_metadata["scan_truncated"] or scan_metadata["record_limit_reached"]),
+            "scan_start_offset": scan_metadata["scan_start_offset"],
+            "scan_end_offset": scan_metadata["scan_end_offset"],
             "scan_metadata": scan_metadata,
             "usn_replay_inventory_profile": replay_inventory,
             "record_limit": USN_RECORD_SCAN_LIMIT,
@@ -218,6 +231,9 @@ def build_native_usn_record(
     resolved_source_hashes = dict(source_hashes) if source_hashes is not None else file_hashes(path)
     source_path_text = resolved_source_path or str(path.resolve())
     bounded_mft_path = usn_bounded_mft_path_correlation(record, mft_path_cache or {})
+    file_name = str(record.get("file_name") or "")
+    file_path = str(bounded_mft_path["path_candidate"]) if bounded_mft_path["complete_within_bounded_mft_cache"] else file_name
+    record_number = usn_record_number_from_record(record, "file_reference_number_decoded", "file_reference_number")
     details = {
         "parser": "windows-usn-native",
         "parser_version": PARSER_VERSION,
@@ -228,9 +244,12 @@ def build_native_usn_record(
         "source_hashes": dict(resolved_source_hashes),
         "source_index": index,
         "artifact_family": "usn",
-        "record_number": str(record.get("file_reference_number") or ""),
+        "record_number": "" if record_number is None else str(record_number),
+        "sequence_number": usn_sequence_number_from_record(record, "file_reference_number_decoded", "file_reference_number"),
+        "file_reference_number": str(record.get("file_reference_number") or ""),
         "parent_reference": str(record.get("parent_file_reference_number") or ""),
-        "file_path": str(record.get("file_name") or ""),
+        "file_name": file_name,
+        "file_path": file_path,
         "timestamp": str(record.get("timestamp") or ""),
         "timestamp_source": "usn_filetime" if record.get("timestamp") else "invalid_or_missing_filetime",
         "deleted_hint": bool(record.get("deleted_hint")),
@@ -273,7 +292,7 @@ def build_native_usn_record(
                 "source_path": source_path_text,
                 "source_hashes": dict(resolved_source_hashes),
                 "source_index": index,
-                "file_path": str(record.get("file_name") or ""),
+                "file_path": file_path,
                 "timestamp": str(record.get("timestamp") or ""),
                 "reason_flags": list(record.get("reason_flags") or []),
                 "rename_hint": str(record.get("rename_hint") or ""),

@@ -8,13 +8,15 @@ import zipfile
 import zlib
 from collections.abc import Iterator
 from contextlib import ExitStack
+from dataclasses import replace
 from pathlib import Path
 from xml.etree import ElementTree as ET
 
 from .. import collection_index
 from ..safe_xml import safe_xml_fromstring
+from ..zip_names import ZIP_DIRECTORY_ERRORS
 from .decoding import DocumentText, finalize
-from .inflate import _inflate, read_zip_member
+from .inflate import ZIP_MEMBER_ERRORS, _inflate, read_zip_member
 from .ole import OleError, open_ole
 
 # --- HWP 5.0 ------------------------------------------------------------------
@@ -47,7 +49,8 @@ def iter_hwp_records(data: bytes) -> Iterator[tuple[int, int, bytes]]:
 def hwp_para_text(payload: bytes) -> str:
     """Decode HWPTAG_PARA_TEXT (UTF-16LE) dropping inline/extended controls.
 
-    Char controls (1 WCHAR): 0, 10 (line break), 13 (paragraph end), 24-31.
+    Char controls (1 WCHAR): 0, 10 (line break), 13 (paragraph end), 24 (hyphen), 25-29 (reserved),
+    30 (nonbreaking blank), 31 (fixed-width blank).
     Inline/extended controls (codes 1-9, 11, 12, 14-23) occupy 8 WCHARs.
     """
     out: list[str] = []
@@ -67,6 +70,8 @@ def hwp_para_text(payload: bytes) -> str:
         if code in _HWP_CHAR_CONTROLS:
             if code in (10, 13):
                 out.append("\n")
+            elif code == 24:
+                out.append("-")
             elif code in (30, 31):
                 out.append(" ")
             index += 1
@@ -129,16 +134,66 @@ def extract_hwp_text(path: Path) -> DocumentText:
 # --- HWPX ---------------------------------------------------------------------
 
 
+# WHY: KS X 6101 (OWPML), ParaList schema: characters that are elements inside the mixed content of a ``t`` element.
+_HWPX_TEXT_ELEMENTS = {"tab": "\t", "lineBreak": "\n", "hyphen": "-", "nbSpace": " ", "fwSpace": " "}
+
+
+def _hwpx_paragraph_text(paragraph: ET.Element, deleted: set[ET.Element]) -> tuple[str, list[str]]:
+    """``(text, tracked deletions)`` of the paragraph's own runs; paragraphs inside its tables, boxes and notes are
+    paragraphs of their own, and join ``deleted`` when a deletion covers them.
+
+    A deletion runs from ``deleteBegin`` to the ``deleteEnd`` with the same ``Id``, possibly in a later run. One
+    without its end in the paragraph deletes nothing."""
+    parts: list[str | ET.Element] = []
+    pending = list(reversed(paragraph))
+    while pending:
+        element = pending.pop()
+        name = element.tag.rsplit("}", 1)[-1]
+        if name == "p":
+            parts.append(element)
+            continue
+        if name != "t":
+            pending.extend(reversed(element))
+            continue
+        parts.append(element.text or "")
+        for child in element:
+            parts.extend((child, child.tail or ""))
+    ends = {
+        part.get("Id"): index for index, part in enumerate(parts) if isinstance(part, ET.Element) and part.tag.endswith("deleteEnd")
+    }
+    live: list[str] = []
+    deletions: list[list[str]] = [[]] if paragraph in deleted else []
+    end = len(parts) if paragraph in deleted else -1
+    for index, part in enumerate(parts):
+        if isinstance(part, ET.Element):
+            name = part.tag.rsplit("}", 1)[-1]
+            if name == "p" and index < end:
+                deleted.add(part)
+            elif name == "deleteBegin" and index > end and ends.get(part.get("Id"), -1) > index:
+                end = ends[part.get("Id")]
+                deletions.append([])
+            part = _HWPX_TEXT_ELEMENTS.get(name, "")
+        (deletions[-1] if index < end else live).append(part)
+    return "".join(live).strip(), [text for pieces in deletions if (text := "".join(pieces).strip())]
+
+
 def extract_hwpx_text(path: Path, *, max_member_bytes: int = 64 * 1024 * 1024) -> DocumentText:
     with ExitStack() as handles:
         stream = handles.enter_context(collection_index.open_content(path))
         try:
             archive = handles.enter_context(zipfile.ZipFile(stream))
-        except zipfile.BadZipFile as exc:
+        except ZIP_DIRECTORY_ERRORS as exc:
             return DocumentText("", status="error", method="hwpx-zip", reason=f"ZIP 아님: {exc}")
         names = archive.namelist()
+        warnings: list[str] = []
         if "META-INF/manifest.xml" in names:
-            manifest = read_zip_member(archive, "META-INF/manifest.xml", max_member_bytes)
+            try:
+                manifest = read_zip_member(archive, "META-INF/manifest.xml", max_member_bytes)
+            except collection_index.ChangedDuringCollectionError:
+                raise
+            except ZIP_MEMBER_ERRORS as exc:
+                manifest = b""
+                warnings.append(f"META-INF/manifest.xml: {type(exc).__name__}")
             if b"encryption-data" in manifest or b"encrypt" in manifest.lower():
                 return finalize("", method="hwpx-zip", encrypted=True, empty_reason="암호화된 HWPX(manifest encryption-data)")
         sections = sorted(
@@ -146,25 +201,51 @@ def extract_hwpx_text(path: Path, *, max_member_bytes: int = 64 * 1024 * 1024) -
             key=lambda name: int(re.sub(r"\D", "", name) or 0),
         )
         texts: list[str] = []
-        warnings: list[str] = []
+        deletions: list[str] = []
+        damaged: list[Exception] = []
         for name in sections:
             info = archive.getinfo(name)
             if info.file_size > max_member_bytes:
                 warnings.append(f"{name}: too large")
                 continue
             try:
-                root = safe_xml_fromstring(archive.read(name))
+                xml_data = archive.read(name)
+            except collection_index.ChangedDuringCollectionError:
+                raise
+            except ZIP_MEMBER_ERRORS as exc:
+                warnings.append(f"{name}: {type(exc).__name__}")
+                damaged.append(exc)
+                continue
+            try:
+                root = safe_xml_fromstring(xml_data)
             except (ET.ParseError, ValueError) as exc:
                 warnings.append(f"{name}: {type(exc).__name__}")
                 continue
+            deleted_paragraphs: set[ET.Element] = set()
             for paragraph in root.iter():
                 if not paragraph.tag.endswith("}p"):
                     continue
-                runs = [node.text or "" for node in paragraph.iter() if node.tag.endswith("}t")]
-                line = "".join(runs).strip()
+                line, removed = _hwpx_paragraph_text(paragraph, deleted_paragraphs)
+                deletions.extend(removed)
                 if line:
                     texts.append(line)
         if not sections and "Preview/PrvText.txt" in names:
-            texts.append(read_zip_member(archive, "Preview/PrvText.txt", max_member_bytes).decode("utf-8", errors="ignore"))
-            warnings.append("본문 대신 Preview/PrvText.txt 사용")
-    return finalize("\n".join(texts), method="hwpx-section-xml", warnings=warnings)
+            try:
+                preview = read_zip_member(archive, "Preview/PrvText.txt", max_member_bytes)
+            except collection_index.ChangedDuringCollectionError:
+                raise
+            except ZIP_MEMBER_ERRORS as exc:
+                warnings.append(f"Preview/PrvText.txt: {type(exc).__name__}")
+                damaged.append(exc)
+            else:
+                texts.append(preview.decode("utf-8", errors="ignore"))
+                warnings.append("본문 대신 Preview/PrvText.txt 사용")
+    if damaged and not texts and not deletions:
+        raise damaged[0]
+    result = finalize("\n".join([*texts, *deletions]), method="hwpx-section-xml", warnings=warnings)
+    notes: list[str] = []
+    if damaged:
+        notes.append(f"손상되어 읽지 못한 구역 {len(damaged)}개(전체 {len(sections)}개): 그 본문은 검색되지 않음")
+    if deletions:
+        notes.append(f"변경 추적으로 삭제된 텍스트 {len(deletions):,}곳: 본문 뒤에 따로 실음(현재 본문 아님)")
+    return replace(result, reason=" · ".join(notes)) if notes and result.status == "ok" else result

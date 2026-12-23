@@ -15,7 +15,7 @@ REGISTRY_CONTEXT_KEYS = (
     "cap_disclosure",
 )
 MISSING_TOOL_NOTES = {
-    "yara": "YARA 엔진 없음: .yar 규칙은 문자열 규칙으로만 적용(condition·정규식·모듈 미평가)",
+    "yara": "YARA 엔진 없음: .yar 규칙은 텍스트 문자열 규칙으로만 적용(정규식·16진 문자열·모듈 규칙은 건너뛰고 경고)",
     "tesseract": "Tesseract OCR 없음: 이미지 전용 PDF·이미지 텍스트는 색인되지 않음",
     "sleuthkit": "Sleuth Kit(fls/icat) 없음: 폴더 입력은 파일시스템 목록·삭제 파일 정보 없이 분석",
 }
@@ -142,10 +142,10 @@ def build_run_disclosures(
     }
 
 
-def _count_values(value: object) -> int:
+def _whole_counts(value: object) -> dict[str, int]:
     if not isinstance(value, Mapping):
-        return 0
-    return sum(int(item) for item in value.values() if isinstance(item, int) and not isinstance(item, bool))
+        return {}
+    return {str(name): item for name, item in value.items() if isinstance(item, int) and not isinstance(item, bool)}
 
 
 def summarize_input_row_truncation(steps: Sequence[Mapping[str, object]]) -> dict[str, object]:
@@ -155,6 +155,10 @@ def summarize_input_row_truncation(steps: Sequence[Mapping[str, object]]) -> dic
     the original (plus ``*_truncated_rows``/``*_truncated_count`` counters);
     any payload cut is ``level=warning``. ``preview_truncated_rows`` counts
     display-preview cuts only (record value kept): ``level=notice``.
+
+    The per-file tallies ``payload_truncated_rows`` and ``text_truncated_rows``
+    (all cut rows) count the rows that also carry their own flags, so a row is
+    not added a second time from the tally.
     """
     by_step: dict[str, dict[str, object]] = {}
     payload_rows = 0
@@ -164,8 +168,12 @@ def summarize_input_row_truncation(steps: Sequence[Mapping[str, object]]) -> dic
         if not isinstance(disclosure, Mapping):
             continue
         by_step[str(step.get("name") or "")] = dict(disclosure)
-        payload_rows += int(disclosure.get("rows_with_truncation") or 0) + _count_values(disclosure.get("count_fields"))
-        preview_rows += int(disclosure.get("preview_only_rows") or 0) + _count_values(disclosure.get("preview_count_fields"))
+        cut = _whole_counts(disclosure.get("count_fields"))
+        previews = _whole_counts(disclosure.get("preview_count_fields"))
+        cut_tally = cut.pop("payload_truncated_rows", 0)
+        preview_tally = previews.pop("text_truncated_rows", 0) - cut_tally
+        payload_rows += max(int(disclosure.get("rows_with_truncation") or 0), cut_tally) + sum(cut.values())
+        preview_rows += max(int(disclosure.get("preview_only_rows") or 0), preview_tally) + sum(previews.values())
     return {
         "payload_truncated_rows": payload_rows,
         "preview_truncated_rows": preview_rows,

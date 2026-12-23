@@ -28,6 +28,8 @@ pub(super) enum Kind {
 pub struct Stream {
     pub(super) kind: Kind,
     pub size: i128,
+    /// NTFS valid data length: the bytes behind it were never written and read as zeros.
+    pub valid: i128,
     align: i128,
     block_size: i128,
     metadata: bool,
@@ -51,6 +53,7 @@ impl Stream {
         Stream {
             kind: Kind::Resident(Arc::new(bytes)),
             size,
+            valid: size,
             align: 8192,
             block_size: 1,
             metadata: false,
@@ -69,6 +72,7 @@ impl Stream {
         Stream {
             kind: Kind::Runlist { runs, offsets },
             size,
+            valid: size,
             align: cluster,
             block_size: cluster,
             metadata: false,
@@ -105,10 +109,16 @@ impl Stream {
                 classify_full_unit: false,
             },
             size,
+            valid: size,
             align: cu_size,
             block_size: cluster,
             metadata: false,
         }
+    }
+
+    pub(crate) fn with_valid_length(mut self, valid: i128) -> Stream {
+        self.valid = valid;
+        self
     }
 
     pub fn for_metadata(mut self) -> Stream {
@@ -290,8 +300,27 @@ impl Stream {
         Ok(out)
     }
 
-    /// `AlignedStream.read(n)` after `seek(pos)`.
+    /// The file's bytes: `AlignedStream.read(n)` after `seek(pos)`, zeros behind the valid data
+    /// length (`_ValidDataStream` of `ntfs_walk.py`). Short stored data ends the result.
     pub fn read<V: VolRead>(&self, vol: &mut V, pos: i128, n: i128) -> Res<Vec<u8>> {
+        let n = n.min(self.size - pos);
+        let stored = n.min(self.valid - pos).max(0);
+        if stored >= n {
+            return self.read_stored(vol, pos, n);
+        }
+        if n > MAX_READ {
+            return Err(vol.refuse(format!(
+                "{REFUSED_READ}: a {n}-byte read exceeds the {MAX_READ}-byte limit"
+            )));
+        }
+        let mut out = self.read_stored(vol, pos, stored)?;
+        if out.len() as i128 == stored {
+            out.resize(n as usize, 0);
+        }
+        Ok(out)
+    }
+
+    fn read_stored<V: VolRead>(&self, vol: &mut V, pos: i128, n: i128) -> Res<Vec<u8>> {
         let mut n = n.min(self.size - pos);
         if n <= 0 || self.size <= pos {
             return Ok(Vec::new());
@@ -367,6 +396,22 @@ mod tests {
             vec![2, 2, 2, 2, 0, 0]
         );
         assert_eq!(sparse.read(&mut vol, 3, 2).unwrap(), vec![2, 0]);
+    }
+
+    #[test]
+    fn bytes_behind_the_valid_data_length_read_as_zeros() {
+        let mut vol = volume((1..=4u8).flat_map(|b| vec![b; 4]).collect());
+        let stream = Stream::runlist(vec![(Some(0), 4)], 14, 4).with_valid_length(6);
+        assert_eq!(
+            stream.read(&mut vol, 0, 100).unwrap(),
+            [1, 1, 1, 1, 2, 2, 0, 0, 0, 0, 0, 0, 0, 0]
+        );
+        assert_eq!(stream.read(&mut vol, 5, 3).unwrap(), [2, 0, 0]);
+        assert_eq!(stream.read(&mut vol, 9, 2).unwrap(), [0, 0]);
+        assert!(stream.read(&mut vol, 14, 2).unwrap().is_empty());
+        // The volume ends inside the valid data: nothing is made up behind it.
+        let cut = Stream::runlist(vec![(Some(3), 2)], 8, 4).with_valid_length(6);
+        assert_eq!(cut.read(&mut vol, 0, 8).unwrap(), [4, 4, 4, 4]);
     }
 
     #[test]

@@ -109,8 +109,9 @@ def normalize_mobile_actor(value: object) -> str:
     text = str(value).strip()
     if not text:
         return ""
+    text = re.sub(r"^tel:|(?<=\d)@(?:s\.whatsapp\.net|c\.us)$", "", text, flags=re.IGNORECASE)
     digits = re.sub(r"\D+", "", text)
-    if text.startswith("+") or len(digits) >= 7:
+    if text.startswith("+") or (len(digits) >= 7 and not any(char.isalpha() for char in text)):
         return normalize_mobile_phone(text)
     return normalize_mobile_identifier(text)
 
@@ -176,6 +177,15 @@ def ntfs_path_value(row: Mapping[str, object], aliases: Iterable[str]) -> str:
     return normalize_ntfs_path(str(raw))
 
 
+def mft_path_value(row: Mapping[str, object], aliases: Iterable[str]) -> str:
+    """Path of an MFT row; MFTECmd writes the name and its ``ParentPath`` (``.`` is the volume root) in two columns."""
+    path = ntfs_path_value(row, aliases)
+    parent = ntfs_path_value(row, ("ParentPath",))
+    if parent and path and path == ntfs_path_value(row, ("FileName",)):
+        path = f"{parent}/{path}"
+    return path[1:] if path.startswith("./") else path
+
+
 def normalize_ntfs_path(value: str) -> str:
     text = str(value or "").strip().replace("\\", "/")
     if not text:
@@ -206,6 +216,16 @@ def normalize_ntfs_deleted(value: object) -> str:
     return text
 
 
+def normalize_ntfs_deleted_from_in_use(value: object) -> str:
+    """Deleted state of an "in use"/"allocated" column: yes/no is inverted, a word that names the state is kept."""
+    answer = normalize_field_value(value)
+    if answer in {"1", "true", "yes", "y"}:
+        return "false"
+    if answer in {"0", "false", "no", "n"}:
+        return "true"
+    return normalize_ntfs_deleted(value)
+
+
 def normalize_ntfs_list(value: object) -> str:
     if value in (None, ""):
         return ""
@@ -225,13 +245,20 @@ def normalize_hash_value(value: object) -> str:
 
 
 def value_for_key(row: Mapping[str, object], wanted: str) -> object | None:
+    """The filled column ``wanted``, else the least nested filled ``*.wanted`` column, else the first blank one."""
     wanted_lower = wanted.lower()
     dotted_suffix = f".{wanted_lower}"
+    found: object | None = None
+    found_rank: tuple[bool, int] | None = None
     for key, value in row.items():
         key_lower = key.lower()
         if key_lower == wanted_lower or key_lower.endswith(dotted_suffix):
-            return value
-    return None
+            rank = (value is None or not str(value).strip(), key_lower.count("."))
+            if rank == (False, 0):
+                return value
+            if found_rank is None or rank < found_rank:
+                found, found_rank = value, rank
+    return found
 
 
 def normalize_key(value: object) -> str:

@@ -1070,7 +1070,7 @@ rules:
   rationale_ko: UserAssist 실행 경로가 Temp/사용자 쓰기 경로·UNC·이동식 드라이브.
   false_positive_ko: 포터블 앱. 바탕 화면·공용 폴더 표시와 바로 가기(.lnk) 실행은 제외.
   sources: *id001
-  version: 2
+  version: 3
   status: verified
   params:
     ignore_extensions:
@@ -1085,7 +1085,7 @@ rules:
   rationale_ko: '탐색한 폴더가 이동식 드라이브 또는 UNC/네트워크 위치: 반출·접근 정황.'
   false_positive_ko: 정상 공유 폴더 사용.
   sources: *id001
-  version: 1
+  version: 2
   status: verified
   params: {}
 - id: registry.typedpaths_unc

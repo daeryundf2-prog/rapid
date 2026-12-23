@@ -34,6 +34,13 @@ function runTree(withNode: boolean): RunTree {
                   kind: "document-open",
                 },
                 {
+                  id: "user-activity:program-presence",
+                  label: "프로그램 존재 흔적(실행 증거 아님)",
+                  count: 3,
+                  collection: "user-activity",
+                  kind: "program-presence",
+                },
+                {
                   id: "user-activity:program-execution",
                   label: "프로그램 실행",
                   count: 0,
@@ -100,7 +107,9 @@ describe("사용자 행위 tree node", () => {
     const ids = USER_ACTIVITY_CATEGORY_NODES.map((item) => item.id);
     expect(ids).toEqual([
       "ua-document-open",
+      "ua-folder-open",
       "ua-program-execution",
+      "ua-program-presence",
       "ua-web-visit",
       "ua-download",
       "ua-usb-connect",
@@ -109,13 +118,15 @@ describe("사용자 행위 tree node", () => {
     ]);
     const domain = DOMAINS.find((d) => d.id === "user-activity");
     expect(domain?.label).toBe("사용자 행위");
-    expect(domain?.nodes).toHaveLength(7);
+    expect(domain?.nodes).toHaveLength(9);
   });
 
   it("reads each category's count from /tree user-activity:<id>, 0 included", () => {
     const domain = userActivityDomain(runTree(true));
     expect(node(domain, "ua-web-visit").count).toBe(1);
     expect(node(domain, "ua-logon").count).toBe(1);
+    expect(node(domain, "ua-program-presence").count).toBe(3);
+    expect(node(domain, "ua-program-execution").count).toBe(0);
     expect(node(domain, "ua-document-open").count).toBe(0);
     expect(node(domain, "ua-usb-connect").count).toBe(0);
   });

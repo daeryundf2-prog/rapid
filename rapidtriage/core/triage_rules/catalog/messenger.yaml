@@ -92,12 +92,6 @@ families:
     ts_kind: edited
   - key: reaction
     label: 반응
-  - key: server_timestamp
-    label: 서버 시각
-    aliases:
-    - receipt_server_timestamp
-    format: time
-    ts_kind: server
   - key: app_version
     label: 앱 버전
   - key: source_path
@@ -697,7 +691,7 @@ rules:
   rationale_ko: '현지 야간(기본 00–05시)에 짧은 시간 다수 발신: 조사 우선순위.'
   false_positive_ko: 시간대 오판, 야간 근무.
   sources: *id001
-  version: 1
+  version: 2
   status: provisional
   params:
     tz_offset_hours: 9
@@ -712,7 +706,7 @@ rules:
   rationale_ko: '메시지에 첨부 메타는 있으나 같은 이름의 파일이 파일 목록에 없음: 미수집 또는 삭제.'
   false_positive_ko: 미다운로드(썸네일만).
   sources: *id001
-  version: 1
+  version: 2
   status: verified
   params: {}
 - id: messenger.app_reinstall_gap

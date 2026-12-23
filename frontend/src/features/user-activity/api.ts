@@ -11,6 +11,7 @@ export interface UserActivityCategory {
   count: number;
   direct_count: number;
   inferred_count: number;
+  unknown_count?: number;
 }
 
 export interface UserActivitySummary {

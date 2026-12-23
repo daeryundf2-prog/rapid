@@ -20,11 +20,11 @@ ALLOWLIST = Path("tests/fixtures/forensic-lint-allowlist.json")
 # WHY: the same hash-and-read pair or engine label, whose source text changed when its function was split:
 # (rule, function, new digest) -> digest of the evidence expression it replaces.
 REWRITTEN = {
+    ("split-open", "collect_cloud_csv", "5eb6172fadb80e467a0c"): "0f5b4bcdab751815f079",
+    ("split-open", "collect_cloud_json", "fbdeefb57aa86cefe8b0"): "0b464f30e84c5e460f0d",
     ("engine-source", "_extract_e01_native_fallback", "436d2c8f4630bba66db9"): "86cba17dd8dc84afe5cb",
     ("engine-source", "_extract_e01_native_fallback", "7e37e970a78371f3c58c"): "86cba17dd8dc84afe5cb",
     ("engine-source", "_extract_e01_native_fallback", "9a038e044c10b47d60a0"): "86cba17dd8dc84afe5cb",
-    ("split-open", "collect_srum_imports", "5978008628c0720b62ca"): "c9ecaae0162a9f9f1614",
-    ("split-open", "collect_srum_imports", "da3e151d01601c1e31b7"): "cada5dae1022c400f64e",
 }
 
 

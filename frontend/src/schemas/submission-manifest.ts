@@ -54,6 +54,7 @@ modified_at_subject?: ("acquisition-copy" | "original-filesystem" | "unrecorded"
 modified_at_label?: string
 original_modified_at?: (string | null)
 original_modified_at_origin?: (string | null)
+original_modified_at_timezone?: string
 hash_source: string
 hashes: {
 md5: string

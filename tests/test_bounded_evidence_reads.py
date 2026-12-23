@@ -62,7 +62,9 @@ def whole_file_rows(path: Path, stats: dict[str, object]) -> list[tuple[int | No
         return []
     elements = payload if isinstance(payload, list) else []
     if isinstance(payload, dict):
-        elements = payload.get("events") or payload.get("Events") or payload.get("records") or payload.get("Rows") or [payload]
+        elements = payload.get("events") or payload.get("Events") or payload.get("records") or payload.get("Rows")
+        if not isinstance(elements, (list, dict)):
+            elements = [payload]
     for element, row in enumerate(elements):
         if isinstance(row, dict):
             rows.append((None, row))

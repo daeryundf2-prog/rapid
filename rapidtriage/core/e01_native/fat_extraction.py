@@ -2,7 +2,8 @@
 
 The output tree, stats and collision report are those of native NTFS extraction: allocated files under
 their own paths, deleted ones as ``_deleted_mft/<entry>-<name>``. ``fat_entries.jsonl`` lists every
-file with the times exactly as stored, how a deleted file was recovered, and every skipped entry.
+file with the times exactly as stored, how a deleted file was recovered, and every skipped entry; the
+file rows of a run take their deletion state and times from it (``extraction_failures.fat_listing``).
 """
 
 from __future__ import annotations
@@ -11,10 +12,20 @@ import contextlib
 import datetime as dt
 import json
 import os
+from collections import deque
 from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Any, TextIO
 
+from ..extraction_failures.fat_listing import (
+    FAT_ENTRY_LOG_NAME,
+    STATUS_ALLOCATED,
+    STATUS_FOREIGN,
+    STATUS_LOCATION_LOST,
+    STATUS_MOVED,
+    STATUS_OVERWRITTEN,
+    STATUS_RECOVERED,
+)
 from .exfat_volume import ExfatVolume, parse_exfat_boot_sector
 from .fat_volume import (
     BROKEN_CHAIN,
@@ -39,18 +50,29 @@ from .limits import (
     native_extract_file_limit,
 )
 from .ntfs_walk import ExtractProgress, _notify_progress
-from .output_names import _OutputEntry, _OutputNames, _safe_component
+from .output_names import (
+    DELETED_SWEEP_DIR,
+    _OutputEntry,
+    _OutputNames,
+    _safe_component,
+)
 
 FAT_FILESYSTEMS = frozenset({"fat12", "fat16", "fat32", "exfat"})
-FAT_ENTRY_LOG_NAME = "fat_entries.jsonl"
 FAT_REPORT_LIMIT = 1000
 _MAX_DEPTH = 64
 _FAT_COUNTERS = (
     *SKIP_REASONS,
     "deleted_partial_files",
+    "deleted_gap_files",
     "deleted_overwritten",
+    "deleted_location_lost",
+    "deleted_moved",
     "deleted_start_doubtful",
     "deleted_folders_incomplete",
+    "fat_orphan_folders",
+    "fat_foreign_folders",
+    "deleted_foreign",
+    "fat_label_files",
     "fat_zoneless_time_files",
 )
 _SKIP_TEXT_KO = {
@@ -62,7 +84,7 @@ _SKIP_TEXT_KO = {
     INVALID_ENTRY: "디렉터리 기록이 규격에 맞지 않는 항목",
 }
 _ASSUMPTION_KO = (
-    "삭제하면 클러스터 연결 정보가 지워지므로, 남은 시작 위치부터 내용이 연속해서 저장됐다고 가정하고 복구했습니다. "
+    "삭제하면 클러스터 연결 정보가 지워지므로, 남은 시작 위치부터 비어 있는 자리에 차례로 저장됐다고 가정하고 복구했습니다. "
     "조각나 있었거나 덮어쓴 뒤 다시 지운 영역이면 다른 파일의 내용이 섞일 수 있습니다."
 )
 
@@ -108,7 +130,11 @@ class _FatWalk:
         self.on_progress = on_progress
         self.log = log
         self.claims = ClusterMap(volume.last_cluster)
-        self.deleted: list[tuple[FatNode, str]] = []
+        self.live: dict[int, tuple[object, str]] = {}
+        """``_identity`` and path of each existing file and folder by its first cluster."""
+        self.deleted: deque[tuple[FatNode, str, bool]] = deque()
+        """Deleted entries still to recover: the entry, its folder, and whether that folder is an orphan."""
+        self.queued = 0
         self.recovered: list[dict[str, object]] = []
         self.skipped: list[dict[str, object]] = []
 
@@ -137,9 +163,10 @@ class _FatWalk:
         if len(self.skipped) < FAT_REPORT_LIMIT:
             self.skipped.append(row)
 
-    def _remember_deleted(self, node: FatNode, parent: str) -> None:
-        if len(self.deleted) < self.stats["file_limit"]:
-            self.deleted.append((node, parent))
+    def _remember_deleted(self, node: FatNode, parent: str, *, orphan: bool = False) -> None:
+        if self.queued < self.stats["file_limit"]:
+            self.queued += 1
+            self.deleted.append((node, parent, orphan))
         else:
             self.stats["truncated"] += 1
 
@@ -156,12 +183,19 @@ class _FatWalk:
                 elif entry.deleted:
                     self._remember_deleted(entry, source)
                 elif entry.is_dir:
-                    self.walk(entry, out_dir.child(_safe_component(entry.name), entry, entry.name), depth + 1)
+                    target = out_dir.child(_safe_component(entry.name), entry, entry.name)
+                    self.live[entry.first_cluster] = (self._identity(entry), target.source_path or entry.name)
+                    self.walk(entry, target, depth + 1)
                 else:
                     self._live_file(entry, out_dir)
                     _notify_progress(self.on_progress, self.stats)
         except FatEntryError as exc:
             self._skip(exc.reason, source, directory)
+
+    @staticmethod
+    def _identity(node: FatNode) -> tuple[bool, int, FatTime | None, FatTime | None]:
+        """What renaming and moving keep, along with the first cluster."""
+        return node.is_dir, node.size, node.created, node.modified
 
     def _live_file(self, node: FatNode, out_dir: _OutputEntry) -> None:
         if self.stats["files"] >= self.stats["file_limit"]:
@@ -169,10 +203,14 @@ class _FatWalk:
             return
         target = out_dir.child(_safe_component(node.name), node, node.name)
         source = target.source_path or node.name
+        if node.size:
+            self.live[node.first_cluster] = (self._identity(node), source)
         if node.size > self.volume.heap_bytes:
             self._skip(OUT_OF_VOLUME, source, node)
         elif self._write(node, target, source, node.size, self.volume.read_file(node, self.claims)):
-            self._record("allocated", node, source, output_path=self._relative(target))
+            facts = {"volume_label_entry": True} if node.label_entry else {}
+            self.stats["fat_label_files"] += node.label_entry
+            self._record(STATUS_ALLOCATED, node, source, output_path=self._relative(target), **facts)
 
     def _relative(self, target: _OutputEntry) -> str:
         root = self.names.root.path
@@ -212,6 +250,9 @@ class _FatWalk:
         self._restore_times(node, target.path)
         self.stats["files"] += 1
         self.stats["bytes"] += size
+        if node.valid_size is not None and node.valid_size < size:
+            self.stats["uninitialized_tail_files"] += 1
+            self.names.uninitialized_tail(target, size, node.valid_size)
         return True
 
     def _restore_times(self, node: FatNode, path: Path) -> None:
@@ -227,40 +268,100 @@ class _FatWalk:
         self.stats["time_restore_skips"] += 1
 
     def recover_deleted(self) -> None:
-        """Recover the queued deleted files; deleted directories add their own entries to the queue."""
+        """Recover the deleted entries the walk met, then those of folders no entry leads to any more."""
         listed = ClusterMap(self.volume.last_cluster)
+        self._recover_queued(listed)
+        try:
+            orphans = list(self.volume.orphan_directories(listed, lambda: _notify_progress(self.on_progress, self.stats)))
+            # WHY: evidence naming: an orphan folder below another one is listed through it, which gives it its name.
+            inner = {
+                entry.first_cluster
+                for cluster, foreign in orphans
+                if not foreign
+                for entry in self.volume.orphan_entries(cluster)[0]
+                if isinstance(entry, FatNode) and entry.is_dir
+            }
+            for cluster, foreign in sorted(orphans, key=lambda orphan: orphan[0] in inner):
+                if foreign:
+                    self._list_foreign(cluster)
+                elif listed.claim(cluster, 1):
+                    self._list_orphan(cluster)
+                    self._recover_queued(listed)
+        except FatEntryError as exc:
+            self._skip(exc.reason, "")
+
+    def _recover_queued(self, listed: ClusterMap) -> None:
         stats = self.stats
-        for node, parent in self.deleted:
+        while self.deleted:
+            node, parent, orphan = self.deleted.popleft()
             source = "/".join(filter(None, (parent, node.name)))
-            if node.is_dir:
-                self._list_deleted_directory(node, source, listed)
+            identity, current = self.live.get(node.first_cluster, (None, ""))
+            if identity == self._identity(node):
+                stats["deleted_moved"] += 1
+                self._record(STATUS_MOVED, node, source, current_path=current, is_folder=node.is_dir)
+            elif node.is_dir:
+                self._list_deleted_directory(node, source, listed, orphan=orphan)
             elif stats["deleted_files"] + stats["deleted_read_errors"] >= stats["file_limit"]:
                 stats["truncated"] += 1
             else:
                 errors = stats["errors"]
-                self._deleted_file(node, source)
+                self._deleted_file(node, source, orphan=orphan)
                 stats["deleted_read_errors"] += stats["errors"] != errors
             _notify_progress(self.on_progress, stats)
 
-    def _list_deleted_directory(self, node: FatNode, source: str, listed: ClusterMap) -> None:
+    def _list_orphan(self, cluster: int) -> None:
+        source = f"(이름 없는 삭제 폴더 {cluster})"
+        self.stats["fat_orphan_folders"] += 1
+        self._record("orphan-folder", None, source, first_cluster=cluster)
+        entries, complete = self.volume.orphan_entries(cluster)
+        self._queue_entries(entries, source, complete=complete, orphan=True)
+
+    def _list_foreign(self, cluster: int) -> None:
+        source = f"(이전 포맷의 폴더 {cluster})"
+        self.stats["fat_foreign_folders"] += 1
+        self._record("foreign-folder", None, source, first_cluster=cluster)
+        for entry in self.volume.orphan_entries(cluster)[0]:
+            if isinstance(entry, FatNode):
+                if entry.is_dir:
+                    self._record("foreign-folder", entry, f"{source}/{entry.name}")
+                else:
+                    self._without_content(STATUS_FOREIGN, "deleted_foreign", entry, f"{source}/{entry.name}")
+
+    def _queue_entries(
+        self, entries: Iterable[FatNode | FatEntryError], source: str, *, complete: bool, orphan: bool, node: FatNode | None = None
+    ) -> None:
+        if not complete:
+            self.stats["deleted_folders_incomplete"] += 1
+            self._record("deleted-folder-incomplete", node, source)
+        for entry in entries:
+            if isinstance(entry, FatEntryError):
+                self._skip(entry.reason, source)
+            else:
+                self._remember_deleted(entry, source, orphan=orphan)
+
+    def _list_deleted_directory(self, node: FatNode, source: str, listed: ClusterMap, *, orphan: bool) -> None:
         try:
             entries, complete = self.volume.deleted_entries(node)
             if node.first_cluster and not listed.claim(node.first_cluster, 1):
                 self._record("deleted-folder-already-listed", node, source)
                 return
-            if not complete:
-                self.stats["deleted_folders_incomplete"] += 1
-                self._record("deleted-folder-incomplete", node, source)
-            for entry in entries:
-                if isinstance(entry, FatEntryError):
-                    self._skip(entry.reason, source)
-                else:
-                    self._remember_deleted(entry, source)
+            self._queue_entries(entries, source, complete=complete, orphan=orphan, node=node)
         except FatEntryError as exc:
             self._skip(exc.reason, source, node)
 
-    def _deleted_file(self, node: FatNode, source: str) -> None:
+    def _without_content(self, status: str, counter: str, node: FatNode, source: str) -> None:
+        self.stats[counter] += 1
+        self._record(status, node, source, listed_path=f"{DELETED_SWEEP_DIR}/{self._deleted_name(node)}")
+
+    @staticmethod
+    def _deleted_name(node: FatNode) -> str:
+        return f"{node.segment}-{_safe_component(node.name)}"
+
+    def _deleted_file(self, node: FatNode, source: str, *, orphan: bool) -> None:
         runs, clusters, method = [], 0, "empty"
+        if node.size and not node.first_cluster:
+            self._without_content(STATUS_LOCATION_LOST, "deleted_location_lost", node, source)
+            return
         if node.size:
             try:
                 runs, clusters, method = self.volume.recoverable_runs(node)
@@ -269,18 +370,18 @@ class _FatWalk:
                 return
         size = min(node.size, clusters * self.volume.cluster_size)
         if node.size and not size:
-            self.stats["deleted_overwritten"] += 1
-            self._record("deleted-overwritten", node, source)
+            self._without_content(STATUS_OVERWRITTEN, "deleted_overwritten", node, source)
             return
         written = size if node.valid_size is None else min(size, node.valid_size)
-        target = self.names.deleted_dir.child(f"{node.segment}-{_safe_component(node.name)}", node, node.name)
+        target = self.names.deleted_dir.child(self._deleted_name(node), node, node.name)
         if not self._write(node, target, source, size, self.volume.read_runs(runs, written)):
             return
         self.stats["deleted_files"] += 1
         self.stats["deleted_partial_files"] += size < node.size
+        self.stats["deleted_gap_files"] += method == "next-free-assumed"
         self.stats["deleted_start_doubtful"] += node.first_cluster_doubtful
         row = self._record(
-            "deleted-assumed",
+            STATUS_RECOVERED,
             node,
             source,
             output_path=self._relative(target),
@@ -288,6 +389,8 @@ class _FatWalk:
             method=method,
             recovered_bytes=size,
             start_cluster_doubtful=node.first_cluster_doubtful,
+            checksum_failed=node.checksum_failed,
+            orphan=orphan,
         )
         if len(self.recovered) < FAT_REPORT_LIMIT:
             self.recovered.append(row)
@@ -344,6 +447,7 @@ def extract_fat_partition(
     return {
         "fat_extraction": facts,
         "output_name_collisions": names.report,
+        "uninitialized_tails": names.uninitialized,
         "system_artifacts": {} if log_path is None else {"fat_entries": str(log_path)},
         "volume_name": volume.volume_name,
         "serial": volume.serial,
@@ -368,19 +472,56 @@ def fat_extraction_notes(facts: Mapping[str, Any], stats: Mapping[str, int]) -> 
     if stats["deleted_files"]:
         text = f"삭제 파일 {stats['deleted_files']:,}개는 가정에 따른 복구이며 내용이 맞는지 확인되지 않았습니다. {_ASSUMPTION_KO}"
         if stats["deleted_partial_files"]:
-            text += f" 이 가운데 {stats['deleted_partial_files']:,}개는 뒷부분을 다른 파일이 쓰고 있어 앞부분만 복구했습니다."
+            text += f" 이 가운데 {stats['deleted_partial_files']:,}개는 이어지는 자리가 남아 있지 않아 앞부분만 복구했습니다."
+        if stats["deleted_gap_files"]:
+            text += (
+                f" {stats['deleted_gap_files']:,}개는 중간에 다른 파일이 쓰는 자리가 있어 "
+                "그 자리를 건너뛰고 이어 붙였습니다(method: next-free-assumed). 원래 이어져 있던 파일이면 뒷부분이 틀립니다."
+            )
         if stats["deleted_start_doubtful"]:
             text += (
                 f" {stats['deleted_start_doubtful']:,}개는 시작 위치의 상위 값이 0입니다. "
                 "삭제하면서 이 값을 지우는 시스템이 있어 시작 위치 자체가 틀릴 수 있습니다."
             )
         notes.append(text)
-    if stats["deleted_overwritten"]:
-        notes.append(f"삭제 파일 {stats['deleted_overwritten']:,}개는 저장 위치를 다른 파일이 쓰고 있어 복구하지 않았습니다.")
+    lost = stats["deleted_overwritten"] + stats["deleted_location_lost"]
+    if lost:
+        notes.append(
+            f"삭제 파일 {lost:,}개는 저장 위치를 다른 파일이 쓰고 있거나 위치 기록이 지워져 내용을 복구하지 못했습니다. "
+            "파일 목록에는 이름, 크기, 시각만 있습니다."
+        )
+    if stats["deleted_moved"]:
+        notes.append(
+            f"삭제 표시된 항목 {stats['deleted_moved']:,}개는 시작 위치, 크기, 만든 시각, 수정 시각이 지금 있는 파일이나 폴더와 같습니다. "
+            "이름을 바꾸거나 옮기기 전의 기록으로 보이므로 삭제 파일로 세지 않았습니다. "
+            f"지금 경로(current_path)는 {FAT_ENTRY_LOG_NAME}에 있습니다."
+        )
+    if stats["fat_orphan_folders"]:
+        notes.append(
+            f"빈 공간에서 어느 폴더에도 속하지 않은 삭제 폴더 {stats['fat_orphan_folders']:,}개를 찾아 그 안의 파일을 삭제 파일로 복구했습니다. "
+            "빠른 포맷을 했거나 상위 폴더 기록이 지워졌을 때 남습니다. 폴더 이름은 알 수 없어 시작 클러스터 번호로 적었습니다."
+        )
+    if stats["fat_foreign_folders"]:
+        notes.append(
+            f"지금과 다르게 포맷되어 있던 때의 폴더 {stats['fat_foreign_folders']:,}개가 빈 공간에 남아 있습니다. "
+            f"그 안의 파일 {stats['deleted_foreign']:,}개는 이름, 크기, 시각만 목록에 넣었습니다. "
+            "저장 위치 번호가 지금 볼륨과 맞지 않아 내용은 이 목록으로 찾을 수 없으므로 카빙으로 확인하십시오."
+        )
+    if stats["fat_label_files"]:
+        notes.append(
+            f"볼륨 이름 항목 {stats['fat_label_files']:,}개에 파일 내용이 붙어 있어 파일로 추출했습니다. "
+            "Windows 탐색기에는 보이지 않으므로 일부러 숨긴 자료인지 확인하십시오."
+        )
     if stats["deleted_folders_incomplete"]:
         notes.append(
             f"삭제 폴더 {stats['deleted_folders_incomplete']:,}개는 파일 목록의 일부나 전부를 읽지 못했습니다. "
             f"그 안에 있던 삭제 파일이 결과에 빠졌을 수 있습니다. 목록은 {FAT_ENTRY_LOG_NAME}에 있습니다."
+        )
+    if stats["uninitialized_tail_files"]:
+        notes.append(
+            f"파일 {stats['uninitialized_tail_files']:,}개는 크기보다 앞부분까지만 기록됐습니다(exFAT ValidDataLength). 그 뒤는 Windows에서처럼 "
+            "0으로 채웠고, 같은 위치의 클러스터에 남아 있을 수 있는 이전 파일의 내용은 넣지 않았습니다. "
+            "목록은 native_uninitialized_tails에 있습니다(앞 1,000개)."
         )
     skipped = [f"{_SKIP_TEXT_KO[reason]} {stats[reason]:,}개" for reason in SKIP_REASONS if stats[reason]]
     if skipped:

@@ -62,7 +62,7 @@ class WindowsAccountIdentityTests(unittest.TestCase):
 
     def test_reg_exe_names_default_joins_numbered_sam_user(self):
         stamp = datetime(2024, 1, 1, tzinfo=timezone.utc)
-        f_bytes = sam_f_reg_hex(last_logon=stamp, password_last_set=stamp, rid=1001, uac=0x0200)
+        f_bytes = sam_f_reg_hex(last_logon=stamp, password_last_set=stamp, rid=1001, uac=0x0010)
         records = collect_export(rf"""Windows Registry Editor Version 5.00
 
 [HKEY_LOCAL_MACHINE\SAM\SAM\Domains\Account]

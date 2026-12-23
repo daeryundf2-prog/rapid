@@ -12,6 +12,7 @@ from typing import Any
 
 from rapidtriage.cli import build_parser, main
 from rapidtriage.core.rules import load_rule_set
+from rapidtriage.core.schema_validation import load_schema, validate
 from tests.test_rapidtriage_run import build_run_fixture
 
 
@@ -214,6 +215,36 @@ rule BrowserDownloadIOC {
             self.assertPayloadHasIoc(summary_payload, "malicious.example")
             self.assertPayloadHasRule(summary_payload, "BrowserDownloadIOC")
             self.assertPayloadHasIoc(summary_payload, "https://download.example/tools/installer.exe")
+
+    def test_run_reports_the_yara_rules_it_did_not_apply(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir) / "case-root"
+            output_dir = Path(tmp_dir) / "run-out"
+            root.mkdir(parents=True, exist_ok=True)
+            build_run_fixture(root)
+            self.add_rule_fixture_content(root)
+            yara_rules = Path(tmp_dir) / "mixed.yar"
+            yara_rules.write_text(
+                'rule Usable { strings: $a = "credential password" condition: $a }\n'
+                'rule Header { strings: $h = { 4D 5A } condition: $h at 0 }\n',
+                encoding="utf-8",
+            )
+            self.assertEqual(main(["run", str(root), "--mode", "hacking", "--rules", str(yara_rules), "--output-dir", str(output_dir)]), 0)
+            expected = [{"rule": "Header", "reason": "$h is a hex string; YARA-lite reads only text strings"}]
+            message = "규칙 1개는 지원하지 않는 구문이 있어 적용하지 않음 — Header: $h is a hex string; YARA-lite reads only text strings"
+            summary = json.loads((output_dir / "rapidtriage-run-summary.json").read_text(encoding="utf-8"))
+            validate(summary, load_schema("run-summary.schema.json"))
+            self.assertPayloadHasRule(summary, "Usable")
+            self.assertEqual(summary["rule_set"]["skipped_rules"], expected)
+            self.assertIn({"step": "indicators", "level": "warning", "message": message}, summary["warnings"])
+            self.assertIn(message, summary["disclosures"]["indicators"]["rule_status_message"])
+            self.assertIn(message, (output_dir / "rapidtriage-run-report.md").read_text(encoding="utf-8"))
+            for name in ("files", "docs", "timeline", "indicators"):
+                with self.subTest(output=name):
+                    payload = json.loads(Path(summary["outputs"][name]).read_text(encoding="utf-8"))
+                    validate(payload, load_schema(f"{name}.schema.json"))
+                    block = payload["summary"] if name == "indicators" else payload["rule_set"]
+                    self.assertEqual(block["skipped_rules"], expected)
 
     def add_rule_fixture_content(self, root: Path) -> tuple[Path, Path]:
         downloads_dir = root / "Users" / "alice" / "Downloads"

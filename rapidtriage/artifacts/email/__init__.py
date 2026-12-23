@@ -8,7 +8,12 @@ from .constants import (
     EMAIL_REQUIRED_TOOLS_BY_FORMAT,
     EMAIL_TRUSTED_DIFF_TOOLS,
 )
-from .message_parts import attachment_payloads, attachment_summaries, message_body_parts
+from .message_parts import (
+    attachment_payloads,
+    attachment_summaries,
+    message_body_parts,
+    unknown_body_charsets,
+)
 from .provider import EmailArtifactsProvider
 from .reportability import email_core_accuracy_gates
 from .sources import collect_mbox, is_maildir_message, plausible_mbox_name
@@ -29,4 +34,5 @@ __all__ = [
     "plausible_mbox_name",
     "read_prefix",
     "sha256_text",
+    "unknown_body_charsets",
 ]

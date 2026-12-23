@@ -276,7 +276,7 @@ def emlx_trailer_metadata(trailer: bytes) -> dict[str, object]:
         return {"trailer_format": "not-parsed-size-limit"}
     try:
         metadata = json_safe_plist(plistlib.loads(trailer), [EMLX_METADATA_TOTAL_ITEM_LIMIT])
-    except (ValueError, ExpatError, OverflowError, TypeError):
+    except (ValueError, LookupError, AttributeError, RecursionError, ExpatError, OverflowError, TypeError):
         return {"trailer_format": "unparsed"}
     return {"trailer_format": "apple-property-list", "trailer_metadata": metadata}
 

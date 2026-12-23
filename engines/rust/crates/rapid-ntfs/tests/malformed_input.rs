@@ -271,7 +271,7 @@ fn file_magic_spam_is_capped_at_the_scan_limit() {
 fn corrupted_usn_journals_never_panic_and_keep_caps() {
     let mut rng = Rng(0x5EED_0002);
     let mut records = 0;
-    for _ in 0..4000 {
+    for _ in 0..12_000 {
         let blob = usn_blob(&mut rng);
         let limit = rng.pick(&[-1, 0, 1, 3, 5000, 5000, 5000, i64::MAX]);
         let inside = rng.below(blob.len() + 10) as i64;

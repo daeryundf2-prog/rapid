@@ -3,18 +3,29 @@ from __future__ import annotations
 import datetime as dt
 import hashlib
 import json
+import os
 import re
-from collections.abc import Mapping
+import time
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
-from .artifact_profiles import iter_payload_records
-from .docs import write_result
+from .artifact_profiles import read_payload_record, resolve_records_path
+from .audit import try_lock_file, write_text_atomic
+from .json_safe import json_default
 from .schema_validation import SchemaValidationError, load_schema, validate
+
+CASE_JSON_LOCK_TIMEOUT_SECONDS = 30.0
+CASE_JSON_LOCK_POLL_SECONDS = 0.05
 
 
 class CaseBookmarkError(ValueError):
     """Raised when case/bookmark input is invalid."""
+
+
+class CaseJsonBusyError(CaseBookmarkError):
+    """Another writer kept the case JSON for the whole wait; nothing was changed."""
 
 
 PATH_KEYS = (
@@ -108,8 +119,39 @@ def load_case_payload(path: Path) -> dict[str, object]:
     return payload
 
 
+@contextmanager
+def case_json_lock(path: Path, *, timeout: float = CASE_JSON_LOCK_TIMEOUT_SECONDS) -> Iterator[None]:
+    """Hold ``path`` for one load-change-save, across threads and processes (web server, CLI).
+
+    Without it the later of two writers saves the payload it loaded before the other's save and
+    drops that decision. The lock is an OS lock on ``.<name>.lock`` beside the case JSON, so a
+    killed writer releases it.
+    """
+    resolved = path.expanduser().resolve()
+    deadline = time.monotonic() + timeout
+    while True:
+        try:
+            descriptor = try_lock_file(resolved.with_name(f".{resolved.name}.lock"), mode=0o666)
+        except OSError as exc:
+            raise CaseBookmarkError(f"케이스 JSON을 잠글 수 없어 저장하지 않았습니다: {resolved} ({exc})") from exc
+        if descriptor is not None:
+            break
+        if time.monotonic() >= deadline:
+            raise CaseJsonBusyError(
+                f"다른 프로세스가 케이스 JSON을 저장하는 중이라 아무것도 바꾸지 않았습니다. 잠시 뒤 다시 저장하세요: {resolved}"
+            )
+        time.sleep(CASE_JSON_LOCK_POLL_SECONDS)
+    try:
+        yield
+    finally:
+        os.close(descriptor)
+
+
 def save_case_payload(path: Path, payload: Mapping[str, object]) -> None:
-    write_result(dict(payload), path.expanduser().resolve())
+    """Replace the case JSON whole: an interrupted save leaves the decisions of the last one."""
+    resolved = path.expanduser().resolve()
+    resolved.parent.mkdir(parents=True, exist_ok=True)
+    write_text_atomic(resolved, json.dumps(dict(payload), ensure_ascii=False, indent=2, default=json_default) + "\n")
 
 
 def create_or_update_case_payload(
@@ -199,6 +241,8 @@ def load_source_payload(path: Path) -> dict[str, object]:
         validate(payload, load_schema(schema_name))
     except SchemaValidationError as exc:
         raise CaseBookmarkError(schema_failure_message(command, resolved, str(exc))) from exc
+    if payload.get("records_path"):
+        payload["records_path"] = str(resolve_records_path(payload, resolved))
     return payload
 
 
@@ -276,7 +320,7 @@ def upsert_bookmark(
     snapshot = build_bookmark_snapshot(
         source_path=extracted_path,
         source_hash=source_hash,
-        source_timestamp=source_timestamp,
+        source_timestamp=source_row_time(item),
         artifact_key=artifact_key,
         summary=summary,
         record_state=find_first_string(item, RECORD_STATE_KEYS),
@@ -544,14 +588,11 @@ def resolve_case_source_row(
     if not isinstance(collection, list):
         raise CaseBookmarkError(f"{source_command} source JSON must include a {collection_name} array")
 
-    try:
-        index = int(tokens[1])
-    except ValueError as exc:
-        raise CaseBookmarkError(f"bookmark pointer segment is not a list index: {tokens[1]!r}") from exc
-
-    if source_command == "artifacts" and payload.get("records_path") and index >= 0:
+    index = _list_index(tokens[1])
+    if source_command == "artifacts" and payload.get("records_path"):
         # JSONL-backed run output: the inline array is only a preview.
-        collection = list(iter_payload_records(payload, offset=index, limit=1))
+        record = read_payload_record(payload, index)
+        collection = [record] if record is not None else []
         index = 0
     try:
         item = collection[index]
@@ -583,6 +624,13 @@ def split_json_pointer(pointer: str) -> list[str]:
     return [raw_token.replace("~1", "/").replace("~0", "~") for raw_token in pointer[1:].split("/")]
 
 
+def _list_index(token: str) -> int:
+    """An array index as RFC 6901 writes it: ASCII digits without a leading zero."""
+    if not re.fullmatch(r"0|[1-9][0-9]*", token):
+        raise CaseBookmarkError(f"bookmark pointer segment is not a list index: {token!r}")
+    return int(token)
+
+
 def resolve_json_pointer(payload: Mapping[str, object], pointer: str) -> Any:
     return resolve_pointer_tokens(payload, split_json_pointer(pointer))
 
@@ -592,10 +640,7 @@ def resolve_pointer_tokens(payload: object, tokens: list[str]) -> Any:
     current: Any = payload
     for token in tokens:
         if isinstance(current, list):
-            try:
-                index = int(token)
-            except ValueError as exc:
-                raise CaseBookmarkError(f"bookmark pointer segment is not a list index: {token!r}") from exc
+            index = _list_index(token)
             try:
                 current = current[index]
             except IndexError as exc:
@@ -807,6 +852,20 @@ def find_first_string(item: object, keys: tuple[str, ...]) -> str | None:
                 if isinstance(value, str) and value:
                     return value
     return None
+
+
+def source_row_time(item: Mapping[str, object]) -> str | None:
+    """The row's evidence time, as :data:`TIMESTAMP_KEYS` orders them.
+
+    A file row's ``modified_at`` is the host's extraction time when its origin is
+    ``acquisition-copy`` (core/files/candidates.py); the original's own time is ``fs_modified_at``.
+    """
+    original = item.get("fs_modified_at")
+    if isinstance(original, str) and original:
+        return find_first_string({**item, "modified_at": original}, TIMESTAMP_KEYS)
+    if item.get("modified_at_origin") == "acquisition-copy":
+        return find_first_string({**item, "modified_at": None}, TIMESTAMP_KEYS)
+    return find_first_string(item, TIMESTAMP_KEYS)
 
 
 def find_artifact_key(item: object) -> str | None:

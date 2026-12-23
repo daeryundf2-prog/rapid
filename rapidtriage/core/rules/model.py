@@ -23,6 +23,16 @@ class Rule:
     date_after: str | None = None
     date_before: str | None = None
     date_on: str | None = None
+    match_all: bool = False
+    """Every term must match, not one of each kind."""
+
+
+@dataclass(frozen=True)
+class SkippedRule:
+    """A rule of the file that was not applied, and the construct that is not supported."""
+
+    rule: str
+    reason: str
 
 
 @dataclass(frozen=True)
@@ -31,6 +41,7 @@ class RuleSet:
     format: str
     rules: tuple[Rule, ...]
     source_record: dict[str, object] | None = None
+    skipped_rules: tuple[SkippedRule, ...] = ()
 
     @property
     def rule_count(self) -> int:

@@ -10,7 +10,7 @@ from pathlib import Path
 
 from .. import collection_index
 from ..doc_text import decode_text_bytes, read_document_bytes
-from ..mail_decoding import MAIL_POLICY, part_content
+from ..mail_decoding import MAIL_POLICY, part_content, unknown_charset
 
 BOUNDED_MAIL_CONTAINER_SCAN_LIMIT = 2 * 1024 * 1024
 
@@ -67,11 +67,11 @@ def _email_part_to_text(part: EmailMessage) -> str:
     content_type = part.get_content_type().lower()
     if content_type not in {"text/plain", "text/html"}:
         return ""
-    try:
-        content = part_content(part)
-    except (LookupError, UnicodeDecodeError):
+    if unknown_charset(part):
         # WHY: decoding the bytes with the same unknown MIME charset again aborts the entire document scan.
         content = decode_text_bytes(part.get_payload(decode=True) or b"")
+    else:
+        content = part_content(part)
     if not isinstance(content, str):
         return ""
     if content_type == "text/html":
@@ -128,5 +128,6 @@ def _unique_strings(values: list[str]) -> list[str]:
 def _strip_markup(text: str) -> str:
     text = re.sub(r"<script\b.*?</script>", " ", text, flags=re.IGNORECASE | re.DOTALL)
     text = re.sub(r"<style\b.*?</style>", " ", text, flags=re.IGNORECASE | re.DOTALL)
-    text = re.sub(r"<[^>]+>", " ", text)
+    # WHY: the HTML specification (13.2.5.6, tag open state) starts a tag only at a letter, "/", "!" or "?"; any other "<" is text.
+    text = re.sub(r"<(?=[A-Za-z/!?])[^>]+>", " ", text)
     return re.sub(r"\s+", " ", text).strip()

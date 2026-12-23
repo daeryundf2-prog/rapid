@@ -214,13 +214,21 @@ class PhashDuplicate(Rule):
         bands = max_distance + 1
         width = max(1, 64 // bands)
         buckets: dict[tuple[int, int], list[int]] = defaultdict(list)
-        for position, (value, _folder, _ref, _name, _color) in enumerate(self.images):
+        # WHY: identical images of one folder have the same partners, so many copies of one picture are one artifact to compare.
+        groups: dict[tuple[int, str, str], list[int]] = defaultdict(list)
+        for position, (value, folder, _ref, _name, color) in enumerate(self.images):
+            groups[(value, folder, color)].append(position)
+        for (value, _folder, _color), positions in groups.items():
             for band in range(bands):
-                buckets[(band, (value >> (band * width)) & ((1 << width) - 1))].append(position)
+                buckets[(band, (value >> (band * width)) & ((1 << width) - 1))].append(positions[0])
         partners: dict[int, tuple[int, str, bool | None]] = {}
         max_bucket = int(self.param("max_bucket", 500))
+        not_compared: set[int] = set()
         for members in buckets.values():
-            if len(members) < 2 or len(members) > max_bucket:
+            if len(members) < 2:
+                continue
+            if len(members) > max_bucket:
+                not_compared.update(members)
                 continue
             for index, left in enumerate(members):
                 for right in members[index + 1 :]:
@@ -234,12 +242,19 @@ class PhashDuplicate(Rule):
                     for mine, other in ((left, b), (right, a)):
                         if mine not in partners or distance < partners[mine][0]:
                             partners[mine] = (distance, other[3], color_match)
-        for position, (distance, other, color_match) in partners.items():
-            _value, folder, ref, name, _color = self.images[position]
+        if not_compared:
+            count = sum(len(positions) for positions in groups.values() if positions[0] in not_compared)
+            ctx.shared.setdefault("rule_limits", {})[self.rule_id] = {"rows_not_fully_compared": count, "max_bucket": max_bucket}
+        for positions in groups.values():
+            if positions[0] not in partners:
+                continue
+            distance, other, color_match = partners[positions[0]]
             color_check = COLOR_CHECK_READINGS[color_match]
-            yield ref, RuleResult(
-                evidence(file=name, folder=folder, similar_file=other, distance=distance, color_check=color_check)
-            )
+            for position in positions:
+                _value, folder, ref, name, _color = self.images[position]
+                yield ref, RuleResult(
+                    evidence(file=name, folder=folder, similar_file=other, distance=distance, color_check=color_check)
+                )
 
 
 @register("media.thumb_mismatch")

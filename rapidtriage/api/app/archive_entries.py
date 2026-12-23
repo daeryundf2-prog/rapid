@@ -66,7 +66,7 @@ def entry_in_memory(entry: ArchiveEntry) -> MemoryFile:
     try:
         with open_source(entry) as handle:
             return MemoryFile.holding(str(entry), handle.read())
-    except (zipfile.BadZipFile, zlib.error, EOFError, RuntimeError, OSError) as exc:
+    except (ArchiveEntryError, zipfile.BadZipFile, zlib.error, EOFError, RuntimeError, OSError) as exc:
         raise HTTPException(status_code=422, detail=f"압축 파일 안의 메일을 읽지 못했습니다: {exc}") from exc
 
 

@@ -1,0 +1,90 @@
+"""Offsets given to The Sleuth Kit on a disk with 4096-byte sectors.
+
+``mmls`` finds the sector size of a GPT itself; every other tool multiplies ``-o`` by the sector size of the
+image, which is 512 for a raw image unless ``-b`` says otherwise (tsk/vs/gpt.c, tools/*/ -b dev_sector_size).
+"""
+
+from __future__ import annotations
+
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+from rapidtriage.core.disk_image import extract_raw_image_to_directory
+from rapidtriage.core.e01 import extract_e01_to_directory
+from rapidtriage.core.ntfs_metadata import extract_ntfs_metadata
+
+MMLS = """GUID Partition Table (EFI)
+Offset Sector: 0
+Units are in {size}-byte sectors
+
+      Slot      Start        End          Length       Description
+000:  Meta      0000000000   0000000000   0000000001   Safety Table
+004:  000       0000000256   0000025855   0000025600   Basic data partition
+"""
+
+
+class SectorSizeTests(unittest.TestCase):
+    def setUp(self) -> None:
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.commands: list[list[str]] = []
+
+    def run_tool(self, command):
+        command = [str(part) for part in command]
+        self.commands.append(command)
+        output = ""
+        if command[0] == "mmls" and command[1:] != ["--version"]:
+            output = MMLS.format(size=self.size)
+        if command[0] == "tsk_recover" and command[1:] != ["--version"]:
+            (Path(command[-1]) / "a.txt").write_text("x", encoding="utf-8")
+        if command[0] == "fls":
+            output = "r/r 40-128-1:\t$UsnJrnl:$J\n"
+        return subprocess.CompletedProcess(command, 0, output, "")
+
+    def stream_tool(self, command, dest):
+        self.commands.append([str(part) for part in command])
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_bytes(b"NTFS" * 200)
+        return subprocess.CompletedProcess(command, 0, b"", b"")
+
+    def offsets(self) -> set[tuple[str, ...]]:
+        """The arguments from ``-b`` or ``-o`` up to the offset, for every tool that takes one."""
+        found = set()
+        for command in self.commands:
+            if "-o" in command:
+                end = command.index("-o") + 2
+                found.add((command[0], *command[command.index("-b") if "-b" in command else end - 2 : end]))
+        return found
+
+    def test_offset_carries_the_sector_size_of_mmls(self) -> None:
+        for size, arguments in ((512, ("-o", "256")), (4096, ("-b", "4096", "-o", "256"))):
+            self.size = size
+            with self.subTest("raw", size=size):
+                self.commands.clear()
+                (self.root / "disk.dd").write_bytes(b"x")
+                extract_raw_image_to_directory(
+                    self.root / "disk.dd", self.root / f"raw{size}", runner=self.run_tool, tool_resolver=lambda name: name
+                )
+                self.assertEqual(self.offsets(), {("tsk_recover", *arguments)})
+            with self.subTest("e01", size=size):
+                self.commands.clear()
+                (self.root / "disk.E01").write_bytes(b"EVF")
+                extract_e01_to_directory(
+                    self.root / "disk.E01", self.root / f"e01{size}", runner=self.run_tool, stream_runner=self.stream_tool,
+                    tool_resolver=lambda name: None if name == "ewfmount" else name,
+                )
+                self.assertEqual(self.offsets(), {("tsk_recover", *arguments), ("fls", *arguments)})
+            with self.subTest("ntfs metadata", size=size):
+                self.commands.clear()
+                extract_ntfs_metadata(
+                    self.root / "disk.dd", self.root / f"meta{size}", runner=self.run_tool, stream_runner=self.stream_tool,
+                    tool_resolver=lambda name: name,
+                )
+                self.assertEqual(self.offsets(), {("fls", *arguments), ("icat", *arguments)})
+
+
+if __name__ == "__main__":
+    unittest.main()

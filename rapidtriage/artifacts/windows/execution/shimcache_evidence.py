@@ -49,7 +49,6 @@ def shimcache_row_cluster_evidence(cluster: Mapping[str, object]) -> dict[str, o
         "source_offset": int(cluster.get("source_offset") or 0),
         "source_encoding": str(cluster.get("source_encoding") or ""),
         "cluster_window_bytes": SHIMCACHE_ROW_CLUSTER_WINDOW_BYTES,
-        "cache_order": int(cluster.get("cache_order") or 0),
         "nearby_string_count": int(cluster.get("nearby_string_count") or 0),
         "nearby_offsets": cluster_offsets(cluster),
         "timestamp_candidates": cluster_texts(cluster, "timestamp_candidates")[:25],
@@ -63,7 +62,7 @@ def shimcache_row_cluster_evidence(cluster: Mapping[str, object]) -> dict[str, o
         "validation_required": True,
         "report_grade_ready": False,
         "reportability_warning": (
-            "Native ShimCache/AppCompatCache string clusters preserve program path/order pivots only. "
+            "Path strings of the whole SYSTEM hive, not entries of the AppCompatCache value. "
             "They must not be reported as standalone execution proof without OS-build layout decoding, "
             "trusted parser diff, and cross-artifact correlation."
         ),
@@ -96,7 +95,7 @@ def shimcache_layout_profile(
     normalized_source = str(source_format or "").lower()
     layout_family = "registry-export-appcompatcache"
     if normalized_source != "reg":
-        layout_family = "native-system-hive-appcompatcache-string-pivot"
+        layout_family = "not-determined-hive-string-scan"
     if os_build:
         layout_family = f"windows-{os_build}-appcompatcache-candidate"
     source_markers = [
@@ -497,7 +496,7 @@ def collect_shimcache_candidate_clusters(occurrences: Sequence[Mapping[str, obje
     nearby_occurrences = occurrence_window_lookup(occurrences, SHIMCACHE_ROW_CLUSTER_WINDOW_BYTES)
     path_occurrences = executable_path_occurrences(occurrences)
     clusters: dict[str, dict[str, object]] = {}
-    for cache_order, item in enumerate(sorted(path_occurrences, key=lambda row: int(row.get("offset") or 0))):
+    for item in path_occurrences:
         executable_path = str(item.get("text") or "")
         normalized_path = normalize_execution_path(executable_path)
         if not normalized_path:
@@ -512,7 +511,6 @@ def collect_shimcache_candidate_clusters(occurrences: Sequence[Mapping[str, obje
             "normalized_path": normalized_path,
             "source_offset": source_offset,
             "source_encoding": str(item.get("encoding") or ""),
-            "cache_order": cache_order,
             "nearby_string_count": len(nearby),
             "nearby_offsets": nearby_offsets(nearby),
             "timestamp_candidates": timestamp_candidates,
@@ -527,7 +525,7 @@ def collect_shimcache_candidate_clusters(occurrences: Sequence[Mapping[str, obje
         }
         if existing is None or source_offset < int(existing.get("source_offset") or source_offset + 1):
             clusters[normalized_path] = cluster
-    return sorted(clusters.values(), key=lambda row: (int(row.get("cache_order") or 0), int(row.get("source_offset") or 0)))[:100]
+    return sorted(clusters.values(), key=lambda row: int(row.get("source_offset") or 0))[:100]
 
 
 def shimcache_metadata_candidates(executable_path: str, nearby: Sequence[Mapping[str, object]]) -> list[str]:

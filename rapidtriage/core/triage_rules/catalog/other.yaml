@@ -397,7 +397,6 @@ families:
     label: 문자열
     aliases:
     - candidate_value
-    - decoded_string
     - string_value
     - value
     - path
@@ -540,7 +539,6 @@ families:
     label: 규칙
     aliases:
     - rule_name
-    - matched_rule
     - rule_id
   - key: count
     label: 출현 수

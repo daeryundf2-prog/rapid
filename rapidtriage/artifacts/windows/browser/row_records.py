@@ -9,7 +9,7 @@ from pathlib import Path
 
 from ....core.collector_errors import classify_collector_error
 from ....core.models import ArtifactRecord
-from ....core.sqlite_snapshot import sqlite_snapshot_reference
+from ....core.sqlite_snapshot import SqliteSourceChangedError, sqlite_snapshot_reference
 from ..common import open_sqlite_snapshot
 from .constants import PARSER_VERSION
 from .values import SQLITE_HEADER
@@ -74,6 +74,10 @@ def browser_row_record(
         supported=True,
         details=details,
     )
+
+
+def sqlite_failure_reason(error: Exception) -> str:
+    return "changed during collection" if isinstance(error, SqliteSourceChangedError) else "SQLite 스냅숏/질의 실패"
 
 
 def browser_parse_error_record(
@@ -185,7 +189,7 @@ def browser_sqlite_rows(
         return records
     except (sqlite3.DatabaseError, OSError) as exc:
         errors.append(
-            browser_parse_error_record(context, resolved, reason="SQLite 스냅숏/질의 실패", error=exc)
+            browser_parse_error_record(context, resolved, reason=sqlite_failure_reason(exc), error=exc)
         )
         return []
 

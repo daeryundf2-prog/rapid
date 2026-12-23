@@ -11,7 +11,7 @@ mod scan;
 use std::io::{self, BufWriter, Read, Write};
 use std::path::PathBuf;
 
-const MAGIC: &[u8; 6] = b"RIND2\n";
+const MAGIC: &[u8; 6] = b"RIND3\n";
 const MAX_SCALAR_LENGTH: usize = 4096;
 const MAX_ROWS: usize = 1 << 16;
 const END_FAMILY: u32 = 3;

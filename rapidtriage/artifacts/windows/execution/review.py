@@ -343,15 +343,19 @@ def satisfied_shimcache_checks(
     details: Mapping[str, object], checks: Mapping[str, object], trusted_diff_passed: bool
 ) -> list[str]:
     satisfied: list[str] = []
-    if checks.get("requires_correlation") or not EXECUTION_NATIVE_CAPABILITIES["native_shimcache_binary_decode"]:
+    # WHY: evidence claim: a string scan of the hive selects no layout, decodes no entry and knows no entry order.
+    decoded = details.get("source_format") != "system-hive-native-shimcache-scan"
+    if decoded and (
+        checks.get("requires_correlation") or not EXECUTION_NATIVE_CAPABILITIES["native_shimcache_binary_decode"]
+    ):
         satisfied.append("OS layout selection")
-    if details.get("executable_path") or details.get("timestamp"):
+    if decoded and (details.get("executable_path") or details.get("timestamp")):
         satisfied.append("path/timestamp/flag decoding")
     if details.get("source_offset") is not None or checks.get("has_source_offset") or checks.get("has_source_offsets"):
         satisfied.append("bounded native AppCompatCache path provenance")
     if details.get("cache_order") is not None or checks.get("has_cache_order"):
         satisfied.append("cache order preservation")
-    if details.get("source_key") or details.get("source_index", "") != "":
+    if decoded and (details.get("source_key") or details.get("source_index", "") != ""):
         satisfied.append("entry order preservation")
     if details.get("shimcache_row_manifest_hash"):
         satisfied.append("stable ShimCache row manifest")

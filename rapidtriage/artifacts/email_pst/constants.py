@@ -13,6 +13,7 @@ ICS_MAX_BYTES = 32 * 1024 * 1024
 ICS_EVENT_LIMIT = 20_000
 EXPORT_ITEM_LIMIT = 100_000
 EXPORT_TEXT_LIMIT = 4 * 1024 * 1024
+MAX_ENCLOSED_ITEM_DEPTH = 8
 MBOX_MAX_BYTES = 512 * 1024 * 1024
 BODY_PREVIEW_CHARS = 500
 ATTACHMENT_HASH_LIMIT = 256 * 1024 * 1024
@@ -65,6 +66,21 @@ FIXED_TZ_OFFSETS = {
     "Etc/GMT": 0,
     "Atlantic/Reykjavik": 0,
     "America/Phoenix": -420,
+}
+# WHY: before these years the UTC offset of the zone was not constant (summer time or another standard time, IANA tz
+# database: Seoul had summer time in 1987 and 1988), so an older timestamp stays unconverted.
+FIXED_TZ_FIRST_YEAR = {
+    "Asia/Seoul": 1989,
+    "Asia/Tokyo": 1952,
+    "Asia/Shanghai": 1992,
+    "Asia/Hong_Kong": 1980,
+    "Asia/Taipei": 1980,
+    "Asia/Singapore": 1982,
+    "Asia/Kolkata": 1946,
+    "Asia/Bangkok": 1921,
+    "Asia/Dubai": 1920,
+    "Atlantic/Reykjavik": 1969,
+    "America/Phoenix": 1968,
 }
 # Zones with daylight saving: (standard offset minutes, rule). "us" = US rule since 2007, "eu" = EU rule
 # since 1996; other years are left unconverted (``timezone_status: unconverted``).

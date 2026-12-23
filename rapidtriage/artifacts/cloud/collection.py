@@ -4,15 +4,15 @@ from __future__ import annotations
 
 import hashlib
 import io
-import lzma
 import zipfile
-import zlib
 from collections import Counter
 from collections.abc import Generator, Iterable, Mapping
 from dataclasses import dataclass, field
 from itertools import chain
 from pathlib import Path
+from typing import Any
 
+from ...core.doc_text.inflate import ZIP_MEMBER_ERRORS
 from ...core.models import ArtifactRecord
 from ...core.submission import compute_hashes
 from .._coverage import (
@@ -40,6 +40,7 @@ from .classification import (
     detect_row_export_type,
     extract_google_location_rows,
     extract_list_or_single_rows,
+    whole_cloud_records,
 )
 from .constants import (
     CLOUD_ARCHIVE_JSON_MAX_BYTES,
@@ -67,15 +68,6 @@ from .scope import (
 )
 from .values import CsvExportRows, first_csv_row, parse_json_export
 
-ARCHIVE_READ_ERRORS = (
-    OSError,
-    RuntimeError,
-    EOFError,
-    zipfile.BadZipFile,
-    zipfile.LargeZipFile,
-    zlib.error,
-    lzma.LZMAError,
-)
 ZIP_ENCRYPTED_FLAG = 0x1
 ZIP_STREAM_BUFFER_BYTES = 64 * 1024
 
@@ -129,7 +121,7 @@ def collect_cloud_archive(
         with zipfile.ZipFile(path) as archive:
             names = [info.filename for info in archive.infolist() if not info.is_dir()]
             archive_scope = cloud_archive_signature(path, archive, names)
-    except ARCHIVE_READ_ERRORS as exc:
+    except ZIP_MEMBER_ERRORS as exc:
         if scope is None and TAKEOUT_SPLIT_ARCHIVE_RE.match(path.name):
             yield _unreadable_archive_record(path, exc)
     if archive_scope is None and scope is not None:
@@ -151,6 +143,7 @@ def collect_cloud_archive(
     for record in collect_cloud_archive_embedded_rows(
         path, source_hashes=source_hashes, scope=archive_scope, skips=skips
     ):
+        record.details.setdefault("source_hashes", dict(source_hashes))
         yield with_cloud_scope(record, archive_scope, walk_root)
 
 
@@ -203,12 +196,12 @@ def collect_cloud_archive_embedded_rows(
                     recognized = yield from _archive_entry_rows(
                         path, archive, info, archive_index=archive_index, source_hashes=source_hashes, scope=scope
                     )
-                except ARCHIVE_READ_ERRORS as exc:
+                except ZIP_MEMBER_ERRORS as exc:
                     yield _broken_entry_record(path, info, exc)
                     continue
                 if not recognized:
                     skips.unrecognized.append(f"{path.name}/{info.filename}")
-    except ARCHIVE_READ_ERRORS as exc:
+    except ZIP_MEMBER_ERRORS as exc:
         yield _unreadable_archive_record(path, exc)
     if encrypted:
         yield failed_source_record(
@@ -304,15 +297,12 @@ def _archive_entry_rows(
         if recognized:
             yield from _csv_disclosures(path, rows, f"압축 파일 안의 {info.filename}", _entry_fields(info))
         return recognized
-    payload, encoding, error = parse_json_export(archive.read(info))
-    if error:
-        yield _bad_json_record(path, f"압축 파일 안의 {info.filename}", encoding, error, _entry_fields(info))
-        return True
     return (
-        yield from collect_cloud_json_payload(
+        yield from _json_document_rows(
             path,
-            payload,
-            encoding=encoding,
+            parse_json_export(archive.read(info)),
+            f"압축 파일 안의 {info.filename}",
+            _entry_fields(info),
             source_hashes=source_hashes,
             source_path=entry_hint,
             scope=scope,
@@ -328,14 +318,41 @@ def _archive_entry_rows(
     )
 
 
-def _bad_json_record(
-    path: Path, label_ko: str, encoding: str, error: str, fields: Mapping[str, object]
-) -> ArtifactRecord:
+def _json_document_rows(
+    path: Path,
+    document: tuple[object | None, str, str],
+    label_ko: str,
+    fields: Mapping[str, object],
+    **options: Any,
+) -> Generator[ArtifactRecord, None, bool]:
+    """Rows of a :func:`parse_json_export` result, then what of it did not become rows; returns whether its
+    format was recognized. Of a damaged document only the records whole before the break become rows."""
+    payload, encoding, error = document
+    payload = whole_cloud_records(payload)
+    row_count = None
+    if payload is not None:
+        row_count = yield from collect_cloud_json_payload(path, payload, encoding=encoding, **options)
+    if error:
+        yield failed_source_record(
+            PROVIDER_NAME,
+            path,
+            f"{label_ko} 항목은 JSON이 중간에 깨져 {row_count or 0:,}행까지만 읽었습니다({error}). "
+            "파일이 손상됐거나 내려받기가 중간에 끊겼는지 원본에서 확인하세요.",
+            rows_read=row_count or 0,
+            source_encoding=encoding,
+            **fields,
+        )
+    if row_count is not None and encoding == REPLACED_UTF8:
+        yield _undecodable_record(path, label_ko, encoding, fields)
+    return row_count is not None or bool(error)
+
+
+def _undecodable_record(path: Path, label_ko: str, encoding: str, fields: Mapping[str, object]) -> ArtifactRecord:
     return failed_source_record(
         PROVIDER_NAME,
         path,
-        f"{label_ko} 항목은 JSON으로 해석되지 않아 행을 만들지 못했습니다({error}). "
-        "파일이 손상됐거나 내려받기가 중간에 끊겼는지 원본에서 확인하세요.",
+        f"{label_ko} 항목에 UTF-8, CP949, UTF-16 어느 것으로도 읽히지 않는 글자가 있어 �로 표시했습니다. "
+        "해당 값은 원본 파일에서 확인하세요.",
         source_encoding=encoding,
         **fields,
     )
@@ -355,14 +372,7 @@ def _csv_disclosures(
             **fields,
         )
     if rows.encoding == REPLACED_UTF8:
-        yield failed_source_record(
-            PROVIDER_NAME,
-            path,
-            f"{label_ko} 항목에 UTF-8, CP949, UTF-16 어느 것으로도 읽히지 않는 글자가 있어 �로 표시했습니다. "
-            "해당 값은 원본 파일에서 확인하세요.",
-            source_encoding=rows.encoding,
-            **fields,
-        )
+        yield _undecodable_record(path, label_ko, rows.encoding, fields)
     if rows.total > rows.read:
         yield truncated_source_record(
             PROVIDER_NAME,
@@ -425,7 +435,7 @@ def collect_mbox_rows(
                 if message.truncated:
                     record.details.update({"message_bytes_truncated": True, "message_size": message.size})
                 yield record
-        except ARCHIVE_READ_ERRORS as exc:
+        except ZIP_MEMBER_ERRORS as exc:
             yield _broken_entry_record(path, info, exc, rows_read=reader.read)
         if reader.total > reader.read:
             yield truncated_source_record(
@@ -553,8 +563,8 @@ def collect_cloud_json_payload(
     source_index_base: int = 0,
     archive_context: Mapping[str, object] | None = None,
     scope: CloudExportScope | None = None,
-) -> Generator[ArtifactRecord, None, bool]:
-    """Records of a known export document; returns False when the format is not known."""
+) -> Generator[ArtifactRecord, None, int | None]:
+    """Records of a known export document; returns their number, or None when the format is not known."""
     detected = detect_export_type(source_path, payload, family=scope.family if scope else "")
     row_limit = CLOUD_ROW_LIMIT if archive_context else None
     rows: list[Mapping[str, object]] = []
@@ -579,8 +589,10 @@ def collect_cloud_json_payload(
             normalize_scoped_row(detected, row, source_path=source_path, scope=scope) for row in rows[:row_limit]
         )
     else:
-        return False
+        return None
+    count = 0
     for index, details in enumerate(normalized):
+        count += 1
         if archive_context:
             details = with_cloud_archive_context(details, archive_context=archive_context, row_index=index)
         record = build_record(
@@ -603,7 +615,7 @@ def collect_cloud_json_payload(
             rows_total=len(rows),
             archive_entry_name=entry_name,
         )
-    return True
+    return count
 
 
 def collect_cloud_json(
@@ -620,16 +632,11 @@ def collect_cloud_json(
         if scope is not None:
             yield with_cloud_scope(unreadable_path_record(PROVIDER_NAME, path, exc), scope, walk_root)
         return
-    payload, encoding, error = parse_json_export(data)
-    if error:
-        if scope is not None:
-            yield with_cloud_scope(
-                _bad_json_record(path, f"내보내기의 {path.name}", encoding, error, {}), scope, walk_root
-            )
-        return
+    document = parse_json_export(data)
     if scope is None:
         # Outside an export root only self-describing audit-log schemas count.
         hint = _relative_hint(path, walk_root)
+        payload = whole_cloud_records(document[0])
         detected = detect_export_type(hint, payload, family="")
         rows = extract_list_or_single_rows(payload)
         if not detected or not rows:
@@ -638,12 +645,14 @@ def collect_cloud_json(
         source_path = hint
     else:
         source_path = scope.hint_for(path)
+    source_hashes = {name: hashlib.new(name, data).hexdigest() for name in SNAPSHOT_HASH_ALGORITHMS}
     recognized = yield from _scoped(
-        collect_cloud_json_payload(
+        _json_document_rows(
             path,
-            payload,
-            encoding=encoding,
-            source_hashes={name: hashlib.new(name, data).hexdigest() for name in SNAPSHOT_HASH_ALGORITHMS},
+            document,
+            f"내보내기의 {path.name}",
+            {"source_hashes": source_hashes},
+            source_hashes=source_hashes,
             source_path=source_path,
             scope=scope,
         ),
@@ -693,7 +702,7 @@ def collect_cloud_csv(
             walk_root,
         )
     if recognized:
-        for record in _csv_disclosures(path, rows, f"내보내기의 {path.name}", {}):
+        for record in _csv_disclosures(path, rows, f"내보내기의 {path.name}", {"source_hashes": source.hashes}):
             yield with_cloud_scope(record, scope, walk_root)
     else:
         skips.unrecognized.append(_relative_hint(path, walk_root))

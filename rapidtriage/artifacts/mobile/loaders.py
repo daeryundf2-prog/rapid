@@ -7,6 +7,8 @@ from contextlib import nullcontext
 from pathlib import Path
 from typing import TextIO
 
+from .._json_prefix import CUT_MARK, json_until_break
+from .._shared import CSV_EXTRA_FIELDS_KEY
 from .detect import (
     detect_artifact_type,
 )
@@ -14,54 +16,95 @@ from .helpers import (
     normalize_keys,
 )
 
+# WHY: the export format of Telegram Desktop (export_output_json.cpp, TypeString) gives a single exported chat one of these types.
+TELEGRAM_CHAT_TYPES = (
+    "saved_messages", "replies", "verification_codes", "personal_chat", "bot_chat", "private_group",
+    "private_supergroup", "public_supergroup", "private_channel", "public_channel",
+)
 
-def load_rows(path: Path, *, stream: TextIO | None = None) -> list[Mapping[str, object]]:
+
+def load_rows(path: Path, *, stream: TextIO | None = None, errors: list[str] | None = None) -> list[Mapping[str, object]]:
+    """Rows of an export; one that breaks keeps the whole records before the break, and the reason goes to ``errors``."""
+    errors = [] if errors is None else errors
     suffix = path.suffix.lower()
+    rows: list[Mapping[str, object]] = []
     try:
         source = nullcontext(stream) if stream is not None else path.open(
             "r", encoding="utf-8-sig", errors="replace", newline="" if suffix == ".csv" else None,
         )
         with source as handle:
             if suffix == ".csv":
-                return [dict(row) for row in csv.DictReader(handle) if any((value or "").strip() for value in row.values())]
+                for row in csv.DictReader(handle, restkey=CSV_EXTRA_FIELDS_KEY):
+                    extra = row.get(CSV_EXTRA_FIELDS_KEY)
+                    cells = [*row.values(), *extra] if isinstance(extra, list) else row.values()
+                    if any(cell.strip() for cell in cells if isinstance(cell, str)):
+                        rows.append(row)
+                return rows
             if suffix not in {".jsonl", ".ndjson"}:
-                return list(extract_mapping_rows(json.load(handle)))
-            rows: list[Mapping[str, object]] = []
-            for line in handle:
+                return list(extract_mapping_rows(json_until_break(handle.read(), errors)))
+            damaged: list[int] = []
+            for number, line in enumerate(handle, 1):
                 line = line.strip()
                 if not line:
                     continue
                 try:
                     value = json.loads(line)
-                except json.JSONDecodeError:
-                    continue
-                if isinstance(value, Mapping):
-                    rows.append(flatten_mapping(value))
+                    if isinstance(value, Mapping):
+                        rows.append(flatten_mapping(value))
+                except (json.JSONDecodeError, RecursionError):
+                    damaged.append(number)
+            if damaged:
+                errors.append(f"jsonl: {len(damaged)} unreadable line(s), first at line {damaged[0]}")
             return rows
     except OSError:
         if stream is not None:
             # WHY: The collector needs the snapshot read error to report unreadable evidence.
             raise
         return []
-    except (csv.Error, json.JSONDecodeError):
+    except csv.Error as exc:
+        errors.append(f"csv: {exc}")
+        return rows
+    except RecursionError:
+        errors.append("json: nested too deeply")
         return []
 
 
 def extract_mapping_rows(value: object) -> Iterable[Mapping[str, object]]:
     if isinstance(value, Mapping):
-        if looks_like_row(value):
+        if CUT_MARK not in value and looks_like_row(value):
             yield flatten_mapping(value)
-        for child in value.values():
-            if isinstance(child, (list, tuple)):
-                for item in child:
-                    if isinstance(item, Mapping):
-                        yield flatten_mapping(item)
+        one_chat = value.get("type") in TELEGRAM_CHAT_TYPES
+        for key, child in value.items():
+            if one_chat and key == "messages" and isinstance(child, list):
+                yield from _message_rows(value)
+            elif isinstance(child, (list, tuple)):
+                yield from _listed_rows(child)
             elif isinstance(child, Mapping):
                 yield from extract_mapping_rows(child)
     elif isinstance(value, list):
-        for item in value:
-            if isinstance(item, Mapping):
-                yield flatten_mapping(item)
+        yield from _listed_rows(value)
+
+
+def _listed_rows(items: Iterable[object]) -> Iterable[Mapping[str, object]]:
+    """A row per object, and a row per message of an object that is a conversation with its own ``messages`` list.
+
+    A full Telegram Desktop export lists its conversations in ``chats.list`` (and ``left_chats.list``). Message ids
+    repeat between conversations, so each message row also names its conversation as ``chat.id`` / ``chat.name``.
+    """
+    for item in items:
+        if not isinstance(item, Mapping):
+            continue
+        if CUT_MARK not in item:
+            yield flatten_mapping(item)
+        if isinstance(item.get("messages"), list):
+            yield from _message_rows(item)
+
+
+def _message_rows(chat: Mapping[str, object]) -> Iterable[Mapping[str, object]]:
+    origin = {f"chat.{key}": chat[key] for key in ("id", "name", "type") if isinstance(chat.get(key), (str, int))}
+    for message in chat["messages"]:  # type: ignore[attr-defined]
+        if isinstance(message, Mapping) and CUT_MARK not in message:
+            yield {**origin, **flatten_mapping(message)}
 
 
 def flatten_mapping(value: Mapping[str, object], *, prefix: str = "") -> dict[str, object]:

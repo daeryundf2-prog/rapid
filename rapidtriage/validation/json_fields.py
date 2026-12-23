@@ -14,8 +14,7 @@ def list_field(document: JsonObject, field: str) -> list[JsonValue]:
 
 
 def int_field(document: JsonObject, field: str) -> int:
-    value: JsonValue | None = document.get(field)
-    return value if isinstance(value, int) and not isinstance(value, bool) else 0
+    return int_or_none(document, field) or 0
 
 
 def string_or_none(document: JsonObject, field: str) -> str | None:
@@ -24,5 +23,8 @@ def string_or_none(document: JsonObject, field: str) -> str | None:
 
 
 def int_or_none(document: JsonObject, field: str) -> int | None:
+    """The field as an integer; ``100.0`` is one, as JSON Schema defines "integer" (Validation 6.1.1)."""
     value: JsonValue | None = document.get(field)
+    if isinstance(value, float) and value.is_integer():
+        return int(value)
     return value if isinstance(value, int) and not isinstance(value, bool) else None

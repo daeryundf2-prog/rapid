@@ -111,17 +111,18 @@ pub enum ValueData {
     Bytes(Vec<u8>),
 }
 
+/// `decode_registry_value_data`: an integer whose bytes are not all there stays bytes, never 0.
 pub fn decode_value_data(value_type: u32, raw: Vec<u8>) -> ValueData {
     match value_type {
         1 | 2 | 6 => ValueData::Text(text::decode_registry_sz(&raw)),
         7 => ValueData::MultiText(text::decode_registry_multi_sz(&raw)),
-        4 => ValueData::Integer(read_le(&raw, 0, 4)),
-        5 => ValueData::Integer(
+        4 if raw.len() >= 4 => ValueData::Integer(read_le(&raw, 0, 4)),
+        5 if raw.len() >= 4 => ValueData::Integer(
             raw.iter()
                 .take(4)
                 .fold(0u64, |acc, byte| (acc << 8) | u64::from(*byte)),
         ),
-        11 => ValueData::Integer(read_le(&raw, 0, 8)),
+        11 if raw.len() >= 8 => ValueData::Integer(read_le(&raw, 0, 8)),
         _ => ValueData::Bytes(raw),
     }
 }
@@ -286,6 +287,9 @@ impl<'a> Hive<'a> {
         let Some((start, length, _allocated)) = self.cell(value_list_offset, errors) else {
             return Vec::new();
         };
+        if value_count as usize > length / 4 {
+            errors.push("value-list-truncated");
+        }
         let count = (value_count as usize).min(length / 4);
         (0..count)
             .filter_map(|index| self.value_at(self.u32_at(start + index * 4), errors))
@@ -408,7 +412,13 @@ impl<'a> Hive<'a> {
                     break;
                 }
             }
+            if remaining > 0 {
+                errors.push("value-data-truncated");
+            }
             return joined;
+        }
+        if size > length {
+            errors.push("value-data-truncated");
         }
         slice(self.data, start, start + size.min(length)).to_vec()
     }

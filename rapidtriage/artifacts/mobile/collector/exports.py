@@ -24,7 +24,7 @@ from ..vendor import (
     build_mobile_vendor_schema_mapper_manifest,
     build_vendor_export_manifest_profile,
 )
-from .records import build_record
+from .records import PROVIDER_NAME, build_record
 from .snapshot import _ExportSnapshot
 
 
@@ -81,6 +81,22 @@ def collect_mobile_export(path: Path, *, hint: Path | None = None, source_tool: 
             details=details,
             schema_matrix_cache=schema_matrix_cache,
         )
+    if snapshot.read_errors and not emitted:
+        name = str(path.absolute())
+        yield ArtifactRecord(
+            provider=PROVIDER_NAME,
+            artifact_type="collection-error",
+            path=name,
+            supported=True,
+            details={
+                "source_path": name,
+                "source_hashes": source_hashes,
+                "parser_error": True,
+                "reason": "unreadable export: " + "; ".join(snapshot.read_errors),
+                "source_read_errors": snapshot.read_errors,
+                "collection_status": "unreadable-partial",
+            },
+        )
     if emitted:
         path = snapshot.citation()
         source_profile = build_mobile_export_source_profile(
@@ -126,7 +142,8 @@ def collect_mobile_export(path: Path, *, hint: Path | None = None, source_tool: 
                 "row_count": emitted,
                 "input_row_count": len(rows),
                 "artifact_types": sorted(detected_types),
-                "coverage_status": "vendor-export-import",
+                "coverage_status": "partial" if snapshot.read_errors else "vendor-export-import",
+                **({"source_read_errors": snapshot.read_errors} if snapshot.read_errors else {}),
                 "commercial_grade_ready": False,
                 "mobile_export_source_profile": source_profile,
                 "mobile_vendor_schema_mapper_manifest": mapper_manifest,

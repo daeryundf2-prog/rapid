@@ -101,6 +101,8 @@ class MftSpec:
     header_number: int | None = None
     allocated_size: int | None = None
     usa: bool = True
+    base_reference: int = 0
+    standard_information: bool = True
     corrupt_trailer_sector: int | None = None
 
 
@@ -115,10 +117,11 @@ def mft_record(spec: MftSpec, *, size: int = 1024) -> bytes:
     struct.pack_into("<HH", record, 0x10, spec.sequence, max(1, len(spec.names)))
     struct.pack_into("<HH", record, 0x14, first_attribute, (1 if spec.in_use else 0) | (2 if spec.directory else 0))
     struct.pack_into("<I", record, 0x1C, spec.allocated_size if spec.allocated_size is not None else size)
+    struct.pack_into("<Q", record, 0x20, spec.base_reference)
     struct.pack_into("<I", record, 0x2C, spec.number if spec.header_number is None else spec.header_number)
     si_times = spec.si_times or (ticks(spec.number, 1), ticks(spec.number, 2), ticks(spec.number, 3), ticks(spec.number, 4))
     fn_times = spec.fn_times or (ticks(spec.number, 5), ticks(spec.number, 6), ticks(spec.number, 7), ticks(spec.number, 8))
-    attributes = [_resident(0x10, standard_information(si_times), attribute_id=0)]
+    attributes = [_resident(0x10, standard_information(si_times), attribute_id=0)] if spec.standard_information else []
     if spec.attribute_list_entries is not None:
         attributes.append(_resident(0x20, attribute_list(spec.attribute_list_entries), attribute_id=5))
     for index, (name, namespace, parent) in enumerate(spec.names):

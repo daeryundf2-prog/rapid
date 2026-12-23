@@ -26,6 +26,7 @@ from .ntfs_volume_facts import (
     _record_attributes,
 )
 
+MFT_RECORD = 0
 LOGFILE_RECORD = 2
 ROOT_RECORD = 5
 EXTEND_RECORD = 11
@@ -96,7 +97,13 @@ class NtfsMetadataStreams(NtfsVolumeFacts):
             pieces = part.runs()
             runs += pieces
             next_vcn += sum(count for _lcn, count in pieces)
-        return NtfsStream(first.data_size(), int.from_bytes(first.raw[0x38:0x40], "little"), None, tuple(runs))
+        valid = self._mft_valid if number == MFT_RECORD and not name else first.valid_data_length()
+        return NtfsStream(first.data_size(), valid, None, tuple(runs))
+
+    def cluster_bytes(self, stream: NtfsStream, limit: int) -> bytes:
+        """The first ``limit`` bytes the clusters of ``stream`` hold, also behind its valid data length."""
+        size = min(stream.size, limit)
+        return stream.content[:size] if stream.content is not None else self._read_runs(list(stream.runs), 0, size)
 
     @staticmethod
     def _extension_records(listing: bytes, name: str) -> set[int]:

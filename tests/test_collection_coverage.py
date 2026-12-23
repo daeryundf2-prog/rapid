@@ -359,10 +359,13 @@ class CalendarAndContainerTests(EvidenceCase):
         self.assertIn("a.pst", provider.collection_notes[0])
 
 
+SRUM_TABLE = "{973F5D5C-1D90-4944-BE8E-24B94231A174}"
+
+
 def srum_entries(count: int):
     for index in range(count):
         yield {
-            "table_name": "{973F5D5C-1D90-4944-BE8E-24B94231A174}", "table_root_page": 5, "page_num": 6, "tag_num": 1,
+            "table_name": SRUM_TABLE, "table_root_page": 5, "page_num": 6, "tag_num": 1,
             "record_file_offset": 4096 + index, "deleted": False, "markers": [], "unreadable_values": {},
             "row": {"AutoIncId": index, "TimeStamp": "2024-01-02T03:00:00Z", "AppId": index % 40, "BytesSent": 10},
         }
@@ -377,15 +380,14 @@ class SrumLimitTests(EvidenceCase):
             result = real(path, **options)
             catalog = result["native_ese_catalog"]
             catalog["tables"] = [
-                {"name": "{973F5D5C-1D90-4944-BE8E-24B94231A174}", "row_count": rows},
+                {"name": SRUM_TABLE, "row_count": rows},
                 {"name": "MSysObjects", "row_count": 900},
-                {"name": "{973F5D5C-1D90-4944-BE8E-24B94231A174}LT", "row_count": 70},
             ]
             return result
 
         with (
             mock.patch.object(srum_database, "analyze_srudb_native", analyze),
-            mock.patch.object(srum_schema_rows, "iter_srudb_schema_rows", lambda _path: srum_entries(rows)),
+            mock.patch.object(srum_schema_rows, "iter_srudb_schema_rows", lambda _path, row_limits: srum_entries(min(rows, row_limits[SRUM_TABLE]))),
             mock.patch.object(srum_schema_rows, "MAX_NATIVE_SRUM_SCHEMA_ROWS", limit),
         ):
             return list(WindowsExecutionProvider().collect(self.root))

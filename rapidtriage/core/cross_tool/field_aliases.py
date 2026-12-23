@@ -481,7 +481,7 @@ MFT_FIELD_ALIASES = {
         "parent_file_reference",
     ),
     "file_path": ("file_path", "FullPath", "full_path", "Path", "path", "FileName", "filename"),
-    "deleted": ("deleted_hint", "Deleted", "deleted", "IsDeleted", "is_deleted", "in_use", "InUse", "allocated"),
+    "deleted": ("deleted_hint", "Deleted", "deleted", "IsDeleted", "is_deleted"),
     "timestamp": (
         "timestamp",
         "Created0x10",
@@ -496,6 +496,8 @@ MFT_FIELD_ALIASES = {
     "resident_data_sha256": ("resident_data_sha256", "ResidentDataSHA256", "resident_sha256", "SHA256"),
     "runlist_decode_status": ("runlist_decode_status", "DataRunStatus", "RunlistStatus", "data_run_status"),
 }
+# WHY: Export format: MFTECmd writes InUse = not IsDeleted, so these answer the opposite of "deleted".
+MFT_IN_USE_ALIASES = ("in_use", "InUse", "allocated")
 USN_FIELD_ALIASES = {
     "usn": ("usn", "USN", "Usn", "usn_number"),
     "file_reference_number": ("file_reference_number", "FRN", "frn", "FileReferenceNumber", "file_reference"),

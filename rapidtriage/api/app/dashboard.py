@@ -453,7 +453,10 @@ def build_run_briefing(store: RunJobStore, run_id: str, job: RunJob) -> dict[str
     if not lines:
         lines.append({"severity": "정상", "text": NO_ISSUES_TEXT, "route": None})
     lines.sort(key=lambda item: SEVERITY_RANK.get(str(item["severity"]), len(SEVERITY_RANK)))
-    return {"run_id": run_id, "completed": True, "lines": lines[:BRIEFING_MAX_LINES]}
+    if len(lines) > BRIEFING_MAX_LINES:
+        kept = BRIEFING_MAX_LINES - 1
+        lines[kept:] = [{"severity": "정보", "text": f"그 밖의 항목 {len(lines) - kept}종은 여기에 표시하지 않음", "route": None}]
+    return {"run_id": run_id, "completed": True, "lines": lines}
 
 
 # --- aggregate --------------------------------------------------------------

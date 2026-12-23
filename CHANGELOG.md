@@ -16,10 +16,10 @@
 - FAT12, FAT16, FAT32 and exFAT partitions of E01 and raw images (USB sticks, SD cards, dashcam
   cards) are extracted without Sleuth Kit, also when the media has no partition table or the raw
   image is split into parts. Raw images with an NTFS partition no longer need Sleuth Kit either.
-  Korean long names, 8.3 names (read as code page 949), volume label and file times are kept.
-  Deleted files are recovered on the assumption that their content was stored contiguously and are
-  marked as such. FAT times carry no time zone: `_system/fat_entries.jsonl` lists them as stored, and
-  the report says which zone the copies' file times were read in. Damaged entries (looping or shared
+  Korean long names, 8.3 names (read as code page 949, in the case Windows recorded), volume label and
+  file times are kept. Deleted files are recovered on the assumption that their content was stored in
+  the next free clusters and are marked as such. Files of a quick-formatted stick, or of a folder whose
+  parent is gone, are found in the free space. Logical drives of an extended partition are listed. Damaged entries (looping or shared
   cluster chains, sizes past the volume, unreadable sectors) are skipped, counted and named in the
   warnings. A BitLocker To Go stick is named as encrypted: only its unencrypted reader files are there.
 - The run report names the partitions of an image that were not extracted. An image with NTFS and
@@ -628,6 +628,16 @@
   and empty columns still go to the selection CSV, and a column with an
   active filter or sort is never auto-hidden.
 
+- NTFS timestamp mismatches of operating system and program folders (`Windows`, `Program Files`,
+  `ProgramData` and similar) have their own list, 타임스탬프 불일치(운영체제·프로그램 폴더).
+  Installers and updates keep old creation times there, so on an ordinary PC those rows hid the
+  few that matter. 타임스탬프 불일치 now shows the other files, plus any system file with a wiped
+  or future time. User profiles of Windows XP and of `Windows.old`, the recycle bin and files
+  whose full path is unknown also stay in that list. Creation, modification or access times
+  before 1980 are a new reason, 지워진 시각(1601년 부근), which wiping tools leave behind; for
+  deleted files look in 타임스탬프 불일치(삭제된 레코드). The notable-item rules do not use this
+  split and still check every folder. Finished analyses stay as they were; run the NTFS metadata
+  analysis again to split them.
 - Rust engines are installed and used by default. The EVTX decoder,
   registry hive reader, $MFT/$UsnJrnl parser and E01 extraction default to
   `auto` (`RAPIDTRIAGE_*_ENGINE`, `--eventlog-evtx-engine`,

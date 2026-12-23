@@ -10,6 +10,7 @@ from ..docs import build_preview, extract_text
 from ..files import CATEGORY_RULES
 from ..image_io import imread_unicode_safe
 from ..search_budget import SourceScan
+from ..textnorm import json_search_text
 from .matching import (
     build_keyword_match_plan,
     build_search_match_metadata,
@@ -135,7 +136,7 @@ def search_files(
             continue
         if scan is not None and not scan.tick():
             break
-        haystack = json.dumps(candidate, ensure_ascii=False)
+        haystack = json_search_text(json.dumps(candidate, ensure_ascii=False))
         matched = match_keywords(haystack, keywords, search_options=search_options, plan=plan)
         if not matched:
             continue
@@ -183,7 +184,7 @@ def search_artifacts(
                 continue
             if scan is not None and not scan.tick():
                 return matches
-            haystack = json.dumps(artifact, ensure_ascii=False)
+            haystack = json_search_text(json.dumps(artifact, ensure_ascii=False))
             matched = match_keywords(haystack, keywords, search_options=search_options, plan=plan)
             if not matched:
                 continue
@@ -222,7 +223,7 @@ def search_timeline(
             continue
         if scan is not None and not scan.tick():
             break
-        haystack = json.dumps(event, ensure_ascii=False)
+        haystack = json_search_text(json.dumps(event, ensure_ascii=False))
         matched = match_keywords(haystack, keywords, search_options=search_options, plan=plan)
         if not matched:
             continue
@@ -263,7 +264,7 @@ def search_indicators(
             continue
         if scan is not None and not scan.tick():
             return matches
-        haystack = json.dumps(indicator, ensure_ascii=False)
+        haystack = json_search_text(json.dumps(indicator, ensure_ascii=False))
         matched = match_keywords(haystack, keywords, search_options=search_options, plan=plan)
         if not matched:
             continue
@@ -322,7 +323,7 @@ def search_ioc_scanner_hits(
             continue
         if scan is not None and not scan.tick():
             break
-        haystack = json.dumps(hit, ensure_ascii=False)
+        haystack = json_search_text(json.dumps(hit, ensure_ascii=False))
         matched = match_keywords(haystack, keywords, search_options=search_options, plan=plan)
         if not matched:
             continue

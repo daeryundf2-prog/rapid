@@ -27,7 +27,6 @@ MAX_CONTAINER_CANDIDATES = 200
 EMAIL_ATTACHMENT_PREVIEW_BYTES = 64
 # RFC 2046 5.2.1: an enclosed message (forward-as-attachment, bounce original) is its own message.
 # Its text and attachments are attributed to that attachment entry, never to the enclosing message.
-ENCLOSED_MESSAGE_TYPES = frozenset({"message/rfc822", "message/global"})
 MAX_ENCLOSURE_DEPTH = 8
 MAX_MESSAGE_ATTACHMENTS = 100
 ATTACHMENT_HASH_BASIS = {

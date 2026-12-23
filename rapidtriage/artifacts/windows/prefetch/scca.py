@@ -261,12 +261,14 @@ def decode_run_count(
     blob: bytes, version: int, layout: Mapping[str, object], metrics_offset: int, run_time_count: int
 ) -> dict[str, object]:
     """Run count, the offset rule that selected it and its cross-check against the run times."""
+    layout_known = True
     if version in (30, 31):
         selected = PREFETCH_V30_RUN_COUNT_BY_METRICS_OFFSET.get(metrics_offset)
         if selected is None:
             selected = 0xD0
             rule = f"v{version}-metrics-offset-0x{metrics_offset:x}-unrecognized-default-0xd0"
             info_layout = f"v{version}-unrecognized"
+            layout_known = False
         else:
             rule = f"v{version}-metrics-offset-0x{metrics_offset:x}-run-count-0x{selected:x}"
             info_layout = f"v{version}-file-information-{metrics_offset - 0x54}-bytes"
@@ -293,8 +295,10 @@ def decode_run_count(
         alternate_value = read_u32(blob, alternate)
         cross_check["alternate_offset_hex"] = hex(alternate)
         cross_check["alternate_value"] = alternate_value
+        # WHY: in a recognized format the other offset is another field (often the constant 3), never the run count.
         if (
-            not consistent
+            not layout_known
+            and not consistent
             and consistent_with_run_times(alternate_value)
             and 0 < alternate_value <= MAX_REASONABLE_RUN_COUNT
         ):

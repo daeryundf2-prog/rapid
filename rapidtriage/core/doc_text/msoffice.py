@@ -8,7 +8,7 @@ from collections.abc import Iterator
 from dataclasses import replace
 from pathlib import Path
 
-from .decoding import DocumentText, finalize
+from .decoding import DocumentText, code_page_codec, finalize
 from .ole import OleError, open_ole
 
 # --- Word .doc (OLE2) -------------------------------------------------------------
@@ -93,6 +93,9 @@ def extract_doc_text(path: Path) -> DocumentText:
 # --- Excel .xls (BIFF8) -----------------------------------------------------------------
 
 
+_BIFF_CODEPAGE, _BIFF_LABEL, _BIFF_RSTRING, _BIFF_STRING = 0x0042, 0x0204, 0x00D6, 0x0207
+
+
 def _iter_biff_records(data: bytes) -> Iterator[tuple[int, bytes]]:
     offset = 0
     while offset + 4 <= len(data):
@@ -160,6 +163,20 @@ class _ContinuedReader:
         return text
 
 
+    def plain_string(self) -> str:
+        """[MS-XLS] 2.5.294 XLUnicodeString."""
+        header = self.read(3)
+        if len(header) < 3:
+            return ""
+        cch, option = struct.unpack("<HB", header)
+        return self.read_chars(cch, bool(option & 0x01))
+
+    def byte_string(self, codec: str) -> str:
+        """BIFF5 string: a 16-bit byte count and characters in the workbook's code page."""
+        header = self.read(2)
+        return self.read(int.from_bytes(header, "little")).decode(codec, errors="replace")
+
+
 def extract_xls_text(path: Path) -> DocumentText:
     try:
         ole = open_ole(path)
@@ -170,6 +187,11 @@ def extract_xls_text(path: Path) -> DocumentText:
         return DocumentText("", status="unsupported", method="xls-biff8", reason="Workbook 스트림 없음")
     data = ole.read(stream_name)
     records = list(_iter_biff_records(data))
+    version = next((payload[:2] for record_type, payload in records if record_type == 0x0809), b"")
+    # WHY: BIFF5 (Excel 5.0/95, stream "Book") and BIFF8 share these record types but not the string format.
+    biff5 = version == b"\x00\x05" or (stream_name == "Book" and version != b"\x00\x06")
+    codec = "cp1252"
+    method = "xls-biff5" if biff5 else "xls-biff8"
     texts: list[str] = []
     sheet_names: list[str] = []
     warnings: list[str] = []
@@ -177,8 +199,13 @@ def extract_xls_text(path: Path) -> DocumentText:
     while index < len(records):
         record_type, payload = records[index]
         if record_type == 0x002F:  # FILEPASS
-            return finalize("\n".join(sheet_names), method="xls-biff8", encrypted=True, empty_reason="암호 설정 Excel 문서(FILEPASS)")
-        if record_type == 0x0085 and len(payload) > 8:  # BOUNDSHEET8
+            return finalize("\n".join(sheet_names), method=method, encrypted=True, empty_reason="암호 설정 Excel 문서(FILEPASS)")
+        if record_type == _BIFF_CODEPAGE and len(payload) >= 2:
+            codec = code_page_codec(struct.unpack_from("<H", payload)[0])
+        elif record_type == 0x0085 and biff5:
+            if len(payload) > 7:
+                sheet_names.append(payload[7 : 7 + payload[6]].decode(codec, errors="replace"))
+        elif record_type == 0x0085 and len(payload) > 8:  # BOUNDSHEET8
             cch, option = payload[6], payload[7]
             sheet_names.append(payload[8 : 8 + cch * (2 if option & 1 else 1)].decode("utf-16le" if option & 1 else "latin-1", errors="replace"))
         elif record_type == 0x00FC:  # SST (+ CONTINUE)
@@ -198,15 +225,18 @@ def extract_xls_text(path: Path) -> DocumentText:
                     break
                 if value.strip():
                     texts.append(value)
-        elif record_type == 0x0204 and len(payload) > 8:  # LABEL
-            cch = struct.unpack_from("<H", payload, 6)[0]
-            option = payload[8]
-            value = payload[9 : 9 + cch * (2 if option & 1 else 1)].decode("utf-16le" if option & 1 else "latin-1", errors="replace")
+        elif record_type in (_BIFF_LABEL, _BIFF_RSTRING, _BIFF_STRING):
+            chunks = [payload if record_type == _BIFF_STRING else payload[6:]]
+            while index + 1 < len(records) and records[index + 1][0] == 0x003C:
+                index += 1
+                chunks.append(records[index][1])
+            reader = _ContinuedReader(chunks)
+            value = reader.byte_string(codec) if biff5 else reader.plain_string()
             if value.strip():
                 texts.append(value)
         index += 1
     body = "\n".join([*(f"[{name}]" for name in sheet_names), *texts])
-    result = finalize(body, method="xls-biff8", warnings=warnings, empty_reason="문자열 셀 없음(숫자만 있거나 빈 통합 문서)")
+    result = finalize(body, method=method, warnings=warnings, empty_reason="문자열 셀 없음(숫자만 있거나 빈 통합 문서)")
     if result.status == "ok" and not texts:
         # Only sheet names: the cells (numbers, or nothing) were not read as text. Saying "ok" with
         # a few characters would rank a numbers-only ledger with the hollow files; the sheet names
@@ -218,6 +248,41 @@ def extract_xls_text(path: Path) -> DocumentText:
 # --- PowerPoint .ppt -------------------------------------------------------------------
 
 
+_PPT_CRYPT_SESSION = 0x2F14
+
+
+def ppt_is_encrypted(document: bytes, current_user: bytes) -> bool:
+    """Whether the ``PowerPoint Document`` stream is encrypted ([MS-PPT] 2.3.7).
+
+    The CurrentUserAtom says so by its headerToken (2.3.2); PowerPoint 2002 leaves the token of a plain file, so
+    the persist object that the current UserEditAtom names as encryption session (2.3.3 to 2.3.5) is looked up too."""
+    if len(current_user) < 20:
+        return False
+    token, edit = struct.unpack_from("<II", current_user, 12)
+    if token == 0xF3D1C4DF:
+        return True
+    try:
+        _version, edit_type, edit_length = struct.unpack_from("<HHI", document, edit)
+        if edit_type != 0x0FF5 or edit_length < 0x20:
+            return False
+        directory = struct.unpack_from("<I", document, edit + 20)[0]
+        session = struct.unpack_from("<I", document, edit + 36)[0]
+        _version, directory_type, length = struct.unpack_from("<HHI", document, directory)
+        if directory_type != 0x1772:
+            return False
+        position, end = directory + 8, directory + 8 + length
+        while position < end:
+            entry = struct.unpack_from("<I", document, position)[0]
+            first, count = entry & 0xFFFFF, entry >> 20
+            if first <= session < first + count:
+                offset = struct.unpack_from("<I", document, position + 4 + 4 * (session - first))[0]
+                return struct.unpack_from("<H", document, offset + 2)[0] == _PPT_CRYPT_SESSION
+            position += 4 + 4 * count
+    except struct.error:
+        return False
+    return False
+
+
 def extract_ppt_text(path: Path) -> DocumentText:
     try:
         ole = open_ole(path)
@@ -225,14 +290,17 @@ def extract_ppt_text(path: Path) -> DocumentText:
         return DocumentText("", status="unsupported", method="ppt-records", reason=f"OLE2 문서 아님: {exc}")
     if not ole.exists("PowerPoint Document"):
         return DocumentText("", status="unsupported", method="ppt-records", reason="PowerPoint Document 스트림 없음")
-    if ole.exists("EncryptedSummary"):
-        return finalize("", method="ppt-records", encrypted=True, empty_reason="암호 설정 PowerPoint 문서")
     data = ole.read("PowerPoint Document")
+    current_user = ole.read("Current User") if ole.exists("Current User") else b""
+    if ole.exists("EncryptedSummary") or ppt_is_encrypted(data, current_user):
+        return finalize("", method="ppt-records", encrypted=True, empty_reason="암호 설정 PowerPoint 문서")
     texts: list[str] = []
     offset = 0
-    encrypted = False
     while offset + 8 <= len(data):
         ver_inst, record_type, length = struct.unpack_from("<HHI", data, offset)
+        if record_type == _PPT_CRYPT_SESSION:
+            # WHY: the [MS-PPT] format encrypts all other records of a file with this container, so nothing read so far is text.
+            return finalize("", method="ppt-records", encrypted=True, empty_reason="암호 설정 PowerPoint 문서")
         if (ver_inst & 0x0F) == 0x0F:  # container: descend
             offset += 8
             continue
@@ -241,7 +309,5 @@ def extract_ppt_text(path: Path) -> DocumentText:
             texts.append(payload.decode("utf-16le", errors="replace"))
         elif record_type == 0x0FA8:  # TextBytesAtom
             texts.append(payload.decode("latin-1", errors="replace"))
-        elif record_type == 0x2F14:  # CryptSession10Container
-            encrypted = True
         offset += 8 + length
-    return finalize("\n".join(texts), method="ppt-records", encrypted=encrypted)
+    return finalize("\n".join(texts), method="ppt-records")

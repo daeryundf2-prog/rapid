@@ -334,8 +334,7 @@ def render_message_template(
     positional_values = event_message_positional_values(data)
     value_maps = field_value_maps if isinstance(field_value_maps, Mapping) else {}
 
-    def replace(match: re.Match[str]) -> str:
-        expression = match.group(1)
+    def replace_field(expression: str) -> str:
         keys = [key.strip() for key in expression.split("|") if key.strip()]
         for key in keys:
             value = first_data_text(data, key)
@@ -349,18 +348,21 @@ def render_message_template(
         missing_fields.append(expression)
         return ""
 
-    def replace_position(match: re.Match[str]) -> str:
-        expression = match.group(0)
-        index = int(match.group(1)) - 1
+    def replace_position(expression: str) -> str:
+        index = int(expression[1:]) - 1
         if 0 <= index < len(positional_values) and positional_values[index]:
             used_fields.append({"expression": expression, "field": f"positional[{index + 1}]"})
             return positional_values[index]
         missing_fields.append(expression)
         return ""
 
-    rendered = re.sub(r"\{([^{}]+)\}", replace, template)
-    rendered = re.sub(r"(?<!%)%([1-9]\d*)", replace_position, rendered)
-    rendered = rendered.replace("%%", "%")
+    def replace(match: re.Match[str]) -> str:
+        if match.group(1):
+            return replace_field(match.group(1))
+        return "%" if match.group() == "%%" else replace_position(match.group())
+
+    # WHY: evidence values are inserted literally: "%20" or "%%1833" inside one is not a template escape.
+    rendered = re.sub(r"\{([^{}]+)\}|%%|%[1-9]\d*", replace, template)
     return re.sub(r"\s+", " ", rendered).strip(), missing_fields, used_fields
 
 
@@ -426,15 +428,14 @@ def parse_manifest_int(value: object) -> int | None:
 
 
 def event_message_positional_values(data: Mapping[str, object]) -> list[str]:
+    """Values of ``%1``, ``%2``...; an empty value keeps its position."""
     values: list[str] = []
     event_data_sequence = data.get("binxml_event_data_sequence")
     if isinstance(event_data_sequence, list):
         for item in event_data_sequence:
             if not isinstance(item, Mapping):
                 continue
-            text = str(item.get("value") or item.get("text") or "").strip()
-            if text:
-                values.append(text)
+            values.append(str(item.get("value") or item.get("text") or "").strip())
     if values:
         return values
 
@@ -443,9 +444,7 @@ def event_message_positional_values(data: Mapping[str, object]) -> list[str]:
     for item in template_values:
         if not isinstance(item, Mapping):
             continue
-        text = str(item.get("text") or item.get("value") or "").strip()
-        if text:
-            values.append(text)
+        values.append(str(item.get("text") or item.get("value") or "").strip())
     return values
 
 

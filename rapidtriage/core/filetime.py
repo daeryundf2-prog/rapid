@@ -35,6 +35,7 @@ __all__ = [
     "FILETIME_UNIX_OFFSET_TICKS",
     "LOCAL_TIMEZONE_LABELS",
     "MIN_PLAUSIBLE",
+    "UNDECLARED_WALL_CLOCK_TIMEZONE",
     "UNIX_EPOCH",
     "WEBKIT_EPOCH_OFFSET_US",
     "datetime_to_filetime",
@@ -68,6 +69,8 @@ MIN_PLAUSIBLE = dt.datetime(1980, 1, 1, tzinfo=dt.timezone.utc)
 # ``timezone`` labels of a wall clock whose zone the evidence does not establish:
 # never converted, ordered or range-filtered as a UTC instant.
 LOCAL_TIMEZONE_LABELS = frozenset({"local-unknown", "exif-local", "local", "device-local"})
+# WHY: an offset-free timestamp whose source declares no zone is a wall clock, not UTC (a LOCAL_TIMEZONE_LABELS member).
+UNDECLARED_WALL_CLOCK_TIMEZONE = "local-unknown"
 
 
 def filetime_to_datetime(value: int | None) -> dt.datetime | None:
@@ -224,7 +227,10 @@ def parse_iso_utc(value: object) -> dt.datetime | None:
         return None
     if parsed.tzinfo is None:
         parsed = parsed.replace(tzinfo=dt.timezone.utc)
-    return parsed.astimezone(dt.timezone.utc)
+    try:
+        return parsed.astimezone(dt.timezone.utc)
+    except OverflowError:
+        return None
 
 
 _EVENT_TIMESTAMP_RE = re.compile(

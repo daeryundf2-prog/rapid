@@ -65,6 +65,7 @@ def registry_transaction_log_evidence(
     return {
         "hive_sequence_primary": hive_primary,
         "hive_sequence_secondary": hive_secondary,
+        "hive_dirty": bool((hive_metadata or {}).get("dirty")),
         "newer_sequence_not_replayed": bool(newer_sequences),
         "newer_log_entry_count": len(newer_sequences),
         "newer_sequence_range": [newer_sequences[0], newer_sequences[-1]] if newer_sequences else [],
@@ -164,6 +165,9 @@ def parse_registry_transaction_log_header(path: Path) -> dict[str, object]:
         signature_status = "hive-like-header"
     else:
         signature_status = "unrecognized"
+    # WHY: a base block has its sequence numbers at 4 and 8 and its flags at 144, a log entry its size at 4, flags at 8
+    # and one sequence number at 12 (regf specification).
+    sequence_at, hint_at, flags_at = {b"regf": (4, 8, 144), b"HvLE": (12, 0, 8)}.get(signature, (4, 8, 12))
     return {
         "profile_version": "registry-transaction-log-header-v2",
         "signature": signature_text,
@@ -174,9 +178,9 @@ def parse_registry_transaction_log_header(path: Path) -> dict[str, object]:
         "likely_log_version": "windows-registry-transaction-log" if recognized else "unknown",
         "log_format": log_format,
         "log_file_type": file_type,
-        "sequence_number": read_u32(header, 4),
-        "hive_sequence_hint": read_u32(header, 8),
-        "flags": read_u32(header, 12),
+        "sequence_number": read_u32(header, sequence_at),
+        "hive_sequence_hint": read_u32(header, hint_at) if hint_at else 0,
+        "flags": read_u32(header, flags_at),
         "replay_applied": False,
         **entries,
     }
@@ -450,6 +454,22 @@ def registry_transaction_disclosure(evidence: Mapping[str, object]) -> dict[str,
             "재생(replay)하지 않았습니다. 최근 키·값 변경이 결과에 반영되지 않았을 수 있습니다."
         )
         return {"status": "newer-sequence-not-replayed", "message_ko": message}
+    logs = [as_mapping(item) for item in evidence.get("present_logs") or []]
+    if evidence.get("hive_dirty") and any(as_mapping(log.get("header")).get("log_format") == "legacy-dirt" for log in logs):
+        return {
+            "status": "dirty-hive-log-not-replayed",
+            "message_ko": (
+                "하이브 쓰기가 끝나지 않은 상태(dirty)이고 이전 형식(DIRT) 트랜잭션 로그가 있으나 재생(replay)하지 않았습니다. "
+                "최근 키·값 변경이 결과에 반영되지 않았을 수 있습니다."
+            ),
+        }
+    if status == "present-not-replayed" and any(
+        log.get("size") and log.get("signature_status") in {"unrecognized", "unreadable"} for log in logs
+    ):
+        return {
+            "status": status,
+            "message_ko": "트랜잭션 로그의 형식을 확인할 수 없어 하이브보다 새로운 변경이 있는지 판단하지 못했습니다(재생하지 않음).",
+        }
     if status == "present-not-replayed":
         return {
             "status": status,

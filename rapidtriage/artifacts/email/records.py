@@ -24,6 +24,7 @@ from .message_parts import (
     email_thread_profile,
     message_body_summary,
     sender_address_type,
+    unknown_body_charsets,
 )
 from .parser_manifest import (
     build_email_mailbox_parser_manifest,
@@ -181,6 +182,7 @@ def build_message_record(
         "body_preview": body_preview,
         "body_sha256": body_hash,
         "body_truncated": body_truncated,
+        **unknown_body_charsets(message),
         "attachment_count": len(attachments),
         "attachments": attachments,
         **attachment_limit_fields(message, attachments),

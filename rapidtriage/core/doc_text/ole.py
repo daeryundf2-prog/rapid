@@ -43,13 +43,13 @@ class OleFile:
         num_difat = struct.unpack_from("<I", data, 0x48)[0]
         difat = list(struct.unpack_from("<109I", data, 0x4C))
         sector = first_difat
-        guard = 0
-        while sector < _MAX_SECT and guard < num_difat + 1 and guard < 100_000:
+        difat_sectors: set[int] = set()
+        while sector < _MAX_SECT and sector not in difat_sectors and len(difat_sectors) < min(num_difat + 1, 100_000):
+            difat_sectors.add(sector)
             raw = self._sector(sector)
             entries = struct.unpack(f"<{self.sector_size // 4}I", raw)
             difat.extend(entries[:-1])
             sector = entries[-1]
-            guard += 1
         fat_sectors = [item for item in difat if item < _MAX_SECT][:num_fat or None]
         fat_bytes = b"".join(self._sector(item) for item in fat_sectors)
         self.fat = list(struct.unpack(f"<{len(fat_bytes) // 4}I", fat_bytes))
@@ -101,11 +101,12 @@ class OleFile:
         return b"".join(chunks)
 
     def _build_paths(self) -> dict[str, int]:
+        """Path -> directory entry. Every entry belongs to one storage at most ([MS-CFB] 4.1 warns of cyclic trees)."""
         paths: dict[str, int] = {}
-
-        def visit(index: int, prefix: str, depth: int) -> None:
-            stack = [index]
-            seen: set[int] = set()
+        seen: set[int] = set()
+        storages = [(int(self.entries[0]["child"]), "", 0)]
+        for child, prefix, depth in storages:
+            stack = [child]
             while stack:
                 current = stack.pop()
                 if current >= len(self.entries) or current in seen or current == _FREESECT:
@@ -116,11 +117,9 @@ class OleFile:
                 full = f"{prefix}{name}"
                 paths[full.lower()] = current
                 if entry["type"] == 1 and depth < 32:  # storage
-                    visit(int(entry["child"]), f"{full}/", depth + 1)
+                    storages.append((int(entry["child"]), f"{full}/", depth + 1))
                 stack.append(int(entry["left"]))
                 stack.append(int(entry["right"]))
-
-        visit(int(self.entries[0]["child"]), "", 0)
         return paths
 
     def exists(self, path: str) -> bool:

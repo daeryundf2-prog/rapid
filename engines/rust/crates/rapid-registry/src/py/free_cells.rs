@@ -72,7 +72,14 @@ pub(super) fn free_cell_row<'py>(py: Python<'py>, cell: &FreeCell) -> PyResult<B
         "cell_relative_offset",
         cell.cell_offset - HIVE_BIN_BASE_OFFSET as u64,
     )?;
-    row.set_item("cell_scan_method", "hbin-walk")?;
+    row.set_item(
+        "cell_scan_method",
+        if cell.merged {
+            "merged-free-cell"
+        } else {
+            "hbin-walk"
+        },
+    )?;
     row.set_item("hbin_offset", cell.hbin_offset)?;
     row.set_item("cell_index", cell.cell_index)?;
     Ok(row)

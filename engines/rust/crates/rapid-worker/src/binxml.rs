@@ -1,18 +1,19 @@
 //! BinXML token walk of one record payload into the JSON object model.
 
 use crate::binxml_value::{
-    binxml_value_type_name, decode_template_value, hex_bytes, read_binxml_value, truncated_value,
+    binxml_value_type_name, decode_template_value, hex_bytes, json_scalar_to_text,
+    plain_text_value, read_binxml_value, truncated_value, BinXmlDecodedValue,
 };
 use crate::bytes::{read_u16_le, read_u32_le};
 
 /// The walk over one payload: the nodes and warnings so far, the open elements and the attribute
-/// waiting for its value.
+/// whose character data is being read.
 #[derive(Default)]
 struct ModelWalk {
     nodes: Vec<serde_json::Value>,
     warnings: Vec<String>,
     stack: Vec<String>,
-    last_attribute: Option<(String, String)>,
+    attribute: Option<(String, String)>,
 }
 
 impl ModelWalk {
@@ -26,6 +27,25 @@ impl ModelWalk {
         } else {
             format!("{}/{leaf}", self.path())
         }
+    }
+
+    /// One character data token: part of the open attribute's value, else text of the element.
+    fn character_data(&mut self, offset: usize, decoded: BinXmlDecodedValue) -> Option<usize> {
+        let (attribute_name, path) = match &self.attribute {
+            Some((name, path)) => (serde_json::Value::String(name.clone()), path.clone()),
+            None => (serde_json::Value::Null, self.path()),
+        };
+        self.nodes.push(serde_json::json!({
+            "node_type": "value_text",
+            "offset": offset,
+            "path": path,
+            "attribute_name": attribute_name,
+            "text": decoded.text,
+            "value": decoded.json_value,
+            "value_type": decoded.value_type,
+            "raw_hex": decoded.raw_hex
+        }));
+        Some(decoded.end_offset)
     }
 
     fn stop(&mut self, warning: String) -> Option<usize> {
@@ -47,6 +67,9 @@ impl ModelWalk {
     #[inline(never)]
     fn step(&mut self, payload: &[u8], offset: usize) -> Option<usize> {
         let token = payload[offset];
+        if !matches!(token & 0xbf, 0x05 | 0x07 | 0x08 | 0x09 | 0x0d | 0x0e) {
+            self.attribute = None;
+        }
         match token & 0xbf {
             0x00 => None,
             0x0f => {
@@ -63,9 +86,21 @@ impl ModelWalk {
                 Some(offset + 4)
             }
             0x01 => {
-                let (name, after_name) = read_binxml_name(payload, offset + 7);
+                let length_offset = if start_element_has_dependency_id(payload, offset) {
+                    offset + 3
+                } else {
+                    offset + 1
+                };
+                let (name, mut after_name) = read_binxml_name(payload, length_offset + 4);
                 if name.is_empty() {
                     return self.stop(format!("truncated-start-element:{offset}"));
+                }
+                if token & 0x40 != 0 {
+                    // WHY: format of MS-EVEN6 2.2.12: AttributeList starts with its DWORD byte length.
+                    after_name += 4;
+                    if after_name > payload.len() {
+                        return self.stop(format!("truncated-attribute-list:{offset}"));
+                    }
                 }
                 self.nodes.push(serde_json::json!({
                     "node_type": "start_element",
@@ -88,7 +123,7 @@ impl ModelWalk {
                     "name": name,
                     "path": path
                 }));
-                self.last_attribute = Some((name, path));
+                self.attribute = Some((name, path));
                 Some(after_name)
             }
             0x02 => {
@@ -109,33 +144,55 @@ impl ModelWalk {
                 }));
                 Some(offset + 1)
             }
-            0x05 => {
-                let decoded = read_binxml_value(payload, offset);
-                let (attribute_name, path) = match self.last_attribute.take() {
-                    Some((name, path)) => (serde_json::Value::String(name), path),
-                    None => (serde_json::Value::Null, self.path()),
+            0x05 => self.character_data(offset, read_binxml_value(payload, offset)),
+            0x07 | 0x08 => {
+                // WHY: MS-EVEN6 2.2.12 format: CDATA is a counted string, a character reference one UTF-16 unit.
+                let start = offset + if token & 0xbf == 0x07 { 3 } else { 1 };
+                if start > payload.len() {
+                    return self.stop(format!("truncated-character-data:{offset}"));
+                }
+                let units = if token & 0xbf == 0x07 {
+                    read_u16_le(payload, offset + 1) as usize
+                } else {
+                    1
                 };
-                self.nodes.push(serde_json::json!({
-                    "node_type": "value_text",
-                    "offset": offset,
-                    "path": path,
-                    "attribute_name": attribute_name,
-                    "text": decoded.text,
-                    "value": decoded.json_value,
-                    "value_type": decoded.value_type,
-                    "raw_hex": decoded.raw_hex
-                }));
-                Some(decoded.end_offset)
+                let end = start + units * 2;
+                if end > payload.len() {
+                    return self.stop(format!("truncated-character-data:{offset}"));
+                }
+                let decoded =
+                    plain_text_value(utf16_text(&payload[start..end]), payload, start..end);
+                self.character_data(offset, decoded)
             }
-            0x0d => {
+            0x09 => {
+                let (name, after_name) = read_binxml_name(payload, offset + 1);
+                if name.is_empty() {
+                    return self.stop(format!("truncated-entity-reference:{offset}"));
+                }
+                let text = match name.as_str() {
+                    "amp" => "&".to_string(),
+                    "lt" => "<".to_string(),
+                    "gt" => ">".to_string(),
+                    "quot" => "\"".to_string(),
+                    "apos" => "'".to_string(),
+                    _ => format!("&{name};"),
+                };
+                let decoded = plain_text_value(text, payload, offset + 1..after_name);
+                self.character_data(offset, decoded)
+            }
+            0x0d | 0x0e => {
                 if offset + 4 > payload.len() {
                     return self.stop(format!("truncated-substitution:{offset}"));
                 }
                 let substitution_type = payload[offset + 3];
+                let path = match &self.attribute {
+                    Some((_, path)) => path.clone(),
+                    None => self.path(),
+                };
                 self.nodes.push(serde_json::json!({
                     "node_type": "substitution",
                     "offset": offset,
-                    "path": self.path(),
+                    "path": path,
                     "substitution_index": read_u16_le(payload, offset + 1),
                     "value_type": binxml_value_type_name(substitution_type),
                     "value_type_raw": format!("0x{substitution_type:02x}")
@@ -246,45 +303,68 @@ fn binxml_token_kind(token: u8) -> &'static str {
         0x04 => "end-element",
         0x05 => "value-text",
         0x06 => "attribute",
+        0x07 => "cdata-section",
+        0x08 => "character-reference",
+        0x09 => "entity-reference",
         0x0c => "template-instance",
-        0x0d => "substitution",
+        0x0d | 0x0e => "substitution",
         0x0f => "fragment-header",
         _ => "unsupported",
     }
 }
 
+/// False for the MS-EVEN6 4.7 layout (outside a template): length, then a name matching its stored hash.
+fn start_element_has_dependency_id(payload: &[u8], offset: usize) -> bool {
+    if offset + 7 > payload.len()
+        || offset
+            .saturating_add(5)
+            .saturating_add(read_u32_le(payload, offset + 1) as usize)
+            > payload.len()
+    {
+        return true;
+    }
+    let (name, after_name) = read_binxml_name(payload, offset + 5);
+    if name.is_empty() {
+        return true;
+    }
+    let hash = payload[offset + 9..after_name - 2]
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .fold(0u32, |hash, pair| {
+            hash.wrapping_mul(65599)
+                .wrapping_add(u32::from(u16::from_le_bytes(*pair)))
+        });
+    hash as u16 != read_u16_le(payload, offset + 5)
+}
+
+/// The MS-EVEN6 Name at `offset`: hash, character count, NUL-terminated UTF-16 text.
 fn read_binxml_name(blob: &[u8], offset: usize) -> (String, usize) {
     if offset + 4 > blob.len() {
         return (String::new(), blob.len());
     }
-    let first = read_u16_le(blob, offset) as usize;
-    let second = read_u16_le(blob, offset + 2) as usize;
-    let (char_count, start) = if first == 0 && second > 0 {
-        (second, offset + 4)
-    } else {
-        (first, offset + 2)
-    };
-    let end = start.saturating_add(char_count.saturating_mul(2));
-    if end > blob.len() {
+    let start = offset + 4;
+    let end = start + read_u16_le(blob, offset + 2) as usize * 2;
+    if end + 2 > blob.len() {
         return (String::new(), blob.len());
     }
-    let units: Vec<u16> = blob[start..end]
+    (utf16_text(&blob[start..end]), end + 2)
+}
+
+fn utf16_text(bytes: &[u8]) -> String {
+    let units: Vec<u16> = bytes
         .as_chunks::<2>()
         .0
         .iter()
         .map(|pair| u16::from_le_bytes(*pair))
         .collect();
-    let after_nul = if end + 2 <= blob.len() && blob[end] == 0 && blob[end + 1] == 0 {
-        end + 2
-    } else {
-        end
-    };
-    (String::from_utf16_lossy(&units), after_nul)
+    String::from_utf16_lossy(&units)
 }
 
 /// The node of the template instance at `offset` and the offset after it.
 fn read_binxml_template_instance(blob: &[u8], offset: usize) -> Option<(serde_json::Value, usize)> {
-    if blob.get(offset + 1) != Some(&0xb0) {
+    // WHY: the on-disk EVTX format has 0x01 here and chunk offsets behind it: nothing after it is a token.
+    if blob.get(offset + 1) != Some(&0x00) {
         return None;
     }
     let template_id_start = offset + 2;
@@ -316,13 +396,17 @@ fn read_binxml_template_instance(blob: &[u8], offset: usize) -> Option<(serde_js
     };
     let mut value_specs = Vec::new();
     let mut values = Vec::new();
+    // WHY: MS-EVEN6 2.2.12 format: every ValueSpecEntry comes before the first Value.
+    let mut spec_cursor = cursor;
+    cursor = cursor.saturating_add((value_count as usize).saturating_mul(4));
     for index in 0..usize::try_from(value_count).unwrap_or(0).min(256) {
-        if cursor + 4 > blob.len() {
+        if spec_cursor + 4 > blob.len() {
             break;
         }
-        let value_size = read_u16_le(blob, cursor);
-        let value_type = blob[cursor + 2];
-        let value_start = cursor + 4;
+        let value_size = read_u16_le(blob, spec_cursor);
+        let value_type = blob[spec_cursor + 2];
+        spec_cursor += 4;
+        let value_start = cursor;
         let value_end = value_start.saturating_add(value_size as usize);
         let decoded = if value_end <= blob.len() {
             decode_template_value(&blob[value_start..value_end], value_type)
@@ -356,7 +440,7 @@ fn read_binxml_template_instance(blob: &[u8], offset: usize) -> Option<(serde_js
             "values": values,
             "decode_status": "template-body-and-values"
         }),
-        cursor,
+        cursor.min(blob.len()),
     ))
 }
 
@@ -364,8 +448,12 @@ fn extract_binxml_fields(nodes: &[serde_json::Value]) -> serde_json::Value {
     let mut fields = serde_json::Map::new();
     let mut event_data = serde_json::Map::new();
     let mut substitutions = Vec::new();
+    let mut attribute_text: Option<(&serde_json::Value, String)> = None;
     for node in nodes {
         let node_type = node_type(node).unwrap_or("");
+        if node_type == "attribute" {
+            attribute_text = None;
+        }
         if node_type == "value_text" {
             let path = node
                 .get("path")
@@ -379,6 +467,21 @@ fn extract_binxml_fields(nodes: &[serde_json::Value]) -> serde_json::Value {
                         .to_string(),
                 )
             });
+            let value = match (&mut attribute_text, node.get("attribute_name")) {
+                (Some((name, joined)), Some(attribute)) if *name == attribute => {
+                    joined.push_str(
+                        node.get("text")
+                            .and_then(|text| text.as_str())
+                            .unwrap_or(""),
+                    );
+                    serde_json::Value::String(joined.clone())
+                }
+                (_, Some(attribute)) if attribute.is_string() => {
+                    attribute_text = Some((attribute, json_scalar_to_text(&value)));
+                    value
+                }
+                _ => value,
+            };
             promote_binxml_field(&mut fields, &mut event_data, path, value);
         } else if node_type == "substitution" {
             substitutions.push(node.clone());
@@ -500,7 +603,7 @@ mod tests {
         ));
         template_body.push(0x00);
 
-        let mut payload = vec![0x0f, 0x01, 0x01, 0x00, 0x0c, 0xb0];
+        let mut payload = vec![0x0f, 0x01, 0x01, 0x00, 0x0c, 0x00];
         payload.extend_from_slice(&[0x11; 16]);
         payload.extend_from_slice(&(template_body.len() as u32).to_le_bytes());
         payload.extend_from_slice(&template_body);
@@ -598,6 +701,158 @@ mod tests {
             .contains("powershell -enc AAAA"));
     }
 
+    /// MS-EVEN6 2.2.12 and 4.7: outside a template there is no dependency id, and an attribute list
+    /// starts with its byte length. The first element is `<Event>` of the 4.7 example.
+    #[test]
+    fn binxml_object_model_reads_the_layout_without_a_dependency_id() {
+        let mut attribute = vec![0x06, 0x90, 0xd8];
+        attribute.extend_from_slice(&binxml_name("AttrA")[2..]);
+        attribute.extend_from_slice(&binxml_value_string("abc"));
+        let mut element = vec![0xb7, 0x79];
+        element.extend_from_slice(&binxml_name("Element3")[2..]);
+        element.extend_from_slice(&(attribute.len() as u32).to_le_bytes());
+        element.extend_from_slice(&attribute);
+        element.push(0x03);
+        let mut event = vec![0xba, 0x0c];
+        event.extend_from_slice(&binxml_name("Event")[2..]);
+        event.push(0x02);
+        event.push(0x41);
+        event.extend_from_slice(&(element.len() as u32).to_le_bytes());
+        event.extend_from_slice(&element);
+        event.push(0x04);
+        let mut payload = vec![0x0f, 0x01, 0x01, 0x00, 0x01];
+        payload.extend_from_slice(&(event.len() as u32).to_le_bytes());
+        payload.extend_from_slice(&event);
+        payload.push(0x00);
+
+        let model = parse_binxml_object_model(&payload);
+
+        assert_eq!(model["warnings"], serde_json::json!([]));
+        let value = model["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|node| node_type(node) == Some("value_text"))
+            .unwrap();
+        assert_eq!(value["path"], "Event/Element3/@AttrA");
+        assert_eq!(value["text"], "abc");
+    }
+
+    fn specification_example(hex: &str) -> serde_json::Value {
+        let digits: Vec<u8> = hex.bytes().filter(u8::is_ascii_hexdigit).collect();
+        let payload: Vec<u8> = digits
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|pair| u8::from_str_radix(std::str::from_utf8(pair).unwrap(), 16).unwrap())
+            .collect();
+        parse_binxml_object_model(&payload)
+    }
+
+    fn values_at<'a>(model: &'a serde_json::Value, path: &str) -> Vec<&'a str> {
+        let nodes = model["nodes"].as_array().unwrap();
+        nodes
+            .iter()
+            .filter(|node| node_type(node) == Some("value_text") && node["path"] == path)
+            .map(|node| node["text"].as_str().unwrap())
+            .collect()
+    }
+
+    /// MS-EVEN6 4.7: `<Element3 AttrA='abc' AttrB='def&amp;&#60;ghi'/>`.
+    #[test]
+    fn binxml_object_model_reads_the_simple_specification_example() {
+        let model = specification_example(include_str!(
+            "../../../../../tests/fixtures/evtx/ms-even6-4.7-simple-fragment.hex"
+        ));
+        assert_eq!(model["warnings"], serde_json::json!([]));
+        assert_eq!(values_at(&model, "Event/Element1"), ["abc"]);
+        assert_eq!(
+            values_at(&model, "Event/Element2"),
+            [" def ", "&", "<", " ghi "]
+        );
+        assert_eq!(values_at(&model, "Event/Element3/@AttrA"), ["abc"]);
+        assert_eq!(
+            values_at(&model, "Event/Element3/@AttrB"),
+            ["def", "&", "<", "ghi"]
+        );
+        assert!(values_at(&model, "Event/Element3").is_empty());
+    }
+
+    /// MS-EVEN6 4.8: `0c 00` template instance with 20 typed values, the last one nested BinXml.
+    #[test]
+    fn binxml_object_model_reads_the_template_specification_example() {
+        let model = specification_example(include_str!(
+            "../../../../../tests/fixtures/evtx/ms-even6-4.8-template-instance.hex"
+        ));
+        assert_eq!(model["warnings"], serde_json::json!([]));
+        let instance = &model["nodes"][1];
+        assert_eq!(instance["template_body"]["warnings"], serde_json::json!([]));
+        let values: Vec<(&str, &str)> = instance["values"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|value| {
+                (
+                    value["value_type"].as_str().unwrap(),
+                    value["text"].as_str().unwrap(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            values[..6],
+            [
+                ("UInt8Type", "1"),
+                ("UInt8Type", "1"),
+                ("UInt16Type", "100"),
+                ("UInt16Type", "100"),
+                ("NullType", ""),
+                ("HexInt64Type", "0x4000000000e00000"),
+            ]
+        );
+        assert_eq!(
+            values[8..11],
+            [
+                ("UInt32Type", "2088"),
+                ("UInt32Type", "2464"),
+                ("UInt64Type", "6")
+            ]
+        );
+        assert_eq!(
+            values[12],
+            ("SidType", "S-1-5-21-397955417-626881126-188441444-2967838")
+        );
+        assert_eq!(values[19].0, "BinXmlType");
+        assert_eq!(values[19].1.len(), 0x183 * 2);
+        assert_eq!(
+            model["extracted_fields"]["provider_name"],
+            "Microsoft-Windows-Wevttest"
+        );
+        let body = &instance["template_body"];
+        let substitution = body["nodes"].as_array().unwrap().iter().find(|node| {
+            node_type(node) == Some("substitution") && node["substitution_index"] == 6
+        });
+        assert_eq!(
+            substitution.unwrap()["path"],
+            "Event/System/TimeCreated/@SystemTime"
+        );
+    }
+
+    #[test]
+    fn signed_and_ansi_values_follow_the_specification_type_table() {
+        let cases: [(u8, &[u8], &str, &str); 6] = [
+            (0x02, b"ab\0", "AnsiStringType", "ab"),
+            (0x03, &[0xfe], "Int8Type", "-2"),
+            (0x05, &[0xfe, 0xff], "Int16Type", "-2"),
+            (0x07, &[0xfe, 0xff, 0xff, 0xff], "Int32Type", "-2"),
+            (0x10, &[0x34, 0x12, 0, 0], "SizeTType", "0x1234"),
+            (0x14, &[0x34, 0x12, 0, 0], "HexInt32Type", "0x00001234"),
+        ];
+        for (value_type, bytes, name, text) in cases {
+            let decoded = decode_template_value(bytes, value_type);
+            assert_eq!((decoded.value_type, decoded.text.as_str()), (name, text));
+        }
+    }
+
     fn binxml_element(name: &str, children: &[Vec<u8>]) -> Vec<u8> {
         let mut out = vec![0x01, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00];
         out.extend_from_slice(&binxml_name(name));
@@ -616,11 +871,14 @@ mod tests {
     ) -> Vec<u8> {
         let mut out = vec![0x41, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00];
         out.extend_from_slice(&binxml_name(name));
+        let mut attribute_list = Vec::new();
         for (attribute_name, value) in attributes {
-            out.push(0x06);
-            out.extend_from_slice(&binxml_name(attribute_name));
-            out.extend_from_slice(value);
+            attribute_list.push(0x06);
+            attribute_list.extend_from_slice(&binxml_name(attribute_name));
+            attribute_list.extend_from_slice(value);
         }
+        out.extend_from_slice(&(attribute_list.len() as u32).to_le_bytes());
+        out.extend_from_slice(&attribute_list);
         out.push(0x02);
         for child in children {
             out.extend_from_slice(child);

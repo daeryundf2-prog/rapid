@@ -12,7 +12,7 @@ from ...core import collection_index
 from ...core.models import ArtifactRecord
 from ...core.sqlite_snapshot import (
     DatabaseCopy,
-    SqliteSnapshotError,
+    SqliteSourceChangedError,
     open_sqlite_snapshot,
 )
 from ...core.submission import compute_hashes
@@ -203,9 +203,8 @@ class CloudSyncCollector:
                 self.hash_cache[key] = database_copy.hashes if database_copy.size <= MAX_HASH_BYTES else {}
                 self.snapshot_citations[key] = database_copy.citation()
                 yield connection
-        except SqliteSnapshotError as exc:
-            if isinstance(exc.__cause__, collection_index.ChangedDuringCollectionError):
-                self.changed_sources.append(changed_source_record(PARSER, path))
+        except SqliteSourceChangedError:
+            self.changed_sources.append(changed_source_record(PARSER, path))
             raise
 
     def read_bounded(self, path: Path, limit: int) -> bytes:

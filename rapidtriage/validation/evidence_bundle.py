@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import re
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -10,6 +11,8 @@ from rapidtriage.validation.json_fields import int_field, list_field, object_fie
 from rapidtriage.validation.known_answer_types import JsonObject, JsonValue
 
 FORBIDDEN_EXTENSIONS: Final = frozenset({".e01", ".ex01", ".dd", ".raw", ".img", ".vhd", ".vhdx", ".aff", ".001"})
+# WHY: every segment of a split image is evidence: EWF .E02-.E99 / .Ex02-.Ex99, raw parts .002, .0001 or .00001.
+SPLIT_IMAGE_SEGMENT: Final = re.compile(r"\.(?:ex?\d{2}|\d{3}|0\d{3,4})", re.IGNORECASE)
 LARGE_FILE_THRESHOLD_BYTES: Final = 1_048_576
 HASH_CHUNK_SIZE_BYTES: Final = 1024 * 1024
 
@@ -110,7 +113,7 @@ def _artifact(path: Path, relative_path: str) -> JsonObject:
 
 def _policy_issues(path: Path, relative_path: str) -> list[JsonObject]:
     issues: list[JsonObject] = []
-    if path.suffix.lower() in FORBIDDEN_EXTENSIONS:
+    if path.suffix.lower() in FORBIDDEN_EXTENSIONS or SPLIT_IMAGE_SEGMENT.fullmatch(path.suffix):
         issues.append(_issue("critical", relative_path, "raw evidence binary extension is forbidden in Git/bundle fixtures", True))
     if path.stat().st_size > LARGE_FILE_THRESHOLD_BYTES:
         issues.append(_issue("warning", relative_path, "artifact exceeds 1MB engineering fixture threshold", False))
@@ -129,10 +132,10 @@ def _issue(severity: str, relative_path: str, message: str, release_blocking: bo
 def _artifact_type(path: Path) -> str:
     name = path.name.lower()
     suffix = path.suffix.lower()
+    if name.endswith(".schema.json"):
+        return "schema"
     if name == "manifest.json" or "manifest" in name:
         return "manifest"
-    if suffix == ".schema.json":
-        return "schema"
     if "trusted-diff" in name:
         return "trusted_diff_result"
     if "results" in name:

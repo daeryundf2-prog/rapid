@@ -12,13 +12,13 @@ from ..._shared import mapping_field
 from ..._walk import iter_evidence_paths
 from ..common import isoformat_from_timestamp
 from .constants import PARSER_VERSION, PROVIDER_NAME
-from .profile_attribution import windows_user_profile_attribution
-from .sqlite_inventory import sqlite_schema_inventory
+from .profile_attribution import ProfileAttributions, windows_user_profile_attribution
+from .sqlite_inventory import TIMELINE_ROW_LIMIT, sqlite_schema_inventory
 from .values import safe_child_names, source_details, unique_preserve_order
 
 
 def collect_activity_notification_uwp_artifacts(root: Path) -> Iterable[ArtifactRecord]:
-    emitted_packages = 0
+    attributions = ProfileAttributions(root)
     for path in sorted(iter_evidence_paths(root, "*"), key=lambda item: str(item).lower()):
         name = path.name.lower()
         if path.is_file() and name == "activitiescache.db":
@@ -30,12 +30,9 @@ def collect_activity_notification_uwp_artifacts(root: Path) -> Iterable[Artifact
             yield record
             yield from build_activity_style_row_records(record)
         elif path.is_dir() and path.parent.name.lower() == "packages" and "appdata" in str(path).lower():
-            if emitted_packages >= 500:
-                continue
-            emitted_packages += 1
             stat_result = path.stat()
             child_names = safe_child_names(path)
-            profile_attribution = windows_user_profile_attribution(path, root=root)
+            profile_attribution = attributions.of(path)
             yield ArtifactRecord(
                 provider=PROVIDER_NAME,
                 artifact_type="uwp-package",
@@ -130,7 +127,7 @@ def build_activity_style_row_records(parent: ArtifactRecord) -> Iterable[Artifac
         if not isinstance(samples, list):
             continue
         for sample in samples:
-            if emitted >= 100:
+            if emitted >= TIMELINE_ROW_LIMIT:
                 return
             if not isinstance(sample, Mapping):
                 continue
@@ -267,11 +264,9 @@ def uwp_package_identity(package_name: str) -> dict[str, object]:
     }
 
 
-def uwp_package_index(root: Path, *, limit: int = 500) -> list[dict[str, object]]:
+def uwp_package_index(root: Path) -> list[dict[str, object]]:
     packages: list[dict[str, object]] = []
     for path in sorted(iter_evidence_paths(root, "*"), key=lambda item: str(item).lower()):
-        if len(packages) >= limit:
-            break
         if not path.is_dir() or path.parent.name.lower() != "packages" or "appdata" not in str(path).lower():
             continue
         identity = uwp_package_identity(path.name)

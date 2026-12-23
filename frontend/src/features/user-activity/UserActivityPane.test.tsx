@@ -122,6 +122,33 @@ describe("UserActivityPane", () => {
     expect(screen.getByText("추정")).toBeTruthy();
   });
 
+  it("says how many rows the table leaves out", async () => {
+    installFetch({
+      "/user-activity/rows": () =>
+        jsonResponse({
+          run_id: RUN,
+          total: 1200,
+          rows: [
+            {
+              time: "",
+              user: "",
+              user_sid: null,
+              action: "program-presence",
+              action_label: "프로그램 존재 흔적(실행 증거 아님)",
+              target: "C:\\Tools\\a.exe",
+              app: "",
+              direct: false,
+              basis: "shimcache-schema-entry",
+            },
+          ],
+        }),
+      "/user-activity": () => jsonResponse({ run_id: RUN, categories: [] }),
+    });
+    renderWithClient(<UserActivityPane />);
+    const notice = await screen.findByTestId("user-activity-cut");
+    expect(notice.textContent).toBe("전체 1,200행 중 처음 1행만 표시합니다.");
+  });
+
   it("shows empty message when category has no rows and surfaces summary/rows API errors", async () => {
     installFetch({
       "/user-activity/rows": () => jsonResponse({ run_id: RUN, total: 0, rows: [] }),
