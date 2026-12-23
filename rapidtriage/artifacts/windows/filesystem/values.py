@@ -6,6 +6,8 @@ import datetime as dt
 import re
 from collections.abc import Iterable, Mapping
 
+from ....core.text_runs import ascii_runs, utf16le_runs
+
 WINDOWS_PATH_RE = re.compile(r"(?i)(?:[a-z]:\\|\\\\|\\device\\)[^\x00\r\n\t\"'<>|]{4,260}")
 
 
@@ -55,46 +57,22 @@ def extract_mixed_strings(blob: bytes, *, limit: int = 250) -> list[str]:
 
 
 def extract_ascii_strings(blob: bytes, *, min_chars: int = 5, limit: int = 250) -> list[str]:
-    strings: list[str] = []
-    current = bytearray()
-    for byte in blob:
-        if 32 <= byte <= 126:
-            current.append(byte)
-            continue
-        if len(current) >= min_chars:
-            decoded = current.decode("ascii", errors="ignore").strip()
-            if decoded and decoded not in strings:
-                strings.append(decoded)
-                if len(strings) >= limit:
-                    return strings
-        current.clear()
-    if len(current) >= min_chars:
-        decoded = current.decode("ascii", errors="ignore").strip()
-        if decoded and decoded not in strings:
-            strings.append(decoded)
-    return strings
+    return _distinct_strings((text for _offset, text in ascii_runs(blob, min_chars=min_chars)), limit)
 
 
 def extract_utf16_strings(blob: bytes, *, min_chars: int = 4, limit: int = 250) -> list[str]:
-    strings: list[str] = []
-    current = bytearray()
-    for index in range(0, len(blob) - 1, 2):
-        value = int.from_bytes(blob[index : index + 2], "little", signed=False)
-        if 32 <= value <= 126:
-            current.extend(blob[index : index + 2])
-            continue
-        if len(current) >= min_chars * 2:
-            decoded = current.decode("utf-16le", errors="ignore").strip()
-            if decoded and decoded not in strings:
-                strings.append(decoded)
-                if len(strings) >= limit:
-                    return strings
-        current.clear()
-    if len(current) >= min_chars * 2:
-        decoded = current.decode("utf-16le", errors="ignore").strip()
-        if decoded and decoded not in strings:
-            strings.append(decoded)
-    return strings
+    return _distinct_strings((text for _offset, text in utf16le_runs(blob, min_chars=min_chars)), limit)
+
+
+def _distinct_strings(texts: Iterable[str], limit: int) -> list[str]:
+    strings: dict[str, None] = {}
+    for text in texts:
+        cleaned = text.strip()
+        if cleaned:
+            strings.setdefault(cleaned)
+            if len(strings) >= limit:
+                break
+    return list(strings)
 
 
 def extract_path_candidates(strings: list[str]) -> list[str]:

@@ -12,6 +12,7 @@ from .. import collection_index
 from ..doc_text import decode_text_bytes, read_document_bytes
 from ..mail_decoding import MAIL_POLICY, part_content
 from ..pst.mailbox import MAIL_KINDS
+from ..text_runs import ascii_runs, utf16le_runs
 from ..textnorm import locate_normalized
 
 BOUNDED_MAIL_CONTAINER_SCAN_LIMIT = 2 * 1024 * 1024
@@ -125,35 +126,13 @@ def _email_part_to_text(part: EmailMessage) -> str:
 
 
 def _extract_ascii_strings(blob: bytes, *, min_chars: int = 5) -> list[str]:
-    strings: list[str] = []
-    current = bytearray()
-    for byte in blob:
-        if 32 <= byte <= 126:
-            current.append(byte)
-            continue
-        if len(current) >= min_chars:
-            strings.append(current.decode("ascii", errors="ignore"))
-        current.clear()
-    if len(current) >= min_chars:
-        strings.append(current.decode("ascii", errors="ignore"))
-    return strings
+    return [text for _offset, text in ascii_runs(blob, min_chars=min_chars)]
 
 
 def _extract_utf16_strings(blob: bytes, *, min_chars: int = 4) -> list[str]:
-    strings: list[str] = []
-    for start in (0, 1):
-        current = bytearray()
-        for index in range(start, len(blob) - 1, 2):
-            value = int.from_bytes(blob[index : index + 2], "little", signed=False)
-            if 32 <= value <= 126:
-                current.extend(blob[index : index + 2])
-                continue
-            if len(current) >= min_chars * 2:
-                strings.append(current.decode("utf-16le", errors="ignore").strip())
-            current.clear()
-        if len(current) >= min_chars * 2:
-            strings.append(current.decode("utf-16le", errors="ignore").strip())
-    return strings
+    return [
+        text.strip() for start in (0, 1) for _offset, text in utf16le_runs(blob, min_chars=min_chars, start=start)
+    ]
 
 
 def _unique_strings(values: list[str]) -> list[str]:
