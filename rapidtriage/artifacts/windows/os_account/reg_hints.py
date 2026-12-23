@@ -58,8 +58,10 @@ def parse_registry_hints(text: str) -> dict[str, object]:
         "undecoded_values": [],
     }
     current_key = ""
-    # reg.exe continues binary values after a comma and backslash.
-    text = re.sub(r",\\\r?\n[ \t]*(?=[a-fA-F0-9]{2}(?:,|[ \t]*\r?$))", ",", text, flags=re.MULTILINE)
+    # WHY: .reg file format: octets go on after ",\"; the files that .NET installs also break right after "hex:\".
+    text = re.sub(
+        r"(,|=hex(?:\([a-f0-9]+\))?:)\\\r?\n[ \t]*(?=[a-f0-9]{2}(?:,|[ \t]*\r?$))", r"\1", text, flags=re.MULTILINE | re.IGNORECASE
+    )
     ansi = text.startswith("REGEDIT4")
     for raw_line in text.splitlines():
         line = raw_line.strip()
