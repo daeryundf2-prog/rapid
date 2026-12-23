@@ -364,6 +364,7 @@ def _add_indicators(found: RunDisclosures, indicators: Mapping[str, object]) -> 
 def _add_reading_notes(found: RunDisclosures, recorded: Mapping[str, object]) -> None:
     for note in recorded.get("image_extraction_notes") or ():  # type: ignore[union-attr]
         found.add(re.sub(r"\s*목록은 \S+에 있습니다\.", "", str(note)), "image-extract")
+    found.reading.extend(str(note) for note in recorded.get("image_reading_notes") or ())  # type: ignore[union-attr]
     if recorded.get("acquisition_copy_note"):
         found.reading.append("이미지나 폴더에서 추출한 사본을 분석했습니다. 사본에 남은 생성·접근 시각은 복사한 시각일 수 있어 타임라인에 쓰지 않았습니다.")
     if recorded.get("atime_note"):

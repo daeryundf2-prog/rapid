@@ -12,7 +12,6 @@ import {
 } from "./exports";
 import { draftKeywordsFor, useSearchState } from "./searchState";
 
-export const RUN_ACTIVE_REASON = "실행 중 처리 작업이 있습니다";
 const NO_CASE = "열린 케이스가 없습니다";
 export const NOT_LINKED_REASON = "케이스에 연결되지 않은 처리 작업입니다";
 const CASE_LINK_LOADING = "케이스 정보를 불러오는 중입니다";
@@ -100,7 +99,7 @@ export function buildCaseCommands(facts: CaseCommandFacts): Command[] {
       id: "case.run.add",
       label: "처리 작업 추가…",
       group: "case",
-      disabledReason: (ctx) => (ctx.runIsActive ? RUN_ACTIVE_REASON : caseOfRunReason(ctx.runId)),
+      disabledReason: (ctx) => caseOfRunReason(ctx.runId),
       run: (ctx) => {
         const link = caseLinkOf(ctx.runId);
         if (link)
@@ -115,7 +114,6 @@ export function buildCaseCommands(facts: CaseCommandFacts): Command[] {
       label: "케이스 없이 바로 처리…",
       group: "case",
       icon: "play",
-      disabledReason: (ctx) => (ctx.runIsActive ? RUN_ACTIVE_REASON : undefined),
       run: () => dialogs().openDialog("run"),
     },
     {
@@ -123,7 +121,6 @@ export function buildCaseCommands(facts: CaseCommandFacts): Command[] {
       label: "불러오기…",
       group: "case",
       icon: "upload",
-      disabledReason: (ctx) => (ctx.runIsActive ? RUN_ACTIVE_REASON : undefined),
       run: () => dialogs().openDialog("import"),
     },
     {
@@ -132,7 +129,6 @@ export function buildCaseCommands(facts: CaseCommandFacts): Command[] {
       label: "샘플 케이스 실행",
       group: "case",
       icon: "package",
-      disabledReason: (ctx) => (ctx.runIsActive ? RUN_ACTIVE_REASON : undefined),
       run: async () => {
         try {
           const payload = await runSampleCase({});

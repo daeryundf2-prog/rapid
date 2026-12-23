@@ -67,11 +67,9 @@ interface Progress {
 }
 
 export function useCaseWizard({
-  runIsActive,
   onClose,
   onNotice,
 }: {
-  runIsActive: boolean;
   onClose: () => void;
   onNotice?: (message: string) => void;
 }) {
@@ -123,18 +121,17 @@ export function useCaseWizard({
     outputDir: runForm.outputDir.trim() || info.caseRoot.trim(),
     mode: runForm.mode,
     readOnly: runForm.readOnly,
+    overwrite: runForm.overwrite,
   });
   const submitReason = busy
     ? "처리 중입니다"
-    : runIsActive && toRun.length > 0
-      ? "실행 중 처리 작업이 있습니다"
-      : (infoReason ??
-        evidenceReason ??
-        uncheckedReason ??
-        checkProblem ??
-        runReason ??
-        outputDirReason(runForm.outputDir, toRun.length) ??
-        (output.verdict?.level === "block" ? OUTPUT_BLOCKED_REASON : undefined));
+    : (infoReason ??
+      evidenceReason ??
+      uncheckedReason ??
+      checkProblem ??
+      runReason ??
+      outputDirReason(runForm.outputDir, toRun.length) ??
+      (output.verdict?.level === "block" ? OUTPUT_BLOCKED_REASON : undefined));
 
   const setRun = <K extends keyof RunForm>(key: K, value: RunForm[K]) =>
     setRunForm((f) => ({ ...f, [key]: value }));

@@ -126,7 +126,7 @@ describe("viewer full record", () => {
 
       value = 2;
       if (change === "same-hash import") {
-        render(<ImportDialog runIsActive={false} onClose={() => {}} />, { wrapper });
+        render(<ImportDialog onClose={() => {}} />, { wrapper });
         fireEvent.change(screen.getByLabelText("완료된 처리 작업의 출력 폴더"), {
           target: { value: "/synthetic/run" },
         });

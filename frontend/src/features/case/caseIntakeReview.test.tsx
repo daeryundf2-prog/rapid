@@ -28,7 +28,9 @@ afterEach(() => {
 });
 
 function fill(label: string, value: string, scope: HTMLElement = document.body) {
-  fireEvent.change(within(scope).getByLabelText(label, { exact: false }), { target: { value } });
+  fireEvent.change(within(scope).getByLabelText(label, { exact: false, selector: "input, textarea" }), {
+    target: { value },
+  });
 }
 
 const RUNNABLE = { ok: true, problem: "", runnable: true, run_blocked_reason: "" };
@@ -80,7 +82,7 @@ async function fillWizard(items: Array<[string, string]>, caseNumber = "2026-1")
 describe("review 1: one output folder never serves several runs", () => {
   it("blocks 실행 with a Korean reason when an output folder is set for 2 runs", async () => {
     mockFetch({ "POST /api/cases/evidence-check": RUNNABLE });
-    renderWithQuery(<CaseWizard runIsActive={false} onClose={vi.fn()} />);
+    renderWithQuery(<CaseWizard onClose={vi.fn()} />);
     await fillWizard([
       ["folder", "D:\\ev\\a"],
       ["folder", "D:\\ev\\b"],
@@ -112,7 +114,7 @@ describe("review 2: register-only evidence", () => {
       "POST /api/cases/case-1/runs": { run: { run_id: "run-1" }, snapshot: {} },
     });
     const onNotice = vi.fn();
-    renderWithQuery(<CaseWizard runIsActive={false} onClose={vi.fn()} onNotice={onNotice} />);
+    renderWithQuery(<CaseWizard onClose={vi.fn()} onNotice={onNotice} />);
     await fillWizard([
       ["folder", "D:\\ev\\a"],
       ["export", "D:\\ev\\b.zip"],
@@ -142,7 +144,7 @@ describe("review 2: register-only evidence", () => {
         run_blocked_reason: "",
       },
     });
-    renderWithQuery(<CaseWizard runIsActive={false} onClose={vi.fn()} />);
+    renderWithQuery(<CaseWizard onClose={vi.fn()} />);
     await fillWizard([["folder", "D:\\nope"]]);
     expect(await screen.findByTestId("wizard-evidence-problem")).toBeTruthy();
     expect(screen.getByTestId("wizard-step-evidence")).toBeTruthy();
@@ -169,14 +171,7 @@ describe("review 2: register-only evidence", () => {
         },
       },
     });
-    renderWithQuery(
-      <AddRunDialog
-        caseId="case-1"
-        evidenceCitationId="C-EVID-000002"
-        runIsActive={false}
-        onClose={vi.fn()}
-      />,
-    );
+    renderWithQuery(<AddRunDialog caseId="case-1" evidenceCitationId="C-EVID-000002" onClose={vi.fn()} />);
     const blocked = await screen.findByTestId("run-add-blocked");
     expect(blocked.textContent).toContain("E-02");
     expect(blocked.textContent).toContain("등록만");
@@ -315,7 +310,7 @@ describe("review 10: retry adopts evidence that already exists", () => {
       },
       "POST /api/cases/case-9/runs": { run: { run_id: "run-9" }, snapshot: {} },
     });
-    renderWithQuery(<CaseWizard runIsActive={false} onClose={vi.fn()} />);
+    renderWithQuery(<CaseWizard onClose={vi.fn()} />);
     await fillWizard([["folder", "D:\\ev\\a"]], "9");
     await screen.findByTestId("wizard-step-options");
     fireEvent.click(screen.getByTestId("wizard-submit"));
@@ -365,7 +360,7 @@ describe("review 11: citation prefix while the case link loads", () => {
 describe("review 12: Enter moves on", () => {
   it("Enter in a field goes to the next step; IME composition Enter does not", async () => {
     mockFetch({ "POST /api/cases/evidence-check": RUNNABLE });
-    renderWithQuery(<CaseWizard runIsActive={false} onClose={vi.fn()} />);
+    renderWithQuery(<CaseWizard onClose={vi.fn()} />);
     const number = screen.getByLabelText("사건 번호", { exact: false });
     fireEvent.change(number, { target: { value: "2026-1" } });
     fireEvent.keyDown(number, { key: "Enter", keyCode: 229, isComposing: true });

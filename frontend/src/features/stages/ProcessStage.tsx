@@ -188,7 +188,7 @@ export function ProcessPage() {
               onRetry={() => void queryClient.invalidateQueries({ queryKey: RUNS_QUERY_KEY })}
             />
           </div>
-        ) : runsStatus === "ok" ? (
+        ) : runsStatus === "ok" && plan.isError ? (
           <div data-testid="process-run-missing">
             <ErrorState message={`처리 작업을 찾을 수 없습니다 (${runId}).`} />
           </div>

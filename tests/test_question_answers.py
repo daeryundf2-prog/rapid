@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import json
+import os
 import zipfile
 from io import BytesIO
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 
@@ -19,6 +21,7 @@ from rapidtriage.core.docs.formats import LISTED_DOC_EXTS
 from rapidtriage.core.files.categories import CATEGORY_RULES
 from rapidtriage.core.files.deleted_rows import deleted_positions
 from rapidtriage.core.jobs import RunJobStore
+from rapidtriage.core.report_disclosures import collect_disclosures
 from rapidtriage.core.run import run_triage_mode
 from tests import ntfs_volume_gen as gen
 from tests.search_index_fixture import build_fixture_run, write_kind
@@ -217,3 +220,13 @@ def test_written_documents_and_mail_come_before_text_and_log_files() -> None:
     assert [(row["path"], row["record_index"]) for row in page["candidates"]] == [("d", 3), ("b", 1), ("e", 4), ("c", 2), ("a", 0)]
     unordered = docs_page(payload, all_candidates=True, offset=0, limit=10)
     assert [row["path"] for row in unordered["candidates"]] == ["a", "b", "c", "d", "e"]
+
+
+def test_an_image_that_could_not_be_copied_whole_is_never_reported_as_complete(tmp_path: Path) -> None:
+    image = tmp_path / "kim.dd"
+    gen.build_disk_image(image, bulk_files=2, bulk_dirs=1)
+    with patch.dict(os.environ, {"RAPIDTRIAGE_NATIVE_MIN_FREE_GB": "99999999"}):
+        summary = run_triage_mode(image, mode="fraud", output_dir=tmp_path / "out")
+    assert summary["plan"]["outcome"] == "partial"
+    limits = "\n".join(finding.text for finding in collect_disclosures(summary).affecting)
+    assert "출력 드라이브의 남은 공간이" in limits and "꺼내지 못했습니다" in limits

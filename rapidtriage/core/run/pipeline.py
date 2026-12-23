@@ -46,6 +46,7 @@ from .plan import (
 )
 from .profiles import RUN_PROFILES, RunModeError, RunProfile, resolve_scan_root
 from .progress import RunProgress, read_run_progress
+from .source import extraction_left_out
 from .stage_reuse import known_good_feed_sha256
 from .stage_state import RunOptions, RunPaths, StageState
 from .stages import _run_triage_stages
@@ -260,6 +261,8 @@ def run_triage_mode(
         progress.set_run_root(str(input_root.root_path))
         if image_result is None:
             progress.task_finished("image-extract", status="skipped", reason=REASON_FOLDER_INPUT)
+        elif left_out := extraction_left_out(image_result):
+            progress.task_finished("image-extract", status="partial", reason=left_out)
         progress.complete_stage("prepare")
         with _evidence_scope(input_root, profile, output_dir, progress) as live_output:
             summary_payload = _run_triage_stages(

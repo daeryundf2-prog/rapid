@@ -64,15 +64,13 @@ export function CaseFeature({ runId }: { runId: string | null }) {
 
   return (
     <>
-      {open === "run" && <RunDialog runIsActive={live.anyActive} onClose={close} onNotice={setNotice} />}
-      {open === "import" && (
-        <ImportDialog runIsActive={live.anyActive} onClose={close} onNotice={setNotice} />
-      )}
+      {open === "run" && <RunDialog onClose={close} onNotice={setNotice} />}
+      {open === "import" && <ImportDialog onClose={close} onNotice={setNotice} />}
       {open === "picker" && <CasePicker currentRunId={runId} onClose={close} />}
       {open === "report" && (
         <ReportDialog runId={runId} runIsActive={live.active} onClose={close} onNotice={setNotice} />
       )}
-      {open === "create" && <CaseWizard runIsActive={live.anyActive} onClose={close} onNotice={setNotice} />}
+      {open === "create" && <CaseWizard onClose={close} onNotice={setNotice} />}
       {open === "link" && (target.runId ?? runId) && (
         <LinkCaseDialog runId={(target.runId ?? runId) as string} onClose={close} onNotice={setNotice} />
       )}
@@ -89,7 +87,6 @@ export function CaseFeature({ runId }: { runId: string | null }) {
         <AddRunDialog
           caseId={target.caseId}
           evidenceCitationId={target.evidenceCitationId}
-          runIsActive={live.anyActive}
           onClose={close}
           onNotice={setNotice}
         />

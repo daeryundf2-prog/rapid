@@ -282,6 +282,7 @@ const WORDS: Record<string, string> = {
   network: "네트워크",
   port: "포트",
   driver: "드라이버",
+  prefetch: "Prefetch",
   keyword: "키워드",
   encrypted: "암호화",
   service: "서비스",

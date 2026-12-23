@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { ErrorText } from "./ErrorText";
+import { FolderInput } from "./FolderInput";
 import { INPUT_KINDS, RUN_MODES, type RunForm, type RunFormErrors } from "./runForm";
 import type { OutputVerdict } from "./useOutputCheck";
 
@@ -38,13 +39,13 @@ export function RunOptionsFields({
 
       <div className="case-field">
         <label htmlFor={id("output-dir")}>출력 폴더 (비우면 자동)</label>
-        <input
+        <FolderInput
+          name="출력 폴더"
           id={id("output-dir")}
-          type="text"
           value={form.outputDir}
           aria-invalid={output?.level === "block"}
           aria-describedby={output ? id("output-check") : undefined}
-          onChange={(e) => onChange("outputDir", e.target.value)}
+          onChange={(path) => onChange("outputDir", path)}
         />
         {output?.level === "block" ? (
           <ErrorText key={output.message} id={id("output-check")}>

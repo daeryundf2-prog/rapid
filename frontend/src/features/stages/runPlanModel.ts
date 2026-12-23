@@ -65,7 +65,7 @@ export function planSummaryText(plan: RunPlan, opts: { elapsed?: string } = {}):
 
 /** "이벤트 로그, 실행 중, 3/5 태스크" — a group row's accessible name. */
 export function groupAriaLabel(group: PlanGroup): string {
-  return `${group.label}, ${statusLabel(group.status)}, ${doneCount(group.counts)}/${group.counts.total} 태스크`;
+  return `${group.label}, ${statusLabel(group.status)}, ${doneCount(group.counts)}/${group.counts.total} 항목`;
 }
 
 /** What a group's × does now: cancel while a task runs, skip while the rest is queued, else nothing. */

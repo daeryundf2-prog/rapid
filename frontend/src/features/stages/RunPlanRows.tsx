@@ -83,7 +83,7 @@ export function PlanGroupRow({
           value={Math.min(done, group.counts.total)}
           aria-label={`${group.label} 진행률`}
         />
-        <span>{`${done}/${group.counts.total} 태스크`}</span>
+        <span>{`${done}/${group.counts.total}`}</span>
       </td>
       <td className="is-right">
         {typeof group.artifact_count === "number" ? `${formatCount(group.artifact_count)}건` : "—"}

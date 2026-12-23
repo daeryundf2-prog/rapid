@@ -17,28 +17,19 @@ export function formatElapsed(ms: number): string {
 export const STALE_HEARTBEAT_MS = 90_000;
 
 /**
- * Run-plan progress (R4 V1): "그룹 7/23 · 태스크 19/36 · 실행 중: 이벤트 로그(12,340행) · 건너뜀 3".
- * `groups` / `tasks` of `plan_counts` are totals; the rest are task counts. The finished-group
- * count is shown only when the server sends one (`groups_done`).
+ * Run-plan progress (R4 V1): "19/36 · 실행 중: 이벤트 로그(12,340행) · 건너뜀 3".
  */
 export function planProgressText(progress: RunWithProgress["progress"]): string {
   const counts = progress?.plan_counts;
   if (!counts || typeof counts.tasks !== "number") return "";
   const parts: string[] = [];
-  if (typeof counts.groups === "number") {
-    parts.push(
-      typeof counts.groups_done === "number"
-        ? `그룹 ${formatCount(counts.groups_done)}/${formatCount(counts.groups)}`
-        : `그룹 ${formatCount(counts.groups)}`,
-    );
-  }
   const finished =
     (counts.completed ?? 0) +
     (counts.partial ?? 0) +
     (counts.failed ?? 0) +
     (counts.skipped ?? 0) +
     (counts.cancelled ?? 0);
-  parts.push(`태스크 ${formatCount(finished)}/${formatCount(counts.tasks)}`);
+  parts.push(`${formatCount(finished)}/${formatCount(counts.tasks)}`);
   const current = (progress?.current ?? []).slice(0, 3);
   if (current.length) {
     parts.push(
@@ -85,7 +76,7 @@ export function progressText(run: RunWithProgress): string {
   const parts: string[] = [];
   if (p?.stage) parts.push(p.stage);
   if (typeof p?.total_count === "number" && p.total_count > 0) {
-    parts.push(`provider ${p.completed_count ?? 0}/${p.total_count}`);
+    parts.push(`${p.completed_count ?? 0}/${p.total_count}`);
   }
   if (p?.running?.length)
     parts.push(`실행 중: ${p.running.slice(0, 3).join(", ")}${p.running.length > 3 ? " 외" : ""}`);

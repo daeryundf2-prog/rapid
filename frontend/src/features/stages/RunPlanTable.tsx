@@ -1,6 +1,6 @@
 /**
  * 처리 계획표 (R4 V1, plan run-model-p2 §3.7 U-P2-1/2): the run's groups → tasks as a treegrid.
- * Group rows: progress bar + "3/5 태스크", state, row counts, duration and one × button (건너뛰기
+ * Group rows: progress bar + "3/5", state, row counts, duration and one × button (건너뛰기
  * while every remaining task is queued, 취소 while one runs). Task rows: state, rows (live
  * `rows_so_far` and a ticking elapsed clock while running), duration, message, the reason of a
  * partial / cancelled / skipped task, and their own × button. "모두 취소" and "지금까지로 마치기"
@@ -165,7 +165,7 @@ export function RunPlanTable({ runId, plan }: { runId: string; plan: RunPlan }) 
         >
           <thead>
             <tr>
-              <th scope="col">그룹 · 태스크</th>
+              <th scope="col">처리 항목</th>
               <th scope="col">상태</th>
               <th scope="col">진행</th>
               <th scope="col" className="is-right">

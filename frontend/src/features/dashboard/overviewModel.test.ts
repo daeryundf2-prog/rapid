@@ -300,6 +300,14 @@ describe("질문 카드", () => {
   const cards = (withGps: boolean) =>
     questionCards(buildTreeModel({ summary: { summary: { counts: counts() } }, tree: tree(withGps) }));
 
+  it("never says 기록 없음 while files of the image could not be copied", () => {
+    const model = buildTreeModel({ summary: { summary: { counts: counts() } }, tree: tree(false) });
+    const gapOf = (state: string) =>
+      questionCards(model, new Map([["image-extract", state]])).find((card) => card.id === "mail")?.gap;
+    expect(gapOf("partial")).toBe("partial");
+    expect(gapOf("completed")).toBeUndefined();
+  });
+
   it("gives one card per question, in question order, counting the list the card opens", () => {
     const all = cards(true);
     expect(all.map((c) => [c.id, c.label])).toEqual([

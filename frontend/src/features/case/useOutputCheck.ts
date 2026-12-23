@@ -13,6 +13,7 @@ export interface OutputCheckInput {
   outputDir: string;
   mode: string;
   readOnly: boolean;
+  overwrite: boolean;
 }
 
 async function checkOne(root: string, input: OutputCheckInput): Promise<OutputVerdict> {
@@ -22,6 +23,7 @@ async function checkOne(root: string, input: OutputCheckInput): Promise<OutputVe
       output_dir: input.outputDir || null,
       mode: input.mode,
       read_only: input.readOnly,
+      overwrite: input.overwrite,
     });
   } catch (error) {
     if (error instanceof ApiError && (error.status === 400 || error.status === 422))

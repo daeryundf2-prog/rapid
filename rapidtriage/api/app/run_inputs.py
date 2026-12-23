@@ -29,6 +29,7 @@ from ...core.run.output_check import (
     with_deadline,
 )
 from ...core.run.plan import PlanTargetError, validate_skip_targets
+from ...core.run_summary_file import RUN_SUMMARY_NAME
 from .analyses import (
     ANALYSIS_OUTPUT_ROOTS_ENV,
     ANALYSIS_ROOTS_ENV,
@@ -61,6 +62,16 @@ def checked_run_output_dir(output_dir: str | None, *, root: str, mode: str | Non
                 detail=f"{exc.detail} 출력 폴더(output_dir)를 {ANALYSIS_OUTPUT_ROOTS_ENV} 안으로 지정하세요",
             ) from exc
     return None
+
+
+def used_output_problem(output_dir: str | None, *, overwrite: bool) -> str | None:
+    """Why a new run must not write to ``output_dir``: the results and marks of an earlier run are there."""
+    if overwrite or not output_dir or not (Path(output_dir) / RUN_SUMMARY_NAME).is_file():
+        return None
+    return (
+        f"이미 처리 결과가 있는 폴더입니다: {output_dir}. 그대로 쓰면 그 결과와 판정이 지워집니다. "
+        "다른 폴더를 지정하세요. 지워도 되면 고급 옵션의 '기존 출력 덮어쓰기'를 켜세요."
+    )
 
 
 def run_output_check(request: RunOutputCheckRequest) -> OutputCheck:
@@ -96,6 +107,9 @@ def run_output_check(request: RunOutputCheckRequest) -> OutputCheck:
         )
     except OSError as exc:
         return blocked(requested or output_dir, f"출력 폴더를 확인할 수 없습니다 (원인: {exc}). 다른 폴더를 지정하세요.")
+    used = used_output_problem(explicit, overwrite=request.overwrite)
+    if used:
+        return blocked(explicit or output_dir, used)
     return check_run_output(
         root,
         Path(explicit) if explicit else output_dir,
@@ -294,6 +308,9 @@ def run_request_from_body(request: RunCreateRequest, *, root: str | None = None,
         output_dir=output_dir if output_dir is not None else request.output_dir,
         approval=approval,
     )
+    used = used_output_problem(output_dir, overwrite=request.overwrite or request.resume)
+    if used:
+        raise HTTPException(status_code=409, detail=used)
     skip_groups: tuple[str, ...] = ()
     skip_tasks: tuple[str, ...] = ()
     if request.skip_groups or request.skip_tasks:

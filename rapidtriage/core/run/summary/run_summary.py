@@ -164,6 +164,7 @@ def build_run_summary(
             artifact_payloads=artifact_payloads,
             steps=step_rows,
             image_extraction_notes=(source or {}).get("extraction_notes") or (),
+            image_reading_notes=(source or {}).get("extraction_reading_notes") or (),
         ),
         "silent_failure_detection": silent_failure,
         "summary": {

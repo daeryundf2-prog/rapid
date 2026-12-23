@@ -426,13 +426,11 @@ export function AddEvidenceDialog({
 export function AddRunDialog({
   caseId,
   evidenceCitationId,
-  runIsActive,
   onClose,
   onNotice,
 }: {
   caseId: string;
   evidenceCitationId?: string;
-  runIsActive: boolean;
   onClose: () => void;
   onNotice?: (message: string) => void;
 }) {
@@ -456,12 +454,11 @@ export function AddRunDialog({
     outputDir: form.outputDir.trim() || (detail.data?.case_root ?? ""),
     mode: form.mode,
     readOnly: form.readOnly,
+    overwrite: form.overwrite,
   });
-  const reason = runIsActive
-    ? "실행 중 처리 작업이 있습니다"
-    : !evidenceId
-      ? "증거를 고르세요"
-      : (caseRunFormReason(form) ?? (output.verdict?.level === "block" ? OUTPUT_BLOCKED_REASON : undefined));
+  const reason = !evidenceId
+    ? "증거를 고르세요"
+    : (caseRunFormReason(form) ?? (output.verdict?.level === "block" ? OUTPUT_BLOCKED_REASON : undefined));
   const start = useMutation({
     mutationFn: async () => ((await output.verify()) ? createCaseRun(caseId, body) : null),
     onSuccess: (result) => {

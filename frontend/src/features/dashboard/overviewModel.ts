@@ -236,6 +236,7 @@ export function planTaskStates(summary: RunSummary | undefined): ReadonlyMap<str
 
 function cardGap(id: string, node: TreeModelNode, tasks: ReadonlyMap<string, string>): QuestionCard["gap"] {
   if (node.count !== 0) return undefined;
+  if (tasks.get("image-extract") === "partial") return "partial";
   const states = (CARD_TASKS[id] ?? []).flatMap((task) => tasks.get(task) ?? []);
   const notRun = states.filter((state) => NOT_RUN.has(state)).length;
   if (states.length > 0 && notRun === states.length) return "unprocessed";

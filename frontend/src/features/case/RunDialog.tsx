@@ -13,11 +13,9 @@ import { buildRunBody, DEFAULT_RUN_FORM, firstRunFormError, type RunForm, valida
 import { OUTPUT_BLOCKED_REASON, useOutputCheck } from "./useOutputCheck";
 
 export function RunDialog({
-  runIsActive,
   onClose,
   onNotice,
 }: {
-  runIsActive: boolean;
   onClose: () => void;
   onNotice?: (message: string) => void;
 }) {
@@ -35,9 +33,10 @@ export function RunDialog({
     outputDir: form.outputDir.trim(),
     mode: form.mode,
     readOnly: form.readOnly,
+    overwrite: form.overwrite,
   });
   const blockedReason = output.verdict?.level === "block" ? OUTPUT_BLOCKED_REASON : undefined;
-  const submitReason = runIsActive ? "실행 중 처리 작업이 있습니다" : (invalidReason ?? blockedReason);
+  const submitReason = invalidReason ?? blockedReason;
 
   const start = useMutation({
     mutationFn: async () => ((await output.verify()) ? createRun(buildRunBody(form)) : null),

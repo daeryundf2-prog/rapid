@@ -84,7 +84,7 @@ function RunProgress({ run }: { run: RunWithProgress }) {
             className="status-progress"
             max={total}
             value={Math.min(done, total)}
-            aria-label={planTotal ? "태스크 진행률" : "provider 진행률"}
+            aria-label="처리 진행률"
           />
         ) : null}
         {stale ? (
