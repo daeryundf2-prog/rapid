@@ -44,13 +44,23 @@ class ReportNumberCheckTest(unittest.TestCase):
         self.assertGreaterEqual(len(check_report_numbers(report(), RECORDS)["bound"]), 6)
 
     def test_an_edited_count_or_size_fails_and_names_the_record(self):
-        edited = report().replace("- 검토 항목 수: 3", "- 검토 항목 수: 4").replace(
-            "- 크기: 2400바이트", "- 크기: 2500바이트")
+        edited = report().replace("| 검토 항목 수 | 3건 |", "| 검토 항목 수 | 4건 |").replace(
+            "| 크기 | 2.3 KB (2,400바이트) |", "| 크기 | 2.4 KB (2,500바이트) |")
         result = check_report_numbers(edited, RECORDS)
         self.assertEqual(result["verdict"], "failed")
         self.assertEqual(len(result["mismatches"]), 2)
-        self.assertIn("case:summary.bookmark_count gives 3", result["mismatches"][0])
-        self.assertIn("manifest:items.1.evidence.size gives 2400", result["mismatches"][1])
+        self.assertIn("manifest:items.1.evidence.size gives 2400", result["mismatches"][0])
+        self.assertIn("case:summary.bookmark_count gives 3", result["mismatches"][1])
+
+    def test_a_rounded_size_that_does_not_fit_its_bytes_fails(self):
+        result = check_report_numbers(report().replace("2.3 KB (2,400바이트)", "2.9 KB (2,400바이트)"), RECORDS)
+        self.assertEqual((result["verdict"], len(result["mismatches"])), ("failed", 1))
+
+    def test_a_report_delivered_in_the_earlier_layout_is_still_checked(self):
+        earlier = "- 검토 항목 수: 3\n\n## 5. 증거\n\n### 5.1. memo.txt\n\n- 크기: 600바이트\n\n### 5.2. ledger.csv\n\n- 크기: 2500바이트\n"
+        result = check_report_numbers(earlier, RECORDS)
+        self.assertEqual(len(result["bound"]), 3)
+        self.assertEqual([entry["label"] for entry in result["bound"] if entry["status"] == "mismatch"], ["크기 (5.2)"])
 
     def test_typed_numbers_are_listed_and_recorded_ones_are_not(self):
         result = check_report_numbers(report("17개 파일 중 복구율 92.4%, 처리 1.5초."), RECORDS)

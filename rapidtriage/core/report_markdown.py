@@ -12,8 +12,9 @@ differently in every format. Values are therefore encoded, never pasted:
   plain text (CommonMark backslash escapes).
 * :func:`markdown_line` does the same for a one-line field, so a line break in
   the value cannot start a heading or a list entry of its own.
-* :func:`markdown_note` keeps the lines of an analyst note and escapes what
-  would make one of them a heading, a list entry or a quote.
+* :func:`markdown_lines` keeps the line breaks of a note inside one table cell (``<br>``).
+* :func:`markdown_prose` is such a text as a paragraph of its own; it starts no
+  heading, list, quote or table.
 
 :func:`inline_segments` is the matching reader the exporters use. Tables are written with
 :func:`markdown_table` and read back by :func:`markdown_blocks`, so every export lays out the
@@ -29,8 +30,6 @@ from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 
 ASCII_PUNCTUATION = frozenset(string.punctuation)
-# Code spans are one line; control characters are shown as Unicode control
-# pictures (U+2400 block) instead of breaking the line or vanishing.
 # WHY: a character is escaped only where CommonMark (https://spec.commonmark.org/0.31.2/) gives it a meaning, so
 # ordinary evidence text stays readable in the .md file. "_" and "~" mean emphasis only at a word edge or doubled.
 _INLINE_MARKUP = re.compile(
@@ -38,7 +37,10 @@ _INLINE_MARKUP = re.compile(
     r"|_(?![^\W_])|(?<![^\W_])_|~(?=~)|(?<=~)~"
 )
 _LINK_CLOSE = re.compile(r"\][(\[:]")
-_BLOCK_MARKUP = re.compile(r"(\n[ \t]*\d*)([#>|=~.)+-])")
+_BLOCK_START = re.compile(r"\d+(?=[.)])|(?=[#>|+-])")
+_LINE_END = re.compile(r"\r\n|\r|\n")
+# Code spans are one line; control characters are shown as Unicode control
+# pictures (U+2400 block) instead of breaking the line or vanishing.
 CONTROL_PICTURES = {code: 0x2400 + code for code in range(0x20)} | {0x7F: 0x2421}
 
 
@@ -64,13 +66,23 @@ def markdown_line(value: object) -> str:
     return markdown_text(str(value).translate(CONTROL_PICTURES))
 
 
-def markdown_note(value: object) -> str:
-    """:func:`markdown_text` of a text that keeps its lines; none of them starts a heading, list or quote."""
-    return _BLOCK_MARKUP.sub(r"\1\\\2", markdown_text(value))
+LINE_BREAK = "<br>"
+
+
+def markdown_lines(value: object) -> str:
+    """The lines of ``value`` as one inline text; an empty line at either end is dropped."""
+    return LINE_BREAK.join(markdown_text(line) for line in _LINE_END.split(str(value).strip()))
+
+
+def markdown_prose(value: object) -> str:
+    """:func:`markdown_lines` as a paragraph of its own; the text cannot start a heading, a list, a quote or a table."""
+    text = markdown_lines(value)
+    start = _BLOCK_START.match(text)
+    return f"{start[0]}\\{text[start.end():]}" if start else text
 
 
 def inline_segments(value: str) -> list[tuple[str, str]]:
-    """``(kind, text)`` runs of one markdown line: ``text``, ``code`` or ``strong``.
+    """``(kind, text)`` runs of one markdown line: ``text``, ``code``, ``strong`` or ``break``.
 
     Code spans follow CommonMark (a fence closes only on a run of the same
     length; one surrounding space is stripped when both are present), backslash
@@ -107,6 +119,11 @@ def inline_segments(value: str) -> list[tuple[str, str]]:
             flush()
             segments.append(("code", content))
             index = close + (run_end - index)
+            continue
+        if value.startswith(LINE_BREAK, index):
+            flush()
+            segments.append(("break", "\n"))
+            index += len(LINE_BREAK)
             continue
         if value.startswith("**", index):
             close = find_strong_close(value, index + 2)

@@ -1,5 +1,5 @@
 {
- "version": "eda2bb37aec54874",
+ "version": "54182366c4f68c1d",
  "families": [
   {
    "id": "sam-account",
@@ -10919,7 +10919,14 @@
     },
     {
      "key": "zone_name",
-     "label": "영역 이름"
+     "label": "영역 이름",
+     "value_labels": {
+      "local-machine": "내 컴퓨터",
+      "local-intranet": "로컬 인트라넷",
+      "trusted-sites": "신뢰할 수 있는 사이트",
+      "internet": "인터넷",
+      "restricted-sites": "제한된 사이트"
+     }
     },
     {
      "key": "host_url",

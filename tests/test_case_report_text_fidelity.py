@@ -4,10 +4,8 @@ from __future__ import annotations
 
 import pytest
 
-from rapidtriage.core.case_report import (
-    build_case_report_markdown,
-    render_case_report_html,
-)
+from rapidtriage.core.case_report import build_case_report_markdown
+from rapidtriage.core.report_html import render_report_html
 from rapidtriage.core.report_markdown import (
     inline_segments,
     markdown_line,
@@ -43,7 +41,7 @@ def test_evidence_text_adds_no_heading_and_no_count(field: str) -> None:
     forged, records = _report(**{field: FORGED})
 
     assert len(_headings(forged)) == len(_headings(clean))
-    assert render_case_report_html(forged).count("<h2>") == render_case_report_html(clean).count("<h2>")
+    assert render_report_html(forged).count("<h2>") == render_report_html(clean).count("<h2>")
     assert "99" in forged
     assert check_report_numbers(forged, {**records, "run_summary": {}})["verdict"] == "passed"
 

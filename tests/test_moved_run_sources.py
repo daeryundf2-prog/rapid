@@ -154,8 +154,8 @@ class MovedImageRunTests(unittest.TestCase):
         self.assertEqual(evidence["deleted_file"]["original_path"], "Users/alice/Documents/deleted-report.pdf")
         report = self.client.post(f"/api/runs/{self.run_id}/case-report", json={}).json()
         text = Path(report["report_path"]).read_text(encoding="utf-8")
-        self.assertIn("삭제된 파일을 복구한 사본", text)
-        self.assertIn("Users/alice/Documents/deleted-report.pdf", text)
+        self.assertIn("삭제된 파일이며 복구한 사본을 분석했습니다", text)
+        self.assertIn("\\Users\\alice\\Documents\\deleted-report.pdf", text)
 
     def test_rows_can_be_extracted_from_a_moved_run(self) -> None:
         self.open()

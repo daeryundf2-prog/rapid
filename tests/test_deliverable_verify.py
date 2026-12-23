@@ -143,7 +143,7 @@ class BundleVerifyTests(_Sandbox):
         with zipfile.ZipFile(self.archive) as archive:
             names = archive.namelist()
         for text in (page, report):
-            self.assertIn("증거 파일이 들어 있지 않음", text)
+            self.assertIn("증거 파일은 들어 있지 않습니다", text)
             for name in names:
                 self.assertIn(name, text)
         self.assertNotIn("rapidtriage-run-report.md", report)
